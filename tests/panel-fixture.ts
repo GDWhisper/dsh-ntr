@@ -246,6 +246,9 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
       def.autoDiscoverModels = event.autoDiscoverModels
       if (event.skillsMcpEnabled === false) def.skillsMcpEnabled = false
       else delete def.skillsMcpEnabled
+      // Only the opt-in is carried; a missing field means "not advertised".
+      if (event.nativeVisible === true) def.nativeVisible = true
+      else delete def.nativeVisible
       if (event.defaultMode === undefined) delete def.defaultMode
       else def.defaultMode = event.defaultMode
     }
@@ -369,6 +372,14 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           const def = definition(agentId)
           if (autoDiscoverModels) delete def.autoDiscoverModels
           else def.autoDiscoverModels = false
+          return ok({ done: true })
+        }
+        case 'agent/set-native-visible': {
+          const { agentId, nativeVisible } = payload as { agentId: string; nativeVisible: boolean }
+          const def = definition(agentId)
+          // The host stores the opt-in only: `false` clears the key.
+          if (nativeVisible) def.nativeVisible = true
+          else delete def.nativeVisible
           return ok({ done: true })
         }
         case 'agent/set-skills-mcp': {

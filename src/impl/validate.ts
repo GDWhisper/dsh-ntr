@@ -510,6 +510,14 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
   if (autoDiscoverModels !== undefined && typeof autoDiscoverModels !== 'boolean') {
     throw new AcpError('bad_config', `acp: agent "${id}" autoDiscoverModels must be a boolean`)
   }
+  // Native-selector visibility: optional boolean, OFF by default. The mirror
+  // image of `autoDiscoverModels` — here the DEFAULT is the quiet state, so only
+  // the explicit opt-in (`true`) is stored and an absent field means "not
+  // advertised in DSH's own catalog".
+  const nativeVisible = row.nativeVisible
+  if (nativeVisible !== undefined && typeof nativeVisible !== 'boolean') {
+    throw new AcpError('bad_config', `acp: agent "${id}" nativeVisible must be a boolean`)
+  }
   // Per-agent idle-release window. Kept optional so a stored config from before
   // this field existed still validates (it falls back to the host default).
   const idleTimeoutMs = row.idleTimeoutMs
@@ -564,6 +572,9 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
     allowedCwdRoots: roots as string[],
     ...(exposedModels !== undefined ? { exposedModels } : {}),
     ...(autoDiscoverModels === false ? { autoDiscoverModels: false } : {}),
+    // Only the opt-in is stored: an absent field is the default (not advertised),
+    // and writing `false` would put noise in every definition.
+    ...(nativeVisible === true ? { nativeVisible: true } : {}),
     ...(idleTimeoutMs === undefined ? {} : { idleTimeoutMs: idleTimeoutMs as number }),
     ...(mcpServers === undefined ? {} : { mcpServers }),
     ...(defaultMode === undefined ? {} : { defaultMode }),

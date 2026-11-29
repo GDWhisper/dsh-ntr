@@ -14,6 +14,34 @@
 # A child's env comes from the same two places, and `detectHostAgents` hands the
 # stored `command` / `args` / `env` back to the browser UNSANITIZED as
 # `currentConfig`, where `envRows` edits them.
+#
+# ---- The deployment default-model guard ----
+#
+# A SECOND row, deliberately NOT a replacement of the host's
+# `agent-default-model` plugin: that plugin owns the deployment default model
+# (its `Volatile` config, its hot-swap, its settings integration) and is not a
+# dependency of this package, so it cannot be imported or subclassed — and
+# reimplementing it would have to reproduce its config references exactly to
+# avoid restarting the row on every save, which bounces every dependent
+# (`SessionController` among them).
+#
+# This row instead ADDS one branch to the live service: it waits for
+# `agentDefaultModel`, then wraps `saveSelection` so a pick whose provider is
+# `acp` is dropped instead of persisted. Everything else — `currentSelection()`,
+# every non-`acp` provider's save, the profile-patch write — is the host's own
+# code, untouched. Without this, one native `session/select-model` pick of an ACP
+# model (now possible: `nativeVisible` advertises them) would retarget the
+# deployment default of every new conversation of every mode, which is the first
+# regression that retired the old "ACP as a DSH LLM provider" axis
+# (docs/acp-convergence.md §1.1).
+#
+# Fail-open: the row only loads once the host service is up, declares no
+# `Config` (so it never appears in the configuration editor and can never be
+# reconfigured), and a host without the service simply never runs it.
+- insert:
+    - id: dsh-ntr-agent-default-model
+      name: dsh-ntr/agent-default-model
+
 - insert:
     - id: dsh-ntr
       name: dsh-ntr
@@ -182,19 +210,33 @@
         # `~/.dsh/acp-agents.json` is only a MIGRATION SOURCE (`legacyStatePaths`):
         # `migrateLegacyState` moves it into the plugin directory on first boot,
         # and nothing writes the old path afterwards.
-        # This plugin never reads or writes DSH's deployment default model: no
-        # ACP route is ever written there, so there is nothing to guard. (An
-        # older revision did write one and needed a host-side guard to put a
-        # native route back — both are gone; see AGENTS.md constraint 22.)
+        # This plugin never WRITES DSH's deployment default model: no ACP route is
+        # ever saved there by the plugin itself. What it does guard is the
+        # opposite direction — the `dsh-ntr-agent-default-model` row below makes
+        # sure a native `session/select-model` pick of an ACP model cannot LAND
+        # there (that write is process-wide and mode-blind; see AGENTS.md
+        # constraint 22). (An older revision did write one and needed a host-side
+        # guard to put a native route back — both are gone.)
         # Per-agent ACP-model filter — which of the agent's models its own
-        # conversation seats offer (panel checkboxes persist here). ACP models
-        # are never advertised in DSH's model catalog, so they cannot leak into
-        # a non-ACP conversation:
+        # conversation seats offer (panel checkboxes persist here). By default ACP
+        # models are NOT advertised in DSH's model catalog, so they cannot leak
+        # into a non-ACP conversation; `nativeVisible` opts ONE agent in:
         # agents:
         #   - id: pi
         #     command: pi-acp
         #     npmPackage: pi-acp        # auto `npm install -g` when command is missing from PATH
         #     exposedModels: [model-a, model-b]   # unset = every published model; [] = base/current row only
+#     nativeVisible: true    # ALSO advertise this agent's models in DSH's own model
+#                            # catalog (`ctx.llm.listModels()`), so the host's native
+#                            # selector — and every other plugin reading that catalog,
+#                            # a fully custom mobile UI among them — can see and pick
+#                            # them. Unset / false = not advertised (the default).
+#                            # The catalog is GLOBAL and takes no session id, so every
+#                            # conversation sees the rows, not just this agent's.
+#                            # Picking one there only lets a provider:'acp' model id
+#                            # resolve; it does NOT switch that conversation into NTR
+#                            # mode (no tool registry, no ACP system prompt). Toggled
+#                            # from the model card's 「原生模型选择器可见」 checkbox.
         #     idleTimeoutMs: 1800000     # release a chat process once it has been idle
         #                                #   this long (ms) with NO live session
         #                                #   (0 = never; unset = follow the plugin-level

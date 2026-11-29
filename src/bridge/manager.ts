@@ -1022,7 +1022,7 @@ export class BridgeManager {
   }
 
   async shutdownAll(): Promise<void> {
-    return this.bridgeRegistry.shutdownAll()
+    return this.bridgeRegistry.shutdownAll().finally(() => { this.registry.dispose() })
   }
 
   /** Host-agent detection: the registry snapshot is the only input. */
@@ -1047,6 +1047,7 @@ export class BridgeManager {
     return this.admin.setAutoDiscoverModels(agentId, autoDiscoverModels)
   }
 
+  async setNativeVisible(agentId: string, nativeVisible: boolean): Promise<void> { return this.admin.setNativeVisible(agentId, nativeVisible) }
   async setSkillsMcp(agentId: string, skillsMcpEnabled: boolean): Promise<void> { return this.admin.setSkillsMcp(agentId, skillsMcpEnabled) }
   async setSharedMcpAgent(agentId: string, sharedMcpEnabled: boolean): Promise<void> { return this.admin.setSharedMcp(agentId, sharedMcpEnabled) }
 

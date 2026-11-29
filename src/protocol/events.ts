@@ -86,6 +86,12 @@ export type AcpEvent =
     skillsMcpEnabled: boolean
     /** Resolved per-agent opt-in to unified shared/host MCP servers (`!== false`). */
     sharedMcpEnabled?: boolean
+    /**
+     * Whether this agent's models are advertised in DSH's own model catalog
+     * (`AcpAgentDef.nativeVisible`). Absent on an older host half, and a
+     * missing field means "not advertised" — the default.
+     */
+    nativeVisible?: boolean
     /** New-chat default mode; absent = follow the agent's own initial mode. */
     defaultMode?: string
   }

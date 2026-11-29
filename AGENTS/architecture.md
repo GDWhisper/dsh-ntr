@@ -162,7 +162,9 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 ## 6. 默认 agent
 
 - 插件自己的默认 agent 是**插件私有状态**：`defaultAgentId`，存在 `~/.dsh/dsh-ntr/agents.json`，RPC `default/agent` / `default/agent-set`，面板 ★。删除 agent 必须同时清空该指针。
-- 它只决定「新会话默认选哪个 agent」，与 DSH 的全局默认模型无关。插件**不碰**宿主的模型目录与默认模型：不读 `modelDirectories`、不走 `session/selectModel`、不写 `agentDefaultModel`、不广告 `listModels`；唯一的模型层写入是 guard 用 `agent.model.select()` 记会话路由。
+- 它只决定「新会话默认选哪个 agent」，与 DSH 的全局默认模型无关。插件**不主动**碰宿主的模型目录与默认模型：不读 `modelDirectories`、不走 `session/selectModel`；唯一的模型层写入是 guard 用 `agent.model.select()` 记会话路由。两处**被动**接缝是例外，都只做「别让别人的选择改掉全局状态」：
+  - `AcpLlmAdapter.listModels('acp')` 在 agent 显式 opt-in（`nativeVisible`）后广告它的变体，让宿主原生选择器与其它插件看得见。advisory，路由从不读它（[state.md §4](./state.md)）。
+  - `src/agent-default-model.ts`（`dsh-ntr/agent-default-model`）包住宿主 `AgentDefaultModelConfig.saveSelection`：宿主自己的 `session/select-model` 照例会写全局默认模型，而那是进程级且不分模式，一次原生选中 ACP 行会把所有新模式对话的默认模型改掉。该行只加一个 `provider === 'acp'` 即 no-op 的分支，其余原样委托，`currentSelection()` 与整条保存路径仍是宿主自己的。
 - 没有绑定、没有 pick、没有默认 agent 时，`routeAgentId` 返回 `undefined`。那是一个答案，不是待填的洞：芯片**严禁**借 `agents[0]?.id` 填一个名字，否则芯片上写着某个 agent 而没有任何消息会送到它那里。
 
 ## 7. agent 锁定
@@ -173,6 +175,7 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 - 锁定发生在 `getOrCreateDshSession` 的 create 路径（`lockChatAgent` 并广播），不是点选时，但它是**临时的，直到首轮产生第一个可见块**。
 - 首轮无任何可见输出就结束（报错、静默失败、取消、看门狗以 `INACTIVITY_TIMEOUT` 收口）：`TurnStreamController.settle`（用户取消时还有 `abortActiveSegment`）在合成空回合告警**之前**用真实的 `sawVisibleBlock` 判定并调 `rollbackFirstTurn`——删除 `locked`、`forgetDshSession`、关闭失败会话（不关就没法解锁：活会话被当作锁）、广播 `chat/agent-unlocked`。看门狗在 `TurnWatchdogService.reapStalledTurns` 里按同一判据换掉自己的 notice：不承诺「下一条消息恢复会话」，而是说明这一轮已丢弃、下一条消息新建 ACP 会话。**例外**是 ambient 家族的延后收口（被并入后台 drain 的回合 §6.2、派发 detached worker 的回合 §6.3）：延后收口不是失败，产出仍在 transcript，锁转正、不滚（[protocol.md §6.2 / §6.3](./protocol.md)）。
 - 一旦有可见输出，`chatChoice.locked` 随会话持久化。`bindChatAgent` / `setChatSessionModel` / `setChatSessionMode` 指向别的 agent、以及 `getOrCreateDshSession` 的 turn 路径一律以 `agent_locked` 拒绝。
+- **宿主自己的 `session/select-model` 不知道这把锁**：它直写会话的模型路由，所以读全局目录的客户端（完全自定义 UI 的移动端是主要动机）能在已锁对话上命名 `otherAgent@choice`。路线本身已被 guard 在唤醒接缝写回（`selectBoundRoute`），回合不会跑错 agent；缺的是「告诉有人」，由 `SessionRegistryService.refuseNativeModelConflict` 补：同一个 `agent_locked` 身份、一条 `info` notice（`AGENTS.md` 规则 27 的拒绝notice 惯例），**不写任何状态**——不写锁、不写 pick、不写路线。同一个 pick 只报一次（guard 一次唤醒有两个 listener），集合有界。无锁对话不拒：首轮前它尽可以改指向别的 agent。
 - 锁定在 ACP 会话关闭、进程停止、宿主重启后仍然保留。
 - 浏览器侧的表现与动效见 [ui.md](./ui.md) 的「底座退场与挂牌」。
 
@@ -220,6 +223,6 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 
 - **Host Half / Browser Half**：DSH 插件双端架构——Node 宿主服务与浏览器 UI 模块。本仓对应 `src/index.ts` + `src/bridge/` 与 `src/client/`。
 - **Transcript**：宿主为每个会话维护的有界环形缓冲（`transcriptMaxEntries`），用于重连后按 seq 补齐、续跑段补读段间事件。连续同类纯状态 tick（`usage_update`、无 title 的 `session_info_update`、`config_option_update`）就地替换末条：seq 前进、数组不增长、保留最新值；`since()` 的 seq 空洞是正常的，实时 SSE 仍逐帧广播（细节见 [protocol.md §8](./protocol.md)）。
-- **Model Catalog**：`agent/catalog` 下发的 agent 自己的 `model` / `thought_level` 面（`base` + `variants` + `reasoning` + per-model 的 `reasoningByModel`）。DSH 自己的模型目录里没有 ACP 条目。
+- **Model Catalog**：`agent/catalog` 下发的 agent 自己的 `model` / `thought_level` 面（`base` + `variants` + `reasoning` + per-model 的 `reasoningByModel`）。DSH 自己的模型目录默认没有 ACP 条目（仅对勾选 `nativeVisible` 的 agent 广告）。
 - **exposedModels**：per-agent 的座位可见性过滤。缺省 = 全部上报模型可用（默认开放）；显式 `[]` = 只留 `base`；只影响 `agentCatalog` 的变体展开，不影响 `resolveAdapterModel`。规则集中在纯函数 `effectiveExposedModels`（`src/protocol/catalog.ts`），host 与设置卡共用。细节见 [state.md §5](./state.md)。
 

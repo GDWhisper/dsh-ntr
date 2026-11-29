@@ -26,23 +26,48 @@ export class AcpLlmAdapter implements LlmAdapterLike {
   }
 
   /**
-   * Advertise NOTHING, on purpose (see `AgentCatalogResult` and
-   * `BridgeManager.agentCatalog`).
+   * The `acp` entries DSH's own model catalog advertises: the models of the
+   * agents that opted into `nativeVisible`, filtered by each one's
+   * `exposedModels`. Agents that did not opt in contribute NOTHING, which is the
+   * behaviour this list had for every agent before the opt-in existed.
    *
-   * DSH's model catalog is per request, not per session (`buildModelCatalog(ctx)`
-   * takes no session id), so an `acp` that listed models would list them in
-   * every conversation — including the ones with no ACP agent behind them. The
-   * catalog is advisory (its own contract: "an adapter may accept unlisted model
-   * ids, and consumers must not turn absence into request rejection"), and route
-   * liveness is judged by registration, not by this list, so `acp@agent` and
-   * `acp@agent@choice` still resolve and stream while being advertised nowhere.
-   * An empty list also keeps this hot path (every `session.models` / `llm.models`
-   * request) allocation-free: there is no per-session seam to filter with, so
-   * nothing may be listed until there is. The ACP seats read the per-agent view
-   * through `agent/catalog` instead.
+   * WHY IT IS NOT EVERYTHING: `buildModelCatalog(ctx)` is per request, not per
+   * session — it takes no session id — so anything listed here is listed in
+   * EVERY conversation's native selector, including the ones with no ACP agent
+   * behind them. The catalog is advisory by the host's own contract ("catalog
+   * membership remains advisory and does not control request routing"), and
+   * route liveness is judged by registration, so listing decides exactly two
+   * things: whether the host's `session/select-model` catalog gate accepts the
+   * pick, and whether other plugins (a fully custom mobile UI among them) can
+   * see the rows at all. Routing (`resolveModel` / `prepareCall`) is untouched.
+   *
+   * WHY IT WALKS `agent/catalog` INSTEAD OF A SECOND ROSTER READ: the per-agent
+   * view the plugin's own seats read already carries the `exposedModels` filter
+   * and the `agentId@choice` id shape, so the only thing this list adds is the
+   * opt-in (`AgentCatalogResult.nativeVisible`) and the provider tag. Reading it
+   * through the manager's existing entry points keeps the two surfaces from
+   * disagreeing about which of an agent's models are offered, and keeps the
+   * manager — a facade already at its line budget — from growing a second
+   * catalog delegate.
    */
-  async listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
-    return []
+  async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+    const out: LlmModelInfo[] = []
+    for (const view of this.manager.agentViews()) {
+      const catalog = this.manager.agentCatalog(view.id)
+      if (catalog.nativeVisible !== true) continue
+      for (const variant of catalog.variants) {
+        out.push({
+          provider,
+          id: variant.id,
+          // `<agent> · <model>`: the host groups these under one `acp` provider,
+          // so two agents publishing the same value would be indistinguishable
+          // by name alone. Same convention as the seats' base entry.
+          name: `${catalog.title} · ${variant.name}`,
+          ...(variant.description === undefined ? {} : { description: variant.description }),
+        })
+      }
+    }
+    return out
   }
 
   async resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo> {

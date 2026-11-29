@@ -663,11 +663,26 @@ export function apply(ctx: Context, config?: unknown): void {
         // The route exists so the host's driver can reach this adapter at all:
         // `adapter.stream()` is the ONLY path by which anything lands in DSH's
         // session log, and the log is what the native chat plane renders from
-        // (see docs/acp-convergence.md §1.2-1.3). It deliberately advertises no
-        // models — nothing here is selectable in DSH's model catalog, and no
-        // surface in this bundle writes a `model/selection` for it.
+        // (see docs/acp-convergence.md §1.2-1.3). By default `listModels('acp')`
+        // advertises nothing; agents that explicitly opt into `nativeVisible`
+        // publish their `exposedModels`-filtered variants (advisory only).
         const handle = llmHandle.registerAdapter(['acp'], adapter)
-        return () => { handle() }
+        const emit = (ctx as unknown as { emit?: unknown }).emit
+        const unsubscribe = typeof emit === 'function'
+          ? hub.subscribe(event => {
+            if (
+              event.type === 'agent/exposure'
+              || event.type === 'catalog/updated'
+              || (event.type === 'agent/status' && event.state === 'stopped')
+            ) {
+              ;(emit as (this: Context, name: string, provider: string) => void).call(ctx, 'llm/models-updated', 'acp')
+            }
+          })
+          : undefined
+        return () => {
+          unsubscribe?.()
+          if (typeof handle === 'function') handle()
+        }
       },
       'dsh-ntr: acp llm adapter',
     )

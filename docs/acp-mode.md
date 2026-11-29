@@ -96,6 +96,8 @@ DSH 的"模式"就是 **agent preset**：一条 `@deepseek-ai/dsh-agent-preset` 
 - 宿主的 `session/select-model` 在写入前要过 `modelAvailable` 门禁（GUI 选择要求 provider/model 确切出现在可用目录里，否则 `session/model-unavailable`），而约束 8 要求 `listModels('acp') 返回空数组`——**实测报错 `session/model-unavailable: Select an available model before sending a message.` 正是这条链撞上的**，两边都不可能让步；
 - 宿主目录构建是 per-request 而非 per-session（`buildModelCatalog(ctx)` 不接 session id），所以"少列几个 provider"在宿主平面根本做不到，只能靠浏览器半区把原生模型座位遮蔽掉（`priority: -1` + `ensureSeatWins` 压 rank），那是一整层跨插件竞争。
 
+**【2026-11-29，issue #38】上面两条后果已分别被单独挡住，provider 路由轴本身没有回来**：目录门禁不再一律拒——勾选 `nativeVisible` 的 agent 会把 `exposedModels` 过滤后的变体广告进 DSH 自己的模型目录（`listModels('acp')`，id 形状 `agentId@choice`），宿主原生选择器与其它插件因此能看见并选中；全局默认模型那次写入由 `src/agent-default-model.ts` 的一行 if 挡住（`provider === 'acp'` 即 no-op，其余委托宿主自己的 `AgentDefaultModelConfig`）。两者都只做「别让别人的选择改掉不该改的状态」：目录仍然是 advisory（路由从不读它），选中也不把对话切成 NTR（没有工具目录，system prompt 也不是 ACP 的），已锁到别的 agent 的对话由 guard 报一次 `info` notice 拒绝（`agent_locked`）并写回路线。实现细节见 [AGENTS/state.md §4 / §5](../AGENTS/state.md) 与 [AGENTS/architecture.md §6](../AGENTS/architecture.md)。
+
 **保留下来的是 `useDirectory` 的解析纪律**：`ModelDirectoryResolver.directoryFor(sessionId)` 在会话运行期 scope 尚未物化时会 throw（真实实例实测：页面加载后约 0.2s 报 `cannot get property "remote.session" without inject`，命中的正是当台会话），这与"addressed subagent 会话被设计性拒绝"是完全不同的第二种失败。所以 `resolveDirectory` 必须有界重试、拿到目录即停——一次性 memo 会让整页 NTR 芯片永久消失。
 
 **【已退役，2026-10-18】「会话边界（Access mode）放在 NTR 芯片的菜单里」**：早年这一栏在底座菜单里，数据来自 `permissions` 投影，切换走 `SessionFace.command('/permission <preset>')`。现行实现里 `conversation.input.permission` 是一个 `single` 槽位，`createPermissionSeatClaim` 在 NTR 模式会话里占住并渲染 `null`——插件**不提供任何权限档切换面**，菜单里那一栏随之删除（`joinPermissionSelect` / `boundarySection` / `usePermissionSelect` 都已不存在）。读法按上面「仍然有效的边界」里那条执行。

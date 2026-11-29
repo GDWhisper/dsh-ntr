@@ -256,6 +256,7 @@ describe('acp-guard route selection', () => {
     const registry = routeBindingRegistry()
     registry.conversations.clear()
     registry.defaultModel = undefined
+    registry.noteNativeModelConflict = undefined
   })
 
   it('records the conversation binding as the host model selection on inbox insert', async () => {
@@ -341,5 +342,134 @@ describe('acp-guard route selection', () => {
       async () => ({ provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: 'high' }),
     )
     expect(resolved).toEqual({ provider: 'acp', model: 'beta@mock-model-b' })
+  })
+})
+
+/**
+ * A NATIVE model selection that named ANOTHER agent's `acp` model on a bound
+ * conversation. The host's own `session/select-model` writes a session's model
+ * route directly and knows nothing about the per-conversation agent lock, so a
+ * client reading DSH's global model catalog can do this (issue #38). The route
+ * is corrected either way — the bound agent's selection is written below — but
+ * the pick has to be REPORTED so the plugin can refuse it with the same
+ * `agent_locked` identity `bindChatAgent` uses.
+ */
+describe('acp-guard native cross-agent selection', () => {
+  afterEach(async () => {
+    const { routeBindingRegistry } = await import('../src/bridge.ts')
+    const registry = routeBindingRegistry()
+    registry.conversations.clear()
+    registry.defaultModel = undefined
+    registry.noteNativeModelConflict = undefined
+  })
+
+  /** Mount the guard and hand back its `agent/inbox/inserted` listener. */
+  async function insertedListener() {
+    const listeners = await mountGuardAll()
+    const inserted = listeners.get('agent/inbox/inserted')
+    if (inserted === undefined) throw new Error('guard registered no agent/inbox/inserted listener')
+    return inserted.listener
+  }
+
+  it('reports a pick of another agent\'s model and keeps the bound route', async () => {
+    const listener = await insertedListener()
+    const { routeBindingRegistry } = await import('../src/bridge.ts')
+    routeBindingRegistry().conversations.set('dsh-lock-1', 'alpha@mock-model-a')
+    const note = vi.fn()
+    routeBindingRegistry().noteNativeModelConflict = note
+    const select = vi.fn()
+    // What the host's `session/select-model` left on the session: a route naming
+    // a DIFFERENT agent than the one this conversation is bound to.
+    const current = vi.fn(() => ({ provider: 'acp', model: 'beta@mock-model-b' }))
+    listener({ agent: { session: { id: 'dsh-lock-1' }, model: { select, current } } })
+
+    // Reported with the session and the rejected model, so the plugin can apply
+    // the lock check (it owns the lock; this row only sees the route).
+    expect(note).toHaveBeenCalledWith('dsh-lock-1', 'beta@mock-model-b')
+    // And the route is still the bound agent's: the TURN must not move.
+    expect(select).toHaveBeenCalledWith({ provider: 'acp', model: 'alpha@mock-model-a' })
+  })
+
+  it('accepts a re-selection of the SAME agent\'s model', async () => {
+    const listener = await insertedListener()
+    const { routeBindingRegistry } = await import('../src/bridge.ts')
+    routeBindingRegistry().conversations.set('dsh-lock-2', 'alpha@mock-model-a')
+    const note = vi.fn()
+    routeBindingRegistry().noteNativeModelConflict = note
+    const select = vi.fn()
+    listener({
+      agent: {
+        session: { id: 'dsh-lock-2' },
+        model: { select, current: () => ({ provider: 'acp', model: 'alpha@mock-model-b' }) },
+      },
+    })
+    expect(note).not.toHaveBeenCalled()
+    expect(select).toHaveBeenCalledWith({ provider: 'acp', model: 'alpha@mock-model-a' })
+  })
+
+  it('says nothing about a non-ACP selection, an unbound conversation or a bare agent id', async () => {
+    const listener = await insertedListener()
+    const { routeBindingRegistry } = await import('../src/bridge.ts')
+    const registry = routeBindingRegistry()
+    registry.conversations.set('dsh-lock-3', 'alpha')
+    const note = vi.fn()
+    registry.noteNativeModelConflict = note
+
+    // A native provider's model: not ours, and the plugin has no opinion.
+    listener({
+      agent: {
+        session: { id: 'dsh-lock-3' },
+        model: { select: vi.fn(), current: () => ({ provider: 'deepseek-official', model: 'deepseek-v4' }) },
+      },
+    })
+    // The bare agent id of the bound agent (the "let the agent choose" route).
+    listener({
+      agent: { session: { id: 'dsh-lock-3' }, model: { select: vi.fn(), current: () => ({ provider: 'acp', model: 'alpha' }) } },
+    })
+    // No selection recorded at all.
+    listener({ agent: { session: { id: 'dsh-lock-3' }, model: { select: vi.fn(), current: () => undefined } } })
+    // A host whose `model.current` is missing entirely.
+    listener({ agent: { session: { id: 'dsh-lock-3' }, model: { select: vi.fn() } } })
+    expect(note).not.toHaveBeenCalled()
+  })
+
+  it('reports a pick of another agent\'s model on agent/inbox/claimed too', async () => {
+    const listeners = await mountGuardAll()
+    const claimed = listeners.get('agent/inbox/claimed')
+    if (claimed === undefined) throw new Error('guard registered no agent/inbox/claimed listener')
+    const { routeBindingRegistry } = await import('../src/bridge.ts')
+    routeBindingRegistry().conversations.set('dsh-lock-claimed', 'alpha@mock-model-a')
+    const note = vi.fn()
+    routeBindingRegistry().noteNativeModelConflict = note
+    const select = vi.fn()
+    claimed.listener({
+      agent: {
+        session: { id: 'dsh-lock-claimed' },
+        model: { select, current: () => ({ provider: 'acp', model: 'beta@mock-model-b' }) },
+      },
+    })
+    expect(note).toHaveBeenCalledWith('dsh-lock-claimed', 'beta@mock-model-b')
+    expect(select).toHaveBeenCalledWith({ provider: 'acp', model: 'alpha@mock-model-a' })
+  })
+
+  it('never breaks the step when the reporting seam is absent or hostile', async () => {
+    const listener = await insertedListener()
+    const { routeBindingRegistry } = await import('../src/bridge.ts')
+    const registry = routeBindingRegistry()
+    registry.conversations.set('dsh-lock-4', 'alpha')
+    // No seam installed at all (an older plugin half): the route rollback is the
+    // only handling, exactly as before.
+    registry.noteNativeModelConflict = undefined
+    expect(() => listener({
+      agent: { session: { id: 'dsh-lock-4' }, model: { select: vi.fn(), current: () => ({ provider: 'acp', model: 'beta@x' }) } },
+    })).not.toThrow()
+
+    // A seam that throws must not eat the route write either.
+    registry.noteNativeModelConflict = () => { throw new Error('boom') }
+    const select = vi.fn()
+    expect(() => listener({
+      agent: { session: { id: 'dsh-lock-4' }, model: { select, current: () => ({ provider: 'acp', model: 'beta@x' }) } },
+    })).not.toThrow()
+    expect(select).toHaveBeenCalledWith({ provider: 'acp', model: 'alpha' })
   })
 })

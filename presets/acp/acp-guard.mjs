@@ -127,6 +127,15 @@
  * behavior. `BINDING_KEY` is a hand-copy discipline with `ACP_ROUTE_BINDING_KEY`
  * in src/bridge.ts (tests/register.spec.ts asserts the two see one registry).
  *
+ * A NATIVE CROSS-AGENT SELECTION IS REFUSED, NOT ADOPTED (fifth duty, inside the
+ * route one): the host's own `session/select-model` writes a session's model
+ * route directly and knows nothing about the per-conversation agent lock, so a
+ * client reading DSH's global model catalog can name `otherAgent@choice` on a
+ * conversation already locked to another agent. Writing the bound agent's route
+ * back — which this row does on every wake anyway — is what keeps the TURN on
+ * the right agent; the added step reports the pick so the plugin announces the
+ * refusal once, with the same `agent_locked` identity `bindChatAgent` uses.
+ *
  * Deliberately dependency-free: this file is loaded by the harness's Loader as
  * the preset declaration's `dsh-ntr/acp-guard` row (see acp.patch.yml), and it
  * needs nothing but the `ctx` it is handed and node builtins. Keeping it that
@@ -183,6 +192,27 @@ const BACKGROUND_REPORT_FORM = 'notice'
 
 /** The source kinds a proposed step keeps (see the module header). */
 const KEPT_SOURCES = new Set(['user', 'tool'])
+
+/**
+ * The provider id every ACP route is written under — hand copy of the literal
+ * `AcpLlmAdapter` is registered with in src/index.ts (`registerAdapter(['acp'])`).
+ * The route duty already writes it; naming it here keeps the new conflict check
+ * from growing a second bare string.
+ */
+const ACP_PROVIDER = 'acp'
+
+/**
+ * Split an adapter model id into its agent id — hand copy of `splitAdapterModelId`
+ * in src/impl/catalog.ts (this preset row is a separate module instance the
+ * Loader mounts without imports, same discipline as `ACP_TOOL_CALL_NAME`).
+ * `@` is the separator because agent ids are restricted to `[a-z0-9._-]`, so an
+ * agent id can never contain one and the FIRST `@` is always the boundary.
+ */
+function agentIdOfModel(model) {
+  if (typeof model !== 'string') return undefined
+  const at = model.indexOf('@')
+  return at <= 0 ? model : model.slice(0, at)
+}
 
 /**
  * Whether this message is the plugin's own idle-drain wake — and ONLY that.
@@ -263,6 +293,16 @@ function fixesRouteBeforeRequest(agent) {
  * Record the conversation's adapter route as the host's model selection, so
  * `preStep` captures it (see the module header). No-op on hosts without
  * `agent.model` — the `agent/request` rewrite carries those.
+ *
+ * THIRD DUTY — refuse a NATIVE cross-agent selection: the host's own
+ * `session/select-model` RPC writes the session's model route directly and knows
+ * nothing about the per-conversation agent lock, so a client reading DSH's
+ * global model catalog can name `otherAgent@choice` on a conversation that
+ * already ran its first turn on another agent. The route is corrected here
+ * anyway (the bound agent's route is written below, which is what keeps the TURN
+ * on the right agent); what this adds is telling the plugin, so the refusal is
+ * announced once with the same `agent_locked` identity `bindChatAgent` uses
+ * instead of leaving two sources of truth quietly disagreeing.
  */
 function selectBoundRoute(agent) {
   try {
@@ -270,10 +310,33 @@ function selectBoundRoute(agent) {
     const sessionId = agent?.session?.id
     const model = boundModelFor(typeof sessionId === 'string' ? sessionId : undefined)
     if (model === undefined) return
-    agent.model.select({ provider: 'acp', model })
+    noteForeignSelection(agent, sessionId, model)
+    agent.model.select({ provider: ACP_PROVIDER, model })
   } catch {
     // A selection bug must never break the step: the host's route check turns
     // a missing selection into a loud, attributable failure instead.
+  }
+}
+
+/**
+ * Report a native selection that named ANOTHER agent's `acp` model, when the
+ * conversation is bound to a different one. Read defensively throughout: a
+ * missing `model.current`, a non-object selection or a foreign provider all mean
+ * "not an ACP route we own" and say nothing.
+ */
+function noteForeignSelection(agent, sessionId, boundModel) {
+  try {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    const current = agent?.model?.current?.()
+    if (current === null || typeof current !== 'object') return
+    if (current.provider !== ACP_PROVIDER) return
+    const picked = current.model
+    if (typeof picked !== 'string' || picked === '') return
+    if (agentIdOfModel(picked) === agentIdOfModel(boundModel)) return
+    const registry = globalThis[BINDING_KEY]
+    registry?.noteNativeModelConflict?.(sessionId, picked)
+  } catch {
+    // A reporting bug must never break the step either.
   }
 }
 

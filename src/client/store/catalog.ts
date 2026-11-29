@@ -203,4 +203,25 @@ export class CatalogService {
       throw error
     }
   }
+
+  /**
+   * Persist the native-selector visibility switch for one agent — whether DSH's
+   * own model catalog (and every other plugin reading it) advertises this
+   * agent's models. Lightweight like {@link setAutoDiscoverModels}: no process
+   * restart, and the current selection is left exactly as it is. Off is the
+   * default, so only the explicit opt-in is ever stored.
+   */
+  async setNativeVisible(agentId: string, nativeVisible: boolean): Promise<void> {
+    try {
+      await this.host.call('agent/set-native-visible', { agentId, nativeVisible })
+      await this.host.resync()
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      const notice = msg.includes('unknown endpoint agent/set-native-visible')
+        ? this.host.label('宿主服务运行着旧版本代码，请在终端重启 dsh web 服务以启用原生选择器可见性。', 'Host running older version. Please restart dsh web to enable native-selector visibility.')
+        : msg
+      this.host.mutate({ notice })
+      throw error
+    }
+  }
 }

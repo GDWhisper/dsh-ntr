@@ -106,6 +106,14 @@ export function AgentRow({
     setForm(prev => ({ ...prev, autoDiscoverModels: serverAutoDiscover }))
   }, [serverAutoDiscover])
 
+  // Same deal for native-selector visibility: it saves itself through
+  // `agent/set-native-visible`, so the host answer is the truth and the form
+  // must follow it (a later full save carries the field).
+  const serverNativeVisible = detected.currentConfig?.nativeVisible === true
+  useEffect(() => {
+    setForm(prev => (prev.nativeVisible === serverNativeVisible ? prev : { ...prev, nativeVisible: serverNativeVisible }))
+  }, [serverNativeVisible])
+
   const serverSkillsMcp = detected.currentConfig?.skillsMcpEnabled !== false
   useEffect(() => {
     // Same deal for the per-agent `dsh-skills` checkbox: it is edited through
@@ -473,6 +481,8 @@ export function AgentRow({
               onExposedChange={exposed => patch({ exposed })}
               autoDiscover={form.autoDiscoverModels}
               onAutoDiscoverChange={autoDiscoverModels => patch({ autoDiscoverModels })}
+              nativeVisible={form.nativeVisible}
+              onNativeVisibleChange={nativeVisible => patch({ nativeVisible })}
               isDefault={isDefault}
             />
           </section>

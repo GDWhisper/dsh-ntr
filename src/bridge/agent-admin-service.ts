@@ -287,6 +287,12 @@ export class AgentAdminService {
     if (def.sharedMcpEnabled === undefined && this.host.defOf(def.id)?.sharedMcpEnabled === false) {
       def = { ...def, sharedMcpEnabled: false }
     }
+    // Same rule for native-selector visibility: the lightweight RPC can run
+    // while a save is queued, and an older browser bundle omits the field; an
+    // omitted key inherits a live opt-in. Clearing it is the RPC's job.
+    if (def.nativeVisible === undefined && this.host.defOf(def.id)?.nativeVisible === true) {
+      def = { ...def, nativeVisible: true }
+    }
     // Same rule for the default chat mode. The lightweight RPC is usable while
     // a save is queued, and an older browser bundle does not carry the field;
     // an omitted key inherits the live value. Clearing it is the RPC's job.
@@ -381,6 +387,37 @@ export class AgentAdminService {
     if (autoDiscoverModels) delete def.autoDiscoverModels
     else def.autoDiscoverModels = false
     this.host.persistAgents()
+    this.host.publishCatalog(agentId, false)
+  }
+
+  /**
+   * Toggle whether this agent's models are advertised in DSH's own model
+   * catalog (the host's native selector, and every other plugin reading
+   * `ctx.llm.listModels()`). Lightweight like {@link setAutoDiscoverModels}:
+   * the def is mutated in place (live bridges share the object) and persisted;
+   * no process is restarted.
+   *
+   * The mirror image of `setAutoDiscoverModels`: OFF is the default, so only
+   * the explicit opt-in (`true`) is written to the file and turning it off
+   * DELETES the key.
+   */
+  async setNativeVisible(agentId: string, nativeVisible: boolean): Promise<void> {
+    const def = this.host.defOf(agentId)
+    if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    const previous = def.nativeVisible
+    if (nativeVisible) def.nativeVisible = true
+    else delete def.nativeVisible
+    // STRICTLY persisted, like `setSkillsMcp`: the user is waiting on this
+    // click, and answering "saved" while the next boot reads the old value would
+    // leave the models visibly missing (or visibly leaking) after a restart. The
+    // in-place edit is rolled back on failure, so no split state survives.
+    try {
+      this.host.persistAgents(true)
+    } catch (error) {
+      if (previous === undefined) delete def.nativeVisible
+      else def.nativeVisible = previous
+      throw error
+    }
     this.host.publishCatalog(agentId, false)
   }
 

@@ -399,6 +399,10 @@ export class ModelCatalogService {
       // then write the stale value back).
       skillsMcpEnabled: def.skillsMcpEnabled !== false,
       sharedMcpEnabled: def.sharedMcpEnabled !== false,
+      // Same reason, for the native-selector visibility switch: an open card
+      // must see the flip land, and a later `agent/save` must not write the
+      // stale value back. Only the explicit opt-in is carried.
+      ...(def.nativeVisible === true ? { nativeVisible: true } : {}),
       // Same reason as the skills flag: an open card patches its definition
       // copy from this frame, and the composer's pre-first-message mode
       // fallback reads the same field.
@@ -552,10 +556,10 @@ export class ModelCatalogService {
   /**
    * The ACP model surface for ONE agent — the seats' own list (see
    * `AgentCatalogResult`). This is what the chat composer's ACP cluster and the
-   * ACP-mode model seat render; DSH's native selector has no ACP entries at all
-   * (`AcpLlmAdapter.listModels` advertises nothing), because the host builds one
-   * global provider catalog with no per-session seam and every session would
-   * then be offered ACP agents as if they were just another model.
+   * ACP-mode model seat render; DSH's native selector advertises nothing by
+   * default (`AcpLlmAdapter.listModels` only lists agents that opt into
+   * `nativeVisible`), because the host builds one global provider catalog with
+   * no per-session seam and every session would then see those entries.
    *
    * The filter is DEFAULT-OPEN: an agent with no `exposedModels` offers every
    * model it publishes, so a freshly configured agent's chip menu works on
@@ -637,6 +641,9 @@ export class ModelCatalogService {
       },
       variants,
       probed: entry !== undefined,
+      // Only the explicit opt-in is carried, so a missing field means the agent
+      // is NOT in DSH's own catalog (see `AgentCatalogResult.nativeVisible`).
+      ...(def.nativeVisible === true ? { nativeVisible: true } : {}),
       ...(reasoning !== undefined ? { reasoning } : {}),
       ...(Object.keys(reasoningByModel).length === 0 ? {} : { reasoningByModel }),
       // The agent's OWN current model, so the model chip has something to show

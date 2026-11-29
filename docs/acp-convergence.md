@@ -41,6 +41,12 @@ requireModel()  ← 唯一调用者 selectModel()   （asar 内两处定义、�
 **结论：ACP 会话从来不需要走 `selectModel`。** 这正是本轮 `session/model-unavailable` 的根因——
 问题不在"目录门禁太严"，而在"我们根本没有必要去敲那道门"。
 
+> **【2026-11-29，issue #38 补记】** 第 3 步（污染全局默认）已由 `src/agent-default-model.ts`
+> 包住宿主 `AgentDefaultModelConfig.saveSelection` 挡住：`provider === 'acp'` 时返回已 resolve 的
+> promise（no-op），其余原样委托。于是**别人**（读 DSH 全局目录的客户端）敲这道门不再有全局副作用，
+> 插件自己依旧不敲——第 1、2 两步的门禁与解析对 opt-in agent 放行（`nativeVisible`，advisory），
+> 而路由仍由 `resolveModel` / `prepareCall` 独治。
+
 ### 1.2 主聊天平面是节点注册表，不是扁平词表
 
 主平面由 `UiConversation.events`（`ConversationEventRegistry`）驱动，每类内容一个
@@ -657,6 +663,13 @@ replaceRisk:  "shadows-shipped-ui"
 于是 ACP 会话里那个座位是**双重错位**：它列的是 DSH 全量 provider（与 `agent/catalog` 无关，
 在上面选什么都不会影响对端 agent），而且**它点得动**——点了就写
 `agentDefaultModel.saveSelection()`，污染全局默认模型，正是 §2.2 判定「不存在了」的那个问题。
+
+> **【2026-11-29，issue #38 补记】** 「点得动」的全局副作用已消（同上，`dsh-ntr/agent-default-model`
+> 的一行 if）。对 opt-in agent，这个座位现在还会真的列出 `agentId@choice` 行——选它只让
+> `provider:'acp'` 的 id 过目录门禁并落成该会话的模型路由，**不**把对话切成 NTR（无工具目录、
+> system prompt 也不是 ACP 的）；已锁到别的 agent 的对话由 `SessionRegistryService.refuseNativeModelConflict`
+> 报一次 `info` notice 拒绝（`agent_locked`），路线由 guard 写回。遮蔽机制不需要为此复活：
+> 原生座位仍然原样可见，被改的只是「它点下去会发生什么」。
 
 **收敛消除的是「ACP 会话*必须*写路由才能发消息」，没有消除「UI 上还有一个能写路由的入口」。**
 

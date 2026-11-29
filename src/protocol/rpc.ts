@@ -75,6 +75,14 @@ export interface AgentSavePayload {
   exposedModels?: string[]
   /** Opt out of auto-discovery with `false`; absent keeps the default (on). See {@link AcpAgentDef.autoDiscoverModels}. */
   autoDiscoverModels?: boolean
+  /**
+   * Advertise this agent's models in DSH's own model catalog. Carried ONLY so a
+   * full save cannot wipe it: the settings form never edits it
+   * (`agent/set-native-visible` does), but `validateAgentDef` rebuilds the
+   * definition from this payload, so an omitted field would silently hide the
+   * agent's models again. Absent = not advertised (the default).
+   */
+  nativeVisible?: boolean
   /** Absent → keep the host default (30 minutes); `0` = never release. */
   idleTimeoutMs?: number
   /** MCP servers to connect to, in the normalized shape. See {@link AcpAgentDef.mcpServers}. */

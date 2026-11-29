@@ -15,6 +15,10 @@
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"
     },
+    "./agent-default-model": {
+      "types": "./lib/types/agent-default-model.d.ts",
+      "default": "./lib/agent-default-model.js"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
     "./acp-guard": "./presets/acp/acp-guard.mjs",

@@ -577,6 +577,7 @@ export class AcpStore {
     return this.catalogService.setAutoDiscoverModels(agentId, autoDiscoverModels)
   }
 
+  async setNativeVisible(agentId: string, nativeVisible: boolean): Promise<void> { return this.catalogService.setNativeVisible(agentId, nativeVisible) }
   async setAgentSkillsMcp(agentId: string, skillsMcpEnabled: boolean): Promise<void> { return this.agentAdminService.setAgentSkillsMcp(agentId, skillsMcpEnabled) }
   async setAgentSharedMcp(agentId: string, sharedMcpEnabled: boolean): Promise<void> { return this.agentAdminService.setAgentSharedMcp(agentId, sharedMcpEnabled) }
 
@@ -1331,7 +1332,7 @@ export class AcpStore {
         const sharedMcpOff = event.sharedMcpEnabled === false
         const detectedAgents = this.state.detectedAgents.map(info => {
           if (info.id !== event.agentId || info.currentConfig === undefined) return info
-          const currentConfig = { ...info.currentConfig, exposedModels, autoDiscoverModels: event.autoDiscoverModels, skillsMcpEnabled: skillsMcpOff ? false : undefined, sharedMcpEnabled: sharedMcpOff ? false : undefined }
+          const currentConfig = { ...info.currentConfig, exposedModels, autoDiscoverModels: event.autoDiscoverModels, skillsMcpEnabled: skillsMcpOff ? false : undefined, sharedMcpEnabled: sharedMcpOff ? false : undefined, nativeVisible: event.nativeVisible }
           if (event.defaultMode === undefined) delete currentConfig.defaultMode
           else currentConfig.defaultMode = event.defaultMode
           return { ...info, currentConfig }

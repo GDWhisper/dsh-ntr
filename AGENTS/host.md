@@ -44,11 +44,12 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
 
 **宿主审批服务不再是协作方**：权限询问全部走插件自己的 `PermissionLedger` 管线，`approval` 不再被探测或调用（`agents` 只服务于 §3 的 idle-drain 唤醒，与审批无关）；宿主的审批策略（`ask` / `never`）不再作用于 ACP 询问，`approval/asked|decided` 也不再为 ACP 询问写入（接受的取舍）。见 [permissions.md](./permissions.md)。
 
-## 4. 不碰宿主的模型层
+## 4. 模型层隔离与被动接缝
 
-插件不读 `modelDirectories`、不走 `session/selectModel`、不写全局默认模型、不广告 ACP 模型。`session/chat-bind` 等 RPC 只写插件自己的映射；guard 在唤醒前用 `agent.model.select()` 把绑定记成该会话的模型选择（宿主 0.2.2+ 的 step preparation 会先固定路由），老宿主才用 `agent/request` waterfall 改写（见 [architecture.md §3](./architecture.md)）。
+插件主动面上仍不读 `modelDirectories`、不走 `session/selectModel`、不写全局默认模型。`session/chat-bind` 等 RPC 只写插件自己的映射；guard 在唤醒前用 `agent.model.select()` 把绑定记成该会话的模型选择（宿主 0.2.2+ 的 step preparation 会先固定路由），老宿主才用 `agent/request` waterfall 改写（见 [architecture.md §3](./architecture.md)）。
 
-- `AcpLlmAdapter.listModels('acp')` 必须返回空数组；ACP 模型面走 `agent/catalog`（见 [state.md §4](./state.md)）。
+- `AcpLlmAdapter.listModels('acp')` 默认返回空数组；只有显式勾选 `nativeVisible` 的 agent 才把 `exposedModels` 过滤后的变体广告到宿主全局目录（advisory，路由从不读它；目录变化由 `src/index.ts` 发出 `llm/models-updated('acp')`），ACP 自己的模型面依旧走 `agent/catalog`（见 [state.md §4 / §5](./state.md)）。
+- 宿主的 `session/select-model` 顺带调用 `ctx.agentDefaultModel.saveSelection()`，由 `src/agent-default-model.ts`（`dsh-ntr/agent-default-model`）在 `provider === 'acp'` 时拦截为 no-op（见 [architecture.md §6](./architecture.md)）。
 - 已退役的默认模型守卫、路由强制、目录重试机制不要带回来，见 [retired.md](./retired.md)。
 
 ## 5. 宿主升级排查

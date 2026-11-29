@@ -55,6 +55,19 @@ export interface AcpRouteBindingRegistry {
   /** Bare agent id served when a conversation carries no explicit binding (`undefined`: no rewrite). */
   defaultModel?: string
   /**
+   * Report a NATIVE model selection that named ANOTHER agent's `acp` model on a
+   * conversation this plugin has bound. The guard calls it (fire and forget,
+   * inside its own try/catch) from the route duty, right before it writes the
+   * bound agent's route back; the plugin then decides whether the pick was
+   * refused and announces it once.
+   *
+   * Installed by `BridgeManager`, never by this module: the refusal needs the
+   * conversation lock and the event stream, both of which live there. Absent on
+   * an older plugin half, which leaves the guard's route rollback as the only
+   * handling — exactly the behaviour before this seam existed.
+   */
+  noteNativeModelConflict?: (dshSessionId: string, model: string) => void
+  /**
    * Wait for a call's output to land (the plugin's implementation, shared via
    * the registry so the preset's separate module instance can reach it). The
    * guard's virtual tools call this when the host loop executes a card whose

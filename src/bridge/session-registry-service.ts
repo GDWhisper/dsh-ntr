@@ -22,7 +22,7 @@
  * `bridge.ts`.
  */
 import type { EventHub } from '../impl.ts'
-import { AcpError } from '../impl.ts'
+import { AcpError, splitAdapterModelId } from '../impl.ts'
 import type {
   AcpAgentDef,
   AcpConversationChoice,
@@ -32,13 +32,20 @@ import type {
 } from '../protocol.ts'
 import type { PersistedChatSession } from './types.ts'
 import { isPerSessionAgent } from './identity.ts'
+import { routeBindingRegistry } from './registries.ts'
 import { forkRowInfo, persistedChatSession, snapshot } from './shape.ts'
 import { isSettling, lifecycleOf } from './session-lifecycle.ts'
 import type { LiveSession } from './turn-stream.ts'
 
+/**
+ * How many refused native selections are remembered. A bound, not a cache: it
+ * only has to outlast the two listeners of one wake, and a conversation that
+ * keeps re-picking must not grow the set without limit.
+ */
+const REFUSED_NATIVE_SELECTION_MAX = 64
+
 /** The subagent rows the chat-session view attaches and the close paths drop. */
-export interface SessionRegistrySubagents {
-  /** The conversation's external-worker records, attached to every row as-is. */
+export interface SessionRegistrySubagents {  /** The conversation's external-worker records, attached to every row as-is. */
   recordsFor(dshSessionId: string): readonly SubagentRecord[] | undefined
   /** Destroy a conversation's records when its last ACP session goes away. */
   forget(dshSessionId: string): void
@@ -110,8 +117,34 @@ export class SessionRegistryService {
    * conversation↔agent mapping, never a DSH model route (see `bindChatAgent`).
    */
   private readonly chatAgentIntent = new Map<string, AcpConversationChoice>()
+  /**
+   * The native `acp` selections already refused with one notice, keyed
+   * `<session>\0<model>` (see {@link refuseNativeModelConflict}).
+   */
+  private readonly refusedNativeSelections = new Set<string>()
+  private readonly noteConflict: (dshSessionId: string, model: string) => void
 
-  constructor(private readonly host: SessionRegistryHost) {}
+  constructor(private readonly host: SessionRegistryHost) {
+    // The preset guard is a SEPARATE module instance the Loader mounts without
+    // imports, so the one thing it needs that is not plain data — the lock-aware
+    // refusal of a native cross-agent selection — arrives as a registry
+    // callback. Installed HERE, next to the lock it judges, rather than on the
+    // manager: the guard seam belongs to whichever owner has the answer.
+    // Re-installed per construction, so a hot reload's new service takes the
+    // seam over from the disposed one.
+    const noteConflict = (dshSessionId: string, model: string): void => {
+      this.refuseNativeModelConflict(dshSessionId, model)
+    }
+    this.noteConflict = noteConflict
+    routeBindingRegistry().noteNativeModelConflict = noteConflict
+  }
+
+  /** Detach the route-binding conflict hook if this instance still owns it. */
+  dispose(): void {
+    if (routeBindingRegistry().noteNativeModelConflict === this.noteConflict) {
+      routeBindingRegistry().noteNativeModelConflict = undefined
+    }
+  }
 
   /**
    * The persisted pick map, shared BY REFERENCE with `ChatChoiceService`:
@@ -460,6 +493,60 @@ export class SessionRegistryService {
   }
 
   /**
+   * Refuse a NATIVE model selection that named ANOTHER agent's `acp` model on a
+   * conversation this plugin has locked.
+   *
+   * WHY THIS EXISTS: the host's own `session/select-model` RPC knows nothing
+   * about the per-conversation lock. It writes the session's model route
+   * directly, so a client reading DSH's global model catalog (a fully custom
+   * mobile UI among them) can name `otherAgent@choice` on a conversation that
+   * already ran its first turn on another agent — and the two would then each
+   * hold a different answer about who serves the next message.
+   *
+   * The route itself is already corrected: the preset guard writes the bound
+   * agent's route back on the wake seam (`selectBoundRoute`), so the TURN never
+   * runs on the other agent. What was missing is telling anybody, which is what
+   * this does — the same refusal identity and wording `bindChatAgent` /
+   * `setChatSessionModel` use (`agent_locked`), delivered the way this plugin
+   * reports every refused pick: ONE `info`-level notice (switching agents is not
+   * an error; see AGENTS.md rule 27).
+   *
+   * Called from the guard through the shared route-binding registry, so it must
+   * never throw: the guard's own try/catch would swallow it and the route would
+   * still be corrected, but a throw here would also drop the notice.
+   *
+   * NOTHING is written: no lock, no pick, no route. A conversation with no lock
+   * yet is not refused — it may still be pointed at another agent through its
+   * own picker.
+   */
+  refuseNativeModelConflict(dshSessionId: string, model: string): void {
+    if (dshSessionId === '') return
+    const lockedTo = this.lockedAgentFor(dshSessionId)
+    if (lockedTo === undefined) return
+    // A model id names its agent, so this is an agent switch by another name.
+    // The locked agent's own model (or its bare id) is a re-selection, not one.
+    if (splitAdapterModelId(model).agentId === lockedTo) return
+    // One notice per distinct `(session, model)` pick (cleared when the session
+    // is forgotten on rollback/close): both listeners of one wake
+    // (`inbox/inserted` + `inbox/claimed`) report the same pick, and repeated
+    // wakes against an unchanged route must not spam the log.
+    const key = `${dshSessionId}\u0000${model}`
+    if (this.refusedNativeSelections.has(key)) return
+    this.refusedNativeSelections.add(key)
+    while (this.refusedNativeSelections.size > REFUSED_NATIVE_SELECTION_MAX) {
+      const oldest = this.refusedNativeSelections.keys().next().value
+      if (oldest === undefined) break
+      this.refusedNativeSelections.delete(oldest)
+    }
+    this.host.hub.broadcast({
+      type: 'agent/notice',
+      agentId: lockedTo,
+      level: 'info',
+      text: `acp: conversation is locked to agent "${lockedTo}" once its first turn has started; the pick of agent "${splitAdapterModelId(model).agentId}" was ignored (agent_locked)`,
+    })
+  }
+
+  /**
    * Undo the provisional lock of a first turn that delivered nothing, and drop
    * the failed session with it.
    *
@@ -521,7 +608,13 @@ export class SessionRegistryService {
           break
         }
       }
-      if (!stillOwned) this.host.subagents.forget(dshSessionId)
+      if (!stillOwned) {
+        this.host.subagents.forget(dshSessionId)
+        const prefix = `${dshSessionId}\u0000`
+        for (const key of this.refusedNativeSelections) {
+          if (key.startsWith(prefix)) this.refusedNativeSelections.delete(key)
+        }
+      }
     }
     // The disk record goes with it: a closed session is destroyed, not parked,
     // and must not come back on the next boot (constraint 10).

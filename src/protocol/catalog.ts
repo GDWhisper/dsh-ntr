@@ -116,6 +116,19 @@ export interface AgentCatalogResult {
   /** Agent display name (`title` ?? id). */
   title: string
   /**
+   * Whether this agent's models are advertised in DSH's OWN model catalog
+   * (`AcpAgentDef.nativeVisible`), so the host's native selector and other
+   * plugins can see and select them. Absent = not advertised, which is the
+   * default: the opt-in is per agent and explicit.
+   *
+   * The NTR seats never read this — they are the plugin's own surface and show
+   * an agent's models whatever the global catalog does. It exists so the one
+   * consumer that builds the global `acp` provider list
+   * (`AcpLlmAdapter.listModels`) can ask through the same per-agent read the
+   * seats use, instead of a second roster walk.
+   */
+  nativeVisible?: boolean
+  /**
    * The bare-`agentId` entry: the route that means "let the agent choose its own
    * model". Its `name` spells out the model that route CURRENTLY resolves to
    * (`<agent> · <model>`) — the bare route is not a model, so naming it after the

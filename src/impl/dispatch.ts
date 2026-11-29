@@ -129,6 +129,13 @@ export interface AcpManager {
   /** Toggle auto-discovery of newly published models. Must not restart the agent. */
   setAutoDiscoverModels?(agentId: string, autoDiscoverModels: boolean): Promise<void>
   /**
+   * Advertise (or hide) this agent's models in DSH's own model catalog, so the
+   * host's native selector and other plugins can see and select them. In-place
+   * definition edit: must not restart the agent and must not go through
+   * `agent/save`. See {@link AcpAgentDef.nativeVisible}.
+   */
+  setNativeVisible?(agentId: string, nativeVisible: boolean): Promise<void>
+  /**
    * Opt ONE agent out of (or back into) the built-in `dsh-skills` MCP server.
    * In-place definition edit + strict persist: must not restart the agent and
    * must not go through `agent/save`. See {@link AcpAgentDef.skillsMcpEnabled}.
@@ -787,6 +794,17 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
           return fail('bad_payload', 'acp: autoDiscoverModels must be a boolean')
         }
         await manager.setAutoDiscoverModels?.(agentId, autoDiscoverModels)
+        return ok({ done: true })
+      }
+      case 'agent/set-native-visible': {
+        const agentId = str(body, 'agentId', 64)
+        // Strictly a boolean: the switch is stored as an explicit opt-in, so a
+        // missing / string / null value has no "false-like" reading — it is bad
+        // input and must not write.
+        if (typeof body.nativeVisible !== 'boolean') {
+          return fail('bad_payload', 'acp: nativeVisible must be a boolean')
+        }
+        await manager.setNativeVisible?.(agentId, body.nativeVisible)
         return ok({ done: true })
       }
       case 'agent/set-skills-mcp': {

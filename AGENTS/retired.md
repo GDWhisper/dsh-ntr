@@ -69,7 +69,10 @@
 ### 约束 22：默认模型守卫与路由强制
 
 - **退役**：`AcpDefaultModelGuard` / `reconcileDefaultModel` / `lastNativeRoute` / `settleAcpRoute` / `watchRoute` / `routeAttempts` / `routeNotices` / `acpRouteTarget` / `selectAcpRoute` / `setDefaultModelGuard` / `wireDefaultModelGuard`；RPC `model/get-default` / `model/set-default` / `model/reconcile-default`。
-- **仍然有效**：`defaultAgentId`（插件私有状态）；`session/chat-bind` / `chat-model-set` / `chat-effort-set` / `chat-mode-set`；删除 agent 清空默认指针；严禁 `directory.select` / `selectModel`。见 [architecture.md §3、§6](./architecture.md) 与 [state.md §3](./state.md)。
+- **仍然有效**：`defaultAgentId`（插件私有状态）；`session/chat-bind` / `chat-model-set` / `chat-effort-set` / `chat-mode-set`；删除 agent 清空默认指针；插件自己的面严禁 `directory.select` / `selectModel`。见 [architecture.md §3、§6](./architecture.md) 与 [state.md §3](./state.md)。
+- **部分松绑（2026-11-29，issue #38）**：上面那串幽灵符号依旧不许回来——重新引入的是一根**更窄**的轴，且两个旧后果都被单独挡住：
+  - `nativeVisible`（per-agent opt-in，缺省关）让 `listModels('acp')` 对勾选的 agent 广告变体。目录门禁不再是「一律拒」，但目录本身依旧是 advisory，路由（`resolveModel` / `prepareCall` / `resolveAdapterModel`）从不读它，NTR 面仍然只借显示层。见 [state.md §4](./state.md)。
+  - 宿主 `session/select-model` 会写全局默认模型这个后果，由 `src/agent-default-model.ts` 的一行 if 挡住（`provider === 'acp'` 即 no-op，其余委托给宿主自己的 `AgentDefaultModelConfig`）。**不是**重建 `AcpDefaultModelGuard`：那一版自己持有路由状态、自己决定默认模型，这一版什么都不持有，只拒绝一次写入。见 [architecture.md §6](./architecture.md)。
 
 ### 委派返回上限（`maxOutputChars` / 「返回上限」滑块）
 
@@ -95,7 +98,8 @@ AcpModelSeat  AcpModelSeatShadow  AcpSeatProps  menuFor('seat')
 shouldShadowModelSeat  ensureSeatWins  seatBroken  dropSeat
 MODEL_SEAT_SHADOW_PRIORITY
 AcpDefaultModelGuard  reconcileDefaultModel  settleAcpRoute  watchRoute
-selectAcpRoute  setDefaultModelGuard  wireDefaultModelGuard
+selectAcpRoute  setDefaultModelGuard  wireDefaultModelGuard  lastNativeRoute
+routeAttempts  routeNotices  acpRouteTarget
 decidePermission  authorizeWrite  dshSessionPolicyOf  sandboxDenialMarker
 wireAccessMode  setSessionPolicyResolver  DshSessionPolicy
 PermissionMode  permissionDecision  agent/set-permission  def.permission

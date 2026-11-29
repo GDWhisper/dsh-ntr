@@ -36,6 +36,13 @@ export interface AgentForm {
   /** Auto-append models the agent newly publishes to {@link exposed}. */
   autoDiscoverModels: boolean
   /**
+   * Whether this agent's models are advertised in DSH's own model catalog.
+   * NOT edited here: the model card toggles it through the lightweight
+   * `agent/set-native-visible` RPC. It rides in the form only so a full save
+   * carries the current value instead of wiping it (see `buildPayload`).
+   */
+  nativeVisible: boolean
+  /**
    * The agent's default chat mode. Edited through the lightweight
    * `agent/set-default-mode` RPC, not through this form; it rides here only so
    * a full save carries the current value instead of wiping it.
@@ -145,6 +152,9 @@ export function initialForm(detected: DetectedAgentInfo, activeAgent: AgentView 
     envRows: Object.entries(config?.env ?? {}).map(([key, value]) => ({ key, value })),
     exposed: config?.exposedModels === undefined ? undefined : [...config.exposedModels],
     autoDiscoverModels: config?.autoDiscoverModels !== false,
+    // Off is the default and the only state the file does not spell out, so an
+    // absent field seeds the form as off.
+    nativeVisible: config?.nativeVisible === true,
     defaultMode: config?.defaultMode ?? '',
     // The agent's OWN override only. The host's resolved value is NOT
     // written back here: it would freeze the global window into this
@@ -187,6 +197,9 @@ export function payloadEquals(payload: AgentSavePayload, current: AcpAgentDef): 
   if (mcpKey(payload.mcpServers) !== mcpKey(current.mcpServers)) return false
   if ((payload.defaultMode ?? '') !== (current.defaultMode ?? '')) return false
   if ((payload.autoDiscoverModels !== false) !== (current.autoDiscoverModels !== false)) return false
+  // Compared as an effective boolean: absent and `false` are both "not
+  // advertised", so a card that never touched the per-agent switch is not dirty.
+  if ((payload.nativeVisible === true) !== (current.nativeVisible === true)) return false
   // Compared as an effective boolean: absent and `true` are both "on", so a
   // card that never touched the per-agent switch is not dirty.
   if ((payload.skillsMcpEnabled !== false) !== (current.skillsMcpEnabled !== false)) return false
@@ -235,6 +248,10 @@ export function buildPayload(form: AgentForm, detected: DetectedAgentInfo, newCu
     // Auto-discovery is ON by default: only an unchecked switch records the
     // opt-out, otherwise a full save would silently re-enable it.
     ...(form.autoDiscoverModels ? {} : { autoDiscoverModels: false }),
+    // Native-selector visibility is OFF by default: only a checked switch
+    // records the opt-in, otherwise a full save would silently hide the agent's
+    // models from DSH's own catalog again.
+    ...(form.nativeVisible ? { nativeVisible: true } : {}),
     // `''` sends nothing: the host then applies its own default.
     ...(idleRaw === '' || !idleValid(idleRaw) ? {} : { idleTimeoutMs: Number(idleRaw) }),
     // The MCP list is OPTIONAL: absent = the agent connects only to the

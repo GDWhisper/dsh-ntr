@@ -56,7 +56,8 @@ export interface AcpAgentDef {
    * variants still resolve and stream (see `agent/catalog`).
    *
    * ACP models are deliberately absent from DSH's native model selector — see
-   * {@link AgentCatalogResult} for why that is structural, not cosmetic.
+   * {@link AgentCatalogResult} for why that is structural, not cosmetic — unless
+   * the agent opts in with {@link AcpAgentDef.nativeVisible}.
    */
   exposedModels?: string[]
   /**
@@ -73,6 +74,30 @@ export interface AcpAgentDef {
    * `agent/save`, which restarts the process for connection changes.
    */
   autoDiscoverModels?: boolean
+  /**
+   * Whether this agent's {@link exposedModels}-filtered models are ADVERTISED in
+   * DSH's own model catalog, so the host's native model selector (and every
+   * other plugin reading `ctx.llm.listProviders()` / `listModels()`) can see
+   * and select them. Unset / `false` is the default and changes nothing.
+   *
+   * WHY IT IS OPT-IN PER AGENT: `buildModelCatalog(ctx)` is global and takes no
+   * session id, so one agent's rows appear in EVERY conversation's native
+   * selector — including the ones with no ACP agent behind them. That is a
+   * product decision with a visible cost, not a default.
+   *
+   * WHAT SELECTING ONE THERE DOES: it makes `provider: 'acp'` model ids pass the
+   * host's catalog gate and resolve through {@link AcpLlmAdapter} — nothing
+   * more. It does NOT put that conversation on the ACP preset: no tool
+   * registry, no ACP system prompt, no ACP seats. The conversation's own agent
+   * binding (`bindChatAgent`) still decides who serves the turn, and a
+   * conversation locked to another agent refuses the pick (see
+   * `BridgeManager.noteNativeModelConflict`).
+   *
+   * Flipped from the settings card's lightweight `agent/set-native-visible`
+   * RPC — never by `agent/save`, which restarts the process for connection
+   * changes. Only the explicit opt-in (`true`) is persisted.
+   */
+  nativeVisible?: boolean
   /**
    * How long this agent's process may sit READY with no live session and
    * nothing in flight before the host releases it (kills the child). Unset →
