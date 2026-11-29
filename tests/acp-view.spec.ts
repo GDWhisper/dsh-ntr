@@ -1269,6 +1269,9 @@ describe('NTR message-actions stylesheet (acp-ui.tsx STYLE)', () => {
   it('the hide block actually hides, and the copy button is never named', () => {
     // The hide declaration lives inside the one selector list above.
     expect(acpUiSource.match(/display: none !important;/g) ?? []).toHaveLength(1)
+    // In NTR mode, the host's native ContextMeter is also hidden so it cannot
+    // duplicate AcpContextMeter once `resolveModel` declares a contextWindow.
+    expect(acpUiSource).toContain('html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[aria-haspopup="dialog"]) { display: none; }')
     // The label closest to ours in the DOM (复制 / Copy) must never be hidden:
     // a rule keyed on it would break the one host action NTR keeps.
     expect(acpUiSource).not.toContain('aria-label="复制"')

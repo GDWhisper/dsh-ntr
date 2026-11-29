@@ -37,6 +37,21 @@ import { isPerSessionAgent } from './identity.ts'
 import { legacyFallback, pluginStateDir, stateDirExplicit } from './state-paths.ts'
 
 /**
+ * Fallback context window advertised on `resolveModel()` for ACP routes.
+ *
+ * Non-NTR presets (such as `standard`, where `nativeVisible` lets a client
+ * select `acp/...` from DSH's model selector) mount `@deepseek-ai/dsh-compaction-basic`,
+ * whose model-switch check rejects any target whose `resolveModelInfo()` omits
+ * `context` (`compaction-basic: no context capacity ...; configure contextWindow
+ * on that adapter model`) and requires `contextWindow > maxTokens +
+ * headroomTokens (65,536)` with `retainTokens < thresholdTokens`. ACP
+ * `configOptions` do not publish per-model context windows before a turn, so
+ * advertising DSH's standard 1M window (matching `dsh-llm-deepseek`) satisfies
+ * the check across all ACP routes.
+ */
+export const DEFAULT_ACP_CONTEXT_WINDOW = 1_048_576
+
+/**
  * Catalog schema the persisted file was written with. Bumped when a parser
  * gains a category, so a cache written by an older build is KNOWN to be
  * incomplete — a persisted `{model, thought}` catalog from v1 would otherwise
@@ -709,6 +724,7 @@ export class ModelCatalogService {
     if (def === undefined) {
       throw new AcpError('unknown_model', `acp: model "${model}" is unavailable: agent "${agentId}" is not configured`)
     }
+    const context = { contextWindow: DEFAULT_ACP_CONTEXT_WINDOW }
     const title = def.title ?? def.id
     if (choice === undefined || choice === '') {
       const reasoning = this.reasoningMeta(agentId)
@@ -717,13 +733,14 @@ export class ModelCatalogService {
         id: model,
         name: title,
         description: `ACP Agent: ${def.command} ${(def.args ?? []).join(' ')}`.trim(),
+        context,
         ...(reasoning !== undefined ? { reasoning } : {}),
       }
     }
     const modelChoice = this.catalogs.get(agentId)?.catalog.model?.choices.find(c => c.value === choice)
     if (modelChoice === undefined) {
       // Stale variant (agent dropped the model): degrade instead of throwing.
-      return { provider, id: model, name: model }
+      return { provider, id: model, name: model, context }
     }
     // Only THIS model's observed levels. A model nobody has seen has none
     // here, exactly like the composer's "unknown" card — borrowing the
@@ -733,6 +750,7 @@ export class ModelCatalogService {
       provider,
       id: model,
       name: `${title} · ${modelChoice.name}`,
+      context,
       ...(modelChoice.description !== undefined ? { description: modelChoice.description } : {}),
       ...(reasoning !== undefined ? { reasoning } : {}),
     }

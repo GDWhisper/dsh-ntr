@@ -150,4 +150,21 @@ describe("DSH's own model catalog for the acp provider", () => {
       await manager.shutdownAll()
     }
   })
+
+  it('reports a positive contextWindow on resolveModel and prepareCall so non-NTR compaction-basic allows model switches', async () => {
+    const { manager, adapter } = await boot({ nativeVisible: true }, {})
+    try {
+      // Bare agent id, known variant, and stale variant must all pass LlmRuntime's
+      // integer contextWindow validation and exceed compaction-basic's 65,536 headroom.
+      for (const model of ['shown', 'shown@mock-model-a', 'shown@mock-model-b', 'shown@stale-model']) {
+        const resolved = await adapter.resolveModel('acp', model)
+        expect(Number.isInteger(resolved.context?.contextWindow)).toBe(true)
+        expect(resolved.context?.contextWindow).toBeGreaterThan(65_536)
+        const prepared = await adapter.prepareCall('acp', model)
+        expect(prepared.model.context?.contextWindow).toBe(resolved.context?.contextWindow)
+      }
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
 })

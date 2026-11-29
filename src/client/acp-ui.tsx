@@ -781,6 +781,10 @@ const STYLE = `
 .ntr-acp-meter-track { fill: none; stroke: var(--dsw-alias-border-l3, #e5e7eb); stroke-width: 2px; }
 .ntr-acp-meter-fill { fill: none; stroke: var(--dsw-alias-label-tertiary, #9ca3af); stroke-width: 2px; stroke-linecap: round; }
 .ntr-acp-meter-percent { color: inherit; }
+/* In NTR mode, AcpContextMeter owns the composer dock's context ring; hide the
+   host's native ContextMeter (which now sees request/context.contextWindow
+   needed by non-NTR compaction-basic) without affecting ActivityPill or AcpContextMeter. */
+html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[aria-haspopup="dialog"]) { display: none; }
 /* The lock hand-off (src/client/agent-lock-anim.ts): the outgoing agent base
    breaks into debris for 460ms, then the edge tag condenses from the same
    particles. Both halves read one shared clock in that module; these durations
