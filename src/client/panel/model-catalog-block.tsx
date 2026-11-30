@@ -37,8 +37,8 @@ function armModelIdMarquee(row: HTMLElement): void {
 }
 
 /**
- * Model / thought-level catalog display plus the native-selector visibility
- * filter, as a two-pane transfer list: every known model on the left, the
+ * Model / thought-level catalog display plus the per-agent auto-discovery
+ * policy, as a two-pane transfer list: every known model on the left, the
  * selection that reaches the NTR surfaces on the right. Unset is the
  * default-open state (every published model is offered), and an explicitly
  * empty selection is a legitimate state (base entry only) — edits save
@@ -66,8 +66,6 @@ export function ModelCatalogBlock({
   onExposedChange,
   autoDiscover,
   onAutoDiscoverChange,
-  nativeVisible,
-  onNativeVisibleChange,
   isDefault,
 }: {
   agentId: string
@@ -79,9 +77,6 @@ export function ModelCatalogBlock({
   onExposedChange: (next: string[] | undefined) => void
   autoDiscover: boolean
   onAutoDiscoverChange: (next: boolean) => void
-  /** Whether DSH's own model catalog advertises this agent's models. */
-  nativeVisible: boolean
-  onNativeVisibleChange: (next: boolean) => void
   isDefault: boolean
 }) {
   const ui = useUi(acp)
@@ -94,8 +89,6 @@ export function ModelCatalogBlock({
   // silently, and a "saving" render here made the row wrap and snap back
   // (user report, 2026-10-21). The guard only prevents double-submits.
   const autoDiscoverBusy = useRef(false)
-  // In-flight native-visibility toggle, same ref discipline.
-  const nativeVisibleBusy = useRef(false)
   // Latest host-confirmed filter: the rollback target when a save fails.
   const serverValue = useRef(exposed)
   serverValue.current = detected.currentConfig?.exposedModels
@@ -171,21 +164,6 @@ export function ModelCatalogBlock({
       setSaveError(error instanceof Error ? error.message : String(error))
     } finally {
       autoDiscoverBusy.current = false
-    }
-  }
-
-  const toggleNativeVisible = async (next: boolean): Promise<void> => {
-    if (nativeVisibleBusy.current) return
-    nativeVisibleBusy.current = true
-    onNativeVisibleChange(next)
-    setSaveError(undefined)
-    try {
-      await acp.setNativeVisible(agentId, next)
-    } catch (error) {
-      onNativeVisibleChange(!next)
-      setSaveError(error instanceof Error ? error.message : String(error))
-    } finally {
-      nativeVisibleBusy.current = false
     }
   }
 
@@ -323,26 +301,6 @@ export function ModelCatalogBlock({
         </label>
         <span className="dwa-setting-copy">
           {acp.label('已收窄列表时，新增模型自动加入已选；默认全部可用状态不受影响。', 'After you narrow the list, new models join the selection automatically; the unset default already offers them.')}
-        </span>
-      </div>
-      <div className="dwa-inline-setting">
-        <label
-          className="dwa-switch"
-          title={acp.label(
-            '开启后，本 Agent 在右侧勾选的模型会进入 DSH 的原生模型选择器（其他插件读的同一份目录），所有对话都能看到并选中——不只是本 Agent 的对话。选中只是让 provider 为 acp 的模型 id 能解析，并不会把那个对话切成 NTR 模式：那里没有工具目录，system prompt 也不是 ACP 的。已锁定到其他 Agent 的对话会拒绝这次选择。',
-            'When on, the models checked on the right appear in DSH\'s own model selector (the same catalog other plugins read), so every conversation can see and pick them — not just this agent\'s. Picking one only lets a provider:"acp" model id resolve; it does NOT put that conversation into NTR mode: no tool registry there, and the system prompt is not the ACP one. A conversation already locked to another agent refuses the pick.',
-          )}
-        >
-          <input
-            type="checkbox"
-            checked={nativeVisible}
-            onChange={e => void toggleNativeVisible(e.target.checked)}
-            style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
-          />
-          {acp.label('原生模型选择器可见', 'Visible in native model selector')}
-        </label>
-        <span className="dwa-setting-copy">
-          {acp.label('让本 Agent 的模型进入 DSH 原生模型选择器；所有对话可见，但选中不等于切入 NTR 模式。', 'Advertise this agent\'s models in DSH\'s native selector; visible to every conversation, but picking one is not switching into NTR mode.')}
         </span>
       </div>
       {saveError !== undefined && <div className="dwa-error" style={{ marginTop: 4 }}>{saveError}</div>}

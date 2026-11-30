@@ -2,6 +2,7 @@
  * The body's connection side: the launch command, the workspace allow-list, the
  * env rows, the MCP list, and the save / test actions with their result block.
  */
+import { useEffect, useRef, useState } from 'react'
 import { formatCommandLine, splitCommandLine } from '../acp-ui.tsx'
 import type { AcpStore } from '../store.ts'
 import { isAntigravityCommand, type ActiveTurnView, type DetectedAgentInfo } from '../../protocol.ts'
@@ -93,6 +94,25 @@ export function AgentDetails({
     ? acp.label('填整条命令，例如：codebuddy --acp', 'Type the whole command, e.g. codebuddy --acp')
     : `${acp.label('程序', 'Program')}: ${parsedCommand.command}`
       + (parsedCommand.args.length === 0 ? '' : `　${acp.label('参数', 'Arguments')}: ${parsedCommand.args.join(' ')}`)
+  const nativeVisibleBusy = useRef(false)
+  const [nativeVisibleError, setNativeVisibleError] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    setNativeVisibleError(undefined)
+  }, [detected.currentConfig?.nativeVisible])
+  const toggleNativeVisible = async (next: boolean): Promise<void> => {
+    if (nativeVisibleBusy.current) return
+    nativeVisibleBusy.current = true
+    patch({ nativeVisible: next })
+    setNativeVisibleError(undefined)
+    try {
+      await acp.setNativeVisible(detected.id, next)
+    } catch (error) {
+      patch({ nativeVisible: !next })
+      setNativeVisibleError(error instanceof Error ? error.message : String(error))
+    } finally {
+      nativeVisibleBusy.current = false
+    }
+  }
   return (
     <div>
       <div hidden={advancedOpen}>
@@ -240,6 +260,46 @@ export function AgentDetails({
       </div>
 
       {!newCustom && isConfigured && <AgentDefaultMode acp={acp} agentId={detected.id} />}
+
+      {!newCustom && isConfigured && (
+        <div className="dwa-form-row" style={{ flexDirection: 'column', gap: 6 }}>
+          <div className="dwa-inline-setting" style={{ flexWrap: 'wrap' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <label
+                className="dwa-switch"
+                title={acp.label(
+                  '实验性兼容功能：开启后，本 Agent 在「模型」页签中勾选的模型会进入 DSH 原生模型选择器（供移动端等外部界面调用），所有对话都能看到并选中。选中不会切入 NTR 模式：没有 ACP / 命令与技能菜单、没有智能体 Mode 与 NTR 视图、标准模式超长切模型仍受宿主压缩限制。已锁定到其他 Agent 的对话会拒绝这次选择。',
+                  'Experimental compatibility feature: when on, models checked under the Models tab appear in DSH\'s native model selector (for mobile/external UIs) across every conversation. Picking one does NOT switch to NTR mode: no ACP / commands or skills menu, no agent Mode or NTR view tab, and non-NTR model switches past the compaction threshold still fail. Conversations locked to another agent refuse the pick.',
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={form.nativeVisible}
+                  onChange={e => void toggleNativeVisible(e.target.checked)}
+                  style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
+                />
+                {acp.label('原生模型选择器可见', 'Visible in native model selector')}
+              </label>
+              <span className="dwa-badge dwa-badge-warn">{acp.label('实验性', 'Experimental')}</span>
+            </div>
+            <span className="dwa-setting-copy">
+              {acp.label(
+                '实验性兼容功能（供移动端等外部界面调用）：所有对话可见，但不会切入 NTR 模式，能力受限。',
+                'Experimental compatibility feature (for external/mobile UIs): visible everywhere, does not enter NTR mode, partial support.',
+              )}
+            </span>
+          </div>
+          {form.nativeVisible && (
+            <div className="dwa-deadline-warn" style={{ marginTop: 2 }}>
+              {acp.label(
+                '实验性兼容限制：仅提供基础对话与审批。不支持 ACP 原生 / 命令与技能菜单（/compact 等重名命令会被宿主拦截）、智能体 Mode 切换及 NTR 过程视图；非 NTR 模式下超长对话（默认约 83.8 万 tokens 后）切模型仍会受宿主压缩机制拦截。完整功能请使用 NTR 模式。',
+                'Experimental compatibility limits: basic chat and approvals only. ACP / commands & skills (host names like /compact are intercepted), agent Mode, and the NTR view tab are unavailable; in non-NTR modes, switching models past the host compaction threshold (~838K tokens by default) is still blocked. Use NTR mode for full support.',
+              )}
+            </div>
+          )}
+          {nativeVisibleError !== undefined && <div className="dwa-error">{nativeVisibleError}</div>}
+        </div>
+      )}
 
       <div className="dwa-form-row">
         <div className="dwa-form-col">

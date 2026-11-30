@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { category, click, detail, expectHiddenButMounted, mountPanel, payloads, textbox } from './harness.ts'
 
@@ -148,6 +148,35 @@ describe('AcpSettingsSection editing', () => {
     expect(payloads(fixture, 'agent/save')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
     expect(payloads(fixture, 'agent/stop')).toEqual([])
+  })
+
+  it('marks nativeVisible as experimental and shows its compatibility limits when enabled', async () => {
+    const fixture = await mountPanel()
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await detail('高级')
+    expect(screen.queryByText(/实验性兼容限制/)).toBeNull()
+
+    const box = screen.getByRole('checkbox', { name: '原生模型选择器可见' }) as HTMLInputElement
+    expect(within(box.closest('.dwa-inline-setting') as HTMLElement).getByText('实验性')).toBeDefined()
+    expect(box.checked).toBe(false)
+    await click(box)
+    expect(payloads(fixture, 'agent/set-native-visible')).toEqual([{ agentId: 'codebuddy', nativeVisible: true }])
+    expect(box.checked).toBe(true)
+    expect(screen.getByText(/实验性兼容限制：仅提供基础对话与审批/)).toBeDefined()
+
+    await click(box)
+    expect(payloads(fixture, 'agent/set-native-visible')).toEqual([
+      { agentId: 'codebuddy', nativeVisible: true },
+      { agentId: 'codebuddy', nativeVisible: false },
+    ])
+    expect(box.checked).toBe(false)
+    expect(screen.queryByText(/实验性兼容限制/)).toBeNull()
+    expect(payloads(fixture, 'agent/save')).toEqual([])
+    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await click(screen.getByRole('button', { name: '添加智能体' }))
+    await detail('高级', 'Oh My Pi')
+    expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
   })
 
   it('persists the plugin default and appearance through their own RPCs', async () => {
