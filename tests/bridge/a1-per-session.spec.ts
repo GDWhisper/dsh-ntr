@@ -1,8 +1,10 @@
 import { tmpdir } from 'node:os'
+import { type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AcpLlmAdapter, AgentBridge, bridgeKey, BridgeManager, type BridgeTuning, isPerSessionAgent, perSessionLaunchArgs, perSessionLaunchEnv } from '../../src/bridge.ts'
+import { waitForChildExit } from '../../src/bridge/process.ts'
 import { type AcpAgentDef, type AcpEvent, type AgentCatalogResult, type ChatSessionView, type StreamChunk } from '../../src/protocol.ts'
 import { AcpError, dispatchRpc, EventHub } from '../../src/impl.ts'
 import { def, hostLoopTurn, isAlive, killTestProcessTree, until } from './harness.ts'
@@ -50,7 +52,10 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
       catalog,
       close: async () => {
         await manager.shutdownAll()
-        rmSync(dir, { recursive: true, force: true })
+        // Windows holds a killed child's handles a moment longer; `force`
+        // does not wait for them, so the retry is the suite's standard
+        // treatment for the EPERM that follows.
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       },
     }
   }
@@ -70,7 +75,7 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
       catalog: harness.catalog,
       close: async () => {
         await manager.shutdownAll()
-        rmSync(harness.dir, { recursive: true, force: true })
+        rmSync(harness.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       },
     }
   }
@@ -419,12 +424,29 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
       detached.sessions.delete(sessionId as string)
       expect(record?.acpSessionId).toBeDefined()
       detached.acpIndex.delete(record?.acpSessionId as string)
+      // Capture the child HANDLE before the kill: the bridge drops it inside
+      // its own teardown.
+      const childHandle = (holder as unknown as { child?: ChildProcess }).child
+      expect(childHandle?.pid).toBe(pid)
+      // Kill the way the product disposes of a child (`disposeChild`): tree
+      // attempt, then the direct handle kill as the backstop that spawns
+      // nothing — a lone `taskkill` is itself a process whose spawn failure
+      // `killTestProcessTree` swallows silently.
       killTestProcessTree(pid)
-      await until(() => !isAlive(pid))
-      // The OS probe answers before the child's `exit` handler runs: wait for the
-      // holder to record the death, otherwise the state assertion below races the
-      // bridge's own teardown (and would read the stale `ready`).
-      await until(() => chatBridge(harness, 'a1-orphan')?.state === 'stopped')
+      try {
+        childHandle?.kill('SIGKILL')
+      } catch { /* already gone */ }
+      // Wait on the HANDLE's exit event, never a bare pid poll:
+      // `process.kill(pid, 0)` keeps answering "alive" when Windows recycles
+      // the pid inside the window (the suite churns ~150 processes per run) —
+      // how this case hung with its child long dead. Budget is a failure
+      // bound, not a speed assertion: taskkill lands in ~1 s idle, 17 s under
+      // a loaded full-suite run.
+      const exited = await waitForChildExit(childHandle as ChildProcess, 30_000)
+      expect(exited).toBe(true)
+      // The bridge's own exit listener ran first (registered at spawn), so
+      // this is only the defensive ordering wait for a slower teardown.
+      await until(() => chatBridge(harness, 'a1-orphan')?.state === 'stopped', 5_000)
       expect(internals.registry.dshSessionMap.get(recordKey)?.lifecycle).toBe('live')
 
       const createdBefore = harness.events.filter(event => event.type === 'session/created').length

@@ -103,6 +103,15 @@ export async function settleTranscript(manager: BridgeManager, sessionId: string
  * bridge fork's process churn and the unit bucket's threads. 10 s is not a
  * budget for that, it is a coin flip. The call sites that already carried a
  * bound chose 15 s or 20 s for this reason; the default now agrees with them.
+ * Later full-suite runs measured the same probe at 17 s, so the 20 s default
+ * is the floor, not a ceiling: call sites on the raw-taskkill path name their
+ * own larger bound (see `a1-per-session`'s orphan case).
+ *
+ * Prefer a deterministic signal over this poll where one exists: a bare
+ * `process.kill(pid, 0)` keeps answering "alive" when Windows recycles the pid
+ * inside the window — the suite churns ~150 processes per run — which is how
+ * the orphan case hung with its child long dead. `waitForChildExit`
+ * (`src/bridge/process.ts`) waits on the child handle's exit event instead.
  *
  * The budget only ever matters when a condition is slow — a fast one returns
  * on its first poll — and no spec asserts that a condition FAILS to arrive, so

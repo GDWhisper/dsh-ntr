@@ -524,7 +524,10 @@ describe('windows shim launch', () => {
       expect(bridge.initResult?.agentInfo?.name).toBe('mock-acp-agent')
       await bridge.stop()
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      // Lingering-handle discipline: `stop` reaps the child, but Windows can
+      // hold its handles a moment longer, and a bare delete then fails the
+      // teardown with EPERM under load.
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   }, 30_000)
 
@@ -550,11 +553,16 @@ describe('windows shim launch', () => {
       // Killing only the direct child (what the old Windows branch did) would
       // leave this process running: `taskkill /T` must see the tree intact.
       killProcessTree(cmdPid as number)
-      // `taskkill` is a de-facto async kill — it is a process of its own, and it
-      // measured 1.1 s to land on an idle box, 2.2 s under process-creation
-      // pressure. The deadline below is a failure bound, not a speed assertion,
-      // so give the OS room instead of racing a loaded suite.
-      await until(() => !isAlive(grandchild), 20_000)
+      // `taskkill` is a de-facto async kill — it is a process of its own, and
+      // it measured 1.1 s to land on an idle box and 2.2 s under process-creation
+      // pressure. That budget is now stale: a full-suite run took the sibling
+      // raw-tree kill (a1-per-session) 17.3 s from kill to the liveness probe
+      // answering "dead", and THIS case blew the old 20 s bound. The sleeper is
+      // a GRANDCHILD — no handle of ours to await an exit event on, so the pid
+      // poll is the only signal available — and its budget is a failure bound,
+      // not a speed assertion: give the OS room instead of racing a loaded
+      // suite. A sleeper that never dies still fails, only later.
+      await until(() => !isAlive(grandchild), 30_000)
       expect(isAlive(grandchild)).toBe(false)
     } finally {
       // By pid, before the tree attempt: once cmd.exe is gone `taskkill /T`
@@ -567,9 +575,13 @@ describe('windows shim launch', () => {
         } catch { /* already gone */ }
       }
       if (child?.pid !== undefined) killProcessTree(child.pid)
-      rmSync(dir, { recursive: true, force: true })
+      // Same lingering-handle discipline as the shared harness: a failure path
+      // reaches this delete seconds after a kill, when Windows may still hold
+      // the tree's handles, and a bare `rmSync` then EPERMs ON TOP of the real
+      // failure (observed: the timed-out run above deleted into that error).
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
-  }, 30_000)
+  }, 40_000)
 })
 
 /**
@@ -703,7 +715,10 @@ describe('host shutdown (isolated managers)', () => {
       expect(afterResume.chatSessions?.[0]?.releasedAt).toBeUndefined()
     } finally {
       await restarted.shutdownAll()
-      rmSync(stateDir, { recursive: true, force: true })
+      // Same lingering-handle discipline as the other cleanups here: Windows
+      // can hold a killed child's handles a moment longer, and a bare delete
+      // then fails the teardown with EPERM.
+      rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   }, 30_000)
 
