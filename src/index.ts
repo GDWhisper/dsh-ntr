@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpLlmAdapter, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpSubagentProvider, BridgeManager, PLUGIN_VERSION, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpLlmAdapter, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpSubagentProvider, AcpVirtualToolRegistration, BridgeManager, PLUGIN_VERSION, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -412,6 +412,18 @@ export function apply(ctx: Context, config?: unknown): void {
     delegateRegistration.sync()
     return () => { delegateRegistration.dispose() }
   }, 'dsh-ntr: acp delegate registration')
+  // Conditional global registration for `dsh_ntr__acp_tool_call` on 0.2.2+
+  // hosts (`tools.resolve`): lets native-visible ACP sessions in non-NTR
+  // native-executor presets (such as `standard`) execute display cards
+  // instead of recording `UNKNOWN_TOOL`, while `when` keeps non-ACP steps clean.
+  const virtualToolRegistration = new AcpVirtualToolRegistration({
+    ctx,
+    notify: delegateNotify,
+  })
+  ctx.effect(() => {
+    virtualToolRegistration.sync()
+    return () => { virtualToolRegistration.dispose() }
+  }, 'dsh-ntr: acp virtual tool registration')
   if (typeof ctx.inject === 'function') {
     // Late subagent seam: register the provider AND re-judge the tool shell.
     ctx.inject(['subagents'], () => {
