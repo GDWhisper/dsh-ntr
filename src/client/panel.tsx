@@ -164,7 +164,7 @@ export function AcpSettingsSection(props: WithStore) {
 
       {ui.notice !== undefined && (
         <div className="dwa-card dwa-card-warn" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ flex: 1 }}>{ui.notice}</span>
+          <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{ui.notice}</span>
           <button type="button" className="dwa-btn dwa-btn-quiet" aria-label={acp.label('关闭通知', 'Dismiss notice')} onClick={() => acp.clearNotice()}>✕</button>
         </div>
       )}

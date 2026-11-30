@@ -161,6 +161,7 @@ export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) 
           ref={buttonRef}
           type="button"
           className="ntr-branch-action"
+          data-dsh-adapt="off"
           aria-label={branchLabel}
           aria-disabled={disabled || undefined}
           data-ntr-branch=""

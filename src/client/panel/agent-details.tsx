@@ -331,7 +331,7 @@ export function AgentDetails({
       </div>
 
       <div className="dwa-form-row" style={{ flexDirection: 'column', gap: 6 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <span className="dwa-form-label">{acp.label('环境变量', 'Environment Variables')}</span>
           <button
             type="button"
@@ -540,7 +540,7 @@ function WorkspaceBlock({
 }) {
   return (
     <div className="dwa-form-row" style={{ flexDirection: 'column', gap: 6 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <span className="dwa-form-label">{acp.label('工作空间根目录', 'Workspace Roots')}</span>
         <label className="dwa-hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
           <input
@@ -600,7 +600,7 @@ function WorkspaceBlock({
               </button>
             </div>
           ))}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <button
               type="button"
               className="dwa-btn dwa-btn-secondary"

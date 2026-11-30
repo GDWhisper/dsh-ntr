@@ -362,7 +362,7 @@ export function SaveGuardToast({ acp, usePanelInfo }: SaveGuardToastProps) {
             flexDirection: 'column',
             gap: 8,
             pointerEvents: 'none',
-            maxWidth: 'min(340px, calc(100vw - 40px))',
+            maxWidth: `min(340px, calc(100vw - ${String(corner.right + 20)}px))`,
             maxHeight: 'calc(100vh - 32px)',
             overflowY: 'auto',
           }}

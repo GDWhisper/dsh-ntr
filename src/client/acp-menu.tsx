@@ -53,17 +53,19 @@ export interface AcpMenuProps {
 export function placeMenu(
   trigger: { left: number; right: number; top: number; bottom: number },
   menu: { width: number; height: number },
-  viewport: { width: number; height: number },
+  viewport: { width: number; height: number; offsetLeft?: number; offsetTop?: number },
   gap = 8,
 ): { x: number; y: number } {
+  const vx = viewport.offsetLeft ?? 0
+  const vy = viewport.offsetTop ?? 0
   const x = Math.min(
-    Math.max(gap, trigger.right - menu.width),
-    Math.max(gap, viewport.width - menu.width - gap),
+    Math.max(vx + gap, trigger.right - menu.width),
+    Math.max(vx + gap, vx + viewport.width - menu.width - gap),
   )
   const above = trigger.top - menu.height - gap
-  let y = above >= gap ? above : trigger.bottom + gap
-  if (y + menu.height > viewport.height - gap) {
-    y = Math.max(gap, viewport.height - menu.height - gap)
+  let y = above >= vy + gap ? above : trigger.bottom + gap
+  if (y + menu.height > vy + viewport.height - gap) {
+    y = Math.max(vy + gap, vy + viewport.height - menu.height - gap)
   }
   return { x, y }
 }
@@ -179,16 +181,29 @@ export function AcpMenu({ model, anchor, searchable: forceSearch, onPick, onClos
     if (node === null || model === undefined) return
     const place = (): void => {
       try {
+        const doc = document.documentElement
+        // In a `dsh-go.chat` panel island, CSS flows the picker inline inside
+        // the scrollable sheet so upward/viewport placement cannot clip it.
+        if (doc.hasAttribute('data-dsh-go-island') && doc.getAttribute('data-dsh-go-island-form') === 'panel') {
+          node.style.transform = ''
+          return
+        }
         if (anchor === undefined || anchor === null || !anchor.isConnected) {
           node.style.transform = ''
           return
         }
         const menuRect = node.getBoundingClientRect()
         const triggerRect = anchor.getBoundingClientRect()
+        const vv = window.visualViewport
         const { x, y } = placeMenu(
           triggerRect,
           menuRect,
-          { width: window.innerWidth, height: window.innerHeight },
+          {
+            width: vv?.width ?? window.innerWidth,
+            height: vv?.height ?? window.innerHeight,
+            offsetLeft: vv?.offsetLeft ?? 0,
+            offsetTop: vv?.offsetTop ?? 0,
+          },
         )
         // Translate from wherever CSS parked the popup: the offset parent is
         // the platform's zero-height overlay anchor, so plain left/top would
@@ -200,7 +215,13 @@ export function AcpMenu({ model, anchor, searchable: forceSearch, onPick, onClos
     }
     place()
     window.addEventListener('resize', place)
-    return () => { window.removeEventListener('resize', place) }
+    window.visualViewport?.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('scroll', place)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('scroll', place)
+    }
   }, [model, anchor])
   useEffect(() => {
     if (model === undefined) return
@@ -221,8 +242,14 @@ export function AcpMenu({ model, anchor, searchable: forceSearch, onPick, onClos
       if (!(event.target instanceof Node)) return
       if (rootRef.current?.contains(event.target)) return
       // Clicking the composer card itself must not close the menu (the chips
-      // live there); everything else outside does.
+      // live there); everything else outside does. In a detached dsh-Go island,
+      // sibling chips live inside the shared island frame instead of [data-composer-card].
       if (rootRef.current?.closest('[data-composer-card]')?.contains(event.target) === true) return
+      if (
+        rootRef.current?.closest('[data-dsh-go-island~="frame"]')?.contains(event.target) === true
+        && event.target instanceof Element
+        && event.target.closest('.ntr-acp-chip') !== null
+      ) return
       onClose()
     }
     document.addEventListener('keydown', onKey, true)

@@ -533,10 +533,7 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   const alive = phase !== 'form' && agentTagAlive(bound, lockedTo)
   const halo = agentTagHaloPresentation(ui.tagHalo, alive)
   return (
-    <span
-      className={`ntr-acp-tag${phase === 'form' ? ' is-forming' : ''}${halo.classes}`}
-      style={halo.style}
-    >
+    <span className={`ntr-acp-tag${phase === 'form' ? ' is-forming' : ''}${halo.classes}`} data-dsh-adapt="off" style={halo.style}>
       <AcpChip {...agentTagChip(agentTitle, acp)}>
         {phase === 'form' && <AcpShatterParts mode="in" />}
       </AcpChip>
@@ -652,7 +649,7 @@ export function AcpSessionControls(props: AcpClusterProps) {
   // turn locks the conversation the base retires (2026-10-20) and the
   // model / thought pair inherits the right edge.
   return (
-    <span className="ntr-acp-cluster">
+    <span className="ntr-acp-cluster" data-dsh-adapt="off">
       {/* Immediately left of the model: the advanced base collects everything
           the agent publishes that is NOT one of the primary axes. */}
       {showAdvanced && (

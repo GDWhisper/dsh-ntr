@@ -185,6 +185,7 @@ const STYLE = `
 .dwa-input-mono, .dwa-mono { font-family: var(--ds-font-family-code, ui-monospace), SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .dwa-stderr { max-height: 120px; overflow: auto; font-family: monospace; font-size: var(--ntr-font-xs); white-space: pre-wrap; color: var(--ntr-warn); margin: 12px 0 0; }
 .dwa-default-hint { background: var(--dsw-alias-bg-layer-2, #f9fafb); border: var(--ntr-line); border-radius: var(--ntr-radius-sm); padding: 10px 12px; font-size: var(--ntr-font-sm); display: flex; align-items: center; justify-content: space-between; margin: 12px 0 14px; gap: 12px; }
+.dwa-default-hint code { overflow-wrap: anywhere; word-break: break-all; }
 .dwa-form-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: var(--ntr-line); flex-wrap: wrap; }
 .dwa-form-actions .dwa-btn-primary { min-width: 88px; }
 .dwa-save-confirm { margin-top: 12px; }
@@ -199,11 +200,11 @@ const STYLE = `
 .dwa-form-actions > .dwa-hint:last-child:not(:first-child) { width: 100%; }
 .dwa-menu-wrap { position: relative; }
 .dwa-menu-wrap > .dwa-btn { width: 32px; padding: 0; }
-.dwa-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 190px; border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); padding: 4px; display: flex; flex-direction: column; }
+.dwa-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 190px; max-width: calc(100vw - 24px); border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); padding: 4px; display: flex; flex-direction: column; }
 .dwa-menu-item { font: inherit; font-size: var(--ntr-font-sm); text-align: left; border: none; background: none; padding: 7px 10px; border-radius: 5px; cursor: pointer; color: inherit; }
 .dwa-menu-item:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
 .dwa-menu-item-danger { color: var(--ntr-danger); }
-.dwa-menu-confirm { display: flex; align-items: center; gap: 4px; padding: 4px; }
+.dwa-menu-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px; }
 .dwa-add-panel .dwa-agent-row { display: none; }
 .dwa-add-panel .dwa-agent-body { padding: 0 0 24px; }
 .dwa-add-panel .dwa-agent-card { border: 0; }
@@ -437,7 +438,14 @@ const STYLE = `
   .dwa-agent-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; }
   .dwa-agent-avatar { width: 32px; height: 32px; }
   .dwa-section-heading { flex-wrap: wrap; }
-  .dwa-tabs { gap: 20px; }
+  .dwa-tabs { gap: 16px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .dwa-tabs > button { flex: none; }
+  .dwa-tabs::-webkit-scrollbar { display: none; }
+  .dwa-health-status > span:last-child:not(:nth-child(2)) { padding-left: 0; border-left: 0; }
+  .dwa-log-row { flex-wrap: wrap; }
+  .dwa-mcp-host-row { flex-wrap: wrap; }
+  .dwa-model-pane-head { flex-wrap: wrap; }
+  .dwa-model-row-desc, .dwa-model-row-value { max-width: 34%; }
   .dwa-notice { flex-wrap: wrap; }
   .dwa-seg-wide > button { padding-inline: 5px; }
   .dwa-model-toolbar-actions { width: 100%; }
@@ -462,7 +470,10 @@ const STYLE = `
      need a smaller face before they can collide on a narrow panel. Labels
      sit at fixed rung fractions (tickLeft), so a shorter scale does not
      spread wider — the smaller face is what keeps neighbors apart. */
-  .dwa-deadline-ticks { font-size: 9px; }
+  .dwa-deadline-ticks { font-size: 8.5px; letter-spacing: -0.02em; }
+}
+@media (pointer: coarse) and (max-width: 640px) {
+  .dwa-input, .dwa-select { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dwa-root *, .dwa-root *::before, .dwa-root *::after { transition: none !important; }
@@ -475,6 +486,7 @@ const STYLE = `
 .dwa-mcp-host-list { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: var(--ntr-line-quiet); }
 .dwa-mcp-host-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--ntr-font-sm); }
 .dwa-mcp-host-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.dwa-mcp-host-name code { overflow-wrap: anywhere; word-break: break-all; }
 .dwa-mcp-host-transport { font-size: var(--ntr-font-xs); color: var(--ntr-muted); }
 .dwa-mcp-agents { margin-top: 20px; }
 .dwa-mcp-agents .dwa-skills-agents { margin-top: 0; }

@@ -202,6 +202,7 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
 
   return (
     <label
+      data-dsh-adapt="off"
       style={{ display: 'inline-flex', alignItems: 'center', fontSize: 12 }}
       // No visible "Agent mode" caption (user decision, 2026-10-17): the option
       // labels are the agent's own mode names (Plan / Accept edits / …), which

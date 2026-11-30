@@ -431,6 +431,7 @@ export function AcpToolRow(props: AcpToolRowProps) {
   return (
     <div
       className="ntr-tool-root"
+      data-dsh-adapt="off"
       data-category={model.category}
       data-tool={model.toolName ?? props.toolName}
       data-state={model.state}

@@ -265,15 +265,25 @@ export interface SubagentMenuPlacement {
  * Pure so the geometry is testable; the component feeds it the trigger rect.
  */
 export function placeSubagentMenu(
-  trigger: { left: number; bottom: number },
+  trigger: { left: number; top?: number; bottom: number },
   viewport: { width: number; height: number },
+  menuHeight = 0,
 ): SubagentMenuPlacement {
   const width = Math.max(0, Math.min(MENU_MAX_WIDTH, viewport.width - MENU_VIEWPORT_MARGIN * 2))
   const left = Math.min(
     Math.max(MENU_VIEWPORT_MARGIN, trigger.left),
     Math.max(MENU_VIEWPORT_MARGIN, viewport.width - width - MENU_VIEWPORT_MARGIN),
   )
-  return { left, top: trigger.bottom + 5, width }
+  let top = trigger.bottom + 5
+  if (menuHeight > 0 && top + menuHeight > viewport.height - MENU_VIEWPORT_MARGIN) {
+    const above = (trigger.top ?? trigger.bottom) - menuHeight - 5
+    const belowSpace = viewport.height - MENU_VIEWPORT_MARGIN - top
+    const aboveSpace = (trigger.top ?? trigger.bottom) - 5 - MENU_VIEWPORT_MARGIN
+    top = aboveSpace > belowSpace
+      ? Math.max(MENU_VIEWPORT_MARGIN, above)
+      : Math.max(MENU_VIEWPORT_MARGIN, viewport.height - menuHeight - MENU_VIEWPORT_MARGIN)
+  }
+  return { left, top, width }
 }
 
 /** Render the host's own trigger with the original props (strip this module's additions). */
@@ -404,19 +414,28 @@ function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
     const place = (): void => {
       const trigger = triggerRef.current
       if (trigger === null) return
-      setPlacement(placeSubagentMenu(trigger.getBoundingClientRect(), {
-        width: window.innerWidth,
-        height: window.innerHeight,
-      }))
+      const rect = trigger.getBoundingClientRect()
+      const vv = window.visualViewport
+      const viewport = {
+        width: vv?.width ?? window.innerWidth,
+        height: vv?.height ?? window.innerHeight,
+      }
+      const menu = menuRef.current
+      if (menu !== null) {
+        menu.style.width = `${String(placeSubagentMenu(rect, viewport).width)}px`
+      }
+      setPlacement(placeSubagentMenu(rect, viewport, menu?.getBoundingClientRect().height ?? 0))
     }
     place()
     window.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('resize', place)
     document.addEventListener('scroll', place, true)
     return () => {
       window.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('resize', place)
       document.removeEventListener('scroll', place, true)
     }
-  }, [open])
+  }, [open, rows.length])
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent): void => {
@@ -454,7 +473,7 @@ function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
     openSubagentDetail(sessionId, childId)
   }
   return (
-    <div className="ntr-acp-subagent-panel" ref={rootRef}>
+    <div className="ntr-acp-subagent-panel" data-dsh-adapt="off" ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
