@@ -2,6 +2,58 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.5.6] - 2026-11-30
+
+这一版给 ACP agent 加了可选的原生模型可见开关，修好标准模式下切换到 ACP 模型时的工具调用与上下文容量问题，并适配移动端与 dsh-Go 小窗布局。
+
+### 新增
+
+- **acp**：每个 agent 新增「原生模型可见」开关（默认关闭，位于设置页「高级」），开启后它的模型会出现在 DSH 原生模型目录中，供其它插件与自定义界面发现并选择；开关旁说明在非 NTR 预设下的能力限制，选中不会改动部署的全局默认模型。([e5ff7c1](https://github.com/GDWhisper/dsh-ntr/commit/e5ff7c1))
+
+### 改进
+
+- **ui**：NTR 界面适配移动端与 dsh-Go 小窗：流程标签与选择器不再被裁切，窄屏下的行与弹窗正常换行，「紧凑」行内控件不再被强制放大到 44px 触控尺寸。([1f12366](https://github.com/GDWhisper/dsh-ntr/commit/1f12366)) ([#20](https://github.com/GDWhisper/dsh-ntr/issues/20))
+
+### 修复
+
+- **acp**：通过 npx 等多入口启动器（如 Vite+）启动 agent 时保留调用时的可执行文件名，POSIX 上不再因解析软链接而启动失败。([e0413b6](https://github.com/GDWhisper/dsh-ntr/commit/e0413b6))
+- **acp**：在标准模式等非 NTR 预设里切换到 ACP 模型时，不再被压缩插件以缺少上下文容量为由拒绝；NTR 会话也不再叠加显示宿主原生的上下文占用环。([b5af0d6](https://github.com/GDWhisper/dsh-ntr/commit/b5af0d6))
+- **acp**：agy 父会话记录持续增长时，子智能体轮询不再被积压卡住，创建与完成标记能及时读到，委派不会一直挂起。([0b20d8b](https://github.com/GDWhisper/dsh-ntr/commit/0b20d8b))
+- **acp**：在标准模式等非 NTR 预设里选择 ACP 模型后，ACP 工具调用不再因工具未注册而全部失败。([b6d1206](https://github.com/GDWhisper/dsh-ntr/commit/b6d1206))
+- **acp**：DSH 原生模型选择器里的 ACP 行显示供应商名称 NTR，不再是协议名 ACP。([ce00c35](https://github.com/GDWhisper/dsh-ntr/commit/ce00c35))
+
+### 贡献者
+
+- [@unofn](https://github.com/unofn)（首次贡献）
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.5.5...v0.5.6
+
+---
+
+This release adds an optional native model visibility switch for ACP agents, fixes tool calls and context capacity when switching to ACP models in standard mode, and adapts the NTR layout to mobile screens and dsh-Go panel islands.
+
+### Added
+
+- **acp**: each agent gains a native model visibility switch (off by default, under the Advanced tab); when on, its models appear in DSH's native model catalog for other plugins and custom UIs to discover and select, and picking one never changes the deployment's global default model. ([e5ff7c1](https://github.com/GDWhisper/dsh-ntr/commit/e5ff7c1))
+
+### Improved
+
+- **ui**: NTR surfaces now fit mobile screens and dsh-Go panel islands: flow tags and pickers no longer clip, narrow rows and modals wrap cleanly, and compact inline controls keep their size instead of expanding to the 44px touch target. ([1f12366](https://github.com/GDWhisper/dsh-ntr/commit/1f12366)) ([#20](https://github.com/GDWhisper/dsh-ntr/issues/20))
+
+### Fixed
+
+- **acp**: agents launched through npx and other multicall launchers (such as Vite+) keep the executable name they were invoked by, so POSIX starts no longer fail on symlink resolution. ([e0413b6](https://github.com/GDWhisper/dsh-ntr/commit/e0413b6))
+- **acp**: switching to an ACP model in standard and other non-NTR presets is no longer rejected by the compaction plugin for a missing context capacity, and NTR conversations no longer stack the host's native context meter on top of their own. ([b5af0d6](https://github.com/GDWhisper/dsh-ntr/commit/b5af0d6))
+- **acp**: when an agy parent transcript keeps growing, subagent polling no longer gets stuck behind the backlog and reads creation and completion markers in time, so a dispatch does not stay pending. ([0b20d8b](https://github.com/GDWhisper/dsh-ntr/commit/0b20d8b))
+- **acp**: after selecting an ACP model in standard and other non-NTR presets, ACP tool calls no longer fail wholesale because the tool is unregistered. ([b6d1206](https://github.com/GDWhisper/dsh-ntr/commit/b6d1206))
+- **acp**: the ACP row in DSH's native model selector now shows NTR as its provider name instead of the protocol name ACP. ([ce00c35](https://github.com/GDWhisper/dsh-ntr/commit/ce00c35))
+
+### Contributors
+
+- [@unofn](https://github.com/unofn) (first contribution)
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.5.5...v0.5.6
+
 ## [0.5.5] - 2026-11-27
 
 这一版把热重载延迟提示收进正在运行的 NTR 会话，并修掉首条消息前选择的思考等级被 agent 配置更新覆盖的问题。
