@@ -13,8 +13,14 @@ import type { BridgeManager } from './manager.ts'
 export class AcpLlmAdapter implements LlmAdapterLike {
   constructor(private readonly manager: BridgeManager) {}
 
+  /**
+   * DSH's native model selector brands this route by `name`, not by `id`: the
+   * `acp` id is a routing literal (guards, the default-model veto and every
+   * `provider === 'acp'` check key on it) and must not move, so the NTR label
+   * the user sees in the selector lives here and only here.
+   */
   providerInfo(provider: string): LlmProviderInfo {
-    return { id: provider, name: 'ACP' }
+    return { id: provider, name: 'NTR' }
   }
 
   providerRetryPolicy(_provider: string): undefined {

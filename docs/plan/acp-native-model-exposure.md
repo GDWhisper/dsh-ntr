@@ -156,7 +156,7 @@ export class GuardedAgentDefaultModel extends Service {
 **关键设计约束**：
 - **只多一个 `if`，不重新实现保存逻辑**——原版 `AgentDefaultModelConfig` 作为内部委托对象完整复用（或直接 `extends` 并 `override saveSelection`，视 Cordis `Service` 基类的继承可行性选择），避免「等价替换未经验证」的风险在落地时真正发生。
 - **`currentSelection()` 零改动**——任何读默认模型的地方（设置页、会话初始化等）行为不变。
-- **判断字段用 `provider === 'acp'`**，不用 agent id 白名单，因为 dsh-ntr 所有 ACP 调用的 provider 固定是 `'acp'`（`AcpLlmAdapter` 的 `providerInfo()` 硬编码 `{ id: provider, name: 'ACP' }`），判断面最小、最不容易漏判。
+- **判断字段用 `provider === 'acp'`**，不用 agent id 白名单，因为 dsh-ntr 所有 ACP 调用的 provider 固定是 `'acp'`（`AcpLlmAdapter` 的 `providerInfo()` 返回 `{ id: provider, name: 'NTR' }`，id 是路由字面量、name 只是原生选择器的显示品牌），判断面最小、最不容易漏判。
 
 ### 3.3 新增的用户可控开关：「原生可见」
 

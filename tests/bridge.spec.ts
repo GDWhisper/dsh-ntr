@@ -182,7 +182,7 @@ describe('ACP bridge over stdio (mock agent)', () => {
 
   it('implements LlmAdapter: discovers models and streams a full turn over native chat chunks', async () => {
     const adapter = new AcpLlmAdapter(manager)
-    expect(adapter.providerInfo('acp')).toEqual({ id: 'acp', name: 'ACP' })
+    expect(adapter.providerInfo('acp')).toEqual({ id: 'acp', name: 'NTR' })
 
     // The route advertises NO models. That is the isolation guarantee: DSH
     // builds one global provider catalog with no per-session seam, so anything
