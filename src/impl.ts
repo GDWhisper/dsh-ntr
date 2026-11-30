@@ -111,10 +111,13 @@ export {
 // ---- Context compaction helpers ----
 
 export {
+  CompactionEnvelopeFilter,
   compactCompletionLine,
   compactionContentText,
+  compactionDisplayText,
   formatCompactionNotification,
   isCompactCommand,
+  stripCompactionEnvelope,
 } from './impl/compaction.ts'
 
 // ---- Prompt images and the forwarded prompt ----

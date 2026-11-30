@@ -7,6 +7,7 @@
 
 import type { AcpReleaseCause, ChatSessionView, SessionView } from "../../protocol.ts"
 import type { ChatRowFrame } from "./state.ts"
+import { stripCompactionEnvelope } from "../../impl/compaction.ts"
 
 export type Block =
   | { kind: 'user'; text: string }
@@ -357,7 +358,7 @@ export function foldUpdate(blocks: Block[], update: Record<string, unknown>): bo
     case 'compaction_update': {
       const compactionId = typeof update.compactionId === 'string' ? update.compactionId : ''
       const status = typeof update.status === 'string' && update.status !== '' ? update.status : 'unknown'
-      const summary = Array.isArray(update.summary) ? update.summary.map(chunkText).filter(Boolean).join('\n') : ''
+      const summary = stripCompactionEnvelope(Array.isArray(update.summary) ? update.summary.map(chunkText).filter(Boolean).join('\n') : '')
       const error = typeof update.error === 'string' ? update.error.trim() : ''
       const header = error !== '' ? `compaction (${status}): ${error}` : `compaction (${status})`
       const nextText = summary !== '' ? `${header}\n${summary}` : header
@@ -397,7 +398,7 @@ export function foldUpdate(blocks: Block[], update: Record<string, unknown>): bo
         const block = blocks[i]
         if (block?.kind !== 'event' || block.event !== 'compaction_update' || block.compactionId !== compactionId) continue
         const sep = block.text.includes('\n') ? '' : '\n'
-        blocks[i] = { ...block, text: `${block.text}${sep}${text}`, get raw() { return rawOf ??= jsonText(update) } }
+        blocks[i] = { ...block, text: stripCompactionEnvelope(`${block.text}${sep}${text}`), get raw() { return rawOf ??= jsonText(update) } }
         return true
       }
       blocks.push({
@@ -405,7 +406,7 @@ export function foldUpdate(blocks: Block[], update: Record<string, unknown>): bo
         event: 'compaction_update',
         ...(compactionId === '' ? {} : { compactionId }),
         status: 'in_progress',
-        text: `compaction (in_progress)\n${text}`,
+        text: stripCompactionEnvelope(`compaction (in_progress)\n${text}`),
         get raw() { return rawOf ??= jsonText(update) },
       })
       return true

@@ -3,6 +3,7 @@ import {
   EventHub,
   acpToolCallDelta,
   acpToolCallFromUpdate,
+  CompactionEnvelopeFilter,
   compactCompletionLine,
   describeUnhandledUpdate,
   formatCompactionNotification,
@@ -368,6 +369,8 @@ interface SegmentState {
   index: number
   activeType: 'reasoning' | 'text' | 'tool-call' | null
   activeText: string
+  /** Streaming stripper for CodeBuddy's compaction envelope (message chunks only). */
+  envelope?: CompactionEnvelopeFilter
   /** UTF-16 units of this segment's text and reasoning chunks (the usage estimate). */
   outputChars: number
   /** The open tool-call block's snapshot, while `activeType === 'tool-call'`. */
@@ -1958,6 +1961,7 @@ export class TurnStreamController {
     if (seg.finished) return
     // A block settle belongs to the segment that armed it; every close cancels it.
     this.clearCardSettle()
+    seg.envelope?.flush()
     seg.finished = true
     if (seg.activeType !== null) {
       seg.queue.push({
@@ -2330,6 +2334,10 @@ export class TurnStreamController {
       if (seg.hasCard) {
         this.finishSegment(seg, { kind: 'stop' })
         return false
+      }
+      if (kind === 'agent_message_chunk') {
+        text = (seg.envelope ??= new CompactionEnvelopeFilter()).feed(text)
+        if (text === '') return true
       }
       seg.outputChars += text.length
       // "The turn's own answer", as opposed to a background drain's prose that

@@ -18,6 +18,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import type { AcpChatInjected } from './acp-ui.tsx'
+import { compactionDisplayText } from '../impl/compaction.ts'
 import type { Block, ChatTranscript } from './store.ts'
 import type { AgentView, ChatSessionView, SessionView, SubagentRecord, SubagentStatus } from '../protocol.ts'
 
@@ -322,7 +323,7 @@ export const BlockView = memo(function BlockView(
     case 'user':
       return <div className="ntr-acp-bubble is-user"><RichText text={block.text} /></div>
     case 'agent':
-      return <div className="ntr-acp-bubble is-agent"><RichText text={block.text} /></div>
+      return <div className="ntr-acp-bubble is-agent"><RichText text={compactionDisplayText(block.text)} /></div>
     case 'thought':
       return (
         <details className="ntr-acp-thought" open={thoughtOpen || undefined}>

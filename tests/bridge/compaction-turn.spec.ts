@@ -49,6 +49,41 @@ const conn = new AgentSideConnection(agentConn => ({
       })
       return { stopReason: 'end_turn' }
     }
+    if (text === '/compact envelope') {
+      const body = 'Engineering compact: 100 items → 13553 estimated tokens'
+      const wrapped = '<conversation_history_summary><summary>' + body + '</summary></conversation_history_summary>'
+      const cut = wrapped.indexOf('</summ')
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: wrapped.slice(0, cut) } },
+      })
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: wrapped.slice(cut) } },
+      })
+      return { stopReason: 'end_turn' }
+    }
+    if (text === 'prose with <summary> tag') {
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+      })
+      return { stopReason: 'end_turn' }
+    }
+    if (text === '/compact nested') {
+      const inner = '<conversation_history_summary><summary>Engineering compact: 100 items → 13553 estimated tokens</summary></conversation_history_summary>'
+      const wrapped = '\\n<conversation_history_summary><summary>' + inner + '</summary></conversation_history_summary>'
+      const cut = wrapped.indexOf('<summary>', 1)
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: wrapped.slice(0, cut) } },
+      })
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: wrapped.slice(cut) } },
+      })
+      return { stopReason: 'end_turn' }
+    }
     return { stopReason: 'end_turn' }
   },
   async cancel() {},
@@ -118,5 +153,31 @@ describe('compaction capability advertising and /compact zero-output handling', 
     }))
     expect(silentNormalOut).toContain('ended the turn with no visible output')
     expect(silentNormalOut).toContain('upstream failures')
+
+    const envelopeOut = await collectText(manager.streamPrompt({
+      model: 'cmp-mock',
+      sessionId: 'dsh-cmp-1',
+      messages: [{ role: 'user', content: '/compact envelope', source: { kind: 'user' } }],
+    }))
+    expect(envelopeOut).toContain('Engineering compact: 100 items → 13553 estimated tokens')
+    expect(envelopeOut).not.toContain('<conversation_history_summary>')
+    expect(envelopeOut).not.toContain('</summary>')
+
+    const proseOut = await collectText(manager.streamPrompt({
+      model: 'cmp-mock',
+      sessionId: 'dsh-cmp-1',
+      messages: [{ role: 'user', content: 'prose with <summary> tag', source: { kind: 'user' } }],
+    }))
+    expect(proseOut).toContain('prose with <summary> tag')
+
+    const nestedOut = await collectText(manager.streamPrompt({
+      model: 'cmp-mock',
+      sessionId: 'dsh-cmp-1',
+      messages: [{ role: 'user', content: '/compact nested', source: { kind: 'user' } }],
+    }))
+    expect(nestedOut).toContain('Engineering compact: 100 items → 13553 estimated tokens')
+    expect(nestedOut).not.toContain('<conversation_history_summary>')
+    expect(nestedOut).not.toContain('<summary>')
+    expect(nestedOut).not.toContain('</summary>')
   })
 })
