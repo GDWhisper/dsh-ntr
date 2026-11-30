@@ -258,7 +258,7 @@ describe('incremental transcript tail', () => {
     expect(tail.readNew()).toEqual([])
   })
 
-  it('reads a file larger than one 512 KiB pass in bounded pieces', () => {
+  it('catches up a multi-chunk backlog in one pass', () => {
     const dir = temporaryDir()
     const path = join(dir, 'transcript_full.jsonl')
     writeFileSync(path, '')
@@ -269,11 +269,47 @@ describe('incremental transcript tail', () => {
     for (let index = 1; index <= 700; index += 1) payload += transcriptLine(index, filler)
     expect(Buffer.byteLength(payload)).toBeGreaterThan(512 * 1024)
     appendFileSync(path, payload)
-    const first = tail.readNew()
-    expect(first.length).toBeGreaterThan(0)
-    expect(first.length).toBeLessThan(700)
-    const second = tail.readNew()
-    expect(first.length + second.length).toBe(700)
+    const steps = tail.readNew()
+    expect(steps).toHaveLength(700)
+    expect(tail.lastStepIndex).toBe(700)
+    expect(tail.readNew()).toEqual([])
+  })
+
+  it('bounds one catch-up pass to 4 MiB while a worker appends concurrently', async () => {
+    const dir = temporaryDir()
+    const path = join(dir, 'transcript_full.jsonl')
+    const line = transcriptLine(1, 'x'.repeat(1024))
+    let payload = ''
+    for (let index = 0; index < 3900; index += 1) payload += line
+    writeFileSync(path, payload)
+    const tail = new AgyTranscriptTail(path)
+    const { Worker } = await import('node:worker_threads')
+    const source = `const { parentPort, workerData } = require('node:worker_threads')
+      const { appendFileSync } = require('node:fs')
+      const deadline = Date.now() + 5000
+      let bytes = 0
+      parentPort.on('message', () => {
+        while (bytes < 8 * 1024 * 1024 && Date.now() < deadline) {
+          appendFileSync(workerData.path, workerData.line.repeat(64))
+          bytes += Buffer.byteLength(workerData.line) * 64
+        }
+        parentPort.postMessage(bytes)
+      })`
+    const worker = new Worker(source, { eval: true, workerData: { path, line } })
+    const written = new Promise<number>((resolve, reject) => {
+      worker.once('message', resolve)
+      worker.once('error', reject)
+    })
+    worker.postMessage('write')
+    const steps = tail.readNew()
+    expect(tail.offset).toBeLessThanOrEqual(4 * 1024 * 1024)
+    expect(steps.length).toBeGreaterThan(0)
+    expect(await written).toBeGreaterThan(4 * 1024 * 1024)
+    await worker.terminate()
+    let remaining = 0
+    for (let pass = 0; pass < 4; pass += 1) remaining += tail.readNew().length
+    expect(remaining).toBeGreaterThan(0)
+    expect(tail.offset).toBe(statSync(path).size)
   })
 
   it('drops an over-long line without a newline instead of pinning the tail', () => {
@@ -283,13 +319,9 @@ describe('incremental transcript tail', () => {
     const tail = new AgyTranscriptTail(path)
     tail.baseline()
     appendFileSync(path, `${'y'.repeat(1024 * 1024)}\n${transcriptLine(9, 'after the long line')}`)
-    // A FULL 512 KiB window without a newline is discarded AT ONCE: the offset
-    // moves past it, so the next tick never re-reads the same bytes.
-    expect(tail.readNew()).toEqual([])
-    expect(tail.offset).toBe(512 * 1024)
-    const steps: TranscriptStep[] = []
-    for (let pass = 0; pass < 4 && steps.length === 0; pass += 1) steps.push(...tail.readNew())
-    expect(steps.map(item => item.stepIndex)).toEqual([9])
+    // A full chunk without a newline is discarded, and the same catch-up pass
+    // reaches the complete step after it instead of pinning the tail.
+    expect(tail.readNew().map(item => item.stepIndex)).toEqual([9])
     expect(tail.lastStepIndex).toBe(9)
   })
 })

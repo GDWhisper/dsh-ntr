@@ -50,6 +50,8 @@ const TRANSCRIPT_NAMES = ['transcript_full.jsonl', 'transcript.jsonl'] as const
 const BASELINE_TAIL_BYTES = 64 * 1024
 /** Bytes read per incremental pass. */
 const READ_CHUNK_BYTES = 512 * 1024
+/** Total bytes one poll may catch up from its starting file-size snapshot. */
+const READ_BUDGET_BYTES = 8 * READ_CHUNK_BYTES
 /** An ACP session id is a file-name segment: refuse separators and traversal. */
 export const SESSION_ID_PATTERN = /^[\w-]+$/
 /** Bytes of dispatch-result text scanned for the creation payload. */
@@ -357,7 +359,9 @@ export function foldAgyOpenToolSteps(open: Map<string, number>, steps: readonly 
  *
  * `offset` always sits right after the last consumed newline, so a partially
  * written line stays unread until the next pass and a multi-byte character is
- * never cut (the buffer is decoded only after the newline is found).
+ * never cut (the buffer is decoded only after the newline is found). One call
+ * catches up through 4 MiB in bounded reads: limiting it to one chunk lets a
+ * continuously growing parent transcript keep its lifecycle markers unread.
  */
 export class AgyTranscriptTail {
   /** Bytes already consumed. */
@@ -390,35 +394,38 @@ export class AgyTranscriptTail {
 
   /** Steps appended since the previous pass. Never throws. */
   readNew(): TranscriptStep[] {
+    const steps: TranscriptStep[] = []
+    // Fix the backlog boundary ONCE: writes racing this read belong to the
+    // next poll, so a fast-growing file can never keep this loop alive.
     let size: number
     try {
       const stat = statSync(this.path)
-      if (!stat.isFile()) return []
+      if (!stat.isFile()) return steps
       size = stat.size
     } catch {
-      // A file that vanished or cannot be read restarts from its beginning when
-      // it appears again; the baseline is recomputed by the next arm.
-      return []
+      // A file that vanished or cannot be read restarts from its beginning
+      // when it appears again; the baseline is recomputed by the next arm.
+      return steps
     }
     if (size < this.offset) this.offset = 0
-    if (size <= this.offset) return []
-    const window = this.readRange(this.offset, Math.min(READ_CHUNK_BYTES, size - this.offset))
-    if (window === undefined || window.length === 0) return []
-    const newline = window.lastIndexOf(0x0a)
-    if (newline < 0) {
-      // No complete line in this pass. A FULL window (512 KiB without a single
-      // newline) is an over-long line: drop the bytes already read instead of
-      // re-reading them every tick. The next pass starts after them, so the
-      // same discard semantics as the old "skip to the next newline" scan hold
-      // without its per-tick cost. A window that did NOT fill up is a normal
-      // half-written line: wait for the next tick.
-      if (window.length < READ_CHUNK_BYTES) return []
-      this.offset += window.length
-      return []
+    const end = Math.min(size, this.offset + READ_BUDGET_BYTES)
+    while (this.offset < end) {
+      const window = this.readRange(this.offset, Math.min(READ_CHUNK_BYTES, end - this.offset))
+      if (window === undefined || window.length === 0) return steps
+      const newline = window.lastIndexOf(0x0a)
+      if (newline < 0) {
+        // No complete line in this pass. A FULL window without a newline is
+        // an over-long line: drop its bytes rather than re-reading them every
+        // tick. A partial final window is a half-written line: wait for it.
+        if (window.length < READ_CHUNK_BYTES) return steps
+        this.offset += window.length
+        continue
+      }
+      const consumed = window.subarray(0, newline + 1)
+      this.offset += consumed.length
+      steps.push(...this.collect(consumed.toString('utf8')))
     }
-    const consumed = window.subarray(0, newline + 1)
-    this.offset += consumed.length
-    return this.collect(consumed.toString('utf8'))
+    return steps
   }
 
   /** Parse a complete-text block, skipping blank and malformed lines. */

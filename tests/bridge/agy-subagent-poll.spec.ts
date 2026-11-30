@@ -9,7 +9,7 @@
  */
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { AcpLlmAdapter, BridgeManager, type BridgeTuning } from '../../src/bridge.ts'
 import { EventHub } from '../../src/impl.ts'
@@ -461,6 +461,37 @@ describe('Antigravity subagent transcript polling', () => {
     expect(persisted(subject)?.[dshSessionId]?.[0]?.childConversationId).toMatch(/^agy-child-/)
     expect(unexpectedSubagentFrames(subject.events, since)).toEqual([])
     await until(() => armedCount(subject) === 0)
+  }, 30_000)
+
+  it('recovers a wireless creation behind a growing parent transcript backlog', async () => {
+    const subject = harness()
+    const dshSessionId = 'dsh-agy-poll-backlog'
+    const since = subject.events.length
+    const pendingTurn = runTurn(subject, dshSessionId, 'AGY_DISPATCHBACKLOG please')
+    await until(() => subject.manager.chatTranscripts(dshSessionId).length > 0)
+    await until(() => recordFrames(subject.events, since).length === 1)
+    const path = parentFile(subject, dshSessionId)
+    await until(() => existsSync(path))
+    // The delayed creation is after this multi-chunk prefix; the poll must
+    // catch up rather than settle for one 512 KiB chunk per tick.
+    const filler = JSON.stringify({
+      step_index: -1,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'DONE',
+      created_at: new Date().toISOString(),
+      content: 'x'.repeat(512 * 1024),
+    }) + '\n'
+    appendFileSync(path, filler.repeat(8))
+    const padded = statSync(path).size
+    expect(padded).toBeGreaterThan(4 * 1024 * 1024)
+    await pendingTurn
+    await until(() => recordFrames(subject.events, since).some(frame => frame.status === 'completed'))
+    expect(readFileSync(path).indexOf('Created the following subagent:')).toBeGreaterThan(padded)
+    const frames = recordFrames(subject.events, since)
+    expect(frames.map(frame => frame.status)).toEqual(['pending', 'running', 'completed'])
+    expect(frames.at(-1)?.counts.toolCalls).toBeGreaterThanOrEqual(1)
+    expect(unexpectedSubagentFrames(subject.events, since)).toEqual([])
   }, 30_000)
 
   it('the measured sender=system failure report terminalizes failed with the error payload', async () => {

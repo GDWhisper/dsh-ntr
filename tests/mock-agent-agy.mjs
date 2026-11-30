@@ -26,7 +26,8 @@
  * AGY_DISPATCHNORESULT (no result at all), AGY_DISPATCHTWO (two dispatches),
  * AGY_DISPATCHBARE (rawInput without Role / TypeName),
  * AGY_DISPATCHWIRELESS (completed result with NO content — agy 1.5.5's real
- * wire shape; the conversationId must be recovered from the parent transcript).
+ * wire shape; the conversationId must be recovered from the parent transcript),
+ * AGY_DISPATCHBACKLOG (the test delays creation while growing the parent file).
  * Under MOCK_AGY_STORE the in-turn variants also write the child's brain
  * transcript (task 2): the file appears with its first step at creation-result
  * time, then a scenario marker schedules the rest —
@@ -227,7 +228,7 @@ function agyChildScript(sessionId, text) {
     }
   }
   const toolCalls = [{ name: 'run_command', args: { CommandLine: 'ls -la' } }]
-  if (text.includes('AGY_DISPATCHREPORT') || text.includes('AGY_DISPATCHTWO') || text.includes('AGY_DISPATCHWIRELESS')) {
+  if (text.includes('AGY_DISPATCHREPORT') || text.includes('AGY_DISPATCHTWO') || text.includes('AGY_DISPATCHWIRELESS') || text.includes('AGY_DISPATCHBACKLOG')) {
     setTimeout(() => child(2, 'GENERIC', 'RUNNING', '', { tool_calls: toolCalls }), 300)
     // Both completion signals in the SAME write: the plugin must count one.
     setTimeout(() => {
@@ -310,6 +311,12 @@ export async function agyPrompt(send, sessionId, text, cancelWait) {
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } })
   }
   if (text.includes('AGY_DISPATCH')) {
+    if (text.includes('AGY_DISPATCHBACKLOG')) {
+      await send(agyDispatchCall(AGY_DISPATCH_ID, 'License Migrator'))
+      ensureAgyTranscript(sessionId)
+      // The test pads the parent before releasing the late creation.
+      await sleep(300)
+    }
     const role = text.includes('AGY_DISPATCHBARE') ? undefined : 'License Migrator'
     await send(agyDispatchCall(AGY_DISPATCH_ID, role))
     if (text.includes('AGY_DISPATCHTWO')) await send(agyDispatchCall(AGY_DISPATCH_ID_TWO, 'Header Auditor'))
@@ -344,7 +351,7 @@ export async function agyPrompt(send, sessionId, text, cancelWait) {
     } else {
       await sleep(120)
     }
-    await send(agyDispatchResult(AGY_DISPATCH_ID, sessionId, '1', text.includes('AGY_DISPATCHWIRELESS') || text.includes('AGY_DISPATCHFAILWIRELESS')))
+    await send(agyDispatchResult(AGY_DISPATCH_ID, sessionId, '1', text.includes('AGY_DISPATCHWIRELESS') || text.includes('AGY_DISPATCHFAILWIRELESS') || text.includes('AGY_DISPATCHBACKLOG')))
     if (text.includes('AGY_DISPATCHTWO')) await send(agyDispatchResult(AGY_DISPATCH_ID_TWO, sessionId, '2'))
     // The child's transcript evidence (task 2) starts at the creation result.
     agyChildScript(sessionId, text)
