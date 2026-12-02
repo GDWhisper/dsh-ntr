@@ -39,6 +39,8 @@ export interface SessionBootHost {
   persistAgents(): void
   /** The host's live workspace resolver (the sidebar's selection). */
   workspaceResolver(): SessionWorkspaceResolver | undefined
+  /** Verified local-child working directory, which outranks the parent header. */
+  workspaceOverride?(dshSessionId: string | undefined): string | undefined
   /** Initialise the Antigravity-only transient sets on a NEW session. */
   initLateOutputState(session: LiveSession): void
 }
@@ -178,7 +180,7 @@ export class SessionBootService {
     // with that path while its Read/Glob/Bash cannot see the user's project.
     // That root is trusted on top of the agent's own roots for this session
     // only (see `chatWorkspaceRoot`); the fallback is the configured cwd.
-    const workspaceRoot = chatWorkspaceRoot(this.host.workspaceResolver(), dshSessionId)
+    const workspaceRoot = this.host.workspaceOverride?.(dshSessionId) ?? chatWorkspaceRoot(this.host.workspaceResolver(), dshSessionId)
     // What the composer is showing right now. Must be read BEFORE `session/new`:
     // creating the session absorbs its defaults into the catalog, which would
     // overwrite exactly the values the user saw and bring back "displayed one

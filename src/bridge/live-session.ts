@@ -121,8 +121,9 @@ export interface LiveSession {
    */
   dshSessionId?: string
   /**
-   * Delegation-only session policy (`acp_delegate`'s three rungs); absent =
-   * use the bridge-level approval knobs. Never written for a chat session.
+   * Delegation-only session policy (`acp_delegate` external leaf and
+   * `acp-local` child); absent = use the bridge-level approval knobs.
+   * Local children set it before each prompt according to the current sender.
    */
   permissionPolicy?: AcpDelegatePolicy
   /**

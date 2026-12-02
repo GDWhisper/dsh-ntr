@@ -172,6 +172,14 @@ describe('ACP tool-call notifications → tool-call stream chunks', () => {
       { role: 'tool', source: { kind: 'tool', callId: 'c1' } },
       { role: 'user' },
     ])).toBe(false)
+    expect(isAcpToolContinuation([
+      { role: 'tool', source: { kind: 'tool', callId: 'c1' } },
+      { role: 'user', source: { kind: 'agent-message', senderSessionId: 'parent' } },
+    ])).toBe(false)
+    expect(isAcpToolContinuation([
+      { role: 'tool', source: { kind: 'tool', callId: 'c1' } },
+      { role: 'user', source: { kind: 'subagent-settled', senderSessionId: 'child' } },
+    ])).toBe(false)
     expect(isAcpToolContinuation([{ role: 'user', source: { kind: 'user' } }])).toBe(false)
     expect(isAcpToolContinuation([])).toBe(false)
   })

@@ -1,7 +1,9 @@
 /**
  * Host request → forwarded ACP prompt selection.
  *
- * Only the message whose `source.kind` says "user" is forwarded (constraint 16); the session-title prompt is folded back into a placeholder title.
+ * Only the message whose `source.kind` says "user" is forwarded by default
+ * (constraint 16); verified local-child interop messages are opt-in. The
+ * session-title prompt is folded back into a placeholder title.
  *
  * Part of the host-half logic; the barrel is `src/impl.ts` and every existing
  * `../impl.ts` import keeps resolving through it. Pure logic only — no Node
@@ -18,6 +20,7 @@ export type ForwardPromptSelection =
       id?: string
       images?: PromptImageContent[]
       content?: PromptContentBlock[]
+      source?: { kind?: string; senderSessionId?: string }
     }
   | { kind: 'no-user-input' }
   | { kind: 'empty' }
@@ -41,9 +44,9 @@ export type ForwardPromptSelection =
 export function selectForwardPrompt(messages: readonly {
   role: string
   content?: string | Array<{ type?: string; text?: string; [k: string]: unknown }> | { type?: string; text?: string; [k: string]: unknown }
-  source?: { kind?: string }
+  source?: { kind?: string; senderSessionId?: string }
   id?: string
-}[], context?: unknown): ForwardPromptSelection {
+}[], context?: unknown, options?: { allowInteropMessages?: boolean }): ForwardPromptSelection {
   let sawUserRole = false
   let last: {
     text: string
@@ -55,7 +58,7 @@ export function selectForwardPrompt(messages: readonly {
     if (message.role !== 'user') continue
     sawUserRole = true
     const kind = message.source?.kind
-    if (kind !== undefined && kind !== 'user') continue
+    if (kind !== undefined && kind !== 'user' && !(options?.allowInteropMessages === true && (kind === 'agent-message' || kind === 'subagent-settled'))) continue
 
     const content = message.content ?? (message as { parts?: unknown }).parts
     const rawBlocks: Array<Record<string, unknown>> = Array.isArray(content)
@@ -95,7 +98,12 @@ export function selectForwardPrompt(messages: readonly {
       id?: string
       images?: PromptImageContent[]
       content?: PromptContentBlock[]
-    } = { text, ...(message.id === undefined ? {} : { id: message.id }) }
+      source?: { kind?: string; senderSessionId?: string }
+    } = {
+      text,
+      ...(message.id === undefined ? {} : { id: message.id }),
+      ...(message.source?.kind === 'agent-message' || message.source?.kind === 'subagent-settled' ? { source: message.source } : {}),
+    }
     if (images.length > 0) {
       item.images = images
       item.content = contentBlocks

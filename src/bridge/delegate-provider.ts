@@ -6,20 +6,23 @@
  * SubagentProvider (one-shot external leaf: `start` only, no
  * `prepareContinuable`, all start capabilities false) and the tool's execute
  * becomes the ASYNC shell: validate → `startActivation` → return the name at
- * once. The answer is delivered by the HOST's settlement notification into
+ * once. `continuable:true` selects the separate `acp-local` provider; the
+ * default remains the external leaf. The answer is delivered by the HOST's settlement notification into
  * the parent session — the tool never awaits the result (awaiting would
  * double-deliver the content and occupy the parent turn for the whole child
  * run).
  *
- * The provider reuses the delegation core (`AcpDelegateService.begin`): the
- * agent id rides in the activation label (impl/delegate-label.ts), the cwd
+ * The external provider reuses the delegation core (`AcpDelegateService.begin`):
+ * the agent id rides in the activation label (impl/delegate-label.ts), the cwd
  * arrives absolute from the host, and the calling workspace is re-read from
- * `request.parent`'s session header for the extra-root fence. The core's
- * rolling silence window plus the built-in 24h absolute timer bound the run;
- * `request.signal` (the host's OWN controller, detached from exec.signal after
- * publication) and `dispose` both settle it `aborted`. The settlement wrapper
- * below guarantees the published result NEVER rejects and never dangles —
- * `waitForTreeWork` and the shared capacity slot depend on it.
+ * `request.parent`'s session header for the extra-root fence. Its core owns the
+ * rolling silence window plus the built-in 24h absolute timer. The local
+ * provider is hosted by DSH instead; `AcpChildTurnWatchdog` applies those same
+ * two budgets around each NTR-forwarded ACP prompt. `request.signal` (the
+ * host's OWN controller, detached from exec.signal after publication) and
+ * `dispose` both settle the external run `aborted`. The settlement wrapper
+ * below guarantees the published external result NEVER rejects and never
+ * dangles — `waitForTreeWork` and the shared capacity slot depend on it.
  *
  * Host packages are TYPE-ONLY imports (the index.ts pattern): zero runtime
  * value imports, every capability arrives through ctx or the injected service.
@@ -38,6 +41,8 @@ import type {
 import { randomUUID } from '../ids.ts'
 import { agentIdFromDelegateLabel, delegateChoicesFromLabel, delegateLabel, mergeDelegateDiagnostic, truncateDelegateDiagnostic } from '../impl.ts'
 import { DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
+import { ACP_PRESET_ID } from './state-paths.ts'
+import { ACP_LOCAL_SUBAGENT_PROVIDER, acpLocalDelegateLabel } from './acp-local-provider.ts'
 import type {
   AcpDelegateActivationExecute,
   AcpDelegateRunHandle,
@@ -273,6 +278,7 @@ export class AcpSubagentProvider implements SubagentProvider {
 export interface DelegateSubagentsLike {
   registerProvider(provider: SubagentProvider): unknown
   startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
+  resolveName?(sender: Agent, name: string, signal: AbortSignal): Promise<string>
 }
 
 /**
@@ -298,6 +304,8 @@ function describeActivationError(error: unknown): string {
 export function acpDelegateActivationExecute(deps: {
   service: AcpDelegateService
   subagents: DelegateSubagentsLike
+  /** False on hosts without persistence/query; continuable requests fall back to external. */
+  continuableAvailable?: () => boolean
 }): AcpDelegateActivationExecute {
   return async (args, exec) => {
     let agentId = ''
@@ -307,10 +315,13 @@ export function acpDelegateActivationExecute(deps: {
       if (exec.agent === undefined) {
         throw new Error('acp_delegate: activation requires the calling agent (host exec.agent is absent)')
       }
+      const continuable = resolved.continuable && deps.continuableAvailable?.() !== false
+      if (continuable) deps.service.validateLocalCwd(resolved)
       const spec: SubagentActivationSpec = {
-        provider: ACP_SUBAGENT_PROVIDER,
-        label: delegateLabel(resolved.agentId, resolved.task, resolved.choices),
+        provider: continuable ? ACP_LOCAL_SUBAGENT_PROVIDER : ACP_SUBAGENT_PROVIDER,
+        label: continuable ? acpLocalDelegateLabel(resolved.agentId, resolved.task, resolved.choices) : delegateLabel(resolved.agentId, resolved.task, resolved.choices),
         prompt: [{ type: 'text', text: resolved.task }],
+        ...(continuable ? { agentPreset: ACP_PRESET_ID } : {}),
         // The exact live calling agent — the host's authorization checks
         // identity, not a copy. exec.agent IS that instance at runtime.
         parent: exec.agent as unknown as Agent,
@@ -319,7 +330,10 @@ export function acpDelegateActivationExecute(deps: {
         ...(resolved.cwd === undefined ? {} : { cwd: resolved.cwd }),
       }
       const receipt = await deps.subagents.startActivation(spec)
-      return { kind: 'activation', name: receipt.name, agent: resolved.agentId }
+      const note = resolved.continuable && !continuable
+        ? 'Continuable child unavailable: session persistence/query is missing, so this delegation fell back to external one-shot.'
+        : undefined
+      return { kind: 'activation', name: receipt.name, agent: resolved.agentId, ...(continuable ? { continuable: true } : {}), ...(note === undefined ? {} : { note }) }
     } catch (error) {
       return { kind: 'error', error: describeActivationError(error), ...(agentId === '' ? {} : { agent: agentId }) }
     }

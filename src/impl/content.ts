@@ -379,8 +379,9 @@ export function isAcpToolContinuation(messages: readonly {
   for (let i = lastTool + 1; i < messages.length; i += 1) {
     const kind = messages[i]?.source?.kind
     // A source-less message counts as user input — the same convention
-    // `selectForwardPrompt` uses for hand-built requests.
-    if (kind === undefined || kind === 'user') return false
+    // `selectForwardPrompt` uses for hand-built requests. Host continuation
+    // messages are also new prompts, never tool-result continuity.
+    if (kind === undefined || kind === 'user' || kind === 'agent-message' || kind === 'subagent-settled') return false
   }
   return true
 }

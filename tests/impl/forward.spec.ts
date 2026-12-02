@@ -46,6 +46,16 @@ describe('selectForwardPrompt (host request → forwarded ACP prompt)', () => {
     expect(selectForwardPrompt([{ role: 'user', content: [{ type: 'text', text: '   ' }] }])).toEqual({ kind: 'no-user-input' })
   })
 
+  it('keeps interop messages opt-in and preserves their sender attribution', () => {
+    const message = { role: 'user', source: { kind: 'subagent-settled', senderSessionId: 'child' }, content: [{ type: 'text', text: 'child finished' }] }
+    expect(selectForwardPrompt([message])).toEqual({ kind: 'no-user-input' })
+    expect(selectForwardPrompt([message], undefined, { allowInteropMessages: true })).toEqual({
+      kind: 'prompt', text: 'child finished', source: message.source,
+    })
+    expect(selectForwardPrompt([{ ...message, source: { kind: 'agent-message', senderSessionId: 'parent' } }], undefined, { allowInteropMessages: true }))
+      .toMatchObject({ kind: 'prompt', source: { kind: 'agent-message', senderSessionId: 'parent' } })
+  })
+
 })
 
 describe('extractSessionTitlePlaceholder (host title prompt → placeholder title)', () => {

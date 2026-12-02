@@ -112,6 +112,8 @@ export class AcpDelegateRegistration {
     notify?: (text: string) => void
     /** The optional native-seam probe; absent (or undefined) selects the legacy shell. */
     subagents?: () => DelegateSubagentsLike | undefined
+    /** Whether local parent-delivered children can be persisted and cold-resumed. */
+    continuableAvailable?: () => boolean
     /**
      * The live roster the delegate schema describes; absent in fakes that never
      * render one (the schema then keeps the short generic `agent` line).
@@ -154,7 +156,7 @@ export class AcpDelegateRegistration {
     }
     const subagents = this.deps.subagents?.()
     const roster = this.deps.roster?.() ?? []
-    const signature = `${guidance}:${String(timeoutMs)}:${subagents === undefined ? 'legacy' : 'native'}:${delegateRosterDigest(roster)}`
+    const signature = `${guidance}:${String(timeoutMs)}:${subagents === undefined ? 'legacy' : 'native'}:${this.deps.continuableAvailable?.() === false ? 'external-only' : 'continuable'}:${delegateRosterDigest(roster)}`
     if (this.state === 'off' || this.state === 'failed' || this.signature !== signature) {
       this.unRegister()
       this.register(guidance, timeoutMs, subagents, roster, signature)
@@ -190,7 +192,7 @@ export class AcpDelegateRegistration {
     // guidance and window never change.
     if (subagents === undefined) this.armSubagentsInject()
     const activation = this.native
-      ? acpDelegateActivationExecute({ service: this.deps.service, subagents: subagents as DelegateSubagentsLike })
+      ? acpDelegateActivationExecute({ service: this.deps.service, subagents: subagents as DelegateSubagentsLike, continuableAvailable: this.deps.continuableAvailable })
       : undefined
     const execute: AcpDelegateExecute | AcpDelegateActivationExecute = activation !== undefined
       ? async (args, exec) => {

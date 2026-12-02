@@ -23,7 +23,27 @@
  * `ACP_ROUTE_BINDING_KEY` is therefore a hand-copy discipline with the guard's
  * `BINDING_KEY` (see tests/register.spec.ts for the equivalence).
  */
+
+import type { DelegateChoiceSet } from '../impl.ts'
+
 export const ACP_ROUTE_BINDING_KEY = Symbol.for('dsh-ntr.acp-binding')
+
+/** Runtime-only identity for one verified `acp-local` child; never a second catalog. */
+export interface AcpLocalChildRuntime {
+  readonly childId: string
+  readonly targetAgentId: string
+  readonly generation: number
+  runId?: string
+  agent?: object
+  parentSessionId?: string
+  workspaceRoot?: string
+  choices?: DelegateChoiceSet
+  explicitChoices?: DelegateChoiceSet
+  hasPrompted?: boolean
+  residency: 'live' | 'disposed'
+  autoAnswered: number
+  refused: number
+}
 
 /** The registry shape the guard reads. Values are adapter model strings. */
 export interface AcpRouteBindingRegistry {
@@ -54,6 +74,11 @@ export interface AcpRouteBindingRegistry {
   readonly toolOutputWaiters: Map<string, Set<(text: string | undefined) => void>>
   /** Bare agent id served when a conversation carries no explicit binding (`undefined`: no rewrite). */
   defaultModel?: string
+  /**
+   * Verified local continuable children, keyed by durable DSH child Session id.
+   * Runtime-only: the host catalog/descriptor remains the sole durable fact.
+   */
+  localChildren?: Map<string, AcpLocalChildRuntime>
   /**
    * Report a NATIVE model selection that named ANOTHER agent's `acp` model on a
    * conversation this plugin has bound. The guard calls it (fire and forget,
@@ -89,6 +114,7 @@ export function routeBindingRegistry(): AcpRouteBindingRegistry {
     // (upgraded) implementation so the guard can always use it.
     if (existing.waitForToolOutput === undefined) existing.waitForToolOutput = (callId, timeoutMs) => waitForToolOutput(callId, timeoutMs)
     if (existing.toolOutputFinal === undefined) (existing as { toolOutputFinal: Set<string> }).toolOutputFinal = new Set<string>()
+    existing.localChildren ??= new Map()
     return existing
   }
   const registry: AcpRouteBindingRegistry = {
@@ -96,10 +122,30 @@ export function routeBindingRegistry(): AcpRouteBindingRegistry {
     toolResults: new Map(),
     toolOutputFinal: new Set(),
     toolOutputWaiters: new Map(),
+    localChildren: new Map(),
     waitForToolOutput: (callId, timeoutMs) => waitForToolOutput(callId, timeoutMs),
   }
   host[ACP_ROUTE_BINDING_KEY] = registry
   return registry
+}
+
+/** The verified local-child view shared by the binder, policy, guard and tests. */
+export function localChildRegistry(): Map<string, AcpLocalChildRuntime> {
+  const registry = routeBindingRegistry()
+  registry.localChildren ??= new Map()
+  return registry.localChildren
+}
+
+/** Bound the runtime-only child index without touching the host's durable catalog. */
+export function rememberLocalChild(child: AcpLocalChildRuntime): void {
+  const children = localChildRegistry()
+  children.set(child.childId, child)
+  while (children.size > 200) {
+    const oldestDisposed = [...children.values()].find(child => child.residency === 'disposed')
+    const oldest = oldestDisposed?.childId ?? children.keys().next().value
+    if (oldest === undefined) break
+    children.delete(oldest)
+  }
 }
 
 /** Bounds for the shared tool-output record (see {@link recordAcpToolOutput}). */

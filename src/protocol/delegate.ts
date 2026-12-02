@@ -19,6 +19,10 @@ export interface AcpDelegateActivationOutput {
   name: string
   /** The configured ACP agent id serving the delegation. */
   agent: string
+  /** True for a local continuable child; absent/false for the external leaf. */
+  continuable?: boolean
+  /** Present when a requested local child fell back to external one-shot. */
+  note?: string
 }
 
 /**

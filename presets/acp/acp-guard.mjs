@@ -240,17 +240,39 @@ function isBackgroundWake(message) {
 /** The shared binding registry's key — hand-copy of `ACP_ROUTE_BINDING_KEY` (src/bridge.ts). */
 const BINDING_KEY = Symbol.for('dsh-ntr.acp-binding')
 
+function isVerifiedInteropMessage(agent, message) {
+  try {
+    const registry = globalThis[BINDING_KEY]
+    const children = registry?.localChildren
+    const targetSessionId = agent?.session?.id
+    const source = message?.source
+    if (!(children instanceof Map) || typeof targetSessionId !== 'string' || source === null || typeof source !== 'object') return false
+    const senderSessionId = source.senderSessionId
+    if (typeof senderSessionId !== 'string') return false
+    if (source.kind === 'agent-message') {
+      const child = children.get(targetSessionId)
+      return child?.residency === 'live' && child.agent === agent
+    }
+    if (source.kind === 'subagent-settled') {
+      return children.get(senderSessionId)?.parentSessionId === targetSessionId
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
 /**
  * The keep-predicate for one proposed step's messages: the allow list, or the
  * configured deny list replacing it. A source-less message is always kept — a
  * hand-built request (tests, headless callers) carries no provenance.
  */
-function messageFilterOf(config) {
+function messageFilterOf(config, agent) {
   const value = config?.strippedSources
   if (value === undefined) {
     return message => {
       const kind = message?.source?.kind
-      return typeof kind !== 'string' || KEPT_SOURCES.has(kind) || isBackgroundWake(message)
+      return typeof kind !== 'string' || KEPT_SOURCES.has(kind) || isBackgroundWake(message) || isVerifiedInteropMessage(agent, message)
     }
   }
   if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
@@ -511,7 +533,6 @@ function reserveVirtualTool(ctx) {
  * @param config - optional `strippedSources` override.
  */
 export function apply(ctx, config) {
-  const keep = messageFilterOf(config)
   // Issue #18: reserve the display card's name IMMEDIATELY, before the host
   // assembles this step's tool list. Auto review checks the request header's
   // tool schemas in `tools/pre-execute`, so a lazy register inside the execute
@@ -537,6 +558,7 @@ export function apply(ctx, config) {
     if (decision.kind === 'reject') return decision
     try {
       if (!Array.isArray(decision.messages)) return decision
+      const keep = messageFilterOf(config, _payload?.agent)
       const kept = decision.messages.filter(keep)
       // The one refusal left: a batch carrying neither the person nor a tool
       // result is nothing an ACP turn could be about, and entering it would let
@@ -545,7 +567,7 @@ export function apply(ctx, config) {
       // this is the explicit `strippedSources` override's safety net.
       const foreign = kept.length > 0 && !kept.some(message => {
         const kind = message?.source?.kind
-        return kind === undefined || kind === 'user' || kind === 'tool' || isBackgroundWake(message)
+        return kind === undefined || kind === 'user' || kind === 'tool' || isBackgroundWake(message) || isVerifiedInteropMessage(_payload?.agent, message)
       })
       if (foreign) return { kind: 'reject' }
       return kept.length === decision.messages.length ? decision : { ...decision, messages: kept }

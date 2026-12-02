@@ -3,8 +3,9 @@
  * agent and run it in that agent's OWN process
  * (docs/plan/acp-delegate-native-subagent.md §2 / §4 / §5).
  *
- * One delegation = one fresh ACP session + one `session/prompt` + a bounded
- * teardown. The session inherits the CALLING DSH session's workspace when
+ * One EXTERNAL delegation = one fresh ACP session + one `session/prompt` + a
+ * bounded teardown. `continuable:true` selects the separate local provider and
+ * never enters this core. The session inherits the CALLING DSH session's workspace when
  * `cwd` is omitted (an explicit cwd must sit inside that workspace or the
  * agent's own roots). The answer is folded INCREMENTALLY from the hub's
  * `session/update` stream (the transcript ring evicts early chunks on long
@@ -67,6 +68,8 @@ export interface AcpDelegateHost {
    * canonical cwd the session actually landed on (the report names it).
    */
   startSession(agentId: string, cwd?: string, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }>
+  /** Validate a local child's effective cwd against the same fence as external delegation. */
+  validateCwd?(agentId: string, cwd: string | undefined, extraRoots: readonly string[]): void
   /** Set the session-level permission policy; must land BEFORE the prompt. */
   setPermissionPolicy(sessionId: string, policy: AcpDelegatePolicy): void
   /**
@@ -174,7 +177,8 @@ export const NATIVE_BASE_DESCRIPTION = 'Hand one self-contained task to a config
   + 'Only the final answer comes back, never the intermediate steps; the call returns the subagent\'s name immediately and does not wait for the result. '
   + 'After dispatching you can keep working on disjoint work (do not edit the same files it edits; review the diff and run tests before merging); when nothing is left but waiting, end this turn '
   + 'and the host delivers the settlement notice and starts the next one. ' + DELEGATE_NOT_POLLABLE_NOTE + ', so do not sit and wait. '
-  + 'This is a one-shot delegation: no follow-up chat, so delegate again to add instructions.'
+  + 'This is a one-shot delegation by default: no follow-up chat, so delegate again to add instructions. '
+  + 'Set continuable=true for a local child that appears in list_agents and accepts idle follow-up messages; busy follow-ups are refused, never queued.'
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -233,7 +237,7 @@ function isUnknownSession(error: unknown): boolean {
  * across sessions, while an A1 ephemeral process dies with the session and
  * keeps the default priority.
  */
-function autoPolicyFor(agentId: string): AcpDelegatePolicy {
+export function autoPolicyFor(agentId: string): AcpDelegatePolicy {
   return { mode: 'auto', windowMs: 0, preferOnce: !isPerSessionAgent(agentId) }
 }
 
@@ -282,6 +286,7 @@ export function acpDelegateToolDefinition(opts: {
         model: { type: 'string', description: 'Model id; omit = the agent\'s default model from the delegation settings; an explicit model the agent does not offer is an error' },
         effort: { type: 'string', description: 'Thought level; omit = the delegation settings default; dropped with a note when the agent does not support it' },
         mode: { type: 'string', description: 'Work mode id; omit = the delegation settings default; an explicit mode the agent does not offer is an error' },
+        continuable: { type: 'boolean', description: 'Native hosts only: create a local continuable child instead of the default external one-shot leaf' },
       },
       required: ['task'],
     },
@@ -293,18 +298,24 @@ export function acpDelegateToolDefinition(opts: {
             kind: { type: 'string', enum: ['activation', 'error'] },
             name: { type: 'string' },
             agent: { type: 'string' },
+            continuable: { type: 'boolean' },
+            note: { type: 'string' },
             error: { type: 'string' },
           },
           required: ['kind'],
         },
         render: (_args: unknown, value: unknown) => {
-          const row = (typeof value === 'object' && value !== null ? value : {}) as { kind?: unknown; name?: unknown; agent?: unknown; error?: unknown; text?: unknown }
+          const row = (typeof value === 'object' && value !== null ? value : {}) as { kind?: unknown; name?: unknown; agent?: unknown; continuable?: unknown; note?: unknown; error?: unknown; text?: unknown }
           if (row.kind === 'activation') {
+            const note = typeof row.note === 'string' && row.note !== '' ? `${row.note} ` : ''
+            if (row.continuable === true) {
+              return [{ type: 'text', text: `${note}Delegated to ACP agent ${String(row.agent ?? '')}: local subagent ${String(row.name ?? '')} has started. It appears in list_agents; send follow-up only while idle. Busy follow-ups are refused, never queued.` }]
+            }
             // The receipt repeats the not-pollable note on purpose: it is read
             // at the exact moment a caller decides how to wait, which is where
             // the invented `wait_agent` came from. Same constant, so the two
             // surfaces cannot drift.
-            return [{ type: 'text', text: `Delegated to ACP agent ${String(row.agent ?? '')}: subagent ${String(row.name ?? '')} has started running in the background. You can keep working on disjoint work; when nothing is left but waiting, end this turn and the host delivers its answer to this session as a notice once it finishes. ${DELEGATE_NOT_POLLABLE_NOTE}, so do not sit and wait.` }]
+            return [{ type: 'text', text: `${note}Delegated to ACP agent ${String(row.agent ?? '')}: subagent ${String(row.name ?? '')} has started running in the background. You can keep working on disjoint work; when nothing is left but waiting, end this turn and the host delivers its answer to this session as a notice once it finishes. ${DELEGATE_NOT_POLLABLE_NOTE}, so do not sit and wait.` }]
           }
           if (row.kind === 'error') return [{ type: 'text', text: `acp_delegate failed: ${String(row.error ?? '')}` }]
           return [{ type: 'text', text: String(row.text ?? '') }]
@@ -384,8 +395,10 @@ export interface AcpDelegateResolved {
   cwd: string | undefined
   /** The calling session workspace as the ONE extra root (empty when absent). */
   extraRoots: readonly string[]
-  /** The EXPLICIT per-call choice axes (validated non-empty strings). */
+  /** Explicit per-call choice axes (validated non-empty strings). */
   choices: DelegateChoiceSet
+  /** Request a local continuable child; external one-shot remains the default. */
+  continuable: boolean
   /**
    * Agent-axis degradation notes (a stale delegate default falling back to
    * the global default); empty when nothing degraded. The choice axes add
@@ -414,6 +427,7 @@ export class AcpDelegateService {
   /** The LEGACY synchronous shell: await the core, report the folded text. */
   execute: AcpDelegateExecute = async (args, exec) => {
     try {
+      if (this.resolve(args, exec).continuable) throw new Error('acp_delegate: continuable children require the native subagent seam')
       return legacyReport(await this.begin(args, exec).result)
     } catch (error) {
       throw new Error(prefixed(messageOf(error)))
@@ -434,6 +448,8 @@ export class AcpDelegateService {
     if (agentArg !== undefined && typeof agentArg !== 'string') throw new Error('acp_delegate: agent must be a string')
     const cwd = row.cwd
     if (cwd !== undefined && typeof cwd !== 'string') throw new Error('acp_delegate: cwd must be a string')
+    const continuable = row.continuable
+    if (continuable !== undefined && typeof continuable !== 'boolean') throw new Error('acp_delegate: continuable must be a boolean')
     const choices: DelegateChoiceSet = {}
     for (const key of ['model', 'effort', 'mode'] as const) {
       const value = row[key]
@@ -455,6 +471,7 @@ export class AcpDelegateService {
       cwd: cwd ?? sessionCwd,
       extraRoots: sessionCwd === undefined ? [] : [sessionCwd],
       choices,
+      continuable: continuable === true,
       notes,
     }
   }
@@ -466,6 +483,11 @@ export class AcpDelegateService {
    * absolute backstop timer (the native shell passes the fixed 24h; the legacy
    * shell omits it and keeps the host tool budget instead).
    */
+  /** Apply the external delegation cwd fence before a local child is published. */
+  validateLocalCwd(resolved: AcpDelegateResolved): void {
+    this.host.validateCwd?.(resolved.agentId, resolved.cwd, resolved.extraRoots)
+  }
+
   begin(args: unknown, exec: AcpDelegateExecContext, opts?: { absoluteBudgetMs?: number }): AcpDelegateRunHandle {
     const resolved = this.resolve(args, exec)
     const agentId = resolved.agentId

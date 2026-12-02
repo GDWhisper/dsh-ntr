@@ -6,10 +6,11 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { realpathSync } from 'node:fs'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpLlmAdapter, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpSubagentProvider, AcpVirtualToolRegistration, BridgeManager, PLUGIN_VERSION, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
-import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
+import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
+import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, resolveSessionCwd, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
 import { AcpSaveGate } from './save-gate.ts'
@@ -337,6 +338,11 @@ export function apply(ctx: Context, config?: unknown): void {
     defaultAgent: () => manager.defaultAgent(),
     delegateConfig: () => manager.delegateConfig(),
     startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
+    validateCwd: (agentId, cwd, extraRoots) => {
+      const def = resolved.agents.find(agent => agent.id === agentId)
+      if (def === undefined) throw new Error(`acp_delegate: agent "${agentId}" is not configured`)
+      resolveSessionCwd(def, cwd, path => realpathSync(path), extraRoots)
+    },
     setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
     sessionOptions: sessionId => manager.sessionOptions(sessionId),
     setMode: (sessionId, modeId) => manager.setMode(sessionId, modeId),
@@ -351,8 +357,8 @@ export function apply(ctx: Context, config?: unknown): void {
    * The optional native subagent seam (`ctx.subagents`, host 0.2.2+). Probed
    * structurally and NEVER injected at the top level: an old host without it
    * keeps the legacy synchronous delegate shell. When present, the plugin
-   * registers the `acp` provider (effect-scoped disposer) and the tool
-   * registers the async activation shell; the seam is re-judged on every
+   * registers the `acp` and `acp-local` providers (effect-scoped disposers)
+   * and the tool registers the async activation shell; the seam is re-judged on every
    * registration sync and on late arrival.
    */
   const probeSubagents = (): DelegateSubagentsLike | undefined => {
@@ -364,15 +370,23 @@ export function apply(ctx: Context, config?: unknown): void {
     return service as DelegateSubagentsLike
   }
   const delegateProvider = new AcpSubagentProvider({ service: delegateService })
-  let providerDisposer: (() => void) | undefined
+  const localProvider = new AcpLocalSubagentProvider()
+  let providerDisposers: Array<() => void> = []
   const wireSubagentProvider = (): void => {
-    if (providerDisposer !== undefined) return
+    if (providerDisposers.length > 0) return
     const subagents = probeSubagents()
     if (subagents === undefined) return
+    const registered: Array<() => void> = []
     try {
-      const disposer = subagents.registerProvider(delegateProvider)
-      providerDisposer = typeof disposer === 'function' ? disposer as () => void : () => {}
+      for (const provider of [delegateProvider, localProvider]) {
+        const disposer = subagents.registerProvider(provider)
+        registered.push(typeof disposer === 'function' ? disposer as () => void : () => {})
+      }
+      providerDisposers = registered
     } catch (error) {
+      for (const dispose of registered) {
+        try { dispose() } catch { /* registration rollback */ }
+      }
       delegateNotify(`acp: subagent provider registration failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
@@ -381,9 +395,11 @@ export function apply(ctx: Context, config?: unknown): void {
   ctx.effect(() => {
     wireSubagentProvider()
     return () => {
-      const disposer = providerDisposer
-      providerDisposer = undefined
-      try { disposer?.() } catch { /* teardown never throws */ }
+      const disposers = providerDisposers
+      providerDisposers = []
+      for (const disposer of disposers) {
+        try { disposer() } catch { /* teardown never throws */ }
+      }
     }
   }, 'dsh-ntr: acp subagent provider')
   const delegateRegistration = new AcpDelegateRegistration({
@@ -393,6 +409,9 @@ export function apply(ctx: Context, config?: unknown): void {
     forceMask: delegateForceMask,
     notify: delegateNotify,
     subagents: probeSubagents,
+    continuableAvailable: () => {
+      try { return ctx.get('sessionPersistence') !== undefined && ctx.get('sessionQuery') !== undefined } catch { return false }
+    },
     // The schema's roster (per-agent description + delegation defaults) read
     // live from the manager; the registration hashes it into its signature so
     // an edit lands in the next request header.
@@ -404,6 +423,57 @@ export function apply(ctx: Context, config?: unknown): void {
     },
   })
   manager.setDelegateRegistration(delegateRegistration)
+  const childPolicy = new AcpChildPolicyService({
+    hub,
+    setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
+    autoPolicy: autoPolicyFor,
+    notify: delegateNotify,
+  })
+  const childForward = new AgentMessageForward({
+    isBusy: (dshSessionId, agentId) => manager.childTurnBusy(dshSessionId, agentId),
+    resolveName: (sender, name, signal) => {
+      const subagents = probeSubagents()
+      if (subagents?.resolveName === undefined) throw new Error('acp-local: host cannot resolve subagent names')
+      return subagents.resolveName(sender as never, name, signal)
+    },
+  })
+  manager.setChildInterop(childForward, childPolicy)
+  const onEvent = typeof ctx.on === 'function'
+    ? ctx.on.bind(ctx) as (event: string, listener: (...args: never[]) => unknown) => unknown
+    : (_event: string, _listener: (...args: never[]) => unknown): (() => void) => () => {}
+  const interopEvents = {
+    get: (name: string) => { try { return ctx.get(name) } catch { return undefined } },
+    on: (event: string, listener: (payload: unknown) => unknown) => onEvent(event, listener as (...args: never[]) => unknown),
+  }
+  const routeBinder = new SubagentRouteBinder({
+    ctx: interopEvents,
+    patchChatChoice: (dshSessionId, patch) => manager.patchChatChoice(dshSessionId, patch),
+    chatChoice: dshSessionId => manager.chatChoice(dshSessionId),
+    delegateDefaults: agentId => {
+      const defaults = manager.delegateConfig().agentDefaults[agentId]
+      return {
+        ...(defaults?.model === undefined ? {} : { model: defaults.model }),
+        ...(defaults?.effort === undefined ? {} : { effort: defaults.effort }),
+        ...(defaults?.mode === undefined ? {} : { mode: defaults.mode }),
+      }
+    },
+    notify: delegateNotify,
+  })
+  manager.setChildSessionSetup((session, childId) => routeBinder.initializeSession(session, childId))
+  const childLifecycle = new AcpChildLifecycle({
+    ctx: interopEvents,
+    reportAudit: childId => childPolicy.reportAudit(childId),
+  })
+  const offPreExecute = onEvent('tools/pre-execute', async (exec: unknown, next: () => Promise<unknown>) => childForward.beforeTool(
+    exec as unknown as import('./bridge.ts').SendMessageExecutionLike,
+    next as () => Promise<import('./bridge.ts').PreToolDecisionLike>,
+  ))
+  ctx.effect(() => () => {
+    if (typeof offPreExecute === 'function') offPreExecute()
+    childLifecycle.dispose()
+    routeBinder.dispose()
+    childPolicy.dispose()
+  }, 'dsh-ntr: acp local continuable children')
   // Registration lifecycle: this initial sync is the REAL first registration
   // (the manager's boot replay ran before the seam was wired); unload / HMR
   // disposes the tool insertion and every force mask. Late tools / agents

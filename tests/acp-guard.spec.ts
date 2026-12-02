@@ -14,7 +14,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BACKGROUND_REPORT_FORM, BACKGROUND_REPORT_SOURCE } from '../src/bridge.ts'
+import { BACKGROUND_REPORT_FORM, BACKGROUND_REPORT_SOURCE, localChildRegistry, rememberLocalChild } from '../src/bridge.ts'
 
 function guardCtx(services: Record<string, unknown> = {}) {
   const listeners = new Map<string, { listener: (payload: any, next: any) => any }>()
@@ -71,6 +71,22 @@ describe('acp-guard pre-step source filtering', () => {
     const preStep = await mountGuard()
     const decision = await preStep({ messages: [], turn: 4, step: 2 }, nextWith([], runtimeContext))
     expect(decision).toEqual({ kind: 'enter', messages: [] })
+  })
+
+  it('keeps only verified local-child follow-up and parent settlement messages', async () => {
+    const preStep = await mountGuard()
+    const childAgent = { session: { id: 'child' } }
+    const parentAgent = { session: { id: 'parent' } }
+    rememberLocalChild({ childId: 'child', targetAgentId: 'mock', generation: 1, agent: childAgent, parentSessionId: 'parent', residency: 'live', autoAnswered: 0, refused: 0 })
+    try {
+      const followUp = { role: 'user', source: { kind: 'agent-message', senderSessionId: 'parent' }, content: [{ type: 'text', text: 'follow up' }] }
+      expect(await preStep({ agent: childAgent }, nextWith([followUp, runtimeContext]))).toEqual({ kind: 'enter', messages: [followUp] })
+      const settlement = { role: 'user', source: { kind: 'subagent-settled', senderSessionId: 'child' }, content: [{ type: 'text', text: 'done' }] }
+      expect(await preStep({ agent: parentAgent }, nextWith([settlement, runtimeContext]))).toEqual({ kind: 'enter', messages: [settlement] })
+      expect(await preStep({ agent: { session: { id: 'other' } } }, nextWith([followUp]))).toEqual({ kind: 'enter', messages: [] })
+    } finally {
+      localChildRegistry().delete('child')
+    }
   })
 
   it('still enters an empty continuation batch', async () => {

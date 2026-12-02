@@ -415,6 +415,19 @@ function evictForNewSession(sessionId) {
   }
 }
 
+function mockModes(modeId = 'default') {
+  if (process.env.MOCK_NO_MODES === '1') return {}
+  return {
+    modes: {
+      currentModeId: modeId,
+      availableModes: [
+        { id: 'default', name: 'Default' },
+        { id: 'strict', name: 'Strict' },
+      ],
+    },
+  }
+}
+
 const app = agent({ name: 'mock-acp-agent' })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: PROTOCOL_VERSION,
@@ -441,13 +454,7 @@ const app = agent({ name: 'mock-acp-agent' })
     sessions.set(sessionId, { cwd: ctx.params.cwd, modeId, temp: 'mid', model: DEFAULT_MODEL, effort: 'high', stream: false, mcpServers: ctx.params.mcpServers })
     return {
       sessionId,
-      modes: {
-        currentModeId: modeId,
-        availableModes: [
-          { id: 'default', name: 'Default' },
-          { id: 'strict', name: 'Strict' },
-        ],
-      },
+      ...mockModes(modeId),
       configOptions: mockConfigOptions(sessions.get(sessionId)),
     }
   })
@@ -532,13 +539,7 @@ const app = agent({ name: 'mock-acp-agent' })
     // the inflight request, not a sleep-based guess.
     if (LOAD_DELAY_MS > 0) await new Promise(resolve => setTimeout(resolve, LOAD_DELAY_MS))
     return {
-      modes: {
-        currentModeId: 'default',
-        availableModes: [
-          { id: 'default', name: 'Default' },
-          { id: 'strict', name: 'Strict' },
-        ],
-      },
+      ...mockModes(),
       configOptions: mockConfigOptions(sessions.get(sessionId)),
     }
   })
@@ -561,13 +562,7 @@ const app = agent({ name: 'mock-acp-agent' })
     sessions.set(sessionId, { cwd: ctx.params.cwd, modeId: 'default', temp: 'mid', model: DEFAULT_MODEL, effort: 'high', stream: false, mcpServers: ctx.params.mcpServers })
     return {
       sessionId,
-      modes: {
-        currentModeId: 'default',
-        availableModes: [
-          { id: 'default', name: 'Default' },
-          { id: 'strict', name: 'Strict' },
-        ],
-      },
+      ...mockModes(),
       configOptions: mockConfigOptions(sessions.get(sessionId)),
     }
   })

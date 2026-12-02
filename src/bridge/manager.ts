@@ -39,6 +39,7 @@ import {
 import {
   BACKGROUND_REPORT_LOST_TEXT,
   backgroundReportOf,
+  localChildRegistry,
   routeBindingRegistry,
 } from './registries.ts'
 import {
@@ -80,6 +81,10 @@ import { SkillsService } from './skills-service.ts'
 import { SessionBootService } from './session-boot-service.ts'
 import { describeError } from './errors.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
+import type { ChildPromptAdmission } from '../impl/interop-contract.ts'
+import type { AgentMessageForward } from './agent-message-forward.ts'
+import { AcpChildTurnWatchdog } from './acp-child-watchdog.ts'
+import type { AcpChildPolicyService } from './delegate-policy.ts'
 
 /** Routes host session ids to their owning bridge. */
 export class BridgeManager {
@@ -150,6 +155,30 @@ export class BridgeManager {
    * `streamPrompt`, the RPC face and the tests call them here.
    */
   private readonly boot: SessionBootService
+  /** Local-child admission, policy, prompt budget and post-boot choice seams. */
+  private childForward?: AgentMessageForward
+  private childPolicy?: AcpChildPolicyService
+  private childWatchdog?: AcpChildTurnWatchdog
+  private childSessionSetup?: (session: LiveSession, childId: string) => void | Promise<void>
+
+  setChildSessionSetup(setup: (session: LiveSession, childId: string) => void | Promise<void>): void {
+    this.childSessionSetup = setup
+  }
+
+  setChildInterop(forward: AgentMessageForward, policy: AcpChildPolicyService): void {
+    this.childForward = forward
+    this.childPolicy = policy
+    this.childWatchdog ??= new AcpChildTurnWatchdog({
+      hub: this.hub, timeoutMs: () => this.delegateConfig().timeoutMs,
+      cancel: session => { this.bridgeOwning(session.agentId, session.sessionId)?.cancel(session) },
+    })
+  }
+
+  /** Whether NTR currently owns a prompt/settle slot for one child conversation. */
+  childTurnBusy(dshSessionId: string, agentId: string): boolean {
+    const session = this.registry.sessionAt(dshSessionId, agentId)
+    return session !== undefined && (session.running || hasPromptSlot(session) || session.turnSlot !== undefined)
+  }
 
   /** Start watching a closed chat turn's transcript (see `AgyLateOutputService.arm`). */
   armLateOutputWatch(session: LiveSession, closedAt: number): void {
@@ -390,6 +419,7 @@ export class BridgeManager {
       watchdog: this.watchdog,
       persistAgents: () => this.persistence.persistAgents(),
       workspaceResolver: () => this.sessionWorkspaceResolver,
+      workspaceOverride: dshSessionId => dshSessionId === undefined ? undefined : localChildRegistry().get(dshSessionId)?.workspaceRoot,
       initLateOutputState: session => this.initLateOutputState(session),
     })
     // The agent-administration cluster (see `AgentAdminService`) needs the
@@ -712,7 +742,7 @@ export class BridgeManager {
    * `unknown` cast; the single-write-path rule lives in
    * `ChatChoiceService.patchChatChoice`.
    */
-  private patchChatChoice(
+  patchChatChoice(
     dshSessionId: string,
     patch: Partial<AcpConversationChoice>,
   ): void {
@@ -1022,6 +1052,7 @@ export class BridgeManager {
   }
 
   async shutdownAll(): Promise<void> {
+    this.childWatchdog?.dispose()
     return this.bridgeRegistry.shutdownAll().finally(() => { this.registry.dispose() })
   }
 
@@ -1234,16 +1265,8 @@ export class BridgeManager {
   }
 
   async *streamPrompt(options: GenerateOptions, preparedDefaultEffort?: string | null): AsyncIterable<StreamChunk> {
-    // The plugin's own conversation↔agent mapping decides who serves the turn
-    // (see `bindChatAgent`): the driver may arrive here with the previous
-    // agent's id (the logged request header replays) or a session that has
-    // never run an ACP turn at all. An explicit binding outranks it.
-    //
-    // A LOCKED conversation outranks even that: its agent is the one holding
-    // the context, so the turn must not be redirected by a stale header, a
-    // route registry entry purged by a delete/re-add, or the deployment
-    // default. The persisted model half is used when the route no longer names
-    // the locked agent.
+    // Explicit bindings outrank replayed headers; a locked conversation keeps
+    // the agent holding its context, with its persisted model as the fallback.
     const lockedTo = options.sessionId === undefined ? undefined : this.lockedAgentFor(options.sessionId)
     const routed = options.sessionId === undefined ? undefined : this.choices.conversationRouteModel(options.sessionId)
     const model = options.sessionId === undefined
@@ -1253,7 +1276,8 @@ export class BridgeManager {
           ? routed
           : this.choices.chatChoice(options.sessionId)?.modelId ?? lockedTo)
         : routed ?? options.model
-    const { agentId, choice } = splitAdapterModelId(model)
+    const { agentId, choice: requestedChoice } = splitAdapterModelId(model)
+    let choice = requestedChoice
     const def = this.defsMap.get(agentId)
     if (def === undefined) {
       yield {
@@ -1263,18 +1287,10 @@ export class BridgeManager {
       return
     }
 
-    // Auxiliary host calls (`session-title`, `compaction`) ride the session's
-    // logged route, so they reach this adapter looking like a turn. They are not
-    // conversation: forwarding one would spend a remote agent turn on a title
-    // prompt, or worse, fold it into the ACP agent's own context.
+    // Auxiliary host calls ride the logged route but must never spend an ACP turn.
     if (options.purpose !== undefined) {
-      // A title call carries the session's human messages as a JSON array (the
-      // host's `dsh-session-title-llm` prompt). Answer it locally by folding
-      // the first one back as the placeholder title: no ACP turn, no bridge
-      // session, and the sidebar gets a title even on hosts whose own text
-      // fallback never fires (issue #11, DSH 2.0.22-next). The settings
-      // toggle opts the placeholder into the badge prefix; the host accepts
-      // it as the title's newest revision either way.
+      // Answer a parseable title locally; no ACP turn/session is spent. The
+      // placeholder supports hosts whose title fallback never fires (issue #11).
       if (options.purpose === 'session-title') {
         const title = extractSessionTitlePlaceholder(
           options.messages ?? [],
@@ -1288,9 +1304,8 @@ export class BridgeManager {
           return
         }
       }
-      // Compaction — and a title prompt we cannot parse — stays refused before
-      // touching (or spawning) anything: compaction is best-effort, and an
-      // unparseable title keeps the old refusal so the host can fall back.
+      // Compaction and unparseable titles stay refused before spawning anything,
+      // preserving the host's fallback path.
       yield {
         type: 'finish',
         reason: {
@@ -1304,16 +1319,9 @@ export class BridgeManager {
       return
     }
 
-    // HOST-INTERNAL AUXILIARY CALLS WITH NO SESSION IDENTITY. DSH 0.2.1-rc.5's
-    // auto-review risk classifier calls `ctx.llm.stream` with the session
-    // header's route (`acp`) but neither a `purpose` nor a `sessionId`. Left
-    // alone, that anonymous call reaches `getOrCreateDshSession(undefined, …)`
-    // (the `ephemeral:<agent>` bucket), starts a real ACP session and sends the
-    // review text as a user prompt — a hidden agent turn with tool access.
-    // Real chat always carries a non-empty DSH session id (the host loop names
-    // it) and title/compaction carry `purpose` (handled above, which still
-    // wins), so this pair is exactly the host-internal auxiliary lane; an
-    // empty or null id is no identity at all (runtime null included).
+    // Anonymous model calls are host-internal: forwarding would spend a hidden
+    // ACP turn with tools. Real chats have a session id; title/compaction have
+    // `purpose` and were handled above.
     if (!options.sessionId) {
       yield {
         type: 'finish',
@@ -1328,15 +1336,9 @@ export class BridgeManager {
       return
     }
 
-    // An IDLE background drain became a chat turn: the manager injected its
-    // hidden wake message, and this step must ANSWER it with the collected
-    // report — the agent already produced that text, so no `session/prompt` is
-    // sent (a second one would make the agent answer its own answer). A wake
-    // whose report the host pipeline LOST still closes HERE, locally: one
-    // fixed line + one `agent/notice` (kept searchable with the words
-    // "background report"). Falling through to the forward picker would
-    // re-send the person's last real message as a duplicate prompt — and the
-    // agent might dispatch the work all over again.
+    // An idle background drain became a chat turn: answer its collected report
+    // locally rather than send a second prompt. A lost report still closes here
+    // with a notice; falling through would duplicate the last real message.
     const wake = backgroundReportOf(options.messages ?? [])
     if (wake !== undefined) {
       const text = wake.kind === 'report' ? wake.text : BACKGROUND_REPORT_LOST_TEXT
@@ -1447,7 +1449,7 @@ export class BridgeManager {
           readFile: defaultReadFile,
         }
 
-    const selection = selectForwardPrompt(options.messages ?? [], attachmentContext)
+    const selection = selectForwardPrompt(options.messages ?? [], attachmentContext, { allowInteropMessages: this.childForward !== undefined })
     if (selection.kind === 'no-user-input') {
       // An injected-context wake: nothing the user said, nothing to send.
       yield { type: 'finish', reason: { kind: 'stop' } }
@@ -1462,6 +1464,18 @@ export class BridgeManager {
         },
       }
       return
+    }
+
+    let childAdmission: ChildPromptAdmission | undefined
+    if (this.childForward !== undefined) {
+      childAdmission = this.childForward.admit(options, selection)
+      if (childAdmission?.kind === 'deny') {
+        yield {
+          type: 'finish',
+          reason: { kind: 'error', failure: { message: childAdmission.message, code: childAdmission.code } },
+        }
+        return
+      }
     }
 
     // Capture BEFORE `getOrCreateDshSession`: boot/resume/`config_option_update` can move `modelDefaultEffort`.
@@ -1490,19 +1504,21 @@ export class BridgeManager {
       }
       return
     }
+    if (childAdmission?.kind === 'allow') {
+      try {
+        await this.childSessionSetup?.(session, childAdmission.childId)
+      } catch (err) {
+        const code = typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : 'session_init_failed'
+        if (session.provisionalLock === true) this.registry.rollbackFirstTurn(session)
+        yield { type: 'finish', reason: { kind: 'error', failure: { message: describeError(err), code } } }
+        return
+      }
+      choice = session.choice
+      this.childPolicy?.initialize(session, childAdmission)
+    }
 
-    // The bridge that owns THIS session, not the agent's first slot: an A1
-    // agent keeps one process per conversation. Re-resolved through
-    // `bridgeForSession` at EVERY use below — a first-turn rollback can close
-    // this session and prune its holder (`rollbackFirstTurn` → `pruneBridge`),
-    // and a bridge captured once would then `claimTurn` / `beginTurn` /
-    // `runPrompt` on a dead object.
-
-    // The model the conversation asks for is not one this agent offers any
-    // more: refuse BEFORE sending anything. Falling back to "whatever the agent
-    // runs" would silently spend the user's turn on a model they did not
-    // choose (different price and capability); the pick is kept so the error
-    // and the chip both name the selection that must be replaced.
+    // Re-resolve after rollback; refuse a stale pick before spending a turn.
+    // Keep the selection so the error and chip name what must be replaced.
     const blockedModel = this.choices.staleModelChoice(session, choice)
     if (blockedModel !== undefined) {
       // Nothing was exchanged, so a provisional first turn must hand the
@@ -1541,26 +1557,9 @@ export class BridgeManager {
     // the AGENT's slot until it acknowledges the cancel (see `claimTurn`).
     let claim = await this.bridgeForSession(session).claimTurn(session)
     if (!claim.ok) {
-      // A STEER ("插话"): the host delivers the user's mid-turn message as the
-      // NEXT step of the SAME host turn, so the conversation's own ACP prompt
-      // is still on air. Refusing would fail the whole host turn. ACP forbids
-      // injecting into a running prompt, so the steer's real semantic — abort
-      // the current turn, then send this one — is spelled cancel + wait +
-      // re-claim here.
-      //
-      // Only `busy` can be a steer: it means the AGENT still holds OUR prompt
-      // slot. `unsettled` means our side already released the
-      // slot (the person pressed stop, or an earlier steer cancelled): the
-      // agent has not acknowledged yet, and quietly queueing the next message
-      // behind a turn the user stopped is not this path's business — that
-      // stays the honest `turn_in_flight` refusal below.
-      //
-      // Only the conversation's OWN in-flight turn qualifies (its live stream
-      // controller, on this very session). A `/acp` RPC turn has no chat
-      // controller, and another conversation never reaches this session, so
-      // both keep the plain refusal: nothing may be cancelled behind a
-      // caller's back.
-      const chatController = claim.reason === 'busy' && options.sessionId !== undefined
+      // ACP cannot inject: only this chat's own busy turn may be cancelled and
+      // re-claimed. `unsettled`, RPC and sibling turns keep `turn_in_flight`.
+      const chatController = claim.reason === 'busy' && options.sessionId !== undefined && childAdmission?.kind !== 'allow'
         ? this.turnStreamFor(options.sessionId)
         : undefined
       if (options.sessionId !== undefined
@@ -1743,11 +1742,8 @@ export class BridgeManager {
       onAbort()
     } else {
       options.signal?.addEventListener('abort', onAbort, { once: true })
-      // The agent-side turn is in flight from here until its response lands
-      // (or the connection dies): that window, not our own stream, is what the
-      // next turn has to respect. Settlement reaches the controller, which
-      // releases the slot (`endTurn`) whether the segment on air is the first
-      // or a continuation one.
+      // The agent-side prompt, not this stream, owns the slot until its
+      // response lands or the connection dies; settlement releases it.
       const promptBlocks: ContentBlock[] = selection.content && selection.content.length > 0
         ? selection.content as ContentBlock[]
         : [{ type: 'text', text: promptText }]
@@ -1757,6 +1753,8 @@ export class BridgeManager {
         resolveAgyStoreContext(this.defsMap.get(agentId), this.lateOutputProbe),
         session.acpSessionId,
       )
+      const stopChildBudget = childAdmission?.kind === 'allow'
+        ? this.childWatchdog?.start(session, (message, code) => controller.settle({ kind: 'error', message, code })) : undefined
       promptBridge.runPrompt(session, promptBlocks, turnId, turnGen)
         .then(result => {
           if (session.reclaimedTurnSeq === turnGen) {
@@ -1880,6 +1878,7 @@ export class BridgeManager {
         // The agent's own answer closed the turn: whatever the watchdog marked
         // orphaned has just reported back and no longer needs a reclaim.
         .finally(() => {
+          stopChildBudget?.()
           if (session.reclaimedTurnSeq === turnGen) session.reclaimedTurnSeq = undefined
           this.clearOrphanPrompt(session, turnGen)
           // A rollback during this turn could not prune the holder while the

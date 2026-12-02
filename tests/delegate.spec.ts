@@ -520,7 +520,7 @@ describe('acp_delegate tool definition (register-ready)', () => {
     const definition = acpDelegateToolDefinition({ guidance: 'on', execute })
     expect(definition.name).toBe('acp_delegate')
     expect(definition.parameters.required).toEqual(['task'])
-    expect(Object.keys(definition.parameters.properties as Record<string, unknown>)).toEqual(['task', 'agent', 'cwd', 'model', 'effort', 'mode'])
+    expect(Object.keys(definition.parameters.properties as Record<string, unknown>)).toEqual(['task', 'agent', 'cwd', 'model', 'effort', 'mode', 'continuable'])
     expect(typeof definition.output.render).toBe('function')
     expect(definition.output.render({}, { text: 'hi' })).toEqual([{ type: 'text', text: 'hi' }])
     expect(definition.output.render({}, undefined)).toEqual([{ type: 'text', text: '' }])
