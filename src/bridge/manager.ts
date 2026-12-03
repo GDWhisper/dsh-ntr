@@ -8,7 +8,7 @@ import type {
   RosterPresetRow,
 } from '../impl.ts'
 import type {
-  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentView, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
+  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
@@ -77,8 +77,7 @@ import { ChatChoiceService } from './chat-choice-service.ts'
 import { AgentAdminService } from './agent-admin-service.ts'
 import { SessionRegistryService } from './session-registry-service.ts'
 import { PersistenceService } from './persistence-service.ts'
-import { SkillsService } from './skills-service.ts'
-import { SessionBootService } from './session-boot-service.ts'
+import { SkillsService } from './skills-service.ts'; import { AgyUsageService } from './agy-usage-service.ts'; import { SessionBootService } from './session-boot-service.ts'
 import { describeError } from './errors.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import type { ChildPromptAdmission } from '../impl/interop-contract.ts'
@@ -100,6 +99,7 @@ export class BridgeManager {
   private readonly defsMap = new Map<string, AcpAgentDef>()
   /** Model catalog + probe cluster; owns the catalog file and fork capability cache. */
   private readonly catalog: ModelCatalogService
+  /** Official `agy usage --json` reads; account quota is agent-scoped, never session usage. */ private readonly usage: AgyUsageService
   /** Settings + tuning cluster; owns the persisted preferences, the status cards and the hot application of both tuning windows (see `SettingsService`). */
   private readonly settings: SettingsService
   /** The entry-wired `acp_delegate` registration seam: sync reconciles the tool registration + force mask; the availability getters feed `delegateSettings`. */
@@ -219,6 +219,7 @@ export class BridgeManager {
     for (const def of defs) {
       this.defsMap.set(def.id, def)
     }
+    this.usage = new AgyUsageService({ defOf: agentId => this.defsMap.get(agentId) })
     // Move any state left loose in the host's `~/.dsh` root into this plugin's
     // own directory BEFORE reading it (see `migrateLegacyState`). Storage paths
     // injected by a caller are that caller's business; the migration only runs
@@ -969,7 +970,7 @@ export class BridgeManager {
   cachedAgentModels(agentId: string): AgentProbeModelsResult | undefined {
     return this.catalog.cachedAgentModels(agentId)
   }
-
+  agentUsage(agentId: string, refresh = false): Promise<AgentUsageResult> { return this.usage.get(agentId, refresh) }
   async probeAgentModels(agentId: string, model?: string): Promise<AgentProbeModelsResult> {
     return this.catalog.probeAgentModels(agentId, model)
   }

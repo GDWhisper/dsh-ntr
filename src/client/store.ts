@@ -38,8 +38,7 @@ import { SettingsService } from "./store/settings.ts"
 import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
-import { UpdateService } from "./store/update.ts"
-
+import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
 import type { AcpApprovalDeadlines, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
 import { DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
@@ -70,6 +69,7 @@ export class AcpStore {
     seatCatalogs: {},
     probingModels: {},
     probeErrors: {},
+    agentUsage: {}, loadingAgentUsage: {},
     chatSessions: [],
     burstStats: {},
     tagHalo: { ...DEFAULT_TAG_HALO },
@@ -134,7 +134,7 @@ export class AcpStore {
    * were methods.
    */
   private readonly settingsService: SettingsService
-  private readonly updateService: UpdateService
+  private readonly updateService: UpdateService; private readonly usageService: UsageService
   private readonly catalogService: CatalogService
   private readonly skillsService: SkillsService
   private readonly subagentDetailService: SubagentDetailService
@@ -150,7 +150,7 @@ export class AcpStore {
     const flashError = (error: unknown): void => { this.flashError(error) }
     const label = (zh: string, en: string): string => this.label(zh, en)
     this.settingsService = new SettingsService({ call, mutate, state, flashError })
-    this.updateService = new UpdateService({ call, mutate, state, label })
+    this.updateService = new UpdateService({ call, mutate, state, label }); this.usageService = new UsageService({ call, mutate, state, label })
     this.catalogService = new CatalogService({
       call,
       mutate,
@@ -1035,6 +1035,7 @@ export class AcpStore {
   async setDelegateSettings(patch: DelegateSetPayload): Promise<void> { return this.settingsService.setDelegateSettings(patch) }
   async resetDelegateSetting(key: DelegateSettingKey): Promise<void> { return this.settingsService.resetDelegateSetting(key) }
 
+  async loadAgentUsage(agentId: string, refresh = false): Promise<void> { return this.usageService.loadAgentUsage(agentId, refresh) }
   // ---- The conversation's own picks (implementation: store/chat-choice.ts) ----
 
   /**

@@ -224,6 +224,14 @@ export type {
 export { effectiveExposedModels } from './protocol/catalog.ts'
 
 export type {
+  AgentUsageBucket,
+  AgentUsageGroup,
+  AgentUsagePayload,
+  AgentUsageResult,
+  AgentUsageStatus,
+} from './protocol/usage.ts'
+
+export type {
   GenerateMessage,
   GenerateMessageSource,
   GenerateOptions,

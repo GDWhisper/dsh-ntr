@@ -638,8 +638,8 @@ export { AcpMenu, placeMenu } from './acp-menu.tsx'
  * One composer chip. With `onClick` it is the trigger of a picker; without it
  * it is a static nameplate (the locked agent on the composer edge) — same
  * shape and no button semantics, so it does not read as a control that does
- * nothing. Neither variant draws a caret: the chips are a compact status row,
- * and the disclosure arrow added visual noise without carrying information.
+ * nothing. A trigger may draw a caret through `children` when it opens a
+ * popup; static nameplates stay caret-free.
  *
  * `className` exists for the lock hand-off: the base needs the shatter
  * keyframes (`ntr-acp-shatter`) while it is still mounted, and that class must
@@ -650,6 +650,8 @@ export function AcpChip(props: {
   title?: string
   active?: boolean
   onClick?: (trigger: HTMLElement) => void
+  /** Accessibility relationship for the popup this chip opens. */
+  popup?: 'menu' | 'dialog'
   children?: ReactNode
   style?: CSSProperties
   className?: string
@@ -669,7 +671,7 @@ export function AcpChip(props: {
       type="button"
       className={className}
       title={props.title}
-      aria-haspopup="menu"
+      aria-haspopup={props.popup ?? 'menu'}
       onClick={(event) => { onClick(event.currentTarget) }}
       style={props.style}
     >

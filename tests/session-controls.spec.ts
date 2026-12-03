@@ -32,6 +32,7 @@ import {
   agentTagChip,
   agentTagAlive,
   agentTagHaloPresentation,
+  agentTagUsageAvailable,
   agentTagVisible,
   describeRoute,
   lockedAgentOf,
@@ -260,6 +261,15 @@ describe('the agent base retires after the first turn, locks the agent, and the 
     expect(tag.title).toContain('锁定')
     expect(tag.title).toContain('不能切换')
     expect(tag.title).toContain('新建会话')
+  })
+
+  it('opens account usage only from an agy tag', () => {
+    const agy: AgentView = { id: 'agy', title: 'Antigravity', command: 'agy', args: ['acp'], allowedCwdRoots: [], state: 'ready', liveSessions: [] }
+    expect(agentTagUsageAvailable(agy)).toBe(true)
+    expect(agentTagUsageAvailable({ ...agy, command: 'agy.exe' })).toBe(true)
+    expect(agentTagUsageAvailable({ ...agy, args: [] })).toBe(false)
+    expect(agentTagUsageAvailable(undefined)).toBe(false)
+    expect(agentTagChip('Antigravity', acp, true).title).toContain('账号用量')
   })
 })
 

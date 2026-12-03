@@ -1,0 +1,198 @@
+/** Official agy account-quota card opened from the locked composer tag. */
+
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { AgentUsageBucket } from '../protocol.ts'
+import { placeMenu } from './acp-menu.tsx'
+import { useUi } from './acp-ui.tsx'
+import type { AcpStore } from './store.ts'
+
+let styleMounted = false
+
+function ensureStyle(): void {
+  if (styleMounted || typeof document === 'undefined') return
+  styleMounted = true
+  const style = document.createElement('style')
+  style.textContent = `
+.ntr-acp-usage-card { position: fixed; z-index: 120; width: min(336px, calc(100vw - 16px)); max-height: min(460px, 60dvh); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); color: inherit; font-size: 12px; }
+.ntr-acp-usage-head { display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 8px 12px; border-bottom: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
+.ntr-acp-usage-title { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; }
+.ntr-acp-usage-agent { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ntr-acp-usage-close { flex: none; border: none; background: none; color: var(--dsw-alias-label-secondary, #6b7280); cursor: pointer; font: inherit; line-height: 1; padding: 2px 4px; border-radius: 4px; }
+.ntr-acp-usage-close:hover { background: var(--dsw-alias-interactive-bg-active, #0000000d); color: inherit; }
+.ntr-acp-usage-body { min-height: 0; overflow: auto; padding: 8px 12px 4px; }
+.ntr-acp-usage-group + .ntr-acp-usage-group { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
+.ntr-acp-usage-group-name { font-weight: 600; margin-bottom: 6px; }
+.ntr-acp-usage-group-desc { margin: -3px 0 7px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; line-height: 1.45; }
+.ntr-acp-usage-bucket + .ntr-acp-usage-bucket { margin-top: 9px; }
+.ntr-acp-usage-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ntr-acp-usage-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ntr-acp-usage-value { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ntr-acp-usage-track { height: 4px; margin-top: 5px; border-radius: 999px; overflow: hidden; background: var(--dsw-alias-bg-layer-3, #e5e7eb); }
+.ntr-acp-usage-fill { height: 100%; border-radius: inherit; background: var(--dsw-alias-state-success-primary, #22c55e); }
+.ntr-acp-usage-bucket.is-warn .ntr-acp-usage-fill { background: var(--dsw-alias-state-warn-primary, #eab308); }
+.ntr-acp-usage-bucket.is-danger .ntr-acp-usage-fill { background: var(--dsw-alias-state-error-primary, #ef4444); }
+.ntr-acp-usage-reset { margin-top: 3px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; }
+.ntr-acp-usage-empty, .ntr-acp-usage-error { padding: 14px 4px; color: var(--dsw-alias-label-secondary, #6b7280); line-height: 1.5; }
+.ntr-acp-usage-error { color: var(--dsw-alias-state-error-primary, #b91c1c); }
+.ntr-acp-usage-foot { display: flex; align-items: center; gap: 8px; padding: 7px 10px 8px 12px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
+.ntr-acp-usage-updated { flex: 1; min-width: 0; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; }
+.ntr-acp-usage-refresh { flex: none; font: inherit; font-size: 11px; padding: 3px 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
+.ntr-acp-usage-refresh:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
+.ntr-acp-usage-refresh:disabled { opacity: 0.45; cursor: default; }
+`
+  document.head.appendChild(style)
+}
+
+export function usageBucketTone(bucket: AgentUsageBucket): '' | 'is-warn' | 'is-danger' {
+  if (bucket.disabled === true || bucket.remainingFraction === undefined) return ''
+  if (bucket.remainingFraction < 0.1) return 'is-danger'
+  if (bucket.remainingFraction < 0.3) return 'is-warn'
+  return ''
+}
+
+export function usageBucketValue(bucket: AgentUsageBucket, label: (zh: string, en: string) => string): string {
+  if (bucket.disabled === true) return label('已禁用', 'Disabled')
+  if (bucket.remainingFraction !== undefined) return `${String(Math.round(bucket.remainingFraction * 100))}%`
+  if (bucket.remainingAmount !== undefined) return bucket.remainingAmount.toLocaleString()
+  return '—'
+}
+
+export function usageResetText(resetTime: string | undefined, label: (zh: string, en: string) => string): string | undefined {
+  if (resetTime === undefined) return undefined
+  const at = Date.parse(resetTime)
+  if (!Number.isFinite(at)) return undefined
+  return label(`重置于 ${new Date(at).toLocaleString()}`, `Resets ${new Date(at).toLocaleString()}`)
+}
+
+export interface AgyUsageCardProps {
+  acp: AcpStore
+  agentId: string
+  agentTitle: string
+  anchor: HTMLElement
+  onClose(): void
+}
+
+export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyUsageCardProps) {
+  ensureStyle()
+  const ui = useUi(acp)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const [placement, setPlacement] = useState<{ x: number; y: number }>()
+  const result = ui.agentUsage[agentId]
+  const loading = ui.loadingAgentUsage[agentId] === true
+
+  useEffect(() => { void acp.loadAgentUsage(agentId) }, [acp, agentId])
+
+  useLayoutEffect(() => {
+    const place = (): void => {
+      const node = cardRef.current
+      if (node === null || !anchor.isConnected) return
+      const vv = window.visualViewport
+      const next = placeMenu(anchor.getBoundingClientRect(), node.getBoundingClientRect(), {
+        width: vv?.width ?? window.innerWidth,
+        height: vv?.height ?? window.innerHeight,
+        offsetLeft: vv?.offsetLeft ?? 0,
+        offsetTop: vv?.offsetTop ?? 0,
+      })
+      setPlacement(next)
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('scroll', place)
+    document.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('scroll', place)
+      document.removeEventListener('scroll', place, true)
+    }
+  }, [anchor, result, loading])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!(event.target instanceof Node)) return
+      if (cardRef.current?.contains(event.target) === true || anchor.contains(event.target)) return
+      onClose()
+    }
+    document.addEventListener('keydown', onKey, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [anchor, onClose])
+
+  const updated = result?.fetchedAt === undefined
+    ? undefined
+    : acp.label(`更新于 ${new Date(result.fetchedAt).toLocaleTimeString()}`, `Updated ${new Date(result.fetchedAt).toLocaleTimeString()}`)
+
+  return createPortal(
+    <div
+      ref={cardRef}
+      className="ntr-acp-usage-card"
+      role="dialog"
+      aria-label={acp.label('账号用量', 'Account usage')}
+      data-dsh-adapt="off"
+      style={placement === undefined ? { visibility: 'hidden' } : { left: placement.x, top: placement.y }}
+    >
+      <div className="ntr-acp-usage-head">
+        <div className="ntr-acp-usage-title">
+          {acp.label('账号用量', 'Account usage')}
+          <span className="ntr-acp-usage-agent">{agentTitle}</span>
+        </div>
+        <button type="button" className="ntr-acp-usage-close" aria-label={acp.label('关闭用量卡片', 'Close usage card')} onClick={onClose}>✕</button>
+      </div>
+      <div className="ntr-acp-usage-body">
+        {result === undefined && (
+          <div className="ntr-acp-usage-empty">{loading ? acp.label('正在读取 agy 用量…', 'Reading agy usage…') : acp.label('尚未读取用量。', 'No usage read yet.')}</div>
+        )}
+        {result?.status === 'ok' && result.groups.length === 0 && (
+          <div className="ntr-acp-usage-empty">{acp.label('agy 没有返回可显示的配额。', 'agy returned no displayable quota.')}</div>
+        )}
+        {result?.status === 'error' && (
+          <div className="ntr-acp-usage-error" role="alert">{result.message ?? acp.label('用量查询失败。', 'Usage query failed.')}</div>
+        )}
+        {result?.status === 'unsupported' && (
+          <div className="ntr-acp-usage-empty">{result.message ?? acp.label('当前 agy 不支持用量查询。', 'This agy build does not support usage queries.')}</div>
+        )}
+        {result !== undefined && result.groups.length > 0 && result.groups.map(group => (
+          <div className="ntr-acp-usage-group" key={group.name}>
+            <div className="ntr-acp-usage-group-name">{group.name}</div>
+            {group.description !== undefined && <div className="ntr-acp-usage-group-desc">{group.description}</div>}
+            {group.buckets.map(bucket => {
+              const reset = usageResetText(bucket.resetTime, acp.label)
+              return (
+                <div className={`ntr-acp-usage-bucket ${usageBucketTone(bucket)}`} key={bucket.id}>
+                  <div className="ntr-acp-usage-row">
+                    <span className="ntr-acp-usage-name">{bucket.name}</span>
+                    <span className="ntr-acp-usage-value">{usageBucketValue(bucket, acp.label)}</span>
+                  </div>
+                  {bucket.remainingFraction !== undefined && bucket.disabled !== true && (
+                    <div className="ntr-acp-usage-track" aria-hidden>
+                      <div className="ntr-acp-usage-fill" style={{ width: `${String(Math.max(0, Math.min(100, bucket.remainingFraction * 100)))}%` }} />
+                    </div>
+                  )}
+                  {reset !== undefined && <div className="ntr-acp-usage-reset">{reset}</div>}
+                </div>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+      <div className="ntr-acp-usage-foot">
+        <span className="ntr-acp-usage-updated">{updated ?? (loading ? acp.label('正在刷新…', 'Refreshing…') : '—')}</span>
+        <button type="button" className="ntr-acp-usage-refresh" disabled={loading} onClick={() => { void acp.loadAgentUsage(agentId, true) }}>
+          {loading ? acp.label('刷新中…', 'Refreshing…') : acp.label('刷新', 'Refresh')}
+        </button>
+      </div>
+    </div>,
+    document.body,
+  )
+}

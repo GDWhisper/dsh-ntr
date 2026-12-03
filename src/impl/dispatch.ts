@@ -11,7 +11,7 @@
  */
 
 import type {
-  AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult,
+  AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
 } from '../protocol.ts'
@@ -156,6 +156,8 @@ export interface AcpManager {
    * process, or opening the page would launch every configured agent.
    */
   agentCatalog(agentId: string): AgentCatalogResult
+  /** Official agy account-quota read; `refresh` bypasses the short host cache. */
+  agentUsage?(agentId: string, refresh?: boolean): Promise<AgentUsageResult>
   /**
    * The last catalog observed for one agent, or `undefined` when it has never
    * published one. Memory-only (hydrated from disk at boot), never spawns.
@@ -853,6 +855,16 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
         // conversation asks for it on every mount, so it must never spawn (a
         // probe only ever runs in the background behind it).
         return ok(manager.agentCatalog(str(body, 'agentId', 64)))
+      case 'agent/usage': {
+        if (manager.agentUsage === undefined) {
+          return fail('unsupported', 'acp: agent/usage is not available')
+        }
+        const agentId = str(body, 'agentId', 64)
+        if (body.refresh !== undefined && typeof body.refresh !== 'boolean') {
+          throw new AcpError('bad_payload', 'acp: refresh must be a boolean')
+        }
+        return ok(await manager.agentUsage(agentId, body.refresh === true))
+      }
       default:
         return fail('unknown_endpoint', `acp: unknown endpoint ${endpoint}`)
     }

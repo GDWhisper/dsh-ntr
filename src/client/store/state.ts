@@ -4,7 +4,7 @@
  * (split plan P3a), which re-exports it unchanged.
  */
 
-import type { AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
+import type { AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
 import type { PendingPermission } from "./permission.ts"
@@ -140,6 +140,10 @@ export interface UiState {
    * that never answers, …) reads as a dead button.
    */
   probeErrors: Record<string, string>
+  /** Official agy account-quota snapshots, keyed by agent id. */
+  agentUsage: Record<string, AgentUsageResult>
+  /** Per-agent in-flight `agent/usage` reads, for the card's loading state. */
+  loadingAgentUsage: Record<string, boolean>
   /**
    * ACP agent sessions backing the chat session the composer control sits in.
    * Only meaningful together with {@link chatSessionsFor}: the control reads it

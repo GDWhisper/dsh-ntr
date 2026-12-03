@@ -32,9 +32,10 @@
  * ONE CONVERSATION, ONE AGENT (user decision, 2026-10-20): once this
  * conversation's first turn STARTS — its ACP session materializes, before the
  * prompt is sent — the agent base steps aside and the conversation is LOCKED to
- * that agent. The current agent then lives on a small, read-only tag that rides
- * the composer card's top edge (`AcpComposerAgentTag`, installed in
- * `conversation.input.overlay`). Before that first turn the base stays, so a
+ * that agent. The current agent then lives on a small tag that rides the
+ * composer card's top edge (`AcpComposerAgentTag`, installed in
+ * `conversation.input.overlay`). The identity is read-only; an agy tag also
+ * opens the account-usage card. Before that first turn the base stays, so a
  * pick can still be changed before it is committed to a message. See
  * `agentBaseHidden`.
  *
@@ -72,6 +73,9 @@ import type {
 import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView } from '../protocol.ts'
 import { reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
+import { AgyUsageCard } from './agy-usage-card.tsx'
+import { agentTagChip, agentTagUsageAvailable } from './agent-tag-chip.ts'
+export { agentTagChip, agentTagUsageAvailable } from './agent-tag-chip.ts'
 
 /**
  * Props every entry in this file receives: the injected face (built in
@@ -462,36 +466,16 @@ export function agentBaseChip(
 }
 
 /**
- * The composer-edge tag's label and tooltip.
- *
- * This tag is where the agent identity lives once the composer base steps
- * aside (see `agentBaseHidden`), so it names the agent unconditionally — the
- * caller only mounts it when the conversation is locked. It is a nameplate,
- * not a control: the tooltip says the lock is one-way and points at the only
- * way to use another agent (a new conversation).
- */
-export function agentTagChip(agentTitle: string, acp: AcpChatInjected['acp']): { label: string; title: string } {
-  return {
-    label: `NTR · ${agentTitle}`,
-    title: acp.label(
-      `这条会话已锁定在 ${agentTitle}；首轮开始后不能切换 agent（上下文属于它）。换 agent 请新建会话。`,
-      `This conversation is locked to ${agentTitle}. It cannot switch agents once the first turn has started — the context belongs to it. Start a new conversation to use another agent.`,
-    ),
-  }
-}
-
-/**
  * The agent tag riding the composer card's top edge
  * (`conversation.input.overlay`).
  *
  * The composer's agent base retires when the conversation's first ACP turn
  * starts, and that turn LOCKS the conversation to its agent (user decision,
  * 2026-10-20): a different agent would have none of the context. This tag is
- * therefore a NAMEPLATE, not a control — it keeps "who serves this
- * conversation" on screen and says why it cannot change. It deliberately has
- * no click target and no caret: the only way to use another agent is a new
- * conversation. If the turn delivered nothing, the host rolls the lock back
- * and this tag leaves with it.
+ * therefore a NAMEPLATE for the locked agent. Non-agy tags stay static; an agy
+ * tag also opens the read-only account-usage card. Switching agents still
+ * requires a new conversation. If the turn delivered nothing, the host rolls
+ * the lock back and this tag leaves with it.
  *
  * WHERE IT SITS: the overlay anchor is a zero-height absolute box at the top
  * edge of the composer card, so the tag's wrapper straddles that edge (see
@@ -509,6 +493,7 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   const { acp, sessionId, useSession } = props
   const ui = useUi(acp)
   const running = useSession(snapshot => snapshot.running)
+  const [usageAnchor, setUsageAnchor] = useState<HTMLElement>()
   useEffect(() => {
     void acp.loadChatSessions(sessionId)
   }, [acp, sessionId, running])
@@ -527,17 +512,29 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   // base → debris → tag, never both on screen at once.
   if (phase === 'shatter') return null
   if (!agentTagVisible(ui.acpMode[sessionId], lockedTo) || lockedTo === undefined) return null
-  const agentTitle = ui.agents.find(agent => agent.id === lockedTo)?.title ?? bound?.agentTitle ?? lockedTo
+  const agent = ui.agents.find(agent => agent.id === lockedTo)
+  const agentTitle = agent?.title ?? bound?.agentTitle ?? lockedTo
+  const usageAvailable = agentTagUsageAvailable(agent)
   // The halo rides the settled tag only: while the forming animation owns the
   // chip its `animation` shorthand must not be overridden mid-flight.
   const alive = phase !== 'form' && agentTagAlive(bound, lockedTo)
   const halo = agentTagHaloPresentation(ui.tagHalo, alive)
   return (
-    <span className={`ntr-acp-tag${phase === 'form' ? ' is-forming' : ''}${halo.classes}`} data-dsh-adapt="off" style={halo.style}>
-      <AcpChip {...agentTagChip(agentTitle, acp)}>
-        {phase === 'form' && <AcpShatterParts mode="in" />}
-      </AcpChip>
-    </span>
+    <>
+      <span className={`ntr-acp-tag${phase === 'form' ? ' is-forming' : ''}${halo.classes}`} data-dsh-adapt="off" style={halo.style}>
+        <AcpChip
+          {...agentTagChip(agentTitle, acp, usageAvailable)}
+          active={usageAnchor !== undefined}
+          popup={usageAvailable ? 'dialog' : undefined}
+          onClick={usageAvailable ? trigger => { setUsageAnchor(current => current === undefined ? trigger : undefined) } : undefined}
+        >
+          {phase === 'form' && <AcpShatterParts mode="in" />}
+        </AcpChip>
+      </span>
+      {usageAvailable && usageAnchor !== undefined && (
+        <AgyUsageCard acp={acp} agentId={lockedTo} agentTitle={agentTitle} anchor={usageAnchor} onClose={() => { setUsageAnchor(undefined) }} />
+      )}
+    </>
   )
 }
 

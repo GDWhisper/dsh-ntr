@@ -223,6 +223,10 @@ export { EventHub, PermissionLedger, Transcript } from './impl/runtime.ts'
 export type { AcpTurnUsage } from './impl/turn-usage.ts'
 export { extractCodebuddyUsage, normalizePromptUsage } from './impl/turn-usage.ts'
 
+// ---- Antigravity account usage (pure half) ----
+
+export { agyUsageArgs, parseAgyUsageOutput } from './impl/agy-usage.ts'
+
 // ---- RPC surface ----
 
 export type { AcpManager } from './impl/dispatch.ts'
