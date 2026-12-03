@@ -38,9 +38,11 @@ import type {
   SubagentResult,
   SubagentRun,
 } from '@deepseek-ai/dsh-subagent'
+import { realpathSync } from 'node:fs'
 import { randomUUID } from '../ids.ts'
-import { agentIdFromDelegateLabel, delegateChoicesFromLabel, delegateLabel, mergeDelegateDiagnostic, truncateDelegateDiagnostic } from '../impl.ts'
+import { agentIdFromDelegateLabel, delegateChoicesFromLabel, delegateLabel, mergeDelegateDiagnostic, resolveSessionCwd, truncateDelegateDiagnostic } from '../impl.ts'
 import { DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
+import type { AgentView } from '../protocol.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
 import { ACP_LOCAL_SUBAGENT_PROVIDER, acpLocalDelegateLabel } from './acp-local-provider.ts'
 import type {
@@ -290,6 +292,29 @@ function describeActivationError(error: unknown): string {
   const code = (typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined)
   const message = messageOf(error)
   return typeof code === 'string' && code !== '' && !message.includes(code) ? `${code}: ${message}` : message
+}
+
+/**
+ * The cwd fence a LOCAL (continuable) delegation clears before its child is
+ * published — the `validateCwd` host callback `AcpDelegateService` calls.
+ *
+ * The roster argument is the LIVE agent registry (`BridgeManager.agentViews()`),
+ * the same face the delegate service resolves an agent id from — NEVER the
+ * boot-time `config.agents` seed. That seed only populates the registry at
+ * boot: a deployment that seeds `agents: []` and administers its agents from the
+ * settings page (`agents.json`) is a supported shape (see cordis.patch.yml —
+ * "it is not the only source and not a boundary"), and reading the seed here
+ * refused every one of those agents with a misleading "not configured". An
+ * agent absent from the live roster is that same refusal, now truthfully.
+ */
+export function delegateCwdFence(
+  roster: () => readonly AgentView[],
+): (agentId: string, cwd: string | undefined, extraRoots: readonly string[]) => void {
+  return (agentId, cwd, extraRoots) => {
+    const def = roster().find(agent => agent.id === agentId)
+    if (def === undefined) throw new Error(`acp_delegate: agent "${agentId}" is not configured`)
+    resolveSessionCwd(def, cwd, path => realpathSync(path), extraRoots)
+  }
 }
 
 /**

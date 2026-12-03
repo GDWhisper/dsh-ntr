@@ -15,10 +15,19 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { AcpDelegateService, BridgeManager } from '../../src/bridge.ts'
+import { AcpDelegateService, BridgeManager, delegateCwdFence } from '../../src/bridge.ts'
 import { dispatchRpc, EventHub } from '../../src/impl.ts'
 import type { AcpEvent } from '../../src/protocol.ts'
 import { def, normPath } from './harness.ts'
+
+// Isolate every runtime write (`agents.json` et al.) in a throwaway state dir —
+// the roster-only case below SAVES an agent through the real `agent/save`
+// path. The fork pool shares one process across files, so the env is restored
+// in `afterAll` (same pattern as delegate-choices.spec.ts).
+const stateDir = mkdtempSync(join(tmpdir(), 'dsh-ntr-dcwd-state-'))
+const previousStateDir = process.env.DSH_NTR_STATE_DIR
+process.env.DSH_NTR_STATE_DIR = stateDir
+
 
 describe('acp_delegate workspace inheritance (mock agent)', () => {
   const narrow = mkdtempSync(join(tmpdir(), 'dsh-ntr-dcwd-narrow-'))
@@ -157,4 +166,44 @@ describe('acp_delegate workspace inheritance (mock agent)', () => {
     expect(denied).toMatchObject({ ok: false, error: { code: 'cwd_denied' } })
     await dispatchRpc(manager, 'session/close', { sessionId: value.sessionId })
   }, 30_000)
+})
+
+/**
+ * The LOCAL (continuable) fence reads the LIVE roster. The boot config seeds an
+ * EMPTY registry here — the deployment shape `cordis.patch.yml` documents
+ * (`agents: []`, agents administered from `agents.json`) — so an agent that
+ * exists only because `agent/save` put it there must still delegate. Reading
+ * the boot seed instead refused every such agent with a misleading
+ * "not configured" (the bug this case pins).
+ */
+describe('acp_delegate local cwd fence (live roster, not the boot seed)', () => {
+  const narrow = mkdtempSync(join(tmpdir(), 'dsh-ntr-dcwd-roster-'))
+  const escape = mkdtempSync(join(tmpdir(), 'dsh-ntr-dcwd-roster-out-'))
+  const hub = new EventHub()
+  const manager = new BridgeManager([], hub, 500, join(stateDir, 'agents.json'))
+  const fence = delegateCwdFence(() => manager.agentViews())
+
+  afterAll(async () => {
+    await manager.shutdownAll()
+    for (const dir of [narrow, escape]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  it('an agent that lives only in the registry clears the fence; the registry is the only roster', async () => {
+    await manager.saveAgent({ ...def, id: 'roster-only', cwd: narrow, allowedCwdRoots: [narrow] }, 'direct')
+    // The save, not the constructor seed, is what made this agent exist.
+    expect(manager.agentViews().map(view => view.id)).toEqual(['roster-only'])
+
+    expect(() => fence('roster-only', narrow, [])).not.toThrow()
+    expect(() => fence('roster-only', undefined, [])).not.toThrow()
+    // The fence still confines: an agent default outside its roots is refused.
+    expect(() => fence('roster-only', escape, [])).toThrow(/acp: cwd .*outside agent "roster-only" allowed roots/)
+    // And an agent the roster does not have keeps the honest refusal.
+    expect(() => fence('ghost', narrow, [])).toThrow('acp_delegate: agent "ghost" is not configured')
+  }, 30_000)
+})
+
+afterAll(() => {
+  if (previousStateDir === undefined) delete process.env.DSH_NTR_STATE_DIR
+  else process.env.DSH_NTR_STATE_DIR = previousStateDir
+  rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })

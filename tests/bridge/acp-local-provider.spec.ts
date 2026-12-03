@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { AcpLlmAdapter, AcpLocalSubagentProvider, ACP_LOCAL_SUBAGENT_PROVIDER, AcpDelegateService, acpDelegateActivationExecute, acpLocalDelegateLabel, type DelegateSubagentsLike } from '../../src/bridge.ts'
+import { AcpLlmAdapter, AcpLocalSubagentProvider, ACP_LOCAL_SUBAGENT_PROVIDER, AcpDelegateService, acpDelegateActivationExecute, acpLocalDelegateLabel, delegateCwdFence, type DelegateSubagentsLike } from '../../src/bridge.ts'
 import { createContinuableHarness } from './continuable-harness.ts'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import { makeHost } from '../delegate-harness.ts'
@@ -12,7 +12,6 @@ import { createBridgeHarness, hostLoopTurn } from './harness.ts'
 import type { ContinuableHarness } from './continuable-harness.ts'
 import { localChildRegistry } from '../../src/bridge/registries.ts'
 import type { LiveSession } from '../../src/bridge/live-session.ts'
-import { resolveSessionCwd } from '../../src/impl.ts'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -27,11 +26,7 @@ function delegateServiceFor(harness: ContinuableHarness): AcpDelegateService {
     defaultAgent: () => harness.manager.defaultAgent(),
     delegateConfig: () => harness.manager.delegateConfig(),
     startSession: (agentId, cwd, opts) => harness.manager.startSession(agentId, cwd, opts),
-    validateCwd: (agentId, cwd, extraRoots) => {
-      const def = harness.manager.agentViews().find(agent => agent.id === agentId)
-      if (def === undefined) throw new Error(`unknown agent ${agentId}`)
-      resolveSessionCwd(def, cwd, path => realpathSync(path), extraRoots)
-    },
+    validateCwd: delegateCwdFence(() => harness.manager.agentViews()),
     setPermissionPolicy: (sessionId, policy) => harness.manager.setPermissionPolicy(sessionId, policy),
     sessionOptions: sessionId => harness.manager.sessionOptions(sessionId),
     setMode: (sessionId, modeId) => harness.manager.setMode(sessionId, modeId),

@@ -6,11 +6,10 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { realpathSync } from 'node:fs'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
-import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, resolveSessionCwd, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
+import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, delegateCwdFence, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
+import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
 import { AcpSaveGate } from './save-gate.ts'
@@ -338,11 +337,7 @@ export function apply(ctx: Context, config?: unknown): void {
     defaultAgent: () => manager.defaultAgent(),
     delegateConfig: () => manager.delegateConfig(),
     startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
-    validateCwd: (agentId, cwd, extraRoots) => {
-      const def = resolved.agents.find(agent => agent.id === agentId)
-      if (def === undefined) throw new Error(`acp_delegate: agent "${agentId}" is not configured`)
-      resolveSessionCwd(def, cwd, path => realpathSync(path), extraRoots)
-    },
+    validateCwd: delegateCwdFence(() => manager.agentViews()),
     setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
     sessionOptions: sessionId => manager.sessionOptions(sessionId),
     setMode: (sessionId, modeId) => manager.setMode(sessionId, modeId),
