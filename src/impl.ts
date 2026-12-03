@@ -141,6 +141,10 @@ export { SESSION_TITLE_PLACEHOLDER_MAX, extractSessionTitlePlaceholder, selectFo
 export type { ChildPromptAdmission, InteropMessageKind, InteropMessageSource, LocalChildIdentity } from './impl/interop-contract.ts'
 export { BROWSER_PROMPT_SENDER, interopMessageAllowed, promptSourceOf } from './impl/interop-contract.ts'
 
+// ---- Local continuable cancel-and-reopen handoff ----
+
+export { LOCAL_REPROMPT_HANDOFF_MAX, composeLocalReprompt, localRepromptHandoff } from './impl/local-reprompt.ts'
+
 // ---- Permission vocabulary ----
 
 export type { PendingPermissionFields, PendingPermissionView } from './impl/permission.ts'

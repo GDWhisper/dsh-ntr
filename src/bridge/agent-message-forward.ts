@@ -1,11 +1,21 @@
-/** Phase 1 follow-up admission: idle local children only, never a busy queue. */
+/** Local-child follow-up admission and cancel-and-reopen coordination. */
 import type { ChildPromptAdmission, InteropMessageSource } from '../impl/interop-contract.ts'
 import { BROWSER_PROMPT_SENDER } from '../impl/interop-contract.ts'
 import type { ForwardPromptSelection } from '../impl/forward.ts'
 import { localChildRegistry } from './registries.ts'
 
+export interface BusyChildFollowUp {
+  readonly childId: string
+  readonly targetAgentId: string
+  readonly senderSessionId: string
+  readonly sourceKind: 'user' | 'agent-message'
+  readonly messageId?: string
+}
+
 export interface AgentMessageForwardHost {
   isBusy(dshSessionId: string, agentId: string): boolean
+  canReplace?(dshSessionId: string, agentId: string): boolean
+  replaceBusyChild?(followUp: BusyChildFollowUp): void
   resolveName?(sender: object, name: string, signal: AbortSignal): Promise<string>
 }
 
@@ -43,15 +53,9 @@ export class AgentMessageForward {
       if (child === undefined || child.residency !== 'live' || typeof source.senderSessionId !== 'string') {
         return { kind: 'deny', code: 'not_local_child', message: 'acp-local: follow-up target is not a live local child' }
       }
-      if (this.isBusy(child, false)) {
-        return { kind: 'deny', code: 'turn_in_flight', message: 'turn_in_flight: acp-local child is busy; follow-up was not queued' }
-      }
       return { kind: 'allow', childId: child.childId, senderSessionId: source.senderSessionId, sourceKind: 'agent-message' }
     }
     if (child !== undefined && child.residency === 'live') {
-      if (child.hasPrompted === true && this.isBusy(child, false)) {
-        return { kind: 'deny', code: 'turn_in_flight', message: 'turn_in_flight: acp-local child is busy; follow-up was not queued' }
-      }
       const initial = child.hasPrompted !== true
       child.hasPrompted = true
       return {
@@ -65,9 +69,9 @@ export class AgentMessageForward {
   }
 
   /**
-   * Official pre-execute seam: deny before `send_message` accepts a durable
-   * steer. This check is not atomic with the later send; prompt admission is
-   * the defense-in-depth path and reports that race honestly if it occurs.
+   * Official pre-execute seam. A busy local child is accepted only when its
+   * live ACP turn can still be replaced; cancellation happens after the host
+   * admits the message, so a rejected send never interrupts the current turn.
    */
   async beforeTool(
     exec: SendMessageExecutionLike,
@@ -83,10 +87,35 @@ export class AgentMessageForward {
       return next()
     }
     const child = localChildRegistry().get(childId)
-    if (child === undefined) return next()
-    if (!this.isBusy(child)) return next()
-    const reason = 'turn_in_flight: acp-local child is busy; follow-up was not queued'
+    if (child === undefined || !this.isBusy(child)) return next()
+    if (this.host.canReplace?.(child.childId, child.targetAgentId) === true) return next()
+    const reason = 'turn_in_flight: acp-local child is busy and its current turn cannot be replaced'
     return { kind: 'deny', reason, info: { name: 'AcpLocalChildBusyError', code: 'turn_in_flight', reason } }
+  }
+
+  /** Cancel the exact busy child turn after its follow-up entered the host inbox. */
+  onInboxInserted(payload: unknown): void {
+    const event = payload as { agent?: unknown; message?: { id?: unknown; source?: InteropMessageSource } } | undefined
+    const agent = event?.agent
+    if (agent === null || typeof agent !== 'object') return
+    const child = localChildRegistry().get((agent as { id?: unknown }).id as string)
+    if (child === undefined || child.agent !== agent || child.residency !== 'live' || child.hasPrompted !== true) return
+    const source = event?.message?.source
+    const sourceKind = source?.kind === 'agent-message'
+      ? 'agent-message'
+      : source?.kind === 'user' || source?.kind === undefined ? 'user' : undefined
+    if (sourceKind === undefined) return
+    const senderSessionId = sourceKind === 'agent-message' ? source?.senderSessionId : BROWSER_PROMPT_SENDER
+    if (typeof senderSessionId !== 'string' || !this.isBusy(child, false)) return
+    if (this.host.canReplace?.(child.childId, child.targetAgentId) !== true) return
+    const messageId = event?.message?.id
+    this.host.replaceBusyChild?.({
+      childId: child.childId,
+      targetAgentId: child.targetAgentId,
+      senderSessionId,
+      sourceKind,
+      ...(typeof messageId === 'string' ? { messageId } : {}),
+    })
   }
 
   private isBusy(child: { childId: string; targetAgentId: string; agent?: object; residency: string }, includeAgentStatus = true): boolean {

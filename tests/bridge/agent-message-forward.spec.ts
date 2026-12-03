@@ -33,6 +33,7 @@ function forwardHarness() {
     join(dir, 'agents.json'),
     join(dir, 'model-catalog.json'),
     false,
+    { turnSettleMs: 50, staleCancelRetryDelayMs: 350 },
   )
   const policy = new AcpChildPolicyService({
     hub,
@@ -41,6 +42,7 @@ function forwardHarness() {
   })
   const forward = new AgentMessageForward({
     isBusy: (id, agentId) => manager.childTurnBusy(id, agentId),
+    canReplace: (id, agentId) => manager.canReplaceLocalChildTurn(id, agentId),
     resolveName: async () => 'forward-child',
   })
   manager.setChildInterop(forward, policy)
@@ -56,48 +58,56 @@ function forwardHarness() {
 }
 
 describe('AgentMessageForward (real stdio mock)', () => {
-  it('denies busy send_message before acceptance and never queues or cancels behind the caller', async () => {
+  it('accepts busy local follow-ups and reopens the same ACP session with partial output', async () => {
     const harness = forwardHarness()
     const adapter = new AcpLlmAdapter(harness.manager)
-    const controller = new AbortController()
-    let firstSettled = false
     const first = collect(adapter.stream({
-      provider: 'acp', model: 'mock', sessionId: 'forward-child', signal: controller.signal,
-      messages: [{ role: 'user', content: [{ type: 'text', text: 'SLOW busy forward' }] }],
-    })).finally(() => { firstSettled = true })
-    await until(() => harness.events.some(event => event.type === 'turn/start'))
+      provider: 'acp', model: 'mock', sessionId: 'forward-child',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'STEERABLE busy forward' }] }],
+    }))
+    await until(() => JSON.stringify(harness.manager.chatTranscripts('forward-child')).includes('PRE-STEER CUT TEXT'))
     const decision = await harness.forward.beforeTool({
       name: 'send_message',
-      arguments: { agent: 'agent-1', message: 'must not queue' },
+      arguments: { agent: 'agent-1', message: 'agent follow-up' },
       agent: { id: 'parent' },
       signal: new AbortController().signal,
     }, async () => ({ kind: 'allow' }))
-    expect(decision).toMatchObject({ kind: 'deny', info: { code: 'turn_in_flight' } })
+    expect(decision).toEqual({ kind: 'allow' })
 
-    // Defense in depth: even if a caller bypasses pre-execute, prompt admission
-    // fails without cancelling the SLOW turn or sending a second ACP prompt.
     const defense = await collect(adapter.stream({
       provider: 'acp', model: 'mock', sessionId: 'forward-child',
       messages: [{
         role: 'user',
         source: { kind: 'agent-message', form: 'relay', senderSessionId: 'parent' },
-        content: [{ type: 'text', text: 'must not queue' }],
+        content: [{ type: 'text', text: 'agent follow-up' }],
       }],
     }))
-    expect(defense.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'error', failure: { code: 'turn_in_flight' } } })
-    const browserDefense = await collect(adapter.stream({
-      provider: 'acp', model: 'mock', sessionId: 'forward-child',
-      messages: [{ role: 'user', content: [{ type: 'text', text: 'browser must not queue' }] }],
-    }))
-    expect(browserDefense.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'error', failure: { code: 'turn_in_flight' } } })
-    expect(firstSettled).toBe(false)
-    expect(readFileSync(harness.promptLog, 'utf8').trim().split('\n')).toHaveLength(1)
-
+    await first
+    expect(defense.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
+    const prompts = readFileSync(harness.promptLog, 'utf8').trim().split('\n')
+    const agentPrompt = prompts.find(line => line.includes('agent follow-up') && line.includes('<partial-output>'))
+    expect(agentPrompt).toContain('<partial-output>')
+    expect(agentPrompt).toContain('PRE-STEER CUT TEXT')
+    expect(agentPrompt).toContain('<new-message>')
     const sessionId = harness.manager.chatSessions('forward-child')[0]?.sessionId
     expect(sessionId).toBeDefined()
-    await harness.manager.cancel(sessionId as string)
-    await first
-    await until(() => !harness.manager.childTurnBusy('forward-child', 'mock'))
+
+    const partialTurnsBefore = JSON.stringify(harness.manager.chatTranscripts('forward-child')).split('PRE-STEER CUT TEXT').length
+    const browserTurn = collect(adapter.stream({
+      provider: 'acp', model: 'mock', sessionId: 'forward-child',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'STEERABLE browser busy' }] }],
+    }))
+    await until(() => JSON.stringify(harness.manager.chatTranscripts('forward-child')).split('PRE-STEER CUT TEXT').length > partialTurnsBefore)
+    const browserDefense = await collect(adapter.stream({
+      provider: 'acp', model: 'mock', sessionId: 'forward-child',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'browser follow-up' }] }],
+    }))
+    await browserTurn
+    expect(browserDefense.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
+    const finalPrompts = readFileSync(harness.promptLog, 'utf8').trim().split('\n')
+    const browserPrompt = finalPrompts.find(line => line.includes('browser follow-up') && line.includes('<partial-output>'))
+    expect(browserPrompt).toContain('PRE-STEER CUT TEXT')
+    expect(harness.manager.chatSessions('forward-child')[0]?.sessionId).toBe(sessionId)
   }, 30_000)
 
   it('accepts an idle follow-up and wakes the same ACP session with the next turn', async () => {
@@ -144,26 +154,81 @@ describe('AgentMessageForward (real stdio mock)', () => {
     expect(JSON.stringify(harness.manager.chatTranscripts(activation.childId))).toContain('runtime idle follow-up')
   }, 60_000)
 
-  it('real send_message denies busy before acceptance; interrupt settles aborted and releases capacity', async () => {
-    const harness = await createContinuableHarness({ provider: new AcpLocalSubagentProvider(), maxActiveSubagents: 1 })
-    cleanups.push(async () => { await harness.dispose(); harness.removeWorkspace() })
+  it('real send_message replaces a busy local turn without disposing the activation', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-runtime-busy-'))
+    const promptLog = join(dir, 'prompts.log')
+    const harness = await createContinuableHarness({
+      provider: new AcpLocalSubagentProvider(),
+      maxActiveSubagents: 1,
+      agentEnv: { MOCK_PROMPT_LOG: promptLog },
+    })
+    cleanups.push(async () => { await harness.dispose(); harness.removeWorkspace(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
     const first = await harness.activate({
-      prompt: 'SLOW runtime busy',
-      label: acpLocalDelegateLabel('mock', 'SLOW runtime busy', {}),
+      prompt: 'STEERABLE runtime busy',
+      label: acpLocalDelegateLabel('mock', 'STEERABLE runtime busy', {}),
       agentPreset: 'acp',
     })
-    const startsBefore = harness.events.filter(event => event.type === 'turn/start').length
-    await until(() => harness.events.filter(event => event.type === 'turn/start').length > startsBefore)
-    const denied = await harness.executeTool(harness.root, 'send_message', { agent: first.name, message: 'must not queue' })
-    expect(JSON.stringify(denied)).toContain('turn_in_flight')
-    expect(harness.events.filter(event => event.type === 'turn/start')).toHaveLength(startsBefore + 1)
-    harness.interrupt(first.childId)
-    expect((await harness.resultOf(first)).stopReason).toBe('aborted')
-    const second = await harness.activate({
-      prompt: 'after capacity release',
-      label: acpLocalDelegateLabel('mock', 'after capacity release', {}),
+    await until(() => JSON.stringify(harness.manager.chatTranscripts(first.childId)).includes('PRE-STEER CUT TEXT'))
+    const sessionId = harness.manager.chatSessions(first.childId)[0]?.sessionId
+    const delivered = await harness.executeTool(harness.root, 'send_message', { agent: first.name, message: 'runtime follow-up' })
+    expect(JSON.stringify(delivered)).toContain('message delivered')
+    expect(JSON.stringify(delivered)).not.toContain('turn_in_flight')
+    const childAgent = harness.ctx.agents.get(first.childId as never)
+    expect(childAgent).toBeDefined()
+    await until(() => readFileSync(promptLog, 'utf8').includes('runtime follow-up'))
+    await until(() => childAgent?.status === 'idle'
+      && childAgent.inbox.nextTurn.length === 0
+      && childAgent.inbox.nextStep.length === 0
+      && !harness.manager.childTurnBusy(first.childId, 'mock'))
+    const prompts = readFileSync(promptLog, 'utf8').trim().split('\n')
+    const followUpPrompt = prompts.find(line => line.includes('runtime follow-up'))
+    expect(followUpPrompt).toContain('PRE-STEER CUT TEXT')
+    expect(followUpPrompt).toContain('<partial-output>')
+    expect(harness.manager.chatSessions(first.childId)[0]?.sessionId).toBe(sessionId)
+    expect(harness.events.filter(event => event.type === 'session/closed' && event.sessionId === sessionId)).toEqual([])
+    expect(harness.events.filter(event => event.type === 'turn/end' && event.sessionId === sessionId)).toHaveLength(
+      harness.events.filter(event => event.type === 'turn/start' && event.sessionId === sessionId).length,
+    )
+    await expect(harness.ctx.subagents.resolveName(harness.root, first.name, new AbortController().signal)).resolves.toBe(first.childId)
+  }, 90_000)
+
+  it('browser direct busy follow-up cancels and reopens the same local child', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-browser-busy-'))
+    const promptLog = join(dir, 'prompts.log')
+    const harness = await createContinuableHarness({
+      provider: new AcpLocalSubagentProvider(),
+      agentEnv: { MOCK_PROMPT_LOG: promptLog },
+    })
+    cleanups.push(async () => { await harness.dispose(); harness.removeWorkspace(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
+    const first = await harness.activate({
+      prompt: 'STEERABLE browser runtime busy',
+      label: acpLocalDelegateLabel('mock', 'STEERABLE browser runtime busy', {}),
       agentPreset: 'acp',
     })
-    expect((await harness.resultOf(second)).stopReason).toBe('completed')
+    await until(() => JSON.stringify(harness.manager.chatTranscripts(first.childId)).includes('PRE-STEER CUT TEXT'))
+    const sessionId = harness.manager.chatSessions(first.childId)[0]?.sessionId
+    await harness.ctx.subagents.prompt({
+      requestId: crypto.randomUUID() as never,
+      childSessionId: first.childId,
+      delivery: 'queue',
+      content: [{ type: 'text', text: 'browser runtime follow-up' }],
+    }, new AbortController().signal)
+    const childAgent = harness.ctx.agents.get(first.childId as never)
+    expect(childAgent).toBeDefined()
+    await until(() => readFileSync(promptLog, 'utf8').includes('browser runtime follow-up'))
+    await until(() => childAgent?.status === 'idle'
+      && childAgent.inbox.nextTurn.length === 0
+      && childAgent.inbox.nextStep.length === 0
+      && !harness.manager.childTurnBusy(first.childId, 'mock'))
+    const followUpPrompt = readFileSync(promptLog, 'utf8').trim().split('\n')
+      .find(line => line.includes('browser runtime follow-up') && line.includes('<partial-output>'))
+    expect(followUpPrompt).toContain('PRE-STEER CUT TEXT')
+    expect(harness.manager.chatSessions(first.childId)[0]?.sessionId).toBe(sessionId)
+    expect(harness.events.filter(event => event.type === 'session/closed' && event.sessionId === sessionId)).toEqual([])
+    expect(harness.events.filter(event => event.type === 'turn/end' && event.sessionId === sessionId)).toHaveLength(
+      harness.events.filter(event => event.type === 'turn/start' && event.sessionId === sessionId).length,
+    )
+    const registry = (harness.manager as unknown as { registry: { sessionAt(id: string, agentId: string): { permissionPolicy?: unknown } | undefined } }).registry
+    expect(registry.sessionAt(first.childId, 'mock')?.permissionPolicy).toEqual({ mode: 'wait', windowMs: 0, preferOnce: true })
   }, 90_000)
 })

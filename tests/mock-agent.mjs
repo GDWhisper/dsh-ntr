@@ -208,8 +208,8 @@
  *              there as one JSON line, so a test can count the requests the
  *              agent actually received and compare their wire shape
  *  - MOCK_PROMPT_LOG=<path> → every `session/prompt`'s text is appended there
- *              as one line, so a test can prove a rejected prompt never reached
- *              the agent
+ *              as one line with newlines escaped, so tests can count prompts
+ *              and prove a rejected prompt never reached the agent
  *
  * Stale-cancel window: for 300ms after a `session/cancel` the NEXT prompt is
  * answered `cancelled` without generating a turn (the codebuddy 2.161.4
@@ -611,7 +611,7 @@ const app = agent({ name: 'mock-acp-agent' })
       .map(part => part.text)
       .join(' ')
     const promptLog = process.env.MOCK_PROMPT_LOG
-    if (promptLog !== undefined) appendFileSync(promptLog, `${text}\n`)
+    if (promptLog !== undefined) appendFileSync(promptLog, `${text.replace(/\r?\n/g, '\\n')}\n`)
 
     // Single-session connection (MOCK_SINGLE_SESSION=1): a session superseded
     // by a later `session/new` / `session/load` executes NOTHING — no markers,

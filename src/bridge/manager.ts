@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import type { ContentBlock, SessionUpdate } from '@agentclientprotocol/sdk'
-import { EventHub, buildAdapterModelId, isAcpToolContinuation, isCompactCommand, parseCatalogOptions, randomUUID, selectForwardPrompt, extractSessionTitlePlaceholder, isAbsolutePath, splitAdapterModelId } from '../impl.ts'
+import { EventHub, buildAdapterModelId, composeLocalReprompt, isAcpToolContinuation, isCompactCommand, localRepromptHandoff, parseCatalogOptions, randomUUID, selectForwardPrompt, extractSessionTitlePlaceholder, isAbsolutePath, splitAdapterModelId } from '../impl.ts'
 import type {
   DelegateLiveOptions,
   PendingPermissionView,
@@ -83,6 +83,7 @@ import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import type { ChildPromptAdmission } from '../impl/interop-contract.ts'
 import type { AgentMessageForward } from './agent-message-forward.ts'
 import { AcpChildTurnWatchdog } from './acp-child-watchdog.ts'
+import { LocalChildRepromptService } from './local-child-reprompt.ts'
 import type { AcpChildPolicyService } from './delegate-policy.ts'
 
 /** Routes host session ids to their owning bridge. */
@@ -160,6 +161,7 @@ export class BridgeManager {
   private childPolicy?: AcpChildPolicyService
   private childWatchdog?: AcpChildTurnWatchdog
   private childSessionSetup?: (session: LiveSession, childId: string) => void | Promise<void>
+  private readonly childReprompts = new LocalChildRepromptService()
 
   setChildSessionSetup(setup: (session: LiveSession, childId: string) => void | Promise<void>): void {
     this.childSessionSetup = setup
@@ -178,6 +180,28 @@ export class BridgeManager {
   childTurnBusy(dshSessionId: string, agentId: string): boolean {
     const session = this.registry.sessionAt(dshSessionId, agentId)
     return session !== undefined && (session.running || hasPromptSlot(session) || session.turnSlot !== undefined)
+  }
+
+  /** Whether this local child's live ACP prompt can still be replaced. */
+  canReplaceLocalChildTurn(dshSessionId: string, agentId: string): boolean {
+    const session = this.registry.sessionAt(dshSessionId, agentId)
+    return this.childReprompts.canReplace(session, this.turnStreamFor(dshSessionId))
+  }
+
+  /** Capture the handoff, then interrupt the host turn while preserving its inbox. */
+  replaceLocalChildTurn(dshSessionId: string, agentId: string, messageId: string | undefined, interrupt: () => void): boolean {
+    const session = this.registry.sessionAt(dshSessionId, agentId)
+    const controller = this.turnStreamFor(dshSessionId)
+    if (session === undefined || controller === undefined) return false
+    const reprompt = this.childReprompts.prepare(session, controller, messageId)
+    if (reprompt === undefined) return false
+    try {
+      interrupt()
+      return true
+    } catch (error) {
+      this.childReprompts.clear(session)
+      throw error
+    }
   }
 
   /** Start watching a closed chat turn's transcript (see `AgyLateOutputService.arm`). */
@@ -1482,9 +1506,7 @@ export class BridgeManager {
     // Capture BEFORE `getOrCreateDshSession`: boot/resume/`config_option_update` can move `modelDefaultEffort`.
     const defaultEffortAtStart = preparedDefaultEffort === undefined ? this.choices.modelDefaultEffort(agentId) : (preparedDefaultEffort ?? undefined)
     let session: LiveSession
-    // Same key `getOrCreateDshSession` looks up: a session the watchdog left
-    // orphaned must be reclaimed BEFORE the acquisition, so this message cannot
-    // queue behind a prompt the agent will never answer.
+    // Reclaim an orphaned prompt before acquiring the same session key.
     const stalled = this.registry.sessionAt(options.sessionId, agentId)
     if (stalled !== undefined && stalled.orphanPromptTurnSeq !== undefined) {
       const prepared = await this.prepareStalledSession(stalled)
@@ -1515,15 +1537,15 @@ export class BridgeManager {
         return
       }
       choice = session.choice
-      this.childPolicy?.initialize(session, childAdmission)
     }
+    const repromptSession = childAdmission?.kind === 'allow' ? session : undefined
+    const pendingReprompt = repromptSession === undefined ? undefined : this.childReprompts.matching(repromptSession, selection.id)
+    let replacementPartialText = pendingReprompt?.partialText
 
-    // Re-resolve after rollback; refuse a stale pick before spending a turn.
-    // Keep the selection so the error and chip name what must be replaced.
+    // Refuse a stale pick before spending a turn; keep its name in the error.
     const blockedModel = this.choices.staleModelChoice(session, choice)
     if (blockedModel !== undefined) {
-      // Nothing was exchanged, so a provisional first turn must hand the
-      // conversation back (same rule as any other zero-output failure).
+      // A zero-output first turn hands the conversation back.
       if (session.provisionalLock === true) this.registry.rollbackFirstTurn(session)
       yield {
         type: 'finish',
@@ -1554,53 +1576,60 @@ export class BridgeManager {
       return
     }
 
-    // One prompt slot per session, and a turn the user aborted still occupies
-    // the AGENT's slot until it acknowledges the cancel (see `claimTurn`).
+    // An aborted turn still occupies the agent slot until cancel is acknowledged.
     let claim = await this.bridgeForSession(session).claimTurn(session)
     if (!claim.ok) {
-      // ACP cannot inject: only this chat's own busy turn may be cancelled and
-      // re-claimed. `unsettled`, RPC and sibling turns keep `turn_in_flight`.
-      const chatController = claim.reason === 'busy' && options.sessionId !== undefined && childAdmission?.kind !== 'allow'
+      const localReprompt = childAdmission?.kind === 'allow' && pendingReprompt !== undefined
+      const chatController = options.sessionId !== undefined && (claim.reason === 'busy' || localReprompt)
         ? this.turnStreamFor(options.sessionId)
         : undefined
-      if (options.sessionId !== undefined
-        && chatController !== undefined
-        && !chatController.stale
-        && chatController.session === session) {
-        const reclaimed = await this.reclaimChatPrompt(session, chatController, options.signal)
+      const controllerMatches = chatController !== undefined && !chatController.stale && chatController.session === session
+      if (options.sessionId !== undefined && (controllerMatches || (localReprompt && claim.reason === 'unsettled'))) {
+        // Only a local child's replacement carries the interrupted text; an
+        // ordinary chat prompt must stay exactly the person's words.
+        if (chatController !== undefined && controllerMatches && replacementPartialText === undefined && childAdmission?.kind === 'allow') {
+          replacementPartialText = chatController.handoffText
+        }
+        const reclaimed = controllerMatches
+          ? await this.reclaimChatPrompt(session, chatController, options.signal)
+          : await this.boot.waitForSettleGate(session, options.signal)
         if (reclaimed === 'aborted') {
-          // The person pressed stop while the previous turn was winding down:
-          // the steer is theirs to re-send, nothing goes to the agent.
+          if (repromptSession !== undefined) this.childReprompts.clear(repromptSession)
           yield {
             type: 'finish',
             reason: { kind: 'aborted', failure: { message: 'aborted', code: 'ABORTED' } },
           }
           return
         }
-        // A first turn that produced nothing rolled its provisional lock back
-        // and CLOSED (and forgot) this session: the steer needs a fresh one.
+        // A zero-output first turn closed and forgot its provisional session.
         if (lifecycleOf(session) !== 'live') {
           try {
             session = await this.getOrCreateDshSession(options.sessionId, agentId)
           } catch (err) {
+            if (repromptSession !== undefined) this.childReprompts.clear(repromptSession)
             yield {
               type: 'finish',
               reason: { kind: 'error', failure: { message: describeError(err), code: 'session_init_failed' } },
             }
             return
           }
+          if (childAdmission?.kind === 'allow') {
+            try {
+              await this.childSessionSetup?.(session, childAdmission.childId)
+            } catch (err) {
+              const code = typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : 'session_init_failed'
+              if (session.provisionalLock === true) this.registry.rollbackFirstTurn(session)
+              if (repromptSession !== undefined) this.childReprompts.clear(repromptSession)
+              yield { type: 'finish', reason: { kind: 'error', failure: { message: describeError(err), code } } }
+              return
+            }
+            choice = session.choice
+          }
         }
-        // Re-resolve: the rollback above may have closed the old session AND
-        // pruned its holder, and `getOrCreateDshSession` may have built a fresh
-        // one under a new bridge.
         claim = await this.bridgeForSession(session).claimTurn(session)
       }
       if (!claim.ok) {
-        // Never roll the provisional lock back here: a failed claim means
-        // ANOTHER prompt holds the slot (or the agent has not settled it), and
-        // that turn owns the conversation's lock. Closing the session would
-        // kill a turn that is actively streaming — the refusal already tells
-        // the user to retry.
+        if (repromptSession !== undefined) this.childReprompts.clear(repromptSession)
         yield {
           type: 'finish',
           reason: {
@@ -1616,18 +1645,17 @@ export class BridgeManager {
         return
       }
     }
+    if (childAdmission?.kind === 'allow') {
+      if (repromptSession !== undefined) this.childReprompts.consume(repromptSession, selection.id)
+      this.childPolicy?.initialize(session, childAdmission)
+    }
 
-    // Same-agent model/effort switches ride the SAME ACP session (context
-    // stays continuous); switching to another agent lands in a separate one
-    // via the `${dshSessionId}:${agentId}` key in getOrCreateDshSession.
-    // An adapter-DEFAULTED effort is not a choice (see `modelDefaultEffort`):
-    // recording or re-applying one would revert the seat's own pick.
+    // Same-agent switches keep one ACP session; another agent uses the scoped key.
+    // An adapter-defaulted effort is not a user choice and must not be recorded.
     const requestedEffort = options.reasoningEffort
     const turnEffort = requestedEffort !== undefined && requestedEffort === defaultEffortAtStart ? undefined : requestedEffort
     const aligned = await this.choices.alignSessionConfig(session, choice, turnEffort)
-    // The config may have changed between the pre-flight check and this
-    // alignment (a `config_option_update` landed in that window). Same rule:
-    // never run a model the user did not select.
+    // A config update may have landed during alignment; never run a stale model.
     if (aligned.modelStale) {
       if (session.provisionalLock === true) this.registry.rollbackFirstTurn(session)
       yield {
@@ -1642,23 +1670,11 @@ export class BridgeManager {
       }
       return
     }
-    // Record what this conversation is now on, so `session/chat-list` can show
-    // it without the browser having to derive it from anything else. A
-    // materialized-default effort leaves the recorded pick standing: the agent
-    // still runs it (the align above was skipped), and erasing it would make
-    // the chip claim "default" for a conversation the user explicitly tuned.
-    //
-    // A BARE route (`agentId`, "let the agent choose") must not overwrite the
-    // conversation's own pick: `applyChatChoice` just aligned the session to
-    // the value the composer showed (including the defaults seeded for a fresh
-    // conversation), and recording the bare id instead sends the model chip
-    // back to the agent-level catalog — which any other conversation of the
-    // same agent can move.
+    // Record the live route for `session/chat-list`. A bare route must not
+    // overwrite the conversation pick, and a defaulted effort is not a choice.
     const recorded = options.sessionId === undefined ? undefined : this.choices.chatChoice(options.sessionId)
     const recordedModel = recorded !== undefined && recorded.agentId === agentId ? recorded.modelId : undefined
-    // No pick at all: report the model the session itself is on (the agent's
-    // own default), never the bare route — a bare id would make the chip read
-    // the agent-level catalog, which other conversations can move.
+    // Without a pick, report the session's live model rather than the bare route.
     const liveModel = parseCatalogOptions(session.configOptions).model?.currentValue
     const fallbackModel = liveModel !== null && liveModel !== undefined && liveModel !== ''
       ? buildAdapterModelId(agentId, liveModel)
@@ -1671,28 +1687,23 @@ export class BridgeManager {
 
     const promptText = selection.text
 
-    // Re-resolve the ACP-preset verdict every turn (a switch made mid-
-    // conversation must land on the next prompt). It is a report for the browser
-    // surfaces, not a policy switch: the host arbitrates nothing about the
-    // agent's own permissions (see docs/acp-convergence.md §2.3).
+    // Re-resolve the ACP-preset verdict every turn; it reports UI mode only.
     if (session.dshSessionId !== undefined) {
       const resolved = await this.choices.resolveAcpMode(session.dshSessionId)
       session.acpMode = resolved === true
-      // This turn may log an `agent-preset/selected` (a blank-session
-      // recompose) and any persistence read observed the log BEFORE it: drop
-      // the cached verdict so a later ask re-reads against the moved log.
+      // A preset selection may have moved the log; invalidate the cached verdict.
       this.choices.invalidateAcpMode(session.dshSessionId)
     } else {
       session.acpMode = false
     }
 
     session.running = true
+    this.childReprompts.clear(session)
     session.turnSeq += 1
     const turnGen = session.turnSeq
     session.lastAgentActivityAt = Date.now()
     session.activeToolCalls.clear()
-    // A new turn owns the session from here: any reclaim marker named an
-    // earlier generation and must not suppress THIS turn's settle.
+    // A new turn owns the session; stale reclaim markers must not suppress it.
     session.reclaimedTurnSeq = undefined
     this.armStallTimer()
     const turnId = randomUUID()
@@ -1704,11 +1715,7 @@ export class BridgeManager {
       text: promptText,
     })
 
-    // The segmented turn: ONE controller for the whole agent-side prompt, one
-    // segment per driver step. The first segment streams until a card-bearing
-    // stretch meets the next non-tool event (or the prompt settles); the host
-    // loop then executes the card and proposes the continuation step, which
-    // resumes the SAME prompt through the branch above.
+    // One controller spans all driver segments of this agent-side prompt.
     const endTurn = this.bridgeForSession(session).beginTurn(session)
     const controller = new TurnStreamController(
       this,
@@ -1720,20 +1727,12 @@ export class BridgeManager {
       isCompactCommand(promptText),
     )
     if (session.dshSessionId !== undefined) this.rememberTurnStream(session.dshSessionId, controller)
-    // The session itself carries the controller too: an EPHEMERAL turn
-    // (`options.sessionId === undefined`) has no chat id to index under, and
-    // the stall watchdog needs SOME route to the controller to close the
-    // driver's segment queue. For chat turns this also disambiguates a chat id
-    // two LiveSessions briefly share (a concurrent first turn). Assigned AFTER
-    // `rememberTurnStream` so the controller it just retired cannot clear this
-    // attachment.
+    // Attach after indexing so a retired controller cannot clear the new one.
     session.turnController = controller
     const segment = controller.startSegment()
     const onAbort = (): void => {
       if (controller.stale) return
-      // Re-resolve, but through `bridgeOwning`: an abort must never CREATE
-      // a process for a session whose holder was pruned (a rolled-back first
-      // turn), and a missing owner means there is nothing left to cancel.
+      // An abort must never create a process for a pruned holder.
       const owner = this.bridgeOwning(session.agentId, session.sessionId)
       if (owner !== undefined) void owner.cancel(session)
       controller.abortActiveSegment()
@@ -1743,11 +1742,11 @@ export class BridgeManager {
       onAbort()
     } else {
       options.signal?.addEventListener('abort', onAbort, { once: true })
-      // The agent-side prompt, not this stream, owns the slot until its
-      // response lands or the connection dies; settlement releases it.
+      // The agent-side prompt owns the slot until response or settlement.
+      const handoff = localRepromptHandoff(replacementPartialText)
       const promptBlocks: ContentBlock[] = selection.content && selection.content.length > 0
-        ? selection.content as ContentBlock[]
-        : [{ type: 'text', text: promptText }]
+        ? [...(handoff === undefined ? [] : [{ type: 'text' as const, text: handoff }]), ...selection.content as ContentBlock[]]
+        : [{ type: 'text', text: composeLocalReprompt(replacementPartialText, promptText) }]
 
       const promptBridge = this.bridgeForSession(session)
       const agyBaseline = sampleAgyDbBaseline(

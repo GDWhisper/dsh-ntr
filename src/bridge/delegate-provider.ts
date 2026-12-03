@@ -281,6 +281,7 @@ export interface DelegateSubagentsLike {
   registerProvider(provider: SubagentProvider): unknown
   startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
   resolveName?(sender: Agent, name: string, signal: AbortSignal): Promise<string>
+  interrupt?(targetSessionId: string, authority: { kind: 'user' } | { kind: 'ancestor'; agent: Agent }): void
 }
 
 /**

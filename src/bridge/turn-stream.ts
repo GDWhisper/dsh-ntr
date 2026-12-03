@@ -575,10 +575,11 @@ export class TurnStreamController {
    * {@link LiveSession.lastTurnAnswerText}, so the transcript watcher can tell
    * the turn's own answer — written late — from a new report.
    *
-   * Bounded by {@link BACKGROUND_REPORT_MAX}: past the bound the field stops
-   * accumulating and `turnAnswerOverflow` is set, so `closeTurn` publishes
-   * `undefined` instead of a prefix (a truncated prefix would silently
-   * misclassify a genuinely new answer as this turn's own).
+   * Bounded by {@link BACKGROUND_REPORT_MAX}: the field keeps only the newest
+   * slice and `turnAnswerOverflow` records that the beginning was dropped, so
+   * `closeTurn` publishes `undefined` instead of a prefix (a truncated prefix
+   * would silently misclassify a genuinely new answer as this turn's own).
+   * {@link handoffText} trims the same slice further for a local-child reprompt.
    */
   private turnAnswerText = ''
   /** The answer exceeded {@link BACKGROUND_REPORT_MAX}; no equality evidence. */
@@ -848,6 +849,11 @@ export class TurnStreamController {
   /** Whether this turn already streamed prose of its own (not a drain's). */
   get hasAgentProse(): boolean {
     return this.sawAgentProse
+  }
+
+  /** Bounded visible answer text for a local-child cancel-and-reopen handoff. */
+  get handoffText(): string | undefined {
+    return this.turnAnswerText === '' ? undefined : this.turnAnswerText
   }
 
   /**
@@ -2035,21 +2041,15 @@ export class TurnStreamController {
     if (row.sessionId !== undefined && row.sessionId !== this.session.sessionId) return
     if (row.type === 'session/update') {
       const typed = event as { sessionId: string; seq: number; update: unknown }
-      // Any update — a `usage_update` / phase tick included — says the
-      // background drain is still working, so the ambient quiet clock restarts.
+      // Any update restarts ambient quiet; worker phases renew on worker evidence.
       this.noteAmbientActivity()
-      // A detached-worker hold's drain phase has the same rule; its worker
-      // phase is pushed out only by dispatch / worker evidence (see
-      // `BridgeTuning.backgroundTaskMaxMs`).
       this.noteBackgroundHoldActivity()
       const update = typed.update as Record<string, unknown>
       // Detached-worker / drain bookkeeping now lives on the SESSION (see
       // `BridgeManager.trackSessionBackgroundDispatch`): it has to outlive this
       // controller, so this turn only consumes segment content here.
       if (typed.seq <= this.cursorSeq) return
-      // A background drain's prose is not this turn's answer: keep it out of
-      // the plane (the transcript still has it). Fail-open — nothing is split
-      // until this turn has a request id of its own to compare against.
+      // Foreign drain prose stays transcript-only; unknown ids fail open.
       this.noteTurnRequestId(update)
       if (this.isForeignAmbientText(update)) {
         this.recordWithoutSegment(update)
@@ -2072,6 +2072,7 @@ export class TurnStreamController {
         if (typed.seq === this.cursorSeq + 1) this.cursorSeq = typed.seq
         return
       }
+      this.noteLiveAnswer(update)
       // Live-only burst accounting runs BEFORE the segment cursor: prose that
       // arrives between segments still belongs to this turn's output, and its
       // gaps are real. Replay never reaches this path.
@@ -2099,6 +2100,16 @@ export class TurnStreamController {
       const typed = event as Extract<AcpEvent, { type: 'permission/expired' }>
       this.pushProse(expiredChatLine(typed))
     }
+  }
+
+  /** Capture live answer text even when a card boundary parks it for replay. */
+  private noteLiveAnswer(update: Record<string, unknown>): void {
+    if (update.sessionUpdate !== 'agent_message_chunk' || codebuddyMetaOf(update)?.parentToolCallId !== undefined || this.isAmbientOwned(update)) return
+    const text = chunkTextOf(update.content)
+    if (text === '') return
+    const answer = this.turnAnswerText + text
+    this.turnAnswerOverflow ||= answer.length > BACKGROUND_REPORT_MAX
+    this.turnAnswerText = answer.slice(-BACKGROUND_REPORT_MAX)
   }
 
   /** Feed one live update into the turn's burst tracker. Never called by replay. */
@@ -2360,17 +2371,6 @@ export class TurnStreamController {
         const hold = this.activeBackgroundHold()
         if (hold !== undefined && (seq === undefined || seq > hold.floorSeq)) {
           hold.answerChars += text.length
-        }
-        if (!this.isAmbientOwned(update)) {
-          if (!this.turnAnswerOverflow) {
-            this.turnAnswerText += text
-            if (this.turnAnswerText.length > BACKGROUND_REPORT_MAX) {
-              this.turnAnswerOverflow = true
-              // Release the prefix: `closeTurn` publishes nothing once the
-              // bound is crossed, so keeping the bytes would only waste it.
-              this.turnAnswerText = ''
-            }
-          }
         }
       }
       this.emitProse(seg, kind === 'agent_thought_chunk' ? 'reasoning' : 'text', text)

@@ -62,6 +62,18 @@ interface HostArchiveEventsLike {
  */
 interface AgentRegistryLike {
   list?: () => readonly DshAgentLike[]
+  get?(sessionId: string): DshAgentLike | undefined
+}
+
+/** The host agent methods used to re-wake input preserved across an interrupt. */
+interface WakingAgentLike {
+  inbox: {
+    nextTurn: readonly { id: string }[]
+    nextStep: readonly { id: string }[]
+    remove(messageId: string): boolean
+    append(target: 'next-turn' | 'next-step', message: unknown): void
+  }
+  send(message: unknown, target: 'next-turn' | 'next-step', wakeup: boolean): void
 }
 
 /**
@@ -426,6 +438,39 @@ export function apply(ctx: Context, config?: unknown): void {
   })
   const childForward = new AgentMessageForward({
     isBusy: (dshSessionId, agentId) => manager.childTurnBusy(dshSessionId, agentId),
+    canReplace: (dshSessionId, agentId) => manager.canReplaceLocalChildTurn(dshSessionId, agentId),
+    replaceBusyChild: followUp => {
+      const subagents = probeSubagents()
+      const interrupt = subagents?.interrupt
+      if (typeof interrupt !== 'function') return
+      const agents = (typeof ctx.get === 'function' ? ctx.get('agents') : undefined) as AgentRegistryLike | undefined
+      const child = agents?.get?.(followUp.childId) as WakingAgentLike | undefined
+      const replace = (authority: { kind: 'user' } | { kind: 'ancestor'; agent: object }): void => {
+        try {
+          manager.replaceLocalChildTurn(followUp.childId, followUp.targetAgentId, followUp.messageId, () => {
+            interrupt.call(subagents, followUp.childId, authority as never)
+            if (child === undefined || followUp.messageId === undefined) return
+            const message = [...child.inbox.nextTurn, ...child.inbox.nextStep].find(item => item.id === followUp.messageId)
+            if (message === undefined) return
+            if (!child.inbox.remove(message.id)) return
+            try {
+              child.send(message, 'next-turn', true)
+            } catch {
+              // The wake failed; restore the message rather than dropping it.
+              child.inbox.append('next-turn', message)
+            }
+          })
+        } catch {
+          // A refused interrupt leaves the queued message for the next host turn.
+        }
+      }
+      if (followUp.sourceKind === 'user') {
+        replace({ kind: 'user' })
+        return
+      }
+      const sender = agents?.get?.(followUp.senderSessionId)
+      if (sender !== undefined) replace({ kind: 'ancestor', agent: sender })
+    },
     resolveName: (sender, name, signal) => {
       const subagents = probeSubagents()
       if (subagents?.resolveName === undefined) throw new Error('acp-local: host cannot resolve subagent names')
@@ -463,8 +508,10 @@ export function apply(ctx: Context, config?: unknown): void {
     exec as unknown as import('./bridge.ts').SendMessageExecutionLike,
     next as () => Promise<import('./bridge.ts').PreToolDecisionLike>,
   ))
+  const offInboxInserted = onEvent('agent/inbox/inserted', (payload: unknown) => childForward.onInboxInserted(payload))
   ctx.effect(() => () => {
     if (typeof offPreExecute === 'function') offPreExecute()
+    if (typeof offInboxInserted === 'function') offInboxInserted()
     childLifecycle.dispose()
     routeBinder.dispose()
     childPolicy.dispose()

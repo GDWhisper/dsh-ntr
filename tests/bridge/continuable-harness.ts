@@ -170,7 +170,7 @@ export class ContinuableHarness {
     const manager = new BridgeManager(
       [agent], hub, options.transcriptMax ?? 500,
       join(bridgeState, 'agents.json'), join(bridgeState, 'model-catalog.json'), false,
-      { turnStallMs: 0, cancelFallbackMs: 100 },
+      { turnStallMs: 0, cancelFallbackMs: 100, turnSettleMs: 50, staleCancelRetryDelayMs: 350 },
     )
     const ctx = new Context()
     try {
@@ -198,9 +198,30 @@ export class ContinuableHarness {
       })
       const childForward = new AgentMessageForward({
         isBusy: (sessionId, agentId) => manager.childTurnBusy(sessionId, agentId),
+        canReplace: (sessionId, agentId) => manager.canReplaceLocalChildTurn(sessionId, agentId),
+        replaceBusyChild: followUp => {
+          const child = ctx.agents.get(followUp.childId as SessionId)
+          const replace = (authority: { kind: 'user' } | { kind: 'ancestor'; agent: Agent }): void => {
+            manager.replaceLocalChildTurn(followUp.childId, followUp.targetAgentId, followUp.messageId, () => {
+              ctx.subagents.interrupt(followUp.childId as SessionId, authority)
+              if (child === undefined || followUp.messageId === undefined) return
+              const message = [...child.inbox.nextTurn, ...child.inbox.nextStep].find(item => item.id === followUp.messageId)
+              if (message === undefined) return
+              child.inbox.remove(message.id)
+              child.send(message, 'next-turn', true)
+            })
+          }
+          if (followUp.sourceKind === 'user') {
+            replace({ kind: 'user' })
+            return
+          }
+          const sender = ctx.agents.get(followUp.senderSessionId as SessionId)
+          if (sender !== undefined) replace({ kind: 'ancestor', agent: sender })
+        },
         resolveName: (sender, name, signal) => ctx.subagents.resolveName(sender as Agent, name, signal),
       })
       manager.setChildInterop(childForward, childPolicy)
+      ctx.on('agent/inbox/inserted', payload => childForward.onInboxInserted(payload))
       const routeBinder = new SubagentRouteBinder({
         ctx,
         patchChatChoice: (id, patch) => manager.patchChatChoice(id, patch),
