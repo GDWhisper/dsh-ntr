@@ -349,11 +349,13 @@ describe('SubagentCard', () => {
     const localBtn = screen.getByRole('button', { name: '本地可续接' })
     expect(oneShotBtn.getAttribute('aria-pressed')).toBe('true')
     expect(localBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByText(/默认只执行单次任务并直接返回结果/)).toBeDefined()
     await click(localBtn)
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ defaultContinuable: true }]))
     expect(store.getSnapshot().delegate?.defaultContinuable).toBe(true)
     expect(localBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.queryByText(/宿主未提供会话持久化或查询服务/)).toBeNull()
+    expect(screen.getByText(/默认创建可继续对话的本地子智能体/)).toBeDefined()
+    expect(screen.queryByText(/当前运行环境暂不支持本地可续接会话/)).toBeNull()
 
     cleanup()
     await mountDelegate({
@@ -363,7 +365,7 @@ describe('SubagentCard', () => {
       configured: { defaultContinuable: false },
     })
     await category('子智能体')
-    expect(screen.getByText(/宿主未提供会话持久化或查询服务，当前仍会自动回落为单次外部委派/)).toBeDefined()
+    expect(screen.getByText(/当前运行环境暂不支持本地可续接会话，将自动回落为单次外部委派。/)).toBeDefined()
     expect(screen.getByText(/配置文件要求：单次外部委派/)).toBeDefined()
 
     cleanup()

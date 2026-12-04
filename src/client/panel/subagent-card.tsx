@@ -261,19 +261,19 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
             <div className="dwa-preference-copy">
               {defaultContinuable
                 ? acp.label(
-                  '未指定 continuable 参数时默认创建本地可续接子智能体，主智能体仍可按次传 false 改为单次委派。',
-                  'Defaults to a local continuable child when continuable is omitted; the caller can still pass continuable=false per call.',
+                  '默认创建可继续对话的本地子智能体，方便后续追问和调整；需要时主智能体仍可改用单次委派。',
+                  'Creates a local subagent you can follow up with or steer later by default; the assistant can still use a one-shot delegation when needed.',
                 )
                 : acp.label(
-                  '未指定 continuable 参数时默认发起单次外部委派，主智能体仍可按次传 true 改为本地可续接。',
-                  'Defaults to a one-shot external leaf when continuable is omitted; the caller can still pass continuable=true per call.',
+                  '默认只执行单次任务并直接返回结果，不可继续追问；需要时主智能体仍可按需发起可续接会话。',
+                  'Runs a single task and returns the result without follow-up chat by default; the assistant can still start a continuable session when needed.',
                 )}
             </div>
             {delegate.continuableAvailable === false && defaultContinuable && (
               <div className="dwa-deadline-flag">
                 ⚠ {acp.label(
-                  '宿主未提供会话持久化或查询服务，当前仍会自动回落为单次外部委派',
-                  'The host lacks session persistence or query; delegations still fall back to one-shot external for now.',
+                  '当前运行环境暂不支持本地可续接会话，将自动回落为单次外部委派。',
+                  'Local continuable subagents are unavailable in this environment; delegations fall back to one-shot for now.',
                 )}
               </div>
             )}
