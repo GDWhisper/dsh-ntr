@@ -1,8 +1,9 @@
 # `acp_delegate`：把 NTR 里配置的 ACP agent 变成原生模型的子代理
 
-> 状态：**阶段 1 已实现并提交**（`7fdb029`）。本文保留方案推导；定稿与方案的三处偏离见修订行，完整进展 / 偏离补遗 / 已知限制 / 门禁事实见 §11。
+> 状态：**阶段 1 已实现并提交**（`7fdb029`）；**阶段 3（可续委派）已落地**（`044fbc5` / `9d05e73` / `5f78bae`，0.5.7 引入、0.5.8 默认开启，见 §11.6）。本文保留方案推导；定稿与方案的三处偏离见修订行，完整进展 / 偏离补遗 / 已知限制 / 门禁事实见 §11。
 > 修订（2026-11-20，用户裁决）：推翻 §3 旧「委派不继承主工作区」设计——省略 cwd 继承调用会话工作区，显式 cwd 按「agent roots + 会话工作区」围栏校验，spawn 对齐、先校验后 spawn、拿不到会话工作区时降级不报错；§3 / §4 / §7 / §8 的 cwd 语义按此重写，推导正文保留旧说法处以本修订为准。
 > 修订：已吸收独立审查（运行时语义 / 宿主契约 / 设置基础设施三路 39 项核查 + 原生委派工具形态 8 项核查）结论，§2/§3/§4/§5/§6/§7/§8 按证据重写；引导做成四档滑块（关闭 / 开启 / 引导增强 / 强制模式，兼注册开关，合并原 enabled），强制档经 per-agent `tools.restrict` 遮原生委派工具；拍板见 §10 记录 5–10。定稿三偏离（实现按此，正文推导不改）：① 零污染——注册 `when`（`excludesNtr`，`agentPreset !== 'acp'`）把 `acp_delegate` 从 NTR 会话的声明与派发双排除，NTR 请求头根本不含此工具（§4.1「进请求头但到不了对端」是旧说法）；② `preferOnce`——非 A1 委派 auto 档 `allow_once` 优先（`pickAutoOption` 第二参），防 `allow_always` 共用进程跨会话泄漏，A1 与主会话优先级不变（§4.2）；③ 颜色 token 定稿真名——宿主只有 `state-warn-*` / `state-error-*` 族，enhanced 用 `state-warn-primary` / `state-warn-tertiary`，force 用 `state-error-primary` / `interactive-bg-hover-danger`（§5.2 的旧 token 拼写不存在，只落 fallback）。
+> 修订（2026-12-04）：阶段 3「可续委派」已落地。`acp_delegate` 的 `continuable` 走 `acp-local` 本地可续接子智能体，同一 ACP 会话支持追问；§1 的「不做多轮」、§4.2 的「一次性」表述与 §9 / §11.6 的阶段 3 描述按此修订，正文推导保留原文。现行契约见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §5。
 > 前置阅读：[AGENTS/architecture.md](../../AGENTS/architecture.md) §1（归属模型）、§5（preset 外壳）；
 > [AGENTS/subagent-adapters.md](../../AGENTS/subagent-adapters.md)（现有「子代理」只是**观察** ACP agent 自己的子代理）。
 
@@ -15,7 +16,7 @@
 - 不改 `preset-acp`：不挂 `tool-*` 行，不加 delegation/workflow 行。
 - 不让原生模型直接操作用户的 ACP 对话（不注入、不打断、不转发）。
 - 不做「后台 detached 委派」：工具返回前子代理必须落地，`execute` 是同步长跑。
-- 不做 per-child 多轮对话：一次委派 = 一个新 ACP 会话 + 一条 `session/prompt` + 收尾关闭。
+- ~~不做 per-child 多轮对话~~（阶段 3 已落地，见修订行与 §11.6）：阶段 1 的一次委派 = 一个新 ACP 会话 + 一条 `session/prompt` + 收尾关闭。
 - 不在宿主子代理面板里造第二条事实源（见 §4.3）。
 - 不暴露给 ACP 会话内的对端 agent（那条路上根本没有宿主模型）。
 - 不改主会话的任何审批设置：委派权限走**会话级**策略接缝，bridge 级字段一个字节不碰（§4.2）。
@@ -159,7 +160,7 @@ interface AcpDelegateHost {
 
 1. **`ask` 在这里是坏的，不是严的**。子会话没有 `dshSessionId`，对话里那张审批卡永远不出现，只剩设置页镜像——发起委派的模型在对话里等，人却得切到设置页去找，找不到就一路挂到 `timeoutMs`。模型只拿到一条失败，还得重试。这不是「更谨慎」，是功能不成立。
 2. **子代理的权限不该和主会话抢注意力**。委派本来就是「这件事我不看了，你办完告诉我」，中途每一条 `permission/request` 都要人点，等于把 N 次打断塞进一次本该无人值守的调用。`allow_always` 优先让一次批准覆盖整轮，剩下的请求不再回来。
-3. **授权边界仍在人手里，只是换了个位置**：引导档默认 `off`（可在设置页热滑开），任务文本本身就在原生对话里可见，`permissionMode` 同在那一页可改（默认 `auto`）。约束 13/14 管的是**主会话**默认必须问人——那里一个字节都不改；委派是一次性的、模型主动发起的、作用域仅限自己那个 `sessionId` 的策略，不会放宽任何既有审批。
+3. **授权边界仍在人手里，只是换了个位置**：引导档默认 `off`（可在设置页热滑开），任务文本本身就在原生对话里可见，`permissionMode` 同在那一页可改（默认 `auto`）。约束 13/14 管的是**主会话**默认必须问人——那里一个字节都不改；委派是模型主动发起的、作用域仅限委派会话的策略（local child 按 child+sender 隔离，见 [permissions.md](../../AGENTS/permissions.md) §2.5），不会放宽任何既有审批。
 4. 策略是**会话级**的：接缝只读 `session.permissionPolicy`，bridge 字段不碰；非 A1 共用 bridge 也不串档（上表三档在任何 bridge 配置下都成立）。
 
 **`allow_always` 的跨会话风险**：agent 侧对 `allow_always` 的记忆作用域是 agent 依赖的——非 A1 共用进程上可能跨会话生效，间接放宽主会话后续审批。「不放宽既有审批」只在插件侧成立。实现前按 agent 核一次作用域（A1 ephemeral 进程随 close 死亡，无泄漏）；若跨会话，非 A1 委派改 `allow_once` 优先（委派专属决定，不改主会话 auto 档的优先级），并写进 [permissions.md](../../AGENTS/permissions.md)。
@@ -385,7 +386,7 @@ delegate:
 
 - **阶段 1（本方案）**：`acp_delegate` 工具 + 会话级权限接缝三档 + 串行 + 增量折叠 + 截断 + 引导四档（force 经 per-agent restrict 遮原生委派工具）+ 设置页「子代理」页（四键、两层取值、热注册）+ 文档。
 - **阶段 2（可选，待看阶段 1 观感）**：子代理面板行（外部 catalog + `subagents/record` 六态），`childId = acp-delegate:<toolCallId>`，明细读子会话 transcript。
-- **阶段 3（可选）**：把 `acp_delegate` 的会话做成可续（同一 `agent` + 同一 `cwd` 复用），让模型能对子代理追问；前提是宿主工具契约能表达「句柄」。
+- **阶段 3（已实现，0.5.7 引入 / 0.5.8 默认）**：`acp_delegate` 的 `continuable` 走 `acp-local` 本地可续接子智能体，复用同一 ACP 会话支持追问；宿主契约由 `SubagentProvider.prepareContinuable` + local child 表达，不再需要「句柄」。实现与现行契约见 §11.6。
 
 ## §10 拍板记录
 
@@ -402,7 +403,7 @@ delegate:
 
 ## §11 实现进展与限制（阶段 1 定稿）
 
-> 本节记录阶段 1 落地结果，供阶段 2/3 与后续维护接手。代码位置用「文件 + 符号名」引用（不写行号）。
+> 本节记录阶段 1 落地结果，供后续维护接手；阶段 3（可续委派）的后续落地见 §11.6。代码位置用「文件 + 符号名」引用（不写行号）。
 
 ### §11.1 提交与验证
 
@@ -443,5 +444,6 @@ delegate:
 
 ### §11.6 后续
 
-- 阶段 2（子代理面板行）**已被原生接缝方案取代**：[acp-delegate-native-subagent.md](./acp-delegate-native-subagent.md) 把 `acp_delegate` 迁到宿主原生子代理链的一次性外部激活（异步返回 name、宿主结算通知送达、宿主自带 external 成员行，插件不自写 catalog / record），已实施待用户验收；本文的同步壳保留为无 `ctx.subagents` 接缝老宿主的回落（措辞/行为逐字节不变）。阶段 3（可续委派）仍未实现——native 一次性叶子按宿主设计不可续聊。
+- 阶段 2（子代理面板行）**已被原生接缝方案取代**：[acp-delegate-native-subagent.md](./acp-delegate-native-subagent.md) 把 `acp_delegate` 迁到宿主原生子代理链的外部激活（异步返回 name、宿主结算通知送达、宿主自带 external 成员行，插件不自写 catalog / record），已实施；本文的同步壳保留为无 `ctx.subagents` 接缝老宿主的回落（措辞/行为逐字节不变）。
+- 阶段 3（可续委派）**已落地**（0.5.7 引入，0.5.8 默认开启）：`acp_delegate` 新增 `continuable`，缺省按 `defaultContinuable`（默认 `true`）走 `acp-local` 本地可续接子智能体；child 进入宿主 `list_agents`，`send_message` 复用同一 ACP 会话追问；运行中追问取消当前轮并携带已输出正文重开（`LocalChildRepromptService`），首轮无可见输出时返回 `turn_in_flight`；child 有自己的工作区与 `session/load` 冷恢复，重放由 `loadingHistory` / `historyReplay` 防御。核心提交 `044fbc5`（Phase 1 hybrid local continuable）、`9d05e73`（busy follow-up）、`5f78bae`（默认开启）；现行契约见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §5 与 [AGENTS/protocol.md](../../AGENTS/protocol.md) §6。external one-shot 仍是 `continuable:false` / 老宿主的回落。
 - 候选维护项（非本阶段范围）：permissions.md 拆分（>200）、降级旗标（§11.4）、workflow 悬空段落剥离接缝。
