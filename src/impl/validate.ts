@@ -571,6 +571,10 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
   if (writeTextFileEnabled !== undefined && typeof writeTextFileEnabled !== 'boolean') {
     throw new AcpError('bad_config', `acp: agent "${id}" writeTextFileEnabled must be a boolean`)
   }
+  const allowChatDelegate = row.allowChatDelegate
+  if (allowChatDelegate !== undefined && typeof allowChatDelegate !== 'boolean') {
+    throw new AcpError('bad_config', `acp: agent "${id}" allowChatDelegate must be a boolean`)
+  }
   return {
     id,
     title,
@@ -591,6 +595,7 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
     ...(skillsMcpEnabled === false ? { skillsMcpEnabled: false } : {}),
     ...(sharedMcpEnabled === false ? { sharedMcpEnabled: false } : {}),
     ...(typeof writeTextFileEnabled === 'boolean' ? { writeTextFileEnabled } : {}),
+    ...(allowChatDelegate === true ? { allowChatDelegate: true } : {}),
   }
 }
 

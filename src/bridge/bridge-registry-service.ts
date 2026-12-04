@@ -17,7 +17,8 @@ import { SHUTDOWN_BUDGET_MS } from './agent-bridge.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import type { BridgeReleaseReport, BridgeReleasedEntry, BridgeSkippedEntry } from './types.ts'
 import type { ModelCatalogService } from './catalog-service.ts'
-import { bridgeKey, isPerSessionAgent, type BridgeScope } from './identity.ts'
+import { bridgeKey, isSingleSessionProtocolAgent, shouldIsolateScope, type BridgeScope } from './identity.ts'
+import { localChildRegistry } from './registries.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
 import type { LiveSession, TurnStreamController } from './turn-stream.ts'
 
@@ -46,6 +47,7 @@ export interface BridgeRegistryHost {
     onCommands?: (agentId: string, commands: NonNullable<SessionView['availableCommands']>) => void,
     onSessionsDirty?: () => void,
     onForkCapability?: (agentId: string, supported: boolean) => void,
+    scope?: BridgeScope,
   ): AgentBridge
   /** The catalog cluster a new holder's observations are absorbed into. */
   readonly catalog: ModelCatalogService
@@ -104,7 +106,8 @@ export class BridgeRegistryService {
     if (this.stoppingAgents.has(agentId)) {
       throw this.stoppingError(agentId)
     }
-    const key = bridgeKey(agentId, scope)
+    const key = bridgeKey(def, scope)
+    const effectiveScope: BridgeScope = shouldIsolateScope(def, scope) ? scope : { kind: 'agent' }
     let bridge = this.bridges.get(key)
     if (bridge === undefined) {
       bridge = this.host.makeBridge(def, (b, reason) => {
@@ -118,9 +121,9 @@ export class BridgeRegistryService {
         this.host.persistAgents()
       }, (observedAgentId, supported) => {
         this.host.catalog.noteForkCapability(observedAgentId, supported)
-      })
+      }, effectiveScope)
       this.bridges.set(key, bridge)
-      this.bridgeScopes.set(key, scope)
+      this.bridgeScopes.set(key, effectiveScope)
     }
     return bridge
   }
@@ -191,19 +194,25 @@ export class BridgeRegistryService {
   bridgeForSession(session: LiveSession): AgentBridge {
     const owning = this.bridgeOwning(session.agentId, session.sessionId)
     if (owning !== undefined) return owning
-    if (session.dshSessionId !== undefined) return this.bridgeFor(session.agentId, { kind: 'chat', dshSessionId: session.dshSessionId })
+    if (session.dshSessionId !== undefined) {
+      const scope: BridgeScope = session.delegatedChild === true || localChildRegistry().has(session.dshSessionId)
+        ? { kind: 'child', dshSessionId: session.dshSessionId }
+        : { kind: 'chat', dshSessionId: session.dshSessionId }
+      return this.bridgeFor(session.agentId, scope)
+    }
     throw new AcpError('unknown_session', `acp: no bridge owns session ${session.sessionId}`)
   }
 
   /**
-   * Drop a per-session holder once nothing a later turn could resume is left in
-   * it. A parked record keeps the holder alive; an agent-wide holder is never
-   * dropped because it IS the agent's process slot.
+   * Drop an isolated holder once nothing a later turn could resume is left in
+   * it. A parked record keeps the holder alive; a non-A1 shared `{ kind: 'agent' }`
+   * slot (`key === agentId`) is never dropped because it IS the agent's shared
+   * process slot.
    */
   pruneBridge(key: string): void {
     const bridge = this.bridges.get(key)
     if (bridge === undefined) return
-    if (!isPerSessionAgent(bridge.def.id)) return
+    if (key === bridge.def.id && !isSingleSessionProtocolAgent(bridge.def.id)) return
     if (!bridge.isDiscardable()) return
     this.bridges.delete(key)
     this.bridgeScopes.delete(key)

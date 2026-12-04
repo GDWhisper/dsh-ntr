@@ -33,7 +33,7 @@ import type {
   SessionView,
 } from '../protocol.ts'
 import { effectiveExposedModels } from '../protocol.ts'
-import { isPerSessionAgent } from './identity.ts'
+import { isSingleSessionProtocolAgent } from './identity.ts'
 import { legacyFallback, pluginStateDir, stateDirExplicit } from './state-paths.ts'
 
 /**
@@ -339,7 +339,7 @@ export class ModelCatalogService {
     // connection to fork on, so the capability is permanently OFF whatever the
     // agent's handshake says. Persisting `false` also overwrites a `true`
     // cached by an earlier single-process generation.
-    const verdict = isPerSessionAgent(agentId) ? false : supported
+    const verdict = isSingleSessionProtocolAgent(agentId) ? false : supported
     if (this.forkCaps.get(agentId) === verdict) return
     this.forkCaps.set(agentId, verdict)
     this.persistCatalogs()
@@ -352,9 +352,10 @@ export class ModelCatalogService {
    * "never seen" — an unknown agent simply never gets a fork attempt.
    */
   canForkNow(agentId: string): boolean {
-    // A1 (F2): hard-disabled. A per-session child serves ONE conversation, so
-    // there is no connection-scoped parent/child pair to fork.
-    if (isPerSessionAgent(agentId)) return false
+    // Hard-disabled when the agent isolates conversations per process (A1 or
+    // `allowChatDelegate`): there is no shared connection to fork on.
+    if (isSingleSessionProtocolAgent(agentId)) return false
+    if (this.host.defOf(agentId)?.allowChatDelegate === true) return false
     const live = this.host.liveForkCapability(agentId)
     if (live !== undefined) return live
     return this.forkCaps.get(agentId) === true

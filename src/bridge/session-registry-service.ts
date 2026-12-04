@@ -31,7 +31,7 @@ import type {
   SubagentRecord,
 } from '../protocol.ts'
 import type { PersistedChatSession } from './types.ts'
-import { isPerSessionAgent } from './identity.ts'
+import { isSingleSessionProtocolAgent } from './identity.ts'
 import { routeBindingRegistry } from './registries.ts'
 import { forkRowInfo, persistedChatSession, snapshot } from './shape.ts'
 import { isSettling, lifecycleOf } from './session-lifecycle.ts'
@@ -72,6 +72,8 @@ export interface SessionRegistryHost {
   readonly subagents: SessionRegistrySubagents
   /** Whether the agent's last-known / live capability advertises `session/fork`. */
   canForkNow(agentId: string): boolean
+  /** Whether a specific session sits on a shared `{ kind: 'agent' }` process (defaults to `true`). */
+  isSharedProcessSession?(session: LiveSession): boolean
   /**
    * Run the agent's own `session/fork` of `parent` for the child conversation.
    * The manager picks the process; a per-session agent is refused by the
@@ -283,7 +285,12 @@ export class SessionRegistryService {
         } : {}),
         ...(session.running ? { running: true } : {}),
         ...(subagents === undefined || subagents.length === 0 ? {} : { subagents: [...subagents] }),
-        ...forkRowInfo(session, this.host.canForkNow(session.agentId)),
+        ...forkRowInfo(
+          session,
+          session.delegatedChild !== true
+            && (this.host.isSharedProcessSession?.(session) ?? true)
+            && this.host.canForkNow(session.agentId),
+        ),
       })
     }
     return out
@@ -344,10 +351,11 @@ export class SessionRegistryService {
       throw new AcpError('turn_in_flight', 'acp: the conversation to branch is running a turn; wait for it to finish')
     }
     const agentId = parent.agentId
-    // A1 (F2): refuse before any request or record is written. `canForkNow`
-    // below also answers `false`, but failing here keeps the error the same
-    // shape even if the capability gate ever changes.
-    if (isPerSessionAgent(agentId)) {
+    // A1 / chat delegation / delegated child: isolated processes cannot fork.
+    if (isSingleSessionProtocolAgent(agentId)) {
+      throw new AcpError('fork_unsupported', `acp: agent "${agentId}" runs one process per conversation and cannot fork`)
+    }
+    if (this.host.defOf(agentId)?.allowChatDelegate === true || parent.delegatedChild === true || this.host.isSharedProcessSession?.(parent) === false) {
       throw new AcpError('fork_unsupported', `acp: agent "${agentId}" runs one process per conversation and cannot fork`)
     }
     const childKey = this.keyOf(childDshSessionId, agentId)

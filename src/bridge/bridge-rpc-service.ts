@@ -13,7 +13,7 @@ import { AcpError, randomUUID, resolveSessionCwd } from '../impl.ts'
 import type { AcpDelegatePolicy, AcpStartSessionOpts, ElicitationOutcome } from '../protocol.ts'
 import type { BridgeRegistryService } from './bridge-registry-service.ts'
 import { describeError } from './errors.ts'
-import { isPerSessionAgent, type BridgeScope } from './identity.ts'
+import { isSingleSessionProtocolAgent, type BridgeScope } from './identity.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
 import { agentRefusalDetail, snapshot } from './shape.ts'
 import {
@@ -57,7 +57,7 @@ export class BridgeRpcService {
   async startSession(agentId: string, cwd: string | undefined, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }> {
     // A1: an `/acp` session gets its own process. The token is only the bridge
     // key; later lookups find the session by the id it was registered with.
-    const scope: BridgeScope = isPerSessionAgent(agentId)
+    const scope: BridgeScope = isSingleSessionProtocolAgent(agentId)
       ? { kind: 'ephemeral', token: randomUUID() }
       : { kind: 'agent' }
     if (opts === undefined) {

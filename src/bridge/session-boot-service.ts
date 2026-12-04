@@ -11,6 +11,7 @@ import { AcpError } from '../impl.ts'
 import type { BridgeRegistryService } from './bridge-registry-service.ts'
 import type { ChatChoiceService } from './chat-choice-service.ts'
 import type { BridgeScope } from './identity.ts'
+import { localChildRegistry } from './registries.ts'
 import { routeBindingRegistry } from './registries.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
 import { chatWorkspaceRoot } from './state-paths.ts'
@@ -71,13 +72,16 @@ export class SessionBootService {
     if (this.host.bridgeRegistry.isStopping(target.agentId)) {
       throw new AcpError('agent_stopping', `acp: agent "${target.agentId}" is stopping; send again once it has stopped`)
     }
-    // The parked record belongs to the holder it was parked on (A1); resuming
-    // on any other process would open the same session twice.
-    const bridge = this.host.bridgeRegistry.bridgeForSession(target)
     // Same pre-resume fix-up as the lazy path: a child record from before this
     // marker existed still knows its directory, and the marker must be on the
-    // record before the resume reads it (see `LiveSession.delegatedChild`).
-    if (this.host.workspaceOverride?.(dshSessionId) !== undefined) target.delegatedChild = true
+    // record BEFORE `bridgeForSession` chooses the `{ kind: 'child' }` scope
+    // and BEFORE the resume reads it (see `LiveSession.delegatedChild`).
+    if (this.host.workspaceOverride?.(dshSessionId) !== undefined || localChildRegistry().has(dshSessionId)) {
+      target.delegatedChild = true
+    }
+    // The parked record belongs to the holder it was parked on; resuming on
+    // any other process would open the same session twice.
+    const bridge = this.host.bridgeRegistry.bridgeForSession(target)
     const resumed = await bridge.resumeSession(target)
     // Chat-side rebind + pick re-application, verbatim the lazy path's: the
     // freshly loaded session comes back at the agent's defaults, so the
@@ -146,18 +150,25 @@ export class SessionBootService {
     // The session's agent died earlier: resume in place so the conversation
     // context survives via `session/load`.
     if (existing !== undefined && lifecycleOf(existing) === 'parked') {
-      // The bridge that parked this record owns the resume; a chat conversation
-      // falls back to the scope its DSH id names, exactly like the `new`
-      // branch. Without a DSH id the old anonymous bucket stays as it was.
-      const resumeBridge = this.host.bridgeRegistry.bridgeOwning(agentId, existing.sessionId)
-        ?? (dshSessionId === undefined
-          ? this.host.bridgeRegistry.bridge(agentId)
-          : this.host.bridgeRegistry.bridgeFor(agentId, { kind: 'chat', dshSessionId }))
       // A child record written before this marker existed (or one whose runtime
-      // index is still warm) must not lose its directory on THIS resume: the
-      // resume decides the process directory from the marker, so it has to be on
-      // the record BEFORE `session/load` (see `LiveSession.delegatedChild`).
-      if (this.host.workspaceOverride?.(dshSessionId) !== undefined) existing.delegatedChild = true
+      // index is still warm) must keep its `{ kind: 'child' }` scope and
+      // directory on THIS resume BEFORE selecting the fallback bridge or reading
+      // it in `session/load` (see `LiveSession.delegatedChild`).
+      if (dshSessionId !== undefined && (this.host.workspaceOverride?.(dshSessionId) !== undefined || localChildRegistry().has(dshSessionId))) {
+        existing.delegatedChild = true
+      }
+      const fallbackScope: BridgeScope | undefined = dshSessionId === undefined
+        ? undefined
+        : existing.delegatedChild === true
+          ? { kind: 'child', dshSessionId }
+          : { kind: 'chat', dshSessionId }
+      // The bridge that parked this record owns the resume; a chat or child
+      // conversation falls back to its own scope. Without a DSH id the old
+      // anonymous bucket stays as it was.
+      const resumeBridge = this.host.bridgeRegistry.bridgeOwning(agentId, existing.sessionId)
+        ?? (fallbackScope === undefined
+          ? this.host.bridgeRegistry.bridge(agentId)
+          : this.host.bridgeRegistry.bridgeFor(agentId, fallbackScope))
       const resumed = await resumeBridge.resumeSession(existing)
       // Rebind explicitly: a resume keeps the record's identity, but the chat
       // session id is what the conversation's permission card addresses.
@@ -196,25 +207,30 @@ export class SessionBootService {
     // overwrite exactly the values the user saw and bring back "displayed one
     // model, ran another". See `displayedChatDefaults`.
     const displayed = dshSessionId === undefined ? undefined : this.host.choices.displayedChatDefaults(agentId)
-    // A1: each chat conversation gets its own process; a call without a DSH id
-    // shares the anonymous bucket, exactly like the old `ephemeral:<agent>` key.
+    const isDelegatedChild = dshSessionId !== undefined && (workspaceOverride !== undefined || localChildRegistry().has(dshSessionId))
+    // Each delegated child gets its own `{ kind: 'child' }` process; root chats
+    // isolate when `allowChatDelegate` or A1 requires it; calls without a DSH id
+    // use the anonymous bucket.
     const scope: BridgeScope = dshSessionId === undefined
       ? { kind: 'ephemeral', token: 'anonymous' }
-      : { kind: 'chat', dshSessionId }
+      : isDelegatedChild
+        ? { kind: 'child', dshSessionId }
+        : { kind: 'chat', dshSessionId }
     const session = await this.host.bridgeRegistry.bridgeFor(agentId, scope).createSession(
       workspaceRoot ?? cwd,
       workspaceRoot === undefined ? [] : [workspaceRoot],
       // ...and the agent PROCESS runs there too, not just the session: see
       // `ensureReady` for why `session/new`'s cwd alone is not enough.
       workspaceRoot,
+      {
+        ...(dshSessionId === undefined ? {} : { dshSessionId }),
+        ...(isDelegatedChild ? { delegatedChild: true } : {}),
+      },
     )
     // Absent for `/acp`-RPC sessions and for adapter calls without a chat
     // session; their permission cards are addressed by the ACP session only.
     session.dshSessionId = dshSessionId
-    // The host read this directory from a runtime index; remember that the
-    // session is a delegated child so a resume AFTER a restart keeps starting
-    // the process in `session.cwd` (see `LiveSession.delegatedChild`).
-    if (workspaceOverride !== undefined) session.delegatedChild = true
+    if (isDelegatedChild) session.delegatedChild = true
     this.host.initLateOutputState(session)
     this.host.registry.putSession(session)
     // Turn the displayed defaults into this conversation's pick, so the first

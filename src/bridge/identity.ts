@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import type { AcpAgentDef } from '../protocol.ts'
 
 /**
  * Version of this installed package, read from the shipped `package.json` —
@@ -24,34 +25,65 @@ export const PLUGIN_VERSION: string = (() => {
  */
 export const PER_SESSION_AGENT_IDS: ReadonlySet<string> = new Set(['codebuddy'])
 
-/** True when this agent gets one child process per DSH session (A1). */
-export function isPerSessionAgent(agentId: string): boolean {
+/** True when this agent's ACP binary supports only one session per stdio process (A1). */
+export function isSingleSessionProtocolAgent(agentId: string): boolean {
   return PER_SESSION_AGENT_IDS.has(agentId)
 }
 
-/** Which process one `AgentBridge` serves (per-session agents only; all others are `agent`). */
+/** Backwards-compatible alias for {@link isSingleSessionProtocolAgent}. */
+export function isPerSessionAgent(agentId: string): boolean {
+  return isSingleSessionProtocolAgent(agentId)
+}
+
+/** Which process one `AgentBridge` serves. */
 export type BridgeScope =
-  /** Non-A1: the single process configured for the agent. */
+  /** Shared agent-wide slot (non-isolated default). */
   | { kind: 'agent' }
-  /** A1: one DSH chat conversation. */
+  /** One DSH root chat conversation. */
   | { kind: 'chat'; dshSessionId: string }
-  /** A1: a `/acp` RPC session (its own token) or the anonymous turn bucket. */
+  /** One delegated `acp-local` subagent child conversation (always isolated). */
+  | { kind: 'child'; dshSessionId: string }
+  /** A `/acp` RPC session (its own token) or the anonymous turn bucket. */
   | { kind: 'ephemeral'; token: string }
-  /** A1: the throwaway child a model / config probe opens. */
+  /** The throwaway child a model / config probe opens. */
   | { kind: 'probe' }
 
 /**
- * The `bridges` key for one agent + scope. A non-per-session agent folds every
- * scope onto the bare agent id, so its map keeps exactly one entry and every
- * existing lookup stays byte-for-byte the same. A per-session agent keeps a
- * distinct key per scope; the NUL separator cannot collide with an agent id or
- * a DSH session id. `probe` carries no token — it is one fixed child per agent.
+ * Whether `agent + scope` must run in its own isolated child process instead of
+ * folding onto the shared `agentId` slot.
  */
-export function bridgeKey(agentId: string, scope: BridgeScope): string {
-  if (!isPerSessionAgent(agentId)) return agentId
+export function shouldIsolateScope(
+  def: Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
+  scope: BridgeScope,
+): boolean {
+  if (isSingleSessionProtocolAgent(def.id)) return true
+  if (scope.kind === 'child') return true
+  if (def.allowChatDelegate === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
+  return false
+}
+
+/**
+ * The `bridges` key for one agent + scope. Non-isolated scopes fold onto the
+ * bare agent id; isolated scopes get a distinct key per scope (the NUL
+ * separator cannot collide with an agent id or a DSH session id).
+ *
+ * Note: passing a bare string id instead of a definition only recognizes
+ * {@link isSingleSessionProtocolAgent} and `{ kind: 'child' }`; callers for
+ * agents that may enable `allowChatDelegate` should pass the definition object.
+ */
+export function bridgeKey(
+  defOrAgentId: string | Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
+  scope: BridgeScope,
+): string {
+  const agentId = typeof defOrAgentId === 'string' ? defOrAgentId : defOrAgentId.id
+  const isolated = typeof defOrAgentId === 'string'
+    ? isSingleSessionProtocolAgent(agentId) || scope.kind === 'child'
+    : shouldIsolateScope(defOrAgentId, scope)
+  if (!isolated) return agentId
   switch (scope.kind) {
     case 'agent': return `${agentId}\u0000agent`
     case 'chat': return `${agentId}\u0000chat:${scope.dshSessionId}`
+    case 'child': return `${agentId}\u0000child:${scope.dshSessionId}`
     case 'ephemeral': return `${agentId}\u0000ephemeral:${scope.token}`
     case 'probe': return `${agentId}\u0000probe`
   }
@@ -65,7 +97,7 @@ export function bridgeKey(agentId: string, scope: BridgeScope): string {
  * entries — the caller's array is never mutated).
  */
 export function perSessionLaunchArgs(args: readonly string[], agentId: string): string[] {
-  if (!isPerSessionAgent(agentId)) return [...args]
+  if (!isSingleSessionProtocolAgent(agentId)) return [...args]
   const kept: string[] = []
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]
@@ -88,7 +120,7 @@ export function perSessionLaunchArgs(args: readonly string[], agentId: string): 
  * mutates the caller's.
  */
 export function perSessionLaunchEnv(env: Record<string, string>, agentId: string): Record<string, string> {
-  if (!isPerSessionAgent(agentId)) return env
+  if (!isSingleSessionProtocolAgent(agentId)) return env
   const kept: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
     const upper = key.toUpperCase()

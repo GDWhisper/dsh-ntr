@@ -168,6 +168,13 @@ export interface AcpAgentDef {
    * built-in unified diffs are preserved; `true` for generic ACP agents).
    */
   writeTextFileEnabled?: boolean
+  /**
+   * Allow root NTR chats on this agent to delegate work to other configured
+   * ACP agents via built-in MCP. Opt-in; only `true` is persisted. When on,
+   * chat and probe scopes run in isolated per-session processes and `fork` is
+   * disabled.
+   */
+  allowChatDelegate?: boolean
 }
 
 /** Whether a command+args tuple launches Antigravity's ACP server (`agy acp`). */

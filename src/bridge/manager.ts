@@ -256,12 +256,18 @@ export class BridgeManager {
       isAgentDeleted: agentId => this.admin.isAgentDeleted(agentId),
       bridgeForProbe: agentId => this.bridgeFor(agentId, { kind: 'probe' }),
       releaseProbe: agentId => {
-        this.pruneBridge(bridgeKey(agentId, { kind: 'probe' }))
+        const def = this.defsMap.get(agentId)
+        this.pruneBridge(bridgeKey(def ?? agentId, { kind: 'probe' }))
+        // Also sweep `${agentId}\u0000probe` in case `allowChatDelegate` was disabled mid-probe.
+        this.pruneBridge(`${agentId}\u0000probe`)
       },
       liveForkCapability: agentId => {
-        const bridge = this.bridges.get(agentId)
-        if (bridge?.initResult === undefined) return undefined
-        return bridge.initResult.agentCapabilities?.sessionCapabilities?.fork != null
+        for (const bridge of this.bridgesOf(agentId)) {
+          if (bridge.initResult !== undefined) {
+            return bridge.initResult.agentCapabilities?.sessionCapabilities?.fork != null
+          }
+        }
+        return undefined
       },
       patchDef: (agentId, patch) => {
         const def = this.defsMap.get(agentId)
@@ -284,7 +290,8 @@ export class BridgeManager {
         forget: dshSessionId => { this.subagents.forget(dshSessionId) },
       },
       canForkNow: agentId => this.catalog.canForkNow(agentId),
-      forkSession: (agentId, parent, childDshSessionId) => this.bridge(agentId).forkSession(parent, childDshSessionId),
+      isSharedProcessSession: session => (this.bridgeOwning(session.agentId, session.sessionId)?.scope.kind ?? 'agent') === 'agent',
+      forkSession: (_agentId, parent, childDshSessionId) => this.bridgeForSession(parent).forkSession(parent, childDshSessionId),
       patchChatChoice: (dshSessionId, patch) => { this.choices.patchChatChoice(dshSessionId, patch) },
       applyChatChoice: session => this.choices.applyChatChoice(session),
       applyAgentDefaultMode: session => this.choices.applyAgentDefaultMode(session),
@@ -331,8 +338,8 @@ export class BridgeManager {
       hub: this.hub,
       defOf: agentId => this.defsMap.get(agentId),
       defs: () => this.defsMap.values(),
-      makeBridge: (def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability) =>
-        this.makeBridge(def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability),
+      makeBridge: (def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope) =>
+        this.makeBridge(def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope),
       catalog: this.catalog,
       persistAgents: () => this.persistence.persistAgents(),
       registry: this.registry,
@@ -526,7 +533,10 @@ export class BridgeManager {
           this.initLateOutputState(session)
           const dshSessionId = session.dshSessionId
           if (dshSessionId === undefined) continue
-          this.bridgeFor(session.agentId, { kind: 'chat', dshSessionId }).parkReleased(session)
+          const scope: BridgeScope = session.delegatedChild === true || localChildRegistry().has(dshSessionId)
+            ? { kind: 'child', dshSessionId }
+            : { kind: 'chat', dshSessionId }
+          this.bridgeFor(session.agentId, scope).parkReleased(session)
         }
       },
       subagentsPersisted: () => this.subagents.persistedRecords(),
@@ -561,6 +571,7 @@ export class BridgeManager {
     onCommands?: (agentId: string, commands: NonNullable<SessionView['availableCommands']>) => void,
     onSessionsDirty?: () => void,
     onForkCapability?: (agentId: string, supported: boolean) => void,
+    scope: BridgeScope = { kind: 'agent' },
   ): AgentBridge {
     return new AgentBridge(def, this.hub, this.transcriptMax, onConnectionLost, onCatalog, onCommands, this.tuning, () => this.sessionWorkspaceResolver, onSessionsDirty, onForkCapability, bridge => {
       this.bridgeRegistry.publishAgentStatus(bridge.def.id)
@@ -576,7 +587,7 @@ export class BridgeManager {
       // agy dispatch tracking shares the late-output agent probe (production:
       // the launch command line; tests: the injected seam).
       if (this.lateOutput.isAgentFor(session.agentId)) this.subagents.trackAgyDispatch(session, update)
-    }, () => this.settings.sessionMcpContext())
+    }, () => this.settings.sessionMcpContext(), scope)
   }
 
   /**
@@ -1019,49 +1030,13 @@ export class BridgeManager {
    * the adapter and the tests call these on the manager, so their names and
    * signatures stay put.
    */
-  private bridgeFor(agentId: string, scope: BridgeScope): AgentBridge {
-    return this.bridgeRegistry.bridgeFor(agentId, scope)
-  }
-
-  private bridgesOf(agentId: string): AgentBridge[] {
-    return this.bridgeRegistry.bridgesOf(agentId)
-  }
-
-  private bridge(agentId: string): AgentBridge {
-    return this.bridgeRegistry.bridge(agentId)
-  }
-
-  private keyOfBridge(bridge: AgentBridge): string | undefined {
-    return this.bridgeRegistry.keyOfBridge(bridge)
-  }
-
-  private bridgeOwning(agentId: string, sessionId: string): AgentBridge | undefined {
-    return this.bridgeRegistry.bridgeOwning(agentId, sessionId)
-  }
-
-  private bridgeForSession(session: LiveSession): AgentBridge {
-    return this.bridgeRegistry.bridgeForSession(session)
-  }
-
-  private pruneBridge(key: string): void {
-    this.bridgeRegistry.pruneBridge(key)
-  }
-
-  private find(sessionId: string): { bridge: AgentBridge; session: LiveSession } {
-    return this.bridgeRegistry.find(sessionId)
-  }
-
-  private tryLocate(sessionId: string): { bridge: AgentBridge; session: LiveSession } | undefined {
-    return this.bridgeRegistry.tryLocate(sessionId)
-  }
-
-  private async locateOrResume(sessionId: string): Promise<{ bridge: AgentBridge; session: LiveSession }> {
-    return this.bridgeRegistry.locateOrResume(sessionId)
-  }
-
-  private connectionLost(bridge: AgentBridge, reason: string): void {
-    this.bridgeRegistry.connectionLost(bridge, reason)
-  }
+  private bridgeFor(agentId: string, scope: BridgeScope): AgentBridge { return this.bridgeRegistry.bridgeFor(agentId, scope) }
+  private bridgesOf(agentId: string): AgentBridge[] { return this.bridgeRegistry.bridgesOf(agentId) }
+  private keyOfBridge(bridge: AgentBridge): string | undefined { return this.bridgeRegistry.keyOfBridge(bridge) }
+  private bridgeOwning(agentId: string, sessionId: string): AgentBridge | undefined { return this.bridgeRegistry.bridgeOwning(agentId, sessionId) }
+  private bridgeForSession(session: LiveSession): AgentBridge { return this.bridgeRegistry.bridgeForSession(session) }
+  private pruneBridge(key: string): void { this.bridgeRegistry.pruneBridge(key) }
+  private async locateOrResume(sessionId: string): Promise<{ bridge: AgentBridge; session: LiveSession }> { return this.bridgeRegistry.locateOrResume(sessionId) }
 
   agentViews(): AgentView[] {
     return this.bridgeRegistry.agentViews()

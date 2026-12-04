@@ -1,4 +1,7 @@
+import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import { usableConfigOptions } from '../impl.ts'
 import type { AcpReleaseCause, AgentRefusalDetail, ChatSessionForkInfo, SessionView } from '../protocol.ts'
+import { mergeUsageSample } from '../usage.ts'
 import type { PersistedChatSession } from './types.ts'
 import { codebuddyMetaOf, permissionToolName } from './turn-stream.ts'
 import type { LiveSession } from './turn-stream.ts'
@@ -304,6 +307,51 @@ function isPersistedBurst(value: unknown): value is NonNullable<SessionView['bur
   const burst = value as { outputTokens?: unknown; burstMs?: unknown }
   return typeof burst.outputTokens === 'number' && burst.outputTokens >= 0
     && typeof burst.burstMs === 'number' && burst.burstMs >= 0
+}
+
+/**
+ * Apply session-level derived facts (mode, configOptions, availableCommands,
+ * plan, usage, title) from a live `session/update` notification onto `session`.
+ */
+export function applyDerivedSessionUpdate(
+  session: LiveSession,
+  agentId: string | undefined,
+  update: SessionUpdate,
+  onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean) => void,
+  onCommands?: (agentId: string, commands: NonNullable<SessionView['availableCommands']>) => void,
+): void {
+  switch (update.sessionUpdate) {
+    case 'current_mode_update':
+      session.modes = { ...session.modes, currentModeId: update.currentModeId }
+      break
+    case 'config_option_update':
+      // Empty answers never overwrite the last known set — see `usableConfigOptions`.
+      if (!usableConfigOptions(update.configOptions)) break
+      session.configOptions = update.configOptions
+      if (agentId !== undefined) onCatalog?.(agentId, session.configOptions, true)
+      break
+    case 'available_commands_update': {
+      const commands = update.availableCommands.map(c => ({
+        ...(c as unknown as Record<string, unknown>),
+        ...(c.description !== null && c.description !== undefined ? { description: c.description } : {}),
+      })) as NonNullable<SessionView['availableCommands']>
+      session.availableCommands = commands
+      if (agentId !== undefined) onCommands?.(agentId, commands)
+      break
+    }
+    case 'plan':
+      session.plan = update.entries
+      break
+    case 'usage_update':
+      // A cost-only tick (CodeBuddy's team member) must not erase the reading.
+      session.usage = mergeUsageSample(session.usage, update)
+      break
+    case 'session_info_update':
+      if (update.title !== undefined && update.title !== null) session.title = update.title
+      break
+    default:
+      break
+  }
 }
 
 export {

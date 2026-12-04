@@ -7,7 +7,16 @@
  * only object allowed to spawn a configured command.
  */
 
-export { PLUGIN_VERSION, PER_SESSION_AGENT_IDS, isPerSessionAgent, bridgeKey, perSessionLaunchArgs, perSessionLaunchEnv } from './bridge/identity.ts'
+export {
+  PLUGIN_VERSION,
+  PER_SESSION_AGENT_IDS,
+  isPerSessionAgent,
+  isSingleSessionProtocolAgent,
+  shouldIsolateScope,
+  bridgeKey,
+  perSessionLaunchArgs,
+  perSessionLaunchEnv,
+} from './bridge/identity.ts'
 export type { BridgeScope } from './bridge/identity.ts'
 export type { AcpModeResolver, BridgeTuning, DshAgentLike, SessionWorkspaceResolver, StartAttempt, SubagentCatalogReporter, BridgeReleaseReport, BridgeReleasedEntry, BridgeReleaseSkipReason, BridgeSkippedEntry } from './bridge/types.ts'
 export { ACP_PRESET_ID, AGENT_PRESETS, defaultAgentWorkspace, ensureDefaultWorkspace, pluginStateDir, rewriteLegacyWorkspaceRoots } from './bridge/state-paths.ts'

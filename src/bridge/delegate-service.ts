@@ -41,7 +41,7 @@ import type { AcpEvent, AcpDelegateAgentDefaults, AcpDelegatePolicy, AcpDelegate
 import { DEFAULT_DELEGATE_CONTINUABLE, DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
 import { isAbsolutePath, planDelegateEffort, planDelegateModeAndModel, delegateRosterText } from '../impl.ts'
 import type { DelegateAgentDoc, DelegateChoiceSet, DelegateChoiceWrite, DelegateLiveOptions } from '../impl.ts'
-import { isPerSessionAgent } from './identity.ts'
+import { isSingleSessionProtocolAgent } from './identity.ts'
 import { describeError } from './errors.ts'
 import { chunkTextOf, codebuddyMetaOf } from './turn-stream.ts'
 
@@ -250,7 +250,7 @@ function isUnknownSession(error: unknown): boolean {
  * keeps the default priority.
  */
 export function autoPolicyFor(agentId: string): AcpDelegatePolicy {
-  return { mode: 'auto', windowMs: 0, preferOnce: !isPerSessionAgent(agentId) }
+  return { mode: 'auto', windowMs: 0, preferOnce: !isSingleSessionProtocolAgent(agentId) }
 }
 
 /**
@@ -557,7 +557,7 @@ export class AcpDelegateService {
     const execution = (async () => {
       try {
         // A1: one child process per delegation — naturally parallel, no queue.
-        if (!isPerSessionAgent(agentId)) {
+        if (!isSingleSessionProtocolAgent(agentId)) {
           const previous = this.queues.get(agentId) ?? Promise.resolve()
           await this.waitQueued(previous, signal)
         }
@@ -579,7 +579,7 @@ export class AcpDelegateService {
         publish({ outcome, agent: agentId, text: '', refused: 0, autoAnswered: 0, error: prefixed(message) })
       }
     })()
-    if (!isPerSessionAgent(agentId)) {
+    if (!isSingleSessionProtocolAgent(agentId)) {
       // The tail settles (never rejects) when this execution settles, so the
       // next waiter proceeds even after a failure or a queue-abort.
       const tail = execution.then(() => {}, () => {})

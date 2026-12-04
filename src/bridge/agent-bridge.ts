@@ -17,8 +17,7 @@ import {
   effectiveWriteTextFileEnabled,
   type AcpAgentDef, type AcpReleaseCause, type AgentView, type PermissionOutcome, type PermissionOptionView, type PermissionTimeoutMode, type QuestionTimeoutMode, type SessionView,
 } from '../protocol.ts'
-import { mergeUsageSample } from '../usage.ts'
-import { PLUGIN_VERSION, isPerSessionAgent, perSessionLaunchArgs, perSessionLaunchEnv } from './identity.ts'
+import { PLUGIN_VERSION, isSingleSessionProtocolAgent, perSessionLaunchArgs, perSessionLaunchEnv, type BridgeScope } from './identity.ts'
 import type { BridgeState, BridgeTuning, SessionWorkspaceResolver, StartAttempt } from './types.ts'
 import { chatWorkspaceRoot, safeSpawnCwd } from './state-paths.ts'
 import { disposeChild, ensureAgentExecutable, findExecutable, trackAgentChild, waitForChildExit, windowsShimLaunch } from './process.ts'
@@ -43,7 +42,7 @@ import {
 } from './turn-stream.ts'
 import type { LiveSession } from './turn-stream.ts'
 import { assertLifecycle, beginTurnSlot, freshSessionFacts, hasPromptSlot, isSettling, lifecycleOf, markClosed, markLive, markParked, openTurnSlot, releasePromptSlot, settleTurnSlot } from './session-lifecycle.ts'
-import { permissionAskReason, snapshot } from './shape.ts'
+import { applyDerivedSessionUpdate, permissionAskReason, snapshot } from './shape.ts'
 import { resolveSessionMcp, toAcpMcpServers, type SessionMcpLiveContext } from './mcp.ts'
 import { DEFAULT_TUNING } from './tuning.ts'
 import {
@@ -265,6 +264,8 @@ export class AgentBridge {
     private readonly onSessionAgyDispatch?: (session: LiveSession, update: SessionUpdate) => void,
     /** Live `dsh-skills` switch, read per request (see `mcpServersForSession`); absent → off. */
     private readonly skillsMcpEnabled?: () => boolean | SessionMcpLiveContext,
+    /** Process isolation scope this bridge owns (`{ kind: 'agent' }` by default). */
+    readonly scope: BridgeScope = { kind: 'agent' },
   ) {
     const merged = { ...DEFAULT_TUNING, ...tuning }
     this.startupTimeoutMs = merged.startupTimeoutMs
@@ -983,7 +984,12 @@ export class AgentBridge {
    *   DSH workspace; see `resolveSessionCwd`).
    * @param spawnCwd - where the agent PROCESS should run; see `ensureReady`.
    */
-  async createSession(cwd: string | undefined, extraRoots: readonly string[] = [], spawnCwd?: string): Promise<LiveSession> {
+  async createSession(
+    cwd: string | undefined,
+    extraRoots: readonly string[] = [],
+    spawnCwd?: string,
+    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean },
+  ): Promise<LiveSession> {
     // Readiness (and its possible restart into `spawnCwd`, see `ensureReady`)
     // comes FIRST: `isQuiet` must not count THIS call's in-flight `session/new`
     // against that move, or a fresh conversation could never bring a quiet
@@ -995,7 +1001,7 @@ export class AgentBridge {
     // killed the child here would strand this promise on a dead connection.
     this.pendingCreates += 1
     try {
-      return await this.openSession(cwd, extraRoots)
+      return await this.openSession(cwd, extraRoots, sessionMeta)
     } finally {
       this.pendingCreates -= 1
       this.touch()
@@ -1008,7 +1014,11 @@ export class AgentBridge {
   }
 
   /** The body of {@link createSession}; the caller keeps `pendingCreates` for it. */
-  private async openSession(cwd: string | undefined, extraRoots: readonly string[]): Promise<LiveSession> {
+  private async openSession(
+    cwd: string | undefined,
+    extraRoots: readonly string[],
+    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean },
+  ): Promise<LiveSession> {
     const conn = this.conn
     if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
     const resolved = resolveSessionCwd(this.def, cwd, p => realpathSync(p), extraRoots)
@@ -1031,6 +1041,8 @@ export class AgentBridge {
       lastAgentActivityAt: Date.now(),
       activeToolCalls: new Set(),
       transcript: new Transcript(this.transcriptMax),
+      ...(sessionMeta?.dshSessionId === undefined ? {} : { dshSessionId: sessionMeta.dshSessionId }),
+      ...(sessionMeta?.delegatedChild === true ? { delegatedChild: true as const } : {}),
       ...(result.modes !== undefined && result.modes !== null
         ? {
           modes: {
@@ -1128,9 +1140,9 @@ export class AgentBridge {
    * caller.
    */
   async forkSession(parent: LiveSession, dshSessionId: string): Promise<LiveSession> {
-    // A1 (F2): the fourth session-creation point is hard-disabled per agent;
-    // a per-session child holds exactly the conversation it was spawned for.
-    if (isPerSessionAgent(this.def.id)) {
+    // Isolated per-conversation processes (A1, `allowChatDelegate`, or
+    // delegated `child` scopes) cannot share one connection for `session/fork`.
+    if (isSingleSessionProtocolAgent(this.def.id) || this.def.allowChatDelegate === true || this.scope.kind !== 'agent') {
       throw new AcpError('fork_unsupported', `acp: agent "${this.def.id}" runs one process per conversation and cannot fork`)
     }
     if (this.initResult?.agentCapabilities?.sessionCapabilities?.fork == null) {
@@ -2164,41 +2176,6 @@ export class AgentBridge {
   }
 
   private applyDerived(session: LiveSession, update: SessionUpdate): void {
-    switch (update.sessionUpdate) {
-      case 'current_mode_update':
-        session.modes = { ...session.modes, currentModeId: update.currentModeId }
-        break
-      case 'config_option_update':
-        // Empty answers never overwrite the last known set — see `usableConfigOptions`.
-        if (!usableConfigOptions(update.configOptions)) break
-        session.configOptions = update.configOptions
-        // Pushed per-session update (same as setConfigOption): fold shape only so
-        // one session's pick never overwrites `reasoning.defaultEffort` / `currentModel`.
-        this.onCatalog?.(this.def.id, session.configOptions, true)
-        break
-      case 'available_commands_update':
-        // Spread the whole command, not just name+description: the protocol
-        // grows fields (and agents already send `input` hints), and a room the
-        // picker has no widget for is still something the agent declared.
-        const commands = update.availableCommands.map(c => ({
-          ...(c as unknown as Record<string, unknown>),
-          ...(c.description !== null && c.description !== undefined ? { description: c.description } : {}),
-        })) as NonNullable<SessionView['availableCommands']>
-        session.availableCommands = commands
-        this.onCommands?.(this.def.id, commands)
-        break
-      case 'plan':
-        session.plan = update.entries
-        break
-      case 'usage_update':
-        // A cost-only tick (CodeBuddy's team member) must not erase the reading.
-        session.usage = mergeUsageSample(session.usage, update)
-        break
-      case 'session_info_update':
-        if (update.title !== undefined && update.title !== null) session.title = update.title
-        break
-      default:
-        break
-    }
+    applyDerivedSessionUpdate(session, this.def?.id, update, this.onCatalog, this.onCommands)
   }
 }
