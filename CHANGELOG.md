@@ -2,6 +2,34 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.5.8] - 2026-12-04
+
+这一版完善子智能体默认委派体验与智能体提问卡片的交互细节。
+
+### 新增
+
+- **delegate**：子智能体设置页新增「默认委派模式」开关，默认采用可续接委派（支持在可续接委派与单次委派间切换，环境不支持时自动改用单次委派并给出提示）。([d386564](https://github.com/GDWhisper/dsh-ntr/commit/d386564))
+
+### 修复
+
+- **ui**：优化智能体提问卡片的排版与交互细节：本地化标题与步数位置、抑制补充输入栏的重复提示、为选项添加同心圆点/勾选标记与「推荐」徽章，并避免与下方输入框标签遮挡。([1fc664b](https://github.com/GDWhisper/dsh-ntr/commit/1fc664b))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.5.7...v0.5.8
+
+---
+
+This release refines default subagent delegation behavior and agent question card ergonomics.
+
+### Added
+
+- **delegate**: add a Default Delegation Mode switch in Subagents settings defaulting to continuable delegation (with a toggle between Continuable and One-shot, and automatic one-shot fallback with notice when unsupported). ([d386564](https://github.com/GDWhisper/dsh-ntr/commit/d386564))
+
+### Fixed
+
+- **ui**: refine agent question card layout and controls with localized headers and header step count, suppressed duplicate companion hints, aligned SVG radio/checkbox indicators with Recommended badges, clearer action hierarchy, and proper spacing above the composer tag. ([1fc664b](https://github.com/GDWhisper/dsh-ntr/commit/1fc664b))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.5.7...v0.5.8
+
 ## [0.5.7] - 2026-12-04
 
 这一版新增本地可续接的 ACP 子智能体委派与只读 agy 账号用量卡片，并清理 CodeBuddy 压缩摘要里的嵌套包裹标签。
