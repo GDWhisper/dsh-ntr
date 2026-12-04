@@ -16,7 +16,7 @@
  * Legacy hosts without `tools.resolve` are skipped so an unconditional global
  * registration never leaks into non-ACP sessions.
  */
-import { ACP_TOOL_CALL_NAME, sessionAgentPreset, sessionAgentPresetFromLog } from '../impl.ts'
+import { ACP_TOOL_CALL_NAME, sessionAgentPreset, type SessionLogLike } from '../impl.ts'
 import { routeBindingRegistry, type AcpRouteBindingRegistry } from './registries.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
 
@@ -48,36 +48,6 @@ interface VirtualToolsServiceLike {
   resolve?: unknown
 }
 
-interface SessionPresetLogLike {
-  readonly header?: { readonly agentPreset?: unknown }
-  readonly events?: readonly unknown[]
-  readonly seq?: number
-  eventAt?(seq: number): unknown
-  snapshotEvents?(): readonly unknown[]
-}
-
-function effectiveSessionPreset(session: SessionPresetLogLike | undefined): string | undefined {
-  if (session === null || typeof session !== 'object') return undefined
-  if (Array.isArray(session.events)) {
-    return sessionAgentPreset(session)
-  }
-  if (typeof session.seq === 'number' && Number.isInteger(session.seq) && typeof session.eventAt === 'function') {
-    for (let index = session.seq - 1; index >= 0; index -= 1) {
-      const event = session.eventAt(index) as { type?: unknown; data?: { agentPreset?: unknown } } | undefined
-      if (event?.type !== 'agent-preset/selected') continue
-      const selected = event.data?.agentPreset
-      return typeof selected === 'string' ? selected : undefined
-    }
-    const headerPreset = session.header?.agentPreset
-    return typeof headerPreset === 'string' ? headerPreset : undefined
-  }
-  if (typeof session.snapshotEvents === 'function') {
-    return sessionAgentPresetFromLog(session.header?.agentPreset, session.snapshotEvents())
-  }
-  const headerPreset = session.header?.agentPreset
-  return typeof headerPreset === 'string' ? headerPreset : undefined
-}
-
 /**
  * Admit `dsh_ntr__acp_tool_call` only when the step routes to the `'acp'`
  * provider or runs inside the `'acp'` (NTR) preset. Non-ACP steps in standard
@@ -89,8 +59,8 @@ export function admitsAcpVirtualTool(context: VirtualToolWhenContext): boolean {
   if (selection !== null && typeof selection === 'object' && selection.provider === 'acp') {
     return true
   }
-  const agent = context.agent as { session?: SessionPresetLogLike } | undefined
-  return effectiveSessionPreset(agent?.session) === ACP_PRESET_ID
+  const agent = context.agent as { session?: SessionLogLike } | undefined
+  return sessionAgentPreset(agent?.session) === ACP_PRESET_ID
 }
 
 function toolOutputFor(registry: AcpRouteBindingRegistry, callId: string): string | undefined {

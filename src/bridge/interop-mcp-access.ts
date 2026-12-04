@@ -1,25 +1,57 @@
+import { sessionAgentPreset } from '../impl.ts'
 import type { AcpAgentDef } from '../protocol.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
 import type { InteropCallerBinding, InteropTokenStore } from './interop-mcp-tokens.ts'
+
+export interface InteropInboxMessageLike {
+  readonly id: string
+  readonly source?: {
+    readonly kind?: unknown
+    readonly senderSessionId?: unknown
+    readonly stopReason?: unknown
+    readonly summary?: unknown
+  }
+  readonly content?: unknown
+}
+
+export interface InteropAgentInboxLike {
+  readonly nextStep: readonly InteropInboxMessageLike[]
+  readonly nextTurn: readonly InteropInboxMessageLike[]
+  remove(messageId: string): boolean
+  append?(target: 'next-turn' | 'next-step', message: InteropInboxMessageLike): void
+}
 
 /** Minimal structural view of a live DSH `Agent` needed for access checks. */
 export interface InteropCallerAgentLike {
   readonly id: string
   readonly disposed?: boolean
+  readonly status?: unknown
   readonly session?: {
     readonly id?: string
+    readonly events?: readonly unknown[]
+    readonly seq?: number
+    eventAt?(seq: number): unknown
+    snapshotEvents?(): readonly unknown[]
     readonly header?: {
       readonly origin?: unknown
       readonly agentPreset?: unknown
+      readonly cwd?: unknown
     }
   }
+  readonly inbox?: InteropAgentInboxLike
+  send?(message: InteropInboxMessageLike, target: 'next-turn' | 'next-step', wakeup: boolean): void
 }
 
 export interface InteropDescendantEntry {
   readonly id: string
+  readonly kind?: string
+  readonly mode?: string
   readonly label?: string
   readonly name?: string
+  readonly activity?: string
   readonly status?: string
+  readonly parentId?: string
+  readonly depth?: number
 }
 
 export interface InteropMcpAccessHost {
@@ -73,7 +105,7 @@ export class InteropMcpAccessGate {
     if (header?.origin === 'subagent') {
       return { ok: false, code: 'not_root', reason: 'interop: subagent sessions are not permitted to call interop tools' }
     }
-    if (header?.agentPreset !== ACP_PRESET_ID) {
+    if (sessionAgentPreset(callerAgent.session) !== ACP_PRESET_ID) {
       return { ok: false, code: 'not_root', reason: 'interop: caller session is not running the ACP preset' }
     }
     if (requireRoot && this.host.isRootAgent !== undefined && !this.host.isRootAgent(callerAgent)) {

@@ -748,9 +748,9 @@ export class TurnStreamController {
   }
 
   /** Whether the agent already settled its `session/prompt` for this turn. */
-  get hasSettled(): boolean {
-    return this.settled
-  }
+  get hasSettled(): boolean { return this.settled }
+  /** Whether closing work already ran or this controller is stale. */
+  get isTurnClosed(): boolean { return this.closedTurn || this.stale }
 
   /** Whether a segment is on air — the agent is expected to speak into a live driver step. */
   get hasOpenSegment(): boolean {

@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, InteropMcpHttpServer, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropAccessGate, delegateCwdFence, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -516,31 +516,34 @@ export function apply(ctx: Context, config?: unknown): void {
     routeBinder.dispose()
     childPolicy.dispose()
   }, 'dsh-ntr: acp local continuable children')
-  const interopAccess = createInteropAccessGate({
+  const interopRuntime = createInteropMcpRuntime({
     tokens: manager.interopTokens,
+    serverVersion: PLUGIN_VERSION || '0.0.0',
+    continuableAvailable: () => {
+      try {
+        return probeSubagents() !== undefined
+          && ctx.get('sessionPersistence') !== undefined
+          && ctx.get('sessionQuery') !== undefined
+      } catch { return false }
+    },
     defOf: agentId => manager.defOf(agentId),
+    agentViews: () => manager.agentViews(),
+    delegateSettings: () => manager.delegateSettings(),
+    resolveDelegate: (args, exec) => delegateService.resolve(args, exec as never),
+    validateLocalCwd: resolved => delegateService.validateLocalCwd(resolved),
+    childTurnBusy: (dshSessionId, agentId) => manager.childTurnBusy(dshSessionId, agentId),
+    canReplaceLocalChildTurn: (dshSessionId, agentId) => manager.canReplaceLocalChildTurn(dshSessionId, agentId),
+    isTurnActive: dshSessionId => {
+      const controller = manager.turnStreamFor(dshSessionId)
+      return controller !== undefined && !controller.isTurnClosed
+    },
+    setInteropMcpUrl: ensurer => manager.setInteropMcpUrl(ensurer),
     getCtxService: name => { try { return typeof ctx.get === 'function' ? ctx.get(name as never) : undefined } catch { return undefined } },
-    probeSubagents: () => probeSubagents() as ReturnType<Parameters<typeof createInteropAccessGate>[0]['probeSubagents']>,
+    onEvent: (event, listener) => onEvent(event, listener as (...args: never[]) => unknown),
+    probeSubagents: () => probeSubagents() as ReturnType<Parameters<typeof createInteropMcpRuntime>[0]['probeSubagents']>,
   })
-  const interopHttp = new InteropMcpHttpServer({
-    serverInfo: { name: 'dsh-acp-interop', version: PLUGIN_VERSION || '0.0.0' },
-    authenticateToken: token => interopAccess.authenticateToken(token),
-    listTools: token => {
-      const verdict = interopAccess.authorizeCall(token, false)
-      return verdict.ok ? [] : []
-    },
-    callTool: async (token, params) => {
-      const verdict = interopAccess.authorizeCall(token, true)
-      if (!verdict.ok) return { content: [{ type: 'text', text: verdict.reason }], isError: true }
-      return { content: [{ type: 'text', text: `interop: tool "${params.name}" is not yet registered` }], isError: true }
-    },
-  })
-  manager.setInteropMcpUrl(async () => (await interopHttp.ensureStarted()).url)
 
-  ctx.effect(() => () => {
-    manager.setInteropMcpUrl(undefined)
-    return interopHttp.stop().catch(() => { /* server teardown never throws */ })
-  }, 'dsh-ntr: acp chat-interop mcp server')
+  ctx.effect(() => () => interopRuntime.dispose(), 'dsh-ntr: acp chat-interop mcp server')
 
   // Registration lifecycle: this initial sync is the REAL first registration
   // (the manager's boot replay ran before the seam was wired); unload / HMR

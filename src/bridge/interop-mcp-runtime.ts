@@ -1,0 +1,189 @@
+/**
+ * Host wiring assembly for `dsh-acp-interop`: connects `InteropMcpAccessGate`,
+ * `InteropMcpService`, `SettlementDeferral`, and `InteropMcpHttpServer` to
+ * Cordis host events (`subagent/start`, `subagent/end`, `agent/inbox/inserted`).
+ */
+import type { AcpDelegateSettings, AgentView } from '../protocol.ts'
+import {
+  createInteropAccessGate,
+  type InteropCallerAgentLike,
+  type InteropDescendantEntry,
+} from './interop-mcp-access.ts'
+import { InteropMcpHttpServer } from './interop-mcp-http.ts'
+import {
+  InteropMcpService,
+  type InteropActivationLike,
+  type InteropMcpServiceHost,
+} from './interop-mcp-service.ts'
+import type { InteropTokenStore } from './interop-mcp-tokens.ts'
+import { SettlementDeferral } from './settlement-deferral.ts'
+
+/** JSON Schemas for the 5 built-in `dsh-acp-interop` tools. */
+export function buildInteropToolSchemas(agentDesc: string): readonly Record<string, unknown>[] {
+  return [
+    {
+      name: 'delegate_task',
+      description: 'Delegate a self-contained task to a continuable ACP subagent worker (depth=1; worker has no parent history). Supports async return (default) or short blocking wait (`wait=true`).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          task: { type: 'string', description: 'Self-contained task instructions for the subagent worker.' },
+          agent: { type: 'string', description: agentDesc },
+          cwd: { type: 'string', description: 'Optional working directory inside the allowed workspace fence.' },
+          model: { type: 'string', description: 'Optional model override.' },
+          effort: { type: 'string', description: 'Optional reasoning effort override.' },
+          mode: { type: 'string', description: 'Optional agent mode override.' },
+          wait: { type: 'boolean', description: 'If true, wait up to waitTimeoutMs for the worker to settle and return its result directly.' },
+          waitTimeoutMs: { type: 'number', description: 'Wait timeout in ms when wait=true (default 45000, range 1000..120000).' },
+        },
+        required: ['task'],
+      },
+    },
+    {
+      name: 'wait_task',
+      description: 'Wait for a previously delegated ACP subagent worker to finish its active turn and return its result directly.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', description: 'Subagent name or child session id returned by delegate_task or list_agents.' },
+          timeoutMs: { type: 'number', description: 'Wait timeout in ms (default 45000, range 1000..120000).' },
+        },
+        required: ['agent'],
+      },
+    },
+    {
+      name: 'send_message',
+      description: 'Send a follow-up message or instruction to an existing continuable ACP subagent worker.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', description: 'Subagent name or child session id.' },
+          message: { type: 'string', description: 'Follow-up message text.' },
+        },
+        required: ['agent', 'message'],
+      },
+    },
+    {
+      name: 'list_agents',
+      description: 'List continuable ACP subagent workers belonging to this chat session and their live status.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'interrupt_agent',
+      description: 'Interrupt a running ACP subagent worker turn without destroying its session (can still receive send_message later).',
+      inputSchema: {
+        type: 'object',
+        properties: { agent: { type: 'string', description: 'Subagent name or child session id.' } },
+        required: ['agent'],
+      },
+    },
+  ]
+}
+
+export interface InteropRuntimeDeps {
+  readonly tokens: InteropTokenStore
+  readonly serverVersion: string
+  readonly continuableAvailable: () => boolean
+  readonly defOf: (agentId: string) => ReturnType<Parameters<typeof createInteropAccessGate>[0]['defOf']>
+  readonly agentViews: () => readonly AgentView[]
+  readonly delegateSettings: () => Pick<AcpDelegateSettings, 'agentDefaults'> | undefined
+  readonly resolveDelegate: InteropMcpServiceHost['resolveDelegate']
+  readonly validateLocalCwd: InteropMcpServiceHost['validateLocalCwd']
+  readonly childTurnBusy: (dshSessionId: string, agentId: string) => boolean
+  readonly canReplaceLocalChildTurn: (dshSessionId: string, agentId: string) => boolean
+  readonly isTurnActive: (dshSessionId: string) => boolean
+  readonly setInteropMcpUrl: (ensurer: (() => Promise<string | undefined>) | undefined) => void
+  readonly getCtxService: (name: string) => unknown
+  readonly onEvent: (event: string, listener: (payload: unknown) => unknown) => unknown
+  readonly probeSubagents: () => {
+    rootOf?(caller: unknown): unknown
+    resolveName?(caller: unknown, targetName: string, signal?: AbortSignal): Promise<string>
+    listDescendants?(rootSessionId: string, signal?: AbortSignal): Promise<readonly InteropDescendantEntry[]>
+    startActivation?(spec: unknown): Promise<InteropActivationLike>
+    sendMessage?(sender: unknown, targetId: string, content: unknown, options: { signal: AbortSignal }): Promise<string>
+    interrupt?(targetSessionId: string, authority: unknown): void
+  } | undefined
+}
+
+/** Assemble and wire the built-in chat-interop HTTP MCP server and event listeners. */
+export function createInteropMcpRuntime(deps: InteropRuntimeDeps): {
+  readonly server: InteropMcpHttpServer
+  readonly service: InteropMcpService
+  readonly deferral: SettlementDeferral
+  dispose(): Promise<void>
+} {
+  const getAgent = (dshSessionId: string): InteropCallerAgentLike | undefined => {
+    const agents = deps.getCtxService('agents') as { get?(id: string): unknown } | undefined
+    return agents?.get?.(dshSessionId) as InteropCallerAgentLike | undefined
+  }
+  const access = createInteropAccessGate({
+    tokens: deps.tokens,
+    defOf: deps.defOf,
+    getCtxService: deps.getCtxService,
+    probeSubagents: deps.probeSubagents,
+  })
+  const service = new InteropMcpService({
+    continuableAvailable: deps.continuableAvailable,
+    agentViews: deps.agentViews,
+    delegateSettings: deps.delegateSettings,
+    resolveDelegate: deps.resolveDelegate,
+    validateLocalCwd: deps.validateLocalCwd,
+    childTurnBusy: deps.childTurnBusy,
+    canReplaceLocalChildTurn: deps.canReplaceLocalChildTurn,
+    getAgent,
+    resolveOwnedChild: (callerAgent, targetName, signal) => access.resolveOwnedChild(callerAgent, targetName, signal),
+    startActivation: spec => {
+      const subagents = deps.probeSubagents()
+      if (typeof subagents?.startActivation !== 'function') {
+        return Promise.reject(new Error('interop: host subagent startActivation is unavailable'))
+      }
+      return subagents.startActivation(spec)
+    },
+    sendMessage: (sender, targetId, content, options) => {
+      const subagents = deps.probeSubagents()
+      if (typeof subagents?.sendMessage !== 'function') {
+        return Promise.reject(new Error('interop: host subagent sendMessage is unavailable'))
+      }
+      return subagents.sendMessage(sender, targetId, content, options)
+    },
+    listDescendants: (rootSessionId, signal) => {
+      const subagents = deps.probeSubagents()
+      if (typeof subagents?.listDescendants !== 'function') return Promise.resolve([])
+      return subagents.listDescendants(rootSessionId, signal)
+    },
+    interrupt: (targetSessionId, authority) => {
+      deps.probeSubagents()?.interrupt?.(targetSessionId, authority)
+    },
+  })
+  const deferral = new SettlementDeferral({
+    consumeWaiting: (parentId, childId, message) => service.consumeWaiting(parentId, childId, message),
+    isTurnActive: dshSessionId => deps.isTurnActive(dshSessionId),
+    ownsChild: (parentId, childId) => service.ownsChild(parentId, childId),
+  })
+  const server = new InteropMcpHttpServer({
+    serverInfo: { name: 'dsh-acp-interop', version: deps.serverVersion },
+    authenticateToken: token => access.authenticateToken(token),
+    listTools: token => (access.authorizeCall(token, false).ok ? service.listTools() : []),
+    callTool: async (token, params, signal) => {
+      const verdict = access.authorizeCall(token, true)
+      if (!verdict.ok) return { content: [{ type: 'text', text: verdict.reason }], isError: true }
+      return await service.callTool(verdict.callerAgent, params.name, params.arguments, signal)
+    },
+  })
+  deps.setInteropMcpUrl(async () => (await server.ensureStarted()).url)
+  const offStart = deps.onEvent('subagent/start', payload => { service.onSubagentStart(payload) })
+  const offEnd = deps.onEvent('subagent/end', payload => { service.onSubagentEnd(payload) })
+  const offInbox = deps.onEvent('agent/inbox/inserted', payload => { deferral.onInboxInserted(payload) })
+  return {
+    server,
+    service,
+    deferral,
+    dispose: () => {
+      deps.setInteropMcpUrl(undefined)
+      if (typeof offStart === 'function') offStart()
+      if (typeof offEnd === 'function') offEnd()
+      if (typeof offInbox === 'function') offInbox()
+      return server.stop().catch(() => { /* server teardown never throws */ })
+    },
+  }
+}

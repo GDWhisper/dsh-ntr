@@ -19,6 +19,9 @@ export interface SessionLogLike {
   events?: readonly unknown[]
   /** Creation header; carries the agent preset the session started under. */
   header?: { agentPreset?: unknown }
+  seq?: number
+  eventAt?(seq: number): unknown
+  snapshotEvents?(): readonly unknown[]
 }
 
 /**
@@ -81,16 +84,24 @@ export function appendExternalSubagentCatalog(
  * source — a marker we set ourselves could drift from what the roster mounted.
  */
 export function sessionAgentPreset(session: SessionLogLike | undefined): string | undefined {
-  const events = session?.events
+  if (session === null || typeof session !== 'object') return undefined
+  const events = session.events
   if (Array.isArray(events)) {
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index] as { type?: unknown; data?: { agentPreset?: unknown } } | undefined
+    return sessionAgentPresetFromLog(session.header?.agentPreset, events)
+  }
+  if (typeof session.seq === 'number' && Number.isInteger(session.seq) && typeof session.eventAt === 'function') {
+    for (let index = session.seq - 1; index >= 0; index -= 1) {
+      const event = session.eventAt(index) as { type?: unknown; data?: { agentPreset?: unknown } } | undefined
       if (event?.type !== 'agent-preset/selected') continue
       const selected = event.data?.agentPreset
       return typeof selected === 'string' ? selected : undefined
     }
+    return sessionAgentPresetFromLog(session.header?.agentPreset, [])
   }
-  return sessionAgentPresetFromLog(session?.header?.agentPreset, [])
+  if (typeof session.snapshotEvents === 'function') {
+    return sessionAgentPresetFromLog(session.header?.agentPreset, session.snapshotEvents())
+  }
+  return sessionAgentPresetFromLog(session.header?.agentPreset, [])
 }
 
 /**
