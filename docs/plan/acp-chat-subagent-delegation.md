@@ -1,6 +1,6 @@
 # ACP 主会话委派 ACP 子智能体设计方案
 
-- 状态：**进行中（阶段 1 已完成，推进阶段 2）**
+- 状态：**进行中（阶段 1–2 已完成，推进阶段 3）**
 - 适用范围：打通 **ACP 主会话（根 NTR 聊天会话）→ 内置窄域 MCP → DSH `SubagentRuntime` (`acp-local`) → ACP 子智能体（worker）** 的异步可续聊与短等待协同链路。
 - 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/state.md](../../AGENTS/state.md)、[docs/plan/acp-delegate-native-subagent.md](./acp-delegate-native-subagent.md)、[docs/plan/dsh-skills-mcp.md](./dsh-skills-mcp.md)。
 
@@ -413,6 +413,6 @@ export interface InteropCallerBinding {
 ### 10.3 阶段进度检查表（每完成一阶段即勾选并填 Commit）
 
 - [x] 阶段 1：进程隔离解耦与 `child` 作用域（commit: `ef8931d`）
-- [ ] 阶段 2：回环 HTTP MCP + stdio 桥接 + Token / Access 层（commit: `pending`）
+- [x] 阶段 2：回环 HTTP MCP + stdio 桥接 + Token / Access 层（commit: `dd191f6`）
 - [ ] 阶段 3：5 个工具内核、`wait` 模式去重与异步结算不打断主会话（commit: `pending`）
 - [ ] 阶段 4：设置页 UI、文档同步与真机验收（commit: `pending`）
