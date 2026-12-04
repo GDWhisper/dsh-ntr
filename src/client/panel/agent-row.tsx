@@ -114,6 +114,11 @@ export function AgentRow({
     setForm(prev => (prev.nativeVisible === serverNativeVisible ? prev : { ...prev, nativeVisible: serverNativeVisible }))
   }, [serverNativeVisible])
 
+  const serverAllowChatDelegate = detected.currentConfig?.allowChatDelegate === true
+  useEffect(() => {
+    setForm(prev => (prev.allowChatDelegate === serverAllowChatDelegate ? prev : { ...prev, allowChatDelegate: serverAllowChatDelegate }))
+  }, [serverAllowChatDelegate])
+
   const serverSkillsMcp = detected.currentConfig?.skillsMcpEnabled !== false
   useEffect(() => {
     // Same deal for the per-agent `dsh-skills` checkbox: it is edited through

@@ -83,6 +83,12 @@ export interface AgentSavePayload {
    * agent's models again. Absent = not advertised (the default).
    */
   nativeVisible?: boolean
+  /**
+   * Allow root NTR chats on this agent to delegate work to other configured ACP
+   * agents via built-in `dsh-acp-interop`. Carried so full `agent/save` does not
+   * wipe the toggle flipped by `agent/set-chat-delegate`. Absent = disabled.
+   */
+  allowChatDelegate?: boolean
   /** Absent → keep the host default (30 minutes); `0` = never release. */
   idleTimeoutMs?: number
   /** MCP servers to connect to, in the normalized shape. See {@link AcpAgentDef.mcpServers}. */

@@ -113,4 +113,59 @@ describe('AcpStore agent management', () => {
     await expect(oldStore.testAgent({ id: 'pi', command: 'pi-acp' })).rejects.toThrow(/unknown endpoint agent\/test/)
     expect(oldStore.getSnapshot().notice).toContain('重启 dsh web')
   })
+
+  it('toggles setAgentChatDelegate optimistically, rolls back on error, and clears on agent/exposure', async () => {
+    let failWrite = false
+    let serverAllowChatDelegate = false
+    const calls: Array<{ endpoint: string; payload: unknown }> = []
+    const store = new (await import('../../src/client/store.ts')).AcpStore(
+      async (_channel, endpoint, payload) => {
+        calls.push({ endpoint, payload })
+        if (endpoint === 'agents/detect') {
+          return {
+            ok: true,
+            value: {
+              agents: [{
+                id: 'pi', name: 'Pi Agent', detected: true, defaultCommand: 'pi-acp', defaultArgs: [],
+                currentConfig: {
+                  id: 'pi', title: 'pi', command: 'pi-acp', args: [], env: {}, allowedCwdRoots: [],
+                  ...(serverAllowChatDelegate ? { allowChatDelegate: true } : {}),
+                },
+              }],
+            },
+          }
+        }
+        if (endpoint === 'agent/set-chat-delegate') {
+          if (failWrite) return { ok: false, error: { code: 'persist_failed', message: 'disk full' } }
+          serverAllowChatDelegate = (payload as { allowChatDelegate: boolean }).allowChatDelegate
+          return { ok: true, value: { done: true } }
+        }
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        return { ok: true, value: { done: true } }
+      },
+      zh => zh,
+    )
+
+    await store.detectAgents()
+    await store.setAgentChatDelegate('pi', true)
+    expect(calls.find(c => c.endpoint === 'agent/set-chat-delegate')?.payload).toEqual({ agentId: 'pi', allowChatDelegate: true })
+    expect(store.getSnapshot().detectedAgents[0]?.currentConfig?.allowChatDelegate).toBe(true)
+
+    // External `agent/exposure` without `allowChatDelegate` clears the stale flag.
+    await (store as unknown as { applyEvent(e: unknown): Promise<void> }).applyEvent({
+      type: 'agent/exposure',
+      agentId: 'pi',
+      autoDiscoverModels: true,
+      skillsMcpEnabled: true,
+      sharedMcpEnabled: true,
+    })
+    expect(store.getSnapshot().detectedAgents[0]?.currentConfig?.allowChatDelegate).toBeUndefined()
+
+    // Failed RPC rolls back optimistic value and surfaces notice.
+    failWrite = true
+    await expect(store.setAgentChatDelegate('pi', true)).rejects.toThrow('disk full')
+    expect(store.getSnapshot().detectedAgents[0]?.currentConfig?.allowChatDelegate).toBeUndefined()
+    expect(store.getSnapshot().notice).toBe('disk full')
+  })
 })

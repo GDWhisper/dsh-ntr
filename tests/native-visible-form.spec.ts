@@ -71,4 +71,20 @@ describe('the native-selector visibility switch in the agent form', () => {
     expect(payloadEquals(buildPayload(initialForm(detected(offConfig), undefined), detected(offConfig), false), onConfig)).toBe(false)
     expect(payloadEquals(buildPayload(initialForm(detected(onConfig), undefined), detected(onConfig), false), offConfig)).toBe(false)
   })
+
+  it('keeps allowChatDelegate in sync across initialForm, buildPayload, payloadEquals, and validateAgentDef', () => {
+    expect(initialForm(detected(configWith()), undefined).allowChatDelegate).toBe(false)
+    expect(initialForm(detected(configWith({ allowChatDelegate: true })), undefined).allowChatDelegate).toBe(true)
+
+    const onConfig = configWith({ allowChatDelegate: true })
+    const onPayload = buildPayload(initialForm(detected(onConfig), undefined), detected(onConfig), false)
+    expect(onPayload.allowChatDelegate).toBe(true)
+    expect(validateAgentDef(onPayload).allowChatDelegate).toBe(true)
+    expect(payloadEquals(onPayload, onConfig)).toBe(true)
+    expect(payloadEquals(onPayload, configWith())).toBe(false)
+
+    const offPayload = buildPayload(initialForm(detected(configWith()), undefined), detected(configWith()), false)
+    expect('allowChatDelegate' in offPayload).toBe(false)
+    expect('allowChatDelegate' in validateAgentDef(offPayload)).toBe(false)
+  })
 })

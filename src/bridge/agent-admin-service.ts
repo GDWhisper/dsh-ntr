@@ -93,6 +93,8 @@ export interface AgentAdminHost {
   publishCatalog(agentId: string, withStatus: boolean): void
   /** Probe the agent's model catalog right after a save. */
   probeAgentModels(agentId: string): Promise<unknown>
+  /** Revoke all active chat-interop caller tokens issued for `agentId`. */
+  revokeInteropAgent?(agentId: string): void
   /** The host event stream every notice and status frame is published on. */
   readonly hub: EventHub
 }
@@ -293,6 +295,9 @@ export class AgentAdminService {
     if (def.nativeVisible === undefined && this.host.defOf(def.id)?.nativeVisible === true) {
       def = { ...def, nativeVisible: true }
     }
+    if (def.allowChatDelegate === undefined && this.host.defOf(def.id)?.allowChatDelegate === true) {
+      def = { ...def, allowChatDelegate: true }
+    }
     // Same rule for the default chat mode. The lightweight RPC is usable while
     // a save is queued, and an older browser bundle does not carry the field;
     // an omitted key inherits the live value. Clearing it is the RPC's job.
@@ -419,6 +424,29 @@ export class AgentAdminService {
       throw error
     }
     this.host.publishCatalog(agentId, false)
+  }
+
+  /**
+   * Toggle whether root NTR chats on `agentId` may delegate work to other ACP
+   * agents (`allowChatDelegate`). Mutated in place, strictly persisted (with
+   * rollback on failure), revokes all existing caller tokens immediately when
+   * turned off, and broadcasts `agent/exposure` via `publishCatalog`.
+   */
+  async setChatDelegate(agentId: string, allowChatDelegate: boolean): Promise<void> {
+    const def = this.host.defOf(agentId)
+    if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    const previous = def.allowChatDelegate
+    if (allowChatDelegate) def.allowChatDelegate = true
+    else delete def.allowChatDelegate
+    try {
+      this.host.persistAgents(true)
+    } catch (error) {
+      if (previous === undefined) delete def.allowChatDelegate
+      else def.allowChatDelegate = previous
+      throw error
+    }
+    if (!allowChatDelegate) this.host.revokeInteropAgent?.(agentId)
+    this.host.publishCatalog(agentId, true)
   }
 
   /**

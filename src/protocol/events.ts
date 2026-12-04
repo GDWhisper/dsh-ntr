@@ -92,6 +92,11 @@ export type AcpEvent =
      * missing field means "not advertised" — the default.
      */
     nativeVisible?: boolean
+    /**
+     * Whether root NTR chats on this agent may delegate work to other ACP agents
+     * (`AcpAgentDef.allowChatDelegate`). Only carried when explicitly `true`.
+     */
+    allowChatDelegate?: boolean
     /** New-chat default mode; absent = follow the agent's own initial mode. */
     defaultMode?: string
   }

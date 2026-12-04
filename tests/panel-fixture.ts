@@ -249,6 +249,8 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
       // Only the opt-in is carried; a missing field means "not advertised".
       if (event.nativeVisible === true) def.nativeVisible = true
       else delete def.nativeVisible
+      if (event.allowChatDelegate === true) def.allowChatDelegate = true
+      else delete def.allowChatDelegate
       if (event.defaultMode === undefined) delete def.defaultMode
       else def.defaultMode = event.defaultMode
     }
@@ -380,6 +382,13 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           // The host stores the opt-in only: `false` clears the key.
           if (nativeVisible) def.nativeVisible = true
           else delete def.nativeVisible
+          return ok({ done: true })
+        }
+        case 'agent/set-chat-delegate': {
+          const { agentId, allowChatDelegate } = payload as { agentId: string; allowChatDelegate: boolean }
+          const def = definition(agentId)
+          if (allowChatDelegate) def.allowChatDelegate = true
+          else delete def.allowChatDelegate
           return ok({ done: true })
         }
         case 'agent/set-skills-mcp': {

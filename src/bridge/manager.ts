@@ -513,6 +513,7 @@ export class BridgeManager {
         this.catalog.broadcastExposure(agentId)
       },
       probeAgentModels: agentId => this.probeAgentModels(agentId),
+      revokeInteropAgent: agentId => { this.interopTokens.revokeAgent(agentId) },
       hub: this.hub,
     })
     // The `agents.json` persistence cluster (see `PersistenceService`) owns the
@@ -1070,6 +1071,7 @@ export class BridgeManager {
   }
 
   async setNativeVisible(agentId: string, nativeVisible: boolean): Promise<void> { return this.admin.setNativeVisible(agentId, nativeVisible) }
+  async setChatDelegate(agentId: string, allowChatDelegate: boolean): Promise<void> { return this.admin.setChatDelegate(agentId, allowChatDelegate) }
   async setSkillsMcp(agentId: string, skillsMcpEnabled: boolean): Promise<void> { return this.admin.setSkillsMcp(agentId, skillsMcpEnabled) }
   async setSharedMcpAgent(agentId: string, sharedMcpEnabled: boolean): Promise<void> { return this.admin.setSharedMcp(agentId, sharedMcpEnabled) }
 

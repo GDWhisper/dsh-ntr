@@ -135,6 +135,8 @@ export interface AcpManager {
    * `agent/save`. See {@link AcpAgentDef.nativeVisible}.
    */
   setNativeVisible?(agentId: string, nativeVisible: boolean): Promise<void>
+  /** Toggle whether root NTR chats on this agent may delegate to ACP subagents (`AcpAgentDef.allowChatDelegate`). */
+  setChatDelegate?(agentId: string, allowChatDelegate: boolean): Promise<void>
   /**
    * Opt ONE agent out of (or back into) the built-in `dsh-skills` MCP server.
    * In-place definition edit + strict persist: must not restart the agent and
@@ -807,6 +809,14 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
           return fail('bad_payload', 'acp: nativeVisible must be a boolean')
         }
         await manager.setNativeVisible?.(agentId, body.nativeVisible)
+        return ok({ done: true })
+      }
+      case 'agent/set-chat-delegate': {
+        const agentId = str(body, 'agentId', 64)
+        if (typeof body.allowChatDelegate !== 'boolean') {
+          return fail('bad_payload', 'acp: allowChatDelegate must be a boolean')
+        }
+        await manager.setChatDelegate?.(agentId, body.allowChatDelegate)
         return ok({ done: true })
       }
       case 'agent/set-skills-mcp': {

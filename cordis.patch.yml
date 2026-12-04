@@ -237,6 +237,8 @@
 #                            # resolve; it does NOT switch that conversation into NTR
 #                            # mode (no tool registry, no ACP system prompt). Toggled
 #                            # from the model card's 「原生模型选择器可见」 checkbox.
+#     allowChatDelegate: true  # Allow root NTR chats on this agent to delegate work
+#                              # to other configured ACP agents via `dsh-acp-interop`.
         #     idleTimeoutMs: 1800000     # release a chat process once it has been idle
         #                                #   this long (ms) with NO live session
         #                                #   (0 = never; unset = follow the plugin-level

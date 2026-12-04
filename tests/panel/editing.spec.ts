@@ -179,6 +179,36 @@ describe('AcpSettingsSection editing', () => {
     expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
   })
 
+  it('toggles allowChatDelegate via lightweight RPC, syncs agent/exposure, and hides on Add', async () => {
+    const fixture = await mountPanel()
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await detail('高级')
+
+    const box = screen.getByRole('checkbox', { name: '允许在对话中委派 ACP 子智能体' }) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    await click(box)
+    expect(payloads(fixture, 'agent/set-chat-delegate')).toEqual([{ agentId: 'codebuddy', allowChatDelegate: true }])
+    expect(box.checked).toBe(true)
+
+    // External `agent/exposure` turn-off clears the checkbox without making the save button dirty.
+    await act(async () => {
+      await fixture.applyEvent({
+        type: 'agent/exposure',
+        agentId: 'codebuddy',
+        autoDiscoverModels: true,
+        skillsMcpEnabled: true,
+        sharedMcpEnabled: true,
+      })
+    })
+    expect(box.checked).toBe(false)
+    expect(payloads(fixture, 'agent/save')).toEqual([])
+    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await click(screen.getByRole('button', { name: '添加智能体' }))
+    await detail('高级', 'Oh My Pi')
+    expect(screen.queryByRole('checkbox', { name: '允许在对话中委派 ACP 子智能体' })).toBeNull()
+  })
+
   it('persists the plugin default and appearance through their own RPCs', async () => {
     const fixture = await mountPanel()
     await click(screen.getByRole('button', { name: '管理 pi' }))

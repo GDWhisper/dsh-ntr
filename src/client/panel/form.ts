@@ -43,6 +43,12 @@ export interface AgentForm {
    */
   nativeVisible: boolean
   /**
+   * Whether root NTR chats on this agent may delegate work to other configured
+   * ACP agents via `dsh-acp-interop`. Toggled via `agent/set-chat-delegate`;
+   * carried here so a full save preserves it.
+   */
+  allowChatDelegate: boolean
+  /**
    * The agent's default chat mode. Edited through the lightweight
    * `agent/set-default-mode` RPC, not through this form; it rides here only so
    * a full save carries the current value instead of wiping it.
@@ -155,6 +161,7 @@ export function initialForm(detected: DetectedAgentInfo, activeAgent: AgentView 
     // Off is the default and the only state the file does not spell out, so an
     // absent field seeds the form as off.
     nativeVisible: config?.nativeVisible === true,
+    allowChatDelegate: config?.allowChatDelegate === true,
     defaultMode: config?.defaultMode ?? '',
     // The agent's OWN override only. The host's resolved value is NOT
     // written back here: it would freeze the global window into this
@@ -200,6 +207,7 @@ export function payloadEquals(payload: AgentSavePayload, current: AcpAgentDef): 
   // Compared as an effective boolean: absent and `false` are both "not
   // advertised", so a card that never touched the per-agent switch is not dirty.
   if ((payload.nativeVisible === true) !== (current.nativeVisible === true)) return false
+  if ((payload.allowChatDelegate === true) !== (current.allowChatDelegate === true)) return false
   // Compared as an effective boolean: absent and `true` are both "on", so a
   // card that never touched the per-agent switch is not dirty.
   if ((payload.skillsMcpEnabled !== false) !== (current.skillsMcpEnabled !== false)) return false
@@ -252,6 +260,7 @@ export function buildPayload(form: AgentForm, detected: DetectedAgentInfo, newCu
     // records the opt-in, otherwise a full save would silently hide the agent's
     // models from DSH's own catalog again.
     ...(form.nativeVisible ? { nativeVisible: true } : {}),
+    ...(form.allowChatDelegate ? { allowChatDelegate: true } : {}),
     // `''` sends nothing: the host then applies its own default.
     ...(idleRaw === '' || !idleValid(idleRaw) ? {} : { idleTimeoutMs: Number(idleRaw) }),
     // The MCP list is OPTIONAL: absent = the agent connects only to the

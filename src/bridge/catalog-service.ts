@@ -419,6 +419,7 @@ export class ModelCatalogService {
       // must see the flip land, and a later `agent/save` must not write the
       // stale value back. Only the explicit opt-in is carried.
       ...(def.nativeVisible === true ? { nativeVisible: true } : {}),
+      ...(def.allowChatDelegate === true ? { allowChatDelegate: true } : {}),
       // Same reason as the skills flag: an open card patches its definition
       // copy from this frame, and the composer's pre-first-message mode
       // fallback reads the same field.

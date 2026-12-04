@@ -28,18 +28,18 @@
 7. **NTR 会话的 `/` 属于 agent**：菜单只列 agent 自己声明的命令，Enter 不被宿主认领（[ui.md §6](./ui.md)）。
 8. **MCP 服务器由 agent 自己拉起**：agent 自带的 MCP 照旧生效，`AcpAgentDef.mcpServers` 只是额外追加；MCP 工具不在宿主 `ctx.tools` 里，也不经 `tools/execute` 虚拟工具那条路——与「NTR preset 不挂工具行」不矛盾（§5 末段、[state.md §2](./state.md)）。
 
-### 1.2 CodeBuddy 的 A1 进程模型（现行实现）
+### 1.2 进程隔离与作用域模型（`isSingleSessionProtocolAgent` × `shouldIsolateScope`）
 
-`PER_SESSION_AGENT_IDS` 目前只含 `codebuddy`（`isPerSessionAgent(agentId)`）。其余 agent 仍是**一条连接、一个进程**：每个 scope 都折叠到裸 `agentId`，语义与 A1 之前一致。
+`src/bridge/identity.ts` 把「固有单会话协议限制」与「动态进程隔离边界」正交拆开：
 
-**复合键**：`BridgeRegistryService.bridges`（`src/bridge/bridge-registry-service.ts`；manager 保留同名 getter 供测试内省同一 Map 实例）的键由 `bridgeKey(agentId, scope)` 生成——非 A1 返回裸 `agentId`；A1 返回 `agentId + '\u0000' + <kind>[:<token>]`。`BridgeScope` 四态：
-
-| scope | 何时创建 | 谁回收 |
-|---|---|---|
-| `agent` | 非 A1 的唯一进程 | `stopAgent` |
-| `chat` | 每条 DSH 聊天会话（`getOrCreateDshSession`，键含 `dshSessionId`） | `closeSession` / 首轮失败回滚 / `prepareStalledSession` 的善后 |
-| `ephemeral` | `/acp` 的 `startSession`（键含 `randomUUID()` token）与匿名回合（token 固定 `anonymous`） | `closeSession`；`streamPrompt` 结算后的 `.finally` |
-| `probe` | `probeAgentModels` 的目录探测 | 探测 `try/finally` 立即回收 |
+1. **固有单会话协议限制**：`isSingleSessionProtocolAgent(agentId)`（`PER_SESSION_AGENT_IDS`，目前仅含 `codebuddy`）仅控制 `perSessionLaunchArgs` / `perSessionLaunchEnv`、`autoPolicyFor` 的 `preferOnce`（external）以及 `AcpDelegateService.begin` 的串行队列开关；不再一刀切误伤其他隔离进程的环境变量或 `fork` 能力计算。
+2. **动态作用域隔离（`shouldIsolateScope(def, scope)`）**：`BridgeScope` 含 `agent` / `chat` / `child` / `ephemeral` / `probe` 五态：
+   - `isSingleSessionProtocolAgent(def.id)` 为真 → 全部隔离；
+   - `scope.kind === 'child'`（`acp-local` 委派子会话专用）→ **永远隔离**（`${agentId}\0child:${dshSessionId}`）；
+   - `def.allowChatDelegate === true` 且 `scope.kind === 'chat' | 'probe'` → **隔离**（`${agentId}\0chat:${dshSessionId}` / `${agentId}\0probe`），防止主会话专属 `caller-token` 或探针污染其他会话；
+   - 其余情形折叠回共享键 `agentId`。
+   - **同进程 `fork` 禁用条件**：`isSingleSessionProtocolAgent(agentId) || def.allowChatDelegate === true || scope.kind !== 'agent'` 时 `canForkNow` / `adoptForkedSession` / `forkSession` 统一以 `fork_unsupported` 拒（防止两个分叉对话共享隔离 `chat` 进程与同一份 `caller-token`）；未开启 `allowChatDelegate` 的普通非 A1 代理 `fork` 能力保持不变。`BridgeRegistryService.pruneBridge` 对除共享槽 `key === agentId && !isSingleSessionProtocolAgent(def.id)` 外的所有独立作用域 holder 在 `isDiscardable()` 时均允许回收。`BridgeManager` 的 `liveForkCapability` 扫描 `bridgesOf(agentId)` 并通过 `bridgeForSession` 定位父进程。
+   - **热切换与跨重启 `child` 恢复**：开启/关闭 `allowChatDelegate` 不杀既有进程；热开启前留在共享 `{ kind: 'agent' }` 进程上的旧会话仍路由回原共享进程且**绝不注入** `dsh-acp-interop` token；`applyPersistedChatSessions` / `bridgeForSession` / `SessionBootService` 三处统一根据 `session.delegatedChild || localChildRegistry().get(dshSessionId)` 选择 `{ kind: 'child', dshSessionId }`。
 
 `bridgeScopes` 是 `bridges` 键集合的伴生状态，**仅供测试与诊断**：生产代码 1 处声明、1 处写入、3 处删除（服务内 `pruneBridge` / `stopAgent` 两处 + manager 的 admin 停止包装一处），没有任何消费者；唯一读取方是 `tests/bridge.spec.ts` 的 3 处断言（`agent/delete` 与 `stopAgent` 用例比对 `bridgeScopes.size` 与 `bridges.size`）。运行时判定作用域的唯一权威是 `bridges` 的复合键与 `bridgeKey`。清理时应删字段并把那 3 处断言改为只看 `bridges` 键（或提供测试可见的派生 getter），**不要**为消除死代码在业务逻辑里接读取。
 
@@ -179,7 +179,8 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 - **工作区继承**（`delegate-service.ts` · `sessionWorkspaceOf`）：省略 cwd 继承调用 DSH 会话的工作区（`exec.agent?.session?.header?.cwd`，仅非空绝对路径接受；native 壳从 `request.parent` 的会话 header 重读同一事实；与聊天 extraRoots 同源授权——工作区是人选的，不是模型发明的根）；显式 cwd 须在该工作区或 agent roots 内，围栏 = `allowedCwdRoots` + 会话工作区这一个 extra root，校验管线不变。委派恒带 `alignSpawnCwd: true`（进程目录对齐校验后的会话目录，修复 codebuddy shell 用进程目录的问题）；带 opts 的 `startSession`（`bridge-rpc-service.ts`）先 `resolveSessionCwd` 校验再 `createSession`，被拒 cwd 不 spawn，返回 `{ sessionId, cwd }`，legacy footer 在 agent id 后带 `· cwd=<resolved>`。拿不到会话工作区 → 降级 roots-only 围栏，不报错（cwd 本身的回落两壳有别，见上条裁决②）。fs 围栏与聊天同款：extraRoots 落成 `session.cwd`，`guardFsPath` 按 roots + `session.cwd` 消费（`LiveSession` 不另存 extraRoots）。
 - 注册 `when`（`src/bridge/delegate-registration.ts` · `excludesNtr`）读 `agent.session.header.agentPreset !== ACP_PRESET_ID`，把 NTR 会话从**声明与派发**双排除——NTR 请求头根本不含此工具（零污染）；对端 agent 看不到、也指定不了宿主工具。
 - **`acp_release` 是按需空闲释放，不是停止**：主代理调一次即跑空闲计时器的同一套资格（`AgentBridge.idleReleaseBlocker`：有进行中工作 → `busy`；live 会话且 agent 不支持 `session/load` → `no-resume`），`releaseAll`（cause `idle`）+ 可丢弃 holder 的 prune，绝不打断回合、不杀不可恢复的会话；与 `acp_delegate` 共用 `AcpDelegateRegistration` 生命周期（guidance `off` 一并摘除；老宿主常驻注册时两工具都按活配置答 `off`）。`agent` 参数可只限一个，结果逐 agent 报释放数 / 跳过原因（`src/bridge/release-tool.ts`）。
-- 委派模块（`delegate-service` / `delegate-provider` / `delegate-registration` / `delegate-force-mask` / `release-tool` / `acp-local-provider` / `subagent-route-binder` / `delegate-policy` / `acp-child-lifecycle` / `agent-message-forward`）都不 import manager，能力经 `src/index.ts` 的闭包注入（与 `subagent-service.ts` 同纪律）；force 档的 per-agent 遮蔽名单是 `DELEGATE_FORCE_DENY_CANDIDATES`（`subagent` / `subagent_fork` / `workflow`）∩ 该 agent 活清单（`AcpDelegateForceMask`，控制面工具保留，`agent/created` / `agent/disposed` 跟随）；权限走会话级接缝（[permissions.md §2.5](./permissions.md)），五键设置见 [ui-panel.md §8](./ui-panel.md) / [state.md §1](./state.md)。worker 适配器家族（CodeBuddy / agy）是另一条路，本次零改动（[subagent-adapters.md](./subagent-adapters.md)）。
+- 委派模块（`delegate-service` / `delegate-provider` / `delegate-registration` / `delegate-force-mask` / `release-tool` / `acp-local-provider` / `subagent-route-binder` / `delegate-policy` / `acp-child-lifecycle` / `agent-message-forward` / `interop-mcp-*` / `settlement-deferral`）都不 import manager，能力经 `src/index.ts` 的闭包注入（与 `subagent-service.ts` 同纪律）；force 档的 per-agent 遮蔽名单是 `DELEGATE_FORCE_DENY_CANDIDATES`（`subagent` / `subagent_fork` / `workflow`）∩ 该 agent 活清单（`AcpDelegateForceMask`，控制面工具保留，`agent/created` / `agent/disposed` 跟随）；权限走会话级接缝（[permissions.md §2.5](./permissions.md)），五键设置见 [ui-panel.md §8](./ui-panel.md) / [state.md §1](./state.md)。worker 适配器家族（CodeBuddy / agy）是另一条路，本次零改动（[subagent-adapters.md](./subagent-adapters.md)）。
+- **根 NTR 聊天会话互调（`dsh-acp-interop`）**：当 `allowChatDelegate === true` 且非 `delegatedChild` 的根 NTR 会话建立在隔离 `{ kind: 'chat', dshSessionId }` 进程时（`createSession` 提前知晓 `dshSessionId`、`doResumeSession` 轮换并吊销旧世代），通过回环 Streamable HTTP MCP 端点（`127.0.0.1:0`，`initResult.agentCapabilities.mcpCapabilities.http === true` 优先直连 HTTP，否则降级零依赖 `mcp/interop-bridge.mjs` stdio 转发 + `ELECTRON_RUN_AS_NODE=1`）暴露 5 个窄域工具（`delegate_task` / `wait_task` / `send_message` / `list_agents` / `interrupt_agent`，`InteropChildRunState` 单状态联合，仅限深度 = 1，`child` / `probe` / `ephemeral` / 共享进程绝不注入）。`InteropMcpAccessGate` 每次调用实时校验 bearer token（仅内存 SHA-256 索引，不落盘）、`def.allowChatDelegate === true`、活体非 subagent、`sessionAgentPreset(session) === ACP_PRESET_ID`（支持切换预设后的 `agent-preset/selected` 事件）、`subagents.rootOf(caller) === caller` 与 `listDescendants` 归属；`send_message` 经 `childTurnBusy` + `canReplaceLocalChildTurn` 防绕过 `tools/pre-execute`。`wait=true` / `wait_task` 先检查当前是否有未结算活跃运行再读 `nextTurn` 延迟通知，并在等待期由 `SettlementDeferral` 在 `agent/inbox/inserted`（同步早于 `subagent/end` 与 `activation.result`）当场消费 `subagent-settled` 防重复唤醒且超时/abort 绝不杀子代理；异步结算到达仍在运行的根会话（`agent.status === 'running' || (controller && !controller.isTurnClosed)`）时，由 `SettlementDeferral` 将位于 `inbox.nextStep` 的 `subagent-settled` 移至 `next-turn`（防重入且绝不中途 `session/cancel` 打断主会话当前回合）。
 
 ## 6. 默认 agent
 
@@ -210,7 +211,7 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 | 主题 | 位置 |
 |---|---|
 | 消息选择 / 转发 | `src/impl.ts` · `selectForwardPrompt`；`src/bridge/manager.ts` · `streamPrompt` |
-| local continuable child | `src/bridge/acp-local-provider.ts` · `AcpLocalSubagentProvider`；`subagent-route-binder.ts` · `SubagentRouteBinder`；`delegate-policy.ts` · `AcpChildPolicyService`；`acp-child-lifecycle.ts` · `AcpChildLifecycle`；`agent-message-forward.ts` · `AgentMessageForward`；`acp-child-watchdog.ts` · `AcpChildTurnWatchdog`；纯契约 `src/impl/interop-contract.ts` |
+| local continuable child | `src/bridge/acp-local-provider.ts` · `AcpLocalSubagentProvider`；`subagent-route-binder.ts` · `SubagentRouteBinder`；`delegate-policy.ts` · `AcpChildPolicyService`；`acp-child-lifecycle.ts` · `AcpChildLifecycle`；`agent-message-forward.ts` · `AgentMessageForward`；`acp-child-watchdog.ts` · `AcpChildTurnWatchdog`；根聊互调 `src/bridge/interop-mcp-tokens.ts` / `interop-mcp-access.ts` / `interop-mcp-http.ts` / `interop-mcp-service.ts` / `interop-mcp-runtime.ts` / `settlement-deferral.ts` & `mcp/interop-bridge.mjs`；纯契约 `src/impl/interop-contract.ts` |
 | 本地 `file://` 链接重写 | `src/impl.ts` · `rewriteStreamFileLinks` / `normalizeMarkdownFileLinks` / `MarkdownFileLinkRewriter` / `classifyLocalFileUrlHead`；`src/bridge/adapter.ts` · `AcpLlmAdapter.stream` |
 | 工具卡快照 / delta / 输出注册 | `src/impl.ts` · `acpToolCallFromUpdate` / `acpToolCallDelta` / `acpToolCallArgsOf` / `isFinalToolCallStatus`；`src/bridge/registries.ts` · `recordAcpToolOutput` / `waitForToolOutput`；详见 [protocol.md](./protocol.md) |
 | 绑定 RPC | `src/impl.ts` · `dispatchRpc('session/chat-*')`；`src/bridge/session-registry-service.ts` · `bindChatAgent`；`src/bridge/chat-choice-service.ts` · `setChatSessionModel` / `setChatSessionEffort` / `setChatSessionMode` |

@@ -353,6 +353,38 @@ export class AgentAdminService {
     })
   }
 
+  /** Toggle whether root NTR chats on this agent may delegate work to ACP subagents (`allowChatDelegate`). */
+  async setAgentChatDelegate(agentId: string, allowChatDelegate: boolean): Promise<void> {
+    const previous = this.chatDelegateOf(agentId)
+    this.writeChatDelegate(agentId, allowChatDelegate)
+    try {
+      await this.host.call('agent/set-chat-delegate', { agentId, allowChatDelegate })
+      await this.host.resync()
+    } catch (error) {
+      this.writeChatDelegate(agentId, previous)
+      const msg = error instanceof Error ? error.message : String(error)
+      const notice = msg.includes('unknown endpoint agent/set-chat-delegate')
+        ? this.host.label('宿主服务运行着旧版本代码，请在终端重启 dsh web 服务以启用对话委派开关。', 'Host running older version. Please restart dsh web to enable the chat delegation switch.')
+        : msg
+      this.host.mutate({ notice })
+      throw new Error(notice)
+    }
+  }
+
+  /** One agent's raw `allowChatDelegate` flag (`true` = enabled, default off). */
+  private chatDelegateOf(agentId: string): boolean {
+    return this.host.state().detectedAgents.find(entry => entry.id === agentId)?.currentConfig?.allowChatDelegate === true
+  }
+
+  private writeChatDelegate(agentId: string, allowChatDelegate: boolean): void {
+    this.host.mutate({
+      detectedAgents: this.host.state().detectedAgents.map(info =>
+        info.id === agentId && info.currentConfig !== undefined
+          ? { ...info, currentConfig: { ...info.currentConfig, allowChatDelegate: allowChatDelegate ? true : undefined } }
+          : info),
+    })
+  }
+
   /** Record an id the host deleted during this run (session-only tombstone). */
   private rememberDeletedAgent(agentId: string): void {
     if (agentId === '' || this.host.state().deletedAgentIds.includes(agentId)) return

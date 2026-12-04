@@ -63,6 +63,7 @@ export function fakeManager(): AcpManager & { calls: Array<[string, unknown]> } 
     },
     setExposedModels: async (id, exposed) => { calls.push(['setExposedModels', { id, exposed }]) },
     setAutoDiscoverModels: async (id, autoDiscoverModels) => { calls.push(['setAutoDiscoverModels', { id, autoDiscoverModels }]) },
+    setChatDelegate: async (id, allowChatDelegate) => { calls.push(['setChatDelegate', { id, allowChatDelegate }]) },
     setDefaultMode: async (id, defaultMode) => { calls.push(['setDefaultMode', id, defaultMode]) },
     probeAgentModels: async agentId => {
       calls.push(['probe', agentId])

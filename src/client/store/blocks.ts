@@ -592,3 +592,68 @@ export function replayChatRowFrames(
   }
   return next
 }
+
+export function sameUsage(left: SessionView['usage'], right: SessionView['usage']): boolean {
+  if (left === right) return true
+  if (left === undefined || right === undefined) return false
+  if (left.used !== right.used || left.size !== right.size) return false
+  const leftCost = left.cost
+  const rightCost = right.cost
+  if (leftCost === undefined || rightCost === undefined) return leftCost === rightCost
+  return leftCost.amount === rightCost.amount && leftCost.currency === rightCost.currency
+}
+
+/** Patch one session row's usage; other rows and an unchanged value keep their identities. */
+export function withSessionUsage<T extends { sessionId: string; usage?: SessionView['usage'] }>(
+  rows: T[],
+  sessionId: string,
+  usage: SessionView['usage'],
+): T[] {
+  let changed = false
+  const next = rows.map(row => {
+    if (row.sessionId !== sessionId || sameUsage(row.usage, usage)) return row
+    changed = true
+    return { ...row, usage }
+  })
+  return changed ? next : rows
+}
+
+function sameModes(a?: SessionView['modes'], b?: SessionView['modes']): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  if (a.currentModeId !== b.currentModeId) return false
+  const aModes = a.availableModes ?? []
+  const bModes = b.availableModes ?? []
+  if (aModes.length !== bModes.length) return false
+  return aModes.every((m, i) => {
+    const o = bModes[i]
+    return m != null && o != null && m.id === o.id && m.name === o.name && m.description === o.description
+  })
+}
+
+export function withSessionModes<T extends { sessionId: string; modes?: SessionView['modes'] }>(
+  rows: T[],
+  sessionId: string,
+  modes?: SessionView['modes'],
+): T[] {
+  if (!modes) return rows
+  let changed = false
+  const next = rows.map(row => {
+    if (row.sessionId !== sessionId || sameModes(row.modes, modes)) return row
+    changed = true
+    return { ...row, modes }
+  })
+  return changed ? next : rows
+}
+
+/** Last well-formed `usage_update` in one coalesced batch (later ticks win). */
+export function usageOfBatch(items: ReadonlyArray<{ update: unknown }>): SessionView['usage'] | undefined {
+  let usage: SessionView['usage'] | undefined
+  for (const item of items) {
+    const update = item.update as Record<string, unknown>
+    if (update.sessionUpdate !== 'usage_update') continue
+    const parsed = usageFromUpdate(update)
+    if (parsed !== undefined) usage = parsed
+  }
+  return usage
+}

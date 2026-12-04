@@ -576,4 +576,15 @@ describe('dispatchRpc', () => {
     await expect(dispatchRpc(manager, 'ui/delegate-set', { guidance: 'maybe' }))
       .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
   })
+
+  it('routes agent/set-chat-delegate and rejects non-boolean payloads', async () => {
+    const manager = fakeManager()
+    await expect(dispatchRpc(manager, 'agent/set-chat-delegate', { agentId: 'demo', allowChatDelegate: true }))
+      .resolves.toEqual({ ok: true, value: { done: true } })
+    expect(manager.calls).toContainEqual(['setChatDelegate', { id: 'demo', allowChatDelegate: true }])
+    for (const bad of [{ agentId: 'demo' }, { agentId: 'demo', allowChatDelegate: 'yes' }, { allowChatDelegate: true }]) {
+      await expect(dispatchRpc(manager, 'agent/set-chat-delegate', bad))
+        .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    }
+  })
 })
