@@ -59,7 +59,7 @@ async function mountDelegate(seed: AcpDelegateSettings, options: { failWrite?: b
       for (const key of patch.reset ?? []) {
         if (key === 'timeoutMs') next = { ...next, timeoutMs: current.configured?.timeoutMs ?? current.defaultTimeoutMs ?? next.timeoutMs }
         if (key === 'guidance') next = { ...next, guidance: current.configured?.guidance ?? 'off' }
-        if (key === 'defaultContinuable') next = { ...next, defaultContinuable: current.configured?.defaultContinuable ?? false }
+        if (key === 'defaultContinuable') next = { ...next, defaultContinuable: current.configured?.defaultContinuable ?? true }
         if (key === 'defaultAgent') next = { ...next, defaultAgent: current.configured?.defaultAgent }
         if (key === 'agentDefaults') next = { ...next, agentDefaults: current.configured?.agentDefaults ?? {} }
       }
@@ -343,19 +343,30 @@ describe('SubagentCard', () => {
   })
 
   it('writes defaultContinuable immediately, warns when host lacks continuable support, and hides on older hosts', async () => {
-    const { store, calls } = await mountDelegate({ ...BASE, defaultContinuable: false, continuableAvailable: true })
+    const { store, calls } = await mountDelegate({ ...BASE, defaultContinuable: true, continuableAvailable: true })
     await category('子智能体')
-    const oneShotBtn = screen.getByRole('button', { name: '单次外部委派' })
-    const localBtn = screen.getByRole('button', { name: '本地可续接' })
+    const group = screen.getByRole('group', { name: '默认委派模式' })
+    const buttons = within(group).getAllByRole('button')
+    expect(buttons.map(btn => btn.textContent)).toEqual(['可续接委派', '单次委派'])
+    const [continuableBtn, oneShotBtn] = buttons
+    expect(continuableBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(oneShotBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByText(/默认创建可继续对话的子智能体/)).toBeDefined()
+    expect(screen.queryByText(/当前运行环境暂不支持可续接会话/)).toBeNull()
+
+    await click(oneShotBtn)
+    await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ defaultContinuable: false }]))
+    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(false)
+    expect(continuableBtn.getAttribute('aria-pressed')).toBe('false')
     expect(oneShotBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(localBtn.getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByText(/默认只执行单次任务并直接返回结果/)).toBeDefined()
-    await click(localBtn)
-    await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ defaultContinuable: true }]))
+
+    await click(continuableBtn)
+    await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ defaultContinuable: false }, { defaultContinuable: true }]))
     expect(store.getSnapshot().delegate?.defaultContinuable).toBe(true)
-    expect(localBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText(/默认创建可继续对话的本地子智能体/)).toBeDefined()
-    expect(screen.queryByText(/当前运行环境暂不支持本地可续接会话/)).toBeNull()
+    expect(continuableBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(oneShotBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByText(/默认创建可继续对话的子智能体/)).toBeDefined()
 
     cleanup()
     await mountDelegate({
@@ -365,8 +376,8 @@ describe('SubagentCard', () => {
       configured: { defaultContinuable: false },
     })
     await category('子智能体')
-    expect(screen.getByText(/当前运行环境暂不支持本地可续接会话，将自动回落为单次外部委派。/)).toBeDefined()
-    expect(screen.getByText(/配置文件要求：单次外部委派/)).toBeDefined()
+    expect(screen.getByText(/当前运行环境暂不支持可续接会话，将自动改用单次委派。/)).toBeDefined()
+    expect(screen.getByText(/配置文件要求：单次委派/)).toBeDefined()
 
     cleanup()
     await mountDelegate(BASE)

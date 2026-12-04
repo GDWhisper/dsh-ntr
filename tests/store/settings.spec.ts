@@ -242,13 +242,13 @@ describe('AcpStore agent management', () => {
     await resetWindow
     expect(store.getSnapshot().delegate).toMatchObject(answer)
 
-    // defaultContinuable flips optimistically and resets back to DELEGATE_DEFAULTS (false).
-    const writeMode = store.setDelegateSettings({ defaultContinuable: true })
-    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(true)
-    expect(sent[2]).toEqual({ defaultContinuable: true })
+    // defaultContinuable flips optimistically and resets back to DELEGATE_DEFAULTS (true).
+    const writeMode = store.setDelegateSettings({ defaultContinuable: false })
+    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(false)
+    expect(sent[2]).toEqual({ defaultContinuable: false })
     await writeMode
     const resetMode = store.resetDelegateSetting('defaultContinuable')
-    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(false)
+    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(true)
     expect(sent[3]).toEqual({ reset: ['defaultContinuable'] })
     await resetMode
   })

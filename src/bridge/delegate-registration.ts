@@ -44,7 +44,7 @@
  * DI discipline: no manager import; the ctx face is a minimal probe-friendly
  * interface (the `reserveVirtualTool` precedent in presets/acp/acp-guard.mjs).
  */
-import type { DelegateGuidance } from '../protocol.ts'
+import { DEFAULT_DELEGATE_CONTINUABLE, type DelegateGuidance } from '../protocol.ts'
 import { delegateRosterDigest } from '../impl.ts'
 import type { DelegateAgentDoc } from '../impl.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
@@ -146,7 +146,7 @@ export class AcpDelegateRegistration {
 
   /** Idempotent reconciliation against the live config, roster and seam presence. */
   sync(): void {
-    const { guidance, timeoutMs, defaultContinuable = false } = this.deps.config()
+    const { guidance, timeoutMs, defaultContinuable = DEFAULT_DELEGATE_CONTINUABLE } = this.deps.config()
     if (this.state === 'degraded') {
       // Permanent registration: only the mask reconciles; the execute wrapper
       // reads the live guidance and answers `off` with the disabled receipt.

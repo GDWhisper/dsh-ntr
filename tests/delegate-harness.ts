@@ -64,6 +64,7 @@ export function makeHost() {
   const config = {
     guidance: 'on' as DelegateGuidance,
     timeoutMs: 600_000,
+    defaultContinuable: false,
     defaultAgent: undefined as string | undefined,
     agentDefaults: {} as Record<string, AcpDelegateAgentDefaults>,
   }

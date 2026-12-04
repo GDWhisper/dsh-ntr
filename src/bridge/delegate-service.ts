@@ -38,7 +38,7 @@
  * module stays free of Node APIs; time and events come from the host seams.
  */
 import type { AcpEvent, AcpDelegateAgentDefaults, AcpDelegatePolicy, AcpDelegateAsyncOutput, AcpStartSessionOpts, DelegateGuidance } from '../protocol.ts'
-import { DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
+import { DEFAULT_DELEGATE_CONTINUABLE, DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
 import { isAbsolutePath, planDelegateEffort, planDelegateModeAndModel, delegateRosterText } from '../impl.ts'
 import type { DelegateAgentDoc, DelegateChoiceSet, DelegateChoiceWrite, DelegateLiveOptions } from '../impl.ts'
 import { isPerSessionAgent } from './identity.ts'
@@ -284,7 +284,7 @@ export function acpDelegateToolDefinition(opts: {
   execute: AcpDelegateExecute | AcpDelegateActivationExecute
 } {
   const native = opts.mode === 'native'
-  const defaultContinuable = native && opts.defaultContinuable === true
+  const defaultContinuable = native && (opts.defaultContinuable ?? DEFAULT_DELEGATE_CONTINUABLE)
   const base = native ? (defaultContinuable ? NATIVE_CONTINUABLE_BASE_DESCRIPTION : NATIVE_BASE_DESCRIPTION) : BASE_DESCRIPTION
   const steering = opts.guidance === 'enhanced' || opts.guidance === 'force'
   const prefix = defaultContinuable ? CONTINUABLE_GUIDANCE_PREFIX : GUIDANCE_PREFIX
@@ -417,7 +417,7 @@ export interface AcpDelegateResolved {
   extraRoots: readonly string[]
   /** Explicit per-call choice axes (validated non-empty strings). */
   choices: DelegateChoiceSet
-  /** Request a local continuable child; external one-shot remains the default. */
+  /** Request a local continuable child (`true` by default when `defaultContinuable` is unset). */
   continuable: boolean
   /**
    * Agent-axis degradation notes (a stale delegate default falling back to
@@ -473,7 +473,7 @@ export class AcpDelegateService {
     if (cwd !== undefined && typeof cwd !== 'string') throw new Error('acp_delegate: cwd must be a string')
     const continuable = row.continuable
     if (continuable !== undefined && typeof continuable !== 'boolean') throw new Error('acp_delegate: continuable must be a boolean')
-    const defaultContinuable = this.host.delegateConfig().defaultContinuable === true
+    const defaultContinuable = this.host.delegateConfig().defaultContinuable ?? DEFAULT_DELEGATE_CONTINUABLE
     const choices: DelegateChoiceSet = {}
     for (const key of ['model', 'effort', 'mode'] as const) {
       const value = row[key]

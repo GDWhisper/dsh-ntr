@@ -344,14 +344,28 @@ describe('acp_delegate registration shell selection', () => {
     tools.fireNamedInject('sessionPersistence')
     expect(registration.continuableAvailable).toBe(true)
     expect(tools.registered[0].definition.description).toBe(CONTINUABLE_GUIDANCE_PREFIX + NATIVE_CONTINUABLE_BASE_DESCRIPTION)
+
+    // Omitting defaultContinuable from registration config defaults to true (DEFAULT_DELEGATE_CONTINUABLE).
+    const defaultTools = fakeToolsCtx()
+    defaultTools.install()
+    const defaultReg = new AcpDelegateRegistration({
+      ctx: defaultTools.ctx,
+      service: new AcpDelegateService(makeHost().host),
+      config: () => ({ guidance: 'on', timeoutMs: 600_000 }),
+      forceMask: fakeMask(),
+      subagents: () => service,
+      continuableAvailable: () => true,
+    })
+    defaultReg.sync()
+    expect(defaultTools.registered[0].definition.description).toBe(NATIVE_CONTINUABLE_BASE_DESCRIPTION)
   })
 
-  it('execute honors delegateConfig().defaultContinuable when continuable is omitted and allows explicit false override', async () => {
+  it('execute honors delegateConfig().defaultContinuable (and built-in true default) when omitted and allows explicit false override', async () => {
     const f = makeHost()
     const { service, specs } = fakeSubagentsService({ hangResult: true })
-    let defaultContinuable = true
-    const host = { ...f.host, delegateConfig: () => ({ ...f.host.delegateConfig(), defaultContinuable }) }
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(host), subagents: service, continuableAvailable: () => true })
+    // Built-in default when delegateConfig omits defaultContinuable is true.
+    const omittedHost = { ...f.host, delegateConfig: () => ({ guidance: 'on' as const, timeoutMs: 600_000, agentDefaults: {} }) }
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(omittedHost), subagents: service, continuableAvailable: () => true })
 
     const defaulted = await execute({ task: 'do local', agent: 'alpha' }, execWithAgent)
     expect(defaulted).toEqual({ kind: 'activation', name: 'agent-1', agent: 'alpha', continuable: true })
@@ -362,7 +376,7 @@ describe('acp_delegate registration shell selection', () => {
     expect(specs[1].provider).toBe('acp')
 
     // Host without persistence/query falls back to external with note even when defaultContinuable is true.
-    const fallbackExec = acpDelegateActivationExecute({ service: new AcpDelegateService(host), subagents: service, continuableAvailable: () => false })
+    const fallbackExec = acpDelegateActivationExecute({ service: new AcpDelegateService(omittedHost), subagents: service, continuableAvailable: () => false })
     const fallback = await fallbackExec({ task: 'fallback', agent: 'alpha' }, execWithAgent)
     expect(fallback).toMatchObject({ kind: 'activation', name: 'agent-3', agent: 'alpha' })
     expect(fallback).not.toHaveProperty('continuable')

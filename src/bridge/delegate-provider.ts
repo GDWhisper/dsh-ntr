@@ -6,8 +6,10 @@
  * SubagentProvider (one-shot external leaf: `start` only, no
  * `prepareContinuable`, all start capabilities false) and the tool's execute
  * becomes the ASYNC shell: validate → `startActivation` → return the name at
- * once. `continuable:true` selects the separate `acp-local` provider; the
- * default remains the external leaf. The answer is delivered by the HOST's settlement notification into
+ * once. Resolved `continuable:true` (the built-in default via
+ * `defaultContinuable`) selects the separate `acp-local` provider when
+ * persistence/query are available, while `continuable:false` (or unavailable
+ * host seams) selects the external leaf. The answer is delivered by the HOST's settlement notification into
  * the parent session — the tool never awaits the result (awaiting would
  * double-deliver the content and occupy the parent turn for the whole child
  * run).

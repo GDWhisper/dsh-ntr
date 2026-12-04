@@ -46,8 +46,8 @@ function guidanceText(guidance: DelegateGuidance, acp: AcpStore): string {
 /** The default delegation mode's label — one formatter across buttons and override notes. */
 function continuableText(defaultContinuable: boolean, acp: AcpStore): string {
   return defaultContinuable
-    ? acp.label('本地可续接', 'Local continuable')
-    : acp.label('单次外部委派', 'One-shot external')
+    ? acp.label('可续接委派', 'Continuable')
+    : acp.label('单次委派', 'One-shot')
 }
 
 /**
@@ -244,7 +244,7 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
           <div className="dwa-preference-block">
             <div className="dwa-preference-label">{acp.label('默认委派模式', 'Default delegation mode')}</div>
             <div className="dwa-seg dwa-seg-wide" role="group" aria-label={acp.label('默认委派模式', 'Default delegation mode')}>
-              {([false, true] as const).map(option => (
+              {([true, false] as const).map(option => (
                 <button
                   key={String(option)}
                   type="button"
@@ -261,19 +261,19 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
             <div className="dwa-preference-copy">
               {defaultContinuable
                 ? acp.label(
-                  '默认创建可继续对话的本地子智能体，方便后续追问和调整；需要时主智能体仍可改用单次委派。',
-                  'Creates a local subagent you can follow up with or steer later by default; the assistant can still use a one-shot delegation when needed.',
+                  '默认创建可继续对话的子智能体，完成后仍可追问或中途调整；主智能体也可按需改为单次执行。',
+                  'Creates a continuable subagent you can follow up with or steer by default; the assistant can still run one-shot when needed.',
                 )
                 : acp.label(
-                  '默认只执行单次任务并直接返回结果，不可继续追问；需要时主智能体仍可按需发起可续接会话。',
-                  'Runs a single task and returns the result without follow-up chat by default; the assistant can still start a continuable session when needed.',
+                  '默认只执行单次任务并直接返回结果，不可继续追问；主智能体也可按需发起可续接会话。',
+                  'Runs a single one-shot task without follow-up chat by default; the assistant can still start a continuable session when needed.',
                 )}
             </div>
             {delegate.continuableAvailable === false && defaultContinuable && (
               <div className="dwa-deadline-flag">
                 ⚠ {acp.label(
-                  '当前运行环境暂不支持本地可续接会话，将自动回落为单次外部委派。',
-                  'Local continuable subagents are unavailable in this environment; delegations fall back to one-shot for now.',
+                  '当前运行环境暂不支持可续接会话，将自动改用单次委派。',
+                  'Continuable subagents are unavailable in this environment; delegations fall back to one-shot for now.',
                 )}
               </div>
             )}

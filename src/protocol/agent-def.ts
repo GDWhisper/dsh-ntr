@@ -308,7 +308,7 @@ export interface AcpDelegateConfig {
   guidance?: DelegateGuidance
   /** Single-delegation window: an integer in [1000, 86400000] ms. */
   timeoutMs?: number
-  /** Default mode when `continuable` is omitted (`false` = external one-shot leaf, `true` = local continuable child). */
+  /** Default mode when `continuable` is omitted (`true` = local continuable child, `false` = external one-shot leaf). */
   defaultContinuable?: boolean
   /** Deployment-baseline delegation default agent (a legal agent id). */
   defaultAgent?: string

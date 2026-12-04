@@ -147,7 +147,7 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 
 原「权限裁决也进 preset」的实现已退役：权限原样映射，见 [permissions.md](./permissions.md)。
 
-**宿主工具 → agent 委派（`acp_delegate`）**：与上面「宿主 MCP 不经此路」方向不同的一条接缝——委派是插件**主动**起 ACP 会话跑任务再收答复，不是把宿主工具暴露给对端 agent。调用未传 `continuable` 时默认按 `delegateConfig().defaultContinuable`（缺省 `false` = 一次性外部激活，异步）决定；实际走 `continuable` 且宿主有 persistence/query 时选 local child，否则明示回落 external（legacy 宿主上省略 `continuable` 时直接跑同步外部委派，仅显式传 `continuable:true` 才报错）。两者共用预校验、label 与激活壳；external 的运行/静默窗/24h 预算归 `AcpDelegateService`，local 的首 prompt / settlement / interrupt / capacity / cold resume 归宿主，NTR 在 prompt 接缝补同一套预算。
+**宿主工具 → agent 委派（`acp_delegate`）**：与上面「宿主 MCP 不经此路」方向不同的一条接缝——委派是插件**主动**起 ACP 会话跑任务再收答复，不是把宿主工具暴露给对端 agent。调用未传 `continuable` 时默认按 `delegateConfig().defaultContinuable`（缺省 `true` = 本地可续接子智能体）决定；实际走 `continuable` 且宿主有 persistence/query 时选 local child，否则明示回落 external（legacy 宿主上省略 `continuable` 时直接跑同步外部委派，仅显式传 `continuable:true` 才报错）。两者共用预校验、label 与激活壳；external 的运行/静默窗/24h 预算归 `AcpDelegateService`，local 的首 prompt / settlement / interrupt / capacity / cold resume 归宿主，NTR 在 prompt 接缝补同一套预算。
 
 - **provider 注册**（`src/index.ts` · `wireSubagentProvider` / `probeSubagents`）：经 `ctx.subagents.registerProvider` 注册 `acp`（`AcpSubagentProvider`，能力全 false、无 `prepareContinuable`）与 `acp-local`（`AcpLocalSubagentProvider`，`agentPreset:true`、`inheritsParentContext:false`、fresh seed）。local 的 provider 只贡献 creation data；目标 ACP agent 仍编码在 label，`SubagentRouteBinder` 在 `agent/created` 从宿主 descriptor 解析并写 NTR route/model。接缝结构化探针（`registerProvider` + `startActivation` 双在才认），**绝不写进顶层 inject**；注册先于工具首次 sync，迟到经 `ctx.inject(['subagents'])` 重判，effect teardown 调 disposer。
 

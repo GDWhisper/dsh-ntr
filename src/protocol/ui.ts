@@ -290,8 +290,8 @@ export interface AcpStartSessionOpts {
 /** Built-in default: off — no deployment's request header changes by default. */
 export const DEFAULT_DELEGATE_GUIDANCE: DelegateGuidance = 'off'
 
-/** Built-in default: false — omitted `continuable` stays a one-shot external leaf. */
-export const DEFAULT_DELEGATE_CONTINUABLE = false
+/** Built-in default: true — omitted `continuable` defaults to a local continuable child. */
+export const DEFAULT_DELEGATE_CONTINUABLE = true
 
 /**
  * The single-delegation silence-window bounds, in MILLISECONDS — the ONE source shared
@@ -371,8 +371,8 @@ export interface AcpDelegateSettings {
   guidance: DelegateGuidance
   timeoutMs: number
   /**
-   * Default mode when `continuable` is omitted (`false` = external one-shot
-   * leaf, `true` = local continuable child). Optional on older host halves.
+   * Default mode when `continuable` is omitted (`true` = local continuable
+   * child, `false` = external one-shot leaf). Optional on older host halves.
    */
   defaultContinuable?: boolean
   /**

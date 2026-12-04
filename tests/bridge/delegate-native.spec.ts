@@ -23,7 +23,7 @@ describe('acp_delegate native activation (mock agent)', () => {
   const events: AcpEvent[] = []
   hub.subscribe(event => { events.push(event) })
   const manager = new BridgeManager([{ ...def, id: 'dnative', cwd: workspace, allowedCwdRoots: [workspace] }], hub, 500)
-  manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000 })
+  manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000, defaultContinuable: false })
 
   /** The exact host face src/index.ts wires. */
   const service = new AcpDelegateService({
@@ -121,7 +121,7 @@ describe('acp_delegate native activation (mock agent)', () => {
     const w = wire()
     // Hot config: the core reads the window live per run — no re-registration
     // needed for the window itself.
-    manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 500 })
+    manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 500, defaultContinuable: false })
     try {
       const value = await w.definition.execute({ task: 'HANG silence please', agent: 'dnative' }, exec) as unknown as AcpDelegateAsyncOutput
       expect(value).toMatchObject({ kind: 'activation' })
@@ -130,7 +130,7 @@ describe('acp_delegate native activation (mock agent)', () => {
       expect(result.diagnostic).toContain('timed out after 500ms of silence')
       expect(result.output).toEqual([]) // the wedged agent produced no text
     } finally {
-      manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000 })
+      manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000, defaultContinuable: false })
     }
   }, 30_000)
 
@@ -162,19 +162,25 @@ describe('acp_delegate native activation (mock agent)', () => {
   }, 30_000)
 
   it('forwards continuableAvailable through delegateSettings and defaultContinuable through delegateConfig', async () => {
-    expect(manager.delegateSettings()).not.toHaveProperty('continuableAvailable')
-    expect(manager.delegateSettings()?.defaultContinuable).toBe(false)
-    expect(manager.delegateConfig().defaultContinuable).toBe(false)
+    manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000 })
+    try {
+      expect(manager.delegateSettings()).not.toHaveProperty('continuableAvailable')
+      expect(manager.delegateSettings()?.defaultContinuable).toBe(true)
+      expect(manager.delegateConfig().defaultContinuable).toBe(true)
 
-    const w = wire()
-    manager.setDelegateRegistration(w.registration)
-    expect(manager.delegateSettings()?.continuableAvailable).toBe(true)
-    await manager.setDelegateSettings({ defaultContinuable: true })
-    expect(manager.delegateSettings()?.defaultContinuable).toBe(true)
-    expect(manager.delegateConfig().defaultContinuable).toBe(true)
-    expect(w.tools.registered[0].definition.description).toContain('Set continuable=false')
-    await manager.setDelegateSettings({ reset: ['defaultContinuable'] })
-    expect(manager.delegateConfig().defaultContinuable).toBe(false)
-    expect(w.tools.registered[0].definition.description).toContain('Set continuable=true')
+      const w = wire()
+      manager.setDelegateRegistration(w.registration)
+      expect(manager.delegateSettings()?.continuableAvailable).toBe(true)
+      expect(w.tools.registered[0].definition.description).toContain('Set continuable=false')
+      await manager.setDelegateSettings({ defaultContinuable: false })
+      expect(manager.delegateSettings()?.defaultContinuable).toBe(false)
+      expect(manager.delegateConfig().defaultContinuable).toBe(false)
+      expect(w.tools.registered[0].definition.description).toContain('Set continuable=true')
+      await manager.setDelegateSettings({ reset: ['defaultContinuable'] })
+      expect(manager.delegateConfig().defaultContinuable).toBe(true)
+      expect(w.tools.registered[0].definition.description).toContain('Set continuable=false')
+    } finally {
+      manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000, defaultContinuable: false })
+    }
   })
 })
