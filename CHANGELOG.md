@@ -2,6 +2,36 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.5.7] - 2026-12-04
+
+这一版新增本地可续接的 ACP 子智能体委派与只读 agy 账号用量卡片，并清理 CodeBuddy 压缩摘要里的嵌套包裹标签。
+
+### 新增
+
+- **acp**：`acp_delegate` 支持通过 `continuable` 启动本地可续接子智能体（默认仍为单次外部委派）：子会话纳入子智能体清单并在各自工作区恢复，运行中收到追问时会中断当前轮并带着已输出内容继续执行（首轮尚无可见输出时拒收）。([044fbc5](https://github.com/GDWhisper/dsh-ntr/commit/044fbc5))
+- **acp**：已锁定的 agy 会话支持从输入框标签打开只读账号用量卡片，优先展示缓存配额并提供手动刷新。([b59a33d](https://github.com/GDWhisper/dsh-ntr/commit/b59a33d))
+
+### 修复
+
+- **acp**：CodeBuddy 压缩摘要在聊天流、NTR 气泡与压缩通知中不再显示嵌套的 `<conversation_history_summary>` 包裹标签。([08c094e](https://github.com/GDWhisper/dsh-ntr/commit/08c094e))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.5.6...v0.5.7
+
+---
+
+This release adds local continuable ACP subagent delegation and a read-only agy account usage card, and strips nested envelope tags from CodeBuddy compaction summaries.
+
+### Added
+
+- **acp**: `acp_delegate` now supports `continuable` for local continuable subagents (keeping one-shot external delegation as the default): child sessions appear in the subagent list, resume in their own workspace, and replace an active turn with its already-streamed output when followed up mid-run (refused until the first turn shows output). ([044fbc5](https://github.com/GDWhisper/dsh-ntr/commit/044fbc5))
+- **acp**: locked agy conversations can open a read-only account usage card from the composer tag, showing cached quota first with manual refresh. ([b59a33d](https://github.com/GDWhisper/dsh-ntr/commit/b59a33d))
+
+### Fixed
+
+- **acp**: CodeBuddy compaction summaries no longer display nested `<conversation_history_summary>` envelope tags in chat streams, NTR bubbles, or compaction notices. ([08c094e](https://github.com/GDWhisper/dsh-ntr/commit/08c094e))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.5.6...v0.5.7
+
 ## [0.5.6] - 2026-11-30
 
 这一版给 ACP agent 加了可选的原生模型可见开关，修好标准模式下切换到 ACP 模型时的工具调用与上下文容量问题，并适配移动端与 dsh-Go 小窗布局。
