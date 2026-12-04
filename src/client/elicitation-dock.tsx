@@ -235,6 +235,34 @@ export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingE
   )
 }
 
+function ElicitationIndicator({ kind, active }: { kind: 'radio' | 'checkbox'; active: boolean }) {
+  return (
+    <span className={`ntr-elicit-indicator${active ? ' is-selected' : ''}`} aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
+        {kind === 'radio' ? (
+          <>
+            <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.5" />
+            {active && <circle cx="8" cy="8" r="3.25" fill="currentColor" />}
+          </>
+        ) : active ? (
+          <>
+            <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3.25" fill="currentColor" stroke="currentColor" strokeWidth="1.5" />
+            <path
+              d="M4.6 8.2 7 10.6 11.4 5.6"
+              stroke="var(--dsw-alias-label-primary-foreground, #fff)"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </>
+        ) : (
+          <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3.25" stroke="currentColor" strokeWidth="1.5" />
+        )}
+      </svg>
+    </span>
+  )
+}
+
 function ElicitationOptionButton(props: {
   acp: AcpStore
   kind: 'radio' | 'checkbox'
@@ -254,10 +282,7 @@ function ElicitationOptionButton(props: {
       className={`ntr-elicit-option${active ? ' is-selected' : ''}`}
       onClick={onClick}
     >
-      <span
-        className={`ntr-elicit-indicator is-${kind === 'radio' ? 'radio' : 'check'}${active ? ' is-selected' : ''}`}
-        aria-hidden="true"
-      />
+      <ElicitationIndicator kind={kind} active={active} />
       <span className="ntr-elicit-option-body">
         <span className="ntr-elicit-option-label">
           <span>{text}</span>

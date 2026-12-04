@@ -69,25 +69,14 @@ export const ELICITATION_STYLE = `
   outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 2px;
 }
 .ntr-elicit-indicator {
-  position: relative; flex: none; width: 14px; height: 14px; margin-top: 2px; box-sizing: border-box;
-  border: 1.5px solid var(--dsw-alias-border-l1, #9ca3af);
-  background: var(--dsw-alias-bg-layer-1, #fff);
-  transition: border-color 120ms ease, background-color 120ms ease;
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px;
+  margin-top: calc((1.45em - 15px) / 2);
+  color: var(--dsw-alias-label-tertiary, #9ca3af);
+  transition: color 120ms ease;
 }
-.ntr-elicit-indicator.is-radio { border-radius: 999px; }
-.ntr-elicit-indicator.is-check { border-radius: 4px; }
-.ntr-elicit-indicator.is-selected { border-color: var(--dsw-alias-state-business-primary, #2563eb); }
-.ntr-elicit-indicator.is-radio.is-selected::after {
-  content: ''; position: absolute; inset: 3px; border-radius: 999px;
-  background: var(--dsw-alias-state-business-primary, #2563eb);
-}
-.ntr-elicit-indicator.is-check.is-selected { background: var(--dsw-alias-state-business-primary, #2563eb); }
-.ntr-elicit-indicator.is-check.is-selected::after {
-  content: ''; position: absolute; left: 3.5px; top: 1px; width: 4px; height: 7px;
-  border-right: 1.75px solid var(--dsw-alias-label-primary-foreground, #fff);
-  border-bottom: 1.75px solid var(--dsw-alias-label-primary-foreground, #fff);
-  transform: rotate(40deg);
-}
+.ntr-elicit-indicator > svg { display: block; width: 15px; height: 15px; }
+.ntr-elicit-indicator.is-selected { color: var(--dsw-alias-state-business-primary, #2563eb); }
 .ntr-elicit-option-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ntr-elicit-option-label { font-weight: 500; word-break: break-word; }
 .ntr-elicit-rec-badge {
