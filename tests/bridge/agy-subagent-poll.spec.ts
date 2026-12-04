@@ -463,6 +463,43 @@ describe('Antigravity subagent transcript polling', () => {
     await until(() => armedCount(subject) === 0)
   }, 30_000)
 
+  it('claims a creation step dated BEFORE the dispatch reached the plugin', async () => {
+    // agy writes the parent creation step first and pushes the wire frames
+    // after, and concurrent children land those frames together — the step is
+    // then seconds older than the dispatch's `startedAt` (measured 6s,
+    // session-366e025d). A step that old must still be claimed: otherwise the
+    // row stays `pending` forever, with no child tail, no counters, and no
+    // report able to complete it.
+    const subject = harness()
+    const dshSessionId = 'dsh-agy-poll-stale-creation'
+    const since = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_DISPATCHWIRELESSSTALE please')
+    await until(() => recordFrames(subject.events, since).some(frame => frame.status === 'completed'))
+    const frames = recordFrames(subject.events, since)
+    expect(frames.map(frame => frame.status)).toEqual(['pending', 'running', 'completed'])
+    const completed = frames.at(-1)!
+    expect(completed.childConversationId).toMatch(/^agy-child-/)
+    // The recovered id built the child tail: its steps moved the counters.
+    expect(completed.counts.toolCalls).toBeGreaterThanOrEqual(1)
+    expect(persisted(subject)?.[dshSessionId]?.[0]?.childConversationId).toMatch(/^agy-child-/)
+    expect(unexpectedSubagentFrames(subject.events, since)).toEqual([])
+    await until(() => armedCount(subject) === 0)
+  }, 30_000)
+
+  it('a creation step far older than the dispatch is still dropped as history', async () => {
+    // The other edge of the early gate: an over-wide tolerance would claim a
+    // step no live dispatch can own. The row must stay pending.
+    const subject = harness()
+    const dshSessionId = 'dsh-agy-poll-too-old-creation'
+    const since = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_DISPATCHWIRELESSTOOOLD please')
+    await sleep(1_000)
+    const frames = recordFrames(subject.events, since)
+    expect(frames.map(frame => frame.status)).toEqual(['pending'])
+    expect(frames.at(-1)?.childConversationId).toBeUndefined()
+    expect(unexpectedSubagentFrames(subject.events, since)).toEqual([])
+  }, 30_000)
+
   it('recovers a wireless creation behind a growing parent transcript backlog', async () => {
     const subject = harness()
     const dshSessionId = 'dsh-agy-poll-backlog'

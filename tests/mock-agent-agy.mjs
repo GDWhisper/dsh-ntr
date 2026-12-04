@@ -27,6 +27,10 @@
  * AGY_DISPATCHBARE (rawInput without Role / TypeName),
  * AGY_DISPATCHWIRELESS (completed result with NO content — agy 1.5.5's real
  * wire shape; the conversationId must be recovered from the parent transcript),
+ * AGY_DISPATCHWIRELESSSTALE (the same, with the creation step dated 6s BEFORE
+ * the wire frame reaches the plugin — concurrent children),
+ * AGY_DISPATCHWIRELESSTOOOLD (the same, dated 600s before — the poll must
+ * still drop it as history and leave the row pending),
  * AGY_DISPATCHBACKLOG (the test delays creation while growing the parent file).
  * Under MOCK_AGY_STORE the in-turn variants also write the child's brain
  * transcript (task 2): the file appears with its first step at creation-result
@@ -105,8 +109,10 @@ function agyDispatchResult(toolCallId, sessionId, suffix, wireless = false) {
  * The parent-transcript GENERIC creation step agy writes beside the wire
  * result. The poll recovers the conversationId from here when the wire frame
  * carries no content. Uses the parent step counter so indices stay ordered.
+ * `ageSeconds` backdates the step: agy writes it BEFORE the wire frame reaches
+ * the plugin, so a real dispatch's `startedAt` is later than the step's date.
  */
-function agyCreationStep(sessionId, childId) {
+function agyCreationStep(sessionId, childId, ageSeconds = 0) {
   if (AGY_STORE === undefined) return
   try {
     ensureAgyTranscript(sessionId)
@@ -118,7 +124,10 @@ function agyCreationStep(sessionId, childId) {
       workspaceUris: [],
     })}`
     const dir = join(AGY_STORE, 'brain', sessionId, '.system_generated', 'logs')
-    appendFileSync(join(dir, 'transcript_full.jsonl'), agyStepLine(index, 'GENERIC', 'DONE', content, 'MODEL'))
+    const dated = ageSeconds > 0
+      ? { created_at: new Date(Date.now() - ageSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z') }
+      : {}
+    appendFileSync(join(dir, 'transcript_full.jsonl'), agyStepLine(index, 'GENERIC', 'DONE', content, 'MODEL', dated))
   } catch {
     // Best effort: a transcript write never changes the agent's answer.
   }
@@ -179,8 +188,13 @@ function agyChildScript(sessionId, text) {
   ensureAgyTranscript(sessionId)
   // agy writes the creation payload to the parent transcript beside the wire
   // result; the poll recovers the conversationId from here (agy 1.5.5's wire
-  // frame carries no content).
-  agyCreationStep(sessionId, childId)
+  // frame carries no content). STALE backdates the step past the dispatch's
+  // `startedAt` (the measured concurrent shape); TOOOLD backdates it far
+  // enough that the poll must still drop it as history.
+  const age = text.includes('AGY_DISPATCHWIRELESSTOOOLD')
+    ? 600
+    : text.includes('AGY_DISPATCHWIRELESSSTALE') ? 6 : 0
+  agyCreationStep(sessionId, childId, age)
   const report = () => {
     try {
       const index = (agyParentStep.get(sessionId) ?? 0) + 1

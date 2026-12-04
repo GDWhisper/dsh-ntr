@@ -43,13 +43,19 @@ import type { BackgroundDispatch, BridgeTuning } from './types.ts'
 /**
  * Creation-recovery time gate (seconds). The wire's completed creation frame
  * no longer carries the conversationId (agy 1.5.5, measured), so the poll
- * claims it from the parent transcript's `GENERIC` creation step instead. The
- * step is dated the SAME second as the dispatch in the field; the slack covers
- * clock skew / second truncation, the window covers a slow spawn. A creation
- * outside the gate is left for another dispatch (or dropped as history) rather
- * than risk a cross-claim.
+ * claims it from the parent transcript's `GENERIC` creation step instead.
+ *
+ * The EARLY side covers agy writing that step BEFORE the wire frame reaches
+ * the plugin: a dispatch's `startedAt` is when the plugin SAW the `tool_call`,
+ * not when agy created the child, and concurrent dispatches land their frames
+ * together so the gap grows with the batch (measured: three concurrent
+ * children whose steps were dated 6s before `startedAt`, session-366e025d —
+ * at 2s those creations were dropped as history and the rows stayed `pending`
+ * with no child tail, no counters and no report to complete them). The WINDOW
+ * side covers a slow spawn. A creation outside the gate is left for another
+ * dispatch (or dropped as history) rather than risk a cross-claim.
  */
-const CREATION_CLAIM_SLACK_S = 2
+const CREATION_CLAIM_EARLY_S = 15
 const CREATION_CLAIM_WINDOW_S = 60
 
 /** The external capabilities the poll needs (manager closures, no import back). */
@@ -272,7 +278,7 @@ export class AgySubagentPollService {
    * Hand unclaimed creation payloads to the dispatches whose wire result said
    * `completed` (CREATED) but carried no conversationId. Oldest eligible
    * dispatch first, each claiming the first creation inside its own timestamp
-   * window `[startedAt-2s, +60s]`. The drop gate uses the oldest LIVE dispatch
+   * window `[startedAt-15s, +60s]` (see {@link CREATION_CLAIM_EARLY_S}). The drop gate uses the oldest LIVE dispatch
    * (pending included, not just eligible): a creation older than that is
    * history no live row can claim. A creation too old for one eligible dispatch
    * but inside a still-pending sibling's window is KEPT (the sibling claims it
@@ -305,7 +311,7 @@ export class AgySubagentPollService {
     // row's creation); keep everything a pending sibling might still want.
     while (watch.creations.length > 0) {
       const head = watch.creations[0]!
-      if (head.second === undefined || head.second < oldestLiveSecond - CREATION_CLAIM_SLACK_S) {
+      if (head.second === undefined || head.second < oldestLiveSecond - CREATION_CLAIM_EARLY_S) {
         watch.creations.shift()
         continue
       }
@@ -314,7 +320,7 @@ export class AgySubagentPollService {
     for (const dispatch of eligible) {
       const startedSecond = Math.floor(dispatch.startedAt / 1_000)
       const index = watch.creations.findIndex(creation => creation.second !== undefined
-        && creation.second >= startedSecond - CREATION_CLAIM_SLACK_S
+        && creation.second >= startedSecond - CREATION_CLAIM_EARLY_S
         && creation.second <= startedSecond + CREATION_CLAIM_WINDOW_S)
       if (index < 0) continue
       const creation = watch.creations[index]!
