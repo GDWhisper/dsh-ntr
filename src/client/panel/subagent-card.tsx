@@ -43,6 +43,13 @@ function guidanceText(guidance: DelegateGuidance, acp: AcpStore): string {
   return acp.label('强制模式', 'Force')
 }
 
+/** The default delegation mode's label — one formatter across buttons and override notes. */
+function continuableText(defaultContinuable: boolean, acp: AcpStore): string {
+  return defaultContinuable
+    ? acp.label('本地可续接', 'Local continuable')
+    : acp.label('单次外部委派', 'One-shot external')
+}
+
 /**
  * `40 分钟` / `1 小时` / `45 秒` — the exact readout, one formatter. Exact at
  * every value: an off-grid window prints its real number (down to the second)
@@ -155,6 +162,10 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
   // Older host half: no card rather than a number this browser invented.
   if (delegate === undefined) return null
   const guidanceNote = delegateOverrideNote(delegate, 'guidance', value => guidanceText(value, acp), acp)
+  const defaultContinuable = delegate.defaultContinuable
+  const continuableNote = defaultContinuable === undefined
+    ? undefined
+    : delegateOverrideNote(delegate, 'defaultContinuable', value => continuableText(value === true, acp), acp)
   const timeoutNote = delegateOverrideNote(delegate, 'timeoutMs', value => delegateTimeoutText(value, acp), acp)
   const hint = guidanceHint(delegate.guidance, acp)
   // A reset is only honest when something is actually being overridden — the
@@ -229,6 +240,46 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
           )}
           {guidanceNote !== undefined && <div className="dwa-deadline-flag">⚠ {guidanceNote}</div>}
         </div>
+        {defaultContinuable !== undefined && (
+          <div className="dwa-preference-block">
+            <div className="dwa-preference-label">{acp.label('默认委派模式', 'Default delegation mode')}</div>
+            <div className="dwa-seg dwa-seg-wide" role="group" aria-label={acp.label('默认委派模式', 'Default delegation mode')}>
+              {([false, true] as const).map(option => (
+                <button
+                  key={String(option)}
+                  type="button"
+                  className={defaultContinuable === option ? 'is-on' : ''}
+                  aria-pressed={defaultContinuable === option}
+                  onClick={() => {
+                    if (option !== defaultContinuable) void acp.setDelegateSettings({ defaultContinuable: option })
+                  }}
+                >
+                  {continuableText(option, acp)}
+                </button>
+              ))}
+            </div>
+            <div className="dwa-preference-copy">
+              {defaultContinuable
+                ? acp.label(
+                  '未指定 continuable 参数时默认创建本地可续接子智能体，主智能体仍可按次传 false 改为单次委派。',
+                  'Defaults to a local continuable child when continuable is omitted; the caller can still pass continuable=false per call.',
+                )
+                : acp.label(
+                  '未指定 continuable 参数时默认发起单次外部委派，主智能体仍可按次传 true 改为本地可续接。',
+                  'Defaults to a one-shot external leaf when continuable is omitted; the caller can still pass continuable=true per call.',
+                )}
+            </div>
+            {delegate.continuableAvailable === false && defaultContinuable && (
+              <div className="dwa-deadline-flag">
+                ⚠ {acp.label(
+                  '宿主未提供会话持久化或查询服务，当前仍会自动回落为单次外部委派',
+                  'The host lacks session persistence or query; delegations still fall back to one-shot external for now.',
+                )}
+              </div>
+            )}
+            {continuableNote !== undefined && <div className="dwa-deadline-flag">⚠ {continuableNote}</div>}
+          </div>
+        )}
         <div className="dwa-preference-block">
           {/* Label and value on one line, the hand-filled box opposite it: the
               row reads as "this setting = this value" before the sentence that

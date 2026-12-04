@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { AcpSubagentProvider, acpDelegateActivationExecute, type DelegateSubagentsLike } from '../src/bridge/delegate-provider.ts'
 import { AcpDelegateRegistration, type DelegateRegistrationCtx } from '../src/bridge/delegate-registration.ts'
-import { AcpDelegateService, acpDelegateToolDefinition, DELEGATE_NOT_POLLABLE_NOTE, GUIDANCE_PREFIX, NATIVE_BASE_DESCRIPTION } from '../src/bridge/delegate-service.ts'
+import { AcpDelegateService, acpDelegateToolDefinition, CONTINUABLE_GUIDANCE_PREFIX, DELEGATE_NOT_POLLABLE_NOTE, GUIDANCE_PREFIX, NATIVE_BASE_DESCRIPTION, NATIVE_CONTINUABLE_BASE_DESCRIPTION } from '../src/bridge/delegate-service.ts'
 import { delegateLabel } from '../src/impl.ts'
 import type { AcpDelegateAsyncOutput, DelegateGuidance } from '../src/protocol.ts'
 import { configOptionsOf, fakeMask, fakeSubagentsService, fakeToolsCtx, happyPrompt, makeHost, modesOf, tick } from './delegate-harness.ts'
@@ -154,9 +154,9 @@ describe('acp_delegate native activation shell', () => {
 
 // ---- registration shell selection (§5) ----
 
-function makeRegistration(ctx: DelegateRegistrationCtx, subagents?: () => DelegateSubagentsLike | undefined) {
+function makeRegistration(ctx: DelegateRegistrationCtx, subagents?: () => DelegateSubagentsLike | undefined, continuableAvailable?: () => boolean) {
   const f = makeHost()
-  const config = { guidance: 'off' as DelegateGuidance, timeoutMs: 600_000 }
+  const config = { guidance: 'off' as DelegateGuidance, timeoutMs: 600_000, defaultContinuable: false }
   const mask = fakeMask()
   const notices: string[] = []
   const registration = new AcpDelegateRegistration({
@@ -166,6 +166,7 @@ function makeRegistration(ctx: DelegateRegistrationCtx, subagents?: () => Delega
     forceMask: mask,
     notify: text => { notices.push(text) },
     ...(subagents === undefined ? {} : { subagents }),
+    ...(continuableAvailable === undefined ? {} : { continuableAvailable }),
   })
   return { registration, config, mask, notices, f }
 }
@@ -306,6 +307,66 @@ describe('acp_delegate registration shell selection', () => {
     expect(when!({ agent: { session: { header: { agentPreset: 'acp' } } } })).toBe(false)
     expect(when!({ agent: { session: { header: { agentPreset: 'standard' } } } })).toBe(true)
     expect(when!({})).toBe(true)
+  })
+
+  it('re-registers with continuable wording when defaultContinuable flips on a continuable-capable host', () => {
+    const tools = fakeToolsCtx()
+    tools.install()
+    const { service } = fakeSubagentsService({ hangResult: true })
+    let canContinuable = true
+    const { registration, config } = makeRegistration(tools.ctx, () => service, () => canContinuable)
+    config.guidance = 'on'
+    registration.sync()
+    expect(tools.registered[0].definition.description).toBe(NATIVE_BASE_DESCRIPTION)
+    expect(registration.continuableAvailable).toBe(true)
+
+    config.defaultContinuable = true
+    registration.sync()
+    expect(tools.disposerCalls()).toBe(1)
+    expect(tools.registered[0].definition.description).toBe(NATIVE_CONTINUABLE_BASE_DESCRIPTION)
+    const props = (tools.registered[0].definition as unknown as { parameters: { properties: Record<string, { description: string }> } }).parameters.properties
+    expect(props.continuable.description).toContain('defaults to true')
+
+    config.guidance = 'enhanced'
+    registration.sync()
+    expect(tools.registered[0].definition.description).toBe(CONTINUABLE_GUIDANCE_PREFIX + NATIVE_CONTINUABLE_BASE_DESCRIPTION)
+
+    // Without persistence/query support, registration stays external-default and arms late inject.
+    canContinuable = false
+    registration.sync()
+    expect(registration.continuableAvailable).toBe(false)
+    expect(tools.registered[0].definition.description).toBe(GUIDANCE_PREFIX + NATIVE_BASE_DESCRIPTION)
+    expect(tools.namedInjectArmed('sessionPersistence')).toBe(true)
+    expect(tools.namedInjectArmed('sessionQuery')).toBe(true)
+
+    // Firing the late inject once persistence/query load re-syncs to continuable wording.
+    canContinuable = true
+    tools.fireNamedInject('sessionPersistence')
+    expect(registration.continuableAvailable).toBe(true)
+    expect(tools.registered[0].definition.description).toBe(CONTINUABLE_GUIDANCE_PREFIX + NATIVE_CONTINUABLE_BASE_DESCRIPTION)
+  })
+
+  it('execute honors delegateConfig().defaultContinuable when continuable is omitted and allows explicit false override', async () => {
+    const f = makeHost()
+    const { service, specs } = fakeSubagentsService({ hangResult: true })
+    let defaultContinuable = true
+    const host = { ...f.host, delegateConfig: () => ({ ...f.host.delegateConfig(), defaultContinuable }) }
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(host), subagents: service, continuableAvailable: () => true })
+
+    const defaulted = await execute({ task: 'do local', agent: 'alpha' }, execWithAgent)
+    expect(defaulted).toEqual({ kind: 'activation', name: 'agent-1', agent: 'alpha', continuable: true })
+    expect(specs[0].provider).toBe('acp-local')
+
+    const explicitFalse = await execute({ task: 'do external', agent: 'alpha', continuable: false }, execWithAgent)
+    expect(explicitFalse).toEqual({ kind: 'activation', name: 'agent-2', agent: 'alpha' })
+    expect(specs[1].provider).toBe('acp')
+
+    // Host without persistence/query falls back to external with note even when defaultContinuable is true.
+    const fallbackExec = acpDelegateActivationExecute({ service: new AcpDelegateService(host), subagents: service, continuableAvailable: () => false })
+    const fallback = await fallbackExec({ task: 'fallback', agent: 'alpha' }, execWithAgent)
+    expect(fallback).toMatchObject({ kind: 'activation', name: 'agent-3', agent: 'alpha' })
+    expect(fallback).not.toHaveProperty('continuable')
+    expect((fallback as { note?: string }).note).toContain('fell back to external one-shot')
   })
 })
 

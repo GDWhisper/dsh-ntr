@@ -101,13 +101,14 @@ export class AcpDelegateRegistration {
   private signature = ''
   private injectArmed = false
   private subagentsInjectArmed = false
+  private continuableInjectArmed = false
   /** The shell the LAST register baked in — the degraded `off` intercept answers in its shape. */
   private native = false
 
   constructor(private readonly deps: {
     ctx: DelegateRegistrationCtx
     service: AcpDelegateService
-    config: () => { guidance: DelegateGuidance; timeoutMs: number }
+    config: () => { guidance: DelegateGuidance; timeoutMs: number; defaultContinuable?: boolean }
     forceMask: AcpDelegateForceMask
     notify?: (text: string) => void
     /** The optional native-seam probe; absent (or undefined) selects the legacy shell. */
@@ -137,12 +138,15 @@ export class AcpDelegateRegistration {
   /** Whether per-agent masking is usable (force degrades to enhanced if not). */
   get restrictAvailable(): boolean { return this.deps.forceMask.available }
 
+  /** Whether local continuable children are usable (native seam + persistence/query). */
+  get continuableAvailable(): boolean { return this.deps.subagents?.() !== undefined && this.deps.continuableAvailable?.() !== false }
+
   /** Names of the tools this registration currently holds (diagnostics / tests). */
   get registeredTools(): readonly string[] { return this.entries.map(entry => entry.name) }
 
   /** Idempotent reconciliation against the live config, roster and seam presence. */
   sync(): void {
-    const { guidance, timeoutMs } = this.deps.config()
+    const { guidance, timeoutMs, defaultContinuable = false } = this.deps.config()
     if (this.state === 'degraded') {
       // Permanent registration: only the mask reconciles; the execute wrapper
       // reads the live guidance and answers `off` with the disabled receipt.
@@ -156,10 +160,11 @@ export class AcpDelegateRegistration {
     }
     const subagents = this.deps.subagents?.()
     const roster = this.deps.roster?.() ?? []
-    const signature = `${guidance}:${String(timeoutMs)}:${subagents === undefined ? 'legacy' : 'native'}:${this.deps.continuableAvailable?.() === false ? 'external-only' : 'continuable'}:${delegateRosterDigest(roster)}`
+    const effectiveDefaultContinuable = subagents !== undefined && this.deps.continuableAvailable?.() !== false && defaultContinuable
+    const signature = `${guidance}:${String(timeoutMs)}:${subagents === undefined ? 'legacy' : 'native'}:${this.deps.continuableAvailable?.() === false ? 'external-only' : 'continuable'}:${effectiveDefaultContinuable ? 'default-continuable' : 'default-external'}:${delegateRosterDigest(roster)}`
     if (this.state === 'off' || this.state === 'failed' || this.signature !== signature) {
       this.unRegister()
-      this.register(guidance, timeoutMs, subagents, roster, signature)
+      this.register(guidance, timeoutMs, effectiveDefaultContinuable, subagents, roster, signature)
     }
     this.reconcileMask(guidance)
   }
@@ -178,6 +183,7 @@ export class AcpDelegateRegistration {
   private register(
     guidance: DelegateGuidance,
     timeoutMs: number,
+    defaultContinuable: boolean,
     subagents: DelegateSubagentsLike | undefined,
     roster: readonly DelegateAgentDoc[],
     signature: string,
@@ -191,6 +197,7 @@ export class AcpDelegateRegistration {
     // A late-arriving subagents service must re-judge the shell even when the
     // guidance and window never change.
     if (subagents === undefined) this.armSubagentsInject()
+    else if (this.deps.continuableAvailable?.() === false) this.armContinuableInject()
     const activation = this.native
       ? acpDelegateActivationExecute({ service: this.deps.service, subagents: subagents as DelegateSubagentsLike, continuableAvailable: this.deps.continuableAvailable })
       : undefined
@@ -210,7 +217,7 @@ export class AcpDelegateRegistration {
         return this.deps.service.execute(args, exec)
       }
     const definitions: Array<{ name: string; execute: unknown }> = [
-      acpDelegateToolDefinition({ guidance, execute, mode: this.native ? 'native' : 'legacy', roster }),
+      acpDelegateToolDefinition({ guidance, execute, mode: this.native ? 'native' : 'legacy', defaultContinuable, roster }),
     ]
     const release = this.deps.release
     if (release !== undefined) {
@@ -300,6 +307,19 @@ export class AcpDelegateRegistration {
       inject.call(this.deps.ctx, ['subagents'], () => { this.sync() })
     } catch {
       this.subagentsInjectArmed = false
+    }
+  }
+
+  /** Late-arriving persistence/query seams: re-judge continuable support once both load. */
+  private armContinuableInject(): void {
+    if (this.continuableInjectArmed) return
+    const inject = this.deps.ctx.inject
+    if (typeof inject !== 'function') return
+    this.continuableInjectArmed = true
+    try {
+      inject.call(this.deps.ctx, ['sessionPersistence', 'sessionQuery'], () => { this.sync() })
+    } catch {
+      this.continuableInjectArmed = false
     }
   }
 

@@ -52,6 +52,7 @@ import type {
 import type { HostMcpSnapshot } from './host-mcp.ts'
 import type { SessionMcpLiveContext } from './mcp.ts'
 import {
+  DEFAULT_DELEGATE_CONTINUABLE,
   DEFAULT_DELEGATE_GUIDANCE,
   DEFAULT_SESSION_TITLE_PREFIX,
   DEFAULT_TAG_HALO,
@@ -668,13 +669,14 @@ export class SettingsService {
    * idle-release card reports). `toolAvailable` / `restrictAvailable` are NOT
    * filled here: the manager wraps this read with its registration probes.
    */
-  delegateSettings(): Omit<AcpDelegateSettings, 'toolAvailable' | 'restrictAvailable'> {
+  delegateSettings(): Omit<AcpDelegateSettings, 'toolAvailable' | 'restrictAvailable' | 'continuableAvailable'> {
     const tuning = this.host.currentTuning()
     const globalWindow = tuning.backgroundTaskToolMs > 0 ? tuning.backgroundTaskToolMs : tuning.backgroundTaskMaxMs
     const baselineTimeoutMs = this.configuredDelegate.timeoutMs ?? globalWindow
-    const settings: Omit<AcpDelegateSettings, 'toolAvailable' | 'restrictAvailable'> = {
+    const settings: Omit<AcpDelegateSettings, 'toolAvailable' | 'restrictAvailable' | 'continuableAvailable'> = {
       guidance: this.delegateOverride.guidance ?? this.configuredDelegate.guidance ?? DEFAULT_DELEGATE_GUIDANCE,
       timeoutMs: this.delegateOverride.timeoutMs ?? baselineTimeoutMs,
+      defaultContinuable: this.delegateOverride.defaultContinuable ?? this.configuredDelegate.defaultContinuable ?? DEFAULT_DELEGATE_CONTINUABLE,
       defaultTimeoutMs: baselineTimeoutMs,
     }
     // The default-agent facts: the override in force (unfiltered — a stale
@@ -711,6 +713,7 @@ export class SettingsService {
     for (const key of reset) delete this.delegateOverride[key]
     if (patch.guidance !== undefined) this.delegateOverride.guidance = patch.guidance
     if (patch.timeoutMs !== undefined) this.delegateOverride.timeoutMs = patch.timeoutMs
+    if (patch.defaultContinuable !== undefined) this.delegateOverride.defaultContinuable = patch.defaultContinuable
     if (patch.defaultAgent !== undefined) this.delegateOverride.defaultAgent = patch.defaultAgent
     if (patch.agentDefaults !== undefined) {
       // Per-agent WHOLE-ENTRY replacement: {} is a valid all-default override
@@ -897,6 +900,7 @@ export class SettingsService {
       }
       const timeoutMs = raw.timeoutMs
       if (typeof timeoutMs === 'number' && Number.isInteger(timeoutMs) && timeoutMs >= DELEGATE_TIMEOUT_MIN_MS && timeoutMs <= DELEGATE_TIMEOUT_MAX_MS) next.timeoutMs = timeoutMs
+      if (typeof raw.defaultContinuable === 'boolean') next.defaultContinuable = raw.defaultContinuable
       // The new choice keys re-validate through the SAME shape gate the
       // config-file door uses, each key independently so one unreadable key
       // cannot drop its sibling. Stale-but-legal values survive (keep+mark):

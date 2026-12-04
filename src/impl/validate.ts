@@ -266,6 +266,14 @@ export function validateDelegateMs(raw: unknown, code: 'bad_config' | 'bad_paylo
   return raw
 }
 
+/** Validate the delegate default continuable toggle (`boolean`). */
+export function validateDelegateContinuable(raw: unknown, code: 'bad_config' | 'bad_payload'): boolean {
+  if (typeof raw !== 'boolean') {
+    throw new AcpError(code, 'acp: delegate.defaultContinuable must be a boolean')
+  }
+  return raw
+}
+
 /**
  * Validate the delegation default-agent override: a legal agent id, nothing
  * else. Shape only — whether the agent still exists is a runtime fact the
@@ -381,6 +389,7 @@ export function validateDelegateConfig(raw: unknown): AcpDelegateConfig {
   const out: AcpDelegateConfig = {}
   if (row.guidance !== undefined) out.guidance = validateDelegateGuidance(row.guidance, 'bad_config')
   if (row.timeoutMs !== undefined) out.timeoutMs = validateDelegateMs(row.timeoutMs, 'bad_config')
+  if (row.defaultContinuable !== undefined) out.defaultContinuable = validateDelegateContinuable(row.defaultContinuable, 'bad_config')
   if (row.defaultAgent !== undefined) out.defaultAgent = validateDelegateDefaultAgent(row.defaultAgent, 'bad_config', 'delegate.defaultAgent')
   if (row.agentDefaults !== undefined) out.agentDefaults = validateDelegateDefaultsMap(row.agentDefaults, 'bad_config', 'delegate.agentDefaults', false)
   return out
@@ -401,14 +410,15 @@ export function validateDelegateSettings(raw: unknown): DelegateSetPayload {
   const out: DelegateSetPayload = {}
   if (row.guidance !== undefined) out.guidance = validateDelegateGuidance(row.guidance, 'bad_payload')
   if (row.timeoutMs !== undefined) out.timeoutMs = validateDelegateMs(row.timeoutMs, 'bad_payload')
+  if (row.defaultContinuable !== undefined) out.defaultContinuable = validateDelegateContinuable(row.defaultContinuable, 'bad_payload')
   if (row.defaultAgent !== undefined) out.defaultAgent = validateDelegateDefaultAgent(row.defaultAgent, 'bad_payload', 'delegate.defaultAgent')
   if (row.agentDefaults !== undefined) out.agentDefaults = validateDelegateDefaultsMap(row.agentDefaults, 'bad_payload', 'delegate.agentDefaults', true)
   if (row.reset !== undefined) {
     if (!Array.isArray(row.reset)) throw new AcpError('bad_payload', 'acp: delegate reset must be an array of setting keys')
     const reset: DelegateSettingKey[] = []
     for (const key of row.reset as unknown[]) {
-      if (key !== 'guidance' && key !== 'timeoutMs' && key !== 'defaultAgent' && key !== 'agentDefaults') {
-        throw new AcpError('bad_payload', 'acp: delegate reset entries must be one of "guidance", "timeoutMs", "defaultAgent", "agentDefaults"')
+      if (key !== 'guidance' && key !== 'timeoutMs' && key !== 'defaultContinuable' && key !== 'defaultAgent' && key !== 'agentDefaults') {
+        throw new AcpError('bad_payload', 'acp: delegate reset entries must be one of "guidance", "timeoutMs", "defaultContinuable", "defaultAgent", "agentDefaults"')
       }
       if (reset.includes(key)) continue
       if (out[key] !== undefined) {

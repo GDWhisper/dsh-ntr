@@ -198,6 +198,7 @@ export type {
 } from './protocol/ui.ts'
 
 export {
+  DEFAULT_DELEGATE_CONTINUABLE,
   DEFAULT_DELEGATE_GUIDANCE,
   DEFAULT_IDLE_TIMEOUT_MS,
   DEFAULT_MODE_MAX,

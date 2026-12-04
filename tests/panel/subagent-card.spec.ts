@@ -44,6 +44,7 @@ async function mountDelegate(seed: AcpDelegateSettings, options: { failWrite?: b
         ...current,
         ...(patch.guidance === undefined ? {} : { guidance: patch.guidance }),
         ...(patch.timeoutMs === undefined ? {} : { timeoutMs: patch.timeoutMs }),
+        ...(patch.defaultContinuable === undefined ? {} : { defaultContinuable: patch.defaultContinuable }),
         ...(patch.defaultAgent === undefined ? {} : { defaultAgent: patch.defaultAgent }),
       }
       if (patch.agentDefaults !== undefined) {
@@ -58,6 +59,7 @@ async function mountDelegate(seed: AcpDelegateSettings, options: { failWrite?: b
       for (const key of patch.reset ?? []) {
         if (key === 'timeoutMs') next = { ...next, timeoutMs: current.configured?.timeoutMs ?? current.defaultTimeoutMs ?? next.timeoutMs }
         if (key === 'guidance') next = { ...next, guidance: current.configured?.guidance ?? 'off' }
+        if (key === 'defaultContinuable') next = { ...next, defaultContinuable: current.configured?.defaultContinuable ?? false }
         if (key === 'defaultAgent') next = { ...next, defaultAgent: current.configured?.defaultAgent }
         if (key === 'agentDefaults') next = { ...next, agentDefaults: current.configured?.agentDefaults ?? {} }
       }
@@ -338,5 +340,35 @@ describe('SubagentCard', () => {
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ agentDefaults: { codebuddy: { model: 'claude-sonnet-4' } } }]))
     expect(store.getSnapshot().delegate?.agentDefaults?.codebuddy).toEqual({ model: 'claude-sonnet-4' })
     expect(writes(calls, 'agent/save')).toEqual([])
+  })
+
+  it('writes defaultContinuable immediately, warns when host lacks continuable support, and hides on older hosts', async () => {
+    const { store, calls } = await mountDelegate({ ...BASE, defaultContinuable: false, continuableAvailable: true })
+    await category('子智能体')
+    const oneShotBtn = screen.getByRole('button', { name: '单次外部委派' })
+    const localBtn = screen.getByRole('button', { name: '本地可续接' })
+    expect(oneShotBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(localBtn.getAttribute('aria-pressed')).toBe('false')
+    await click(localBtn)
+    await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ defaultContinuable: true }]))
+    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(true)
+    expect(localBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByText(/宿主未提供会话持久化或查询服务/)).toBeNull()
+
+    cleanup()
+    await mountDelegate({
+      ...BASE,
+      defaultContinuable: true,
+      continuableAvailable: false,
+      configured: { defaultContinuable: false },
+    })
+    await category('子智能体')
+    expect(screen.getByText(/宿主未提供会话持久化或查询服务，当前仍会自动回落为单次外部委派/)).toBeDefined()
+    expect(screen.getByText(/配置文件要求：单次外部委派/)).toBeDefined()
+
+    cleanup()
+    await mountDelegate(BASE)
+    await category('子智能体')
+    expect(screen.queryByRole('group', { name: '默认委派模式' })).toBeNull()
   })
 })

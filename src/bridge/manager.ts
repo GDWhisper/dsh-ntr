@@ -104,7 +104,7 @@ export class BridgeManager {
   /** Settings + tuning cluster; owns the persisted preferences, the status cards and the hot application of both tuning windows (see `SettingsService`). */
   private readonly settings: SettingsService
   /** The entry-wired `acp_delegate` registration seam: sync reconciles the tool registration + force mask; the availability getters feed `delegateSettings`. */
-  private delegateRegistration?: { sync(): void; readonly toolAvailable: boolean; readonly restrictAvailable: boolean }
+  private delegateRegistration?: { sync(): void; readonly toolAvailable: boolean; readonly restrictAvailable: boolean; readonly continuableAvailable?: boolean }
   /** Chat-choice cluster: the conversation's bottom-bar selection, the request-path route pin and the ACP-mode verdict cache (see `ChatChoiceService`); it operates on the session registry's pick map (passed by reference). */
   private readonly choices: ChatChoiceService
   /** Chat-session registry + conversation binding + first-turn lock (see `SessionRegistryService`): the DSH session records, the persisted picks and the lock helpers; the process table and the start / resume / retry flows stay here and the service reaches them through host callbacks. */
@@ -1229,19 +1229,19 @@ export class BridgeManager {
 
   // ---- delegate face (settings + session policy; the registration seam is wired by the entry) ----
 
-  delegateSettings(): AcpDelegateSettings | undefined { const s = this.settings.delegateSettings(); return { ...s, toolAvailable: this.delegateRegistration?.toolAvailable ?? false, restrictAvailable: this.delegateRegistration?.restrictAvailable ?? false } }
+  delegateSettings(): AcpDelegateSettings | undefined { const s = this.settings.delegateSettings(); return { ...s, toolAvailable: this.delegateRegistration?.toolAvailable ?? false, restrictAvailable: this.delegateRegistration?.restrictAvailable ?? false, ...(this.delegateRegistration?.continuableAvailable === undefined ? {} : { continuableAvailable: this.delegateRegistration.continuableAvailable }) } }
 
   setDelegateSettings(patch: DelegateSetPayload): Promise<void> { return this.settings.setDelegateSettings(patch) }
 
   setConfiguredDelegate(config: AcpDelegateConfig | undefined): void { this.settings.setConfiguredDelegate(config) }
 
-  delegateConfig(): { guidance: DelegateGuidance; timeoutMs: number; defaultAgent?: string; agentDefaults: Record<string, AcpDelegateAgentDefaults> } { const { guidance, timeoutMs, defaultAgent, agentDefaults } = this.settings.delegateSettings(); return { guidance, timeoutMs, ...(defaultAgent === undefined ? {} : { defaultAgent }), agentDefaults: agentDefaults ?? {} } }
+  delegateConfig(): { guidance: DelegateGuidance; timeoutMs: number; defaultContinuable?: boolean; defaultAgent?: string; agentDefaults: Record<string, AcpDelegateAgentDefaults> } { const { guidance, timeoutMs, defaultContinuable, defaultAgent, agentDefaults } = this.settings.delegateSettings(); return { guidance, timeoutMs, ...(defaultContinuable === undefined ? {} : { defaultContinuable }), ...(defaultAgent === undefined ? {} : { defaultAgent }), agentDefaults: agentDefaults ?? {} } }
 
   sessionOptions(sessionId: string): DelegateLiveOptions | undefined { const session = this.bridgeRegistry.tryLocate(sessionId)?.session; return session === undefined ? undefined : { configOptions: session.configOptions, ...(session.modes === undefined ? {} : { modes: { availableModes: session.modes.availableModes ?? [] } }) } }
 
   setPermissionPolicy(sessionId: string, policy: AcpDelegatePolicy): void { this.rpc.setPermissionPolicy(sessionId, policy) }
 
-  setDelegateRegistration(reg: { sync(): void; readonly toolAvailable: boolean; readonly restrictAvailable: boolean }): void { this.delegateRegistration = reg }
+  setDelegateRegistration(reg: { sync(): void; readonly toolAvailable: boolean; readonly restrictAvailable: boolean; readonly continuableAvailable?: boolean }): void { this.delegateRegistration = reg }
 
   skillsMcpEnabled(): boolean { return this.settings.skillsMcpEnabled() }
   async setSkillsMcpEnabled(value: boolean): Promise<void> { return this.settings.setSkillsMcpEnabled(value) }

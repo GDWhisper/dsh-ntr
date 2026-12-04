@@ -42,6 +42,7 @@ describe('delegate settings (settings layer)', () => {
     expect(settings.delegateSettings()).toEqual({
       guidance: 'on',
       timeoutMs: 120_000,
+      defaultContinuable: false,
       defaultTimeoutMs: 120_000,
       configured: { guidance: 'on', timeoutMs: 120_000 },
     })
@@ -49,6 +50,7 @@ describe('delegate settings (settings layer)', () => {
     expect(settings.delegateSettings()).toEqual({
       guidance: 'force',
       timeoutMs: 900_000,
+      defaultContinuable: false,
       defaultTimeoutMs: 120_000,
       configured: { guidance: 'on', timeoutMs: 120_000 },
     })
@@ -179,8 +181,36 @@ describe('delegate settings (settings layer)', () => {
     expect(settings.delegateSettings()).toEqual({
       guidance: DEFAULT_DELEGATE_GUIDANCE,
       timeoutMs: 2_400_000,
+      defaultContinuable: false,
       defaultTimeoutMs: 2_400_000,
     })
+  })
+
+  it('persists, overrides, resets, and re-validates defaultContinuable across restarts', async () => {
+    const { host, calls } = fakeHost()
+    const settings = new SettingsService(host)
+    expect(settings.delegateSettings().defaultContinuable).toBe(false)
+    settings.setConfiguredDelegate({ defaultContinuable: true })
+    expect(settings.delegateSettings().defaultContinuable).toBe(true)
+    expect(settings.delegateSettings().configured).toEqual({ defaultContinuable: true })
+
+    await settings.setDelegateSettings({ defaultContinuable: false })
+    expect(settings.delegateSettings().defaultContinuable).toBe(false)
+    expect(settings.persistedSettings().delegate).toEqual({ defaultContinuable: false })
+    expect(calls.sync).toBe(1)
+
+    const restarted = new SettingsService(fakeHost().host)
+    restarted.setConfiguredDelegate({ defaultContinuable: true })
+    restarted.loadPersistedSettings(JSON.parse(JSON.stringify(settings.persistedSettings())))
+    expect(restarted.delegateSettings().defaultContinuable).toBe(false)
+
+    // Hand-edited non-boolean is dropped on restart, returning to configured baseline.
+    restarted.loadPersistedSettings({ delegate: { defaultContinuable: 'yes' } })
+    expect(restarted.delegateSettings().defaultContinuable).toBe(true)
+
+    await settings.setDelegateSettings({ reset: ['defaultContinuable'] })
+    expect(settings.delegateSettings().defaultContinuable).toBe(true)
+    expect(settings.persistedSettings().delegate).toBeUndefined()
   })
 
   it('keeps delegate out of the persisted snapshot while no override exists', async () => {

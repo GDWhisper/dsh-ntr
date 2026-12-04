@@ -60,7 +60,7 @@ describe('acp_delegate native activation (mock agent)', () => {
     })
     registration.sync()
     const definition = tools.registered[0].definition
-    return { ...fake, definition, registration }
+    return { ...fake, definition, registration, tools }
   }
 
   afterAll(async () => {
@@ -160,4 +160,21 @@ describe('acp_delegate native activation (mock agent)', () => {
     expect(value.agent).toBe('dnative')
     expect(value.stopReason).toBe('end_turn')
   }, 30_000)
+
+  it('forwards continuableAvailable through delegateSettings and defaultContinuable through delegateConfig', async () => {
+    expect(manager.delegateSettings()).not.toHaveProperty('continuableAvailable')
+    expect(manager.delegateSettings()?.defaultContinuable).toBe(false)
+    expect(manager.delegateConfig().defaultContinuable).toBe(false)
+
+    const w = wire()
+    manager.setDelegateRegistration(w.registration)
+    expect(manager.delegateSettings()?.continuableAvailable).toBe(true)
+    await manager.setDelegateSettings({ defaultContinuable: true })
+    expect(manager.delegateSettings()?.defaultContinuable).toBe(true)
+    expect(manager.delegateConfig().defaultContinuable).toBe(true)
+    expect(w.tools.registered[0].definition.description).toContain('Set continuable=false')
+    await manager.setDelegateSettings({ reset: ['defaultContinuable'] })
+    expect(manager.delegateConfig().defaultContinuable).toBe(false)
+    expect(w.tools.registered[0].definition.description).toContain('Set continuable=true')
+  })
 })

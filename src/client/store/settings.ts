@@ -31,6 +31,7 @@ import type {
   SkillsMcpResult,
 } from '../../protocol.ts'
 import {
+  DEFAULT_DELEGATE_CONTINUABLE,
   DEFAULT_DELEGATE_GUIDANCE,
 } from '../../protocol.ts'
 import type { UiState } from './state.ts'
@@ -49,6 +50,7 @@ import type { UiState } from './state.ts'
 export const DELEGATE_DEFAULTS: Pick<AcpDelegateSettings, DelegateSettingKey> = {
   guidance: DEFAULT_DELEGATE_GUIDANCE,
   timeoutMs: 2_400_000,
+  defaultContinuable: DEFAULT_DELEGATE_CONTINUABLE,
   defaultAgent: undefined,
   agentDefaults: {},
 }
@@ -309,6 +311,7 @@ export class SettingsService {
         ...previous,
         ...(payload.guidance === undefined ? {} : { guidance: payload.guidance }),
         ...(payload.timeoutMs === undefined ? {} : { timeoutMs: payload.timeoutMs }),
+        ...(payload.defaultContinuable === undefined ? {} : { defaultContinuable: payload.defaultContinuable }),
         ...(payload.defaultAgent === undefined ? {} : { defaultAgent: payload.defaultAgent }),
         ...(payload.agentDefaults === undefined
           ? {}

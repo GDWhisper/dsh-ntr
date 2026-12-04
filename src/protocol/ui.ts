@@ -290,6 +290,9 @@ export interface AcpStartSessionOpts {
 /** Built-in default: off — no deployment's request header changes by default. */
 export const DEFAULT_DELEGATE_GUIDANCE: DelegateGuidance = 'off'
 
+/** Built-in default: false — omitted `continuable` stays a one-shot external leaf. */
+export const DEFAULT_DELEGATE_CONTINUABLE = false
+
 /**
  * The single-delegation silence-window bounds, in MILLISECONDS — the ONE source shared
  * by the host validator (`validateDelegateMs`), the persisted-read filter
@@ -351,7 +354,7 @@ export interface AcpDelegateAgentDefaults {
 }
 
 /** The delegate setting a write may name, by field name. */
-export type DelegateSettingKey = 'guidance' | 'timeoutMs' | 'defaultAgent' | 'agentDefaults'
+export type DelegateSettingKey = 'guidance' | 'timeoutMs' | 'defaultContinuable' | 'defaultAgent' | 'agentDefaults'
 
 /**
  * What the settings page's delegation card shows: the values in force, plus
@@ -367,6 +370,11 @@ export type DelegateSettingKey = 'guidance' | 'timeoutMs' | 'defaultAgent' | 'ag
 export interface AcpDelegateSettings {
   guidance: DelegateGuidance
   timeoutMs: number
+  /**
+   * Default mode when `continuable` is omitted (`false` = external one-shot
+   * leaf, `true` = local continuable child). Optional on older host halves.
+   */
+  defaultContinuable?: boolean
   /**
    * The delegation default-agent override in force; `undefined` = follow the
    * global default agent. Optional so pre-existing fakes keep validating.
@@ -398,6 +406,8 @@ export interface AcpDelegateSettings {
   configured?: Partial<Pick<AcpDelegateSettings, DelegateSettingKey>>
   toolAvailable: boolean
   restrictAvailable: boolean
+  /** Whether local continuable children are supported (persistence + query). Optional on older host halves. */
+  continuableAvailable?: boolean
 }
 /**
  * `ui/delegate`: read the delegation settings in force. `delegate` is absent
@@ -417,6 +427,8 @@ export type DelegateResult = { delegate?: AcpDelegateSettings }
 export interface DelegateSetPayload {
   guidance?: DelegateGuidance
   timeoutMs?: number
+  /** Default mode when `continuable` is omitted (`true` = local continuable child). */
+  defaultContinuable?: boolean
   /** Set the explicit delegation default-agent override (a legal agent id). */
   defaultAgent?: string
   /**

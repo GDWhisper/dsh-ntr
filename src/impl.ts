@@ -28,6 +28,7 @@ export {
   validateApprovalDeadlines,
   validateConfig,
   validateDelegateConfig,
+  validateDelegateContinuable,
   validateDelegateGuidance,
   validateDelegateMs,
   validateDelegateSettings,

@@ -241,6 +241,16 @@ describe('AcpStore agent management', () => {
     expect(sent[1]).toEqual({ reset: ['timeoutMs'] })
     await resetWindow
     expect(store.getSnapshot().delegate).toMatchObject(answer)
+
+    // defaultContinuable flips optimistically and resets back to DELEGATE_DEFAULTS (false).
+    const writeMode = store.setDelegateSettings({ defaultContinuable: true })
+    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(true)
+    expect(sent[2]).toEqual({ defaultContinuable: true })
+    await writeMode
+    const resetMode = store.resetDelegateSetting('defaultContinuable')
+    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(false)
+    expect(sent[3]).toEqual({ reset: ['defaultContinuable'] })
+    await resetMode
   })
 
   it('reverts a refused delegate write and keeps the card hidden on an older host', async () => {

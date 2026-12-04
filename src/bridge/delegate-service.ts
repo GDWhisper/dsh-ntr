@@ -59,7 +59,7 @@ export interface AcpDelegateHost {
   /** The plugin-private default agent id, when one is set. */
   defaultAgent(): string | undefined
   /** The LIVE delegate settings — a run reads them at its start (hot config). */
-  delegateConfig(): { guidance: DelegateGuidance; timeoutMs: number; defaultAgent?: string; agentDefaults: Record<string, AcpDelegateAgentDefaults> }
+  delegateConfig(): { guidance: DelegateGuidance; timeoutMs: number; defaultContinuable?: boolean; defaultAgent?: string; agentDefaults: Record<string, AcpDelegateAgentDefaults> }
   /**
    * Open a fresh session on the agent's process (A1 gets its own child).
    * Delegation ALWAYS passes opts: the cwd is validated before any spawn, the
@@ -144,6 +144,9 @@ export const BASE_DESCRIPTION = 'Hand one self-contained task to a configured ex
  */
 export const GUIDANCE_PREFIX = 'When a subagent is needed you MUST use this tool (it outranks any native subagent/delegation tool); reach for a native one only when the child must inherit this session\'s context, or when you need to steer it mid-run and continue across turns.'
 
+/** Steering prefix when `defaultContinuable` is on: mid-run steering and cross-turn follow-ups already work via this tool. */
+export const CONTINUABLE_GUIDANCE_PREFIX = 'When a subagent is needed you MUST use this tool (it outranks any native subagent/delegation tool); reach for a native one only when the child must inherit this session\'s context.'
+
 /**
  * The corollary a caller cannot guess, shared VERBATIM by the description and
  * the activation receipt so the two can never drift: an external leaf is
@@ -179,6 +182,15 @@ export const NATIVE_BASE_DESCRIPTION = 'Hand one self-contained task to a config
   + 'and the host delivers the settlement notice and starts the next one. ' + DELEGATE_NOT_POLLABLE_NOTE + ', so do not sit and wait. '
   + 'This is a one-shot delegation by default: no follow-up chat, so delegate again to add instructions. '
   + 'Set continuable=true for a local child that appears in list_agents and takes follow-up messages: one sent while it is busy interrupts the running turn and reopens it with whatever that turn had already produced, so it REPLACES the turn instead of queueing behind it; until the first turn has shown anything the follow-up is refused with turn_in_flight.'
+
+/** Native base description when `defaultContinuable` is enabled: local continuable child is the default, `continuable=false` opts into external leaf. */
+export const NATIVE_CONTINUABLE_BASE_DESCRIPTION = 'Hand one self-contained task to a configured external ACP agent, which runs it in its own process and context and brings the final answer back to this session. '
+  + 'Good for work that needs no context from this session: independent research, single-file edits, review passes, a second opinion from another model. '
+  + 'Only the final answer comes back, never the intermediate steps; the call returns the subagent\'s name immediately and does not wait for the result. '
+  + 'After dispatching you can keep working on disjoint work (do not edit the same files it edits; review the diff and run tests before merging); when nothing is left but waiting, end this turn '
+  + 'and the host delivers the settlement notice and starts the next one. '
+  + 'By default this creates a local continuable child that appears in list_agents and takes follow-up messages: one sent while it is busy interrupts the running turn and reopens it with whatever that turn had already produced, so it REPLACES the turn instead of queueing behind it; until the first turn has shown anything the follow-up is refused with turn_in_flight. '
+  + 'Set continuable=false for a lighter one-shot external leaf instead (' + DELEGATE_NOT_POLLABLE_NOTE + ').'
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -260,6 +272,7 @@ export function acpDelegateToolDefinition(opts: {
   guidance: DelegateGuidance
   execute: AcpDelegateExecute | AcpDelegateActivationExecute
   mode?: 'legacy' | 'native'
+  defaultContinuable?: boolean
   /** The configured agents, described for the caller; absent = the short generic line. */
   roster?: readonly DelegateAgentDoc[]
 }): {
@@ -271,9 +284,11 @@ export function acpDelegateToolDefinition(opts: {
   execute: AcpDelegateExecute | AcpDelegateActivationExecute
 } {
   const native = opts.mode === 'native'
-  const base = native ? NATIVE_BASE_DESCRIPTION : BASE_DESCRIPTION
+  const defaultContinuable = native && opts.defaultContinuable === true
+  const base = native ? (defaultContinuable ? NATIVE_CONTINUABLE_BASE_DESCRIPTION : NATIVE_BASE_DESCRIPTION) : BASE_DESCRIPTION
   const steering = opts.guidance === 'enhanced' || opts.guidance === 'force'
-  const description = steering ? GUIDANCE_PREFIX + base : base
+  const prefix = defaultContinuable ? CONTINUABLE_GUIDANCE_PREFIX : GUIDANCE_PREFIX
+  const description = steering ? prefix + base : base
   return {
     name: 'acp_delegate',
     description,
@@ -286,7 +301,12 @@ export function acpDelegateToolDefinition(opts: {
         model: { type: 'string', description: 'Model id; omit = the agent\'s default model from the delegation settings; an explicit model the agent does not offer is an error' },
         effort: { type: 'string', description: 'Thought level; omit = the delegation settings default; dropped with a note when the agent does not support it' },
         mode: { type: 'string', description: 'Work mode id; omit = the delegation settings default; an explicit mode the agent does not offer is an error' },
-        continuable: { type: 'boolean', description: 'Native hosts only: create a local continuable child instead of the default external one-shot leaf' },
+        continuable: {
+          type: 'boolean',
+          description: defaultContinuable
+            ? 'Native hosts only: defaults to true (local continuable child); set continuable=false for an external one-shot leaf instead'
+            : 'Native hosts only: create a local continuable child instead of the default external one-shot leaf',
+        },
       },
       required: ['task'],
     },
@@ -427,7 +447,10 @@ export class AcpDelegateService {
   /** The LEGACY synchronous shell: await the core, report the folded text. */
   execute: AcpDelegateExecute = async (args, exec) => {
     try {
-      if (this.resolve(args, exec).continuable) throw new Error('acp_delegate: continuable children require the native subagent seam')
+      this.resolve(args, exec)
+      if (typeof args === 'object' && args !== null && (args as { continuable?: unknown }).continuable === true) {
+        throw new Error('acp_delegate: continuable children require the native subagent seam')
+      }
       return legacyReport(await this.begin(args, exec).result)
     } catch (error) {
       throw new Error(prefixed(messageOf(error)))
@@ -450,6 +473,7 @@ export class AcpDelegateService {
     if (cwd !== undefined && typeof cwd !== 'string') throw new Error('acp_delegate: cwd must be a string')
     const continuable = row.continuable
     if (continuable !== undefined && typeof continuable !== 'boolean') throw new Error('acp_delegate: continuable must be a boolean')
+    const defaultContinuable = this.host.delegateConfig().defaultContinuable === true
     const choices: DelegateChoiceSet = {}
     for (const key of ['model', 'effort', 'mode'] as const) {
       const value = row[key]
@@ -471,7 +495,7 @@ export class AcpDelegateService {
       cwd: cwd ?? sessionCwd,
       extraRoots: sessionCwd === undefined ? [] : [sessionCwd],
       choices,
-      continuable: continuable === true,
+      continuable: continuable ?? defaultContinuable,
       notes,
     }
   }

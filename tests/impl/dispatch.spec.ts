@@ -546,6 +546,12 @@ describe('dispatchRpc', () => {
       await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { guidance: bad }))
         .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     }
+    for (const bad of ['true', 1, null]) {
+      await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { defaultContinuable: bad }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    }
+    await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { defaultContinuable: true })).resolves.toMatchObject({ ok: true })
+    expect(manager.calls).toContainEqual(['setDelegateSettings', { defaultContinuable: true }])
     // The retired permission key is no longer part of the reset vocabulary.
     const retired = ['permission', 'Mode'].join('')
     await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { reset: [retired] }))
@@ -562,7 +568,7 @@ describe('dispatchRpc', () => {
     // The same key cannot be both written and reset in one call.
     await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { guidance: 'on', reset: ['guidance'] }))
       .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
-    expect(manager.calls.filter(([kind]) => kind === 'setDelegateSettings')).toHaveLength(3)
+    expect(manager.calls.filter(([kind]) => kind === 'setDelegateSettings')).toHaveLength(4)
     // A host half without the writer still validates and answers the re-read
     // (undefined here): the optional member is a no-op, never a crash.
     await expect(dispatchRpc(manager, 'ui/delegate-set', { guidance: 'on' }))

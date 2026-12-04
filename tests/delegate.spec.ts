@@ -572,6 +572,19 @@ describe('acp_delegate tool definition (register-ready)', () => {
     expect(value.text).toContain('— acp_delegate · alpha · cwd=/agent-default · end_turn')
     expect(definition.output.render({}, value)).toEqual([{ type: 'text', text: value.text }])
   })
+
+  it('legacy execute runs normally when defaultContinuable is true and continuable is omitted, only refusing explicit true', async () => {
+    const f = makeHost()
+    happyPrompt(f, 'legacy ok')
+    const host = { ...f.host, delegateConfig: () => ({ ...f.host.delegateConfig(), defaultContinuable: true }) }
+    const service = new AcpDelegateService(host)
+    expect(service.resolve({ task: 'x', agent: 'alpha' }, {}).continuable).toBe(true)
+    expect(service.resolve({ task: 'x', agent: 'alpha', continuable: false }, {}).continuable).toBe(false)
+    const value = await service.execute({ task: 'x', agent: 'alpha' }, {})
+    expect(value.text).toContain('legacy ok')
+    await expect(service.execute({ task: 'x', agent: 'alpha', continuable: true }, {}))
+      .rejects.toThrow('acp_delegate: continuable children require the native subagent seam')
+  })
 })
 
 // ---- registration (§5.3) ----
