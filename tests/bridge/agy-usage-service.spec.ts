@@ -90,10 +90,15 @@ describe('runAgyUsageProcess', () => {
       writeFileSync(script, `
 const args = process.argv.slice(2)
 if (!args.includes('usage') || !args.includes('--json') || args.includes('acp')) process.exit(3)
-if (process.env.USAGE_FIXTURE_MODE === 'huge') { process.stdout.write('x'.repeat(1024 * 1024 + 1)); process.exit(0) }
-if (process.env.USAGE_FIXTURE_MODE === 'old') { process.stderr.write('unknown command "usage"'); process.exit(2) }
-const name = process.env.USAGE_FIXTURE_NAME || 'Default'
-process.stdout.write(JSON.stringify({ num_turns: 0, usage: { total_tokens: 0 }, command: { data: { groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', name, window: '5h', remaining_fraction: 0.25, reset_time: '2026-12-03T15:31:42Z' }] }] } } }))
+process.stdout.on('error', () => process.exit(0))
+if (process.env.USAGE_FIXTURE_MODE === 'huge') {
+  process.stdout.end('x'.repeat(1024 * 1024 + 1))
+} else if (process.env.USAGE_FIXTURE_MODE === 'old') {
+  process.stderr.end('unknown command "usage"', () => process.exit(2))
+} else {
+  const name = process.env.USAGE_FIXTURE_NAME || 'Default'
+  process.stdout.end(JSON.stringify({ num_turns: 0, usage: { total_tokens: 0 }, command: { data: { groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', name, window: '5h', remaining_fraction: 0.25, reset_time: '2026-12-03T15:31:42Z' }] }] } } }))
+}
 `)
       const command = process.platform === 'win32' ? join(root, 'agy.cmd') : join(root, 'agy')
       if (process.platform === 'win32') {
