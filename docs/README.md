@@ -30,6 +30,10 @@
 - [DSH 技能只读 MCP 实施计划（已实施，待真机验收）](./plan/dsh-skills-mcp.md)
   - 范围：内置零依赖、只读、stdio MCP server `dsh-skills`，只提供 `skills_list` 与 `skill_read`
   - 状态：已实施，待真机验收；两级开关（总开关 + per-agent 行）都在「技能」页，见文内 §13
+- [方案：ACP 主会话委派 ACP 子智能体（设计已定稿，未开始）](./plan/acp-chat-subagent-delegation.md)
+  - 为什么：根 NTR 聊天会话无法在对话内将子任务派给其他配置好的 ACP agent；全代理改每会话独立进程内存代价过高，且异步结算直接走 `steer` 会在显示切段处打断主会话运行
+  - 怎么做：新增 per-agent 开关 `allowChatDelegate`（仅开启方会话/探测与被调起 `child` 子代理隔离进程，普通代理维持单进程默认）；自建 `127.0.0.1:0` 回环 HTTP MCP + stdio 桥（仅根会话注入，深度 = 1），提供 `delegate_task`（支持短等 `wait` 模式）/ `wait_task` / `send_message` / `list_agents` / `interrupt_agent`；`agent/inbox/inserted` 消费 `wait` 已取走通知，并将运行中根会话的 `subagent-settled` 转 `next-turn` 避免打断本轮
+  - 状态：设计已定稿（已通过独立对抗审查修订）；新会话从文内 §0 接手协议进入
 - [上游实测：CodeBuddy 多会话串话](./upstream/codebuddy-acp-multi-session-prompt-cross-talk.md)
   - 一条 ACP 连接只有一个 `currentSession` 的现场证据：新建会话的首条 prompt 被旧会话接走并以 `end_turn` 零输出返回，新建会话还会取消旧会话的后台任务
   - 用途：A1（每 DSH 会话一个进程）与 A2（单进程多连接）的判定依据；证据原文与复现步骤见文内
