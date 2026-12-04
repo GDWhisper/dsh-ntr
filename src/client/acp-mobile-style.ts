@@ -91,6 +91,7 @@ html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-elicit-dock { max
   .ntr-elicit-option,
   .ntr-elicit-submit,
   .ntr-elicit-secondary,
+  .ntr-elicit-quiet,
   .ntr-acp-menu-item,
   .ntr-acp-more { min-height: 36px; }
 }

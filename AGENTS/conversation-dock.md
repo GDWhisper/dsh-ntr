@@ -18,12 +18,12 @@
 
 ### 10.0.1 表单提问卡（`acp-elicitations`，同座）
 
-`ElicitationDock`（`src/client/elicitation-dock.tsx`）在 `conversation.input.dock`（`id: 'acp-elicitations'`, `order: 11`）渲染 ACP `elicitation/create` 表单提问，并与 `PermissionDock` 共用 `PendingDockShell`、`useDeadlineClock`、`DeadlineBadge`（`src/client/pending-dock.tsx`）与 `.ntr-pending-dock` 宽度/限高公式。
+`ElicitationDock`（`src/client/elicitation-dock.tsx`，样式拆分在 `src/client/elicitation-style.ts`）在 `conversation.input.dock`（`id: 'acp-elicitations'`, `order: 11`）渲染 ACP `elicitation/create` 表单提问，并与 `PermissionDock` 共用 `PendingDockShell`、`useDeadlineClock`、`DeadlineBadge`（`src/client/pending-dock.tsx`）与 `.ntr-pending-dock` 宽度/限高公式（底部留出空隙避开上浮的 `.ntr-acp-tag` 挂牌）。
 
 - **非 NTR 会话不渲染**：按 `elicitationsForSession(ui.elicitations, dshSessionId)` 自门禁（共用 `pendingForSession`）；无 `dshSessionId` 的 `/acp` 提问仅进设置页「待处理权限与提问」镜像。
-- **字段与动作**：按 schema 渲染 `single-select` / `multi-select` / `boolean` / `string` / `number` / `integer`（支持默认值与可选/必填校验，客户端 `buildElicitationContent` 与服务端 `validateElicitationOutcome` 均校验枚举成员与字段范围）；多字段按「问题 N / M」分步显示（选择字段紧随可选的 `${name}_other` 文本字段时通过 `groupElicitationFields` 归入同一页，避免一道附带自定义回答的选择题被拆成两页），逐步校验并在最后一页一次性提交完整 `content`，翻页不清草稿，底部固定 **Back/Next·Submit / Decline / Cancel**（单页保持 Submit），不截获全局 Enter / Esc；`omittedFields` / `omittedOptions` 非空时在最后一页显示一行省略提示；携带 `deadlineAt` 时显示同款倒计时（`elicitationTimeoutMs`，默认不设限、不渲染倒计时；设了正数才带 `deadlineAt`，到期宿主按 `cancel` 收场）。
+- **字段与动作**：按 schema 渲染 `single-select` / `multi-select` / `boolean` / `string` / `number` / `integer`（支持默认值与可选/必填校验，客户端 `buildElicitationContent` 与服务端 `validateElicitationOutcome` 均校验枚举成员与字段范围）；多字段按「问题 N / M」分步显示（胶囊徽标置于标题行右侧，与倒计时并列；泛化 `The agent has ... questions.` 标题收敛为本地化「智能体提问」；选择字段紧随可选的 `${name}_other` 文本字段时通过 `groupElicitationFields` 归入同一页，并在渲染层弱化成附属「其他补充（可选）」输入、抑制 `Optional free-form answer to:` 题干复读；选项带 `(Recommended)` 前后缀时拆成「推荐」徽标并配单选/多选视觉指示器），逐步校验并在最后一页一次性提交完整 `content`，翻页不清草稿，底部左侧 **Back / Next·Submit**、右侧 **Decline / Cancel**（单页保持 Submit），不截获全局 Enter / Esc；`omittedFields` / `omittedOptions` 非空时在最后一页显示一行省略提示；携带 `deadlineAt` 时显示同款倒计时（`elicitationTimeoutMs`，默认不设限、不渲染倒计时；设了正数才带 `deadlineAt`，到期宿主按 `cancel` 收场）。
 - **清理**：`session/closed` / `session/released` 仅清理对应会话的条目；SSE `elicitation/synced` 收敛活集合。
-- **代码位置**：`src/client/store/elicitation.ts` · `groupElicitationFields`；`src/client/elicitation-dock.tsx` · `ElicitationAskCard`。
+- **代码位置**：`src/client/store/elicitation.ts` · `groupElicitationFields`；`src/client/elicitation-dock.tsx` · `ElicitationAskCard`；`src/client/elicitation-style.ts` · `ELICITATION_STYLE`。
 
 ### 10.0.2 问题型权限卡（同座，`askKind: 'question'`）
 
@@ -58,6 +58,6 @@ agent 因配额拒绝本轮时，`conversation.input.dock` 的第三条目 `Quot
 |---|---|
 | 共享 dock 壳体 | `src/client/pending-dock.tsx` · `PendingDockShell` / `DeadlineBadge` / `useDeadlineClock`；`src/client/store/pending.ts` · `pendingForSession` / `upsertPendingRequest` / `removePendingRequest` / `syncPendingRequests` |
 | 权限卡 | `src/client/permission-dock.tsx` · `PermissionDock` / `PermissionAskCard`；`src/client/store/permission.ts` · `permissionsForSession` / `deadlineRemainingLabel`；`src/client/index.tsx` · `acp-permissions` 注册处 |
-| 表单提问卡 | `src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/store/elicitation.ts` · `elicitationsForSession` / `reduceElicitationEvent` / `buildElicitationContent`；`src/client/index.tsx` · `acp-elicitations` 注册处 |
+| 表单提问卡 | `src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/elicitation-style.ts` · `ELICITATION_STYLE`；`src/client/store/elicitation.ts` · `elicitationsForSession` / `reduceElicitationEvent` / `buildElicitationContent`；`src/client/index.tsx` · `acp-elicitations` 注册处 |
 | 释放横幅 | `src/client/released-banner.tsx` · `ReleasedBanner` / `releasedBannerVisible`；`src/client/store/chat-sessions.ts` · `resumeChatSession`；`src/client/store/blocks.ts` · `withSessionReleased`；`src/client/index.tsx` · `acp-released-banner` 注册处 |
 | 限流横幅 | `src/client/quota-banner.tsx` · `QuotaBanner` / `quotaRefusalMessage`；`src/client/index.tsx` · `acp-quota-banner` 注册处；`src/bridge/shape.ts` · `agentRefusalDetail` / `snapshot` 的 `quotaRefusal` |

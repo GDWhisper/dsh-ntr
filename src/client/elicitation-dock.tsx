@@ -9,7 +9,7 @@
  */
 
 import { useState } from 'react'
-import type { ElicitationFieldView, ElicitationOutcome } from '../protocol.ts'
+import type { ElicitationFieldView, ElicitationOption, ElicitationOutcome } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import { DeadlineBadge, PendingDockShell, useDeadlineClock } from './pending-dock.tsx'
 import {
@@ -21,6 +21,9 @@ import {
   type ElicitationDraft,
   type PendingElicitation,
 } from './store.ts'
+
+const BOILERPLATE_AGENT_QUESTIONS_RE = /^The agent has (?:(?:a|\d+)\s+)?questions?\.?$/i
+const OTHER_DESC_RE = /^Optional free-form answer to:\s*(.*)$/i
 
 export interface ElicitationDockProps {
   acp: AcpStore
@@ -55,7 +58,58 @@ function omittedNotice(acp: AcpStore, fields: number | undefined, options: numbe
   )
 }
 
+function cardHeaderCopy(acp: AcpStore, elicitation: PendingElicitation): { headline: string; subtitles: string[] } {
+  const title = elicitation.title?.trim() ?? ''
+  const msg = elicitation.message.trim()
+  const desc = elicitation.description?.trim() ?? ''
+  const boilerplate = BOILERPLATE_AGENT_QUESTIONS_RE.test(msg)
+  const headline = title !== ''
+    ? title
+    : (msg !== '' && !boilerplate
+      ? msg
+      : acp.label('智能体提问', 'Agent questions'))
+  const subtitles: string[] = []
+  if (title !== '' && msg !== '' && !boilerplate && msg !== title) subtitles.push(msg)
+  if (desc !== '' && desc !== headline && !subtitles.includes(desc)) subtitles.push(desc)
+  return { headline, subtitles }
+}
+
+function splitRecommendedOption(label: string): { text: string; recommended: boolean } {
+  const trimmed = label.trim()
+  const leading = /^\(Recommended\)\s+(.+)$/i.exec(trimmed)
+  if (leading !== null) return { text: leading[1]!, recommended: true }
+  const trailing = /^(.+?)\s*\(Recommended\)$/i.exec(trimmed)
+  if (trailing !== null) return { text: trailing[1]!, recommended: true }
+  return { text: label, recommended: false }
+}
+
+function companionFieldCopy(
+  acp: AcpStore,
+  field: ElicitationFieldView,
+  companionTo: ElicitationFieldView | undefined,
+): { label: string; description?: string; placeholder?: string } {
+  if (companionTo === undefined) {
+    return {
+      label: field.title,
+      ...(field.description === undefined ? {} : { description: field.description }),
+    }
+  }
+  const label = field.title.trim().toLowerCase() === 'other'
+    ? acp.label('其他补充（可选）', 'Other')
+    : field.title
+  const placeholder = acp.label('可在此输入补充说明或自定义回答…', 'Optional custom answer…')
+  // Agents often repeat the whole question as "Optional free-form answer to: <question>";
+  // drop that redundant echo when paired directly under the select question.
+  const suppressDesc = field.description === undefined || OTHER_DESC_RE.test(field.description.trim())
+  return {
+    label,
+    placeholder,
+    ...(suppressDesc || field.description === undefined ? {} : { description: field.description }),
+  }
+}
+
 export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingElicitation; now?: number }) {
+  ensureAcpStyle()
   const { acp, elicitation, now } = props
   const ownNow = useDeadlineClock(now === undefined && elicitation.deadlineAt !== undefined)
   const effectiveNow = now ?? ownNow
@@ -65,8 +119,10 @@ export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingE
   const [error, setError] = useState<string>()
   const pages = groupElicitationFields(elicitation.fields)
   const lastStep = Math.max(0, pages.length - 1)
-  const currentPage = pages[step] ?? []
+  const safeStep = Math.min(step, lastStep)
+  const currentPage = pages[safeStep] ?? []
   const paged = pages.length > 1
+  const visibleFields = paged ? currentPage : elicitation.fields
 
   const submit = (outcome: ElicitationOutcome): void => {
     if (busy) return
@@ -80,15 +136,15 @@ export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingE
   }
 
   const onAccept = (): void => {
-    const fields = step < lastStep ? currentPage : elicitation.fields
+    const fields = safeStep < lastStep ? currentPage : elicitation.fields
     const built = buildElicitationContent(fields, draft, (zh, en) => acp.label(zh, en))
     if (!built.ok) {
       setError(built.error)
       return
     }
-    if (step < lastStep) {
+    if (safeStep < lastStep) {
       setError(undefined)
-      setStep(step + 1)
+      setStep(safeStep + 1)
       return
     }
     submit({ action: 'accept', content: built.content })
@@ -99,58 +155,78 @@ export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingE
     setDraft(prev => ({ ...prev, [name]: value }))
   }
 
-  const headline = elicitation.title ?? (elicitation.message !== '' ? elicitation.message : acp.label('智能体需要你的输入', 'Agent requested your input'))
-  const subtitle = elicitation.title !== undefined && elicitation.message !== '' && elicitation.message !== elicitation.title
-    ? elicitation.message
-    : elicitation.description
+  const { headline, subtitles } = cardHeaderCopy(acp, elicitation)
 
   return (
     <div className="ntr-elicit-card">
       <div className="ntr-elicit-head">
         <div className="ntr-elicit-head-row">
           <div className="ntr-elicit-title">{headline}</div>
-          <DeadlineBadge acp={acp} deadlineAt={elicitation.deadlineAt} now={effectiveNow} mode="abort" />
-        </div>
-        {subtitle !== undefined && <div className="ntr-elicit-desc">{subtitle}</div>}
-      </div>
-      {elicitation.fields.length > 0 && (
-        <div className="ntr-elicit-fields">
-          {paged && (
-            <div className="ntr-elicit-step" aria-live="polite">
-              {acp.label(`问题 ${String(step + 1)} / ${String(pages.length)}`, `Question ${String(step + 1)} of ${String(pages.length)}`)}
+          {(paged || elicitation.deadlineAt !== undefined) && (
+            <div className="ntr-elicit-head-meta">
+              {paged && (
+                <span className="ntr-elicit-step" aria-live="polite">
+                  {acp.label(`问题 ${String(safeStep + 1)} / ${String(pages.length)}`, `Question ${String(safeStep + 1)} of ${String(pages.length)}`)}
+                </span>
+              )}
+              <DeadlineBadge acp={acp} deadlineAt={elicitation.deadlineAt} now={effectiveNow} mode="abort" />
             </div>
           )}
-          {(paged ? currentPage : elicitation.fields).map(field => (
-            <ElicitationFieldRow
-              key={field.name}
-              field={field}
-              value={draft[field.name]}
-              disabled={busy}
-              onChange={value => { setField(field.name, value) }}
-            />
-          ))}
+        </div>
+        {subtitles.map((line, i) => (
+          <div key={i} className="ntr-elicit-desc">{line}</div>
+        ))}
+      </div>
+      {visibleFields.length > 0 && (
+        <div className="ntr-elicit-fields">
+          {visibleFields.map((field, index) => {
+            const prev = index > 0 ? visibleFields[index - 1] : undefined
+            const companionTo = prev !== undefined
+              && (prev.kind === 'single-select' || prev.kind === 'multi-select')
+              && (prev.options?.length ?? 0) > 0
+              && field.kind === 'string'
+              && !field.required
+              && field.name === `${prev.name}_other`
+              ? prev
+              : undefined
+            return (
+              <ElicitationFieldRow
+                key={field.name}
+                acp={acp}
+                field={field}
+                companionTo={companionTo}
+                value={draft[field.name]}
+                disabled={busy}
+                onChange={value => { setField(field.name, value) }}
+              />
+            )
+          })}
         </div>
       )}
-      {step === lastStep && ((elicitation.omittedFields ?? 0) > 0 || (elicitation.omittedOptions ?? 0) > 0) && (
+      {safeStep === lastStep && ((elicitation.omittedFields ?? 0) > 0 || (elicitation.omittedOptions ?? 0) > 0) && (
         <div className="ntr-elicit-desc ntr-elicit-omitted">
           {omittedNotice(acp, elicitation.omittedFields, elicitation.omittedOptions)}
         </div>
       )}
       <div className="ntr-elicit-actions">
-        {step > 0 && (
-          <button type="button" className="ntr-elicit-secondary" disabled={busy} onClick={() => { setError(undefined); setStep(step - 1) }}>
-            {acp.label('上一步', 'Back')}
+        <div className="ntr-elicit-actions-nav">
+          {safeStep > 0 && (
+            <button type="button" className="ntr-elicit-secondary" disabled={busy} onClick={() => { setError(undefined); setStep(safeStep - 1) }}>
+              {acp.label('上一步', 'Back')}
+            </button>
+          )}
+          <button type="button" className="ntr-elicit-submit" disabled={busy} onClick={onAccept}>
+            {safeStep < lastStep ? acp.label('下一步', 'Next') : acp.label('提交', 'Submit')}
           </button>
-        )}
-        <button type="button" className="ntr-elicit-submit" disabled={busy} onClick={onAccept}>
-          {step < lastStep ? acp.label('下一步', 'Next') : acp.label('提交', 'Submit')}
-        </button>
-        <button type="button" className="ntr-elicit-secondary" disabled={busy} onClick={() => { submit({ action: 'decline' }) }}>
-          {acp.label('跳过', 'Decline')}
-        </button>
-        <button type="button" className="ntr-elicit-secondary" disabled={busy} onClick={() => { submit({ action: 'cancel' }) }}>
-          {acp.label('取消', 'Cancel')}
-        </button>
+        </div>
+        <div className="ntr-elicit-actions-dismiss">
+          <button type="button" className="ntr-elicit-quiet" disabled={busy} onClick={() => { submit({ action: 'decline' }) }}>
+            {acp.label('跳过', 'Decline')}
+          </button>
+          <button type="button" className="ntr-elicit-quiet" disabled={busy} onClick={() => { submit({ action: 'cancel' }) }}>
+            {acp.label('取消', 'Cancel')}
+          </button>
+        </div>
       </div>
       {error !== undefined && (
         <div className="ntr-permission-error" role="alert">{error}</div>
@@ -159,13 +235,56 @@ export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingE
   )
 }
 
+function ElicitationOptionButton(props: {
+  acp: AcpStore
+  kind: 'radio' | 'checkbox'
+  option: ElicitationOption
+  active: boolean
+  disabled: boolean
+  onClick: () => void
+}) {
+  const { acp, kind, option, active, disabled, onClick } = props
+  const { text, recommended } = splitRecommendedOption(option.label)
+  return (
+    <button
+      type="button"
+      role={kind}
+      aria-checked={active}
+      disabled={disabled}
+      className={`ntr-elicit-option${active ? ' is-selected' : ''}`}
+      onClick={onClick}
+    >
+      <span
+        className={`ntr-elicit-indicator is-${kind === 'radio' ? 'radio' : 'check'}${active ? ' is-selected' : ''}`}
+        aria-hidden="true"
+      />
+      <span className="ntr-elicit-option-body">
+        <span className="ntr-elicit-option-label">
+          <span>{text}</span>
+          {recommended && (
+            <>
+              {' '}
+              <span className="ntr-elicit-rec-badge">{acp.label('推荐', 'Recommended')}</span>
+            </>
+          )}
+        </span>
+        {option.description !== undefined && (
+          <span className="ntr-elicit-option-desc">{option.description}</span>
+        )}
+      </span>
+    </button>
+  )
+}
+
 function ElicitationFieldRow(props: {
+  acp: AcpStore
   field: ElicitationFieldView
+  companionTo?: ElicitationFieldView
   value: string | boolean | string[] | undefined
   disabled: boolean
   onChange: (value: string | boolean | string[]) => void
 }) {
-  const { field, value, disabled, onChange } = props
+  const { acp, field, companionTo, value, disabled, onChange } = props
 
   if (field.kind === 'boolean') {
     const checked = value === true
@@ -196,25 +315,17 @@ function ElicitationFieldRow(props: {
         </div>
         {field.description !== undefined && <div className="ntr-elicit-field-desc">{field.description}</div>}
         <div className="ntr-elicit-options">
-          {field.options.map(option => {
-            const active = selected === option.value
-            return (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={disabled}
-                className={`ntr-elicit-option${active ? ' is-selected' : ''}`}
-                onClick={() => { onChange(option.value) }}
-              >
-                <span className="ntr-elicit-option-label">{option.label}</span>
-                {option.description !== undefined && (
-                  <span className="ntr-elicit-option-desc">{option.description}</span>
-                )}
-              </button>
-            )
-          })}
+          {field.options.map(option => (
+            <ElicitationOptionButton
+              key={option.value}
+              acp={acp}
+              kind="radio"
+              option={option}
+              active={selected === option.value}
+              disabled={disabled}
+              onClick={() => { onChange(option.value) }}
+            />
+          ))}
         </div>
       </div>
     )
@@ -236,25 +347,17 @@ function ElicitationFieldRow(props: {
         </div>
         {field.description !== undefined && <div className="ntr-elicit-field-desc">{field.description}</div>}
         <div className="ntr-elicit-options">
-          {field.options.map(option => {
-            const active = selected.includes(option.value)
-            return (
-              <button
-                key={option.value}
-                type="button"
-                role="checkbox"
-                aria-checked={active}
-                disabled={disabled}
-                className={`ntr-elicit-option${active ? ' is-selected' : ''}`}
-                onClick={() => { toggle(option.value) }}
-              >
-                <span className="ntr-elicit-option-label">{option.label}</span>
-                {option.description !== undefined && (
-                  <span className="ntr-elicit-option-desc">{option.description}</span>
-                )}
-              </button>
-            )
-          })}
+          {field.options.map(option => (
+            <ElicitationOptionButton
+              key={option.value}
+              acp={acp}
+              kind="checkbox"
+              option={option}
+              active={selected.includes(option.value)}
+              disabled={disabled}
+              onClick={() => { toggle(option.value) }}
+            />
+          ))}
         </div>
       </div>
     )
@@ -269,18 +372,20 @@ function ElicitationFieldRow(props: {
         : field.format === 'date'
           ? 'date'
           : 'text'
+  const copy = companionFieldCopy(acp, field, companionTo)
 
   return (
-    <label className="ntr-elicit-field">
+    <label className={`ntr-elicit-field${companionTo !== undefined ? ' ntr-elicit-field-companion' : ''}`}>
       <span className="ntr-elicit-field-label">
-        {field.title}
+        {copy.label}
         {field.required && <span className="ntr-elicit-required">*</span>}
       </span>
-      {field.description !== undefined && <span className="ntr-elicit-field-desc">{field.description}</span>}
+      {copy.description !== undefined && <span className="ntr-elicit-field-desc">{copy.description}</span>}
       <input
         type={inputType}
         className="ntr-elicit-input"
         value={typeof value === 'string' ? value : ''}
+        placeholder={copy.placeholder}
         disabled={disabled}
         step={field.kind === 'integer' ? 1 : field.kind === 'number' ? 'any' : undefined}
         min={field.minimum}

@@ -8,7 +8,7 @@
 import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ElicitationDock } from '../src/client/elicitation-dock.tsx'
+import { ElicitationAskCard, ElicitationDock } from '../src/client/elicitation-dock.tsx'
 import type { AcpStore, PendingElicitation, UiState } from '../src/client/store.ts'
 
 afterEach(cleanup)
@@ -312,5 +312,119 @@ describe('ElicitationDock', () => {
       action: 'accept',
       content: { q1: '1', q2_other: 'custom 2' },
     })
+  })
+
+  it('localizes boilerplate agent header, suppresses redundant *_other echo, and turns (Recommended) into a badge', () => {
+    const respond = vi.fn(async () => undefined)
+    const snapshot = {
+      elicitations: [
+        {
+          requestId: 'req-zh',
+          sessionId: 's1',
+          dshSessionId: 'chat-1',
+          message: 'The agent has 3 questions.',
+          fields: [
+            {
+              name: 'q1',
+              kind: 'single-select',
+              title: '是否同步更新参数说明？',
+              required: false,
+              options: [
+                { value: '1', label: '(Recommended) 同步改写工具描述' },
+                { value: '2', label: '只改后端默认解析' },
+              ],
+            },
+            {
+              name: 'q1_other',
+              kind: 'string',
+              title: 'Other',
+              description: 'Optional free-form answer to: 是否同步更新参数说明？',
+              required: false,
+            },
+            {
+              name: 'q2',
+              kind: 'string',
+              title: 'Second',
+              required: false,
+            },
+          ],
+        },
+      ],
+    } as unknown as UiState
+    const acp = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => undefined,
+      label: (zh: string) => zh,
+      respondElicitation: respond,
+    } as unknown as AcpStore
+
+    render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    expect(screen.getByText('智能体提问')).toBeTruthy()
+    expect(screen.queryByText('The agent has 3 questions.')).toBeNull()
+    expect(screen.getByText('问题 1 / 2')).toBeTruthy()
+    expect(screen.getByText('同步改写工具描述')).toBeTruthy()
+    expect(screen.getByText('推荐')).toBeTruthy()
+    expect(screen.getByLabelText('其他补充（可选）')).toBeTruthy()
+    expect(screen.queryByText(/Optional free-form answer to:/)).toBeNull()
+  })
+
+  it('preserves title, message, and description when distinct, handles trailing (Recommended), and keeps custom *_other copy', () => {
+    const { acp } = fakeStore([
+      {
+        requestId: 'req-edge',
+        sessionId: 's1',
+        dshSessionId: 'chat-1',
+        title: '   ',
+        message: 'The agent has 2 questions.',
+        description: 'Review both items carefully.',
+        fields: [
+          {
+            name: 'targets',
+            kind: 'multi-select',
+            title: 'Targets',
+            required: false,
+            options: [
+              { value: 'a', label: 'Alpha (Recommended)' },
+              { value: 'b', label: '(Recommended)   ' },
+            ],
+          },
+          {
+            name: 'targets_other',
+            kind: 'string',
+            title: 'Extra Target',
+            description: 'Comma-separated hostnames.',
+            required: false,
+          },
+        ],
+      },
+    ])
+
+    render(createElement(ElicitationAskCard, { acp, elicitation: acp.getSnapshot().elicitations[0]! }))
+    expect(screen.getByText('Agent questions')).toBeTruthy()
+    expect(screen.getByText('Review both items carefully.')).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Alpha Recommended' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: '(Recommended)' })).toBeTruthy()
+    expect(screen.getByText('Extra Target')).toBeTruthy()
+    expect(screen.getByLabelText(/^Extra Target/)).toBeTruthy()
+    expect(screen.getByText('Comma-separated hostnames.')).toBeTruthy()
+  })
+
+  it('renders both non-boilerplate message and description when title is set', () => {
+    const { acp } = fakeStore([
+      {
+        requestId: 'req-both',
+        sessionId: 's1',
+        dshSessionId: 'chat-1',
+        title: 'Deploy Approval',
+        message: 'Check rollout window',
+        description: 'Applies to production cluster.',
+        fields: [],
+      },
+    ])
+
+    render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    expect(screen.getByText('Deploy Approval')).toBeTruthy()
+    expect(screen.getByText('Check rollout window')).toBeTruthy()
+    expect(screen.getByText('Applies to production cluster.')).toBeTruthy()
   })
 })
