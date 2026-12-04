@@ -81,6 +81,7 @@
 - resume 失败必须把记录 park 回 released map 并重新广播 `session/released`。
 - `resumeSession` 以 inflight promise 去重并发调用。
 - `loadSession` capability 检查必须在 `ensureReady` 之后：`releaseAll` 会清空旧 `initResult`，capability 只能来自新进程的 initialize。
+- **进程工作目录**：`delegatedChild` 会话取它自己的 `session.cwd`，其余取 `chatWorkspaceRoot(sessionWorkspace, dshSessionId)`——不是无条件取宿主 workspace 投影：委派子会话在自己的目录里工作，而投影对子会话回报的是**父**工作区。`session/load` 的 cwd 救不了这件事——有的 agent（实测 codebuddy）按**进程** cwd 定位自己的 project 与 transcript、根本不看 load 的 cwd，于是 resume 读到空会话并**返回成功**（`SessionStore.audit … materialize_empty … sourceState:"not_found"`），插件侧看不到任何失败，用户只看到子智能体「失忆」。该标记在建会话（宿主给了 `workspaceOverride`）时落盘成 `chatSessions.delegatedChild`，fork 会继承它，所以重启也不丢。
 
 **聊天面的四轴写入不走这条恢复**：composer 的 `session/chat-mode-set` / `chat-model-set` / `chat-effort-set` / `chat-config-set` 对 released 会话**只记录选择、绝不唤醒进程**（用户决策 2026-10-30，与释放横幅「只在发消息或点按钮时回来」同一哲学），选择由 `applyChatChoice` 在下一次恢复（下一条消息或横幅按钮）时统一应用。`setChatSessionMode` 曾是四轴里唯一先 resume 的（「模式切换本身就是把 agent 拉回来的理由」），已收回——挂起就是挂起。显示侧 released 行必须让位给 pick（`describeRoute` / `modeInForce`），否则提前切换看起来像死控件。→ [ui.md §3](./ui.md)
 

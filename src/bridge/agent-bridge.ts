@@ -1175,6 +1175,9 @@ export class AgentBridge {
         activeToolCalls: new Set(),
         transcript: new Transcript(this.transcriptMax),
         dshSessionId,
+        // A fork continues in the same directory, so it carries the child's
+        // process-directory rule (see `LiveSession.delegatedChild`).
+        ...(parent.delegatedChild === true ? { delegatedChild: true as const } : {}),
         ...(result.modes !== undefined && result.modes !== null
           ? {
             modes: {
@@ -1419,7 +1422,13 @@ export class AgentBridge {
       // is what the resumed process must RUN in, or an agent that reads its
       // workspace from its own cwd would come back in the plugin's sandbox.
       const workspaceRoot = chatWorkspaceRoot(this.sessionWorkspace?.(), session.dshSessionId)
-      await this.ensureReady(workspaceRoot)
+      // ...but the host projection is not always this conversation's directory:
+      // a delegated child works in its own `cwd` while the projection reports the
+      // PARENT's workspace, and agents can key their whole project scope on the
+      // directory the PROCESS started in — resuming them elsewhere silently opens
+      // an EMPTY agent-side session that still answers "success".
+      const processCwd = session.delegatedChild === true ? session.cwd : workspaceRoot
+      await this.ensureReady(processCwd)
       // The CONNECTION first: a teardown that landed during the start leaves no
       // `initResult` either, and reporting that as `resume_unsupported` would
       // blame the agent for a capability it may well have. "The bridge is not
@@ -1431,7 +1440,10 @@ export class AgentBridge {
       if (this.initResult?.agentCapabilities?.loadSession !== true) {
         throw new AcpError('resume_unsupported', `acp: agent "${this.def.id}" does not advertise the loadSession capability; start a new session`)
       }
-      const resolved = resolveSessionCwd(this.def, session.cwd, p => realpathSync(p), workspaceRoot === undefined ? [] : [workspaceRoot])
+      // Trust what creation trusted (own cwd / DSH workspace), not just the
+      // current host projection: narrowed roots must not deny an existing cwd.
+      const trustedRoots = [workspaceRoot, processCwd].filter((root): root is string => root !== undefined && root !== '')
+      const resolved = resolveSessionCwd(this.def, session.cwd, p => realpathSync(p), trustedRoots)
       // Replay arrives as brand-new updates, so the transcript restarts too;
       // seq keeps meaning "position in the current epoch". What the buffer held
       // is now the agent's to replay — remember that there IS history before

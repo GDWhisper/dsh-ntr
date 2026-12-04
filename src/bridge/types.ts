@@ -383,6 +383,13 @@ export interface PersistedChatSession {
   agentId: string
   dshSessionId: string
   cwd: string
+  /**
+   * This conversation is a delegated `acp-local` child: its agent process must
+   * resume in the conversation's own `cwd` instead of the workspace the host
+   * projects for it. See `LiveSession.delegatedChild` for why the marker (not
+   * the path) is the durable piece.
+   */
+  delegatedChild?: true
   title?: string
   modelId?: string
   reasoningEffort?: string

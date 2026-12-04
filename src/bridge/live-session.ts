@@ -121,6 +121,28 @@ export interface LiveSession {
    */
   dshSessionId?: string
   /**
+   * This conversation is a delegated `acp-local` child, so its agent PROCESS
+   * belongs in the conversation's OWN cwd (which is wherever the delegation put
+   * it), never in the workspace the host projects for it.
+   *
+   * Why it must be durable, and why it is a marker rather than a path: a
+   * delegated child session is created under a host `workspaceOverride`
+   * (`SubagentRouteBinder` reads `workingDirectory`), and that projection later
+   * reports the PARENT's workspace for the child — the plugin's runtime child
+   * index is the only thing that remembers the difference, and it is empty after
+   * a host restart. Agents such as codebuddy derive their ENTIRE project scope —
+   * the transcript store included — from the directory the PROCESS was started
+   * in, and they ignore `session/load`'s cwd, so a resume in the parent's
+   * workspace silently opens an EMPTY agent-side session (`materialize_empty …
+   * sourceState:"not_found"`) while the view still shows the old conversation.
+   *
+   * The path itself is NOT duplicated here: `cwd` already is the delegated
+   * directory (creation put it there and `chatSessions.cwd` persists it). This
+   * field only says "the host projection must not decide this session's process
+   * directory" — persisted with the chat record so a restart cannot lose it.
+   */
+  delegatedChild?: true
+  /**
    * Delegation-only session policy (`acp_delegate` external leaf and
    * `acp-local` child); absent = use the bridge-level approval knobs.
    * Local children set it before each prompt according to the current sender.

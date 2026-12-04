@@ -12,7 +12,7 @@
 
 两者不对称：统一接口**不得**把 CodeBuddy 的回合语义拖进观察型适配器。行为契约见 [protocol.md §6.3 / §6.4](./protocol.md)、落盘见 [state.md §1](./state.md)、明细 UI 见 [ui.md §4.3](./ui.md)。
 
-**边界：`acp_delegate` 不属本家族**。宿主工具委派走原生子代理链：默认 `acp` external leaf，`continuable:true` 时走 `acp-local` local child（`src/bridge/acp-local-provider.ts` / `subagent-route-binder.ts` / `delegate-policy.ts` / `acp-child-lifecycle.ts` / `agent-message-forward.ts` / `acp-child-watchdog.ts`，[architecture.md §5](./architecture.md)）。两者都不写 `subagents/record`、不进下方接缝表、不适用第三家抽取触发器；local 的目录/Team/结算归宿主，NTR 只写 conversation binding、会话级 policy、prompt 预算与运行期 child 验证视图（workspace/admission/audit），不建第二 catalog。native 迁移对 CodeBuddy / agy 的 worker 管线**零改动**。
+**边界：`acp_delegate` 不属本家族**。宿主工具委派走原生子代理链：默认 `acp` external leaf，`continuable:true` 时走 `acp-local` local child（`src/bridge/acp-local-provider.ts` / `subagent-route-binder.ts` / `delegate-policy.ts` / `acp-child-lifecycle.ts` / `agent-message-forward.ts` / `acp-child-watchdog.ts`，[architecture.md §5](./architecture.md)）。两者都不写 `subagents/record`、不进下方接缝表、不适用第三家抽取触发器；local 的目录/Team/结算归宿主，NTR 只写 conversation binding、会话级 policy、prompt 预算与运行期 child 验证视图（workspace/admission/audit），不建第二 catalog。其中「该会话是委派子会话」这一位会随 chat 记录落盘成 `chatSessions.delegatedChild`（冷恢复要按它选进程目录；目录不另存，`cwd` 即是），其余仍只在运行期。native 迁移对 CodeBuddy / agy 的 worker 管线**零改动**。
 
 ## 2. 现行纪律（保持）
 

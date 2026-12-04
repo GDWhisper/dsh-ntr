@@ -74,6 +74,10 @@ export class SessionBootService {
     // The parked record belongs to the holder it was parked on (A1); resuming
     // on any other process would open the same session twice.
     const bridge = this.host.bridgeRegistry.bridgeForSession(target)
+    // Same pre-resume fix-up as the lazy path: a child record from before this
+    // marker existed still knows its directory, and the marker must be on the
+    // record before the resume reads it (see `LiveSession.delegatedChild`).
+    if (this.host.workspaceOverride?.(dshSessionId) !== undefined) target.delegatedChild = true
     const resumed = await bridge.resumeSession(target)
     // Chat-side rebind + pick re-application, verbatim the lazy path's: the
     // freshly loaded session comes back at the agent's defaults, so the
@@ -149,6 +153,11 @@ export class SessionBootService {
         ?? (dshSessionId === undefined
           ? this.host.bridgeRegistry.bridge(agentId)
           : this.host.bridgeRegistry.bridgeFor(agentId, { kind: 'chat', dshSessionId }))
+      // A child record written before this marker existed (or one whose runtime
+      // index is still warm) must not lose its directory on THIS resume: the
+      // resume decides the process directory from the marker, so it has to be on
+      // the record BEFORE `session/load` (see `LiveSession.delegatedChild`).
+      if (this.host.workspaceOverride?.(dshSessionId) !== undefined) existing.delegatedChild = true
       const resumed = await resumeBridge.resumeSession(existing)
       // Rebind explicitly: a resume keeps the record's identity, but the chat
       // session id is what the conversation's permission card addresses.
@@ -180,7 +189,8 @@ export class SessionBootService {
     // with that path while its Read/Glob/Bash cannot see the user's project.
     // That root is trusted on top of the agent's own roots for this session
     // only (see `chatWorkspaceRoot`); the fallback is the configured cwd.
-    const workspaceRoot = this.host.workspaceOverride?.(dshSessionId) ?? chatWorkspaceRoot(this.host.workspaceResolver(), dshSessionId)
+    const workspaceOverride = this.host.workspaceOverride?.(dshSessionId)
+    const workspaceRoot = workspaceOverride ?? chatWorkspaceRoot(this.host.workspaceResolver(), dshSessionId)
     // What the composer is showing right now. Must be read BEFORE `session/new`:
     // creating the session absorbs its defaults into the catalog, which would
     // overwrite exactly the values the user saw and bring back "displayed one
@@ -201,6 +211,10 @@ export class SessionBootService {
     // Absent for `/acp`-RPC sessions and for adapter calls without a chat
     // session; their permission cards are addressed by the ACP session only.
     session.dshSessionId = dshSessionId
+    // The host read this directory from a runtime index; remember that the
+    // session is a delegated child so a resume AFTER a restart keeps starting
+    // the process in `session.cwd` (see `LiveSession.delegatedChild`).
+    if (workspaceOverride !== undefined) session.delegatedChild = true
     this.host.initLateOutputState(session)
     this.host.registry.putSession(session)
     // Turn the displayed defaults into this conversation's pick, so the first

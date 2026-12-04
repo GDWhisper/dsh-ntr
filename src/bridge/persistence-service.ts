@@ -332,9 +332,9 @@ export class PersistenceService {
       if (typeof dshSessionId !== 'string' || dshSessionId === '') continue
       if (typeof cwd !== 'string') continue
       if (!defs.has(agentId)) continue
-      const { title, modelId, reasoningEffort, modes, usage, burst, hasHistory, releaseCause, releaseReason, releasedAt } = record as {
+      const { title, modelId, reasoningEffort, modes, usage, burst, hasHistory, releaseCause, releaseReason, releasedAt, delegatedChild } = record as {
         title?: unknown; modelId?: unknown; reasoningEffort?: unknown; modes?: unknown; usage?: unknown; burst?: unknown; hasHistory?: unknown
-        releaseCause?: unknown; releaseReason?: unknown; releasedAt?: unknown
+        releaseCause?: unknown; releaseReason?: unknown; releasedAt?: unknown; delegatedChild?: unknown
       }
       sessions.push({
         sessionId,
@@ -342,6 +342,7 @@ export class PersistenceService {
         agentId,
         dshSessionId,
         cwd,
+        ...(delegatedChild === true ? { delegatedChild: true as const } : {}),
         ...(typeof title === 'string' && title !== '' ? { title } : {}),
         ...(typeof modelId === 'string' && modelId !== ''
           ? { modelId, ...(splitAdapterModelId(modelId).choice === undefined ? {} : { choice: splitAdapterModelId(modelId).choice }) }
