@@ -212,6 +212,12 @@ describe('acp_delegate registration shell selection', () => {
     // Nothing else kept the old ban from creeping back; this does.
     expect(definition.description).not.toMatch(/(must|have to) end (this )?turn (immediately |right )?after dispatch/)
     expect(definition.description).not.toContain('outranks any native subagent/delegation tool')
+    // The continuable sentence states the IMPLEMENTED behaviour (cancel and
+    // reopen with the partial output); the old "busy follow-ups are refused,
+    // never queued" made callers skip a follow-up that actually works.
+    expect(definition.description).toContain('interrupts the running turn and reopens it')
+    expect(definition.description).toContain('turn_in_flight')
+    expect(definition.description).not.toContain('never queued')
     expect(definition.output?.schema.required).toEqual(['kind'])
     const value = await definition.execute({ task: 'x', agent: 'alpha' }, execWithAgent) as unknown as AcpDelegateAsyncOutput
     expect(value).toEqual({ kind: 'activation', name: 'agent-1', agent: 'alpha' })
@@ -227,6 +233,10 @@ describe('acp_delegate registration shell selection', () => {
     const definition = acpDelegateToolDefinition({ guidance: 'on', mode: 'native', execute: async () => ({ kind: 'activation', name: 'agent-1', agent: 'alpha' }) })
     expect(definition.output.render({}, { kind: 'activation', name: 'agent-1', agent: 'alpha' }))
       .toEqual([{ type: 'text', text: `Delegated to ACP agent alpha: subagent agent-1 has started running in the background. You can keep working on disjoint work; when nothing is left but waiting, end this turn and the host delivers its answer to this session as a notice once it finishes. ${DELEGATE_NOT_POLLABLE_NOTE}, so do not sit and wait.` }])
+    // The continuable receipt repeats the follow-up contract the caller learns
+    // from the description — a busy one REPLACES the running turn.
+    expect(definition.output.render({}, { kind: 'activation', name: 'agent-1', agent: 'alpha', continuable: true }))
+      .toEqual([{ type: 'text', text: 'Delegated to ACP agent alpha: local subagent agent-1 has started and appears in list_agents; follow-ups reuse the same ACP session. One sent while it is busy interrupts the running turn and reopens it with whatever that turn had already produced (it replaces the turn, it does not queue); until the first turn has shown anything the follow-up is refused with turn_in_flight.' }])
     expect(definition.output.render({}, { kind: 'error', error: 'ACTIVATION_LIMIT_REACHED: full' }))
       .toEqual([{ type: 'text', text: 'acp_delegate failed: ACTIVATION_LIMIT_REACHED: full' }])
     expect(definition.output.render({}, undefined)).toEqual([{ type: 'text', text: '' }])

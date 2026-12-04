@@ -178,7 +178,7 @@ export const NATIVE_BASE_DESCRIPTION = 'Hand one self-contained task to a config
   + 'After dispatching you can keep working on disjoint work (do not edit the same files it edits; review the diff and run tests before merging); when nothing is left but waiting, end this turn '
   + 'and the host delivers the settlement notice and starts the next one. ' + DELEGATE_NOT_POLLABLE_NOTE + ', so do not sit and wait. '
   + 'This is a one-shot delegation by default: no follow-up chat, so delegate again to add instructions. '
-  + 'Set continuable=true for a local child that appears in list_agents and accepts idle follow-up messages; busy follow-ups are refused, never queued.'
+  + 'Set continuable=true for a local child that appears in list_agents and takes follow-up messages: one sent while it is busy interrupts the running turn and reopens it with whatever that turn had already produced, so it REPLACES the turn instead of queueing behind it; until the first turn has shown anything the follow-up is refused with turn_in_flight.'
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -309,7 +309,7 @@ export function acpDelegateToolDefinition(opts: {
           if (row.kind === 'activation') {
             const note = typeof row.note === 'string' && row.note !== '' ? `${row.note} ` : ''
             if (row.continuable === true) {
-              return [{ type: 'text', text: `${note}Delegated to ACP agent ${String(row.agent ?? '')}: local subagent ${String(row.name ?? '')} has started. It appears in list_agents; send follow-up only while idle. Busy follow-ups are refused, never queued.` }]
+              return [{ type: 'text', text: `${note}Delegated to ACP agent ${String(row.agent ?? '')}: local subagent ${String(row.name ?? '')} has started and appears in list_agents; follow-ups reuse the same ACP session. One sent while it is busy interrupts the running turn and reopens it with whatever that turn had already produced (it replaces the turn, it does not queue); until the first turn has shown anything the follow-up is refused with turn_in_flight.` }]
             }
             // The receipt repeats the not-pollable note on purpose: it is read
             // at the exact moment a caller decides how to wait, which is where
