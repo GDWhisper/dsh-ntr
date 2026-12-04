@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, delegateCwdFence, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, InteropMcpHttpServer, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropAccessGate, delegateCwdFence, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -516,6 +516,32 @@ export function apply(ctx: Context, config?: unknown): void {
     routeBinder.dispose()
     childPolicy.dispose()
   }, 'dsh-ntr: acp local continuable children')
+  const interopAccess = createInteropAccessGate({
+    tokens: manager.interopTokens,
+    defOf: agentId => manager.defOf(agentId),
+    getCtxService: name => { try { return typeof ctx.get === 'function' ? ctx.get(name as never) : undefined } catch { return undefined } },
+    probeSubagents: () => probeSubagents() as ReturnType<Parameters<typeof createInteropAccessGate>[0]['probeSubagents']>,
+  })
+  const interopHttp = new InteropMcpHttpServer({
+    serverInfo: { name: 'dsh-acp-interop', version: PLUGIN_VERSION || '0.0.0' },
+    authenticateToken: token => interopAccess.authenticateToken(token),
+    listTools: token => {
+      const verdict = interopAccess.authorizeCall(token, false)
+      return verdict.ok ? [] : []
+    },
+    callTool: async (token, params) => {
+      const verdict = interopAccess.authorizeCall(token, true)
+      if (!verdict.ok) return { content: [{ type: 'text', text: verdict.reason }], isError: true }
+      return { content: [{ type: 'text', text: `interop: tool "${params.name}" is not yet registered` }], isError: true }
+    },
+  })
+  manager.setInteropMcpUrl(async () => (await interopHttp.ensureStarted()).url)
+
+  ctx.effect(() => () => {
+    manager.setInteropMcpUrl(undefined)
+    return interopHttp.stop().catch(() => { /* server teardown never throws */ })
+  }, 'dsh-ntr: acp chat-interop mcp server')
+
   // Registration lifecycle: this initial sync is the REAL first registration
   // (the manager's boot replay ran before the seam was wired); unload / HMR
   // disposes the tool insertion and every force mask. Late tools / agents

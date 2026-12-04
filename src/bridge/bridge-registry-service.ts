@@ -59,6 +59,10 @@ export interface BridgeRegistryHost {
   disposeTurnStreamsOf(match: (controller: TurnStreamController) => boolean): void
   /** Clear the stall watchdog's scan timer (host shutdown only). */
   disarmStallTimer(): void
+  /** Revoke all chat-interop caller tokens bound to `agentId`. */
+  revokeInteropAgent?(agentId: string): void
+  /** Revoke all chat-interop caller tokens (host shutdown). */
+  revokeAllInterop?(): void
 }
 
 /** Routes host session ids to their owning bridge. */
@@ -405,6 +409,7 @@ export class BridgeRegistryService {
     // that no bridge serves (the next prompt would fail on a dead
     // `acpSessionId`).
     this.stoppingAgents.set(agentId, (this.stoppingAgents.get(agentId) ?? 0) + 1)
+    this.host.revokeInteropAgent?.(agentId)
     try {
       // A1 gives one agent several processes; collect every one of them first so
       // the teardown covers the whole set instead of the old single slot. The
@@ -500,6 +505,7 @@ export class BridgeRegistryService {
    */
   async shutdownAll(): Promise<void> {
     this.host.disarmStallTimer()
+    this.host.revokeAllInterop?.()
     this.host.disposeTurnStreamsOf(() => true)
     // NOT cleared before the shutdown: `persistAgents` (called from
     // `parkSessions`) writes the parked records out of the session registry, and

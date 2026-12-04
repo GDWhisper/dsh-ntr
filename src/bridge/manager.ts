@@ -84,6 +84,7 @@ import type { ChildPromptAdmission } from '../impl/interop-contract.ts'
 import type { AgentMessageForward } from './agent-message-forward.ts'
 import { AcpChildTurnWatchdog } from './acp-child-watchdog.ts'
 import { LocalChildRepromptService } from './local-child-reprompt.ts'
+import { InteropTokenStore, createInteropBridgeSeam } from './interop-mcp-tokens.ts'
 import type { AcpChildPolicyService } from './delegate-policy.ts'
 
 /** Routes host session ids to their owning bridge. */
@@ -98,6 +99,9 @@ export class BridgeManager {
     return this.bridgeRegistry.bridgeScopes
   }
   private readonly defsMap = new Map<string, AcpAgentDef>()
+  /** In-memory root-session bearer tokens for built-in `dsh-acp-interop`. */
+  readonly interopTokens = new InteropTokenStore()
+  private interopUrlEnsurer?: () => Promise<string | undefined>
   /** Model catalog + probe cluster; owns the catalog file and fork capability cache. */
   private readonly catalog: ModelCatalogService
   /** Official `agy usage --json` reads; account quota is agent-scoped, never session usage. */ private readonly usage: AgyUsageService
@@ -345,6 +349,8 @@ export class BridgeManager {
       registry: this.registry,
       disposeTurnStreamsOf: match => { this.disposeTurnStreamsOf(match) },
       disarmStallTimer: () => { this.watchdog.disarmStallTimer() },
+      revokeInteropAgent: agentId => { this.interopTokens.revokeAgent(agentId) },
+      revokeAllInterop: () => { this.interopTokens.revokeAll() },
     })
     // The `/acp` RPC face (see `BridgeRpcService`) needs the process table,
     // the turn-stream index, the session records and the stalled-turn reclaim
@@ -587,36 +593,21 @@ export class BridgeManager {
       // agy dispatch tracking shares the late-output agent probe (production:
       // the launch command line; tests: the injected seam).
       if (this.lateOutput.isAgentFor(session.agentId)) this.subagents.trackAgyDispatch(session, update)
-    }, () => this.settings.sessionMcpContext(), scope)
+    }, () => this.settings.sessionMcpContext(), scope, createInteropBridgeSeam(this.interopTokens, () => this.interopUrlEnsurer))
   }
+
+  /** Configured agent definition by id (used by `InteropMcpAccessGate`). */
+  defOf(agentId: string): AcpAgentDef | undefined { return this.defsMap.get(agentId) }
+  /** Register the host loopback HTTP MCP endpoint url ensurer for `dsh-acp-interop`. */
+  setInteropMcpUrl(ensurer?: () => Promise<string | undefined>): void { this.interopUrlEnsurer = ensurer }
 
   /**
    * Let the host resolve a chat session's workspace root — the sidebar's
    * selected workspace, which the agent's session and its process both run in.
-   * Absent resolver → every chat session falls back to the agent's configured
-   * cwd (`~/.dsh/dsh-ntr/workspaces`), which is the right answer for `/acp`-RPC
-   * sessions and headless deployments.
    */
-  setSessionWorkspaceResolver(resolver?: SessionWorkspaceResolver): void {
-    this.sessionWorkspaceResolver = resolver
-  }
-
-  /**
-   * Set the attachment service or context used to resolve image attachments in user prompts.
-   */
-  setAttachmentResolver(resolver?: unknown): void {
-    this.attachmentResolver = resolver
-  }
-
-  /**
-   * Wire the ACP-mode probe: given a DSH session id, report whether that
-   * session runs the ACP agent preset. The host half reads it back from the
-   * session log (`sessionAgentPreset`); an absent resolver means the browser
-   * falls back to its own session-list rows.
-   */
-  setAcpModeResolver(resolver?: AcpModeResolver): void {
-    this.choices.setAcpModeResolver(resolver)
-  }
+  setSessionWorkspaceResolver(resolver?: SessionWorkspaceResolver): void { this.sessionWorkspaceResolver = resolver }
+  setAttachmentResolver(resolver?: unknown): void { this.attachmentResolver = resolver }
+  setAcpModeResolver(resolver?: AcpModeResolver): void { this.choices.setAcpModeResolver(resolver) }
 
   /**
    * Optional host integration: report a detached ACP worker as an EXTERNAL

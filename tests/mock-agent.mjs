@@ -433,13 +433,11 @@ const app = agent({ name: 'mock-acp-agent' })
     protocolVersion: PROTOCOL_VERSION,
     agentCapabilities: {
       loadSession: process.env.MOCK_NO_LOAD !== '1',
-      sessionCapabilities: {
-        close: {},
-        // Opt-in: advertising the UNSTABLE fork bit unconditionally would let a
-        // fork-naive host ask an agent that never implemented it.
-        ...(process.env.MOCK_FORK === '1' ? { fork: {} } : {}),
-      },
+      // Opt-in: advertising the UNSTABLE fork bit unconditionally would let a
+      // fork-naive host ask an agent that never implemented it.
+      sessionCapabilities: { close: {}, ...(process.env.MOCK_FORK === '1' ? { fork: {} } : {}) },
       promptCapabilities: { image: process.env.MOCK_IMAGE === '1', audio: false, embeddedContext: false },
+      ...(process.env.MOCK_MCP_HTTP === '1' ? { mcpCapabilities: { http: true } } : {}),
     },
     agentInfo: { name: 'mock-acp-agent', title: 'Mock ACP Agent', version: '0.0.1' },
     authMethods: [],

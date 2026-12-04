@@ -1,7 +1,9 @@
 import { fileURLToPath } from 'node:url'
 
-import type { McpServer, McpServerHttp, McpServerSse, McpServerStdio } from '@agentclientprotocol/sdk'
+import type { InitializeResponse, McpServer, McpServerHttp, McpServerSse, McpServerStdio } from '@agentclientprotocol/sdk'
 import type { AcpAgentDef, AcpMcpServerDef } from '../protocol.ts'
+import type { BridgeScope } from './identity.ts'
+import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { pluginStateDir } from './state-paths.ts'
 
 /**
@@ -10,6 +12,49 @@ import { pluginStateDir } from './state-paths.ts'
  * collision key the merger checks before appending anything.
  */
 export const DSH_SKILLS_MCP_NAME = 'dsh-skills'
+
+/** Reserved name of the built-in DSH chat-interop MCP server. */
+export const DSH_INTEROP_MCP_NAME = 'dsh-acp-interop'
+
+/**
+ * Live per-session credentials + endpoint for injecting `dsh-acp-interop`.
+ * Only attached to isolated root NTR chat processes (`{ kind: 'chat' }`) when
+ * `def.allowChatDelegate === true`.
+ */
+export interface InteropMcpLiveTarget {
+  readonly url: string
+  readonly token: string
+  readonly httpSupported: boolean
+}
+
+export function mergeSessionMcpContext(
+  live: boolean | SessionMcpLiveContext | undefined,
+  interop: InteropMcpLiveTarget | undefined,
+): boolean | SessionMcpLiveContext | undefined {
+  if (interop === undefined) return live
+  if (typeof live === 'boolean') return { skills: live, interop }
+  return { ...(live ?? { skills: false }), interop }
+}
+
+/** Issue a scoped caller token ONLY when `scope` is an isolated root `{ kind: 'chat' }` with `allowChatDelegate`. */
+export async function prepareRootInteropMcp(
+  def: Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
+  scope: BridgeScope,
+  initResult: InitializeResponse | undefined,
+  seam: InteropMcpBridgeSeam | undefined,
+  dshSessionId: string | undefined,
+  delegatedChild: boolean | undefined,
+): Promise<{ target?: InteropMcpLiveTarget; issuedTokenHash?: string }> {
+  if (seam === undefined || scope.kind !== 'chat' || delegatedChild === true || def.allowChatDelegate !== true) return {}
+  if (typeof dshSessionId !== 'string' || dshSessionId === '') return {}
+  const url = await seam.ensureUrl()
+  if (url === undefined) return {}
+  const { token, tokenHash } = seam.issueToken(dshSessionId, def.id)
+  return {
+    target: { url, token, httpSupported: initResult?.agentCapabilities?.mcpCapabilities?.http === true },
+    issuedTokenHash: tokenHash,
+  }
+}
 
 /**
  * Live per-request MCP context read by `AgentBridge.mcpServersForSession`.
@@ -20,6 +65,7 @@ export interface SessionMcpLiveContext {
   skills: boolean
   shared?: readonly AcpMcpServerDef[]
   host?: readonly AcpMcpServerDef[]
+  interop?: InteropMcpLiveTarget
 }
 
 /**
@@ -52,6 +98,35 @@ export function dshSkillsMcpServer(): AcpMcpServerDef {
 }
 
 /**
+ * The built-in `dsh-acp-interop` server entry in normalized MCP shape:
+ * uses direct loopback Streamable HTTP when the agent advertises
+ * `mcpCapabilities.http === true`, falling back to `mcp/interop-bridge.mjs`
+ * stdio forwarding otherwise.
+ */
+export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerDef {
+  if (target.httpSupported) {
+    return {
+      name: DSH_INTEROP_MCP_NAME,
+      transport: 'http',
+      url: target.url,
+      headers: { Authorization: `Bearer ${target.token}` },
+    }
+  }
+  const bridgePath = fileURLToPath(new URL('../../mcp/interop-bridge.mjs', import.meta.url))
+  return {
+    name: DSH_INTEROP_MCP_NAME,
+    transport: 'stdio',
+    command: process.execPath,
+    args: [bridgePath],
+    env: {
+      DSH_NTR_INTEROP_URL: target.url,
+      DSH_NTR_INTEROP_TOKEN: target.token,
+      ELECTRON_RUN_AS_NODE: '1',
+    },
+  }
+}
+
+/**
  * The ONE runtime merger for the four session-creating requests (`session/new`,
  * the probe's `session/new`, `session/load`, `session/fork`).
  *
@@ -65,6 +140,7 @@ export function dshSkillsMcpServer(): AcpMcpServerDef {
  *   2. plugin-wide `shared` (`sharedMcpServers`)
  *   3. host-synced `hostSynced` (`ctx.mcpManager.config.servers`)
  *   4. built-in `dsh-skills` (when `skillsMcpEnabled`)
+ *   5. built-in `dsh-acp-interop` (ONLY when an isolated root chat provides `interop`)
  *
  * The result is a NEW array every time; input arrays, server objects and the
  * `AcpAgentDef` are never mutated, and merged entries exist only in the request
@@ -76,6 +152,7 @@ export function sessionMcpServers(
   builtin: AcpMcpServerDef = dshSkillsMcpServer(),
   shared?: readonly AcpMcpServerDef[],
   hostSynced?: readonly AcpMcpServerDef[],
+  interop?: InteropMcpLiveTarget,
 ): AcpMcpServerDef[] {
   const result: AcpMcpServerDef[] = []
   const seen = new Set<string>()
@@ -90,7 +167,13 @@ export function sessionMcpServers(
   append(defs)
   append(shared)
   append(hostSynced)
-  if (skillsMcpEnabled && !seen.has(builtin.name)) result.push(builtin)
+  if (skillsMcpEnabled && !seen.has(builtin.name)) {
+    seen.add(builtin.name)
+    result.push(builtin)
+  }
+  if (interop !== undefined && !seen.has(DSH_INTEROP_MCP_NAME)) {
+    result.push(dshInteropMcpServer(interop))
+  }
   return result
 }
 
@@ -112,6 +195,7 @@ export function resolveSessionMcp(
     dshSkillsMcpServer(),
     sharedOn ? ctx.shared : undefined,
     sharedOn ? ctx.host : undefined,
+    ctx.interop,
   )
 }
 

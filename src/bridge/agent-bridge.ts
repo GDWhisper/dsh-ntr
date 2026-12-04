@@ -1,15 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { dirname } from 'node:path'
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { Readable, Writable } from 'node:stream'
 import {
-  client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError,
+  client, methods, ndJsonStream, PROTOCOL_VERSION,
   type ClientConnection, type ContentBlock, type InitializeResponse, type McpServer,
   type PermissionOption, type RequestPermissionResponse, type SessionNotification, type SessionUpdate,
 } from '@agentclientprotocol/sdk'
 import {
   AcpError, ElicitationLedger, PermissionLedger, Transcript, childEnv, normalizeApprovalWindow,
-  normalizePromptUsage, parseCatalogOptions, permissionOptionWarning, permissionRequestFrame, pickQuestionDefault, randomUUID, resolveFsPath,
+  normalizePromptUsage, parseCatalogOptions, permissionOptionWarning, permissionRequestFrame, pickQuestionDefault, randomUUID,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
 import type { AcpTurnUsage, EventHub } from '../impl.ts'
@@ -43,18 +42,18 @@ import {
 import type { LiveSession } from './turn-stream.ts'
 import { assertLifecycle, beginTurnSlot, freshSessionFacts, hasPromptSlot, isSettling, lifecycleOf, markClosed, markLive, markParked, openTurnSlot, releasePromptSlot, settleTurnSlot } from './session-lifecycle.ts'
 import { applyDerivedSessionUpdate, permissionAskReason, snapshot } from './shape.ts'
-import { resolveSessionMcp, toAcpMcpServers, type SessionMcpLiveContext } from './mcp.ts'
+import { mergeSessionMcpContext, prepareRootInteropMcp, resolveSessionMcp, toAcpMcpServers, type InteropMcpLiveTarget, type SessionMcpLiveContext } from './mcp.ts'
+import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { DEFAULT_TUNING } from './tuning.ts'
 import {
-  FS_MAX_READ_BYTES,
-  FS_MAX_WRITE_BYTES,
   KILL_ESCALATION_DELAY_MS,
   SESSION_CLOSE_TIMEOUT_MS,
   SHUTDOWN_BUDGET_MS,
   STALE_START_KILL_BUDGET_MS,
   STDERR_TAIL_LINES,
   TEST_EXIT_GRACE_MS,
-  fsRequestError,
+  handleBridgeFsRead,
+  handleBridgeFsWrite,
 } from './agent-bridge-limits.ts'
 export { SHUTDOWN_BUDGET_MS, TEST_EXIT_GRACE_MS } from './agent-bridge-limits.ts'
 
@@ -266,6 +265,8 @@ export class AgentBridge {
     private readonly skillsMcpEnabled?: () => boolean | SessionMcpLiveContext,
     /** Process isolation scope this bridge owns (`{ kind: 'agent' }` by default). */
     readonly scope: BridgeScope = { kind: 'agent' },
+    /** Scoped chat-interop HTTP server + token lifecycle (optional; root chats only). */
+    private readonly interopMcp?: InteropMcpBridgeSeam,
   ) {
     const merged = { ...DEFAULT_TUNING, ...tuning }
     this.startupTimeoutMs = merged.startupTimeoutMs
@@ -851,9 +852,9 @@ export class AgentBridge {
           touch: () => { this.touch() },
         }, ctx.params, ctx.signal)
       })
-      .onRequest(methods.client.fs.readTextFile, async ctx => this.handleFsRead(ctx.params))
+      .onRequest(methods.client.fs.readTextFile, async ctx => handleBridgeFsRead(this.def, this.acpIndex, ctx.params))
     if (writeTextFile) {
-      app.onRequest(methods.client.fs.writeTextFile, async ctx => this.handleFsWrite(ctx.params))
+      app.onRequest(methods.client.fs.writeTextFile, async ctx => handleBridgeFsWrite(this.def, this.acpIndex, ctx.params))
     }
     const conn = app.connect(stream)
     this.conn = conn
@@ -1009,8 +1010,8 @@ export class AgentBridge {
   }
 
   /** Every session-creating request sends this ONE list, read at request time (AGENTS.md rule 32). */
-  private mcpServersForSession(): McpServer[] {
-    return toAcpMcpServers(resolveSessionMcp(this.def, this.skillsMcpEnabled?.()))
+  private mcpServersForSession(interop?: InteropMcpLiveTarget): McpServer[] {
+    return toAcpMcpServers(resolveSessionMcp(this.def, mergeSessionMcpContext(this.skillsMcpEnabled?.(), interop)))
   }
 
   /** The body of {@link createSession}; the caller keeps `pendingCreates` for it. */
@@ -1022,52 +1023,60 @@ export class AgentBridge {
     const conn = this.conn
     if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
     const resolved = resolveSessionCwd(this.def, cwd, p => realpathSync(p), extraRoots)
-    const result = await this.withStartupTimeout(
-      conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: this.mcpServersForSession() }),
-      'session/new',
+    const { target: interopTarget, issuedTokenHash } = await prepareRootInteropMcp(
+      this.def, this.scope, this.initResult, this.interopMcp, sessionMeta?.dshSessionId, sessionMeta?.delegatedChild,
     )
-    // An empty `configOptions` answer is a non-answer — see `usableConfigOptions`.
-    if (this.onCatalog !== undefined && usableConfigOptions(result.configOptions)) {
-      this.onCatalog(this.def.id, result.configOptions)
+    try {
+      const result = await this.withStartupTimeout(
+        conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: this.mcpServersForSession(interopTarget) }),
+        'session/new',
+      )
+      // An empty `configOptions` answer is a non-answer — see `usableConfigOptions`.
+      if (this.onCatalog !== undefined && usableConfigOptions(result.configOptions)) {
+        this.onCatalog(this.def.id, result.configOptions)
+      }
+      const session: LiveSession = {
+        sessionId: randomUUID(),
+        agentId: this.def.id,
+        acpSessionId: result.sessionId,
+        cwd: resolved,
+        running: false,
+        turnSeq: 0,
+        ...freshSessionFacts(),
+        lastAgentActivityAt: Date.now(),
+        activeToolCalls: new Set(),
+        transcript: new Transcript(this.transcriptMax),
+        ...(sessionMeta?.dshSessionId === undefined ? {} : { dshSessionId: sessionMeta.dshSessionId }),
+        ...(sessionMeta?.delegatedChild === true ? { delegatedChild: true as const } : {}),
+        ...(result.modes !== undefined && result.modes !== null
+          ? {
+            modes: {
+              currentModeId: result.modes.currentModeId,
+              availableModes: result.modes.availableModes.map(m => ({
+                id: m.id,
+                name: m.name,
+                ...(m.description !== null ? { description: m.description } : {}),
+              })),
+            },
+          }
+          : {}),
+        ...(usableConfigOptions(result.configOptions) ? { configOptions: result.configOptions } : {}),
+      }
+      this.sessions.set(session.sessionId, session)
+      this.acpIndex.set(session.acpSessionId, session)
+      // First real session on this bridge: from here the process lives by the
+      // agent's own residency rules, not the probe window it was born under.
+      // Any armed timer computed its delay from the old window — drop it so the
+      // touch below re-arms with the effective one.
+      this.clearIdleTimer()
+      this.everHostedSession = true
+      this.hub.broadcast({ type: 'session/created', sessionId: session.sessionId, session: snapshot(session) })
+      this.touch()
+      return session
+    } catch (error) {
+      if (issuedTokenHash !== undefined) this.interopMcp?.revokeTokenHash(issuedTokenHash)
+      throw error
     }
-    const session: LiveSession = {
-      sessionId: randomUUID(),
-      agentId: this.def.id,
-      acpSessionId: result.sessionId,
-      cwd: resolved,
-      running: false,
-      turnSeq: 0,
-      ...freshSessionFacts(),
-      lastAgentActivityAt: Date.now(),
-      activeToolCalls: new Set(),
-      transcript: new Transcript(this.transcriptMax),
-      ...(sessionMeta?.dshSessionId === undefined ? {} : { dshSessionId: sessionMeta.dshSessionId }),
-      ...(sessionMeta?.delegatedChild === true ? { delegatedChild: true as const } : {}),
-      ...(result.modes !== undefined && result.modes !== null
-        ? {
-          modes: {
-            currentModeId: result.modes.currentModeId,
-            availableModes: result.modes.availableModes.map(m => ({
-              id: m.id,
-              name: m.name,
-              ...(m.description !== null ? { description: m.description } : {}),
-            })),
-          },
-        }
-        : {}),
-      ...(usableConfigOptions(result.configOptions) ? { configOptions: result.configOptions } : {}),
-    }
-    this.sessions.set(session.sessionId, session)
-    this.acpIndex.set(session.acpSessionId, session)
-    // First real session on this bridge: from here the process lives by the
-    // agent's own residency rules, not the probe window it was born under.
-    // Any armed timer computed its delay from the old window — drop it so the
-    // touch below re-arms with the effective one.
-    this.clearIdleTimer()
-    this.everHostedSession = true
-    this.hub.broadcast({ type: 'session/created', sessionId: session.sessionId, session: snapshot(session) })
-    this.touch()
-    return session
   }
 
   /**
@@ -1425,6 +1434,7 @@ export class AgentBridge {
 
   private async doResumeSession(session: LiveSession, attempt: number): Promise<LiveSession> {
     const epoch = this.teardownEpoch
+    let issuedTokenHash: string | undefined
     try {
       // The cwd was validated when the session was created, but allowed roots
       // may have narrowed since; re-check before handing the path back. A chat
@@ -1482,9 +1492,13 @@ export class AgentBridge {
       // The whole replay lands before the response (ACP): flag the window so
       // replayed dispatches read as history, not new work. Cleared on failure
       // too — a parked session must not carry a stuck window into its retry.
+      const prepared = await prepareRootInteropMcp(
+        this.def, this.scope, this.initResult, this.interopMcp, session.dshSessionId, session.delegatedChild,
+      )
+      issuedTokenHash = prepared.issuedTokenHash
       session.loadingHistory = true
       const result = await this.withStartupTimeout(
-        conn.agent.request(methods.agent.session.load, { sessionId: session.acpSessionId, cwd: resolved, mcpServers: this.mcpServersForSession() }),
+        conn.agent.request(methods.agent.session.load, { sessionId: session.acpSessionId, cwd: resolved, mcpServers: this.mcpServersForSession(prepared.target) }),
         'session/load',
       ).finally(() => { session.loadingHistory = false })
       // A teardown or a newer attempt may have taken over while the load was in
@@ -1519,6 +1533,7 @@ export class AgentBridge {
       this.onSessionsDirty?.()
       return session
     } catch (error) {
+      if (issuedTokenHash !== undefined) this.interopMcp?.revokeTokenHash(issuedTokenHash)
       // Only the CURRENT attempt may park/clear (a newer resume owns the record).
       if (session.resumeAttempt === attempt) {
         this.acpIndex.delete(session.acpSessionId)
@@ -1590,6 +1605,7 @@ export class AgentBridge {
       session.activeToolCalls.clear()
       clearAmbientState(session)
       markParked(session, this.released, { cause, reason, at: releasedAt })
+      if (session.dshSessionId !== undefined) this.interopMcp?.revokeSession(session.dshSessionId)
       this.settlePermissions(session)
       this.hub.broadcast({ type: 'session/released', sessionId: session.sessionId, session: snapshot(session), reason, cause, releasedAt })
       parked += 1
@@ -1715,6 +1731,7 @@ export class AgentBridge {
     // blocked on an unanswered `session/request_permission` would otherwise be
     // able to hold the close open indefinitely.
     this.settlePermissions(session)
+    if (session.dshSessionId !== undefined) this.interopMcp?.revokeSession(session.dshSessionId)
     const conn = this.conn
     if (conn !== undefined && this.state === 'ready') {
       // `session/close` is an optional capability; the local teardown stands
@@ -1790,6 +1807,7 @@ export class AgentBridge {
     this.clearIdleTimer()
     for (const session of [...this.sessions.values()]) {
       markClosed(session, this.released)
+      if (session.dshSessionId !== undefined) this.interopMcp?.revokeSession(session.dshSessionId)
       this.settlePermissions(session)
       this.openSettleGate(session)
       session.activeToolCalls.clear()
@@ -2015,63 +2033,6 @@ export class AgentBridge {
   private settlePermissions(session: LiveSession): void {
     this.permissions.settleFor(p => p.sessionId === session.sessionId)
     this.elicitations.settleFor(e => e.sessionId === session.sessionId)
-  }
-
-  /** `fs/read_text_file` for agents that fetch workspace content through the
-   * client. Every path passes the same workspace guard as session cwds
-   * (resolveFsPath); violations answer as JSON-RPC internal errors so the
-   * agent sees a refusal instead of file contents.
-   */
-  private handleFsRead(params: { sessionId: string; path: string; line?: number | null; limit?: number | null }): { content: string } {
-    const session = this.acpIndex.get(params.sessionId)
-    if (session === undefined) {
-      throw fsRequestError(`acp: fs request for unknown session ${params.sessionId}`)
-    }
-    const path = this.guardFsPath(session, params.path)
-    if (statSync(path).size > FS_MAX_READ_BYTES) {
-      throw fsRequestError(`acp: fs read refused: ${path} exceeds ${String(FS_MAX_READ_BYTES)} bytes; page with line/limit or read smaller files`)
-    }
-    let content = readFileSync(path, 'utf8')
-    if (params.line != null || params.limit != null) {
-      const lines = content.split('\n')
-      const start = Math.max(0, (params.line ?? 1) - 1)
-      const end = params.limit != null ? start + params.limit : lines.length
-      content = lines.slice(start, end).join('\n')
-    }
-    return { content }
-  }
-
-  /**
-   * `fs/write_text_file`; parent directories are created inside the boundary.
-   *
-   * The workspace guard (`guardFsPath`) is the only fence, and it is the one
-   * that has always applied: a write outside the session's resolved roots is
-   * refused. There is deliberately NO extra access-mode layer — DSH's sandbox
-   * cannot reach into the agent's own process, so a second gate here would only
-   * be a fiction in front of a tool that can write without asking us at all.
-   * What the agent chooses to ask about goes to the human unchanged
-   * (`handlePermissionRequest`). See docs/acp-convergence.md §2.3.
-   */
-  private async handleFsWrite(params: { sessionId: string; path: string; content: string }): Promise<{ }> {
-    const session = this.acpIndex.get(params.sessionId)
-    if (session === undefined) {
-      throw fsRequestError(`acp: fs request for unknown session ${params.sessionId}`)
-    }
-    if (params.content.length > FS_MAX_WRITE_BYTES) {
-      throw fsRequestError(`acp: fs write refused: payload exceeds ${String(FS_MAX_WRITE_BYTES)} bytes`)
-    }
-    const path = this.guardFsPath(session, params.path)
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, params.content, 'utf8')
-    return { }
-  }
-
-  private guardFsPath(session: LiveSession, requested: string): string {
-    try {
-      return resolveFsPath(session.cwd, [...(this.def.allowedCwdRoots ?? []), session.cwd], requested, p => realpathSync(p))
-    } catch (error) {
-      throw fsRequestError(`acp: fs access denied: ${error instanceof Error ? error.message : String(error)}`)
-    }
   }
 
   private handleSessionUpdate(params: SessionNotification): void {
