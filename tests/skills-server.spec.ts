@@ -436,7 +436,7 @@ describe('dsh-skills stdio protocol', () => {
 
       const listed = await session.request('tools/call', { name: 'skills_list', arguments: {} })
       expect(listEntries(listed)).toEqual([])
-      expect(session.stderr()).toContain('.invalid')
+      await expect.poll(() => session.stderr()).toContain('.invalid')
     } finally {
       await session.close()
     }
@@ -529,7 +529,7 @@ describe('dsh-skills skills_list', () => {
       expect(readBack.result.isError).toBeUndefined()
       expect(resultText(readBack)).toContain('description: Beta desc')
       // A name that cannot be read is skipped AND reported — listable implies readable.
-      expect(session.stderr()).toContain('.hidden')
+      await expect.poll(() => session.stderr()).toContain('.hidden')
     } finally {
       await session.close()
     }
