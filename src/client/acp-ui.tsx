@@ -29,6 +29,7 @@
 
 import type { CSSProperties, ReactNode } from 'react'
 import { MOBILE_STYLE } from './acp-mobile-style.ts'
+import { TAG_AFFORDANCE_STYLE } from './agent-tag-affordance.ts'
 import { ELICITATION_STYLE } from './elicitation-style.ts'
 import { useSyncExternalStore } from 'react'
 import type { AcpStore, UiState } from './store.ts'
@@ -104,12 +105,14 @@ export interface AcpHostForkFace {
 
 /**
  * The slice of the client runtime's `ConversationSnapshot` our composer entries
- * read: `running` is the only field we watch, and the only re-read trigger we
- * have for the host's ACP chat-session binding (a fresh conversation gets its
- * binding when its first turn creates one, and no SSE frame announces that).
+ * read: `running` triggers chat-list re-reads, while `pendingSubmissions` and
+ * `blank` let the composer start the first-turn agent hand-off the moment the
+ * user submits a message (before the host finishes spawning the ACP session).
  */
 export interface AcpSessionSnapshot {
   running: boolean
+  pendingSubmissions?: readonly unknown[]
+  blank?: boolean
 }
 
 /**
@@ -768,8 +771,23 @@ const STYLE = `
    (-50%) puts half the tag above the card and half inside it — a nameplate
    hanging on the box. Above the menu's siblings but below the picker (z 100). */
 .ntr-acp-tag { position: absolute; top: 0; left: 24px; z-index: 90; transform: translateY(-50%); display: inline-flex; max-width: calc(100% - 48px); }
-.ntr-acp-tag > .ntr-acp-chip { font-size: 11px; line-height: 1.35; padding: 1px 8px; background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1, #fff)); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); }
-.ntr-acp-tag > .ntr-acp-chip.is-static:hover { background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1, #fff)); }
+/* The chip is the FIXED hit area: it keeps the resting plate's box and paints
+   nothing. The plate below is the only thing that ever moves — otherwise a swing
+   or a press drags the click target (and the :hover driving it) around with it.
+   isolation keeps the plate's negative z-index inside the chip, so the label
+   still paints above it whatever stacking context the slot lands in. */
+.ntr-acp-tag > .ntr-acp-chip { font-size: 11px; line-height: 1.35; padding: 1px 8px; background: none; border-color: transparent; box-shadow: none; isolation: isolate; }
+/* A tag chip never takes the shared hover wash: a static plate must stay inert and a clickable one says "pressable" with motion instead (agent-tag-affordance.ts). */
+.ntr-acp-tag > .ntr-acp-chip:hover, .ntr-acp-tag > .ntr-acp-chip.is-static:hover { background: none; }
+.ntr-acp-tag > .ntr-acp-chip.is-active { background: none; border-color: transparent; color: var(--dsw-alias-state-business-primary, #2563eb); }
+/* The plate is a motion wrapper with no paint of its own; its ::before is the
+   face (background / border / shadow / halo), so the halo and the forming
+   animation own the face's animation while the affordance owns the plate's.
+   inset: -1px reaches back over the chip's transparent 1px border, so the face
+   is exactly the box the chip used to paint. */
+.ntr-acp-tag-plate { position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; }
+.ntr-acp-tag-plate::before { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1, #fff)); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); }
+.ntr-acp-tag > .ntr-acp-chip.is-active > .ntr-acp-tag-plate::before { border-color: var(--dsw-alias-state-business-primary, #2563eb); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent); }
 .ntr-acp-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; max-width: 220px; font: inherit; font-size: 12px; line-height: 1.4; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; }
 .ntr-acp-chip:hover { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
 .ntr-acp-chip.is-static { cursor: default; }
@@ -798,18 +816,18 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 .ntr-acp-shards.is-out .ntr-acp-shard { animation: ntr-acp-shard-out 460ms cubic-bezier(0.2, 0.7, 0.3, 1) both; }
 .ntr-acp-shards.is-in .ntr-acp-shard { animation: ntr-acp-shard-in 540ms cubic-bezier(0.16, 0.84, 0.28, 1) both; }
 .ntr-acp-chip.ntr-acp-shatter { animation: ntr-acp-shatter-chip 460ms cubic-bezier(0.4, 0, 0.8, 0.4) both; pointer-events: none; }
-.ntr-acp-tag.is-forming > .ntr-acp-chip { animation: ntr-acp-form-chip 540ms cubic-bezier(0.16, 0.84, 0.28, 1) both; }
+.ntr-acp-tag.is-forming > .ntr-acp-chip > .ntr-acp-tag-plate { animation: ntr-acp-form-chip 540ms cubic-bezier(0.16, 0.84, 0.28, 1) both; }
 /* A live agent's nameplate breathes: a soft blue halo pulses while the ACP
    session serving this conversation is up and not released (agentTagAlive in
    session-controls.tsx). The period comes from the settings card through the
-   --ntr-halo-period variable on the tag span; the base shadow from the plain
-   tag chip rides inside every keyframe so elevation never flickers. */
-.ntr-acp-tag.is-alive > .ntr-acp-chip {
+   --ntr-halo-period variable on the tag span; the halo lives on the plate's
+   face, and the base shadow rides inside every keyframe so it never flickers. */
+.ntr-acp-tag.is-alive > .ntr-acp-chip > .ntr-acp-tag-plate::before {
   border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 40%, transparent);
   animation: ntr-acp-tag-breath var(--ntr-halo-period, 3.2s) ease-in-out infinite;
 }
 /* Steady mode: the same halo, constant. Same rule as reduced-motion below. */
-.ntr-acp-tag.is-alive.is-steady > .ntr-acp-chip {
+.ntr-acp-tag.is-alive.is-steady > .ntr-acp-chip > .ntr-acp-tag-plate::before {
   animation: none;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12), 0 0 6px color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 35%, transparent), 0 0 14px color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 20%, transparent);
 }
@@ -841,9 +859,9 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 }
 @media (prefers-reduced-motion: reduce) {
   .ntr-acp-shards { display: none; }
-  .ntr-acp-chip.ntr-acp-shatter, .ntr-acp-tag.is-forming > .ntr-acp-chip { animation: none; }
+  .ntr-acp-chip.ntr-acp-shatter, .ntr-acp-tag.is-forming > .ntr-acp-chip > .ntr-acp-tag-plate { animation: none; }
   /* No pulsing, but the alive state stays visible as a static halo. */
-  .ntr-acp-tag.is-alive > .ntr-acp-chip {
+  .ntr-acp-tag.is-alive > .ntr-acp-chip > .ntr-acp-tag-plate::before {
     animation: none;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12), 0 0 6px color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 35%, transparent);
   }}
@@ -1266,7 +1284,7 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remove rating"] {
 .ntr-tool-diff-text { overflow-x: auto; }
 .ntr-tool-inspect { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; margin: 4px 0 2px 4px; padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; cursor: pointer; }
 .ntr-tool-inspect:hover { background: var(--dsw-alias-interactive-bg-hover-solid); color: var(--dsw-alias-label-primary); }
-${MOBILE_STYLE}
+${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}
 `
 
 let styleMounted = false

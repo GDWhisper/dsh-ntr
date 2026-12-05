@@ -262,6 +262,15 @@ export interface UiState {
    */
   chatLockedAgent: Record<string, string>
   /**
+   * Optimistic per-chat-session agent lock recorded the moment the user sends
+   * a message in an unlocked NTR conversation, before the host finishes
+   * spawning/initializing the ACP session and emits `chat/agent-locked`.
+   * Cleared when `chat/agent-locked` / `session/chat-list` confirms the lock,
+   * when `chat/agent-unlocked` rolls it back, or when the send finishes without
+   * locking.
+   */
+  chatPendingLock?: Record<string, string>
+  /**
    * Per-chat-session serial for a lock THIS page saw arrive — bumped by the
    * `chat/agent-locked` frame (the live path, sent when the first turn starts)
    * or by a later `session/chat-list` answer that first reports `lockedAgentId`

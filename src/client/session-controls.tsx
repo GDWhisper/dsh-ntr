@@ -66,7 +66,8 @@ import {
   AcpChip, AcpMenu, AcpShatterParts, buildAcpModelId, closeAcpMenu, ensureAcpStyle,
   openAcpMenu, openAcpSettingsDialog, setAcpMenuError, splitAcpModelId, useAcpMenu, useUi,
 } from './acp-ui.tsx'
-import { playAgentLockAnim, useAgentLockPhase } from './agent-lock-anim.ts'
+import { playAgentLockAnim, useAgentLockPhase, usePendingSendLock } from './agent-lock-anim.ts'
+import { useTagAffordance } from './agent-tag-affordance.ts'
 import type {
   AcpChatInjected, AcpMenuKind, AcpMenuItem, AcpMenuSection, AcpSessionHook,
 } from './acp-ui.tsx'
@@ -194,8 +195,9 @@ export function agentBaseHasData(
 export function lockedAgentOf(
   hostLockedAgentId: string | undefined,
   bound: ChatSessionView | undefined,
+  pendingAgentId?: string,
 ): string | undefined {
-  return hostLockedAgentId ?? bound?.agentId
+  return hostLockedAgentId ?? bound?.agentId ?? pendingAgentId
 }
 
 /**
@@ -498,7 +500,7 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
     void acp.loadChatSessions(sessionId)
   }, [acp, sessionId, running])
   const bound = boundSession(ui, sessionId)
-  const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound)
+  const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound, ui.chatPendingLock?.[sessionId])
   const reveal = ui.agentLockReveal[sessionId]
   const phase = useAgentLockPhase(sessionId, reveal)
   // Both surfaces start the same clock; whichever effect runs first wins and
@@ -508,27 +510,31 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   useEffect(() => {
     if (reveal !== undefined) playAgentLockAnim(sessionId, reveal)
   }, [reveal, sessionId])
+  // Hooks must run before the early returns below, so the roster lookup and the
+  // clickable verdict (which drives the press affordance) move up here.
+  const agent = ui.agents.find(agent => agent.id === lockedTo)
+  const usageAvailable = agentTagUsageAvailable(agent)
+  const affordance = useTagAffordance(usageAvailable)
+  useEffect(() => { setUsageAnchor(undefined) }, [lockedTo, usageAvailable])
   // The tag stays away while the base is still breaking apart: the hand-off is
   // base → debris → tag, never both on screen at once.
   if (phase === 'shatter') return null
   if (!agentTagVisible(ui.acpMode[sessionId], lockedTo) || lockedTo === undefined) return null
-  const agent = ui.agents.find(agent => agent.id === lockedTo)
   const agentTitle = agent?.title ?? bound?.agentTitle ?? lockedTo
-  const usageAvailable = agentTagUsageAvailable(agent)
   // The halo rides the settled tag only: while the forming animation owns the
   // chip its `animation` shorthand must not be overridden mid-flight.
   const alive = phase !== 'form' && agentTagAlive(bound, lockedTo)
   const halo = agentTagHaloPresentation(ui.tagHalo, alive)
   return (
     <>
-      <span className={`ntr-acp-tag${phase === 'form' ? ' is-forming' : ''}${halo.classes}`} data-dsh-adapt="off" style={halo.style}>
+      <span className={`ntr-acp-tag${phase === 'form' ? ' is-forming' : ''}${halo.classes}${usageAvailable ? ' is-clickable' : ''}${usageAnchor !== undefined ? ' is-open' : ''}`} data-dsh-adapt="off" style={halo.style} ref={affordance.ref} onPointerEnter={affordance.onPointerEnter} onPointerDown={affordance.onPointerDown}>
         <AcpChip
           {...agentTagChip(agentTitle, acp, usageAvailable)}
           active={usageAnchor !== undefined}
           popup={usageAvailable ? 'dialog' : undefined}
           onClick={usageAvailable ? trigger => { setUsageAnchor(current => current === undefined ? trigger : undefined) } : undefined}
         >
-          {phase === 'form' && <AcpShatterParts mode="in" />}
+          <span className="ntr-acp-tag-plate" aria-hidden="true">{phase === 'form' && <AcpShatterParts mode="in" />}</span>
         </AcpChip>
       </span>
       {usageAvailable && usageAnchor !== undefined && (
@@ -555,7 +561,7 @@ export function AcpSessionControls(props: AcpClusterProps) {
   // to its agent even when no session is live, so it must never fall back to
   // the plugin default (that would put another agent's models and thought
   // levels on its bar).
-  const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound)
+  const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound, ui.chatPendingLock?.[sessionId])
   // The lock hand-off (see agent-lock-anim.ts): the tag slot in the overlay
   // starts the same clock from its own effect; either call arms it once.
   const reveal = ui.agentLockReveal[sessionId]
@@ -599,6 +605,7 @@ export function AcpSessionControls(props: AcpClusterProps) {
     lockedTo ?? ui.chatBoundAgent[sessionId],
     choice,
   )
+  usePendingSendLock({ acp, sessionId, useSession, acpMode: ui.acpMode[sessionId], lockedTo, agentId: route.agentId, hasPendingLock: ui.chatPendingLock?.[sessionId] !== undefined })
   // An empty roster is the SETUP case, not "no story": the base stays and its
   // picker carries the way into NTR settings. Only the window before the host
   // has answered `agents/list` stays blank — `agents: []` there means "not read
@@ -997,7 +1004,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   // Same lock rule as the cluster: a locked conversation belongs to its agent
   // even when the host's bound-agent mirror or the plugin default says
   // otherwise — the menu must list ITS extras, not a stranger's.
-  const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound)
+  const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound, ui.chatPendingLock?.[sessionId])
   const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, ui.defaultAgent)
   const catalog = agentId === undefined ? undefined : ui.seatCatalogs[agentId]
   // Same rule as the cluster: a menu that is not open, or a conversation that

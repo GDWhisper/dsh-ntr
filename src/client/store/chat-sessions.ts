@@ -84,6 +84,13 @@ export class ChatSessionsService {
    */
   private readonly unlocked = new Set<string>()
   /**
+   * Sessions whose first-turn lock reveal was already started optimistically at
+   * send time. Kept until `chat/agent-locked` arrives (or rollback / list read
+   * without a lock) so the hand-off animation does not replay when the host
+   * confirms the same agent.
+   */
+  private readonly pendingLockAgents = new Map<string, string>()
+  /**
    * Monotonic order plus a short log of applied `subagents/record` frames: a
    * `session/chat-list` answer can describe the host as of BEFORE a frame that
    * landed while the read was in flight, and the answer replays the later
@@ -170,15 +177,26 @@ export class ChatSessionsService {
         ? undefined
         : lockedAgentId
       const state = this.host.state()
+      const matchesPending = reportedLock !== undefined && this.pendingLockAgents.get(dshSessionId) === reportedLock
+      if (reportedLock === undefined && state.chatPendingLock?.[dshSessionId] === undefined) {
+        this.pendingLockAgents.delete(dshSessionId)
+      }
       const chatLockedAgent = reportedLock === undefined
         ? state.chatLockedAgent
         : { ...state.chatLockedAgent, [dshSessionId]: reportedLock }
       const witnessedLock = !firstAnswer
+        && !matchesPending
         && reportedLock !== undefined
         && state.chatLockedAgent[dshSessionId] === undefined
+      if (witnessedLock && this.pendingLockAgents.has(dshSessionId)) {
+        this.pendingLockAgents.set(dshSessionId, reportedLock)
+      }
       const agentLockReveal = witnessedLock
         ? { ...state.agentLockReveal, [dshSessionId]: (state.agentLockReveal[dshSessionId] ?? 0) + 1 }
         : state.agentLockReveal
+      const droppingPending = reportedLock !== undefined || (acpMode === false && settle)
+      if (acpMode === false && settle) this.pendingLockAgents.delete(dshSessionId)
+      const pendingPatch = droppingPending ? this.dropPendingLockPatch(dshSessionId) : {}
       // The plugin's own lifecycle records: REPLACED for this conversation and
       // refreshed for every other one, then replayed over by the
       // `subagents/record` frames that landed while this read was in flight
@@ -198,6 +216,7 @@ export class ChatSessionsService {
         chatSessionsFor: dshSessionId,
         chatLockedAgent,
         agentLockReveal,
+        ...pendingPatch,
         subagents,
         // The host's binding (intent + live-session fallback) outranks the
         // optimistic entry this store wrote on the click; a host without the
@@ -471,6 +490,45 @@ export class ChatSessionsService {
     if (this.chatRowFrames.length > 256) this.chatRowFrames.shift()
   }
 
+  /**
+   * Optimistically lock an unlocked conversation and start its lock hand-off at
+   * the moment the user sends a message, before the ACP session materializes.
+   */
+  notePendingChatLock(dshSessionId: string, agentId: string): void {
+    const state = this.host.state()
+    if (state.chatLockedAgent[dshSessionId] !== undefined) return
+    if (state.chatPendingLock?.[dshSessionId] === agentId) return
+    if (state.chatSessionsFor === dshSessionId && state.chatSessions.length > 0) return
+    this.pendingLockAgents.set(dshSessionId, agentId)
+    this.host.mutate({
+      chatPendingLock: { ...(state.chatPendingLock ?? {}), [dshSessionId]: agentId },
+      agentLockReveal: { ...state.agentLockReveal, [dshSessionId]: (state.agentLockReveal[dshSessionId] ?? 0) + 1 },
+    })
+  }
+
+  /** Clear an unconfirmed optimistic lock when the send settles without locking. */
+  clearPendingChatLock(dshSessionId: string): void {
+    this.pendingLockAgents.delete(dshSessionId)
+    const patch = this.dropPendingLockPatch(dshSessionId)
+    if (patch.chatPendingLock !== undefined) this.host.mutate(patch)
+  }
+
+  /** Consume the optimistic reveal marker when `chat/agent-locked` arrives. */
+  consumePendingReveal(dshSessionId: string, agentId: string): boolean {
+    const pending = this.pendingLockAgents.get(dshSessionId)
+    this.pendingLockAgents.delete(dshSessionId)
+    return pending === agentId
+  }
+
+  /** Produce a `chatPendingLock` patch removing `dshSessionId`, if present. */
+  dropPendingLockPatch(dshSessionId: string): { chatPendingLock?: Record<string, string> } {
+    const current = this.host.state().chatPendingLock
+    if (current?.[dshSessionId] === undefined) return {}
+    const next = { ...current }
+    delete next[dshSessionId]
+    return { chatPendingLock: next }
+  }
+
   /** The host locked a conversation at the start of its first ACP turn: the rollback marker is spent. */
   noteAgentLocked(dshSessionId: string): void {
     this.unlocked.delete(dshSessionId)
@@ -479,6 +537,7 @@ export class ChatSessionsService {
   /** The host rolled a provisional lock back: a read that predates this must not revive it. */
   noteAgentUnlocked(dshSessionId: string): void {
     this.unlocked.add(dshSessionId)
+    this.pendingLockAgents.delete(dshSessionId)
   }
 
   /** One `subagents/record` frame, logged for the chat-list replay (see {@link subagentRecordFrames}). */

@@ -190,6 +190,12 @@ describe('the agent base retires after the first turn, locks the agent, and the 
     // yet. Counting either would hide the base before the user can change it.
     expect(lockedAgentOf(undefined, undefined)).toBeUndefined()
     expect(agentBaseHidden(lockedAgentOf(undefined, undefined))).toBe(false)
+    // Optimistic send lock hides the base immediately while awaiting host lock,
+    // and yields to durable host lock / live session when present.
+    expect(lockedAgentOf(undefined, undefined, 'pi')).toBe('pi')
+    expect(agentBaseHidden(lockedAgentOf(undefined, undefined, 'pi'))).toBe(true)
+    expect(lockedAgentOf('omp', undefined, 'pi')).toBe('omp')
+    expect(lockedAgentOf(undefined, ran, 'omp')).toBe('pi')
   })
 
   it('locks on the first ACP session, even without a host binding', () => {

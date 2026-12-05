@@ -33,7 +33,9 @@
  * and the tag appears in the same commit.
  */
 
-import { useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import type { AcpSessionHook } from './acp-ui.tsx'
+import type { AcpStore } from './store.ts'
 
 export type AgentLockPhase = 'idle' | 'shatter' | 'form'
 
@@ -124,4 +126,47 @@ export function useAgentLockPhase(sessionId: string, reveal?: number): AgentLock
     () => version,
   )
   return agentLockPhaseOf(sessionId, reveal)
+}
+
+export interface PendingSendLockParams {
+  acp: Pick<AcpStore, 'notePendingChatLock' | 'clearPendingChatLock'>
+  sessionId: string
+  useSession: AcpSessionHook
+  acpMode: boolean | undefined
+  lockedTo: string | undefined
+  agentId: string | undefined
+  hasPendingLock: boolean
+}
+
+/**
+ * Optimistically lock an unlocked NTR conversation and kick off its shatter →
+ * tag hand-off the moment the user sends a message (`pendingSubmissions` or
+ * `running` flips active), instead of waiting for the host to finish spawning
+ * the ACP session and emitting `chat/agent-locked`.
+ */
+export function usePendingSendLock({
+  acp,
+  sessionId,
+  useSession,
+  acpMode,
+  lockedTo,
+  agentId,
+  hasPendingLock,
+}: PendingSendLockParams): void {
+  const sending = useSession(snapshot => snapshot.running === true || (snapshot.pendingSubmissions?.length ?? 0) > 0) === true
+  const blank = useSession(snapshot => snapshot.blank === true) === true
+  const prevRef = useRef<{ sessionId: string; sending: boolean } | undefined>(undefined)
+  const actionsRef = useRef(acp)
+  actionsRef.current = acp
+  useLayoutEffect(() => {
+    const prev = prevRef.current
+    prevRef.current = { sessionId, sending }
+    const edge = prev !== undefined && prev.sessionId === sessionId && !prev.sending && sending
+    const blankSend = (prev === undefined || prev.sessionId !== sessionId) && blank && sending
+    if ((edge || blankSend) && acpMode === true && lockedTo === undefined && agentId !== undefined) {
+      actionsRef.current.notePendingChatLock(sessionId, agentId)
+    } else if (!sending && hasPendingLock) {
+      actionsRef.current.clearPendingChatLock(sessionId)
+    }
+  }, [sessionId, sending, blank, acpMode, lockedTo, agentId, hasPendingLock])
 }

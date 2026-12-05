@@ -91,6 +91,7 @@ export class AcpStore {
     agentSkills: {},
     chatBoundAgent: {},
     chatLockedAgent: {},
+    chatPendingLock: {},
     agentLockReveal: {},
     chatChoice: {},
     seatDiag: 'idle',
@@ -795,6 +796,7 @@ export class AcpStore {
    */
   noteAcpMode(dshSessionId: string, acpMode: boolean): void {
     commitFrame(this.acpVerdicts, dshSessionId, acpMode)
+    if (!acpMode) this.chatSessionsService.clearPendingChatLock(dshSessionId)
     this.publishAcpMode()
   }
 
@@ -1037,6 +1039,16 @@ export class AcpStore {
   async resetDelegateSetting(key: DelegateSettingKey): Promise<void> { return this.settingsService.resetDelegateSetting(key) }
 
   async loadAgentUsage(agentId: string, refresh = false): Promise<void> { return this.usageService.loadAgentUsage(agentId, refresh) }
+  /** Optimistically lock an unlocked conversation when the user sends a message. */
+  notePendingChatLock(dshSessionId: string, agentId: string): void {
+    this.chatSessionsService.notePendingChatLock(dshSessionId, agentId)
+  }
+
+  /** Clear an unconfirmed optimistic send lock when the send ends without locking. */
+  clearPendingChatLock(dshSessionId: string): void {
+    this.chatSessionsService.clearPendingChatLock(dshSessionId)
+  }
+
   // ---- The conversation's own picks (implementation: store/chat-choice.ts) ----
 
   /**
@@ -1383,15 +1395,18 @@ export class AcpStore {
       }
       case 'chat/agent-locked': {
         // The host locks a conversation at the START of its first ACP turn and
-        // says so at once; this frame is what makes the hand-off animation run
-        // at the start rather than on the turn-settled list read. It is emitted
-        // only on the transition, so it always announces a new ceremony — even
-        // if a racing list read already seeded the lock itself.
+        // says so at once; if the browser already started the hand-off
+        // optimistically at send time for this agent, confirm the lock without
+        // replaying the animation.
         this.chatSessionsService.noteAgentLocked(event.dshSessionId)
+        const alreadyRevealed = this.chatSessionsService.consumePendingReveal(event.dshSessionId, event.agentId)
         this.mutate({
           chatLockedAgent: { ...this.state.chatLockedAgent, [event.dshSessionId]: event.agentId },
           chatBoundAgent: { ...this.state.chatBoundAgent, [event.dshSessionId]: event.agentId },
-          agentLockReveal: { ...this.state.agentLockReveal, [event.dshSessionId]: (this.state.agentLockReveal[event.dshSessionId] ?? 0) + 1 },
+          ...this.chatSessionsService.dropPendingLockPatch(event.dshSessionId),
+          ...(alreadyRevealed ? {} : {
+            agentLockReveal: { ...this.state.agentLockReveal, [event.dshSessionId]: (this.state.agentLockReveal[event.dshSessionId] ?? 0) + 1 },
+          }),
         })
         return Promise.resolve()
       }
@@ -1404,6 +1419,7 @@ export class AcpStore {
         delete chatLockedAgent[event.dshSessionId]
         this.mutate({
           chatLockedAgent,
+          ...this.chatSessionsService.dropPendingLockPatch(event.dshSessionId),
           ...(this.state.chatSessionsFor === event.dshSessionId ? { chatSessions: [] } : {}),
         })
         return Promise.resolve()
