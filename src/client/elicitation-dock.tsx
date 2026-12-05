@@ -8,7 +8,7 @@
  * keeps arrival order, and never hijacks global Enter/Escape shortcuts.
  */
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { ElicitationFieldView, ElicitationOption, ElicitationOutcome } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import { DeadlineBadge, PendingDockShell, useDeadlineClock } from './pending-dock.tsx'
@@ -35,15 +35,63 @@ export function ElicitationDock({ acp, sessionId }: ElicitationDockProps) {
   const ui = useUi(acp)
   const pending = elicitationsForSession(ui.elicitations, String(sessionId))
   const now = useDeadlineClock(pending.some(item => item.deadlineAt !== undefined))
+  // Collapsing is a view preference, never persisted: a refresh or a new ask
+  // keeps the user's choice for this mount only, and a newly arrived ask does
+  // not pop the dock back open over the transcript they were reading.
+  const [collapsed, setCollapsed] = useState(false)
+  const cardsId = useId()
   if (pending.length === 0) return null
+  // The collapsed row can only show one countdown: the ask that expires first
+  // is the one the user would lose by staying collapsed.
+  const nearestDeadline = pending.reduce<number | undefined>((nearest, item) => {
+    if (item.deadlineAt === undefined) return nearest
+    return nearest === undefined || item.deadlineAt < nearest ? item.deadlineAt : nearest
+  }, undefined)
   return (
     <PendingDockShell
       className="ntr-elicit-dock"
       ariaLabel={acp.label('待回答的智能体提问', 'Pending agent questions')}
     >
-      {pending.map(item => (
-        <ElicitationAskCard key={item.requestId} acp={acp} elicitation={item} now={now} />
-      ))}
+      {collapsed ? (
+        <div className="ntr-elicit-collapsed">
+          <span className="ntr-elicit-collapsed-text" aria-live="polite">
+            {acp.label(
+              `已收起 ${String(pending.length)} 个待回答的提问`,
+              `${String(pending.length)} pending question(s) collapsed`,
+            )}
+          </span>
+          <DeadlineBadge acp={acp} deadlineAt={nearestDeadline} now={now} mode="abort" />
+          <button
+            type="button"
+            className="ntr-elicit-quiet"
+            aria-expanded={false}
+            aria-controls={cardsId}
+            onClick={() => { setCollapsed(false) }}
+          >
+            {acp.label('展开', 'Expand')}
+          </button>
+        </div>
+      ) : (
+        <div className="ntr-elicit-dock-bar">
+          <button
+            type="button"
+            className="ntr-elicit-quiet"
+            aria-expanded
+            aria-controls={cardsId}
+            title={acp.label('收起提问卡，避免遮挡聊天内容', 'Collapse the question cards so they stop covering the chat')}
+            onClick={() => { setCollapsed(true) }}
+          >
+            {acp.label('收起', 'Collapse')}
+          </button>
+        </div>
+      )}
+      {/* Cards stay mounted while collapsed (`hidden`, not unmounted) so paging
+          position and typed drafts survive the round trip. */}
+      <div className="ntr-elicit-cards" id={cardsId} hidden={collapsed}>
+        {pending.map(item => (
+          <ElicitationAskCard key={item.requestId} acp={acp} elicitation={item} now={now} />
+        ))}
+      </div>
     </PendingDockShell>
   )
 }

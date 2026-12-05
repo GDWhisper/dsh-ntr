@@ -6,7 +6,7 @@
  */
 
 import { createElement } from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ElicitationAskCard, ElicitationDock } from '../src/client/elicitation-dock.tsx'
 import type { AcpStore, PendingElicitation, UiState } from '../src/client/store.ts'
@@ -426,5 +426,59 @@ describe('ElicitationDock', () => {
     expect(screen.getByText('Deploy Approval')).toBeTruthy()
     expect(screen.getByText('Check rollout window')).toBeTruthy()
     expect(screen.getByText('Applies to production cluster.')).toBeTruthy()
+  })
+
+  it('collapses into one row, keeps drafts, and stays collapsed when a new ask arrives', () => {
+    const twoFields = (prefix: string) => [
+      { name: `${prefix}-first`, kind: 'string' as const, title: `${prefix} first`, required: false },
+      { name: `${prefix}-second`, kind: 'string' as const, title: `${prefix} second`, required: false },
+    ]
+    const first: PendingElicitation = {
+      requestId: 'req-collapse', sessionId: 's1', dshSessionId: 'chat-1', message: 'Card one', fields: twoFields('a'),
+      deadlineAt: Date.now() + 90_000,
+    }
+    const second: PendingElicitation = {
+      requestId: 'req-later', sessionId: 's1', dshSessionId: 'chat-1', message: 'Card two', fields: twoFields('b'),
+      deadlineAt: Date.now() + 30_000,
+    }
+    const snapshot = { elicitations: [first] } as unknown as UiState
+    const acp = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => undefined,
+      label: (_zh: string, en: string) => en,
+      respondElicitation: vi.fn(async () => undefined),
+    } as unknown as AcpStore
+
+    const { rerender } = render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    fireEvent.change(screen.getByLabelText('a first'), { target: { value: 'draft kept' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }))
+
+    // One row remains: count + a countdown + the expand gesture. Scoped to the
+    // row, because the hidden cards still carry their own badges. The cards are
+    // hidden, not unmounted, so paging and drafts survive.
+    const row = (): HTMLElement => document.querySelector('.ntr-elicit-collapsed') as HTMLElement
+    expect(within(row()).getByText('1 pending question(s) collapsed')).toBeTruthy()
+    expect(within(row()).getByText(/^1m (29|30)s left$/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Collapse' })).toBeNull()
+    const cards = screen.getByLabelText('a second').closest('.ntr-elicit-cards')
+    expect(cards).not.toBeNull()
+    expect(cards?.hasAttribute('hidden')).toBe(true)
+
+    // A newly arrived ask must not pop the dock back open over the transcript,
+    // and the row must count down the ask that expires FIRST (30s, not 90s).
+    ;(snapshot as { elicitations: PendingElicitation[] }).elicitations = [first, second]
+    rerender(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    expect(within(row()).getByText('2 pending question(s) collapsed')).toBeTruthy()
+    expect(within(row()).getByText(/^(29|30)s left$/)).toBeTruthy()
+    expect(within(row()).queryByText(/^1m/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }))
+    // Paging position and the typed draft both survived the round trip.
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByLabelText('a first')).toHaveProperty('value', 'draft kept')
+    expect(screen.getByText('Card two')).toBeTruthy()
   })
 })

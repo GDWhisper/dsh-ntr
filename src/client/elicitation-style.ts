@@ -6,6 +6,16 @@
  */
 export const ELICITATION_STYLE = `
 .ntr-elicit-dock { gap: 8px; max-height: min(48vh, 460px); }
+.ntr-elicit-dock-bar { display: flex; justify-content: flex-end; }
+.ntr-elicit-cards { display: flex; flex-direction: column; gap: 8px; }
+.ntr-elicit-cards[hidden] { display: none; }
+.ntr-elicit-collapsed {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
+  background: var(--dsw-alias-bg-layer-1, #fff);
+}
+.ntr-elicit-collapsed-text { flex: 1; min-width: 0; color: var(--dsw-alias-label-secondary, #6b7280); word-break: break-word; }
 .ntr-elicit-card {
   position: relative; overflow: hidden;
   display: flex; flex-direction: column; gap: 10px;
