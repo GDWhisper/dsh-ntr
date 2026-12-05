@@ -320,6 +320,17 @@ describe('acp_delegate execute semantics', () => {
       .rejects.toThrow('acp_delegate: all configured agents are disabled for delegation')
   })
 
+  it('excludes excludeAgentId in resolve() for interop self-delegation guards', () => {
+    const f = makeHost()
+    expect(() => new AcpDelegateService(f.host).resolve({ task: 'x', agent: 'alpha' }, { excludeAgentId: 'alpha' }))
+      .toThrow('acp_delegate: agent "alpha" cannot delegate to itself (available: beta, codebuddy)')
+    f.config.defaultAgent = 'alpha'
+    f.setDefault('beta')
+    const resolved = new AcpDelegateService(f.host).resolve({ task: 'x' }, { excludeAgentId: 'alpha' })
+    expect(resolved.agentId).toBe('beta')
+    expect(resolved.notes).toEqual(['default agent "alpha" is the caller agent itself; using the global default "beta"'])
+  })
+
   it('a rejected prompt surfaces as an acp_delegate error after cleanup', async () => {
     const f = makeHost()
     f.onPrompt(async () => { throw new Error('turn_in_flight') })

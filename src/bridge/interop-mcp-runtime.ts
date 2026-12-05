@@ -18,27 +18,30 @@ import {
 import type { InteropTokenStore } from './interop-mcp-tokens.ts'
 import { SettlementDeferral } from './settlement-deferral.ts'
 
-/** JSON Schemas for the 5 built-in `dsh-acp-interop` tools. */
-export function buildInteropToolSchemas(agentDesc: string): readonly Record<string, unknown>[] {
-  return [
-    {
-      name: 'delegate_task',
-      description: 'Delegate a self-contained task to a continuable ACP subagent worker (depth=1; worker has no parent history). Supports async return (default) or short blocking wait (`wait=true`).',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          task: { type: 'string', description: 'Self-contained task instructions for the subagent worker.' },
-          agent: { type: 'string', description: agentDesc },
-          cwd: { type: 'string', description: 'Optional working directory inside the allowed workspace fence.' },
-          model: { type: 'string', description: 'Optional model override.' },
-          effort: { type: 'string', description: 'Optional reasoning effort override.' },
-          mode: { type: 'string', description: 'Optional agent mode override.' },
-          wait: { type: 'boolean', description: 'If true, wait up to waitTimeoutMs for the worker to settle and return its result directly.' },
-          waitTimeoutMs: { type: 'number', description: 'Wait timeout in ms when wait=true (default 45000, range 1000..120000).' },
-        },
-        required: ['task'],
+/** JSON Schemas for the built-in `dsh-acp-interop` tools. */
+export function buildInteropToolSchemas(
+  agentDesc: string,
+  opts?: { readonly agentRequired?: boolean; readonly includeDelegate?: boolean },
+): readonly Record<string, unknown>[] {
+  const delegateSchema: Record<string, unknown> = {
+    name: 'delegate_task',
+    description: 'Delegate a self-contained task to a continuable ACP subagent worker (depth=1; worker has no parent history). Supports async return (default) or short blocking wait (`wait=true`).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'Self-contained task instructions for the subagent worker.' },
+        agent: { type: 'string', description: agentDesc },
+        cwd: { type: 'string', description: 'Optional working directory inside the allowed workspace fence.' },
+        model: { type: 'string', description: 'Optional model override.' },
+        effort: { type: 'string', description: 'Optional reasoning effort override.' },
+        mode: { type: 'string', description: 'Optional agent mode override.' },
+        wait: { type: 'boolean', description: 'If true, wait up to waitTimeoutMs for the worker to settle and return its result directly.' },
+        waitTimeoutMs: { type: 'number', description: 'Wait timeout in ms when wait=true (default 45000, range 1000..120000).' },
       },
+      required: opts?.agentRequired ? ['task', 'agent'] : ['task'],
     },
+  }
+  const controlSchemas: Record<string, unknown>[] = [
     {
       name: 'wait_task',
       description: 'Wait for a previously delegated ACP subagent worker to finish its active turn and return its result directly.',
@@ -78,6 +81,7 @@ export function buildInteropToolSchemas(agentDesc: string): readonly Record<stri
       },
     },
   ]
+  return opts?.includeDelegate === false ? controlSchemas : [delegateSchema, ...controlSchemas]
 }
 
 export interface InteropRuntimeDeps {
@@ -86,7 +90,7 @@ export interface InteropRuntimeDeps {
   readonly continuableAvailable: () => boolean
   readonly defOf: (agentId: string) => ReturnType<Parameters<typeof createInteropAccessGate>[0]['defOf']>
   readonly agentViews: () => readonly AgentView[]
-  readonly delegateSettings: () => Pick<AcpDelegateSettings, 'agentDefaults'> | undefined
+  readonly delegateSettings: () => Pick<AcpDelegateSettings, 'agentDefaults' | 'defaultAgent' | 'globalDefaultAgent'> | undefined
   readonly resolveDelegate: InteropMcpServiceHost['resolveDelegate']
   readonly validateLocalCwd: InteropMcpServiceHost['validateLocalCwd']
   readonly childTurnBusy: (dshSessionId: string, agentId: string) => boolean
@@ -163,11 +167,14 @@ export function createInteropMcpRuntime(deps: InteropRuntimeDeps): {
   const server = new InteropMcpHttpServer({
     serverInfo: { name: 'dsh-acp-interop', version: deps.serverVersion },
     authenticateToken: token => access.authenticateToken(token),
-    listTools: token => (access.authorizeCall(token, false).ok ? service.listTools() : []),
+    listTools: (token, signal) => {
+      const verdict = access.authorizeCall(token, false)
+      return verdict.ok ? service.listTools(verdict.binding.agentId, verdict.binding.callerDshSessionId, signal) : []
+    },
     callTool: async (token, params, signal) => {
       const verdict = access.authorizeCall(token, true)
       if (!verdict.ok) return { content: [{ type: 'text', text: verdict.reason }], isError: true }
-      return await service.callTool(verdict.callerAgent, params.name, params.arguments, signal)
+      return await service.callTool(verdict.callerAgent, params.name, params.arguments, signal, verdict.binding.agentId)
     },
   })
   deps.setInteropMcpUrl(async () => (await server.ensureStarted()).url)

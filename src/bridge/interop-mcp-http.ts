@@ -18,7 +18,7 @@ export interface InteropMcpToolResult {
 export interface InteropMcpHttpHandler {
   readonly serverInfo: { readonly name: string; readonly version: string }
   authenticateToken(rawToken: string): boolean
-  listTools(rawToken: string): Promise<readonly Record<string, unknown>[]> | readonly Record<string, unknown>[]
+  listTools(rawToken: string, signal?: AbortSignal): Promise<readonly Record<string, unknown>[]> | readonly Record<string, unknown>[]
   callTool(
     rawToken: string,
     params: { name: string; arguments: Record<string, unknown> },
@@ -288,7 +288,7 @@ export class InteropMcpHttpServer {
       case 'ping':
         return {}
       case 'tools/list':
-        return { tools: await this.handler.listTools(token) }
+        return { tools: await this.handler.listTools(token, signal) }
       case 'tools/call': {
         if (params === null || typeof params !== 'object' || Array.isArray(params)) {
           throw new JsonRpcError(INVALID_PARAMS, 'tools/call expects an object params')

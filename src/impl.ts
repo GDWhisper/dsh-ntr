@@ -66,8 +66,8 @@ export { planDelegateEffort, planDelegateModeAndModel } from './impl/delegate-ch
 
 // ---- Delegation roster text (pure; rendered into the tool schema) ----
 
-export type { DelegateAgentDoc } from './impl/delegate-doc.ts'
-export { delegateAgentDoc, delegateAgentDocs, delegateAgentDocLine, delegateRosterDigest, delegateRosterText } from './impl/delegate-doc.ts'
+export type { DelegateAgentDoc, ResolveDelegateAgentInput, ResolveDelegateAgentResult } from './impl/delegate-doc.ts'
+export { delegateAgentDoc, delegateAgentDocs, delegateAgentDocLine, delegateRosterDigest, delegateRosterText, resolveDelegateAgentTarget } from './impl/delegate-doc.ts'
 
 // ---- Workspace guard ----
 

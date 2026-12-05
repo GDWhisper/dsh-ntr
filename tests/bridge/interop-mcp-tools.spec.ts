@@ -6,6 +6,7 @@ import {
   AcpDelegateService,
   AcpLocalSubagentProvider,
   AcpVirtualToolRegistration,
+  InteropMcpService,
   SettlementDeferral,
   createInteropMcpRuntime,
   delegateCwdFence,
@@ -48,9 +49,24 @@ function buildDelegateService(harness: ContinuableHarness): AcpDelegateService {
   })
 }
 
-async function mountInterop(harness: ContinuableHarness, continuable = true) {
+async function mountInterop(
+  harness: ContinuableHarness,
+  continuableOrOpts: boolean | { continuable?: boolean; registerWorker?: boolean } = true,
+) {
+  const opts = typeof continuableOrOpts === 'boolean' ? { continuable: continuableOrOpts } : continuableOrOpts
+  const continuable = opts.continuable ?? true
   await harness.ctx.agentPresets.select(harness.root, 'acp')
   harness.manager.defOf('mock')!.allowChatDelegate = true
+  if (opts.registerWorker !== false) {
+    const base = harness.manager.defOf('mock')!
+    await harness.manager.saveAgent({
+      ...base,
+      id: 'worker',
+      title: 'Worker ACP',
+      allowChatDelegate: undefined,
+    })
+    await harness.manager.stopAgent('worker')
+  }
   const delegateService = buildDelegateService(harness)
   const runtime = createInteropMcpRuntime({
     tokens: harness.manager.interopTokens,
@@ -125,13 +141,18 @@ async function mcpCall(
   return { ...result, parsed }
 }
 
-async function mcpListTools(url: string, token: string): Promise<Array<{ name: string; description: string }>> {
+async function mcpListTools(
+  url: string,
+  token: string,
+): Promise<Array<{ name: string; description: string; inputSchema: { properties?: Record<string, { description?: string }>; required?: string[] } }>> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   })
-  const frame = await res.json() as { result: { tools: Array<{ name: string; description: string }> } }
+  const frame = await res.json() as {
+    result: { tools: Array<{ name: string; description: string; inputSchema: { properties?: Record<string, { description?: string }>; required?: string[] } }> }
+  }
   return frame.result.tools
 }
 
@@ -144,15 +165,20 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
 
     const tools = await mcpListTools(url, token)
     expect(tools.map(t => t.name)).toEqual(['delegate_task', 'wait_task', 'send_message', 'list_agents', 'interrupt_agent'])
+    const delegateSchema = tools.find(t => t.name === 'delegate_task')!
+    const agentDesc = delegateSchema.inputSchema.properties?.agent?.description ?? ''
+    expect(agentDesc).toContain('worker')
+    expect(agentDesc).not.toContain('mock')
+    expect(delegateSchema.inputSchema.required).toEqual(['task', 'agent'])
 
     // Start a slow root turn (`SLOW` pauses ~5s on mock-agent unless cancelled).
     harness.root.followup(createUserMessage({ content: [{ type: 'text', text: 'SLOW root task' }], source: { kind: 'user' } }))
     await until(() => harness.root.status === 'running' && harness.manager.turnStreamFor(harness.root.id) !== undefined)
 
     // Delegate an async child while root is running.
-    const started = await mcpCall(url, token, 'delegate_task', { task: 'quick child work', agent: 'mock', wait: false })
+    const started = await mcpCall(url, token, 'delegate_task', { task: 'quick child work', agent: 'worker', wait: false })
     expect(started.isError).toBeFalsy()
-    expect(started.parsed).toMatchObject({ status: 'started', agent: 'agent-1', targetAgent: 'mock' })
+    expect(started.parsed).toMatchObject({ status: 'started', agent: 'agent-1', targetAgent: 'worker' })
     const childId = started.parsed!.childId as SessionId
 
     // Wait for the child to finish and verify settlement was moved into `nextTurn` (NOT `nextStep`) while root is still running!
@@ -188,7 +214,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     // Child asks `MCPS please` with `wait: true` — proves both wait=true return AND depth=1 exclusion of dsh-acp-interop.
     const res = await mcpCall(url, token, 'delegate_task', {
       task: 'MCPS please',
-      agent: 'mock',
+      agent: 'worker',
       wait: true,
       waitTimeoutMs: 15_000,
     })
@@ -201,7 +227,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     expect(harness.root.inbox.nextTurn.some(m => m.source?.kind === 'subagent-settled')).toBe(false)
 
     // Also verify `wait_task` picks up an already-deferred `subagent-settled` sitting in `nextTurn`.
-    const async2 = await mcpCall(url, token, 'delegate_task', { task: 'already deferred result', agent: 'mock', wait: false })
+    const async2 = await mcpCall(url, token, 'delegate_task', { task: 'already deferred result', agent: 'worker', wait: false })
     const child2 = async2.parsed!.childId as string
     await until(() => harness.root.inbox.nextTurn.some(m => m.source?.kind === 'subagent-settled' && m.source.senderSessionId === child2))
     const picked = await mcpCall(url, token, 'wait_task', { agent: 'agent-2', timeoutMs: 10_000 })
@@ -227,7 +253,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
 
     const timedOut = await mcpCall(url, token, 'delegate_task', {
       task: 'SLOW child survives timeout',
-      agent: 'mock',
+      agent: 'worker',
       wait: true,
       waitTimeoutMs: 1_000,
     })
@@ -260,9 +286,9 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     const { url, token } = await extractRootInteropCredentials(harness)
 
     // 1. Zero-output provisional first turn refuses busy `send_message` with `turn_in_flight`.
-    const silent = await mcpCall(url, token, 'delegate_task', { task: 'SILENTSLOW zero output', agent: 'mock', wait: false })
+    const silent = await mcpCall(url, token, 'delegate_task', { task: 'SILENTSLOW zero output', agent: 'worker', wait: false })
     const silentId = silent.parsed!.childId as SessionId
-    await until(() => harness.manager.childTurnBusy(silentId, 'mock'))
+    await until(() => harness.manager.childTurnBusy(silentId, 'worker'))
     const refused = await mcpCall(url, token, 'send_message', { agent: 'agent-1', message: 'too early' })
     expect(refused.isError).toBe(true)
     expect(refused.content[0]?.text).toContain('turn_in_flight')
@@ -290,9 +316,9 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     ]))
 
     // 3. Replaceable busy turn (produced visible output via `STEERABLE`) cancels & reopens with the new prompt.
-    const steerable = await mcpCall(url, token, 'delegate_task', { task: 'STEERABLE busy child', agent: 'mock', wait: false })
+    const steerable = await mcpCall(url, token, 'delegate_task', { task: 'STEERABLE busy child', agent: 'worker', wait: false })
     const steerId = steerable.parsed!.childId as SessionId
-    await until(() => harness.manager.canReplaceLocalChildTurn(steerId, 'mock'))
+    await until(() => harness.manager.canReplaceLocalChildTurn(steerId, 'worker'))
     const replaced = await mcpCall(url, token, 'send_message', { agent: 'agent-2', message: 'STEER WORDS: redirected task' })
     expect(replaced.isError).toBeFalsy()
     expect(replaced.parsed).toMatchObject({ status: 'sent', childId: steerId })
@@ -313,7 +339,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     await until(() => harness.root.status === 'running')
 
     // Run 1 finishes while root runs -> SettlementDeferral moves Run 1 notice into root.inbox.nextTurn.
-    const run1 = await mcpCall(url, token, 'delegate_task', { task: 'run one output', agent: 'mock', wait: false })
+    const run1 = await mcpCall(url, token, 'delegate_task', { task: 'run one output', agent: 'worker', wait: false })
     const childId = run1.parsed!.childId as SessionId
     await until(() => harness.root.inbox.nextTurn.some(m => m.source?.kind === 'subagent-settled' && m.source.senderSessionId === childId))
 
@@ -395,7 +421,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     await mountInterop(harness, false)
     const { url, token } = await extractRootInteropCredentials(harness)
 
-    const noContinuable = await mcpCall(url, token, 'delegate_task', { task: 'should fail', agent: 'mock' })
+    const noContinuable = await mcpCall(url, token, 'delegate_task', { task: 'should fail', agent: 'worker' })
     expect(noContinuable.isError).toBe(true)
     expect(noContinuable.content[0]?.text).toContain('unavailable')
 
@@ -420,4 +446,120 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     expect(harness.manager.bridges.size).toBe(1)
     expect(harness.manager.bridges.has('mock')).toBe(true)
   }, 60_000)
+
+  it('excludes self from tools/list, rejects self-delegation, hides tools when no other agent is enabled, and adapts default optionality', async () => {
+    const harness = await createContinuableHarness({ provider: new AcpLocalSubagentProvider() })
+    registerHarnessCleanup(harness)
+    // Start with ONLY `mock` configured (no worker): tools/list exposes zero tools.
+    await mountInterop(harness, { registerWorker: false })
+    const { url, token } = await extractRootInteropCredentials(harness)
+
+    expect(await mcpListTools(url, token)).toEqual([])
+    const soloCall = await mcpCall(url, token, 'delegate_task', { task: 'self call blocked', agent: 'mock' })
+    expect(soloCall.isError).toBe(true)
+    expect(soloCall.content[0]?.text).toContain('cannot delegate to itself')
+
+    // Add `worker` and keep global default = `mock`: `worker` appears in schema, `mock` never appears, `agent` is required.
+    const base = harness.manager.defOf('mock')!
+    await harness.manager.saveAgent({ ...base, id: 'worker', title: 'Worker ACP', allowChatDelegate: undefined })
+    await harness.manager.setDefaultAgent('mock')
+
+    const noNonSelfDefaultTools = await mcpListTools(url, token)
+    const noDefaultSchema = noNonSelfDefaultTools.find(t => t.name === 'delegate_task')!
+    expect(noDefaultSchema.inputSchema.required).toEqual(['task', 'agent'])
+    expect(noDefaultSchema.inputSchema.properties?.agent?.description).toMatch(/^Target ACP agent id\./)
+    expect(noDefaultSchema.inputSchema.properties?.agent?.description).not.toContain('- mock')
+
+    // Direct self call and omitted-agent call when default is self both refuse cleanly without spawning.
+    const explicitSelf = await mcpCall(url, token, 'delegate_task', { task: 'self attempt', agent: 'mock' })
+    expect(explicitSelf.isError).toBe(true)
+    expect(explicitSelf.content[0]?.text).toContain('cannot delegate to itself')
+    expect(explicitSelf.content[0]?.text).not.toContain('available: mock')
+    const omittedSelf = await mcpCall(url, token, 'delegate_task', { task: 'omitted attempt' })
+    expect(omittedSelf.isError).toBe(true)
+    expect(omittedSelf.content[0]?.text).toContain('cannot self-delegate')
+
+    // Configure non-self default (`worker`): `agent` becomes optional and omitted `agent` routes to `worker`.
+    await harness.manager.setDelegateSettings({ defaultAgent: 'worker' })
+    const withDefaultTools = await mcpListTools(url, token)
+    const withDefaultSchema = withDefaultTools.find(t => t.name === 'delegate_task')!
+    expect(withDefaultSchema.inputSchema.required).toEqual(['task'])
+    expect(withDefaultSchema.inputSchema.properties?.agent?.description).toContain('Optional target ACP agent id (defaults to "worker").')
+    expect(withDefaultSchema.inputSchema.properties?.agent?.description).not.toContain('- mock')
+
+    // Self delegateDefault (`mock`) + non-self globalDefault (`worker`) still exposes `worker` as effective default.
+    await harness.manager.setDefaultAgent('worker')
+    await harness.manager.setDelegateSettings({ defaultAgent: 'mock' })
+    const fallbackDefaultTools = await mcpListTools(url, token)
+    const fallbackSchema = fallbackDefaultTools.find(t => t.name === 'delegate_task')!
+    expect(fallbackSchema.inputSchema.required).toEqual(['task'])
+    expect(fallbackSchema.inputSchema.properties?.agent?.description).toContain('Optional target ACP agent id (defaults to "worker").')
+
+    const started = await mcpCall(url, token, 'delegate_task', { task: 'SLOW active child before disable', wait: false })
+    expect(started.isError).toBeFalsy()
+    expect(started.parsed).toMatchObject({ status: 'started', targetAgent: 'worker' })
+
+    // Disabling the only other agent mid-session hides `delegate_task` while preserving wait/send/list/interrupt for active children.
+    await harness.manager.setDelegateSettings({ agentDefaults: { worker: { enabled: false } } })
+    const midSessionTools = await mcpListTools(url, token)
+    expect(midSessionTools.map(t => t.name)).toEqual(['wait_task', 'send_message', 'list_agents', 'interrupt_agent'])
+
+    const listedDisabled = await mcpCall(url, token, 'list_agents')
+    expect(listedDisabled.parsed?.agents).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'agent-1', targetAgent: 'worker' }),
+    ]))
+    const rawDisabledCall = await mcpCall(url, token, 'delegate_task', { task: 'after disable', agent: 'worker' })
+    expect(rawDisabledCall.isError).toBe(true)
+    expect(rawDisabledCall.content[0]?.text).toContain('is disabled for delegation (enabled: none)')
+    const rawDisabledOmitted = await mcpCall(url, token, 'delegate_task', { task: 'after disable omitted' })
+    expect(rawDisabledOmitted.isError).toBe(true)
+    expect(rawDisabledOmitted.content[0]?.text).toContain('all other configured agents are disabled')
+
+    const waited = await mcpCall(url, token, 'wait_task', { agent: 'agent-1', timeoutMs: 15_000 })
+    expect(waited.parsed).toMatchObject({ status: 'settled', stopReason: 'completed' })
+    await harness.waitForIdle()
+  }, 60_000)
+
+  it('handles cold-restart empty runs cache in InteropMcpService.listTools via listDescendants fallback', async () => {
+    const abortCtrl = new AbortController()
+    let seenSignal: AbortSignal | undefined
+    let descendantRows: Array<{ id: string; kind?: string; mode?: string }> = [
+      { id: 'child-1', kind: 'child', mode: 'continuable' },
+    ]
+    let rejectList = false
+
+    const service = new InteropMcpService({
+      continuableAvailable: () => true,
+      agentViews: () => [{ id: 'mock', title: 'Mock ACP', command: 'mock', args: [], env: {}, cwd: '/w', allowedCwdRoots: ['/w'] }],
+      delegateSettings: () => ({ agentDefaults: undefined }),
+      resolveDelegate: () => { throw new Error('unused') },
+      validateLocalCwd: () => {},
+      childTurnBusy: () => false,
+      canReplaceLocalChildTurn: () => false,
+      getAgent: () => undefined,
+      resolveOwnedChild: async () => ({ ok: false, reason: 'unused' }),
+      listDescendants: async (_rootId, signal) => {
+        seenSignal = signal
+        if (rejectList) throw new Error('descendants lookup failed')
+        return descendantRows
+      },
+    })
+
+    // Cold-resumed root with empty `runs` map still retains control tools if continuable children exist.
+    const withChild = await service.listTools('mock', 'root-cold', abortCtrl.signal)
+    expect(seenSignal).toBe(abortCtrl.signal)
+    expect(withChild.map(t => t.name)).toEqual(['wait_task', 'send_message', 'list_agents', 'interrupt_agent'])
+
+    // External or diagnostic-only descendants do not expose interop tools when no other enabled agent exists.
+    descendantRows = [
+      { id: 'ext-1', kind: 'child', mode: 'external' },
+      { id: 'diag-1', kind: 'diagnostic', mode: 'continuable' },
+    ]
+    expect(await service.listTools('mock', 'root-cold')).toEqual([])
+
+    // Aborted/failing `listDescendants` fails closed without unhandled rejection.
+    rejectList = true
+    abortCtrl.abort()
+    expect(await service.listTools('mock', 'root-cold', abortCtrl.signal)).toEqual([])
+  })
 })

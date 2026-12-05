@@ -1,6 +1,8 @@
 /**
  * Built-in narrow-scope MCP service (`dsh-acp-interop`) for root NTR chat
- * sessions (`allowChatDelegate === true`). Exposes 5 tools:
+ * sessions (`allowChatDelegate === true`). Exposes up to 5 tools (0 when no
+ * other enabled ACP agent exists and no children belong to the session; 4
+ * control tools when `delegate_task` is hidden after other agents disable):
  * - `delegate_task` (async or short-wait `wait=true`, depth = 1 `acp-local`)
  * - `wait_task` (wait on a running/follow-up child or consume deferred inbox notice)
  * - `send_message` (follow-up with busy pre-check against `canReplaceLocalChildTurn`)
@@ -11,7 +13,7 @@ import type { AcpDelegateResolved } from './delegate-service.ts'
 import type { AcpDelegateSettings, AgentView } from '../protocol.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
 import { ACP_LOCAL_SUBAGENT_PROVIDER, acpLocalDelegateLabel } from './acp-local-provider.ts'
-import { agentIdFromDelegateLabel, delegateAgentDocs, delegateRosterText } from '../impl.ts'
+import { agentIdFromDelegateLabel, delegateAgentDocs, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
 import { localChildRegistry } from './registries.ts'
 import type {
   InteropCallerAgentLike,
@@ -78,10 +80,10 @@ export interface InteropSubagentEndInfo extends InteropSubagentStartInfo {
 export interface InteropMcpServiceHost {
   continuableAvailable(): boolean
   agentViews(): readonly AgentView[]
-  delegateSettings(): Pick<AcpDelegateSettings, 'agentDefaults'> | undefined
+  delegateSettings(): Pick<AcpDelegateSettings, 'agentDefaults' | 'defaultAgent' | 'globalDefaultAgent'> | undefined
   resolveDelegate(
     args: unknown,
-    exec: { agent?: InteropCallerAgentLike; signal?: AbortSignal },
+    exec: { agent?: InteropCallerAgentLike; signal?: AbortSignal; excludeAgentId?: string },
   ): AcpDelegateResolved
   validateLocalCwd(resolved: AcpDelegateResolved): void
   childTurnBusy(dshSessionId: string, agentId: string): boolean
@@ -200,14 +202,48 @@ export class InteropMcpService {
 
   constructor(private readonly host: InteropMcpServiceHost) {}
 
-  /** Tool catalog exposed on `tools/list` with live delegate roster descriptions. */
-  listTools(): readonly Record<string, unknown>[] {
-    const docs = delegateAgentDocs(this.host.agentViews(), this.host.delegateSettings()?.agentDefaults)
+  /** Tool catalog exposed on `tools/list` excluding the caller's own agent id. */
+  async listTools(
+    callerAgentId?: string,
+    callerSessionId?: string,
+    signal?: AbortSignal,
+  ): Promise<readonly Record<string, unknown>[]> {
+    const views = this.host.agentViews()
+    const settings = this.host.delegateSettings()
+    const docs = delegateAgentDocs(views, settings?.agentDefaults, callerAgentId)
+    if (docs.length === 0) {
+      const hasChildren = await this.hasExistingChildren(callerSessionId, signal)
+      return hasChildren ? buildInteropToolSchemas('', { includeDelegate: false }) : []
+    }
     const roster = delegateRosterText(docs)
-    const agentDesc = roster === ''
-      ? 'Optional target ACP agent id (defaults to configured delegate/global default agent).'
-      : `Optional target ACP agent id.\n${roster}`
-    return buildInteropToolSchemas(agentDesc)
+    const defaultTarget = resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: settings?.agentDefaults,
+      delegateDefault: settings?.defaultAgent,
+      globalDefault: settings?.globalDefaultAgent,
+      excludeAgentId: callerAgentId,
+    })
+    const agentDesc = defaultTarget.ok
+      ? `Optional target ACP agent id (defaults to "${defaultTarget.agentId}").\n${roster}`
+      : `Target ACP agent id.\n${roster}`
+    return buildInteropToolSchemas(agentDesc, { agentRequired: !defaultTarget.ok })
+  }
+
+  private async hasExistingChildren(callerSessionId: string | undefined, signal?: AbortSignal): Promise<boolean> {
+    if (callerSessionId === undefined) return false
+    for (const run of this.runs.values()) {
+      if (run.parentSessionId === callerSessionId) return true
+    }
+    if (this.host.listDescendants === undefined) return false
+    try {
+      const entries = await this.host.listDescendants(callerSessionId, signal)
+      return entries.some(entry => (
+        (entry.kind === undefined || entry.kind === 'child')
+        && (entry.mode === undefined || entry.mode === 'continuable')
+      ))
+    } catch {
+      return false
+    }
   }
 
   /** Handle `subagent/start` lifecycle event to track initial and cold-resumed child runs. */
@@ -275,9 +311,10 @@ export class InteropMcpService {
     name: string,
     args: Record<string, unknown>,
     signal: AbortSignal,
+    callerAgentId?: string,
   ): Promise<InteropMcpToolResult> {
     switch (name) {
-      case 'delegate_task': return await this.handleDelegateTask(callerAgent, args, signal)
+      case 'delegate_task': return await this.handleDelegateTask(callerAgent, args, signal, callerAgentId)
       case 'wait_task': return await this.handleWaitTask(callerAgent, args, signal)
       case 'send_message': return await this.handleSendMessage(callerAgent, args, signal)
       case 'list_agents': return await this.handleListAgents(callerAgent, signal)
@@ -290,6 +327,7 @@ export class InteropMcpService {
     callerAgent: InteropCallerAgentLike,
     args: Record<string, unknown>,
     signal: AbortSignal,
+    callerAgentId?: string,
   ): Promise<InteropMcpToolResult> {
     if (!this.host.continuableAvailable() || this.host.startActivation === undefined) {
       return errText('interop: continuable ACP subagents are unavailable on this host (requires subagents, sessionPersistence, and sessionQuery)')
@@ -301,7 +339,10 @@ export class InteropMcpService {
     let resolved: AcpDelegateResolved
     try {
       waitTimeoutMs = parseWaitTimeout(args.waitTimeoutMs, 'waitTimeoutMs')
-      resolved = this.host.resolveDelegate({ ...args, continuable: true }, { agent: callerAgent, signal })
+      resolved = this.host.resolveDelegate(
+        { ...args, continuable: true },
+        { agent: callerAgent, signal, ...(callerAgentId === undefined ? {} : { excludeAgentId: callerAgentId }) },
+      )
       this.host.validateLocalCwd(resolved)
     } catch (error) {
       return errText(error instanceof Error ? error.message : String(error))

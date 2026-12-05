@@ -41,16 +41,111 @@ export function delegateAgentDoc(agentId: string, title: string, entry: AcpDeleg
 
 /**
  * The whole roster: every enabled configured agent plus its persisted
- * delegation profile (agents explicitly marked `enabled: false` are omitted
- * from the caller's choice list).
+ * delegation profile (agents explicitly marked `enabled: false`, or equal to
+ * `excludeAgentId`, are omitted from the caller's choice list).
  */
 export function delegateAgentDocs(
   views: readonly { id: string; title: string }[],
   defaults: Record<string, AcpDelegateAgentDefaults> | undefined,
+  excludeAgentId?: string,
 ): DelegateAgentDoc[] {
   return views
-    .filter(view => defaults?.[view.id]?.enabled !== false)
+    .filter(view => view.id !== excludeAgentId && defaults?.[view.id]?.enabled !== false)
     .map(view => delegateAgentDoc(view.id, view.title, defaults?.[view.id]))
+}
+
+export interface ResolveDelegateAgentInput {
+  readonly configured: readonly { id: string; title: string }[]
+  readonly agentDefaults: Record<string, AcpDelegateAgentDefaults> | undefined
+  readonly delegateDefault: string | undefined
+  readonly globalDefault: string | undefined
+  readonly agentArg?: string
+  readonly excludeAgentId?: string
+}
+
+export type ResolveDelegateAgentResult =
+  | { ok: true; agentId: string; notes: string[] }
+  | { ok: false; error: string }
+
+/**
+ * Pure agent resolution shared between `AcpDelegateService.resolveAgent` and
+ * `InteropMcpService.listTools` so schema defaults and runtime validation
+ * never diverge (nor fall back onto `excludeAgentId`).
+ */
+export function resolveDelegateAgentTarget(input: ResolveDelegateAgentInput): ResolveDelegateAgentResult {
+  const { configured, agentDefaults, delegateDefault, globalDefault: fallback, agentArg, excludeAgentId } = input
+  const isEnabled = (id: string): boolean => agentDefaults?.[id]?.enabled !== false
+  const isExcluded = (id: string): boolean => excludeAgentId !== undefined && id === excludeAgentId
+  const isConfigured = (id: string): boolean => configured.some(agent => agent.id === id)
+  const eligible = configured.filter(agent => !isExcluded(agent.id) && isEnabled(agent.id))
+  const ids = eligible.map(agent => agent.id).join(', ')
+  const nonEmptyIds = ids === '' ? 'none' : ids
+  const listedIds = excludeAgentId !== undefined ? nonEmptyIds : ids
+
+  if (agentArg !== undefined) {
+    if (!isConfigured(agentArg)) {
+      return { ok: false, error: `acp_delegate: unknown agent "${agentArg}" (configured: ${listedIds})` }
+    }
+    if (isExcluded(agentArg)) {
+      return { ok: false, error: `acp_delegate: agent "${agentArg}" cannot delegate to itself (available: ${nonEmptyIds})` }
+    }
+    if (!isEnabled(agentArg)) {
+      return { ok: false, error: `acp_delegate: agent "${agentArg}" is disabled for delegation (enabled: ${nonEmptyIds})` }
+    }
+    return { ok: true, agentId: agentArg, notes: [] }
+  }
+
+  if (delegateDefault !== undefined && isConfigured(delegateDefault) && !isExcluded(delegateDefault) && isEnabled(delegateDefault)) {
+    return { ok: true, agentId: delegateDefault, notes: [] }
+  }
+  if (fallback !== undefined && isConfigured(fallback) && !isExcluded(fallback) && isEnabled(fallback)) {
+    const reason = delegateDefault !== undefined && isExcluded(delegateDefault)
+      ? 'is the caller agent itself'
+      : delegateDefault !== undefined && isConfigured(delegateDefault)
+        ? 'is disabled'
+        : 'no longer exists'
+    return {
+      ok: true,
+      agentId: fallback,
+      notes: delegateDefault === undefined ? [] : [`default agent "${delegateDefault}" ${reason}; using the global default "${fallback}"`],
+    }
+  }
+
+  if (excludeAgentId !== undefined) {
+    if (eligible.length === 0) {
+      const hasOtherConfigured = configured.some(agent => !isExcluded(agent.id))
+      return {
+        ok: false,
+        error: hasOtherConfigured
+          ? 'acp_delegate: all other configured agents are disabled for delegation'
+          : 'acp_delegate: no other configured agents are available for delegation',
+      }
+    }
+    if (delegateDefault !== undefined && isExcluded(delegateDefault)) {
+      return { ok: false, error: `acp_delegate: default agent "${delegateDefault}" cannot self-delegate; name another enabled agent explicitly (enabled: ${ids})` }
+    }
+    if (delegateDefault !== undefined && isConfigured(delegateDefault) && !isEnabled(delegateDefault)) {
+      return { ok: false, error: `acp_delegate: default agent "${delegateDefault}" is disabled for delegation; name an enabled one explicitly (enabled: ${ids})` }
+    }
+    if (fallback !== undefined && isExcluded(fallback)) {
+      return { ok: false, error: `acp_delegate: default agent "${fallback}" cannot self-delegate; name another enabled agent explicitly (enabled: ${ids})` }
+    }
+    if (fallback !== undefined && isConfigured(fallback) && !isEnabled(fallback)) {
+      return { ok: false, error: `acp_delegate: default agent "${fallback}" is disabled for delegation; name an enabled one explicitly (enabled: ${ids})` }
+    }
+    return { ok: false, error: `acp_delegate: no default agent configured; name another agent explicitly (configured: ${ids})` }
+  }
+
+  if (eligible.length === 0 && configured.length > 0) {
+    return { ok: false, error: 'acp_delegate: all configured agents are disabled for delegation' }
+  }
+  if (delegateDefault !== undefined && isConfigured(delegateDefault) && !isEnabled(delegateDefault)) {
+    return { ok: false, error: `acp_delegate: default agent "${delegateDefault}" is disabled for delegation; name an enabled one explicitly (enabled: ${ids})` }
+  }
+  if (fallback !== undefined && isConfigured(fallback) && !isEnabled(fallback)) {
+    return { ok: false, error: `acp_delegate: default agent "${fallback}" is disabled for delegation; name an enabled one explicitly (enabled: ${ids})` }
+  }
+  return { ok: false, error: `acp_delegate: no default agent configured; name one explicitly (configured: ${ids})` }
 }
 
 /**

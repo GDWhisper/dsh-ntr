@@ -39,7 +39,7 @@
  */
 import type { AcpEvent, AcpDelegateAgentDefaults, AcpDelegatePolicy, AcpDelegateAsyncOutput, AcpStartSessionOpts, DelegateGuidance } from '../protocol.ts'
 import { DEFAULT_DELEGATE_CONTINUABLE, DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
-import { isAbsolutePath, planDelegateEffort, planDelegateModeAndModel, delegateRosterText } from '../impl.ts'
+import { isAbsolutePath, planDelegateEffort, planDelegateModeAndModel, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
 import type { DelegateAgentDoc, DelegateChoiceSet, DelegateChoiceWrite, DelegateLiveOptions } from '../impl.ts'
 import { isSingleSessionProtocolAgent } from './identity.ts'
 import { describeError } from './errors.ts'
@@ -114,6 +114,8 @@ export interface AcpDelegateResult { text: string; agent: string; stopReason?: s
 export interface AcpDelegateExecContext {
   signal?: AbortSignal
   agent?: { session?: { header?: { cwd?: string } } }
+  /** Optional calling ACP agent id to exclude from resolution (e.g. self-delegation guard). */
+  excludeAgentId?: string
 }
 
 /** The register-ready LEGACY execute shape (synchronous full-text report). */
@@ -481,7 +483,7 @@ export class AcpDelegateService {
       if (typeof value !== 'string' || value === '') throw new Error(`acp_delegate: ${key} must be a non-empty string`)
       choices[key] = value
     }
-    const { agentId, notes } = this.resolveAgent(agentArg)
+    const { agentId, notes } = this.resolveAgent(agentArg, exec.excludeAgentId)
     // Workspace inheritance: an omitted cwd inherits the CALLING session's
     // workspace; that workspace is also the one extra root an explicit cwd is
     // validated against (the user picked it — the same authorization the chat
@@ -604,45 +606,18 @@ export class AcpDelegateService {
    * default (ONLY while enabled; never silently runs a disabled agent) → an
    * explicit error naming the disabled/missing default or enabled roster.
    */
-  private resolveAgent(agentArg: string | undefined): { agentId: string; notes: string[] } {
-    const configured = this.host.agents()
-    const agentDefaults = this.host.delegateConfig().agentDefaults
-    const isEnabled = (id: string): boolean => agentDefaults[id]?.enabled !== false
-    const enabled = configured.filter(agent => isEnabled(agent.id))
-    const ids = enabled.map(agent => agent.id).join(', ')
-    if (agentArg !== undefined) {
-      if (!configured.some(agent => agent.id === agentArg)) {
-        throw new Error(`acp_delegate: unknown agent "${agentArg}" (configured: ${ids})`)
-      }
-      if (!isEnabled(agentArg)) {
-        throw new Error(`acp_delegate: agent "${agentArg}" is disabled for delegation (enabled: ${ids === '' ? 'none' : ids})`)
-      }
-      return { agentId: agentArg, notes: [] }
-    }
-    const delegateDefault = this.host.delegateConfig().defaultAgent
-    if (delegateDefault !== undefined && configured.some(agent => agent.id === delegateDefault) && isEnabled(delegateDefault)) {
-      return { agentId: delegateDefault, notes: [] }
-    }
-    const fallback = this.host.defaultAgent()
-    if (fallback !== undefined && isEnabled(fallback)) {
-      const reason = delegateDefault !== undefined && configured.some(agent => agent.id === delegateDefault)
-        ? 'is disabled'
-        : 'no longer exists'
-      return {
-        agentId: fallback,
-        notes: delegateDefault === undefined ? [] : [`default agent "${delegateDefault}" ${reason}; using the global default "${fallback}"`],
-      }
-    }
-    if (enabled.length === 0 && configured.length > 0) {
-      throw new Error('acp_delegate: all configured agents are disabled for delegation')
-    }
-    if (delegateDefault !== undefined && configured.some(agent => agent.id === delegateDefault) && !isEnabled(delegateDefault)) {
-      throw new Error(`acp_delegate: default agent "${delegateDefault}" is disabled for delegation; name an enabled one explicitly (enabled: ${ids})`)
-    }
-    if (fallback !== undefined && !isEnabled(fallback)) {
-      throw new Error(`acp_delegate: default agent "${fallback}" is disabled for delegation; name an enabled one explicitly (enabled: ${ids})`)
-    }
-    throw new Error(`acp_delegate: no default agent configured; name one explicitly (configured: ${ids})`)
+  private resolveAgent(agentArg: string | undefined, excludeAgentId?: string): { agentId: string; notes: string[] } {
+    const config = this.host.delegateConfig()
+    const resolved = resolveDelegateAgentTarget({
+      configured: this.host.agents(),
+      agentDefaults: config.agentDefaults,
+      delegateDefault: config.defaultAgent,
+      globalDefault: this.host.defaultAgent(),
+      agentArg,
+      excludeAgentId,
+    })
+    if (!resolved.ok) throw new Error(resolved.error)
+    return { agentId: resolved.agentId, notes: resolved.notes }
   }
 
   /**

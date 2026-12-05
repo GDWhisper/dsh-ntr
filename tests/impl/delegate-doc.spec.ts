@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { validateDelegateSettings } from '../../src/impl.ts'
-import { delegateAgentDoc, delegateAgentDocs, delegateAgentDocLine, delegateRosterDigest, delegateRosterText } from '../../src/impl/delegate-doc.ts'
+import { delegateAgentDoc, delegateAgentDocs, delegateAgentDocLine, delegateRosterDigest, delegateRosterText, resolveDelegateAgentTarget } from '../../src/impl/delegate-doc.ts'
 import { DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX } from '../../src/protocol.ts'
 
 describe('delegate roster rows (the tool schema grammar)', () => {
@@ -136,6 +136,138 @@ describe('delegate roster rows (the tool schema grammar)', () => {
     expect(delegateAgentDocs([], { a: { model: 'm' } })).toEqual([])
     expect(delegateRosterDigest(delegateAgentDocs([{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }], { b: { enabled: false } })))
       .not.toBe(delegateRosterDigest(delegateAgentDocs([{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }], undefined)))
+    // Caller self-exclusion omits the caller agent while keeping all other enabled agents.
+    expect(delegateAgentDocs(
+      [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }],
+      { c: { enabled: false } },
+      'a',
+    )).toEqual([{ id: 'b', title: 'B' }])
+  })
+
+  it('resolves delegate targets cleanly with caller exclusion and self-default fallback rules', () => {
+    const views = [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }]
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: undefined,
+      delegateDefault: undefined,
+      globalDefault: 'a',
+      agentArg: 'a',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: agent "a" cannot delegate to itself (available: b)' })
+
+    // Delegate default pointing to self degrades cleanly to a non-self global default.
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: undefined,
+      delegateDefault: 'a',
+      globalDefault: 'b',
+      excludeAgentId: 'a',
+    })).toEqual({
+      ok: true,
+      agentId: 'b',
+      notes: ['default agent "a" is the caller agent itself; using the global default "b"'],
+    })
+
+    // Global default pointing to self refuses without picking randomly when agentArg is omitted.
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: undefined,
+      delegateDefault: undefined,
+      globalDefault: 'a',
+      excludeAgentId: 'a',
+    })).toEqual({
+      ok: false,
+      error: 'acp_delegate: default agent "a" cannot self-delegate; name another enabled agent explicitly (enabled: b)',
+    })
+
+    // Differentiates solo-agent setup vs all other configured agents disabled.
+    expect(resolveDelegateAgentTarget({
+      configured: [{ id: 'a', title: 'A' }],
+      agentDefaults: undefined,
+      delegateDefault: 'a',
+      globalDefault: 'a',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: no other configured agents are available for delegation' })
+
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: { b: { enabled: false } },
+      delegateDefault: undefined,
+      globalDefault: 'a',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: all other configured agents are disabled for delegation' })
+
+    // Unknown and disabled explicit targets omit excluded caller from error hints.
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: undefined,
+      delegateDefault: undefined,
+      globalDefault: undefined,
+      agentArg: 'ghost',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: unknown agent "ghost" (configured: b)' })
+    expect(resolveDelegateAgentTarget({
+      configured: [{ id: 'a', title: 'A' }],
+      agentDefaults: undefined,
+      delegateDefault: undefined,
+      globalDefault: undefined,
+      agentArg: 'ghost',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: unknown agent "ghost" (configured: none)' })
+    expect(resolveDelegateAgentTarget({
+      configured: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }],
+      agentDefaults: { c: { enabled: false } },
+      delegateDefault: undefined,
+      globalDefault: undefined,
+      agentArg: 'c',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: agent "c" is disabled for delegation (enabled: b)' })
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: { b: { enabled: false } },
+      delegateDefault: undefined,
+      globalDefault: undefined,
+      agentArg: 'b',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: agent "b" is disabled for delegation (enabled: none)' })
+
+    // Remaining no-default branches with excludeAgentId never fall back onto caller or name caller.
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: undefined,
+      delegateDefault: 'a',
+      globalDefault: undefined,
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: default agent "a" cannot self-delegate; name another enabled agent explicitly (enabled: b)' })
+    expect(resolveDelegateAgentTarget({
+      configured: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }],
+      agentDefaults: { c: { enabled: false } },
+      delegateDefault: 'c',
+      globalDefault: undefined,
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: default agent "c" is disabled for delegation; name an enabled one explicitly (enabled: b)' })
+    expect(resolveDelegateAgentTarget({
+      configured: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }],
+      agentDefaults: { c: { enabled: false } },
+      delegateDefault: undefined,
+      globalDefault: 'c',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: default agent "c" is disabled for delegation; name an enabled one explicitly (enabled: b)' })
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: undefined,
+      delegateDefault: undefined,
+      globalDefault: undefined,
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: no default agent configured; name another agent explicitly (configured: b)' })
+    // Unconfigured globalDefault is ignored rather than falsely resolved as usable.
+    expect(resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: undefined,
+      delegateDefault: undefined,
+      globalDefault: 'deleted',
+      excludeAgentId: 'a',
+    })).toEqual({ ok: false, error: 'acp_delegate: no default agent configured; name another agent explicitly (configured: b)' })
   })
 })
 
