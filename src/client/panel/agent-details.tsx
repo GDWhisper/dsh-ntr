@@ -113,25 +113,6 @@ export function AgentDetails({
       nativeVisibleBusy.current = false
     }
   }
-  const chatDelegateBusy = useRef(false)
-  const [chatDelegateError, setChatDelegateError] = useState<string | undefined>(undefined)
-  useEffect(() => {
-    setChatDelegateError(undefined)
-  }, [detected.currentConfig?.allowChatDelegate])
-  const toggleAllowChatDelegate = async (next: boolean): Promise<void> => {
-    if (chatDelegateBusy.current) return
-    chatDelegateBusy.current = true
-    patch({ allowChatDelegate: next })
-    setChatDelegateError(undefined)
-    try {
-      await acp.setAgentChatDelegate(detected.id, next)
-    } catch (error) {
-      patch({ allowChatDelegate: !next })
-      setChatDelegateError(error instanceof Error ? error.message : String(error))
-    } finally {
-      chatDelegateBusy.current = false
-    }
-  }
   return (
     <div>
       <div hidden={advancedOpen}>
@@ -317,29 +298,6 @@ export function AgentDetails({
             </div>
           )}
           {nativeVisibleError !== undefined && <div className="dwa-error">{nativeVisibleError}</div>}
-        </div>
-      )}
-
-      {!newCustom && isConfigured && (
-        <div className="dwa-form-row" style={{ flexDirection: 'column', gap: 6 }}>
-          <div className="dwa-inline-setting" style={{ flexWrap: 'wrap' }}>
-            <label className="dwa-switch">
-              <input
-                type="checkbox"
-                checked={form.allowChatDelegate}
-                onChange={e => void toggleAllowChatDelegate(e.target.checked)}
-                style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
-              />
-              {acp.label('允许在对话中委派 ACP 子智能体', 'Allow delegating ACP subagents in chat')}
-            </label>
-            <span className="dwa-setting-copy">
-              {acp.label(
-                '允许该智能体调用其他在 NTR 中配置好的智能体作为 worker（开启后该智能体的对话与被调起的子代理均使用独立进程，新会话生效）',
-                'Allow this agent to delegate work to other configured ACP agents as workers (uses isolated processes for its chats and spawned subagents; applies to new sessions).',
-              )}
-            </span>
-          </div>
-          {chatDelegateError !== undefined && <div className="dwa-error">{chatDelegateError}</div>}
         </div>
       )}
 

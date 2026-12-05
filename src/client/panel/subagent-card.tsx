@@ -28,11 +28,13 @@
  * the force rung `state-error-primary` on `interactive-bg-hover-danger` — the
  * host's own danger background. Literals sit only in `var()` fallbacks.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DELEGATE_GUIDANCE, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS } from '../../protocol.ts'
 import type { AcpDelegateSettings, DelegateGuidance, DelegateSettingKey } from '../../protocol.ts'
+import { PillSwitch } from '../skills-mcp-preference.tsx'
 import type { AcpStore, UiState } from '../store.ts'
-import { tickLeft } from './shared.ts'
+import { partitionAgents, tickLeft } from './shared.ts'
 import { SubagentDefaults } from './subagent-defaults.tsx'
 
 /** The guidance rung's label — one formatter, so readout, ticks and notes agree. */
@@ -316,8 +318,92 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
           )}
         </div>
       </div>
+      {/* In-chat NTR delegation (`dsh-acp-interop`): per-agent opt-in switches. */}
+      <ChatDelegateSection acp={acp} ui={ui} />
       {/* Delegation-only defaults (default agent + per-agent model/effort/mode). */}
       <SubagentDefaults acp={acp} ui={ui} />
     </section>
+  )
+}
+
+/**
+ * Per-agent `allowChatDelegate` switches (`agent/set-chat-delegate`, default off).
+ *
+ * Lives on the 「子智能体」page beside the worker profiles (`SubagentDefaults`)
+ * that `dsh-acp-interop` consumes, reusing the single-row `PillSwitch` list of
+ * 「技能」/「MCP」. Listed in the same order and naming precedence as the 智能体
+ * page; hidden when no configured agents exist.
+ */
+function ChatDelegateSection(props: { acp: AcpStore; ui: UiState }) {
+  const { acp, ui } = props
+  const inFlightRef = useRef(new Set<string>())
+  const { configured } = partitionAgents(ui.detectedAgents, ui.agents)
+  const agents = configured.map(({ info }) => ({
+    id: info.id,
+    name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
+    enabled: info.currentConfig?.allowChatDelegate === true,
+  }))
+  if (agents.length === 0) return null
+
+  const toggleAgent = async (agentId: string, checked: boolean): Promise<void> => {
+    if (inFlightRef.current.has(agentId)) return
+    inFlightRef.current.add(agentId)
+    try {
+      await acp.setAgentChatDelegate(agentId, checked)
+    } catch {
+      // The store already rolled back the optimistic value and surfaced `ui.notice`.
+    } finally {
+      inFlightRef.current.delete(agentId)
+    }
+  }
+
+  return (
+    <div className="dwa-mcp-agents" style={{ marginTop: 28 }}>
+      <div className="dwa-section-heading">
+        <div style={{ flex: '1 1 0%', minWidth: 0 }}>
+          <h4 className="dwa-section-title dwa-subsection-title">
+            {acp.label('对话中委派子智能体', 'In-chat subagent delegation')}
+          </h4>
+          <p className="dwa-section-copy">
+            {acp.label(
+              '开启后，对应智能体可在 NTR 对话中调用其他智能体作为 worker（使用独立进程，新会话生效）。',
+              'Allow these agents to delegate work to other configured agents in NTR chats (isolated processes, applies to new sessions).',
+            )}
+          </p>
+        </div>
+        <Tooltip
+          label={acp.label(
+            '独立于上方的原生 DSH 委派开关，仅作用于 NTR 对话。开启后该智能体的新会话与子智能体均运行在独立进程中，且不支持分支分叉；worker 配置取自下方「子智能体委派配置」。',
+            'Independent of the native DSH delegation switch above; applies to NTR chats only. Enabled agents use isolated processes for new chats and spawned subagents (forking is disabled). Worker profiles come from "Agent delegation" below.',
+          )}
+          side="top"
+        >
+          <button
+            type="button"
+            className="dwa-info-btn"
+            aria-label={acp.label('关于对话中委派子智能体', 'About in-chat subagent delegation')}
+          >
+            i
+          </button>
+        </Tooltip>
+      </div>
+      <div className="dwa-skills-agents">
+        {agents.map(agent => (
+          <div key={agent.id} className="dwa-preference-row">
+            <span className="dwa-preference-label" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{agent.name}</span>
+            <span className="dwa-skills-row-control">
+              <PillSwitch
+                checked={agent.enabled}
+                label={acp.label(
+                  `允许 ${agent.name} 在对话中委派子智能体`,
+                  `Allow ${agent.name} to delegate subagents in chat`,
+                )}
+                onChange={checked => void toggleAgent(agent.id, checked)}
+              />
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }

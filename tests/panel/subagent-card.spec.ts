@@ -8,11 +8,11 @@
 // two routes are answered by a wrapper here while every other endpoint keeps
 // the fixture's behavior.
 import { createElement } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import { AcpStore, type RpcCall } from '../../src/client/store.ts'
-import type { AcpDelegateSettings, DelegateSetPayload } from '../../src/protocol.ts'
+import type { AcpAgentDef, AcpDelegateSettings, AcpEvent, DelegateSetPayload } from '../../src/protocol.ts'
 import { createPanelFixture, type PanelRpcCall } from '../panel-fixture.ts'
 import { category, click, expandCard, mountPanel } from './harness.ts'
 
@@ -28,14 +28,29 @@ function writes(calls: PanelRpcCall[], endpoint: string): unknown[] {
 }
 
 
-async function mountDelegate(seed: AcpDelegateSettings, options: { failWrite?: boolean } = {}) {
-  const base = createPanelFixture()
+async function mountDelegate(
+  seed: AcpDelegateSettings,
+  options: {
+    agents?: AcpAgentDef[]
+    failWrite?: boolean
+    failChatDelegate?: string
+    chatDelegateGate?: Promise<void>
+  } = {},
+) {
+  const base = createPanelFixture({ agents: options.agents })
   let current = structuredClone(seed)
   const calls: PanelRpcCall[] = []
   const rpc: RpcCall = async (channel, endpoint, payload) => {
     calls.push({ channel, endpoint, payload: structuredClone(payload) })
     if (channel === '/acp' && endpoint === 'ui/delegate') {
       return { ok: true, value: { delegate: structuredClone(current) } }
+    }
+    if (channel === '/acp' && endpoint === 'agent/set-chat-delegate') {
+      if (options.chatDelegateGate !== undefined) await options.chatDelegateGate
+      if (options.failChatDelegate !== undefined) {
+        return { ok: false, error: { code: 'persist_failed', message: options.failChatDelegate } }
+      }
+      return base.rpc(channel, endpoint, payload)
     }
     if (channel === '/acp' && endpoint === 'ui/delegate-set') {
       if (options.failWrite === true) return { ok: false, error: { code: 'bad_payload', message: 'no' } }
@@ -77,7 +92,10 @@ async function mountDelegate(seed: AcpDelegateSettings, options: { failWrite?: b
   const store = new AcpStore(rpc, zh => zh)
   await store.resync()
   render(createElement(AcpSettingsSection, { acp: store }))
-  return { store, calls }
+  const applyEvent = async (event: AcpEvent): Promise<void> => {
+    await (store as unknown as { applyEvent(e: AcpEvent): Promise<void> }).applyEvent(structuredClone(event))
+  }
+  return { store, calls, applyEvent }
 }
 
 describe('SubagentCard', () => {
@@ -383,5 +401,73 @@ describe('SubagentCard', () => {
     await mountDelegate(BASE)
     await category('子智能体')
     expect(screen.queryByRole('group', { name: '默认委派模式' })).toBeNull()
+  })
+
+  it('renders per-agent allowChatDelegate pill switches in roster order, toggles via lightweight RPC, and syncs agent/exposure', async () => {
+    const { store, calls, applyEvent } = await mountDelegate(BASE)
+    await category('子智能体')
+
+    const heading = screen.getByRole('heading', { level: 4, name: '对话中委派子智能体' })
+    const section = heading.closest('.dwa-mcp-agents') as HTMLElement
+    const rows = Array.from(section.querySelectorAll('.dwa-skills-agents .dwa-preference-label')).map(el => el.textContent)
+    expect(rows).toEqual(['pi', 'CodeBuddy'])
+
+    const cbToggle = screen.getByRole('checkbox', { name: '允许 CodeBuddy 在对话中委派子智能体' }) as HTMLInputElement
+    const piToggle = screen.getByRole('checkbox', { name: '允许 pi 在对话中委派子智能体' }) as HTMLInputElement
+    expect(cbToggle.checked).toBe(false)
+    expect(piToggle.checked).toBe(false)
+
+    await click(cbToggle)
+    await waitFor(() => expect(writes(calls, 'agent/set-chat-delegate')).toEqual([{ agentId: 'codebuddy', allowChatDelegate: true }]))
+    expect(cbToggle.checked).toBe(true)
+    expect(piToggle.checked).toBe(false)
+    expect(store.getSnapshot().detectedAgents.find(a => a.id === 'codebuddy')?.currentConfig?.allowChatDelegate).toBe(true)
+    expect(writes(calls, 'agent/save')).toEqual([])
+
+    // External `agent/exposure` turn-off updates the switch without touching `acp_delegate` state.
+    await act(async () => {
+      await applyEvent({
+        type: 'agent/exposure',
+        agentId: 'codebuddy',
+        autoDiscoverModels: true,
+        skillsMcpEnabled: true,
+        sharedMcpEnabled: true,
+      })
+    })
+    expect(cbToggle.checked).toBe(false)
+  })
+
+  it('deduplicates concurrent allowChatDelegate clicks, rolls back failures into notice, and hides with no agents', async () => {
+    let releaseGate!: () => void
+    const chatDelegateGate = new Promise<void>(resolve => { releaseGate = resolve })
+    const gated = await mountDelegate(BASE, { chatDelegateGate })
+    await category('子智能体')
+
+    const cbToggle = screen.getByRole('checkbox', { name: '允许 CodeBuddy 在对话中委派子智能体' }) as HTMLInputElement
+    await click(cbToggle)
+    await click(cbToggle)
+    expect(writes(gated.calls, 'agent/set-chat-delegate')).toEqual([{ agentId: 'codebuddy', allowChatDelegate: true }])
+    expect(cbToggle.checked).toBe(true)
+    await act(async () => { releaseGate() })
+    await waitFor(() => expect(gated.store.getSnapshot().detectedAgents.find(a => a.id === 'codebuddy')?.currentConfig?.allowChatDelegate).toBe(true))
+    await click(cbToggle)
+    await waitFor(() => expect(writes(gated.calls, 'agent/set-chat-delegate')).toEqual([
+      { agentId: 'codebuddy', allowChatDelegate: true },
+      { agentId: 'codebuddy', allowChatDelegate: false },
+    ]))
+    expect(cbToggle.checked).toBe(false)
+
+    cleanup()
+    const failing = await mountDelegate(BASE, { failChatDelegate: 'disk full' })
+    await category('子智能体')
+    const failToggle = screen.getByRole('checkbox', { name: '允许 CodeBuddy 在对话中委派子智能体' }) as HTMLInputElement
+    await click(failToggle)
+    await waitFor(() => expect(failing.store.getSnapshot().notice).toBe('disk full'))
+    expect(failToggle.checked).toBe(false)
+
+    cleanup()
+    await mountDelegate(BASE, { agents: [] })
+    await category('子智能体')
+    expect(screen.queryByRole('heading', { level: 4, name: '对话中委派子智能体' })).toBeNull()
   })
 })

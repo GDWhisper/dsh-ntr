@@ -44,8 +44,9 @@ export interface AgentForm {
   nativeVisible: boolean
   /**
    * Whether root NTR chats on this agent may delegate work to other configured
-   * ACP agents via `dsh-acp-interop`. Toggled via `agent/set-chat-delegate`;
-   * carried here so a full save preserves it.
+   * ACP agents via `dsh-acp-interop`. NOT edited in the agent card: the
+   * 「子智能体」page toggles it via `agent/set-chat-delegate`; carried here so a
+   * full save preserves it.
    */
   allowChatDelegate: boolean
   /**

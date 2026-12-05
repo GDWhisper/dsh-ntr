@@ -179,18 +179,32 @@ describe('AcpSettingsSection editing', () => {
     expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
   })
 
-  it('toggles allowChatDelegate via lightweight RPC, syncs agent/exposure, and hides on Add', async () => {
+  it('does not render allowChatDelegate in AgentDetails Advanced tab and preserves it across agent/exposure and agent/save', async () => {
     const fixture = await mountPanel()
     await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
     await detail('高级')
+    expect(screen.queryByRole('checkbox', { name: '允许在对话中委派 ACP 子智能体' })).toBeNull()
 
-    const box = screen.getByRole('checkbox', { name: '允许在对话中委派 ACP 子智能体' }) as HTMLInputElement
-    expect(box.checked).toBe(false)
-    await click(box)
-    expect(payloads(fixture, 'agent/set-chat-delegate')).toEqual([{ agentId: 'codebuddy', allowChatDelegate: true }])
-    expect(box.checked).toBe(true)
+    // External `agent/exposure` updates keep the agent form clean and preserve the flag on full saves.
+    await act(async () => {
+      await fixture.applyEvent({
+        type: 'agent/exposure',
+        agentId: 'codebuddy',
+        autoDiscoverModels: true,
+        skillsMcpEnabled: true,
+        sharedMcpEnabled: true,
+        allowChatDelegate: true,
+      })
+    })
+    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
 
-    // External `agent/exposure` turn-off clears the checkbox without making the save button dirty.
+    await detail('连接')
+    fireEvent.change(textbox('显示名'), { target: { value: 'CodeBuddy 改名' } })
+    await click(screen.getByRole('button', { name: '保存更改' }))
+    expect(payloads(fixture, 'agent/save')).toHaveLength(1)
+    expect(payloads(fixture, 'agent/save')[0]).toMatchObject({ id: 'codebuddy', allowChatDelegate: true })
+    await act(async () => { await fixture.store.resync() })
+
     await act(async () => {
       await fixture.applyEvent({
         type: 'agent/exposure',
@@ -200,9 +214,9 @@ describe('AcpSettingsSection editing', () => {
         sharedMcpEnabled: true,
       })
     })
-    expect(box.checked).toBe(false)
-    expect(payloads(fixture, 'agent/save')).toEqual([])
-    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
+    const card = screen.getByRole('button', { name: '收起 CodeBuddy 改名' }).closest('.dwa-agent-card') as HTMLElement
+    expect(within(card).getByText('配置已保存')).toBeDefined()
+    expect((within(card).getByRole('button', { name: /保存/ }) as HTMLButtonElement).disabled).toBe(true)
 
     await click(screen.getByRole('button', { name: '添加智能体' }))
     await detail('高级', 'Oh My Pi')
