@@ -64,6 +64,10 @@
 - [方案：四轴委派定制后续（暂缓）](./plan/backlog/delegate-customization-followups.md)
   - 为什么 / 怎么做：四轴定制（`1fe1998`）审核登记的四项债——载体在宿主 UI 可见（依赖宿主 display 接缝）、两个服务文件逼近千行上限（触发式拆分）、选择写入相无超时（需 A/B/C 共识）、三篇细节文档超 200 行（索引预算只剩 1 格）；每项含现状符号、障碍与验收口径
   - 状态：未决策、当前不启动；触发条件见文内，索引见 [backlog](./plan/backlog/README.md)
+- [排查：ACP 委派子智能体与 NTR 会话内的子智能体可见性（暂缓）](./plan/backlog/acp-subagent-native-visibility.md)
+  - 为什么：NTR 会话里只能看到经 `dsh-acp-subagents` 委派出去的外部 worker（宿主 `acp-local` child），看不到主 ACP agent（OpenCode）自己用内部 `subagent` 工具派出的子代理；用户报告以前能看到
+  - 现状 / 待验证：面板以宿主 `subagentCatalog` 为骨架，插件记录可补未进目录的行；OpenCode 内部 Task 的 `_meta` 待抓帧、不是宿主 child；四条假设（换根 agent / 转录工具卡 / 工具选择变化 / 面板 fail-open）与排查入口见文内
+  - 状态：未决策、当前只登记不修；索引见 [backlog](./plan/backlog/README.md)
 - [方案：Antigravity 后台结果补发（transcript 方案）（已完成 / 已归档）](./plan/archive/antigravity-late-output.md)
   - 状态：已完成 / 已归档；细节见文内
 - [待办清单](./todo.md)
