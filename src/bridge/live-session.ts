@@ -290,13 +290,14 @@ export interface LiveSession {
    */
   stopLateWatch?: () => void
   /**
-   * Stops this session's subagent transcript poll (the agy poll service's
-   * `disarm`). Set at arm time, called by `clearAmbientState` at every
-   * lifecycle boundary — the child transcripts' writer is the agent process,
-   * so a released session's poll must not outlive it, and a resume must never
-   * revive polling for dispatches that teardown already terminalized.
+   * Stop hooks for active observational subagent polls, keyed by adapter id
+   * (e.g. `'agy'`, `'opencode'`). Set at arm time, called by `clearAmbientState`
+   * at every lifecycle boundary — the child transcripts/DBs are written by the
+   * agent process, so a released session's poll must not outlive it, and a
+   * resume must never revive polling for dispatches that teardown already
+   * terminalized.
    */
-  stopAgyPoll?: () => void
+  stopFactPolls?: Map<string, () => void>
   /**
    * Detached workers this session dispatched that may still run after the
    * turn that dispatched them CLOSED. Session-level on purpose: the worker's
@@ -306,16 +307,15 @@ export interface LiveSession {
    */
   backgroundDispatches?: Map<string, BackgroundDispatch>
   /**
-   * Antigravity `invoke_subagent` dispatches (see `AgySubagentTracker`).
-   * Session-level for the same reason as {@link backgroundDispatches} — the
-   * creation result may land after the dispatching turn closed — but in a
-   * SEPARATE map: the CodeBuddy tracker must never read an agy row (its
-   * `completed` result means "child created", not "worker finished"), and the
-   * detached-worker hold must never see one (agy children are always
-   * off-turn). The idle clock counts them through its OWN agy branch of
-   * `hasPendingBackgroundWork`; teardown covers both maps alike.
+   * Observational subagent dispatches keyed by adapter id (`'agy'`, `'opencode'`, …).
+   * Session-level for the same reason as {@link backgroundDispatches} — creation
+   * results or child updates may land after the dispatching turn closed — but
+   * kept separate from CodeBuddy's turn-coupled map so observational wire
+   * completion ("child created") never triggers CodeBuddy's worker completion or
+   * detached-worker hold. The idle clock iterates every adapter map through
+   * {@link hasPendingBackgroundWork}; teardown covers all maps alike.
    */
-  agyDispatches?: Map<string, BackgroundDispatch>
+  subagentFacts?: Map<string, Map<string, BackgroundDispatch>>
   /**
    * Prose an IDLE background drain streamed while no turn controller observed
    * it. With the default "settle at the prompt response" (docs/acp-convergence

@@ -109,18 +109,60 @@ export interface OwnSubagentCatalogProps extends Record<string, unknown> {
   acp: AcpStore
   /** The catalog projection selector hook the host component receives. */
   useSessions?: unknown
+  /** The host's running-session status selector hook. */
+  useSessionStatus?: unknown
+  /** Host navigation callback for native child sessions (`continuable` / `one-shot` / `unknown`). */
+  openChild?: unknown
+  /** Optional host sidebar navigation callback for native child sessions. */
+  openChildAside?: unknown
+  /** Optional host catalog preparation / projection refresh callbacks. */
+  prepareCatalog?: unknown
+  refreshProjection?: unknown
   /** Diagnostics channel (the claim's `onDiag`); one line per fail-open reason change. */
   onDiag?: (line: string) => void
 }
 
+/** Valid catalog modes emitted by `@deepseek-ai/dsh-subagent`. */
+export type SubagentCatalogMode = 'external' | 'continuable' | 'one-shot' | 'unknown'
+export type NativeSubagentMode = 'continuable' | 'one-shot' | 'unknown'
+
+const KNOWN_CATALOG_MODES: ReadonlySet<string> = new Set<SubagentCatalogMode>([
+  'external',
+  'continuable',
+  'one-shot',
+  'unknown',
+])
+
 /** One catalog row as the host's projection delivers it (the fields this panel reads). */
 export interface SubagentProjectionRow {
-  /** Catalog id (`acp:<toolCallId>`). */
+  /** Catalog id (`acp:<toolCallId>` for external, child `SessionId` for native). */
   id: string
+  /** Host catalog mode; omitted defaults to `'external'` in unit helpers. */
+  mode?: SubagentCatalogMode
   /** Dispatch time carried through the host's view (`childCreatedAt` in the log). */
   createdAt?: number
   /** The host's own label for the row. */
   label?: string
+  /** Unique sibling name (e.g. `agent-1`), present on v3 catalog rows. */
+  name?: string
+}
+
+/** Minimal slice of host `SessionSummary` used for native child status and timing. */
+export interface HostSubagentTiming {
+  settledMs: number
+  active?: { since: number; through: number }
+  lastTurnCompleted?: boolean
+}
+
+export interface HostSessionSummary {
+  title?: string
+  running?: boolean
+  origin?: string
+  projectionValues?: { subagentTiming?: HostSubagentTiming }
+}
+
+export interface HostSessionStatus {
+  running?: boolean
 }
 
 /** A projection read: the rows, or the reason this bundle must render the host component. */
@@ -131,13 +173,10 @@ export type SubagentProjectionRead =
 /**
  * Validate the host's `subagentCatalog` view value.
  *
- * The panel serves exactly one shape: an array of EXTERNAL child rows
- * (`{ id, createdAt?, label?, mode: 'external' }`). Anything else — a
- * non-array, a row without an id, a row whose `mode` is not `'external'` — is
- * a host shape this bundle cannot draw honestly: native children need the
- * host's own navigation, and guessing at a changed schema would paint rows the
- * user cannot act on. Returning the reason lets the component fail open to the
- * host component and say why on the diagnostic line.
+ * Accepts both external rows (`mode: 'external'`) and native child-session rows
+ * (`mode: 'continuable' | 'one-shot' | 'unknown'`) so a mixed NTR conversation
+ * using both `dsh-acp-subagents` and internal subagents can show every child
+ * in one unified list. Unrecognized shapes still fail open to the host component.
  */
 export function readSubagentCatalogProjection(value: unknown): SubagentProjectionRead {
   if (!Array.isArray(value)) return { ok: false, reason: 'the host catalog projection is not an array' }
@@ -151,8 +190,8 @@ export function readSubagentCatalogProjection(value: unknown): SubagentProjectio
     if (typeof row.id !== 'string' || row.id === '') {
       return { ok: false, reason: 'a catalog row has no child id' }
     }
-    if (row.mode !== 'external') {
-      return { ok: false, reason: 'the catalog holds a native child this panel cannot navigate' }
+    if (typeof row.mode !== 'string' || !KNOWN_CATALOG_MODES.has(row.mode)) {
+      return { ok: false, reason: 'a catalog row has an unrecognized mode' }
     }
     if (row.createdAt !== undefined && typeof row.createdAt !== 'number') {
       return { ok: false, reason: 'a catalog row has an unexpected dispatch time' }
@@ -160,50 +199,88 @@ export function readSubagentCatalogProjection(value: unknown): SubagentProjectio
     if (row.label !== undefined && typeof row.label !== 'string') {
       return { ok: false, reason: 'a catalog row has an unexpected label' }
     }
+    if (row.name !== undefined && typeof row.name !== 'string') {
+      return { ok: false, reason: 'a catalog row has an unexpected name' }
+    }
     // The catalog is append-only and unique per id; a duplicate is a host bug,
     // and drawing the same worker twice is worse than keeping the first.
     if (seen.has(row.id)) continue
     seen.add(row.id)
     rows.push({
       id: row.id,
+      mode: row.mode as SubagentCatalogMode,
       ...(row.createdAt === undefined ? {} : { createdAt: row.createdAt }),
       ...(row.label === undefined ? {} : { label: row.label }),
+      ...(row.name === undefined ? {} : { name: row.name }),
     })
   }
   return { ok: true, rows }
 }
 
-/** One row of the self-drawn list: a host catalog row joined with the plugin record. */
+/** One row of the self-drawn list: either an external ACP worker or a native child session. */
 export interface SubagentPanelRow {
   childId: string
+  /** `'external'` opens the read-only detail dialog; `'native'` navigates via `openChild`. */
+  rowKind: 'external' | 'native'
+  /** Present when `rowKind === 'native'`: passed through to `openChild` / `openChildAside`. */
+  nativeMode?: NativeSubagentMode
   /** `type · label`, falling back to the label, then the child id. */
   title: string
   status: SubagentStatus
+  /** Custom badge label/tone for idle native rows (undefined uses `subagentStatusLabel/Tone`). */
+  nativeIdleLabel?: 'idle' | 'incomplete'
   startedAt: number
   /** Terminal stamp, when the plugin recorded one. */
   endedAt?: number
-  /** Last worker activity; absent for catalog-only rows (no record seen). */
+  /** Native child timing projection from the host, when available. */
+  nativeTiming?: HostSubagentTiming
+  /** Last worker activity; absent for catalog-only / native rows. */
   lastActivityAt?: number
-  toolCalls: number
+  /** Tool-call counter for external workers (omitted for native child sessions). */
+  toolCalls?: number
   /** The plugin knows this dispatch but the host catalog has not appended it yet. */
   pendingCatalog: boolean
 }
 
+function nativeRowTitle(entry: SubagentProjectionRow, summary: HostSessionSummary | undefined): string {
+  const rawLabel = entry.label !== undefined && entry.label.trim() !== ''
+    ? displayDelegateLabel(entry.label)
+    : (summary?.title !== undefined && summary.title.trim() !== '' ? summary.title : '')
+  const name = entry.name !== undefined && entry.name.trim() !== '' ? entry.name : undefined
+  if (name !== undefined && rawLabel !== '') {
+    return rawLabel.startsWith(`${name}:`) || rawLabel.startsWith(`${name} `) ? rawLabel : `${name} · ${rawLabel}`
+  }
+  return rawLabel !== '' ? rawLabel : (name ?? entry.id)
+}
+
+function nativeDurationMs(row: SubagentPanelRow, now: number): number | undefined {
+  const timing = row.nativeTiming
+  if (timing !== undefined) {
+    if (timing.active === undefined) return timing.settledMs
+    const end = row.status === 'running' ? now : timing.active.through
+    return timing.settledMs + Math.max(0, end - timing.active.since)
+  }
+  if (row.status === 'running' && row.startedAt > 0) return Math.max(0, now - row.startedAt)
+  return undefined
+}
+
 /**
- * Join the host's catalog rows with this conversation's plugin records.
- *
- * `projection` is already validated ({@link readSubagentCatalogProjection}),
- * `records` is this conversation's list (`subagentRowsFor`). Output is newest
- * dispatch first, one row per `childId`:
- * - host row + record -> the record supplies status / timings / counters, the
- *   host supplies the fallback label and — authoritatively — `startedAt`;
- * - host row, no record -> `unknown` (a catalog fact from before the plugin
- *   recorded lifecycles; never painted as success);
- * - record, no host row -> shown and marked as pending the catalog append.
+ * Join the host's catalog rows with this conversation's plugin records (and
+ * host summaries/statuses for native child rows). Output is newest dispatch
+ * first, one row per `childId`:
+ * - external host row + record -> plugin record supplies status / timings / counters;
+ * - external host row, no record -> `unknown` (historical);
+ * - native host row (`continuable` / `one-shot` / `unknown`) -> host running
+ *   status + `subagentTiming`, navigated via `openChild`;
+ * - plugin record, no host row -> shown and marked as pending the catalog append.
  */
 export function subagentPanelRows(
   projection: readonly SubagentProjectionRow[],
   records: readonly SubagentRecord[],
+  host?: {
+    summaries?: Readonly<Record<string, HostSessionSummary | undefined>>
+    statuses?: ReadonlyMap<string, HostSessionStatus>
+  },
 ): SubagentPanelRow[] {
   const byChild = new Map<string, SubagentRecord>()
   for (const record of records) {
@@ -217,6 +294,27 @@ export function subagentPanelRows(
   for (const entry of projection) {
     if (seen.has(entry.id)) continue
     seen.add(entry.id)
+    const mode = entry.mode ?? 'external'
+    if (mode !== 'external') {
+      const summary = host?.summaries?.[entry.id]
+      const running = (host?.statuses?.get(entry.id)?.running ?? summary?.running) === true
+      const timing = summary?.projectionValues?.subagentTiming
+      const completed = !running && timing?.lastTurnCompleted === true
+      const incomplete = !running && timing?.lastTurnCompleted === false
+      const status: SubagentStatus = running ? 'running' : completed ? 'completed' : 'unknown'
+      rows.push({
+        childId: entry.id,
+        rowKind: 'native',
+        nativeMode: mode,
+        title: nativeRowTitle(entry, summary),
+        status,
+        ...(!running && !completed ? { nativeIdleLabel: incomplete ? 'incomplete' : 'idle' } : {}),
+        startedAt: entry.createdAt ?? 0,
+        ...(timing === undefined ? {} : { nativeTiming: timing }),
+        pendingCatalog: false,
+      })
+      continue
+    }
     const record = byChild.get(entry.id)
     // The projection label wins when it says something; an empty one falls
     // back to the record's own fallback label. Either way the routing carrier
@@ -226,6 +324,7 @@ export function subagentPanelRows(
       : record?.label ?? '')
     rows.push({
       childId: entry.id,
+      rowKind: 'external',
       title: subagentTitle({ type: record?.type, label, childId: entry.id }),
       status: record?.status ?? 'unknown',
       // The host's dispatch time is the authority (plan §3.1); the record is
@@ -241,6 +340,7 @@ export function subagentPanelRows(
     if (seen.has(record.childId)) continue
     rows.push({
       childId: record.childId,
+      rowKind: 'external',
       title: subagentTitle({ type: record.type, label: displayDelegateLabel(record.label), childId: record.childId }),
       status: record.status,
       startedAt: record.startedAt,
@@ -316,49 +416,101 @@ function HostFallback(props: OwnSubagentCatalogProps & { reason: string }) {
  * by keyboard (Enter / Space) alike; opening the detail is the row's ONLY
  * gesture (no cancel / retry / spawn — the panel is read-only, AGENTS/ui.md §5).
  */
+type SessionStatusHook = (selector: (value: unknown) => unknown) => unknown
+type NativeNavigateFn = (address: { parentSessionId: string; childSessionId: string; mode: NativeSubagentMode }) => void
+
 function SubagentPanelRowView(
-  { row, now, t, onOpen }: { row: SubagentPanelRow; now: number; t: Translate; onOpen: (childId: string) => void },
+  { row, now, t, onOpenExternal, onOpenNative, onOpenNativeAside }: {
+    row: SubagentPanelRow
+    now: number
+    t: Translate
+    onOpenExternal: (childId: string) => void
+    onOpenNative?: (childId: string, mode: NativeSubagentMode) => void
+    onOpenNativeAside?: (childId: string, mode: NativeSubagentMode) => void
+  },
 ) {
-  const duration = formatSubagentDuration(subagentElapsedMs(row, now))
+  const native = row.rowKind === 'native'
+  const nativeMs = native ? nativeDurationMs(row, now) : undefined
+  const duration = native
+    ? (nativeMs === undefined ? undefined : formatSubagentDuration(nativeMs))
+    : formatSubagentDuration(subagentElapsedMs(row, now))
   const activity = subagentLastActivityLabel(row.lastActivityAt, now, t)
-  const tools = t(`${row.toolCalls} 次工具调用`, `${row.toolCalls} tool calls`)
+  const tools = row.toolCalls !== undefined ? t(`${row.toolCalls} 次工具调用`, `${row.toolCalls} tool calls`) : undefined
   const pending = row.pendingCatalog ? t('目录待同步', 'catalog pending') : undefined
-  const openLabel = t(`查看 ${row.title} 的详情`, `Open details for ${row.title}`)
+  const badgeTone = row.nativeIdleLabel !== undefined
+    ? (row.nativeIdleLabel === 'incomplete' ? 'muted' : 'idle')
+    : subagentStatusTone(row.status)
+  const badgeText = row.nativeIdleLabel === 'incomplete'
+    ? t('未完成', 'incomplete')
+    : row.nativeIdleLabel === 'idle'
+      ? t('未在运行', 'idle')
+      : subagentStatusLabel(row.status, t)
+  const modeTag = native
+    ? (row.nativeMode === 'continuable'
+      ? t('可续聊子会话', 'continuable')
+      : row.nativeMode === 'one-shot'
+        ? t('单次子会话', 'one-shot')
+        : t('子会话', 'subagent session'))
+    : undefined
+  const openLabel = native
+    ? t(`打开 ${row.title}`, `Open ${row.title}`)
+    : t(`查看 ${row.title} 的详情`, `Open details for ${row.title}`)
+  const handlePrimary = (): void => {
+    if (native && row.nativeMode !== undefined) onOpenNative?.(row.childId, row.nativeMode)
+    else onOpenExternal(row.childId)
+  }
   return (
-    <div className="ntr-acp-subagent-row" role="listitem" data-status={row.status} title={row.childId}>
-      <button
-        type="button"
-        className="ntr-acp-subagent-row-button"
-        aria-label={openLabel}
-        onClick={() => { onOpen(row.childId) }}
-      >
-        <span className="ntr-acp-subagent-row-main">
-          <span className={`ntr-acp-badge is-${subagentStatusTone(row.status)}`}>
-            {subagentStatusLabel(row.status, t)}
+    <div className="ntr-acp-subagent-row" role="listitem" data-status={row.status} data-kind={row.rowKind} title={row.childId}>
+      <div className="ntr-acp-subagent-row-wrap">
+        <button
+          type="button"
+          className="ntr-acp-subagent-row-button"
+          aria-label={openLabel}
+          onClick={handlePrimary}
+        >
+          <span className="ntr-acp-subagent-row-main">
+            <span className={`ntr-acp-badge is-${badgeTone}`}>
+              {badgeText}
+            </span>
+            <span className="ntr-acp-subagent-name">{row.title}</span>
           </span>
-          <span className="ntr-acp-subagent-name">{row.title}</span>
-        </span>
-        <span className="ntr-acp-subagent-row-meta">
-          <span>{duration}</span>
-          {row.status === 'unknown' && <span>· {t('历史记录，状态未知', 'historical record, state unknown')}</span>}
-          {activity !== undefined && <span>· {activity}</span>}
-          <span>· {tools}</span>
-          {pending !== undefined && <span>· {pending}</span>}
-        </span>
-      </button>
+          <span className="ntr-acp-subagent-row-meta">
+            {duration !== undefined && <span>{duration}</span>}
+            {!native && row.status === 'unknown' && <span>{duration !== undefined ? '· ' : ''}{t('历史记录，状态未知', 'historical record, state unknown')}</span>}
+            {modeTag !== undefined && <span>{duration !== undefined ? '· ' : ''}{modeTag}</span>}
+            {activity !== undefined && <span>· {activity}</span>}
+            {tools !== undefined && <span>· {tools}</span>}
+            {pending !== undefined && <span>· {pending}</span>}
+          </span>
+        </button>
+        {native && row.nativeMode !== undefined && onOpenNativeAside !== undefined && (
+          <button
+            type="button"
+            className="ntr-acp-subagent-row-aside"
+            title={t('在右侧打开', 'Open in sidebar')}
+            aria-label={t(`在右侧打开 ${row.title}`, `Open ${row.title} in sidebar`)}
+            onClick={(event) => {
+              event.stopPropagation()
+              onOpenNativeAside(row.childId, row.nativeMode!)
+            }}
+          >
+            ▸
+          </button>
+        )}
+      </div>
     </div>
   )
 }
 
-/**
- * The ACP branch: the projection hook is called here, unconditionally, and
- * every other hook stays above every conditional return — so the panel can
- * fall back to the host component (or to nothing, for an empty catalog)
- * without ever changing its own hook count.
- */
-function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
-  const useSessions = props.useSessions as SessionsHook
-  const projections = useSessions(state => (state as { projectionsBySession?: unknown } | null | undefined)?.projectionsBySession)
+interface OwnCatalogResolvedProps extends OwnSubagentCatalogProps {
+  projections: unknown
+  summaries: Readonly<Record<string, HostSessionSummary | undefined>> | undefined
+  statuses: ReadonlyMap<string, HostSessionStatus> | undefined
+  hasStatusHook: boolean
+}
+
+function OwnCatalogView(props: OwnCatalogResolvedProps) {
+  const { projections, summaries, statuses, hasStatusHook } = props
   const ui = useUi(props.acp)
   const t: Translate = (zh, en) => props.acp.label(zh, en)
   const sessionId = String(props.sessionId ?? '')
@@ -366,17 +518,25 @@ function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
   const snapshot = (projections as Record<string, unknown> | undefined)?.[sessionId] as
     | { values?: { subagentCatalog?: unknown } }
     | undefined
-  const read = sessionId === ''
+  let read = sessionId === ''
     ? { ok: false as const, reason: 'the host handed the entry no session id' }
     : readSubagentCatalogProjection(snapshot?.values?.subagentCatalog)
+  if (read.ok && read.rows.some(row => (row.mode ?? 'external') !== 'external')) {
+    if (typeof props.openChild !== 'function') {
+      read = { ok: false, reason: 'the catalog holds a native child without openChild navigation' }
+    } else if (!hasStatusHook) {
+      read = { ok: false, reason: 'the catalog holds a native child without useSessionStatus' }
+    }
+  }
   const records = subagentRowsFor(Object.values(ui.subagents), sessionId)
-  const rows = read.ok ? subagentPanelRows(read.rows, records) : []
+  const rows = read.ok ? subagentPanelRows(read.rows, records, { summaries, statuses }) : []
   const reason = read.ok ? undefined : read.reason
   // Whether this panel has anything of its own to draw: a fail-open branch and
   // an empty list both render the host component / nothing. The menu must not
   // stay open across that change — its capture-phase Escape listener would
   // outlive the visible menu and keep swallowing the page's Escape.
-  const served = reason === undefined && rows.length > 0
+  const isChildSession = summaries?.[sessionId]?.origin === 'subagent'
+  const served = !isChildSession && reason === undefined && rows.length > 0
 
   // Tick the clocks once a second while something needs a moving label: an
   // in-flight row's elapsed clock (a silent running worker sends no record
@@ -461,6 +621,7 @@ function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
     if (reason !== undefined) onDiag?.(`subagent catalog: ${reason}`)
   }, [reason, onDiag])
 
+  if (isChildSession) return null
   if (reason !== undefined) return renderHost(props)
   if (rows.length === 0) return null
   const running = subagentRunningCount(rows)
@@ -472,6 +633,23 @@ function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
     setOpen(false)
     openSubagentDetail(sessionId, childId)
   }
+  const openChildFn = typeof props.openChild === 'function' ? props.openChild as NativeNavigateFn : undefined
+  const openChildAsideFn = typeof props.openChildAside === 'function' ? props.openChildAside as NativeNavigateFn : undefined
+  const openNative = openChildFn === undefined ? undefined : (childId: string, mode: NativeSubagentMode): void => {
+    setOpen(false)
+    openChildFn({ parentSessionId: sessionId, childSessionId: childId, mode })
+  }
+  const openNativeAside = openChildAsideFn === undefined ? undefined : (childId: string, mode: NativeSubagentMode): void => {
+    setOpen(false)
+    openChildAsideFn({ parentSessionId: sessionId, childSessionId: childId, mode })
+  }
+  const refreshNativeCatalog = (): void => {
+    if (typeof props.prepareCatalog === 'function') {
+      void Promise.resolve((props.prepareCatalog as (id: string) => unknown)(sessionId)).catch(() => {})
+    } else if (typeof props.refreshProjection === 'function') {
+      (props.refreshProjection as (id: string) => void)(sessionId)
+    }
+  }
   return (
     <div className="ntr-acp-subagent-panel" data-dsh-adapt="off" ref={rootRef}>
       <button
@@ -480,7 +658,11 @@ function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
         className={`ntr-acp-subagent-trigger${running > 0 ? ' is-running' : ''}`}
         aria-expanded={open}
         title={triggerText}
-        onClick={() => { setOpen(value => !value) }}
+        onClick={() => {
+          const next = !open
+          setOpen(next)
+          if (next) refreshNativeCatalog()
+        }}
       >
         <span className="ntr-acp-subagent-dot" aria-hidden />
         <span className="ntr-acp-subagent-count">{triggerText}</span>
@@ -499,7 +681,15 @@ function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
           }}
         >
           {rows.map(row => (
-            <SubagentPanelRowView key={row.childId} row={row} now={now} t={t} onOpen={openDetail} />
+            <SubagentPanelRowView
+              key={row.childId}
+              row={row}
+              now={now}
+              t={t}
+              onOpenExternal={openDetail}
+              onOpenNative={openNative}
+              onOpenNativeAside={openNativeAside}
+            />
           ))}
         </div>,
         document.body,
@@ -508,13 +698,48 @@ function OwnCatalogProjection(props: OwnSubagentCatalogProps) {
   )
 }
 
+function OwnCatalogWithStatus(props: OwnSubagentCatalogProps) {
+  const useSessions = props.useSessions as SessionsHook
+  const useSessionStatus = props.useSessionStatus as SessionStatusHook
+  const projections = useSessions(state => (state as { projectionsBySession?: unknown } | null | undefined)?.projectionsBySession)
+  const summaries = useSessions(state => (state as { byId?: Record<string, HostSessionSummary | undefined> } | null | undefined)?.byId) as
+    | Readonly<Record<string, HostSessionSummary | undefined>>
+    | undefined
+  const statuses = useSessionStatus(value => value) as ReadonlyMap<string, HostSessionStatus> | undefined
+  return (
+    <OwnCatalogView
+      {...props}
+      projections={projections}
+      summaries={summaries}
+      statuses={statuses}
+      hasStatusHook
+    />
+  )
+}
+
+function OwnCatalogProjectionOnly(props: OwnSubagentCatalogProps) {
+  const useSessions = props.useSessions as SessionsHook
+  const projections = useSessions(state => (state as { projectionsBySession?: unknown } | null | undefined)?.projectionsBySession)
+  const summaries = useSessions(state => (state as { byId?: Record<string, HostSessionSummary | undefined> } | null | undefined)?.byId) as
+    | Readonly<Record<string, HostSessionSummary | undefined>>
+    | undefined
+  return (
+    <OwnCatalogView
+      {...props}
+      projections={projections}
+      summaries={summaries}
+      statuses={undefined}
+      hasStatusHook={false}
+    />
+  )
+}
+
 /**
  * Zero-hook dispatcher between the panel and the host component.
  *
- * The two branches are DIFFERENT component types: `useSessions` may be absent
- * on an older host, so a single component calling it conditionally would flip
- * its hook count and the slot's error boundary would retire the entry. The
- * dispatcher itself never calls a hook, so the swap is always legal.
+ * The branches are DIFFERENT component types: `useSessions` and `useSessionStatus`
+ * may vary across hosts / tests, so calling them conditionally inside one component
+ * would flip its hook count and the slot's error boundary would retire the entry.
  */
 export function OwnSubagentCatalog(props: OwnSubagentCatalogProps) {
   ensureAcpStyle()
@@ -527,5 +752,8 @@ export function OwnSubagentCatalog(props: OwnSubagentCatalogProps) {
       reason: 'the host entry has no useSessions hook',
     })
   }
-  return createElement(OwnCatalogProjection, props)
+  if (typeof props.useSessionStatus === 'function') {
+    return createElement(OwnCatalogWithStatus, props)
+  }
+  return createElement(OwnCatalogProjectionOnly, props)
 }

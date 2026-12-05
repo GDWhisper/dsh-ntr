@@ -11,7 +11,8 @@
 | [agent-scoped-session-lookup.md](./agent-scoped-session-lookup.md) | 会话查找按 agent 过滤：`find` / `tryLocate` / `locateOrResume` 只按 `sessionId` 遍历，A1 放大进程数后的防御性收紧 | 未决策 |
 | [a1-close-during-resume.md](./a1-close-during-resume.md) | A1 恢复在途时关闭会话：`closeSession` 在 `session/load` 窗口内找不到 holder，返回 `unknown_session` | 未决策 |
 | [delegate-customization-followups.md](./delegate-customization-followups.md) | 四轴委派定制后续：载体显示接缝（D）/ 服务簇拆分（E）/ 写入相超时（F）/ 细节文档拆分（G） | 未决策 |
-| [acp-subagent-native-visibility.md](./acp-subagent-native-visibility.md) | NTR 会话子智能体可见性：外部 `dsh-acp-subagents` worker 可见，主 ACP agent（OpenCode）内部子代理不可见；四条假设与第三家适配器方向 | 未决策 |
 | [dsh-go-native-slots.md](./dsh-go-native-slots.md) | `dsh-Go` 原生模式适配（`dshGo` 清单 + `ctx.dshGo` 状态条/面板 + 工具卡 `presentationMeta`）：受限于本地引擎可用、Relay 不通 `/dsh-go/*` | 未决策 |
+
+> 已实施并移出未决策清单的记录：[acp-subagent-native-visibility.md](./acp-subagent-native-visibility.md)（已实施 OpenCode 第三家适配器、五动词抽缝、时间线 `subagent` 分类与混合目录同屏，待真机验收）。
 
 状态取值只有三个：**未决策**（还没人拍板）、**待验证**（有意向，先做实验）、**已否决**（结论是不做，保留记录免得下次重新论证）。

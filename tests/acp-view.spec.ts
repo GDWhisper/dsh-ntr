@@ -1532,21 +1532,22 @@ describe('the header subagent panel helpers', () => {
     ...patch,
   })
 
-  it('serves only an array of external catalog rows', () => {
+  it('serves external and native catalog rows and rejects malformed shapes', () => {
     const read = readSubagentCatalogProjection([
       { id: 'acp:a', mode: 'external', createdAt: 5, label: 'scanner' },
       { id: 'acp:b', mode: 'external' },
+      { id: 'ses-child-1', mode: 'continuable', createdAt: 9, label: 'codebuddy: check', name: 'agent-1' },
+      { id: 'ses-child-2', mode: 'one-shot', createdAt: 10 },
     ])
     expect(read.ok).toBe(true)
     if (read.ok) {
       expect(read.rows).toEqual([
-        { id: 'acp:a', createdAt: 5, label: 'scanner' },
-        { id: 'acp:b' },
+        { id: 'acp:a', mode: 'external', createdAt: 5, label: 'scanner' },
+        { id: 'acp:b', mode: 'external' },
+        { id: 'ses-child-1', mode: 'continuable', createdAt: 9, label: 'codebuddy: check', name: 'agent-1' },
+        { id: 'ses-child-2', mode: 'one-shot', createdAt: 10 },
       ])
     }
-    // Every other shape is a host this bundle cannot draw: undefined (not
-    // loaded yet), a non-array, a native row (needs host navigation), a row
-    // with no id / no external mode / an unexpected field type.
     for (const value of [
       undefined,
       null,
@@ -1555,9 +1556,10 @@ describe('the header subagent panel helpers', () => {
       [null],
       [{ mode: 'external' }],
       [{ id: 'acp:a' }],
-      [{ id: 'session-2', mode: 'one-shot' }],
+      [{ id: 'session-2', mode: 'bogus' }],
       [{ id: 'acp:a', mode: 'external', createdAt: '5' }],
       [{ id: 'acp:a', mode: 'external', label: 7 }],
+      [{ id: 'acp:a', mode: 'external', name: 7 }],
     ]) {
       expect(readSubagentCatalogProjection(value).ok, JSON.stringify(value)).toBe(false)
     }

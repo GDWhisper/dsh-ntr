@@ -39,6 +39,9 @@ import { dispatchWithinWindows } from './turn-stream.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 import type { LiveSession } from './turn-stream.ts'
 import type { BackgroundDispatch, BridgeTuning } from './types.ts'
+import { clearFactStop, factDispatchesOf, registerFactStop } from './subagent-adapter.ts'
+
+export const AGY_ADAPTER_ID = 'agy'
 
 /**
  * Creation-recovery time gate (seconds). The wire's completed creation frame
@@ -104,7 +107,7 @@ interface SessionWatch {
   pollTimer?: ReturnType<typeof setInterval>
   /** Cleared by disarm so a late tick can never touch a new state. */
   finished: boolean
-  /** The session's `stopAgyPoll` target; teardown disarms exactly this watch. */
+  /** The session's `stopFactPolls` target; teardown disarms exactly this watch. */
   stop: () => void
 }
 
@@ -146,7 +149,7 @@ export class AgySubagentPollService {
       created.pollTimer = timer
       watch = created
       this.watches.set(session.sessionId, created)
-      session.stopAgyPoll = created.stop
+      registerFactStop(session, AGY_ADAPTER_ID, created.stop)
     }
     this.ensureChildTail(watch, dispatch)
   }
@@ -155,7 +158,7 @@ export class AgySubagentPollService {
   disarm(session: LiveSession): void {
     const watch = this.watches.get(session.sessionId)
     if (watch !== undefined) this.disarmWatch(watch)
-    else if (session.stopAgyPoll !== undefined) session.stopAgyPoll = undefined
+    else clearFactStop(session, AGY_ADAPTER_ID)
   }
 
   /** After a terminalize batch: drop finished children, stop when nothing lives. */
@@ -264,7 +267,7 @@ export class AgySubagentPollService {
    * (live OR terminal) is history, never re-claimed; so is a duplicate step.
    */
   private noteCreation(watch: SessionWatch, session: LiveSession, creation: AgyCreation): void {
-    const dispatches = session.agyDispatches
+    const dispatches = factDispatchesOf(session, AGY_ADAPTER_ID)
     if (dispatches !== undefined) {
       for (const dispatch of dispatches.values()) {
         if (dispatch.childConversationId === creation.childId) return
@@ -297,7 +300,7 @@ export class AgySubagentPollService {
    */
   private claimCreations(watch: SessionWatch, session: LiveSession): void {
     if (watch.creations.length === 0) return
-    const dispatches = session.agyDispatches
+    const dispatches = factDispatchesOf(session, AGY_ADAPTER_ID)
     if (dispatches === undefined) return
     const live = [...dispatches.values()].filter(dispatch => dispatch.terminal === undefined)
     if (live.length === 0) return
@@ -334,7 +337,7 @@ export class AgySubagentPollService {
 
   /** The dispatches a teardown has not ended yet (pending included). */
   private liveDispatches(session: LiveSession): BackgroundDispatch[] {
-    const dispatches = session.agyDispatches
+    const dispatches = factDispatchesOf(session, AGY_ADAPTER_ID)
     if (dispatches === undefined) return []
     return [...dispatches.values()].filter(dispatch => dispatch.terminal === undefined)
   }
@@ -388,6 +391,6 @@ export class AgySubagentPollService {
     if (watch.pollTimer !== undefined) clearInterval(watch.pollTimer)
     const key = watch.session.sessionId
     if (this.watches.get(key) === watch) this.watches.delete(key)
-    if (watch.session.stopAgyPoll === watch.stop) watch.session.stopAgyPoll = undefined
+    clearFactStop(watch.session, AGY_ADAPTER_ID, watch.stop)
   }
 }

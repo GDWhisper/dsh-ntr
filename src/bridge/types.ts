@@ -460,10 +460,10 @@ export interface BackgroundDispatch {
   /** The worker's declared role (`_meta["codebuddy.ai/subagentType"]`). */
   subagentType?: string
   /**
-   * Antigravity ONLY: the child's brain conversationId from the dispatch's
-   * creation result (`parseAgyConversationId`). Its presence is the RUNNING
-   * evidence — the result says "created", never "finished" — and it names the
-   * child transcript later reads use. CodeBuddy dispatches never set it.
+   * Observational adapters ONLY (Antigravity brain `conversationId` or
+   * OpenCode child `ses_...` session id): its presence is RUNNING evidence
+   * when creation says "launched/created", never "finished", and it names the
+   * child history later detail reads use. CodeBuddy dispatches never set it.
    */
   childConversationId?: string
   /** Per-worker counters; only `updates` moves per chunk and none of them writes the state file. */

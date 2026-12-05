@@ -34,6 +34,7 @@ export {
   effectiveWriteTextFileEnabled,
   findMcpServersError,
   isAntigravityCommand,
+  isOpenCodeCommand,
 } from './protocol/agent-def.ts'
 
 export type {

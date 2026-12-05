@@ -49,10 +49,11 @@ export interface SubagentRecord {
   /** The worker's declared role (`_meta["codebuddy.ai/subagentType"]`). */
   type?: string
   /**
-   * Antigravity ONLY: the child's brain conversationId, read from the
-   * `invoke_subagent` creation result. Names the child's private transcript
-   * for the detail / completion reads — NEVER a catalog key (the catalog
-   * stays aligned on `childId`). CodeBuddy records do not carry it.
+   * Observational adapters ONLY (Antigravity brain `conversationId` or
+   * OpenCode child `ses_...` session id): names the child's off-wire
+   * transcript / local DB history for detail and completion reads — NEVER a
+   * catalog key (the catalog stays aligned on `childId`). CodeBuddy records
+   * do not carry it.
    */
   childConversationId?: string
   status: SubagentStatus
@@ -93,14 +94,13 @@ export interface SubagentDetailEntry {
   /** Serialized characters cut from this frame; absent means the payload is verbatim. */
   truncatedChars?: number
   /**
-   * Antigravity ONLY: this entry is a step of the child's OWN brain transcript
-   * (a read-only step stream), not a `session/update` frame. `update` then
-   * carries the transcript step verbatim (`step_index` / `type` / `status` /
-   * `content` / `thinking` / `tool_calls` / `error`), a host cut, or a read
-   * notice (`{ notice: 'unreadable' | 'bad-lines' | 'window-cut', lines? }`).
+   * Non-empty when this entry comes from an off-wire adapter history source
+   * rather than an ACP `session/update` frame:
+   * - `'agy-transcript'`: Antigravity child brain transcript step / notice
+   * - `'opencode-db'`: OpenCode local DB child message / part step / notice
    * CodeBuddy entries never carry the marker and render unchanged.
    */
-  source?: 'agy-transcript'
+  source?: 'agy-transcript' | 'opencode-db'
 }
 
 /** `subagents/detail`: raw transcript entries for one worker (bounded per worker). */
@@ -108,6 +108,12 @@ export interface SubagentDetailResult {
   entries: SubagentDetailEntry[]
   /** OLDER matching entries the per-worker cap left out; absent means none. */
   omitted?: number
+  /**
+   * Whether subsequent opens should re-query `subagents/detail` instead of
+   * caching the first load for the life of the page (set by off-wire adapters
+   * whose background children emit no post-launch ACP frames).
+   */
+  refreshable?: boolean
 }
 
 /** `subagents/detail` payload: the conversation + the catalog child id. */

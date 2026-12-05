@@ -297,7 +297,7 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 
 ## 11. 未决项（接手时先答，别猜）
 
-1. **投影数组里出现原生子代理行时的兜底**：§5.2 暂定「一律直通宿主组件」。若产品要求「原生行与 external 行同屏」，需要重新设计导航，另开方案，不在本方案里塞。
+1. **投影数组里出现原生子代理行时的兜底**：§5.2 初版暂定「一律直通宿主组件」，后续因 `dsh-acp-subagents`（`continuable`）与内部子代理（`external`）在 NTR 会话同屏需求已落地支持：`OwnSubagentCatalog` 现已同屏渲染原生行（`openChild` / `openChildAside` / `useSessionStatus` / `subagentTiming`）与 `external` 行（`SubagentRecord` + `SubagentDetailDialog`），仅在宿主缺失 `openChild` / `useSessionStatus` 时才 fail-open 退回宿主组件。
 2. **明细是否落盘**：当前决定**不落**（体积与写放大）。若用户要求跨重启看明细，必须另定有界文件与预算，并同步 `AGENTS/state.md §1`。
 3. **HMR 过渡**：host 与 client 是同一 bundle，`subagents/update` 退役不留兼容层；若实测 HMR 期间旧页面出现空白，靠 §5.2 的 fail-open 兜，不恢复第二套事实源。
 

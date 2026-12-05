@@ -71,6 +71,9 @@ import { BridgeRegistryService } from './bridge-registry-service.ts'
 import { BridgeRpcService } from './bridge-rpc-service.ts'
 import { TurnWatchdogService } from './turn-watchdog-service.ts'
 import { ModelCatalogService } from './catalog-service.ts'
+import { createAgySubagentAdapter } from './agy-subagents.ts'
+import { openCodeDbPath } from './opencode-db.ts'
+import { createOpenCodeSubagentAdapter } from './opencode-subagents.ts'
 import { SubagentService } from './subagent-service.ts'
 import { SettingsService } from './settings-service.ts'
 import { ChatChoiceService } from './chat-choice-service.ts'
@@ -393,14 +396,30 @@ export class BridgeManager {
       sessions: () => this.registry.sessions(),
       persistAgents: () => this.persistence.persistAgents(),
       ambientTuning: () => this.ambientTuning,
-    }, {
-      storeRoot: session => {
-        const def = this.defsMap.get(session.agentId)
-        return def === undefined ? undefined : agyStoreRootOf(def)
-      },
-      tuning: () => this.tuning,
-      silenceWindows: () => silenceWindowsOf(this.tuning),
     })
+    this.subagents.registerAdapter(ctx => createAgySubagentAdapter({
+      isAgent: def => (lateOutputProbe === undefined ? isAntigravityAgent(def) : lateOutputProbe.isAgent(def)),
+      poll: {
+        storeRoot: session => {
+          const def = this.defsMap.get(session.agentId)
+          return def === undefined ? undefined : agyStoreRootOf(def)
+        },
+        tuning: () => this.tuning,
+        silenceWindows: () => silenceWindowsOf(this.tuning),
+      },
+      ctx,
+    }))
+    this.subagents.registerAdapter(ctx => createOpenCodeSubagentAdapter({
+      poll: {
+        dbPath: session => {
+          const def = this.defsMap.get(session.agentId)
+          return def === undefined ? undefined : openCodeDbPath(def)
+        },
+        tuning: () => this.tuning,
+        silenceWindows: () => silenceWindowsOf(this.tuning),
+      },
+      ctx,
+    }))
     // The late-output watch reads Antigravity's private transcript (see the
     // plan). Every manager capability arrives as a closure; the probe pair is
     // the test seam, defaults read the launch command line.
@@ -588,12 +607,10 @@ export class BridgeManager {
       // transcript watch: its writer is the process that is going away. The
       // subagent poll reads the same process's transcripts — same rule.
       this.lateOutput.disarm(session)
-      this.subagents.disarmAgyPoll(session)
+      this.subagents.disarmFactPolls(session)
       this.subagents.terminalizeSessionDispatches(session, status)
     }, (session, update) => {
-      // agy dispatch tracking shares the late-output agent probe (production:
-      // the launch command line; tests: the injected seam).
-      if (this.lateOutput.isAgentFor(session.agentId)) this.subagents.trackAgyDispatch(session, update)
+      this.subagents.trackFactDispatch(session, this.defsMap.get(session.agentId), update)
     }, () => this.settings.sessionMcpContext(), scope, createInteropBridgeSeam(this.interopTokens, () => this.interopUrlEnsurer))
   }
 

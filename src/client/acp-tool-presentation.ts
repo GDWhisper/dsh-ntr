@@ -122,6 +122,7 @@ const TOOL_CATEGORY_MAP: Readonly<Record<string, AcpToolCategory>> = {
   web_fetch: 'fetch',
   task: 'subagent',
   agent: 'subagent',
+  subagent: 'subagent',
   todowrite: 'plan',
   todo_write: 'plan',
 }
@@ -193,13 +194,19 @@ function formatDisplayPath(path: string, cwd?: string, home?: string): string {
 /** Classify an ACP tool call by `kind` first, then exact `tool` name lookup. */
 export function classifyAcpTool(kind?: string, tool?: string): AcpToolCategory {
   const normKind = kind?.trim().toLowerCase()
+  const normTool = tool?.trim().toLowerCase()
+  const mappedTool = normTool !== undefined && normTool !== '' && Object.hasOwn(TOOL_CATEGORY_MAP, normTool)
+    ? TOOL_CATEGORY_MAP[normTool] as AcpToolCategory
+    : undefined
+  // ACP `ToolCallKind` has no `subagent` value, so agents map subagent tools
+  // onto `think` or `other` (e.g. OpenCode emits `kind: 'think', tool: 'subagent'`).
+  if (mappedTool === 'subagent' && (normKind === undefined || normKind === '' || normKind === 'other' || normKind === 'think')) {
+    return 'subagent'
+  }
   if (normKind !== undefined && normKind !== '' && normKind !== 'other' && KNOWN_KINDS.has(normKind as AcpToolCategory)) {
     return normKind as AcpToolCategory
   }
-  const normTool = tool?.trim().toLowerCase()
-  if (normTool !== undefined && normTool !== '' && Object.hasOwn(TOOL_CATEGORY_MAP, normTool)) {
-    return TOOL_CATEGORY_MAP[normTool] as AcpToolCategory
-  }
+  if (mappedTool !== undefined) return mappedTool
   return 'other'
 }
 

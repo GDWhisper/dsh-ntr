@@ -21,7 +21,7 @@ import {
   randomUUID,
   subagentToolCallId,
 } from '../impl.ts'
-import type { SubagentDetailEntry, SubagentDetailResult, SubagentRecord } from '../protocol.ts'
+import type { AcpAgentDef, SubagentDetailEntry, SubagentDetailResult, SubagentRecord } from '../protocol.ts'
 import { MAX_SUBAGENT_DETAIL_ENTRIES } from '../protocol.ts'
 import {
   BACKGROUND_FAILURE_WAKE_TEXT,
@@ -35,9 +35,9 @@ import type { LiveSession } from './turn-stream.ts'
 import type { BackgroundDispatch, BackgroundReport, DshAgentLike, SubagentCatalogReporter } from './types.ts'
 import { subagentDispatchDeclaresIdentity, subagentDispatchLabel } from './shape.ts'
 import { dispatchRecord, dispatchStatus, pruneSessionDispatches, refreshSubagentDispatchLabel } from './dispatch-shape.ts'
-import { AgySubagentTracker } from './agy-subagents.ts'
-import { AgySubagentPollService, type AgySubagentPollWiring } from './agy-subagent-poll.ts'
-import { readAgyChildDetail } from './agy-subagent-detail.ts'
+import { createAgySubagentAdapter } from './agy-subagents.ts'
+import { AGY_ADAPTER_ID, type AgySubagentPollWiring } from './agy-subagent-poll.ts'
+import type { SubagentAdapterContext, SubagentFactAdapter } from './subagent-adapter.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import { describeError } from './errors.ts'
 
@@ -65,40 +65,37 @@ export class SubagentService {
   private readonly records = new Map<string, SubagentRecord[]>()
   private catalogReporter?: SubagentCatalogReporter
   private dshAgentResolver?: (dshSessionId: string) => DshAgentLike | undefined
-  /**
-   * Antigravity dispatch tracking (see `AgySubagentTracker`): a parallel
-   * recognizer for the `invoke_subagent` wire, composed here so its rows
-   * share the record store, the catalog reporter and the teardown batch.
-   */
-  private readonly agy: AgySubagentTracker
-  /**
-   * Antigravity child-transcript polling (see `AgySubagentPollService`):
-   * drives the agy rows to `completed` / `unknown` from the transcripts and
-   * keeps them counted as active work inside the silence windows. Absent
-   * when the manager provided no poll wiring (the wire states still work).
-   */
-  private readonly agyPoll?: AgySubagentPollService
-  /**
-   * The agy store-root resolver (the poll wiring's closure), kept for the
-   * on-demand DETAIL read: a child transcript is named by the session's agent,
-   * not by the record. Absent when no poll wiring was composed.
-   */
-  private readonly agyStoreRoot?: (session: LiveSession) => string | undefined
+  /** Observational subagent fact-source adapters (agy, OpenCode, …). */
+  private readonly adapters: SubagentFactAdapter[] = []
+  private readonly adapterCtx: SubagentAdapterContext
 
   constructor(private readonly host: SubagentHost, agyPoll?: AgySubagentPollWiring) {
-    this.agyStoreRoot = agyPoll?.storeRoot
-    this.agy = new AgySubagentTracker({
+    this.adapterCtx = {
       noteRecords: (records, options) => { this.noteSubagentRecords(records, options) },
       reportCatalog: (session, childId, label) => this.reportSubagentCatalog(session, childId, label),
-      ...(agyPoll === undefined ? {} : { poll: (session, dispatch) => { this.agyPoll?.arm(session, dispatch) } }),
-    })
-    if (agyPoll !== undefined) {
-      this.agyPoll = new AgySubagentPollService({
-        ...agyPoll,
-        terminalize: (session, toolCallId, status, error) => { this.terminalizeAgyDispatch(session, toolCallId, status, error) },
-        noteActivity: (session, dispatch) => { this.agy.refresh(session, dispatch) },
-      })
+      broadcastNotice: (session, level, text) => {
+        this.host.hub.broadcast({ type: 'agent/notice', agentId: session.agentId, level, text })
+      },
     }
+    if (agyPoll !== undefined) {
+      this.registerAdapter(ctx => createAgySubagentAdapter({ poll: agyPoll, ctx }))
+    } else {
+      this.registerAdapter(ctx => createAgySubagentAdapter({ ctx }))
+    }
+  }
+
+  /** Replace or append an observational subagent fact-source adapter. */
+  registerAdapter(factory: (ctx: SubagentAdapterContext) => SubagentFactAdapter): void {
+    const adapter = factory(this.adapterCtx)
+    const at = this.adapters.findIndex(existing => existing.id === adapter.id)
+    if (at >= 0) this.adapters[at] = adapter
+    else this.adapters.push(adapter)
+  }
+
+  /** Observability accessor for the Antigravity poll watch count. */
+  get agyPoll(): { armedCount: number } | undefined {
+    const adapter = this.adapters.find(item => item.id === AGY_ADAPTER_ID)
+    return adapter?.armedCount === undefined ? undefined : { armedCount: adapter.armedCount() }
   }
 
   /** Wire the host's external-worker catalog (see `setSubagentCatalogReporter`). */
@@ -360,13 +357,14 @@ export class SubagentService {
   }
 
   /**
-   * Antigravity dispatch bookkeeping, parallel to the CodeBuddy tracker above
-   * and never mixed with it (see `AgySubagentTracker`). The manager routes
-   * every `session/update` of an `agy acp` session here; the tracker itself
-   * only acts on recognized dispatch frames.
+   * Observational subagent dispatch bookkeeping, routed to registered
+   * adapters (`agy`, `opencode`, …) whose `matchesAgent(def)` holds.
    */
-  trackAgyDispatch(session: LiveSession, update: SessionUpdate): void {
-    this.agy.track(session, update)
+  trackFactDispatch(session: LiveSession, def: AcpAgentDef | undefined, update: SessionUpdate): void {
+    if (def === undefined) return
+    for (const adapter of this.adapters) {
+      if (adapter.matchesAgent(def)) adapter.recognize(session, update, this.adapterCtx)
+    }
   }
 
   /**
@@ -438,53 +436,25 @@ export class SubagentService {
         if (dshSessionId !== undefined) records.push(dispatchRecord(dispatch, dshSessionId))
       }
     }
-    // agy rows terminalize under the SAME rule (never left running), and ride
-    // the same announce + single state-file write as the CodeBuddy batch.
-    records.push(...this.agy.terminalize(session, status, onlyIds))
+    // Observational adapters terminalize under the SAME rule (never left
+    // running), and ride the same announce + single state-file write batch.
+    for (const adapter of this.adapters) {
+      records.push(...adapter.terminalize(session, status, onlyIds))
+    }
     if (records.length === 0) return
     this.noteSubagentRecords(records, { announce: true, persist: true })
-    // A turn-level cancel ends only some dispatches: drop their child tails,
+    // A turn-level cancel ends only some dispatches: drop their watchers,
     // keep the watch for the rest (a session teardown disarms it outright).
-    this.agyPoll?.prune(session)
+    for (const adapter of this.adapters) adapter.prune?.(session)
   }
 
   /**
-   * Stop one session's agy transcript poll outright (the manager's teardown
-   * callback, beside the late-output disarm): the writer is the process that
-   * is going away, and a resume must never revive the old dispatches' poll.
+   * Stop every observational subagent poll for one session outright (teardown
+   * callback, beside the late-output disarm): the writer process is going away,
+   * and a resume must never revive old polls.
    */
-  disarmAgyPoll(session: LiveSession): void {
-    this.agyPoll?.disarm(session)
-  }
-
-  /**
-   * One agy dispatch reached a terminal state from its transcripts (the poll
-   * service's completion / failure / silence-ceiling decision). Same write rule
-   * as the teardown batch: one announce, one state-file write, terminal never
-   * overwritten — the second completion signal of the same finish is a no-op.
-   * A `failed` terminal also keeps the measured error payload on the record and
-   * logs ONE notice (the conversation wake is the late-output watch's job).
-   */
-  private terminalizeAgyDispatch(session: LiveSession, toolCallId: string, status: 'completed' | 'failed' | 'unknown', error?: string): void {
-    if (status === 'failed' && error !== undefined) {
-      const dispatch = session.agyDispatches?.get(toolCallId)
-      if (dispatch !== undefined) dispatch.error = error
-    }
-    const records = this.agy.terminalize(session, status, new Set([toolCallId]))
-    if (records.length > 0) {
-      this.noteSubagentRecords(records, { announce: true, persist: true })
-      if (status === 'failed') {
-        const label = records[0]?.label ?? toolCallId
-        const reason = error === undefined ? 'unknown error' : error.length > 500 ? `${error.slice(0, 500)}…` : error
-        this.host.hub.broadcast({
-          type: 'agent/notice',
-          agentId: session.agentId,
-          level: 'error',
-          text: `acp: background worker "${label}" failed: ${reason}`,
-        })
-      }
-    }
-    this.agyPoll?.prune(session)
+  disarmFactPolls(session: LiveSession): void {
+    for (const adapter of this.adapters) adapter.disarm?.(session)
   }
 
   /**
@@ -546,22 +516,20 @@ export class SubagentService {
     const toolCallId = subagentToolCallId(childId)
     if (toolCallId === '') return { entries: [] }
     const record = this.records.get(dshSessionId)?.find(row => row.childId === childId)
-    if (record?.childConversationId !== undefined) {
-      let storeRoot: string | undefined
-      for (const session of this.host.sessions()) {
-        if (session.dshSessionId !== dshSessionId || lifecycleOf(session) === 'closed') continue
-        storeRoot = this.agyStoreRoot?.(session)
-        // An agent-switch edge can leave a servable session whose agent names
-        // no root: keep looking — only a RESOLVED root ends the search.
-        if (storeRoot !== undefined) break
-      }
-      return readAgyChildDetail(storeRoot, record.childConversationId)
-    }
-    const matched: SubagentDetailEntry[] = []
+    const sessions: LiveSession[] = []
     for (const session of this.host.sessions()) {
       // A closed session is destroyed, not merely unreachable; released ones
-      // still hold the transcript the user is reading.
-      if (session.dshSessionId !== dshSessionId || lifecycleOf(session) === 'closed') continue
+      // still hold the transcript / agent identity the user is reading.
+      if (session.dshSessionId === dshSessionId && lifecycleOf(session) !== 'closed') {
+        sessions.push(session)
+      }
+    }
+    for (const adapter of this.adapters) {
+      const result = adapter.detail(sessions, record, toolCallId)
+      if (result !== undefined) return result
+    }
+    const matched: SubagentDetailEntry[] = []
+    for (const session of sessions) {
       for (const entry of session.transcript.since(0)) {
         const update = entry.update as Record<string, unknown>
         const meta = codebuddyMetaOf(update)

@@ -319,11 +319,124 @@ describe('the subagent catalog shadow', () => {
     expect(screen.getByText(/目录待同步/)).toBeDefined()
   })
 
+  it('renders mixed continuable native children and external workers in one unified panel', () => {
+    const slots = new FakeSlots([SUBAGENT_CATALOG_SLOT])
+    const openChild = vi.fn()
+    const openChildAside = vi.fn()
+    slots.register({
+      name: SUBAGENT_CATALOG_SLOT,
+      id: SUBAGENT_CATALOG_ENTRY_ID,
+      order: 10,
+      priority: 0,
+      inject: () => ({ openChild, openChildAside, refreshProjection() {} }),
+      locale: 'subagent',
+    }, HostSubagentCatalog)
+    const acp = acpState({
+      subagents: {
+        [subagentKey('chat-1', 'acp:ext-1')]: record({
+          childId: 'acp:ext-1',
+          toolCallId: 'ext-1',
+          type: 'general',
+          label: 'Review rename diff',
+          status: 'completed',
+          startedAt: 1_000,
+          endedAt: 4_000,
+          lastActivityAt: 4_000,
+        }),
+      },
+    })
+    const claim = createSubagentCatalogClaim({ slots, inject: sessionId => ({ acp, sessionId }) })
+    claim?.sync()
+    const entry = slots.winner()!
+    const face = entry.inject!('chat-1') as Record<string, unknown>
+    hostMap = new Map([['child-1', { running: true }]])
+    render(createElement(entry.component as ComponentType<Record<string, unknown>>, {
+      sessionId: 'chat-1',
+      useSessionStatus: useHostSessionStatus,
+      useSessions: (selector: (value: unknown) => unknown) => selector({
+        byId: {
+          'child-1': {
+            running: true,
+            projectionValues: { subagentTiming: { settledMs: 2_000, active: { since: 1_000, through: 3_000 } } },
+          },
+        },
+        projectionsBySession: projection([
+          { id: 'child-1', mode: 'continuable', createdAt: 2_000, label: 'codebuddy: probe', name: 'agent-1' },
+          { id: 'acp:ext-1', mode: 'external', createdAt: 1_000, label: 'Review rename diff' },
+        ]),
+      }),
+      t: (key: string) => key,
+      ...face,
+    }))
+    expect(screen.queryByTestId('subagent-catalog')).toBeNull()
+    expect(screen.getByText('子智能体 · 累计 2 个 · 1 运行中')).toBeDefined()
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.getByText('agent-1 · codebuddy: probe')).toBeDefined()
+    expect(screen.getByText('general · Review rename diff')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: '在右侧打开 agent-1 · codebuddy: probe' }))
+    expect(openChildAside).toHaveBeenCalledWith({
+      parentSessionId: 'chat-1',
+      childSessionId: 'child-1',
+      mode: 'continuable',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /累计 2 个/ }))
+    fireEvent.click(screen.getByRole('button', { name: '打开 agent-1 · codebuddy: probe' }))
+    expect(openChild).toHaveBeenCalledWith({
+      parentSessionId: 'chat-1',
+      childSessionId: 'child-1',
+      mode: 'continuable',
+    })
+  })
+
+  it('renders nothing in header.actions when the viewed session itself is a native child (origin === subagent)', () => {
+    const slots = makeSlots()
+    const acp = acpState({
+      subagents: {
+        [subagentKey('chat-1', 'acp:nested')]: record({ childId: 'acp:nested', label: 'nested' }),
+      },
+    })
+    const claim = createSubagentCatalogClaim({ slots, inject: sessionId => ({ acp, sessionId }) })
+    claim?.sync()
+    const entry = slots.winner()!
+    const face = entry.inject!('chat-1') as Record<string, unknown>
+    const { container } = render(createElement(entry.component as ComponentType<Record<string, unknown>>, {
+      sessionId: 'chat-1',
+      useSessionStatus: useHostSessionStatus,
+      useSessions: (selector: (value: unknown) => unknown) => selector({
+        byId: { 'chat-1': { origin: 'subagent' } },
+        projectionsBySession: projection([{ id: 'acp:nested', mode: 'external', createdAt: 1_000, label: 'nested' }]),
+      }),
+      t: (key: string) => key,
+      ...face,
+    }))
+    expect(container.innerHTML).toBe('')
+  })
+
+  it('fails open to the host component when a native child exists without openChild navigation', () => {
+    const diagnosed: string[] = []
+    const slots = makeSlots(true, false)
+    slots.raw(SUBAGENT_CATALOG_SLOT)[0]!.inject = () => ({ refreshProjection() {} })
+    const claim = createSubagentCatalogClaim({
+      slots,
+      inject: sessionId => ({ acp: acpState({ subagents: {} }), sessionId }),
+      onDiag: line => diagnosed.push(line),
+    })
+    claim?.sync()
+    renderShadow(slots, {
+      projections: projection([{ id: 'child-1', mode: 'continuable', createdAt: 1_000, label: 'worker' }]),
+    })
+    expect(screen.getByTestId('subagent-catalog')).toBeDefined()
+    expect(diagnosed).toContain('subagent catalog: the catalog holds a native child without openChild navigation')
+  })
+
   it('fails open to the host component on every host shape it cannot serve', () => {
     const shapes: Array<{ name: string; options: ShadowOptions }> = [
       { name: 'no useSessions hook', options: { withoutUseSessions: true } },
       { name: 'projection not an array', options: { projections: { 'chat-1': { values: { subagentCatalog: 'nope' } } } } },
-      { name: 'native catalog row', options: { projections: projection([{ id: 'session-2', mode: 'one-shot', createdAt: 1 }]) } },
+      { name: 'unrecognized catalog mode', options: { projections: projection([{ id: 'session-2', mode: 'bogus', createdAt: 1 }]) } },
       { name: 'row without an id', options: { projections: projection([{ mode: 'external' }]) } },
       { name: 'row without a mode', options: { projections: projection([{ id: 'acp:x' }]) } },
     ]
@@ -439,7 +552,7 @@ describe('the subagent catalog diagnostic sink', () => {
       [null],
       [{ mode: 'external' }],
       [{ id: 'acp:x' }],
-      [{ id: 'session-1', mode: 'one-shot' }],
+      [{ id: 'session-1', mode: 'bogus' }],
       [{ id: 'acp:x', mode: 'external', createdAt: 'soon' }],
       [{ id: 'acp:x', mode: 'external', label: 7 }],
     ]
@@ -453,6 +566,8 @@ describe('the subagent catalog diagnostic sink', () => {
     // Reasons emitted by the component itself rather than the projection reader.
     expect(subagentCatalogDiagIsWorthWarn('subagent catalog: the host entry has no useSessions hook')).toBe(true)
     expect(subagentCatalogDiagIsWorthWarn('subagent catalog: the host handed the entry no session id')).toBe(true)
+    expect(subagentCatalogDiagIsWorthWarn('subagent catalog: the catalog holds a native child without openChild navigation')).toBe(true)
+    expect(subagentCatalogDiagIsWorthWarn('subagent catalog: the catalog holds a native child without useSessionStatus')).toBe(true)
   })
 
   it('keeps the shared failure keywords and stays silent on success', () => {

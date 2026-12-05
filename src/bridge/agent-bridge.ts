@@ -256,11 +256,11 @@ export class AgentBridge {
      */
     private readonly onSessionBackgroundTeardown?: (session: LiveSession, status: 'cancelled' | 'unknown') => void,
     /**
-     * Antigravity dispatch bookkeeping, parallel to
-     * {@link onSessionBackgroundUpdate} and gated by the manager to `agy acp`
-     * agents (see `SubagentService.trackAgyDispatch`).
+     * Observational subagent dispatch bookkeeping, parallel to
+     * {@link onSessionBackgroundUpdate} and routed by the manager to
+     * registered adapters (`agy`, `opencode`, …).
      */
-    private readonly onSessionAgyDispatch?: (session: LiveSession, update: SessionUpdate) => void,
+    private readonly onSessionFactDispatch?: (session: LiveSession, update: SessionUpdate) => void,
     /** Live `dsh-skills` switch, read per request (see `mcpServersForSession`); absent → off. */
     private readonly skillsMcpEnabled?: () => boolean | SessionMcpLiveContext,
     /** Process isolation scope this bridge owns (`{ kind: 'agent' }` by default). */
@@ -2046,8 +2046,8 @@ export class AgentBridge {
     // the cursor: a worker may report after the turn that dispatched it closed,
     // and the session-level record is the only place that fact can land.
     this.onSessionBackgroundUpdate?.(session, params.update)
-    // agy dispatch recognition runs in parallel: own map, own rules, no meta.
-    this.onSessionAgyDispatch?.(session, params.update)
+    // Observational dispatch recognition runs in parallel: own maps, own rules.
+    this.onSessionFactDispatch?.(session, params.update)
     // Any update is the agent speaking: restart the stall clock here. A
     // tool-call status also says whether the agent is inside a long-running
     // tool, which earns the wider watchdog window.

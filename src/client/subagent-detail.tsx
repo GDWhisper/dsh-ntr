@@ -41,6 +41,7 @@ import { compactDetailValue, foldUpdate, subagentKey, subagentToolCallId } from 
 import type { AcpStore, Block } from './store.ts'
 import type { SubagentDetailEntry } from '../protocol.ts'
 import { AgyStepStream } from './subagent-detail-agy.tsx'
+import { OpenCodeStepStream } from './subagent-detail-opencode.tsx'
 
 /** One dispatch-owned frame's input, as the detail header shows it. */
 export interface SubagentDispatchDetail {
@@ -310,7 +311,13 @@ export function SubagentDetailDialog({ acp }: SubagentDetailDialogProps) {
     () => sortedEntries.filter(entry => entry.source === 'agy-transcript'),
     [sortedEntries],
   )
-  const isAgy = record?.childConversationId !== undefined || agyEntries.length > 0
+  const opencodeEntries = useMemo(
+    () => sortedEntries.filter(entry => entry.source === 'opencode-db'),
+    [sortedEntries],
+  )
+  const isOpenCode = record?.childConversationId?.startsWith('ses_') === true || opencodeEntries.length > 0
+  const isAgy = !isOpenCode && (record?.childConversationId !== undefined || agyEntries.length > 0)
+  const isStepStream = isAgy || isOpenCode
   const blocks = useMemo(() => subagentDetailBlocks(sortedEntries, childId), [sortedEntries, childId])
   // Both are tick-independent: the open dialog re-renders every second, and
   // the scan plus the pretty-printed input would otherwise rerun per tick.
@@ -341,7 +348,7 @@ export function SubagentDetailDialog({ acp }: SubagentDetailDialogProps) {
       pinned.current = true
     }
     if (pinned.current) node.scrollTop = node.scrollHeight
-  }, [key, blocks, rawView, agyEntries])
+  }, [key, blocks, rawView, agyEntries, opencodeEntries])
 
   // An open reads the bounded history (`subagents/detail`). The store owns
   // the answered bit (`loaded`): reopening a CodeBuddy worker whose read
@@ -354,7 +361,9 @@ export function SubagentDetailDialog({ acp }: SubagentDetailDialogProps) {
     if (target === null) return
     const id = subagentKey(target.dshSessionId, target.childId)
     const opened = acp.getSnapshot().subagentDetails[id]
-    if (opened?.loaded === true && !opened.entries.some(entry => entry.source === 'agy-transcript')) return
+    const hasChildRecord = acp.getSnapshot().subagents[id]?.childConversationId !== undefined
+    const refreshable = opened?.refreshable === true || hasChildRecord || opened?.entries.some(entry => entry.source !== undefined) === true
+    if (opened?.loaded === true && !refreshable) return
     setFailedKey(previous => (previous === id ? undefined : previous))
     let cancelled = false
     let pending = loadsRef.current.get(id)
@@ -528,9 +537,9 @@ export function SubagentDetailDialog({ acp }: SubagentDetailDialogProps) {
             <div className="ntr-acp-subagent-detail-section">
               <div className="ntr-acp-subagent-detail-heading-row">
                 <div className="ntr-acp-subagent-detail-heading">
-                  {isAgy ? t('步骤流', 'step stream') : t('运行流', 'worker stream')}
+                  {isStepStream ? t('步骤流', 'step stream') : t('运行流', 'worker stream')}
                 </div>
-                {!isAgy && entries.length > 0 && (
+                {!isStepStream && entries.length > 0 && (
                   <button
                     type="button"
                     className="ntr-acp-more"
@@ -553,19 +562,32 @@ export function SubagentDetailDialog({ acp }: SubagentDetailDialogProps) {
                   )}
                 </div>
               )}
-              {isAgy
-                ? (agyEntries.length === 0
+              {isOpenCode
+                ? (opencodeEntries.length === 0
                   ? (
                     <div className="ntr-acp-subagent-detail-note">
                       {waiting
                         ? t('正在读取明细…', 'loading detail…')
                         : t(
-                          '子智能体 transcript 还没有步骤；它可能刚开始工作。',
-                          'The child transcript has no steps yet; it may have just started.',
+                          '这个 OpenCode 子智能体还没有记录到步骤；它可能刚开始工作。',
+                          'This OpenCode subagent has no recorded steps yet; it may have just started.',
                         )}
                     </div>
                   )
-                  : <AgyStepStream entries={agyEntries} t={t} />)
+                  : <OpenCodeStepStream entries={opencodeEntries} t={t} />)
+                : isAgy
+                  ? (agyEntries.length === 0
+                    ? (
+                      <div className="ntr-acp-subagent-detail-note">
+                        {waiting
+                          ? t('正在读取明细…', 'loading detail…')
+                          : t(
+                            '子智能体 transcript 还没有步骤；它可能刚开始工作。',
+                            'The child transcript has no steps yet; it may have just started.',
+                          )}
+                      </div>
+                    )
+                    : <AgyStepStream entries={agyEntries} t={t} />)
                 : entries.length === 0
                   ? (
                     <div className="ntr-acp-subagent-detail-note">

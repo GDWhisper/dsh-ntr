@@ -569,7 +569,8 @@ export function subagentLastActivityLabel(
 export function subagentTitle(record: Pick<SubagentRecord, 'type' | 'label' | 'childId'>): string {
   const label = record.label.trim() === '' ? record.childId : record.label.trim()
   const type = record.type?.trim()
-  return type === undefined || type === '' ? label : `${type} · ${label}`
+  if (type === undefined || type === '' || label === type || label.startsWith(`${type} · `)) return label
+  return `${type} · ${label}`
 }
 
 /** How recently one duplicate record was updated; the fresher copy wins a de-dupe. */

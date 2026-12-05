@@ -1,8 +1,8 @@
-# 排查：ACP 委派子智能体与 NTR 会话内的子智能体可见性
+# 排查与实施：ACP 委派子智能体与 NTR 会话内的子智能体可见性
 
-**日期**：2026-12-05　**状态**：未决策（当前只登记，不修）。**适用范围**：NTR 会话头部 `conversation.session.header.actions` 的 `subagent-catalog` 面板、`UiState.subagents` 记录、宿主 `subagentCatalog` projection。
+**日期**：2026-12-05　**状态**：已实施（待真机验收）。**适用范围**：NTR 会话头部 `conversation.session.header.actions` 的 `subagent-catalog` 面板、`UiState.subagents` 记录、宿主 `subagentCatalog` projection、NTR 时间线工具卡、五动词子代理适配器接口。
 
-**一句话**：根 NTR 会话里，用户只能看到经 `dsh-acp-subagents` 委派出去的外部 worker（`agent-1` / `agent-2`），看不到主 ACP agent（OpenCode）自己用内部 `subagent` 工具派出的子代理；用户报告以前能看到后者。本文只记现象、代码事实、待验证假设与排查入口，不拍板修法。
+**一句话**：实证核清「以前能看到」属于 CodeBuddy / agy 适配器上报（H1 成立），并定位出 OpenCode 内部 `subagent` 不可见与混合目录 fail-open 的双重根因；现已完成五动词接口抽缝、OpenCode 第三家适配器（wire + `opencode.db` 只读轮询与详情）、时间线 `subagent` 分类修复，以及 `OwnSubagentCatalog` 原生 + `external` 同屏支持。
 
 > 现行代码与 [AGENTS.md](../../../AGENTS.md) 才是权威；本文任何「打算改」都不是已改。代码位置一律用「文件 + 符号名」。
 
@@ -61,14 +61,17 @@
 - 对照实验：同一任务分别用 CodeBuddy 根 agent（其内部 Task 应进面板）与 OpenCode 根 agent（预期不进），确认差异来自 agent 事实源而不是 MCP。
 - 控制台：`subagent catalog:` 前缀的诊断行。
 
-## 6. 可选方向（未拍板）
+## 6. 实证结论与已落地方案
 
-- **A. 给 OpenCode 加第三家适配器**：在 `SubagentService` 识别 `task` 工具调用（`rawInput.subagent_type` / `toolName`），产 `SubagentRecord`，不要求 `codebuddy.ai/*`。代价：需要 wire 证据与误报防护；按 [AGENTS/subagent-adapters.md](../../../AGENTS/subagent-adapters.md) §4 抽五动词接口。
-- **B. 维持现状**：明确「NTR 面板只显示宿主目录 child + CodeBuddy/agy 内部子代理」，在文档 / UI 写清 OpenCode 内部子代理不可见。
-- **C. 上游上报**：让 OpenCode 把内部子代理上报为 ACP `session/update`，插件再通用识别。
-- **D. 分面承诺**：非 NTR 会话用宿主原生面板看宿主原生子代理；NTR 会话只承诺 ACP 侧可见性。
+1. **H1 实证成立**：核查本机 `agents.json` 全量记录，`subagents` 记录仅来自 `codebuddy`（107 条）与 `agy`（36 条），`opencode` 12 个会话均为 `0` 条；`session-a355c245` 是首个调用 OpenCode 内部 `subagent` 工具的会话。
+2. **两处补充根因定位**：
+   - 时间线：`src/client/acp-tool-presentation.ts` · `TOOL_CATEGORY_MAP` 缺少 `subagent`，且 OpenCode 为 `subagent` 发送 `kind: 'think'`，导致卡片被归为「思考」。已在 `classifyAcpTool` 修正为 `subagent`。
+   - 混合目录 fail-open：`src/client/subagent-panel.tsx` · `readSubagentCatalogProjection` 此前遇到 `continuable` 行即整面板退回宿主组件，导致任何调过 `dsh-acp-subagents.delegate_task` 的会话里 `external` 行也丢失六态与详情。已改为 `OwnSubagentCatalog` 同屏支持原生行（`openChild` / `openChildAside` / `useSessionStatus` / `subagentTiming`）与 `external` 行。
+3. **五动词抽缝 + OpenCode 第三家适配器（方案 A 落地）**：
+   - `src/bridge/subagent-adapter.ts` · `SubagentFactAdapter`（`label` / `recognize` / `observe` / `activeWork` / `detail`）与 `LiveSession.subagentFacts` / `stopFactPolls` 收敛 [AGENTS/subagent-adapters.md](../../../AGENTS/subagent-adapters.md) 的 5 处接缝。
+   - `src/bridge/opencode-subagents.ts` / `opencode-subagent-poll.ts` / `opencode-db.ts` 追踪 `subagent` / `task` 与 `<ses_...>:` 子工具帧，只读轮询 `opencode.db`（`session_v2` / `session_part` / `session_message`）完成态、错误与详情；`src/client/subagent-detail-opencode.tsx` · `OpenCodeStepStream` 渲染只读步骤流。
 
-**验收（若做 A）**：OpenCode 根会话的 `task` 调用出现一行，running → completed / failed 六态正确；无重复行；CodeBuddy / agy 用例不变；`npm run verify` 全绿。
+**验收**：OpenCode 根会话的 `subagent` / `task` 调用与 `dsh-acp-subagents` 原生子会话可同屏出现在头部面板，六态与导航/详情互不干扰；CodeBuddy / agy 用例不变；`npm run verify` 全绿。
 
 ## 7. 关联
 

@@ -184,6 +184,13 @@ export function isAntigravityCommand(def: Pick<AcpAgentDef, 'command' | 'args'>)
   return bare === 'agy' && (def.args ?? []).includes('acp')
 }
 
+/** Whether a command+args tuple launches OpenCode's ACP server (`opencode acp`). */
+export function isOpenCodeCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): boolean {
+  const program = def.command.split(/[\\/]/).at(-1) ?? def.command
+  const bare = program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
+  return bare === 'opencode' && (def.args ?? []).includes('acp')
+}
+
 /**
  * Effective `fs.writeTextFile` capability advertised in `initialize`:
  * explicit per-agent override wins; otherwise Antigravity defaults to `false`

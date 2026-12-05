@@ -210,16 +210,14 @@ export function hasPendingBackgroundWork(
       if (dispatchWithinWindows(dispatch, dispatchSilenceMs, openToolCeilingMs, Date.now())) return true
     }
   }
-  // Antigravity children (own map, same two-tier evidence): a non-terminal
-  // dispatch inside its silence window pins the process — an idle release
-  // would kill a silent child mid-work. The poll service writes `unknown`
-  // once the window passes; this is NEVER a turn force-finalize (constraint
-  // 23). CodeBuddy sessions have no agy map: their path is unchanged.
-  const agyDispatches = session.agyDispatches
-  if (agyDispatches !== undefined) {
-    for (const dispatch of agyDispatches.values()) {
-      if (dispatch.terminal !== undefined) continue
-      if (dispatchWithinWindows(dispatch, dispatchSilenceMs, openToolCeilingMs, Date.now())) return true
+  // Observational subagent adapters (agy, OpenCode, …): pin within silence windows.
+  const facts = session.subagentFacts
+  if (facts !== undefined) {
+    const now = Date.now()
+    for (const map of facts.values()) {
+      for (const d of map.values()) {
+        if (d.terminal === undefined && dispatchWithinWindows(d, dispatchSilenceMs, openToolCeilingMs, now)) return true
+      }
     }
   }
   return (activeDrain(session.drains)?.lastActivityAt ?? Number.NEGATIVE_INFINITY) >= Date.now() - ambientStaleMs
@@ -314,9 +312,9 @@ export function clearAmbientState(session: LiveSession): void {
   const stopLateWatch = session.stopLateWatch
   session.stopLateWatch = undefined
   stopLateWatch?.()
-  const stopAgyPoll = session.stopAgyPoll
-  session.stopAgyPoll = undefined
-  stopAgyPoll?.()
+  const stops = [...(session.stopFactPolls?.values() ?? [])]
+  session.stopFactPolls?.clear()
+  for (const stop of stops) stop()
 }
 
 /**

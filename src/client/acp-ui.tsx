@@ -922,12 +922,15 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 .ntr-acp-subagent-chevron { flex: none; font-size: 10px; color: var(--dsw-alias-label-tertiary, #9ca3af); }
 .ntr-acp-subagent-menu { position: fixed; z-index: 900; display: flex; flex-direction: column; gap: 2px; max-height: min(320px, 50vh); overflow: auto; padding: 6px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16); font-size: 12px; line-height: 1.5; }
 .ntr-acp-subagent-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-/* The whole row opens the read-only detail (Task 3b). A real button keeps
-   Enter / Space working; it carries no other gesture (no cancel / retry /
-   spawn — the list is read-only). */
-.ntr-acp-subagent-row-button { display: flex; flex-direction: column; gap: 1px; width: 100%; min-width: 0; padding: 4px 6px; border: none; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ntr-acp-subagent-row-wrap { display: flex; align-items: stretch; gap: 2px; min-width: 0; }
+/* The whole row opens the read-only detail (external) or navigates to the
+   child session (native). A real button keeps Enter / Space working. */
+.ntr-acp-subagent-row-button { display: flex; flex-direction: column; gap: 1px; flex: 1; width: 100%; min-width: 0; padding: 4px 6px; border: none; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ntr-acp-subagent-row-button:hover { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
 .ntr-acp-subagent-row-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 1px; }
+.ntr-acp-subagent-row-aside { flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0 7px; border: none; border-radius: 6px; background: none; color: var(--dsw-alias-label-secondary, #6b7280); font: inherit; font-size: 11px; cursor: pointer; }
+.ntr-acp-subagent-row-aside:hover { background: var(--dsw-alias-interactive-bg-active, #0000000d); color: inherit; }
+.ntr-acp-subagent-row-aside:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 1px; }
 .ntr-acp-subagent-row-main { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ntr-acp-subagent-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ntr-acp-subagent-row-meta { display: flex; flex-wrap: wrap; gap: 6px; color: var(--dsw-alias-label-tertiary, #9ca3af); font-variant-numeric: tabular-nums; }

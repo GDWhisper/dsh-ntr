@@ -53,6 +53,8 @@ export interface SubagentDetailState {
   entries: LiveSubagentDetailEntry[]
   /** `subagents/detail` already answered for this worker in this page. */
   loaded: boolean
+  /** Re-query `subagents/detail` on every open (off-wire observational adapter history). */
+  refreshable?: boolean
   /** Older entries missing from the index (host cap + local cap); 0 = starts at the first frame. */
   omitted: number
   /** LRU clock: when the detail was last opened (or first indexed). */

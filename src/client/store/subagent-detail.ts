@@ -59,7 +59,9 @@ export class SubagentDetailService {
     delete openedMap[key]
     openedMap[key] = opened
     this.host.mutate({ subagentDetails: this.withSubagentDetail(openedMap, key) })
-    if (opened.loaded && !opened.entries.some(entry => entry.source === 'agy-transcript')) return
+    const hasChildRecord = this.host.state().subagents[key]?.childConversationId !== undefined
+    const refreshable = opened.refreshable === true || hasChildRecord || opened.entries.some(entry => entry.source !== undefined)
+    if (opened.loaded && !refreshable) return
     try {
       const result = await this.host.call<SubagentDetailResult>('subagents/detail', { dshSessionId, childId })
       const current = this.host.state().subagentDetails[key]
@@ -81,6 +83,7 @@ export class SubagentDetailService {
       })
       const combined = [...result.entries.map(entry => ({ ...entry })), ...live]
       const overflow = Math.max(0, combined.length - MAX_SUBAGENT_DETAIL_ENTRIES)
+      const nextRefreshable = result.refreshable === true || result.entries.some(entry => entry.source !== undefined)
       this.host.mutate({
         subagentDetails: this.withSubagentDetail({
           ...this.host.state().subagentDetails,
@@ -88,7 +91,8 @@ export class SubagentDetailService {
             ...current,
             entries: overflow > 0 ? combined.slice(overflow) : combined,
             loaded: true,
-            omitted: current.omitted + overflow + (result.omitted ?? 0),
+            ...(nextRefreshable ? { refreshable: true } : {}),
+            omitted: (refreshable ? 0 : current.omitted) + overflow + (result.omitted ?? 0),
             touchedAt: Date.now(),
           },
         }, key),
@@ -122,13 +126,18 @@ export class SubagentDetailService {
       if (update === null || typeof update !== 'object') continue
       const own = typeof update.toolCallId === 'string' && update.toolCallId !== '' ? update.toolCallId : undefined
       const parent = parentToolCallIdOf(update)
+      const childSessionId = own !== undefined && own.startsWith('ses_') && own.includes(':')
+        ? own.slice(0, own.indexOf(':'))
+        : undefined
       if (own === undefined && parent === undefined) continue
+      const subagents = this.host.state().subagents
       for (const key of keys) {
         const detail = (out ?? currentMap)[key]
         if (detail === undefined || detail.dshSessionId !== owner) continue
         const toolCallId = subagentToolCallId(detail.childId)
         if (toolCallId === '') continue
-        if (toolCallId !== own && toolCallId !== parent) continue
+        const matchesChildSession = childSessionId !== undefined && subagents[key]?.childConversationId === childSessionId
+        if (toolCallId !== own && toolCallId !== parent && !matchesChildSession) continue
         if (out === undefined) out = { ...currentMap }
         out[key] = appendSubagentDetailEntry(detail, boundedDetailEntry(item.seq, item.update, ++this.liveSeq))
       }

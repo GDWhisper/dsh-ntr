@@ -72,6 +72,11 @@ describe('classifyAcpTool', () => {
 
     expect(classifyAcpTool(undefined, 'task')).toBe('subagent')
     expect(classifyAcpTool(undefined, 'agent')).toBe('subagent')
+    expect(classifyAcpTool(undefined, 'subagent')).toBe('subagent')
+    // OpenCode emits kind: 'think' with tool: 'subagent' because ACP ToolCallKind has no 'subagent'.
+    expect(classifyAcpTool('think', 'subagent')).toBe('subagent')
+    expect(classifyAcpTool('other', 'subagent')).toBe('subagent')
+    expect(classifyAcpTool('think', 'task')).toBe('subagent')
 
     expect(classifyAcpTool(undefined, 'todowrite')).toBe('plan')
     expect(classifyAcpTool(undefined, 'todo_write')).toBe('plan')

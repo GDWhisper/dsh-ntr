@@ -13,20 +13,66 @@
  * transcripts. Teardown (`SubagentService.terminalizeSessionDispatches`)
  * still ends whatever the poll has not.
  *
- * Rows reuse the `BackgroundDispatch` shape but live in their OWN session map
- * (`LiveSession.agyDispatches`): the CodeBuddy tracker must never see them
+ * Rows reuse the `BackgroundDispatch` shape but live in their OWN adapter map
+ * (`LiveSession.subagentFacts.get('agy')`): the CodeBuddy tracker must never see them
  * (it would read the creation result's `completed` as worker completion), and
  * agy rows must not enter the detached-worker hold — an agy child is always
  * off-turn. The idle clock counts them through its own agy branch.
  */
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
-import type { SubagentRecord, SubagentStatus } from '../protocol.ts'
+import type { AcpAgentDef, SubagentDetailResult, SubagentRecord, SubagentStatus } from '../protocol.ts'
 import { updateContentToText } from '../impl.ts'
-import { parseAgyConversationId } from './agy-transcript.ts'
+import { isAntigravityAgent, parseAgyConversationId } from './agy-transcript.ts'
+import { AGY_ADAPTER_ID, AgySubagentPollService, type AgySubagentPollWiring } from './agy-subagent-poll.ts'
+import { readAgyChildDetail } from './agy-subagent-detail.ts'
 import { dispatchRecord, pruneSessionDispatches } from './dispatch-shape.ts'
-import { agyDispatchInputOf, subagentDispatchLabel } from './shape.ts'
+import { clipSubagentLabel, nonEmptyStringOf, rawInputObjectOf } from './shape.ts'
+import {
+  factDispatchesOf,
+  hasPendingFactDispatches,
+  terminalizeFactDispatches,
+  type SubagentAdapterContext,
+  type SubagentFactAdapter,
+  type SubagentFactLabel,
+} from './subagent-adapter.ts'
 import type { LiveSession } from './turn-stream.ts'
 import type { BackgroundDispatch } from './types.ts'
+
+/** The dispatch title measured on the agy wire (the `invoke_subagent` tool). */
+const AGY_DISPATCH_TITLE = 'Run invoke_subagent'
+
+/**
+ * The structured input of an Antigravity `invoke_subagent` dispatch, or
+ * `undefined` when the frame is not one. Recognition reads title / rawInput
+ * ONLY — agy sends none of CodeBuddy's `_meta` keys (measured), so a meta
+ * check would never fire. The measured title alone is enough; without it the
+ * input must carry the invoke_subagent shape (a `Prompt` plus a `Role` or
+ * `TypeName`). Result frames are recognised by their known call id instead
+ * (see `AgySubagentTracker`), not here: they carry neither title nor input.
+ */
+export function agyDispatchInputOf(update: Record<string, unknown>): Record<string, unknown> | undefined {
+  const input = rawInputObjectOf(update)
+  const byTitle = update.title === AGY_DISPATCH_TITLE
+  const byInput = input !== undefined
+    && nonEmptyStringOf(input.Prompt) !== undefined
+    && (nonEmptyStringOf(input.Role) !== undefined || nonEmptyStringOf(input.TypeName) !== undefined)
+  if (!byTitle && !byInput) return undefined
+  return input ?? {}
+}
+
+/** Label + identity extraction for an Antigravity `invoke_subagent` frame. */
+export function agyDispatchLabel(update: Record<string, unknown>): SubagentFactLabel | undefined {
+  const input = agyDispatchInputOf(update)
+  if (input === undefined) return undefined
+  const title = typeof update.title === 'string' && update.title !== '' ? update.title : AGY_DISPATCH_TITLE
+  const type = nonEmptyStringOf(input.TypeName) ?? nonEmptyStringOf(input.Role)
+  const line = nonEmptyStringOf(input.Role) ?? nonEmptyStringOf(input.TypeName) ?? title
+  return {
+    label: clipSubagentLabel(line),
+    identified: nonEmptyStringOf(input.Role) !== undefined || nonEmptyStringOf(input.TypeName) !== undefined,
+    ...(type === undefined ? {} : { type }),
+  }
+}
 
 /** What the tracker needs from its owning service, injected. */
 export interface AgySubagentHost {
@@ -74,7 +120,7 @@ export class AgySubagentTracker {
     if (kind !== 'tool_call' && kind !== 'tool_call_update') return
     const toolCallId = typeof raw.toolCallId === 'string' ? raw.toolCallId.trim() : ''
     if (toolCallId === '') return
-    const dispatches = session.agyDispatches ??= new Map<string, BackgroundDispatch>()
+    const dispatches = factDispatchesOf(session, AGY_ADAPTER_ID, true)!
     const known = dispatches.get(toolCallId)
     const now = Date.now()
     if (known !== undefined) {
@@ -100,9 +146,8 @@ export class AgySubagentTracker {
     // Creation only on the dispatch's own opening frame: a stray update with
     // no known id is no evidence a dispatch began (fail-open, transcript-only).
     if (kind !== 'tool_call') return
-    const input = agyDispatchInputOf(raw)
-    if (input === undefined) return
-    const type = nonEmpty(input.TypeName) ?? nonEmpty(input.Role)
+    const fact = agyDispatchLabel(raw)
+    if (fact === undefined) return
     const dispatch: BackgroundDispatch = {
       toolCallId,
       status: typeof raw.status === 'string' ? raw.status : '',
@@ -113,12 +158,12 @@ export class AgySubagentTracker {
       // it is never a hold request (agy rows stay out of the hold's map).
       detached: true,
       sawWorkerUpdate: false,
-      catalogLabel: subagentDispatchLabel(raw),
-      catalogLabelIdentified: nonEmpty(input.Role) !== undefined || nonEmpty(input.TypeName) !== undefined,
+      catalogLabel: fact.label,
+      catalogLabelIdentified: fact.identified,
       catalogReported: false,
       startedAt: now,
       lastActivityAt: now,
-      ...(type === undefined ? {} : { subagentType: type }),
+      ...(fact.type === undefined ? {} : { subagentType: fact.type }),
       counts: { updates: 1, toolCalls: 0, textChars: 0 },
     }
     dispatches.set(toolCallId, dispatch)
@@ -153,32 +198,19 @@ export class AgySubagentTracker {
    * CodeBuddy rows so one teardown is one state-file write.
    */
   terminalize(session: LiveSession, status: 'completed' | 'failed' | 'cancelled' | 'unknown', onlyIds?: ReadonlySet<string>): SubagentRecord[] {
-    const dispatches = session.agyDispatches
-    if (dispatches === undefined) return []
-    const dshSessionId = session.dshSessionId
-    const now = Date.now()
-    const records: SubagentRecord[] = []
-    for (const dispatch of dispatches.values()) {
-      if (onlyIds !== undefined && !onlyIds.has(dispatch.toolCallId)) continue
-      if (dispatch.terminal !== undefined) continue
-      dispatch.terminal = status
-      dispatch.endedAt = now
-      dispatch.reportedStatus = status
-      if (dshSessionId !== undefined) records.push(dispatchRecord(dispatch, dshSessionId))
-    }
-    return records
+    return terminalizeFactDispatches(factDispatchesOf(session, AGY_ADAPTER_ID), session.dshSessionId, status, onlyIds)
   }
 
   /** Take a better label from a later frame until the catalog accepted it. */
   private refreshLabel(dispatch: BackgroundDispatch, raw: Record<string, unknown>): void {
     if (dispatch.catalogReported) return
     const input = agyDispatchInputOf(raw)
-    const identified = input !== undefined
-      && (nonEmpty(input.Role) !== undefined || nonEmpty(input.TypeName) !== undefined)
+    const fact = agyDispatchLabel(raw)
+    const identified = fact?.identified === true
     if (!identified && dispatch.catalogLabelIdentified) return
     const title = raw.title
     if (!identified && !(typeof title === 'string' && title !== '')) return
-    dispatch.catalogLabel = subagentDispatchLabel(raw)
+    dispatch.catalogLabel = fact?.label ?? clipSubagentLabel(String(title ?? ''))
     dispatch.catalogLabelIdentified = identified
     if (dispatch.subagentType === undefined && input !== undefined) {
       const type = nonEmpty(input.TypeName) ?? nonEmpty(input.Role)
@@ -205,5 +237,71 @@ export class AgySubagentTracker {
       [{ ...dispatchRecord(dispatch, dshSessionId), status }],
       { announce: transition, persist: transition },
     )
+  }
+}
+
+export interface AgySubagentAdapterOptions {
+  /** Override whether a definition is Antigravity (test seam; defaults to `isAntigravityAgent`). */
+  isAgent?(def: AcpAgentDef): boolean
+  /** Optional transcript poll wiring; omitted when no poll is wired. */
+  poll?: AgySubagentPollWiring
+  /** Shared host capabilities handed by `SubagentService`. */
+  ctx: SubagentAdapterContext
+}
+
+/**
+ * Construct the Antigravity observational subagent adapter implementing the
+ * five-verb {@link SubagentFactAdapter} contract.
+ */
+export function createAgySubagentAdapter(options: AgySubagentAdapterOptions): SubagentFactAdapter {
+  let poll: AgySubagentPollService | undefined
+  const tracker = new AgySubagentTracker({
+    noteRecords: (records, opts) => { options.ctx.noteRecords(records, opts) },
+    reportCatalog: (session, childId, label) => options.ctx.reportCatalog(session, childId, label),
+    ...(options.poll === undefined ? {} : { poll: (session, dispatch) => { poll?.arm(session, dispatch) } }),
+  })
+  if (options.poll !== undefined) {
+    const pollWiring = options.poll
+    poll = new AgySubagentPollService({
+      ...pollWiring,
+      terminalize: (session, toolCallId, status, error) => {
+        const dispatch = factDispatchesOf(session, AGY_ADAPTER_ID)?.get(toolCallId)
+        if (status === 'failed' && error !== undefined && dispatch !== undefined) dispatch.error = error
+        const records = tracker.terminalize(session, status, new Set([toolCallId]))
+        if (records.length > 0) {
+          options.ctx.noteRecords(records, { announce: true, persist: true })
+          if (status === 'failed') {
+            const label = records[0]?.label ?? toolCallId
+            const reason = error === undefined ? 'unknown error' : error.length > 500 ? `${error.slice(0, 500)}…` : error
+            options.ctx.broadcastNotice(session, 'error', `acp: background worker "${label}" failed: ${reason}`)
+          }
+        }
+        poll?.prune(session)
+      },
+      noteActivity: (session, dispatch) => { tracker.refresh(session, dispatch) },
+    })
+  }
+  const matches = options.isAgent ?? isAntigravityAgent
+  return {
+    id: AGY_ADAPTER_ID,
+    matchesAgent: matches,
+    label: agyDispatchLabel,
+    recognize: (session, update) => { tracker.track(session, update) },
+    observe: (session, dispatch) => { poll?.arm(session, dispatch) },
+    activeWork: (session, silenceMs, openToolCeilingMs, now, withinWindows) =>
+      hasPendingFactDispatches(session, AGY_ADAPTER_ID, silenceMs, openToolCeilingMs, now, withinWindows),
+    detail: (sessions, record) => {
+      if (record?.childConversationId === undefined || record.childConversationId.startsWith('ses_')) return undefined
+      let storeRoot: string | undefined
+      for (const session of sessions) {
+        storeRoot = options.poll?.storeRoot(session)
+        if (storeRoot !== undefined) break
+      }
+      return readAgyChildDetail(storeRoot, record.childConversationId)
+    },
+    terminalize: (session, status, onlyIds) => tracker.terminalize(session, status, onlyIds),
+    prune: session => { poll?.prune(session) },
+    disarm: session => { poll?.disarm(session) },
+    ...(poll === undefined ? {} : { armedCount: () => poll.armedCount }),
   }
 }
