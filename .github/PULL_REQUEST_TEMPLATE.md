@@ -23,7 +23,7 @@
 
 <!-- 写实际跑过的命令与结果；没跑的说明原因。/ List commands you actually ran and the result; explain anything skipped. -->
 
-- [ ] `npm run verify`（行数门禁 + typecheck + tests + build / size gate + typecheck + tests + build）
+- [ ] `npm run verify`（行数门禁 + typecheck + tests + build / size gate + typecheck + tests + build）；纯文档 / 注释改动 `npm run verify:fast` 即可 / for docs- or comment-only changes, `verify:fast` suffices
 - [ ] 定向用例（`npx vitest run <file>` / targeted tests）
 - [ ] 手工验证（写步骤与观察到的结果 / describe steps and observations）
 

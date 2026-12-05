@@ -6,7 +6,7 @@ This repo takes pull requests. In one line: **branch off your own fork, open a P
 ## 流程 / Workflow
 
 1. fork 本仓库，从最新 `main` 开分支。 / Fork this repo and branch off the latest `main`.
-2. 改代码，本地跑通 `npm run verify`。 / Make the change and get `npm run verify` green locally.
+2. 改代码，提交前跑通 `npm run verify`；只改文档 / 注释可只跑 `npm run verify:fast`（秒级，行数门禁 + build）。 / Get `npm run verify` green before committing; docs- and comment-only changes may stop at `npm run verify:fast` (seconds: size gate + build).
 3. 推到你的分支，开 PR，base 选 `main`。 / Push to your branch and open a PR with `main` as the base.
 4. 维护者 review 后 squash 合并。 / The maintainer reviews, then squash-merges.
 
@@ -23,7 +23,7 @@ This repo takes pull requests. In one line: **branch off your own fork, open a P
 
 ## 必须满足 / Requirements
 
-- `npm run verify` 全绿（行数门禁 + typecheck + tests + build），PR 里写清实跑的命令和结果。 / `npm run verify` green (size gate + typecheck + tests + build); list the commands you actually ran and their result.
+- `npm run verify` 全绿（行数门禁 + typecheck + tests + build；只改文档 / 注释时 `npm run verify:fast` 即可），PR 里写清实跑的命令和结果。 / `npm run verify` green (size gate + typecheck + tests + build; `verify:fast` suffices for docs- and comment-only changes); list the commands you actually ran and their result.
 - 不改 `CHANGELOG.md`：条目在发版时统一从提交区间提取。 / Don't edit `CHANGELOG.md`: entries are extracted from the commit range at release time.
 - 不提交 `lib/`：构建产物，CI 自己构建。 / Don't commit `lib/`: it's build output, CI builds it.
 - 改到 [AGENTS.md](./AGENTS.md) 与 `AGENTS/` 下记录的行为，同一个 PR 里更新对应文档。 / If you change behavior documented in [AGENTS.md](./AGENTS.md) or under `AGENTS/`, update that doc in the same PR.

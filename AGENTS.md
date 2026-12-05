@@ -13,15 +13,15 @@
 
 ## 快速命令
 
-- 提交前全量验证：`npm run verify`（行数门禁 + typecheck + `vitest run tests` + build，见 [package.json](./package.json) `scripts`）；`npm run prepack` 只做打包门禁（行数门禁 + build），它会被 `npm pack` / `npm publish` 自动触发，回归不许挂在那里
-- 单文件 / 单用例：`npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`
-- 只重建浏览器 Bundle：`npx tsdown`
-- 挂到本地 DSH：`dsh plugin --profile web add ./`
+- **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：行数棘轮 + 两端 build，含 src 类型墙；**不查测试文件的类型**，也不扫 markdown）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（本文件 150 行上限与 `AGENTS/` 拆分阈值都没有门禁，靠自查）
+- **提交前全量（约 7 分钟，只在收尾跑这一次）**：`npm run verify` = `prepack` + `vitest run tests`，其中 bridge 桶用真实 agent 子进程跑 stdio 全链路（474 例）；`prepack` 另由 `npm pack` / `npm publish` 自动触发，回归不许只挂在那里
+- **改了用户可见文字**：数十个 spec 把中英串逐字钉死（`tests/panel/`、`session-controls.spec.ts`、`acp-menu.spec.tsx` 等），先把改动的串 grep 进 `tests/`、命中即补跑那条 spec（都在 unit 桶、秒级）；唯一必须跑全量的是 `package.json` 的 `description` ↔ `locale/en.json` 的 `meta.description`（钉在 bridge 桶）
+- 定向测试：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`，非 bridge 桶 `npx vitest run --project unit`（约 2 分钟，其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；挂到本地 DSH `dsh plugin --profile web add ./`（只重建浏览器 Bundle：`npx tsdown`）
 
 ## Git 提交
 
 - **格式与边界**：英文 Conventional Commits（`feat(acp):` / `fix(update):` / `chore(release):` / `docs(release):`；纯改本文件或 `AGENTS/` 下文档用 `docs(agents):`），正文写面向用户的动机与影响，不写「某年某月修过什么」；**严禁**写 AI 工具署名（`Co-Authored-By` / `Generated with` 等，`.githooks/commit-msg` 会拦截）；**严禁**日常提交改写 `CHANGELOG.md`（仅发版时由提交区间生成）；动了 `AGENTS/` 描述的代码同提交改对应文档；`lib/` 是构建产物，不提交，只暂存本任务文件。
-- **通过验收即可自行提交**：代码改动通过 `npm run verify`、独立上下文审核通过、审核提出的必修项已修（修复类改动附变异验证），且只暂存本任务文件时，直接提交，不再逐次征求用户同意；缺任一条就停在「已修复待确认」。纯文档改动以行数门禁与 diff 自查代替 verify。前缀按上一条判定。
+- **通过验收即可自行提交**：验收门禁按改动类型取（见快速命令）——markdown / 代码注释只 `npm run verify:fast` 加 diff 自查；界面文字再补跑 grep 命中的 spec（秒级）；只有逻辑改动、或动到 `description` / locale 那条 meta，才配 `npm run verify`。再加独立上下文审核通过、审核提出的必修项已修（修复类改动附变异验证），且只暂存本任务文件时，直接提交，不再逐次征求用户同意；缺任一条就停在「已修复待确认」。前缀按上一条判定。
 
 ## 硬约束（摘要）
 

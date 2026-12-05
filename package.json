@@ -38,6 +38,7 @@
     "build": "tsc -p tsconfig.json && tsdown --config-loader native",
     "test": "vitest run tests",
     "prepack": "npm run check:size && npm run build",
+    "verify:fast": "npm run prepack",
     "verify": "npm run prepack && npm test"
   },
   "dependencies": {
