@@ -431,6 +431,11 @@ export class AgentAdminService {
    * agents (`allowChatDelegate`). Mutated in place, strictly persisted (with
    * rollback on failure), revokes all existing caller tokens immediately when
    * turned off, and broadcasts `agent/exposure` via `publishCatalog`.
+   *
+   * Enabling is read only when a session is created (`session/new` /
+   * `session/load`): an agent keeps MCP servers per PROCESS, so a chat that is
+   * already running never gains `dsh-acp-interop` mid-conversation. That is why
+   * the settings copy promises new chats only — do not try to hot-attach.
    */
   async setChatDelegate(agentId: string, allowChatDelegate: boolean): Promise<void> {
     const def = this.host.defOf(agentId)

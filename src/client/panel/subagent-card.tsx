@@ -362,26 +362,26 @@ function ChatDelegateSection(props: { acp: AcpStore; ui: UiState }) {
       <div className="dwa-section-heading">
         <div style={{ flex: '1 1 0%', minWidth: 0 }}>
           <h4 className="dwa-section-title dwa-subsection-title">
-            {acp.label('对话中委派子智能体', 'In-chat subagent delegation')}
+            {acp.label('对话内 ACP 委派', 'In-chat ACP delegation')}
           </h4>
           <p className="dwa-section-copy">
             {acp.label(
-              '开启后，对应智能体可在 NTR 对话中调用其他智能体作为 worker（使用独立进程，新会话生效）。',
-              'Allow these agents to delegate work to other configured agents in NTR chats (isolated processes, applies to new sessions).',
+              '开启后，对应智能体可在 NTR 对话中调用其他智能体作为 worker（使用独立进程）。委派工具随对话建立下发，已在进行的对话不会生效，需新开对话。',
+              'Allow these agents to delegate work to other configured agents in NTR chats (isolated processes). Delegation tools ship when a chat is created — open chats are not upgraded, start a new one.',
             )}
           </p>
         </div>
         <Tooltip
           label={acp.label(
-            '独立于上方的原生 DSH 委派开关，仅作用于 NTR 对话。开启后该智能体的新会话与子智能体均运行在独立进程中，且不支持分支分叉；worker 配置取自下方「子智能体委派配置」。',
-            'Independent of the native DSH delegation switch above; applies to NTR chats only. Enabled agents use isolated processes for new chats and spawned subagents (forking is disabled). Worker profiles come from "Agent delegation" below.',
+            '独立于上方的原生 DSH 委派开关，仅作用于 NTR 对话。开启后该智能体的新会话与子智能体均运行在独立进程中，且不支持分支分叉；委派工具随对话建立时的 MCP 清单下发，进程已启动就不会中途补发（重开对话即可）。worker 配置取自下方「子智能体委派配置」。',
+            'Independent of the native DSH delegation switch above; applies to NTR chats only. Enabled agents use isolated processes for new chats and spawned subagents (forking is disabled). Delegation tools ship in the MCP list at chat creation, so an already-running process never gains them mid-chat (reopen the chat instead). Worker profiles come from "Agent delegation" below.',
           )}
           side="top"
         >
           <button
             type="button"
             className="dwa-info-btn"
-            aria-label={acp.label('关于对话中委派子智能体', 'About in-chat subagent delegation')}
+            aria-label={acp.label('关于对话内 ACP 委派', 'About in-chat ACP delegation')}
           >
             i
           </button>

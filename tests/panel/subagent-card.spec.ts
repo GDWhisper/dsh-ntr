@@ -407,7 +407,7 @@ describe('SubagentCard', () => {
     const { store, calls, applyEvent } = await mountDelegate(BASE)
     await category('子智能体')
 
-    const heading = screen.getByRole('heading', { level: 4, name: '对话中委派子智能体' })
+    const heading = screen.getByRole('heading', { level: 4, name: '对话内 ACP 委派' })
     const section = heading.closest('.dwa-mcp-agents') as HTMLElement
     const rows = Array.from(section.querySelectorAll('.dwa-skills-agents .dwa-preference-label')).map(el => el.textContent)
     expect(rows).toEqual(['pi', 'CodeBuddy'])
@@ -468,6 +468,6 @@ describe('SubagentCard', () => {
     cleanup()
     await mountDelegate(BASE, { agents: [] })
     await category('子智能体')
-    expect(screen.queryByRole('heading', { level: 4, name: '对话中委派子智能体' })).toBeNull()
+    expect(screen.queryByRole('heading', { level: 4, name: '对话内 ACP 委派' })).toBeNull()
   })
 })
