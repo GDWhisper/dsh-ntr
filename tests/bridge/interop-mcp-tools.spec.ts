@@ -562,4 +562,22 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     abortCtrl.abort()
     expect(await service.listTools('mock', 'root-cold', abortCtrl.signal)).toEqual([])
   })
+
+  it('serves the production runtime serverInfo under the dsh-acp-subagents wire name', async () => {
+    const harness = await createContinuableHarness({ provider: new AcpLocalSubagentProvider() })
+    registerHarnessCleanup(harness)
+    const runtime = await mountInterop(harness, { registerWorker: false })
+    const { token } = harness.manager.interopTokens.issue(harness.root.id, 'mock')
+    const { url } = await runtime.server.ensureStarted()
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }),
+    })
+    expect(response.status).toBe(200)
+    const body = await response.json() as { result: { serverInfo: { name: string } } }
+    // Literal on purpose: pins the wire name independently of the constant, so a
+    // rename must consciously update this assertion (and the docs).
+    expect(body.result.serverInfo.name).toBe('dsh-acp-subagents')
+  })
 })
