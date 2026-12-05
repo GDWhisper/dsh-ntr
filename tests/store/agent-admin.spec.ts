@@ -168,4 +168,24 @@ describe('AcpStore agent management', () => {
     expect(store.getSnapshot().detectedAgents[0]?.currentConfig?.allowChatDelegate).toBeUndefined()
     expect(store.getSnapshot().notice).toBe('disk full')
   })
+
+  it('keeps client fallback presets aligned with bridge AGENT_PRESETS and uses --acp for qwen', async () => {
+    const { AGENT_PRESETS } = await import('../../src/bridge/state-paths.ts')
+    const { DEFAULT_KNOWN_PRESETS } = await import('../../src/client/store/presets.ts')
+    expect(DEFAULT_KNOWN_PRESETS).toEqual(
+      AGENT_PRESETS.map(p => ({
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        detected: false,
+        defaultCommand: p.defaultCommand,
+        defaultArgs: p.defaultArgs,
+      })),
+    )
+    expect(AGENT_PRESETS.find(p => p.id === 'qwen')).toMatchObject({
+      defaultCommand: 'qwen',
+      defaultArgs: ['--acp'],
+      description: 'Qwen Code — run as `qwen --acp` over stdio',
+    })
+  })
 })

@@ -297,10 +297,10 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'qwen',
     name: 'Qwen Code',
-    description: 'Qwen Code — run as `qwen --experimental-acp` over stdio',
+    description: 'Qwen Code — run as `qwen --acp` over stdio',
     executables: ['qwen'],
     defaultCommand: 'qwen',
-    defaultArgs: ['--experimental-acp'],
+    defaultArgs: ['--acp'],
   },
   {
     id: 'kiro',

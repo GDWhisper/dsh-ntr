@@ -70,10 +70,10 @@ export const DEFAULT_KNOWN_PRESETS: DetectedAgentInfo[] = [
   {
     id: 'qwen',
     name: 'Qwen Code',
-    description: 'Qwen Code — run as `qwen --experimental-acp` over stdio',
+    description: 'Qwen Code — run as `qwen --acp` over stdio',
     detected: false,
     defaultCommand: 'qwen',
-    defaultArgs: ['--experimental-acp'],
+    defaultArgs: ['--acp'],
   },
   {
     id: 'kiro',
