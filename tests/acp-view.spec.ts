@@ -967,66 +967,60 @@ describe('agentTestHint (the connection test names the mistake)', () => {
     expect(agentTestHint(result({}), en)).toBeUndefined()
   })
 
-  it('routes a missing program to "install it", never to "fix the command"', () => {
+  it('routes a missing program to plain-language install/advanced guidance', () => {
     // THE case this copy exists for: the SDK answers "ACP connection closed"
     // whether the program is absent or the arguments are wrong.
     const hint = agentTestHint(result({ failure: 'not-found', command: 'codebuddy' }), en)
-    expect(hint).toMatch(/"codebuddy" is not on PATH/)
-    expect(hint).toMatch(/Install the agent/)
-    expect(hint).not.toMatch(/launch command/)
-    // The Chinese side names the same two fixes.
+    expect(hint).toMatch(/not installed/i)
+    expect(hint).toMatch(/npm package name under Advanced/)
+    expect(hint).not.toMatch(/PATH/)
+    expect(hint).not.toMatch(/launch command/i)
     expect(agentTestHint(result({ failure: 'not-found', command: 'codebuddy' }), zh))
-      .toBe('PATH 中找不到「codebuddy」。安装该 agent，或在「高级」填 npm 包名自动安装。')
+      .toBe('电脑里还没有安装它，或系统找不到它的位置。请先安装该工具；如果你知道它的 npm 包名，也可以去「高级」填写后自动安装。')
   })
 
   it('names the npm package when the auto-install already ran', () => {
     const hint = agentTestHint(result({ failure: 'not-found', command: 'codebuddy', installTried: true }), en)
-    expect(hint).toMatch(/auto-install ran/)
-    expect(hint).toMatch(/package and bin names/)
+    expect(hint).toMatch(/Auto-install finished/)
+    expect(hint).toMatch(/npm package name under Advanced/)
   })
 
   it('reports a failed npm install as itself, not as a missing program', () => {
     const hint = agentTestHint(result({ failure: 'install-failed', command: 'codebuddy', installTried: true }), en)
-    expect(hint).toMatch(/npm auto-install failed/)
+    expect(hint).toMatch(/Automatic installation via npm did not succeed/)
   })
 
-  it('routes a program that exists but dies to "check the arguments and the output"', () => {
+  it('routes a program that exists but dies to plain argument/login/config causes', () => {
     const hint = agentTestHint(result({
       failure: 'start-failed', command: 'codebuddy', executablePath: '/usr/local/bin/codebuddy', exit: { code: 3, signal: null },
     }), en)
-    expect(hint).toMatch(/was found \(\/usr\/local\/bin\/codebuddy\)/)
-    expect(hint).toMatch(/exited at once \(code 3\)/)
-    expect(hint).toMatch(/Read the output below/)
-    // …and never tells the user to install an agent the host just found.
-    expect(hint).not.toMatch(/not on PATH/)
+    expect(hint).toMatch(/exited immediately \(exit code 3\)/)
+    expect(hint).toMatch(/View technical details/)
+    expect(hint).not.toMatch(/not installed/)
     expect(agentTestHint(result({
       failure: 'start-failed', command: 'codebuddy', executablePath: '/x/codebuddy', exit: { code: 3, signal: null },
-    }), zh)).toBe('「codebuddy」找到了（/x/codebuddy），但立刻退出（退出码 3）。先看下面的输出：可能是参数不全、鉴权失败或配置错误。')
+    }), zh)).toBe('已找到程序，但刚启动就退出了（退出码 3）。常见原因：启动参数不完整、还没有登录账号，或配置有误。可展开下方「查看技术详情」查看具体报错。')
   })
 
   it('routes a refused executable to permissions, not to arguments', () => {
     const hint = agentTestHint(result({
       failure: 'start-failed', command: 'codebuddy', spawnError: { code: 'EACCES', message: 'spawn EACCES' },
     }), en)
-    expect(hint).toMatch(/not executable by this user/)
-    expect(hint).not.toMatch(/Read the output below/)
+    expect(hint).toMatch(/lacks permission to run it/)
+    expect(hint).not.toMatch(/View technical details/)
   })
 
-  it('says the process never started when there is no exit fact', () => {
+  it('says the process failed to start when there is no exit fact', () => {
     const hint = agentTestHint(result({ failure: 'start-failed', command: 'codebuddy' }), en)
-    expect(hint).toMatch(/did not start/)
+    expect(hint).toMatch(/could not start/)
     expect(hint).not.toMatch(/exit code/)
   })
 
-  it('routes a silent or dropped handshake to the ACP question', () => {
+  it('routes a silent or dropped handshake to ACP mode / launch command checks', () => {
     expect(agentTestHint(result({ failure: 'timeout', command: 'codebuddy' }), en))
-      .toMatch(/missed the ACP handshake deadline/)
+      .toMatch(/did not respond in time/)
     expect(agentTestHint(result({ failure: 'handshake-failed', command: 'codebuddy' }), en))
-      .toMatch(/dropped before the ACP handshake/)
-  })
-
-  it('falls back to "this command" when the host sent no program name', () => {
-    expect(agentTestHint(result({ failure: 'not-found' }), en)).toMatch(/^this command is not on PATH/)
+      .toMatch(/disconnected before setup finished/)
   })
 
   it('says nothing for a failure kind this bundle does not know', () => {

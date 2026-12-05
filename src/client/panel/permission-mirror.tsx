@@ -25,21 +25,40 @@ export function permissionLedgerCard(ui: Pick<UiState, 'permissions'> & Partial<
 }
 
 /**
- * What the connection test's result block renders: the host's raw error, the
- * sentence naming the user's actual mistake, and the evidence behind it.
+ * What the connection test's result block renders: a beginner-friendly headline,
+ * plain-language next steps, optional quick-fix actions, and the raw technical
+ * evidence tucked behind an expandable details drawer.
  */
+export type AgentTestAction = 'open-advanced'
+
 export interface AgentTestOutcome {
   ok: boolean
-  /** The host's own failure text (or the success line). */
+  /** Beginner-friendly headline (or the success summary line). */
   text: string
-  /** One line naming what to fix; absent when the host gave no cause. */
+  /** Plain-language explanation & next steps; absent when the host gave no known cause. */
   hint?: string
-  /** The child's stderr tail — the evidence the hint is drawn from. */
+  /** Optional navigation shortcut relevant to this failure. */
+  action?: AgentTestAction
+  /** Label for `action` in the current locale. */
+  actionLabel?: string
+  /** Whether restoring the preset's default launch command could help. */
+  canUseDefault?: boolean
+  /** Raw host error text (shown directly when `hint` is absent, or inside technical details). */
+  rawError?: string
+  /** Resolved executable path reported by the host, when available for technical details. */
+  executablePath?: string
+  /** The child's stderr tail — tucked into technical details. */
   detail: string[]
 }
 
+function testCommandLabel(result: Pick<AgentTestResult, 'command'>, t: Translate): string {
+  return result.command === undefined || result.command === ''
+    ? t('这个命令', 'this command')
+    : t(`「${result.command}」`, `"${result.command}"`)
+}
+
 /**
- * Name the fix for a failed connection test.
+ * Name the fix for a failed connection test in plain language.
  *
  * Every spawn failure used to arrive as ONE sentence — the SDK rejects the
  * pending `initialize` with "ACP connection closed" whatever went wrong — so
@@ -48,73 +67,137 @@ export interface AgentTestOutcome {
  * happened (`AgentTestResult.failure`); this decides the sentence, because the
  * copy belongs to the browser that owns the locale.
  *
- * A pure function on purpose: the settings bundle has no DOM test of its own,
- * and this decision is exactly what the single sentence got wrong.
+ * A pure function on purpose: the copy avoids low-level jargon (PATH, ACP
+ * handshake, exit codes without context) so first-time users know what to do,
+ * while raw technical evidence remains available in the details drawer.
  */
 export function agentTestHint(result: AgentTestResult, t: Translate): string | undefined {
   const failure = result.failure
   if (failure === undefined) return undefined
-  const name = result.command === undefined || result.command === ''
-    ? t('这个命令', 'this command')
-    : t(`「${result.command}」`, `"${result.command}"`)
   switch (failure) {
     case 'not-found':
       return result.installTried === true
         ? t(
-          `已自动安装，PATH 中仍找不到${name}。确认包名与 bin 名一致。`,
-          `The auto-install ran and ${name} is still not on PATH. Check the package and bin names.`,
+          '自动安装已完成，但启动命令里的程序还是找不到。请核对「高级」里的 npm 包名，并确认它与「启动命令」中的程序名一致。',
+          'Auto-install finished, but the program in Launch Command still cannot be found. Check the npm package name under Advanced and make sure it matches the command name.',
         )
         : t(
-          `PATH 中找不到${name}。安装该 agent，或在「高级」填 npm 包名自动安装。`,
-          `${name} is not on PATH. Install the agent, or set its npm package under Advanced.`,
+          '电脑里还没有安装它，或系统找不到它的位置。请先安装该工具；如果你知道它的 npm 包名，也可以去「高级」填写后自动安装。',
+          'It is not installed on this computer, or the system cannot locate it. Install the tool first, or enter its npm package name under Advanced to install it automatically.',
         )
     case 'install-failed':
       return t(
-        `npm 自动安装失败，${name}未装上。错误在下面的输出里。`,
-        `The npm auto-install failed, so ${name} is missing. npm's error is below.`,
+        '通过 npm 自动安装没有成功，程序尚未装上。请展开下方「查看技术详情」查看具体报错（常见原因：网络不通、包名写错或缺少权限）。',
+        'Automatic installation via npm did not succeed. Expand “View technical details” below to see why (common causes: network issue, wrong package name, or permissions).',
       )
     case 'timeout':
       return t(
-        `${name}已启动，但未在时限内完成 ACP 握手。确认它是 ACP agent，且参数完整。`,
-        `${name} started but missed the ACP handshake deadline. Confirm it is an ACP agent and the arguments are complete.`,
+        '程序已启动，但在规定时间内没有响应连接。请确认它支持 ACP 模式，且「启动命令」中的参数填写完整。',
+        'The program started, but did not respond in time. Make sure it supports ACP mode and Launch Command includes all required arguments.',
       )
     case 'handshake-failed':
       return t(
-        `与${name}的连接在 ACP 握手前断开。确认它是 ACP agent，且命令正确。`,
-        `The connection to ${name} dropped before the ACP handshake. Confirm it is an ACP agent and the command is right.`,
+        '程序在建立连接前就断开了。请确认它支持 ACP 模式且「启动命令」填写正确，或展开下方「查看技术详情」查看输出。',
+        'The program disconnected before setup finished. Make sure it supports ACP mode and Launch Command is right, or expand “View technical details” below.',
       )
     case 'start-failed': {
       // The OS refused to run the file: a permission fix, not an argument fix.
       const code = result.spawnError?.code
       if (code === 'EACCES' || code === 'EPERM') {
         return t(
-          `没有权限执行${name}。检查文件权限，或换一个可执行路径。`,
-          `${name} is not executable by this user. Check the file permissions or use another path.`,
+          '系统找到了这个程序，但当前账号没有运行权限。请检查文件权限，或在「启动命令」中换成有权限的完整路径。',
+          'The program was found, but your account lacks permission to run it. Check file permissions or use another executable path in Launch Command.',
         )
       }
-      const where = result.executablePath === undefined
-        ? ''
-        : t(`（${result.executablePath}）`, ` (${result.executablePath})`)
       if (result.exit === undefined) {
         return t(
-          `${name}找到了${where}，但进程没能起来。检查启动命令与运行环境。`,
-          `${name} was found${where}, but the process did not start. Check the command and the runtime.`,
+          '已找到程序，但没能成功启动。请检查「启动命令」是否正确，或展开下方「查看技术详情」查看原因。',
+          'The program was found, but could not start. Check Launch Command, or expand “View technical details” below for details.',
         )
       }
-      const died = result.exit.code !== null
-        ? t(`但立刻退出（退出码 ${String(result.exit.code)}）`, `but exited at once (code ${String(result.exit.code)})`)
-        : t('但立刻退出了', 'but exited at once')
+      const codeNote = result.exit.code !== null
+        ? t(`（退出码 ${String(result.exit.code)}）`, ` (exit code ${String(result.exit.code)})`)
+        : ''
       // An exit before the handshake can be a wrong argument list OR a refused
-      // login, so the sentence names BOTH instead of blaming the command alone.
+      // login, so the sentence names BOTH in plain words.
       return t(
-        `${name}找到了${where}，${died}。先看下面的输出：可能是参数不全、鉴权失败或配置错误。`,
-        `${name} was found${where} ${died}. Read the output below: the arguments may be incomplete, or auth/config failed.`,
+        `已找到程序，但刚启动就退出了${codeNote}。常见原因：启动参数不完整、还没有登录账号，或配置有误。可展开下方「查看技术详情」查看具体报错。`,
+        `The program was found, but exited immediately${codeNote}. Common causes: missing launch arguments, not logged in yet, or a config error. Expand “View technical details” below for the output.`,
       )
     }
     default:
       // A kind this bundle does not know (host newer than the browser half):
       // say nothing rather than invent a fix for the wrong failure.
       return undefined
+  }
+}
+
+/** Short, plain-language headline for a failed connection test. */
+function agentTestFailureTitle(result: AgentTestResult, t: Translate): string {
+  const name = testCommandLabel(result, t)
+  switch (result.failure) {
+    case 'not-found':
+      return result.installTried === true
+        ? t(`自动安装后仍找不到${name}`, `Still cannot find ${name} after auto-install`)
+        : t(`未找到程序${name}`, `Could not find ${name}`)
+    case 'install-failed':
+      return t(`自动安装${name}失败`, `Auto-install for ${name} failed`)
+    case 'timeout':
+      return t(`连接${name}超时`, `Connection to ${name} timed out`)
+    case 'handshake-failed':
+      return t(`与${name}连接意外中断`, `Connection to ${name} closed unexpectedly`)
+    case 'start-failed': {
+      const code = result.spawnError?.code
+      if (code === 'EACCES' || code === 'EPERM') {
+        return t(`没有权限运行${name}`, `No permission to run ${name}`)
+      }
+      return result.exit === undefined
+        ? t(`${name}未能启动`, `${name} failed to start`)
+        : t(`${name}启动后立即退出`, `${name} exited right after starting`)
+    }
+    default:
+      return t('连接测试未通过', 'Connection test failed')
+  }
+}
+
+/** Build the structured UI model for `agent/test` (success or failure). */
+export function buildAgentTestOutcome(result: AgentTestResult, t: Translate): AgentTestOutcome {
+  if (result.ok) {
+    return {
+      ok: true,
+      text: t('连接成功', 'Connected')
+        + (result.agentInfo?.name !== undefined ? ` · ${result.agentInfo.name}` : '')
+        + (result.agentInfo?.version !== undefined ? ` v${result.agentInfo.version}` : '')
+        + ` · ${String(result.durationMs)}ms`,
+      detail: result.stderr,
+    }
+  }
+  const hint = agentTestHint(result, t)
+  const rawError = result.error ?? t('未知错误', 'Unknown error')
+  const action: AgentTestAction | undefined =
+    result.failure === 'not-found' || result.failure === 'install-failed' ? 'open-advanced' : undefined
+  const actionLabel = result.failure === 'not-found'
+    ? (result.installTried === true
+      ? t('去「高级」核对包名', 'Check package name in Advanced')
+      : t('去「高级」填写 npm 包名', 'Set npm package in Advanced'))
+    : result.failure === 'install-failed'
+      ? t('去「高级」修改包名', 'Edit package name in Advanced')
+      : undefined
+  const canUseDefault = result.failure === 'not-found'
+    || result.failure === 'timeout'
+    || result.failure === 'handshake-failed'
+    || (result.failure === 'start-failed' && result.spawnError?.code !== 'EACCES' && result.spawnError?.code !== 'EPERM')
+
+  return {
+    ok: false,
+    text: hint === undefined ? t('连接测试未通过', 'Connection test failed') : agentTestFailureTitle(result, t),
+    hint,
+    action,
+    actionLabel,
+    canUseDefault,
+    rawError,
+    executablePath: result.executablePath,
+    detail: result.stderr,
   }
 }
 

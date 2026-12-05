@@ -24,7 +24,7 @@ import type { AgentForm } from './form.ts'
 import { buildPayload, idleValid, initialForm, mcpTextValid, payloadEquals } from './form.ts'
 import { ModelCatalogBlock } from './model-catalog-block.tsx'
 import type { AgentTestOutcome } from './permission-mirror.tsx'
-import { agentTestHint } from './permission-mirror.tsx'
+import { buildAgentTestOutcome } from './permission-mirror.tsx'
 import { exposureKey, persistedDef, stateVisual, useUi } from './shared.ts'
 
 /** Preset ids (drives the「自定义」badge); mirrors AGENT_PRESETS via store copies. */
@@ -352,31 +352,19 @@ export function AgentRow({
   }
 
   const handleTest = async (): Promise<void> => {
+    if (detailPage === 'models') setDetailPage('connection')
     setTesting(true)
     setTestResult(undefined)
     try {
       const result = await acp.testAgent(payload)
-      setTestResult(result.ok
-        ? {
-          ok: true,
-          text: acp.label('连接成功', 'Connected') + (result.agentInfo?.name !== undefined ? ` · ${result.agentInfo.name}` : '')
-            + (result.agentInfo?.version !== undefined ? ` v${result.agentInfo.version}` : '')
-            + ` · ${String(result.durationMs)}ms`,
-          // A successful start can still write warnings to stderr; the host
-          // returns them, so show them instead of dropping half the evidence.
-          detail: result.stderr,
-        }
-        : {
-          ok: false,
-          text: result.error ?? acp.label('未知错误', 'Unknown error'),
-          // The hint is what turns the one SDK sentence into the user's actual
-          // mistake; `stderr` is the evidence behind it (constraint 29: output
-          // is truncated only with a marker, never silently).
-          hint: agentTestHint(result, acp.label),
-          detail: result.stderr,
-        })
+      setTestResult(buildAgentTestOutcome(result, acp.label))
     } catch (error) {
-      setTestResult({ ok: false, text: error instanceof Error ? error.message : String(error), detail: [] })
+      setTestResult({
+        ok: false,
+        text: acp.label('连接测试未通过', 'Connection test failed'),
+        rawError: error instanceof Error ? error.message : String(error),
+        detail: [],
+      })
     } finally {
       setTesting(false)
     }
@@ -448,7 +436,7 @@ export function AgentRow({
             </button>
           )}
           {activeAgent?.state === 'error' && (
-            <button className="dwa-btn" disabled={testing} onClick={() => void handleTest()}>
+            <button type="button" className="dwa-btn" disabled={testing || saving || formIncomplete} onClick={() => void handleTest()}>
               {testing ? acp.label('测试中...', 'Testing...') : acp.label('测试', 'Test')}
             </button>
           )}
@@ -499,6 +487,7 @@ export function AgentRow({
             form={form}
             patch={patch}
             isConfigured={configured}
+            isPreset={isPreset}
             newCustom={newCustom}
             formIncomplete={formIncomplete}
             idValid={idValid}
@@ -523,6 +512,7 @@ export function AgentRow({
             testing={testing}
             testResult={testResult}
             showSaveWarning={showSaveWarning}
+            onOpenAdvanced={() => setDetailPage('advanced')}
             onUseDefault={handleUseDefault}
             onSave={() => void handleSave()}
             onTest={() => void handleTest()}

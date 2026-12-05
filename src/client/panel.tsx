@@ -454,5 +454,5 @@ export function AcpSettingsSection(props: WithStore) {
 
 export { approvalDeadlineFacts, DEADLINE_MIN_WAIT_MS, deadlineSliderIndex, deadlineValueFor } from './panel/approval-deadlines-card.tsx'
 export { buildPayload, initialForm, payloadEquals } from './panel/form.ts'
-export { agentTestHint, permissionLedgerCard } from './panel/permission-mirror.tsx'
-export type { AgentTestOutcome } from './panel/permission-mirror.tsx'
+export { agentTestHint, buildAgentTestOutcome, permissionLedgerCard } from './panel/permission-mirror.tsx'
+export type { AgentTestAction, AgentTestOutcome } from './panel/permission-mirror.tsx'

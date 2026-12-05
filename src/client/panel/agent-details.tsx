@@ -9,6 +9,7 @@ import { isAntigravityCommand, type ActiveTurnView, type DetectedAgentInfo } fro
 import { AgentDefaultMode } from './agent-default-mode.tsx'
 import type { AgentForm } from './form.ts'
 import type { AgentTestOutcome } from './permission-mirror.tsx'
+import { sameStringArray } from './shared.ts'
 
 /**
  * Hand copy of `DEFAULT_TUNING.probeIdleTimeoutMs` (src/bridge.ts). A process
@@ -27,6 +28,7 @@ export function AgentDetails({
   form,
   patch,
   isConfigured,
+  isPreset,
   newCustom,
   formIncomplete,
   idValid,
@@ -48,6 +50,7 @@ export function AgentDetails({
   testing,
   testResult,
   showSaveWarning,
+  onOpenAdvanced,
   onUseDefault,
   onSave,
   onTest,
@@ -59,6 +62,7 @@ export function AgentDetails({
   form: AgentForm
   patch: (next: Partial<AgentForm>) => void
   isConfigured: boolean
+  isPreset: boolean
   newCustom: boolean
   formIncomplete: boolean
   idValid: boolean
@@ -82,6 +86,7 @@ export function AgentDetails({
   testing: boolean
   testResult?: AgentTestOutcome
   showSaveWarning: boolean
+  onOpenAdvanced: () => void
   onUseDefault: () => void
   onSave: () => void
   onTest: () => void
@@ -90,6 +95,13 @@ export function AgentDetails({
   // Showing it is what turns "the first box swallowed my arguments" into a
   // visible, fixable state instead of a spawn error.
   const parsedCommand = splitCommandLine(form.commandLine)
+  // Only preset agents have a tested default command; custom agents populate
+  // `detected.defaultCommand` from their own last-saved config, so offering to
+  // "restore default" there would revert to a potentially broken saved command.
+  const commandDiffersFromDefault = isPreset
+    && !newCustom
+    && detected.defaultCommand !== ''
+    && (parsedCommand.command !== detected.defaultCommand || !sameStringArray(parsedCommand.args, detected.defaultArgs))
   const commandPreview = parsedCommand.command === ''
     ? acp.label('填整条命令，例如：codebuddy --acp', 'Type the whole command, e.g. codebuddy --acp')
     : `${acp.label('程序', 'Program')}: ${parsedCommand.command}`
@@ -479,43 +491,86 @@ export function AgentDetails({
         )}
       </div>
 
-      {testResult !== undefined && (
-        <div style={{ marginTop: 8 }}>
-          <div
-            className="dwa-mono"
-            style={{
-              fontSize: 12,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-all',
-              color: testResult.ok ? 'var(--ntr-success)' : 'var(--ntr-danger)',
-            }}
-          >
-            {testResult.ok ? '✓ ' : '✕ '}{testResult.text}
+      {testResult !== undefined && (() => {
+        const showOpenAdvanced = !advancedOpen && testResult.action === 'open-advanced' && testResult.actionLabel !== undefined
+        const showUseDefault = testResult.canUseDefault === true && commandDiffersFromDefault
+        // Keep raw host error directly visible only when no friendly hint exists
+        // (e.g. older host or RPC transport failure); otherwise tuck all raw
+        // evidence into the expandable technical-details drawer.
+        const rawInDetails = testResult.hint !== undefined ? testResult.rawError : undefined
+        const hasDetails = rawInDetails !== undefined || testResult.executablePath !== undefined || testResult.detail.length > 0
+        return (
+          <div className={`dwa-test-result ${testResult.ok ? 'is-success' : 'is-danger'}`}>
+            <div className="dwa-test-announcement" role="status">
+              <div className="dwa-test-title">
+                <span aria-hidden>{testResult.ok ? '✓' : '✕'}</span>
+                <span>{testResult.text}</span>
+              </div>
+
+              {testResult.hint !== undefined && (
+                <div className="dwa-test-hint">{testResult.hint}</div>
+              )}
+
+              {testResult.hint === undefined && testResult.rawError !== undefined && (
+                <div className="dwa-test-raw-inline dwa-mono">{testResult.rawError}</div>
+              )}
+            </div>
+
+            {(showOpenAdvanced || showUseDefault) && (
+              <div className="dwa-test-actions">
+                {showOpenAdvanced && (
+                  <button type="button" className="dwa-btn dwa-btn-secondary" onClick={onOpenAdvanced}>
+                    {testResult.actionLabel}
+                  </button>
+                )}
+                {showUseDefault && (
+                  <button type="button" className="dwa-btn dwa-btn-secondary" onClick={onUseDefault}>
+                    {acp.label('恢复默认命令', 'Restore default command')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {hasDetails && (
+              <details className="dwa-test-details">
+                <summary className="dwa-test-details-summary">
+                  {testResult.ok
+                    ? acp.label(
+                      `查看进程输出（${String(testResult.detail.length)} 行）`,
+                      testResult.detail.length === 1
+                        ? 'View process output (1 line)'
+                        : `View process output (${String(testResult.detail.length)} lines)`,
+                    )
+                    : acp.label('查看技术详情', 'View technical details')}
+                </summary>
+                <div className="dwa-test-details-body">
+                  {testResult.executablePath !== undefined && (
+                    <div className="dwa-test-detail-block">
+                      <span className="dwa-hint">{acp.label('程序路径', 'Program path')}</span>
+                      <div className="dwa-mono dwa-test-detail-line">{testResult.executablePath}</div>
+                    </div>
+                  )}
+                  {rawInDetails !== undefined && (
+                    <div className="dwa-test-detail-block">
+                      <span className="dwa-hint">{acp.label('原始报错', 'Raw error')}</span>
+                      <div className="dwa-mono dwa-test-detail-line">{rawInDetails}</div>
+                    </div>
+                  )}
+                  {testResult.detail.length > 0 && (
+                    <div className="dwa-test-detail-block">
+                      {/* Named, because the row above already shows the live process
+                          tail: two unnamed stderr blocks in one card read as a
+                          duplicate rather than as two different processes. */}
+                      <span className="dwa-hint">{acp.label('测试进程输出', 'Test process output')}</span>
+                      <pre className="dwa-stderr dwa-test-stderr">{testResult.detail.join('\n')}</pre>
+                    </div>
+                  )}
+                </div>
+              </details>
+            )}
           </div>
-          {/* The sentence that names the mistake, above the raw evidence: the
-              host's error text alone reads "ACP connection closed" for every
-              kind of spawn failure. Two colours on purpose — the raw line is
-              the failure (danger), the hint is advice (warn). */}
-          {testResult.hint !== undefined && (
-            <div
-              className="dwa-hint"
-              role="status"
-              style={{ marginTop: 4, color: 'var(--ntr-warn)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-            >
-              {testResult.hint}
-            </div>
-          )}
-          {testResult.detail.length > 0 && (
-            <div style={{ marginTop: 6 }}>
-              {/* Named, because the row above already shows the live process
-                  tail: two unnamed stderr blocks in one card read as a
-                  duplicate rather than as two different processes. */}
-              <span className="dwa-hint">{acp.label('测试进程输出', 'Test process output')}</span>
-              <pre className="dwa-stderr" style={{ marginTop: 4 }}>{testResult.detail.join('\n')}</pre>
-            </div>
-          )}
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }
