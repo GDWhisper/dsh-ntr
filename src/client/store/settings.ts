@@ -150,7 +150,7 @@ export class SettingsService {
     }
   }
 
-  /** Re-read unified MCP view (including latest host `dsh-mcp-manager` entries) silently on older hosts. */
+  /** Re-read unified MCP view (including the latest host MCP entries) silently on older hosts. */
   async refreshSharedMcp(): Promise<void> {
     try {
       const result = await this.host.call<SharedMcpResult>('ui/shared-mcp')

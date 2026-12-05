@@ -456,7 +456,7 @@ export class SettingsService {
     this.host.replaceTuning({ ...this.host.currentTuning(), skillsMcpEnabled: this.skillsMcpEnabled() })
   }
 
-  /** Wire the optional host `dsh-mcp-manager` snapshot reader (host entry only). */
+  /** Wire the optional host MCP snapshot reader — manager table plus loader `dsh-mcp-client` rows (host entry only). */
   setHostMcpReader(reader?: () => HostMcpSnapshot): void {
     this.hostMcpReader = reader
   }

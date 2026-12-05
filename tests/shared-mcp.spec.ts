@@ -2,11 +2,21 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BridgeManager, readHostMcpSnapshot, type HostMcpManagerLike } from '../src/bridge.ts'
+import {
+  BridgeManager,
+  mergeHostMcpSnapshots,
+  readHostMcpSnapshot,
+  readHostMcpSources,
+  readLoaderMcpSnapshot,
+  type HostMcpLoaderEntryLike,
+  type HostMcpLoaderLike,
+  type HostMcpManagedEntryLike,
+  type HostMcpManagerLike,
+} from '../src/bridge.ts'
 import { DSH_SKILLS_MCP_NAME, resolveSessionMcp, sessionMcpServers } from '../src/bridge/mcp.ts'
 import { EventHub, dispatchRpc } from '../src/impl.ts'
 import { buildPayload, initialForm, mcpTextValid, parseMcpServers, payloadEquals } from '../src/client/panel/form.ts'
-import type { AcpAgentDef, AcpEvent, AcpMcpServerDef } from '../src/protocol.ts'
+import { MCP_SERVERS_MAX, type AcpAgentDef, type AcpEvent, type AcpMcpServerDef } from '../src/protocol.ts'
 
 const tempDirs: string[] = []
 function makeTempConfigPath(): string {
@@ -39,6 +49,10 @@ describe('readHostMcpSnapshot', () => {
     expect(readHostMcpSnapshot(undefined)).toEqual({ available: false, summaries: [], servers: [] })
     const broken: HostMcpManagerLike = { config: { servers: { get: () => { throw new Error('boom') } } } }
     expect(readHostMcpSnapshot(broken)).toEqual({ available: false, summaries: [], servers: [] })
+    // Even the property chain up to the getter may throw on a foreign service object.
+    const throwing: HostMcpManagerLike = {}
+    Object.defineProperty(throwing, 'config', { get(): never { throw new Error('boom') } })
+    expect(readHostMcpSnapshot(throwing)).toEqual({ available: false, summaries: [], servers: [] })
   })
 
   it('maps stdio, http, streamable-http, and sse, flags cwd, skips disabled/${credential:...}/malformed entries strictly', () => {
@@ -79,6 +93,151 @@ describe('readHostMcpSnapshot', () => {
       { name: 'secretHttp', transport: 'http', enabled: true, hasCredentialTemplate: true, syncable: false },
       { name: 'paused', transport: 'stdio', enabled: false, syncable: false },
     ])
+  })
+})
+
+/** One loader row as `ctx.loader.entries()` yields it; the plugin name is pinned on purpose. */
+function clientRow(config: unknown, extra: { disabled?: boolean; name?: string } = {}): HostMcpLoaderEntryLike {
+  return { options: { name: extra.name ?? '@deepseek-ai/dsh-mcp-client', config }, disabled: extra.disabled ?? false }
+}
+
+describe('readLoaderMcpSnapshot', () => {
+  it('degrades cleanly when the host loader is absent or throws', () => {
+    expect(readLoaderMcpSnapshot(undefined)).toEqual({ available: false, summaries: [], servers: [] })
+    expect(readLoaderMcpSnapshot({})).toEqual({ available: false, summaries: [], servers: [] })
+    expect(readLoaderMcpSnapshot({ entries: () => { throw new Error('boom') } })).toEqual({ available: false, summaries: [], servers: [] })
+    const throwing: HostMcpLoaderLike = {}
+    Object.defineProperty(throwing, 'entries', { get(): never { throw new Error('boom') } })
+    expect(readLoaderMcpSnapshot(throwing)).toEqual({ available: false, summaries: [], servers: [] })
+  })
+
+  it('reads client rows by serverName: stdio and streamable-http, disabled through the entry, templates skipped', () => {
+    const loader: HostMcpLoaderLike = {
+      entries: () => [
+        { options: { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager', config: { servers: {} } } },
+        clientRow({ serverName: 'rea', transport: 'stdio', command: ' C:\\develop\\nodejs\\node.exe ', args: ['rea.mjs', 'mcp'], env: { REA_HOME: 'D:\\rea' }, cwd: 'D:\\rea' }),
+        clientRow({ serverName: 'seep', transport: 'stdio', command: 'python', args: ['seep_mcp_server.py'] }, { disabled: true }),
+        // A mounted row needs no disabled state of its own: absent means enabled.
+        { options: { name: '@deepseek-ai/dsh-mcp-client', config: { serverName: 'web', transport: 'streamable-http', url: 'https://mcp.example.com/mcp', headers: { 'X-Test': '1' } } } },
+        // Templated rows are listed but never synced, whether or not the host expands them.
+        clientRow({ serverName: 'expanded', transport: 'stdio', command: 'npx', args: ['-y', 'gh'], env: { GITHUB_TOKEN: '${credential:GITHUB_TOKEN}' }, expandTemplates: true }),
+        clientRow({ serverName: 'literal', transport: 'stdio', command: 'npx', env: { KEY: '${credential:KEY}' } }),
+        // Not mountable client rows, or not client rows at all.
+        clientRow({ serverName: 'legacySse', transport: 'sse', url: 'https://mcp.example.com/sse' }),
+        clientRow({ serverName: 'badArgs', transport: 'stdio', command: 'npx', args: ['-y', 123] }),
+        clientRow({ serverName: '', transport: 'stdio', command: 'npx' }),
+        clientRow({ serverName: 'n'.repeat(65), transport: 'stdio', command: 'npx' }),
+        clientRow({ transport: 'stdio', command: 'npx' }),
+        clientRow(null),
+        { options: { id: 'no-config', name: '@deepseek-ai/dsh-mcp-client' }, disabled: false },
+        // A serverName seen twice (isolated scopes may reuse one) keeps its first row.
+        clientRow({ serverName: 'rea', transport: 'stdio', command: 'another' }),
+        clientRow({ serverName: 'foreign', transport: 'stdio', command: 'tool' }, { name: 'some-other-plugin' }),
+      ],
+    }
+    expect(readLoaderMcpSnapshot(loader)).toEqual({
+      available: true,
+      servers: [
+        { name: 'rea', transport: 'stdio', command: 'C:\\develop\\nodejs\\node.exe', args: ['rea.mjs', 'mcp'], env: { REA_HOME: 'D:\\rea' } },
+        { name: 'web', transport: 'http', url: 'https://mcp.example.com/mcp', headers: { 'X-Test': '1' } },
+      ],
+      summaries: [
+        { name: 'rea', transport: 'stdio', enabled: true, hasCwd: true, syncable: true },
+        { name: 'seep', transport: 'stdio', enabled: false, syncable: false },
+        { name: 'web', transport: 'http', enabled: true, syncable: true },
+        { name: 'expanded', transport: 'stdio', enabled: true, hasCredentialTemplate: true, syncable: false },
+        { name: 'literal', transport: 'stdio', enabled: true, hasCredentialTemplate: true, syncable: false },
+      ],
+    })
+  })
+
+  it('keeps the rows collected before the iterator or a disabled getter throws', () => {
+    function* rows(): Generator<HostMcpLoaderEntryLike> {
+      yield clientRow({ serverName: 'ok', transport: 'stdio', command: 'tool' })
+      yield {
+        options: { name: '@deepseek-ai/dsh-mcp-client', config: { serverName: 'broken', transport: 'stdio', command: 'tool' } },
+        // A `!!js` expression the host cannot evaluate.
+        get disabled(): boolean { throw new Error('evaluation failed') },
+      }
+      yield clientRow({ serverName: 'last', transport: 'stdio', command: 'tool' })
+      throw new Error('boom')
+    }
+    expect(readLoaderMcpSnapshot({ entries: rows })).toEqual({
+      available: true,
+      summaries: [
+        { name: 'ok', transport: 'stdio', enabled: true, syncable: true },
+        { name: 'last', transport: 'stdio', enabled: true, syncable: true },
+      ],
+      servers: [
+        { name: 'ok', transport: 'stdio', command: 'tool' },
+        { name: 'last', transport: 'stdio', command: 'tool' },
+      ],
+    })
+  })
+})
+
+describe('readHostMcpSources', () => {
+  const managerWith = (servers: Record<string, HostMcpManagedEntryLike>): HostMcpManagerLike => ({ config: { servers: { get: () => servers } } })
+  const loaderWith = (...rows: HostMcpLoaderEntryLike[]): HostMcpLoaderLike => ({ entries: () => rows })
+  const fill = (count: number, prefix: string): Record<string, HostMcpManagedEntryLike> =>
+    Object.fromEntries(Array.from({ length: count }, (_, i) => [`${prefix}${i}`, { transport: 'stdio', command: `${prefix}${i}`, enabled: true }]))
+
+  it('is unavailable when neither source is readable', () => {
+    expect(readHostMcpSources({})).toEqual({ available: false, summaries: [], servers: [] })
+    expect(readHostMcpSources({ mcpManager: {}, loader: {} })).toEqual({ available: false, summaries: [], servers: [] })
+  })
+
+  it('reads either source alone — an empty but readable loader still counts as available', () => {
+    expect(readHostMcpSources({ loader: loaderWith(clientRow({ serverName: 'rea', transport: 'stdio', command: 'node' })) })).toEqual({
+      available: true,
+      summaries: [{ name: 'rea', transport: 'stdio', enabled: true, syncable: true }],
+      servers: [{ name: 'rea', transport: 'stdio', command: 'node' }],
+    })
+    expect(readHostMcpSources({ loader: loaderWith() })).toEqual({ available: true, summaries: [], servers: [] })
+    expect(readHostMcpSources({ mcpManager: managerWith({ mem: { transport: 'stdio', command: 'mem', enabled: true } }) })).toEqual({
+      available: true,
+      summaries: [{ name: 'mem', transport: 'stdio', enabled: true, syncable: true }],
+      servers: [{ name: 'mem', transport: 'stdio', command: 'mem' }],
+    })
+  })
+
+  it('unions both sources — manager entries first, then loader rows — without sharing arrays with either', () => {
+    const manager = readHostMcpSnapshot(managerWith(fill(2, 'm')))
+    const loader = readLoaderMcpSnapshot(loaderWith(...Array.from({ length: 2 }, (_, i) => clientRow({ serverName: `l${i}`, transport: 'stdio', command: `l${i}` }))))
+    const managerBefore = structuredClone(manager)
+    const loaderBefore = structuredClone(loader)
+
+    const merged = mergeHostMcpSnapshots(manager, loader)
+    expect(merged.available).toBe(true)
+    expect(merged.summaries.map(summary => summary.name)).toEqual(['m0', 'm1', 'l0', 'l1'])
+    expect(merged.servers.map(server => server.name)).toEqual(['m0', 'm1', 'l0', 'l1'])
+
+    merged.summaries.length = 0
+    merged.servers.length = 0
+    expect(manager).toEqual(managerBefore)
+    expect(loader).toEqual(loaderBefore)
+  })
+
+  it('lets the manager entry win a name clash with a loader row', () => {
+    const merged = readHostMcpSources({
+      mcpManager: managerWith({ rea: { transport: 'stdio', command: 'manager-rea', enabled: false } }),
+      loader: loaderWith(clientRow({ serverName: 'rea', transport: 'stdio', command: 'row-rea' })),
+    })
+    expect(merged.summaries).toEqual([{ name: 'rea', transport: 'stdio', enabled: false, syncable: false }])
+    expect(merged.servers).toEqual([])
+  })
+
+  it('keeps the merged syncable list within MCP_SERVERS_MAX and marks the overflow not syncable', () => {
+    const merged = readHostMcpSources({
+      mcpManager: managerWith(fill(MCP_SERVERS_MAX - 2, 'm')),
+      loader: loaderWith(...Array.from({ length: 5 }, (_, i) => clientRow({ serverName: `l${i}`, transport: 'stdio', command: `l${i}` }))),
+    })
+    expect(merged.servers).toHaveLength(MCP_SERVERS_MAX)
+    expect(merged.servers.slice(-2).map(server => server.name)).toEqual(['l0', 'l1'])
+    // Every row stays listed; a summary says syncable exactly when its definition was kept.
+    expect(merged.summaries).toHaveLength(MCP_SERVERS_MAX + 3)
+    expect(merged.summaries.filter(summary => summary.syncable)).toHaveLength(MCP_SERVERS_MAX)
+    expect(merged.summaries.slice(-3).map(summary => summary.syncable)).toEqual([false, false, false])
   })
 })
 
@@ -193,6 +352,34 @@ describe('shared MCP persistence, RPC validation, and per-agent opt-out', () => 
     ;(mgr2 as unknown as { settings: { loadPersistedSettings(parsed: Record<string, unknown>): void } }).settings.loadPersistedSettings({})
     expect(mgr2.sharedMcp().servers).toEqual([])
     expect(mgr2.sharedMcp().hostSyncEnabled).toBe(false)
+  })
+
+  it('serves loader-mounted client rows on a host without mcpManager, syncing them only once the switch is on', async () => {
+    const storagePath = makeTempConfigPath()
+    const mgr = new BridgeManager([SAMPLE_AGENT], new EventHub(), 200, storagePath, undefined, false)
+    const rea: HostMcpLoaderEntryLike = {
+      options: { name: '@deepseek-ai/dsh-mcp-client', config: { serverName: 'rea', transport: 'stdio', command: 'node', args: ['rea.mjs', 'mcp'] } },
+      disabled: false,
+    }
+    mgr.setHostMcpReader(() => readHostMcpSources({ loader: { entries: () => [rea] } }))
+    const sessionHost = () => (mgr as unknown as { settings: { sessionMcpContext(): { host?: AcpMcpServerDef[] } } }).settings.sessionMcpContext().host
+
+    const listed = await dispatchRpc(mgr, 'ui/shared-mcp', {})
+    expect(listed.ok).toBe(true)
+    if (listed.ok) {
+      expect(listed.value.sharedMcp).toEqual({
+        servers: [],
+        hostSyncEnabled: false,
+        hostAvailable: true,
+        hostServers: [{ name: 'rea', transport: 'stdio', enabled: true, syncable: true }],
+      })
+    }
+    // Opt-in: listed, but nothing reaches a session until the switch is on.
+    expect(sessionHost()).toBeUndefined()
+
+    const enabled = await dispatchRpc(mgr, 'ui/shared-mcp-set', { hostSyncEnabled: true })
+    expect(enabled.ok).toBe(true)
+    expect(sessionHost()).toEqual([{ name: 'rea', transport: 'stdio', command: 'node', args: ['rea.mjs', 'mcp'] }])
   })
 
   it('rejects malformed payloads and rolls back when strict persistence has no writable path', async () => {

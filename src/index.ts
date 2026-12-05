@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readHostMcpSnapshot, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readHostMcpSources, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -612,18 +612,24 @@ export function apply(ctx: Context, config?: unknown): void {
   }
 
   /**
-   * Optional host MCP manager (`ctx.mcpManager`, DSH 0.2.2+): probed
-   * structurally and never declared in top-level `inject` so older hosts keep
-   * loading this plugin. Read lazily per request / settings open.
+   * Optional host MCP sources — `ctx.mcpManager` (DSH 0.2.2+) and the loader's
+   * `dsh-mcp-client` rows — probed structurally and never declared in top-level
+   * `inject` so older hosts keep loading this plugin. The reader resolves both
+   * services afresh on every read, so it never answers from a stale view of a
+   * service that has since been replaced.
    */
   const wireHostMcp = (): void => {
-    const hostMcp = (typeof ctx.get === 'function' ? ctx.get('mcpManager') : undefined) as HostMcpManagerLike | undefined
-    if (hostMcp === undefined || typeof hostMcp.config?.servers?.get !== 'function') return
-    manager.setHostMcpReader(() => readHostMcpSnapshot(hostMcp))
+    const probe = (key: string): unknown => (typeof ctx.get === 'function' ? ctx.get(key) : undefined)
+    if (probe('mcpManager') === undefined && probe('loader') === undefined) return
+    manager.setHostMcpReader(() => readHostMcpSources({
+      mcpManager: probe('mcpManager') as HostMcpManagerLike | undefined,
+      loader: probe('loader') as HostMcpLoaderLike | undefined,
+    }))
   }
   wireHostMcp()
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['mcpManager'], () => { wireHostMcp() })
+    // Late arrival: either source may still be loading when this plugin applies.
+    for (const service of ['mcpManager', 'loader']) ctx.inject([service], () => { wireHostMcp() })
   }
 
   /**

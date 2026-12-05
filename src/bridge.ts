@@ -58,7 +58,18 @@ export { AcpDelegateForceMask, DELEGATE_FORCE_DENY_CANDIDATES } from './bridge/d
 export type { DelegateForceMaskCtx } from './bridge/delegate-force-mask.ts'
 export { AcpVirtualToolRegistration, acpVirtualToolDefinition, admitsAcpVirtualTool } from './bridge/virtual-tool-registration.ts'
 export type { VirtualToolRegistrationCtx, VirtualToolWhenContext } from './bridge/virtual-tool-registration.ts'
-export { readHostMcpSnapshot, type HostMcpManagerLike, type HostMcpSnapshot } from './bridge/host-mcp.ts'
+export {
+  HOST_MCP_CLIENT_PLUGIN,
+  mergeHostMcpSnapshots,
+  readHostMcpSnapshot,
+  readHostMcpSources,
+  readLoaderMcpSnapshot,
+  type HostMcpLoaderEntryLike,
+  type HostMcpLoaderLike,
+  type HostMcpManagerLike,
+  type HostMcpSnapshot,
+  type HostMcpSources,
+} from './bridge/host-mcp.ts'
 export { DSH_INTEROP_MCP_NAME, dshInteropMcpServer, type InteropMcpLiveTarget } from './bridge/mcp.ts'
 export { InteropTokenStore, createInteropBridgeSeam, type InteropCallerBinding, type InteropMcpBridgeSeam } from './bridge/interop-mcp-tokens.ts'
 export { InteropMcpAccessGate, createInteropAccessGate, type InteropAccessContextHost, type InteropAgentInboxLike, type InteropCallerAgentLike, type InteropDescendantEntry, type InteropInboxMessageLike, type InteropMcpAccessHost, type InteropAccessResult } from './bridge/interop-mcp-access.ts'

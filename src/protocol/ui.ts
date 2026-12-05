@@ -51,7 +51,7 @@ export type SkillsMcpResult = { skillsMcpEnabled: boolean }
 /** `ui/skills-mcp-set`: write the switch. Strictly a boolean, strict persist. */
 export interface SkillsMcpSetPayload { skillsMcpEnabled: boolean }
 
-/** Read-only summary of one host `dsh-mcp-manager` server shown on the MCP settings page. */
+/** Read-only summary of one host MCP server (manager entry or `dsh-mcp-client` row) shown on the MCP settings page. */
 export interface AcpHostMcpServerSummary {
   name: string
   transport: AcpMcpTransport
@@ -67,8 +67,8 @@ export interface AcpHostMcpServerSummary {
 /**
  * Unified MCP configuration managed on the settings page's「MCP」tab.
  * - `servers`: plugin-wide shared MCP servers offered to every non-opted-out agent.
- * - `hostSyncEnabled`: whether syncable host `dsh-mcp-manager` entries are merged at session creation.
- * - `hostAvailable`: whether `ctx.mcpManager` is present on this host.
+ * - `hostSyncEnabled`: whether syncable host MCP entries are merged at session creation.
+ * - `hostAvailable`: whether a host MCP source (`ctx.mcpManager` or the loader's `dsh-mcp-client` rows) is readable.
  * - `hostServers`: read-only summary of host entries when `hostAvailable` is true.
  */
 export interface AcpSharedMcpSettings {

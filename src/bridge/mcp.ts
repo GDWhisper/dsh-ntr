@@ -138,7 +138,7 @@ export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerD
  * Precedence (first-seen `name` wins, no duplicates):
  *   1. agent-private `defs` (`AcpAgentDef.mcpServers`)
  *   2. plugin-wide `shared` (`sharedMcpServers`)
- *   3. host-synced `hostSynced` (`ctx.mcpManager.config.servers`)
+ *   3. host-synced `hostSynced` (manager table + `dsh-mcp-client` loader rows — `readHostMcpSources`)
  *   4. built-in `dsh-skills` (when `skillsMcpEnabled`)
  *   5. built-in `dsh-acp-interop` (ONLY when an isolated root chat provides `interop`)
  *

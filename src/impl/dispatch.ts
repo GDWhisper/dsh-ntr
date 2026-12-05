@@ -71,7 +71,7 @@ export interface AcpManager {
   skillsMcpEnabled?(): boolean
   /** Write the skills MCP switch: strict persist, then hot-apply. */
   setSkillsMcpEnabled?(value: boolean): Promise<void>
-  /** Unified MCP settings (shared servers + optional host `dsh-mcp-manager` sync). */
+  /** Unified MCP settings (shared servers + optional host MCP sync). */
   sharedMcp?(): AcpSharedMcpSettings
   /** Write unified MCP servers and/or host sync toggle (strict persist). */
   setSharedMcp?(patch: SharedMcpSetPayload): Promise<void>

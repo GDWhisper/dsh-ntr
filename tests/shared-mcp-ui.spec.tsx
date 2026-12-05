@@ -29,6 +29,7 @@ describe('SharedMcpPreference', () => {
         { name: 'mem', transport: 'stdio', enabled: true, hasCwd: true, syncable: true },
         { name: 'gh', transport: 'stdio', enabled: true, hasCredentialTemplate: true, syncable: false },
         { name: 'paused', transport: 'http', enabled: false, syncable: false },
+        { name: 'extra', transport: 'http', enabled: true, syncable: false },
       ],
     })
     const { container } = render(createElement(SharedMcpPreference, {
@@ -47,6 +48,8 @@ describe('SharedMcpPreference', () => {
     expect(syncableBadge.className).toContain('dwa-badge-success')
     expect(credBadge.className).toContain('dwa-badge-warn')
     expect(disabledBadge.className).toBe('dwa-badge')
+    // Listed but over the sync budget: the badge must not promise delivery.
+    expect(screen.getByText('超出上限（未同步）').className).toContain('dwa-badge-warn')
 
     // Per-agent section carries an explicit subsection heading & scope copy.
     expect(screen.getByRole('heading', { name: '按智能体开关' })).toBeTruthy()
@@ -173,6 +176,23 @@ describe('SharedMcpPreference', () => {
     const { acp, ui } = fakeStore({ servers: [], hostSyncEnabled: false, hostAvailable: false })
     render(createElement(SharedMcpPreference, { acp, ui, agents: [] }))
     expect(screen.queryByRole('heading', { name: '同步 DSH 宿主 MCP' })).toBeNull()
+  })
+
+  it('names the host rather than one MCP source, in both languages', () => {
+    const hostCardText = (label: (zh: string, en: string) => string): string => {
+      const acp = { label } as unknown as AcpStore
+      const ui = { sharedMcp: { servers: [], hostSyncEnabled: false, hostAvailable: true, hostServers: [] } } as UiState
+      const { container, unmount } = render(createElement(SharedMcpPreference, { acp, ui, agents: [] }))
+      const text = container.textContent ?? ''
+      unmount()
+      return text
+    }
+
+    // Two sources feed this card, so the empty state may only report what was found.
+    expect(hostCardText(zh => zh)).toContain('未在宿主配置中发现 MCP 服务器。')
+    expect(hostCardText((_zh, en) => en)).toContain('No MCP servers found in the host configuration.')
+    expect(hostCardText(zh => zh)).not.toMatch(/dsh-mcp-manager/)
+    expect(hostCardText((_zh, en) => en)).not.toMatch(/dsh-mcp-manager/)
   })
 
   it('shows MCP tab in AcpSettingsSection and refreshes ui/shared-mcp when navigating to it', async () => {
