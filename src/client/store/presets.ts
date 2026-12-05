@@ -107,4 +107,12 @@ export const DEFAULT_KNOWN_PRESETS: DetectedAgentInfo[] = [
     defaultCommand: 'agy',
     defaultArgs: ['acp', '--dangerously-skip-permissions'],
   },
+  {
+    id: 'grok',
+    name: 'Grok Build',
+    description: 'Grok Build — run as `grok acp` over stdio',
+    detected: false,
+    defaultCommand: 'grok',
+    defaultArgs: ['acp'],
+  },
 ]

@@ -169,7 +169,7 @@ describe('AcpStore agent management', () => {
     expect(store.getSnapshot().notice).toBe('disk full')
   })
 
-  it('keeps client fallback presets aligned with bridge AGENT_PRESETS and uses --acp for qwen', async () => {
+  it('keeps client fallback presets aligned with bridge AGENT_PRESETS and matches preset commands', async () => {
     const { AGENT_PRESETS } = await import('../../src/bridge/state-paths.ts')
     const { DEFAULT_KNOWN_PRESETS } = await import('../../src/client/store/presets.ts')
     expect(DEFAULT_KNOWN_PRESETS).toEqual(
@@ -186,6 +186,13 @@ describe('AcpStore agent management', () => {
       defaultCommand: 'qwen',
       defaultArgs: ['--acp'],
       description: 'Qwen Code — run as `qwen --acp` over stdio',
+    })
+    expect(AGENT_PRESETS.find(p => p.id === 'grok')).toMatchObject({
+      name: 'Grok Build',
+      executables: ['grok'],
+      defaultCommand: 'grok',
+      defaultArgs: ['acp'],
+      description: 'Grok Build — run as `grok acp` over stdio',
     })
   })
 })

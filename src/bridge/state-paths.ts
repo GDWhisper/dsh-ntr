@@ -335,4 +335,12 @@ export const AGENT_PRESETS: AgentPreset[] = [
     // Sub-agent permission prompts never reach ACP; without auto-approve the turn hangs.
     defaultArgs: ['acp', '--dangerously-skip-permissions'],
   },
+  {
+    id: 'grok',
+    name: 'Grok Build',
+    description: 'Grok Build — run as `grok acp` over stdio',
+    executables: ['grok'],
+    defaultCommand: 'grok',
+    defaultArgs: ['acp'],
+  },
 ]
