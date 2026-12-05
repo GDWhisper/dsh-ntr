@@ -1,5 +1,5 @@
 /**
- * Host wiring assembly for `dsh-acp-interop`: connects `InteropMcpAccessGate`,
+ * Host wiring assembly for `dsh-acp-subagents`: connects `InteropMcpAccessGate`,
  * `InteropMcpService`, `SettlementDeferral`, and `InteropMcpHttpServer` to
  * Cordis host events (`subagent/start`, `subagent/end`, `agent/inbox/inserted`).
  */
@@ -16,9 +16,10 @@ import {
   type InteropMcpServiceHost,
 } from './interop-mcp-service.ts'
 import type { InteropTokenStore } from './interop-mcp-tokens.ts'
+import { DSH_ACP_SUBAGENTS_MCP_NAME } from './mcp.ts'
 import { SettlementDeferral } from './settlement-deferral.ts'
 
-/** JSON Schemas for the built-in `dsh-acp-interop` tools. */
+/** JSON Schemas for the built-in `dsh-acp-subagents` tools. */
 export function buildInteropToolSchemas(
   agentDesc: string,
   opts?: { readonly agentRequired?: boolean; readonly includeDelegate?: boolean },
@@ -165,7 +166,7 @@ export function createInteropMcpRuntime(deps: InteropRuntimeDeps): {
     ownsChild: (parentId, childId) => service.ownsChild(parentId, childId),
   })
   const server = new InteropMcpHttpServer({
-    serverInfo: { name: 'dsh-acp-interop', version: deps.serverVersion },
+    serverInfo: { name: DSH_ACP_SUBAGENTS_MCP_NAME, version: deps.serverVersion },
     authenticateToken: token => access.authenticateToken(token),
     listTools: (token, signal) => {
       const verdict = access.authorizeCall(token, false)

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AcpLlmAdapter,
   BridgeManager,
-  DSH_INTEROP_MCP_NAME,
+  DSH_ACP_SUBAGENTS_MCP_NAME,
   InteropMcpAccessGate,
   InteropMcpHttpServer,
   InteropTokenStore,
@@ -138,7 +138,7 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
     const tokens = new InteropTokenStore()
     const { token } = tokens.issue('dsh-http-1', 'opencode')
     const server = new InteropMcpHttpServer({
-      serverInfo: { name: DSH_INTEROP_MCP_NAME, version: '0.5.8' },
+      serverInfo: { name: DSH_ACP_SUBAGENTS_MCP_NAME, version: '0.5.8' },
       authenticateToken: raw => tokens.resolve(raw) !== undefined,
       listTools: () => [{ name: 'ping_tool', description: 'test tool', inputSchema: { type: 'object', properties: {} } }],
       callTool: async (_raw, params) => ({ content: [{ type: 'text', text: `called:${params.name}` }] }),
@@ -286,7 +286,7 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
     const hub = new EventHub()
     const manager = new BridgeManager(defs, hub, 500, join(dir, 'agents.json'), join(dir, 'catalog.json'), false)
     const server = new InteropMcpHttpServer({
-      serverInfo: { name: DSH_INTEROP_MCP_NAME, version: '0.5.8' },
+      serverInfo: { name: DSH_ACP_SUBAGENTS_MCP_NAME, version: '0.5.8' },
       authenticateToken: raw => manager.interopTokens.resolve(raw) !== undefined,
       listTools: () => [],
       callTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
@@ -304,7 +304,7 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
       })
       const httpSession = manager.bridges.get('http-root\u0000chat:dsh-root-http')!.sessionList[0]!
       const httpMcps = await echoedMcps(manager, httpSession.sessionId)
-      const httpInterop = httpMcps.find(m => m.name === DSH_INTEROP_MCP_NAME) as {
+      const httpInterop = httpMcps.find(m => m.name === DSH_ACP_SUBAGENTS_MCP_NAME) as {
         name: string; type?: string; url?: string; headers?: Array<{ name: string; value: string }>
       } | undefined
       expect(httpInterop).toBeDefined()
@@ -323,7 +323,7 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
       })
       const stdioSession = manager.bridges.get('stdio-root\u0000chat:dsh-root-stdio')!.sessionList[0]!
       const stdioMcps = await echoedMcps(manager, stdioSession.sessionId)
-      const stdioInterop = stdioMcps.find(m => m.name === DSH_INTEROP_MCP_NAME) as {
+      const stdioInterop = stdioMcps.find(m => m.name === DSH_ACP_SUBAGENTS_MCP_NAME) as {
         name: string; type?: string; command?: string; args?: string[]; env?: Array<{ name: string; value: string }>
       } | undefined
       expect(stdioInterop).toBeDefined()
@@ -335,7 +335,7 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
         { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
       ]))
 
-      // 3. Delegated `child` NEVER receives `dsh-acp-interop` (depth = 1), even on an `allowChatDelegate: true` agent.
+      // 3. Delegated `child` NEVER receives `dsh-acp-subagents` (depth = 1), even on an `allowChatDelegate: true` agent.
       rememberLocalChild({
         childId,
         targetAgentId: 'http-root',
@@ -352,14 +352,14 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
       })
       const childSession = manager.bridges.get(`http-root\u0000child:${childId}`)!.sessionList[0]!
       const childMcps = await echoedMcps(manager, childSession.sessionId)
-      expect(childMcps.some(m => m.name === DSH_INTEROP_MCP_NAME)).toBe(false)
+      expect(childMcps.some(m => m.name === DSH_ACP_SUBAGENTS_MCP_NAME)).toBe(false)
 
-      // 4. `/acp` RPC session & probe NEVER receive `dsh-acp-interop`.
+      // 4. `/acp` RPC session & probe NEVER receive `dsh-acp-subagents`.
       const rpc = await manager.startSession('http-root', tmpdir())
       await manager.prompt(rpc.sessionId, 'MCPS please')
       await new Promise(resolve => setTimeout(resolve, 100))
       const rpcMcps = await echoedMcps(manager, rpc.sessionId)
-      expect(rpcMcps.some(m => m.name === DSH_INTEROP_MCP_NAME)).toBe(false)
+      expect(rpcMcps.some(m => m.name === DSH_ACP_SUBAGENTS_MCP_NAME)).toBe(false)
       const tokensBeforeProbe = manager.interopTokens.activeCount
       await manager.probeAgentModels('http-root')
       expect(manager.interopTokens.activeCount).toBe(tokensBeforeProbe)
@@ -380,7 +380,7 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
         messages: [{ role: 'user', content: [{ type: 'text', text: 'MCPS please' }] }],
       })
       const resumedMcps = await echoedMcps(manager, httpSession.sessionId)
-      const token2 = (resumedMcps.find(m => m.name === DSH_INTEROP_MCP_NAME) as {
+      const token2 = (resumedMcps.find(m => m.name === DSH_ACP_SUBAGENTS_MCP_NAME) as {
         headers?: Array<{ name: string; value: string }>
       })?.headers?.find(h => h.name === 'Authorization')?.value.replace(/^Bearer\s+/, '')
       expect(token2).toBeTruthy()
@@ -403,7 +403,7 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
       })
       const legacySession = manager.bridges.get('plain-agent')!.sessionList[0]!
       const legacyMcps = await echoedMcps(manager, legacySession.sessionId)
-      expect(legacyMcps.some(m => m.name === DSH_INTEROP_MCP_NAME)).toBe(false)
+      expect(legacyMcps.some(m => m.name === DSH_ACP_SUBAGENTS_MCP_NAME)).toBe(false)
 
       // 7. `closeSession`, `stopAgent`, and `shutdownAll` revoke active tokens.
       expect(manager.interopTokens.resolve(token2)).toBeDefined()

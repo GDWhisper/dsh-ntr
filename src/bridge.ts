@@ -70,7 +70,7 @@ export {
   type HostMcpSnapshot,
   type HostMcpSources,
 } from './bridge/host-mcp.ts'
-export { DSH_INTEROP_MCP_NAME, dshInteropMcpServer, type InteropMcpLiveTarget } from './bridge/mcp.ts'
+export { DSH_ACP_SUBAGENTS_MCP_NAME, dshInteropMcpServer, type InteropMcpLiveTarget } from './bridge/mcp.ts'
 export { InteropTokenStore, createInteropBridgeSeam, type InteropCallerBinding, type InteropMcpBridgeSeam } from './bridge/interop-mcp-tokens.ts'
 export { InteropMcpAccessGate, createInteropAccessGate, type InteropAccessContextHost, type InteropAgentInboxLike, type InteropCallerAgentLike, type InteropDescendantEntry, type InteropInboxMessageLike, type InteropMcpAccessHost, type InteropAccessResult } from './bridge/interop-mcp-access.ts'
 export { INTEROP_SUPPORTED_PROTOCOL_VERSIONS, InteropMcpHttpServer, type InteropMcpHttpHandler, type InteropMcpToolResult } from './bridge/interop-mcp-http.ts'

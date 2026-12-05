@@ -1,5 +1,5 @@
 /**
- * dsh-acp-interop stdio-to-HTTP bridge (fallback when an ACP agent does not
+ * dsh-acp-subagents stdio-to-HTTP bridge (fallback when an ACP agent does not
  * advertise `mcpCapabilities.http === true`).
  *
  * Zero third-party dependencies: reads newline-delimited JSON-RPC 2.0 from
@@ -18,7 +18,7 @@ const PARSE_ERROR = -32700
 const INTERNAL_ERROR = -32603
 
 function logStderr(text) {
-  process.stderr.write(`[dsh-acp-interop] ${text}\n`)
+  process.stderr.write(`[dsh-acp-subagents] ${text}\n`)
 }
 
 function errorFrame(id, code, message) {

@@ -318,7 +318,7 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
           )}
         </div>
       </div>
-      {/* In-chat NTR delegation (`dsh-acp-interop`): per-agent opt-in switches. */}
+      {/* In-chat NTR delegation (`dsh-acp-subagents`): per-agent opt-in switches. */}
       <ChatDelegateSection acp={acp} ui={ui} />
       {/* Delegation-only defaults (default agent + per-agent model/effort/mode). */}
       <SubagentDefaults acp={acp} ui={ui} />
@@ -330,7 +330,7 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
  * Per-agent `allowChatDelegate` switches (`agent/set-chat-delegate`, default off).
  *
  * Lives on the 「子智能体」page beside the worker profiles (`SubagentDefaults`)
- * that `dsh-acp-interop` consumes, reusing the single-row `PillSwitch` list of
+ * that `dsh-acp-subagents` consumes, reusing the single-row `PillSwitch` list of
  * 「技能」/「MCP」. Listed in the same order and naming precedence as the 智能体
  * page; hidden when no configured agents exist.
  */

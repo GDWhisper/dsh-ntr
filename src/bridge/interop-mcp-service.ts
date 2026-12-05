@@ -1,5 +1,5 @@
 /**
- * Built-in narrow-scope MCP service (`dsh-acp-interop`) for root NTR chat
+ * Built-in narrow-scope MCP service (`dsh-acp-subagents`) for root NTR chat
  * sessions (`allowChatDelegate === true`). Exposes up to 5 tools (0 when no
  * other enabled ACP agent exists and no children belong to the session; 4
  * control tools when `delegate_task` is hidden after other agents disable):

@@ -85,7 +85,7 @@ export interface AgentSavePayload {
   nativeVisible?: boolean
   /**
    * Allow root NTR chats on this agent to delegate work to other configured ACP
-   * agents via built-in `dsh-acp-interop`. Carried so full `agent/save` does not
+   * agents via built-in `dsh-acp-subagents`. Carried so full `agent/save` does not
    * wipe the toggle flipped by `agent/set-chat-delegate`. Absent = disabled.
    */
   allowChatDelegate?: boolean

@@ -99,7 +99,7 @@ export class BridgeManager {
     return this.bridgeRegistry.bridgeScopes
   }
   private readonly defsMap = new Map<string, AcpAgentDef>()
-  /** In-memory root-session bearer tokens for built-in `dsh-acp-interop`. */
+  /** In-memory root-session bearer tokens for built-in `dsh-acp-subagents`. */
   readonly interopTokens = new InteropTokenStore()
   private interopUrlEnsurer?: () => Promise<string | undefined>
   /** Model catalog + probe cluster; owns the catalog file and fork capability cache. */
@@ -599,7 +599,7 @@ export class BridgeManager {
 
   /** Configured agent definition by id (used by `InteropMcpAccessGate`). */
   defOf(agentId: string): AcpAgentDef | undefined { return this.defsMap.get(agentId) }
-  /** Register the host loopback HTTP MCP endpoint url ensurer for `dsh-acp-interop`. */
+  /** Register the host loopback HTTP MCP endpoint url ensurer for `dsh-acp-subagents`. */
   setInteropMcpUrl(ensurer?: () => Promise<string | undefined>): void { this.interopUrlEnsurer = ensurer }
 
   /**

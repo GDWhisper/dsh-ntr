@@ -117,7 +117,7 @@
 4. **`allowChatDelegate` 热切换的在途会话过渡（防跨会话 token 泄漏）**：
    - 与 `dsh-skills` 同语义：开启或关闭 `allowChatDelegate` 不杀既有进程、不中断在跑回合。
    - 既有已在共享 `{ kind: 'agent' }` 进程上建立或 parked 的聊天记录，仍由 `BridgeRegistryService.bridgeForSession` 通过 `bridgeOwning` 优先路由回原共享进程，直到进程重启或重建会话。
-   - **严禁向共享进程泄漏 token**：`doResumeSession` / `openSession` 仅当当前 `AgentBridge` 自身作用域为 `scope.kind === 'chat'` 时才签发并注入 `dsh-acp-interop`；若会话被路由回 `{ kind: 'agent' }` 共享进程（热开启前遗留的旧会话），**绝不**注入专属 token，以免污染同进程的其他会话。
+   - **严禁向共享进程泄漏 token**：`doResumeSession` / `openSession` 仅当当前 `AgentBridge` 自身作用域为 `scope.kind === 'chat'` 时才签发并注入 `dsh-acp-subagents`；若会话被路由回 `{ kind: 'agent' }` 共享进程（热开启前遗留的旧会话），**绝不**注入专属 token，以免污染同进程的其他会话。
 5. **跨重启与挂起态的 `child` 作用域完整恢复（三处同步）**：
    - `BridgeManager.applyPersistedChatSessions`（重启后把持久化 `chatSessions` 放回 `released` 时）、`BridgeRegistryService.bridgeForSession`（未命中 `bridgeOwning` 时的回落定位）以及 `SessionBootService.getOrCreateDshSession` / `resumeChatSession` 这三处**必须一致**：只要 `session.delegatedChild === true`（或 `localChildRegistry().get(dshSessionId)` 存在），就使用 `{ kind: 'child', dshSessionId }`，否则使用 `{ kind: 'chat', dshSessionId }`。确保 `acp-local` 子代理在重启、空闲释放与看门狗善后恢复后始终落入独立 `child` 进程。
 
@@ -144,7 +144,7 @@
    - **优先原生 HTTP**：当 `initResult.agentCapabilities?.mcpCapabilities?.http === true` 时，直接下发：
      ```ts
      {
-       name: 'dsh-acp-interop',
+       name: 'dsh-acp-subagents',
        transport: 'http',
        url: `http://127.0.0.1:${port}/mcp`,
        headers: { Authorization: `Bearer ${token}` },
@@ -160,7 +160,7 @@
 
 四个建会话点（`openSession`、`probeConfigOptions`、`doResumeSession`、`forkSession`）继续全部通过 `AgentBridge.mcpServersForSession` → `resolveSessionMcp` 组装 MCP 列表，并严格遵守注入边界：
 
-| 作用域 | 是否注入 `dsh-acp-interop` | 理由 |
+| 作用域 | 是否注入 `dsh-acp-subagents` | 理由 |
 |---|---|---|
 | `{ kind: 'probe' }` | **绝不注入** | 模型探测不能获得委派能力；由于开启 `allowChatDelegate` 的 agent 探测独占 `probe` 进程，也不会顶掉聊天会话的 MCP。 |
 | `{ kind: 'child', dshSessionId }` | **绝不注入** | 强制保证深度 = 1，子代理无法再次委派或调用父树控制面。 |
@@ -169,7 +169,7 @@
 
 **关键时序修复（`createSession` 阶段拿到 `dshSessionId` 与 `scope`）**：
 现状中 `SessionBootService.getOrCreateDshSession` 是在 `await bridge.createSession(...)` **返回后**才赋值 `session.dshSessionId = dshSessionId`。若不调整，`openSession` 发 `session/new` 时还不知道 `dshSessionId`，也就无法签发绑定 `callerDshSessionId` 的 token。
-因此需为 `createSession` 补充可选 `dshSessionId`（与 `delegatedChild` 标记），在 `getOrCreateDshSession` 的 create 路径**发 `session/new` 之前**即已知 `dshSessionId`；同时由 `AgentBridge` 自身持有的 `scope`（必须严格等于 `kind === 'chat'` 且 `!delegatedChild` 且 `def.allowChatDelegate === true`）决定是否签发 `caller-token` 并写入 `mcpServers`。注意：`AGENTS.md` 约束 32 需在实施时同步修订，为独立进程作用域下的 `dsh-acp-interop` 列出明确豁免，同时严格保证共享 `{ kind: 'agent' }` 进程四个建会话点列表完全不变。
+因此需为 `createSession` 补充可选 `dshSessionId`（与 `delegatedChild` 标记），在 `getOrCreateDshSession` 的 create 路径**发 `session/new` 之前**即已知 `dshSessionId`；同时由 `AgentBridge` 自身持有的 `scope`（必须严格等于 `kind === 'chat'` 且 `!delegatedChild` 且 `def.allowChatDelegate === true`）决定是否签发 `caller-token` 并写入 `mcpServers`。注意：`AGENTS.md` 约束 32 需在实施时同步修订，为独立进程作用域下的 `dsh-acp-subagents` 列出明确豁免，同时严格保证共享 `{ kind: 'agent' }` 进程四个建会话点列表完全不变。
 
 ---
 
@@ -373,7 +373,7 @@ export interface InteropCallerBinding {
 | `src/bridge/interop-mcp-http.ts` | 新增 | `127.0.0.1:0` 进程内 Streamable HTTP MCP 服务端 | ≤ 250 行 |
 | `mcp/interop-bridge.mjs` | 新增 | 零依赖 stdio-to-HTTP MCP 转发脚本（`ELECTRON_RUN_AS_NODE=1` 兼容） | ≤ 250 行 |
 | `src/bridge/settlement-deferral.ts` | 新增 | 监听 `agent/inbox/inserted`：消费已 `wait` 通知 + 将在飞根会话的 `subagent-settled` 转入 `next-turn` | ≤ 180 行 |
-| `src/bridge/mcp.ts` | 修改 | `resolveSessionMcp` / `sessionMcpServers` 按作用域接入可选 `dsh-acp-interop` 条目（`http` / `stdio` 桥切换） | < 250 行 |
+| `src/bridge/mcp.ts` | 修改 | `resolveSessionMcp` / `sessionMcpServers` 按作用域接入可选 `dsh-acp-subagents` 条目（`http` / `stdio` 桥切换） | < 250 行 |
 | `src/bridge/bridge-registry-service.ts` | 修改 | `pruneBridge` 允许回收所有独立 scope；接入 `child` 隔离判定 | < 550 行 |
 | `src/bridge/session-boot-service.ts` | 修改 | `getOrCreateDshSession` / `resumeChatSession` 传入 `dshSessionId` 与 `child` 作用域 | < 400 行 |
 | `src/bridge/agent-admin-service.ts` | 修改 | 新增 `setChatDelegate` 轻量 RPC 与吊销钩子 | < 680 行 |
@@ -400,11 +400,11 @@ export interface InteropCallerBinding {
      2. 根 NTR 会话调 `delegate_task(wait=true)` / `wait_task` 在超时前拿到结果直接返回，且**不重复**触发 `subagent-settled` 二次唤醒；
      3. `wait` 超时不杀死子代理，子代理随后完成正常异步回流；
      4. 根 NTR 会话调 `send_message` 覆盖空闲冷恢复、可替换忙碌取消重开，以及首轮空输出 `turn_in_flight` 拒绝；
-     5. 子代理 `child` 进程拿不到 `dsh-acp-interop` 工具，无法嵌套派发；
+     5. 子代理 `child` 进程拿不到 `dsh-acp-subagents` 工具，无法嵌套派发；
      6. `allowChatDelegate` 关闭时主会话维持单进程与旧行为零回归。
 4. **阶段 4：设置页 UI、文档同步与真机验收**
    - 接入 `agent/set-chat-delegate` 与设置页高级开关，补齐单测；
-   - 同步更新 `AGENTS.md`（约束 9 新增 `agent/set-chat-delegate` 与 `allowChatDelegate`、约束 17 状态联合纪律、约束 32 隔离进程作用域的 `dsh-acp-interop` 例外、约束 40 与 NTR 端互调入口）、`AGENTS/architecture.md`、`AGENTS/protocol.md`、`AGENTS/state.md`、`AGENTS/ui-panel.md`；
+   - 同步更新 `AGENTS.md`（约束 9 新增 `agent/set-chat-delegate` 与 `allowChatDelegate`、约束 17 状态联合纪律、约束 32 隔离进程作用域的 `dsh-acp-subagents` 例外、约束 40 与 NTR 端互调入口）、`AGENTS/architecture.md`、`AGENTS/protocol.md`、`AGENTS/state.md`、`AGENTS/ui-panel.md`；
    - 运行 `npm run verify`（行数门禁 + typecheck + 全量单测/集成测试 + build），并在真实代理（`codebuddy` / `opencode` / `agy`）验证：
      - 开启开关后 `opencode` → `codebuddy` 与 `codebuddy` → `opencode` 的 `wait` 与 `async` 双模式闭环；
      - 确认异步模式下主代理手头工具链不被打断、本轮结束后自动续接子代理产出；

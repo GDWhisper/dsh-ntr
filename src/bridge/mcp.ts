@@ -13,11 +13,11 @@ import { pluginStateDir } from './state-paths.ts'
  */
 export const DSH_SKILLS_MCP_NAME = 'dsh-skills'
 
-/** Reserved name of the built-in DSH chat-interop MCP server. */
-export const DSH_INTEROP_MCP_NAME = 'dsh-acp-interop'
+/** Reserved name of the built-in ACP subagents MCP server. */
+export const DSH_ACP_SUBAGENTS_MCP_NAME = 'dsh-acp-subagents'
 
 /**
- * Live per-session credentials + endpoint for injecting `dsh-acp-interop`.
+ * Live per-session credentials + endpoint for injecting `dsh-acp-subagents`.
  * Only attached to isolated root NTR chat processes (`{ kind: 'chat' }`) when
  * `def.allowChatDelegate === true`.
  */
@@ -98,7 +98,7 @@ export function dshSkillsMcpServer(): AcpMcpServerDef {
 }
 
 /**
- * The built-in `dsh-acp-interop` server entry in normalized MCP shape:
+ * The built-in `dsh-acp-subagents` server entry in normalized MCP shape:
  * uses direct loopback Streamable HTTP when the agent advertises
  * `mcpCapabilities.http === true`, falling back to `mcp/interop-bridge.mjs`
  * stdio forwarding otherwise.
@@ -106,7 +106,7 @@ export function dshSkillsMcpServer(): AcpMcpServerDef {
 export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerDef {
   if (target.httpSupported) {
     return {
-      name: DSH_INTEROP_MCP_NAME,
+      name: DSH_ACP_SUBAGENTS_MCP_NAME,
       transport: 'http',
       url: target.url,
       headers: { Authorization: `Bearer ${target.token}` },
@@ -114,7 +114,7 @@ export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerD
   }
   const bridgePath = fileURLToPath(new URL('../../mcp/interop-bridge.mjs', import.meta.url))
   return {
-    name: DSH_INTEROP_MCP_NAME,
+    name: DSH_ACP_SUBAGENTS_MCP_NAME,
     transport: 'stdio',
     command: process.execPath,
     args: [bridgePath],
@@ -140,7 +140,7 @@ export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerD
  *   2. plugin-wide `shared` (`sharedMcpServers`)
  *   3. host-synced `hostSynced` (manager table + `dsh-mcp-client` loader rows — `readHostMcpSources`)
  *   4. built-in `dsh-skills` (when `skillsMcpEnabled`)
- *   5. built-in `dsh-acp-interop` (ONLY when an isolated root chat provides `interop`)
+ *   5. built-in `dsh-acp-subagents` (ONLY when an isolated root chat provides `interop`)
  *
  * The result is a NEW array every time; input arrays, server objects and the
  * `AcpAgentDef` are never mutated, and merged entries exist only in the request
@@ -171,7 +171,7 @@ export function sessionMcpServers(
     seen.add(builtin.name)
     result.push(builtin)
   }
-  if (interop !== undefined && !seen.has(DSH_INTEROP_MCP_NAME)) {
+  if (interop !== undefined && !seen.has(DSH_ACP_SUBAGENTS_MCP_NAME)) {
     result.push(dshInteropMcpServer(interop))
   }
   return result

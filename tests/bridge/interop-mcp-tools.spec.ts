@@ -109,8 +109,8 @@ async function extractRootInteropCredentials(harness: ContinuableHarness): Promi
     env?: Array<{ name: string; value: string }>
     headers?: Array<{ name: string; value: string }>
   }>
-  const interop = mcps.find(entry => entry.name === 'dsh-acp-interop')
-  if (interop === undefined) throw new Error('missing dsh-acp-interop in root mcps')
+  const interop = mcps.find(entry => entry.name === 'dsh-acp-subagents')
+  if (interop === undefined) throw new Error('missing dsh-acp-subagents in root mcps')
   const url = interop.env?.find(e => e.name === 'DSH_NTR_INTEROP_URL')?.value ?? ''
   const token = interop.env?.find(e => e.name === 'DSH_NTR_INTEROP_TOKEN')?.value
     ?? interop.headers?.find(h => h.name === 'Authorization')?.value.replace(/^Bearer\s+/, '')
@@ -211,7 +211,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     harness.root.followup(createUserMessage({ content: [{ type: 'text', text: 'SLOW hold root for wait' }], source: { kind: 'user' } }))
     await until(() => harness.root.status === 'running')
 
-    // Child asks `MCPS please` with `wait: true` — proves both wait=true return AND depth=1 exclusion of dsh-acp-interop.
+    // Child asks `MCPS please` with `wait: true` — proves both wait=true return AND depth=1 exclusion of dsh-acp-subagents.
     const res = await mcpCall(url, token, 'delegate_task', {
       task: 'MCPS please',
       agent: 'worker',
@@ -220,7 +220,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     })
     expect(res.isError).toBeFalsy()
     expect(res.parsed).toMatchObject({ status: 'settled', agent: 'agent-1', stopReason: 'completed' })
-    expect(String(res.parsed!.text)).not.toContain('dsh-acp-interop')
+    expect(String(res.parsed!.text)).not.toContain('dsh-acp-subagents')
 
     // Swallowed `subagent-settled` must NOT linger in inbox or wake a second root turn.
     expect(harness.root.inbox.nextStep.some(m => m.source?.kind === 'subagent-settled')).toBe(false)
