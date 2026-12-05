@@ -6,9 +6,9 @@
  */
 export const ELICITATION_STYLE = `
 .ntr-elicit-dock { gap: 8px; max-height: min(48vh, 460px); }
-.ntr-elicit-dock-bar { display: flex; justify-content: flex-end; }
 .ntr-elicit-cards { display: flex; flex-direction: column; gap: 8px; }
 .ntr-elicit-cards[hidden] { display: none; }
+.ntr-elicit-collapse { padding: 2px 6px; font-size: 11.5px; }
 .ntr-elicit-collapsed {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 10px; border-radius: 10px;

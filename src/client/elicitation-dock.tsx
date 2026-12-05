@@ -52,7 +52,7 @@ export function ElicitationDock({ acp, sessionId }: ElicitationDockProps) {
       className="ntr-elicit-dock"
       ariaLabel={acp.label('待回答的智能体提问', 'Pending agent questions')}
     >
-      {collapsed ? (
+      {collapsed && (
         <div className="ntr-elicit-collapsed">
           <span className="ntr-elicit-collapsed-text" aria-live="polite">
             {acp.label(
@@ -71,25 +71,21 @@ export function ElicitationDock({ acp, sessionId }: ElicitationDockProps) {
             {acp.label('展开', 'Expand')}
           </button>
         </div>
-      ) : (
-        <div className="ntr-elicit-dock-bar">
-          <button
-            type="button"
-            className="ntr-elicit-quiet"
-            aria-expanded
-            aria-controls={cardsId}
-            title={acp.label('收起提问卡，避免遮挡聊天内容', 'Collapse the question cards so they stop covering the chat')}
-            onClick={() => { setCollapsed(true) }}
-          >
-            {acp.label('收起', 'Collapse')}
-          </button>
-        </div>
       )}
       {/* Cards stay mounted while collapsed (`hidden`, not unmounted) so paging
-          position and typed drafts survive the round trip. */}
+          position and typed drafts survive the round trip. The collapse gesture
+          rides in each card's own head row, so the dock never spends a whole
+          row of its own on it. */}
       <div className="ntr-elicit-cards" id={cardsId} hidden={collapsed}>
         {pending.map(item => (
-          <ElicitationAskCard key={item.requestId} acp={acp} elicitation={item} now={now} />
+          <ElicitationAskCard
+            key={item.requestId}
+            acp={acp}
+            elicitation={item}
+            now={now}
+            collapseControlsId={cardsId}
+            onCollapse={() => { setCollapsed(true) }}
+          />
         ))}
       </div>
     </PendingDockShell>
@@ -156,9 +152,20 @@ function companionFieldCopy(
   }
 }
 
-export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingElicitation; now?: number }) {
+/**
+ * One pending form ask. `onCollapse` is supplied only by the conversation dock:
+ * the settings-panel mirror renders the same card with no collapse gesture,
+ * because collapsing there would hide nothing that covers a transcript.
+ */
+export function ElicitationAskCard(props: {
+  acp: AcpStore
+  elicitation: PendingElicitation
+  now?: number
+  onCollapse?: () => void
+  collapseControlsId?: string
+}) {
   ensureAcpStyle()
-  const { acp, elicitation, now } = props
+  const { acp, elicitation, now, onCollapse, collapseControlsId } = props
   const ownNow = useDeadlineClock(now === undefined && elicitation.deadlineAt !== undefined)
   const effectiveNow = now ?? ownNow
   const [draft, setDraft] = useState<ElicitationDraft>(() => initialElicitationDraft(elicitation.fields))
@@ -210,7 +217,7 @@ export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingE
       <div className="ntr-elicit-head">
         <div className="ntr-elicit-head-row">
           <div className="ntr-elicit-title">{headline}</div>
-          {(paged || elicitation.deadlineAt !== undefined) && (
+          {(paged || elicitation.deadlineAt !== undefined || onCollapse !== undefined) && (
             <div className="ntr-elicit-head-meta">
               {paged && (
                 <span className="ntr-elicit-step" aria-live="polite">
@@ -218,6 +225,18 @@ export function ElicitationAskCard(props: { acp: AcpStore; elicitation: PendingE
                 </span>
               )}
               <DeadlineBadge acp={acp} deadlineAt={elicitation.deadlineAt} now={effectiveNow} mode="abort" />
+              {onCollapse !== undefined && (
+                <button
+                  type="button"
+                  className="ntr-elicit-quiet ntr-elicit-collapse"
+                  aria-expanded
+                  aria-controls={collapseControlsId}
+                  title={acp.label('收起提问卡，避免遮挡聊天内容', 'Collapse the question cards so they stop covering the chat')}
+                  onClick={onCollapse}
+                >
+                  {acp.label('收起', 'Collapse')}
+                </button>
+              )}
             </div>
           )}
         </div>

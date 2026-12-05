@@ -407,6 +407,9 @@ describe('ElicitationDock', () => {
     expect(screen.getByText('Extra Target')).toBeTruthy()
     expect(screen.getByLabelText(/^Extra Target/)).toBeTruthy()
     expect(screen.getByText('Comma-separated hostnames.')).toBeTruthy()
+    // The settings-panel mirror passes no `onCollapse`: collapsing there would
+    // hide nothing that covers a transcript, so the control must be absent.
+    expect(screen.queryByRole('button', { name: 'Collapse' })).toBeNull()
   })
 
   it('renders both non-boilerplate message and description when title is set', () => {
@@ -450,6 +453,11 @@ describe('ElicitationDock', () => {
     } as unknown as AcpStore
 
     const { rerender } = render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    // The gesture rides in the card's own head row — the dock spends no row of
+    // its own on it.
+    const collapse = screen.getByRole('button', { name: 'Collapse' })
+    expect(collapse.closest('.ntr-elicit-head-meta')).not.toBeNull()
+    expect(document.querySelector('.ntr-elicit-dock-bar')).toBeNull()
     fireEvent.change(screen.getByLabelText('a first'), { target: { value: 'draft kept' } })
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(screen.getByText('Question 2 of 2')).toBeTruthy()
