@@ -184,7 +184,7 @@ interface SubagentRecord {
 - `tests/mock-agent-agy.mjs`：新增「派发子代理」剧本——派发工具调用 + 结果（含 `conversationId`）+ 子代理 brain transcript 步骤流 + 父 transcript `SYSTEM_MESSAGE` 报告；覆盖运行中→成功、失败、静默超时、历史回放。
 - `tests/bridge.spec.ts`（或 `tests/bridge/` 就近）：agy 派发即发 record 帧（不受 catalog 门禁）；六态迁移；每条拆除路径不留 `running`；`agents.json` 只在状态迁移落盘；空闲释放把未终态 agy dispatch 算活跃（静默上限内不释放、超限释放标 unknown）；明细读子代理 transcript。
 - `tests/store.spec.ts` / `tests/acp-view.spec.ts`：agy 明细步骤视图纯函数、`source` 标记渲染、上限截断。
-- 提交前全量 `npm run prepack`。
+- 提交前全量 `npm run verify`。
 
 ---
 
@@ -207,7 +207,7 @@ interface SubagentRecord {
 1. **P1 识别 + 记录**：wire 认 `invoke_subagent`、解析 `conversationId`、产 `SubagentRecord`（pending→running）、catalog 上报、落盘。先不轮询子代理 transcript（状态停在 running），用 mock 验证记录与帧。
 2. **P2 子代理轮询 + 终态**：transcript 轮询、成功/失败/静默判定、空闲释放联动。真机跑一次 License Migrator 同形场景验证六态。
 3. **P3 明细**：`subagents/detail` 的 agy 分支 + 浏览器步骤视图。
-4. **P4 文档 + 真机验收**：AGENTS/ 同步、`npm run prepack`、挂本地 DSH 验收 §13。
+4. **P4 文档 + 真机验收**：AGENTS/ 同步、`npm run verify`、挂本地 DSH 验收 §13。
 5. **后续 synergy（可选）**：late-output watch 升级为父+子活动续期（§6）。
 
 ---
@@ -233,4 +233,4 @@ transcript 侧已用本机 brain transcript 坐实（§2.2）；wire 侧两项�
 - [ ] 静默子代理在静默上限内不被空闲释放；超限释放标 `unknown`；late-output 仍能补发最终答案。
 - [ ] `agents.json` 只在状态迁移写；孤儿 `subagents` 键加载 / 关会话时 prune；`childConversationId` 往返不丢。
 - [ ] 非 agy / 非 CodeBuddy agent 仍显示「该 agent 未上报子智能体」；CodeBuddy 行为一字未变；非 ACP 会话仍是原生 trigger。
-- [ ] `npm run prepack` 全绿；AGENTS/protocol.md / state.md / ui.md 同步；发版补 CHANGELOG。
+- [ ] `npm run verify` 全绿；AGENTS/protocol.md / state.md / ui.md 同步；发版补 CHANGELOG。

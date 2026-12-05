@@ -26,7 +26,7 @@
 - [方案：隐式状态机显式化（分阶段执行手册）](./plan/implicit-state-machines.md)
   - 为什么：6 处生命周期靠布尔、可选值、计数器与集合成员性组合表达，存在真实非法组合（`closed && released`、`retired && consumed`）与重置缺口；全量扫描已完成并分级
   - 怎么做：按 ACP 模式 → 保存暂存 → HMR → SaveGate → 会话生命周期 → 背景 drain 六个阶段，每个阶段先双写再迁读取方后删旧字段；含行数门禁对策、验证命令、验收测试与回滚纪律
-  - 状态：未开始；新会话从文内 §0 接手协议进入
+  - 状态：已完成；六个阶段的提交号见文内 §9 进度表
 - [DSH 技能只读 MCP 实施计划（已实施，待真机验收）](./plan/dsh-skills-mcp.md)
   - 范围：内置零依赖、只读、stdio MCP server `dsh-skills`，只提供 `skills_list` 与 `skill_read`
   - 状态：已实施，待真机验收；两级开关（总开关 + per-agent 行）都在「技能」页，见文内 §13

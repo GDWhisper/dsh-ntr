@@ -263,7 +263,7 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 - `tests/mock-agent.mjs`：当前没有 `status: 'failed'` 的 dispatch 变体，新增 `DISPATCHFAILED`（完成帧不带 `_meta`，按 callId 认），再补一条带 `content` 失败原文的用例；补一条首个 `tool_call` 帧不带 status 的 dispatch，覆盖 `pending` 默认态。
 - `tests/impl.spec.ts`：`subagents/detail` 的载荷校验（`acp:` 前缀、会话归属）、记录 schema 归一化与上限裁剪。
 - `tests/acp-view.spec.ts`：浏览器半区纯函数（状态标签、耗时格式、上限裁剪、截断标记、`unknown` 文案、详情过滤同时命中 `toolCallId` 与 `parentToolCallId`）。
-- 提交前全量：`npm run prepack`。
+- 提交前全量：`npm run verify`。
 
 ---
 
@@ -291,7 +291,7 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 1. **数据层**：`SubagentRecord` 契约 + 帧 + 桥的终态写入（§4 的路径表）+ `agents.json` 状态迁移落盘 + `chat-list` 快照 / 在途帧重放。此时**不动 UI**，仍走宿主 trigger；用 `tests/bridge.spec.ts` / `tests/store.spec.ts` 验证四种终态与重放。
 2. **在 NTR 视图页签里验证状态机**：`src/client/acp-view.tsx` 增一个只读分区显示六态与耗时，零槽位风险；真机（CodeBuddy multitask）跑一轮确认 completed / failed 判据，以及详情过滤能否同时命中 dispatch 帧与 worker 帧。
 3. **替换头部 trigger**：§5 的 occupant 分流 + 详情浮层；最后才退役 `mergeSubagentStatuses` / `activeSubagents` / `subagents/update` 并同步 `AGENTS/retired.md`。
-4. 按 [AGENTS/host.md §5](../../AGENTS/host.md) 跑宿主升级冒烟，`npm run prepack`，挂本地 DSH 真机验收 §12。
+4. 按 [AGENTS/host.md §5](../../AGENTS/host.md) 跑宿主升级冒烟，`npm run verify`，挂本地 DSH 真机验收 §12。
 
 ---
 
@@ -314,5 +314,5 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 - [ ] `agents.json` 只在状态迁移时写；worker 活动更新不触发落盘；孤儿 `subagents` 键在加载 / 会话关闭时被 prune。
 - [ ] 刷新页面 / 重连：列表、终态、耗时从 `chat-list` 快照恢复，在途帧按 seq 去重不覆盖新终态；DSH 重启后标签 / 派出时间 / 终态仍在，明细明说不可读。
 - [ ] 宿主 entry 缺失 / 投影形状不认识 / 出现原生行时，自动退回宿主组件并在诊断里如实说明；普通会话根本看不到插件面板。
-- [ ] `npm run prepack` 全绿；bridge 集成用例覆盖四种终态与所有拆除路径；§6 的三处 hold 语义一字未变。
+- [ ] `npm run verify` 全绿；bridge 集成用例覆盖四种终态与所有拆除路径；§6 的三处 hold 语义一字未变。
 - [ ] `AGENTS/ui.md §4.3` / `AGENTS/protocol.md §6.3` / `AGENTS/host.md §5.1` / `AGENTS/state.md §1` / `AGENTS/retired.md` / `docs/README.md` 同步更新；发版补 `CHANGELOG.md`。

@@ -61,7 +61,7 @@
 
 - 复制同一实验：父进程 `taskkill /F`（不带 `/T`）后，**90 s 内** agent 必须消失（对照组是 ≤1 s，90 s 是给冷启动与轮询留的余量）。
 - `npx` 系 preset（`npx -y <pkg>`）单独测一次：它多一层 node 与联网安装，不能拿主实验的结果推断。
-- `npm run prepack` 全绿；`tests/bridge.spec.ts` 现有 spawn / 回收用例语义不变。
+- `npm run verify` 全绿；`tests/bridge.spec.ts` 现有 spawn / 回收用例语义不变。
 
 ### 3.4 风险
 
@@ -117,7 +117,7 @@ host (Node, 插件)
 - 优雅关闭**预算不退化**：`shutdown` 仍是 4 s 总预算，不因为多一层而串行加时。
 - stderr 行归属不变：同一行仍归同一个 `AgentBridge` 的 `stderrTail`，不出现重复行或半行。
 - POSIX 组杀仍**只杀一次**（不能出现先 SIGTERM 组、再 SIGKILL 组导致的两轮信号风暴），且被杀的组里不误伤宿主自己。
-- `npm run prepack` 全绿。
+- `npm run verify` 全绿。
 
 ### 4.5 风险
 
@@ -196,7 +196,7 @@ host (Node, 插件)
 
 **阅读顺序**：本文 → [AGENTS/protocol.md](../../../AGENTS/protocol.md) §7（启动命令、Windows、宿主退出、进程级兜底）→ `src/bridge/agent-bridge.ts` 的 `AgentBridge.spawnAndConnect` → `src/bridge/process.ts` 的 `windowsShimLaunch` → `killProcessTree` / `disposeChild` / `reapLiveChildren`。
 
-**命令**：`npm run prepack`（提交前全量）；`npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`。
+**命令**：`npm run verify`（提交前全量）；`npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`。
 
 **禁止**：
 

@@ -35,7 +35,7 @@
 3. **桶文件模式**（沿用第一轮）：原文件保留为纯桶，公共导出面在子步开工时盘点造册、拆完逐一核对，不得增减；服务不得运行时反向导入桶或门面，只允许 `import type` 且注释说明。
 4. **模块纯度**（AGENTS.md 边界）：`protocol` 拆分产物仍是纯类型 / 纯常量 / 纯函数；`impl` 拆分产物严禁 Node 内置模块与 ACP SDK；`client` 拆分产物严禁 Node 内置模块与 SDK，通信只走 RPC / SSE。
 5. 相对导入必须带 `.ts` / `.tsx` 后缀（约束 6）；`lib/` 不手改、不提交。
-6. 每个子步单独提交 `refactor(acp):`，提交前 `npm run prepack` 全绿；动了 `AGENTS/` 描述的代码，同提交更新对应文档的符号归属。
+6. 每个子步单独提交 `refactor(acp):`，提交前 `npm run verify` 全绿；动了 `AGENTS/` 描述的代码，同提交更新对应文档的符号归属。
 7. 每个子步完成后派**独立上下文子代理审核**：跑 tsc、全量测试与构建，逐符号比对 HEAD。
 8. 测试拆分沿用 `tests/bridge/` 先例：按主题进 `tests/<模块>/` 目录，共享 harness 独立成文件；`vitest.config.ts` 的 `maxForks: 1` 不动。
 
@@ -208,7 +208,7 @@ impl 几乎全是纯函数 + 小类 + 一个自由函数分发器，按领域机
 
 ## 10. 通用验收（每个子步）
 
-1. `npm run prepack` 全绿（行数门禁 + typecheck + 全量测试 + build）；用例总数与标题不变。
+1. `npm run verify` 全绿（行数门禁 + build + 全量测试）；用例总数与标题不变。
 2. 桶导出面与开工盘点逐一核对，无增减；`lib/` 产物无循环 `require` / 反向导入桶。
 3. 基线：被拆文件 ≤1000 删条目，否则锁定值收紧到实测；无新增条目。
 4. 独立子代理审核 PASS（tsc + 测试 + 构建 + 逐符号比对 HEAD）。
@@ -218,5 +218,5 @@ impl 几乎全是纯函数 + 小类 + 一个自由函数分发器，按领域机
 
 1. 读 [AGENTS.md](../../AGENTS.md) 与本文 §1–§2；按当前阶段补读对应 `AGENTS/` 细节文档（P1/P2 → protocol.md / state.md，P3/P4 → ui.md / ui-panel.md / state.md，P5 → protocol.md / permissions.md，P6 → ui.md）。
 2. `git log -1 --oneline`、`git status --short` 确认工作树干净；从 HEAD 重新盘点当前阶段的符号清单与行数（本文不锁行数）。
-3. 未做 P0 先做 P0；然后按 P1 → P6 顺序，每个子步：实现 → prepack → 独立子代理审核 → 提交 → 更新本文件与 [docs/todo.md](../todo.md)。
+3. 未做 P0 先做 P0；然后按 P1 → P6 顺序，每个子步：实现 → `npm run verify` → 独立子代理审核 → 提交 → 更新本文件与 [docs/todo.md](../todo.md)。
 4. 触发停止条件就回退该子步、把障碍写回本文件，不强行拆。

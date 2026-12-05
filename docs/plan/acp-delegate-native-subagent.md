@@ -93,7 +93,7 @@ provider.start 收到的 request.signal **不是 exec.signal 原对象**，是�
 
 ## 9. 验收
 
-1. `npm run prepack` 全过（行数门禁 + typecheck + vitest + build）。
+1. `npm run verify` 全过（行数门禁 + build + 全量测试）。
 2. 独立上下文审核 worker 按本文件逐项核查，结构化报告；必修项修正附变异验证。
 3. 集成测试（mock-agent）覆盖：异步返回 name、结算落定、interrupt→aborted、静默窗→error、dispose 幂等、容量拒绝明示、老宿主同步回落。
 4. 只暂存本任务文件，Conventional Commits 提交到分支。
