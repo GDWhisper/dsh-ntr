@@ -37,9 +37,10 @@ export interface AgentForm {
   autoDiscoverModels: boolean
   /**
    * Whether this agent's models are advertised in DSH's own model catalog.
-   * NOT edited here: the Advanced tab toggles it through the lightweight
-   * `agent/set-native-visible` RPC. It rides in the form only so a full save
-   * carries the current value instead of wiping it (see `buildPayload`).
+   * NOT edited here: the 模型 tab's `ModelCatalogBlock` toggles it through the
+   * lightweight `agent/set-native-visible` RPC. It rides in the form only so a
+   * full save carries the current value instead of wiping it (see
+   * `buildPayload`).
    */
   nativeVisible: boolean
   /**

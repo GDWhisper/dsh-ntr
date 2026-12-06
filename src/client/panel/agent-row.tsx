@@ -474,6 +474,8 @@ export function AgentRow({
               onExposedChange={exposed => patch({ exposed })}
               autoDiscover={form.autoDiscoverModels}
               onAutoDiscoverChange={autoDiscoverModels => patch({ autoDiscoverModels })}
+              nativeVisible={form.nativeVisible}
+              onNativeVisibleChange={nativeVisible => patch({ nativeVisible })}
               isDefault={isDefault}
             />
           </section>

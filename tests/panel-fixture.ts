@@ -71,6 +71,8 @@ export interface PanelFixtureOptions {
   saveCancelGate?: Promise<void>
   /** Make `agent/save` answer `cancelled` (the agent was deleted mid-save). */
   agentSaveCancelled?: boolean
+  /** Reject `agent/set-native-visible` with this message (a transport/RPC failure). */
+  agentNativeVisibleError?: string
   /** What `agent/test` answers; defaults to a successful handshake. */
   agentTest?: AgentTestResult
   locale?: (zh: string, en: string) => string
@@ -377,6 +379,9 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           return ok({ done: true })
         }
         case 'agent/set-native-visible': {
+          if (options.agentNativeVisibleError !== undefined) {
+            return { ok: false, error: { code: 'fixture_error', message: options.agentNativeVisibleError } }
+          }
           const { agentId, nativeVisible } = payload as { agentId: string; nativeVisible: boolean }
           const def = definition(agentId)
           // The host stores the opt-in only: `false` clears the key.

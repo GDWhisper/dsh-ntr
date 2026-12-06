@@ -153,11 +153,12 @@ describe('AcpSettingsSection editing', () => {
   it('marks nativeVisible as experimental and shows its compatibility limits when enabled', async () => {
     const fixture = await mountPanel()
     await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
-    await detail('高级')
+    // The switch lives with the model surfaces it governs, not under Advanced.
+    await detail('模型')
     expect(screen.queryByText(/实验性兼容限制/)).toBeNull()
 
     const box = screen.getByRole('checkbox', { name: '原生模型选择器可见' }) as HTMLInputElement
-    expect(within(box.closest('.dwa-inline-setting') as HTMLElement).getByText('实验性')).toBeDefined()
+    expect(within(box.closest('.dwa-model-switch') as HTMLElement).getByText('实验性')).toBeDefined()
     expect(box.checked).toBe(false)
     await click(box)
     expect(payloads(fixture, 'agent/set-native-visible')).toEqual([{ agentId: 'codebuddy', nativeVisible: true }])
@@ -172,11 +173,54 @@ describe('AcpSettingsSection editing', () => {
     expect(box.checked).toBe(false)
     expect(screen.queryByText(/实验性兼容限制/)).toBeNull()
     expect(payloads(fixture, 'agent/save')).toEqual([])
+    // The lightweight RPC keeps the form clean, so a later full save stays disabled.
+    await detail('连接')
     expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
 
+    // Advanced no longer carries it, and an unconfigured creation card has no
+    // model surface to hang it on yet.
+    await detail('高级')
+    expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
     await click(screen.getByRole('button', { name: '添加智能体' }))
     await detail('高级', 'Oh My Pi')
     expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
+  })
+
+  it('rolls the nativeVisible switch back on a failed write and keeps the form clean on external updates', async () => {
+    const fixture = await mountPanel({ agentNativeVisibleError: 'acp: write failed' })
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await detail('模型')
+    const box = screen.getByRole('checkbox', { name: '原生模型选择器可见' }) as HTMLInputElement
+    const row = box.closest('.dwa-model-switch') as HTMLElement
+    expect(box.checked).toBe(false)
+
+    await click(box)
+    // The host refused: the optimistic flip is undone and the reason is shown
+    // right under this row (the store also raises its page-level notice, which
+    // is a different surface — the row's own line is what this pins).
+    expect(box.checked).toBe(false)
+    expect(within(row).getByText('acp: write failed')).toBeDefined()
+    expect(screen.queryByText(/实验性兼容限制/)).toBeNull()
+    // A failed lightweight write leaves the form clean; nothing is queued for a full save.
+    expect(payloads(fixture, 'agent/save')).toEqual([])
+
+    // An outside `agent/exposure` landing on a new host value retires the failure
+    // notice: it describes a write that no longer contradicts anything.
+    await act(async () => {
+      await fixture.applyEvent({
+        type: 'agent/exposure',
+        agentId: 'codebuddy',
+        autoDiscoverModels: true,
+        skillsMcpEnabled: true,
+        sharedMcpEnabled: true,
+        nativeVisible: true,
+      })
+    })
+    expect(box.checked).toBe(true)
+    expect(within(row).queryByText('acp: write failed')).toBeNull()
+    // Still no dirty form: the value rode in through the event, not the editor.
+    await detail('连接')
+    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('does not render allowChatDelegate in AgentDetails Advanced tab and preserves it across agent/exposure and agent/save', async () => {

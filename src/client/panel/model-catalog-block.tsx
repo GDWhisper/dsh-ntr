@@ -37,9 +37,10 @@ function armModelIdMarquee(row: HTMLElement): void {
 }
 
 /**
- * Model / thought-level catalog display plus the per-agent auto-discovery
- * policy, as a two-pane transfer list: every known model on the left, the
- * selection that reaches the NTR surfaces on the right. Unset is the
+ * Model / thought-level catalog display plus the per-agent exposure policies
+ * (auto-discovery and native-selector visibility), as a two-pane transfer
+ * list: every known model on the left, the selection that reaches the NTR
+ * surfaces on the right. Unset is the
  * default-open state (every published model is offered), and an explicitly
  * empty selection is a legitimate state (base entry only) — edits save
  * themselves (debounced), so there is no apply button and no second dirty
@@ -66,6 +67,8 @@ export function ModelCatalogBlock({
   onExposedChange,
   autoDiscover,
   onAutoDiscoverChange,
+  nativeVisible,
+  onNativeVisibleChange,
   isDefault,
 }: {
   agentId: string
@@ -77,6 +80,9 @@ export function ModelCatalogBlock({
   onExposedChange: (next: string[] | undefined) => void
   autoDiscover: boolean
   onAutoDiscoverChange: (next: boolean) => void
+  /** Whether DSH's own model catalog advertises this agent's models. */
+  nativeVisible: boolean
+  onNativeVisibleChange: (next: boolean) => void
   isDefault: boolean
 }) {
   const ui = useUi(acp)
@@ -89,6 +95,9 @@ export function ModelCatalogBlock({
   // silently, and a "saving" render here made the row wrap and snap back
   // (user report, 2026-10-21). The guard only prevents double-submits.
   const autoDiscoverBusy = useRef(false)
+  // In-flight native-visibility toggle, same ref discipline.
+  const nativeVisibleBusy = useRef(false)
+  const [nativeVisibleError, setNativeVisibleError] = useState<string | undefined>(undefined)
   // Latest host-confirmed filter: the rollback target when a save fails.
   const serverValue = useRef(exposed)
   serverValue.current = detected.currentConfig?.exposedModels
@@ -123,6 +132,18 @@ export function ModelCatalogBlock({
     hasPending.current = false
     void acp.setExposedModels(agentId, pending.current).catch(() => { /* host keeps its value */ })
   }, [])
+
+  // A failure notice describes ONE failed write of this opt-in. Once the HOST
+  // answers with a different value (an `agent/exposure` from another surface),
+  // the red line would be accusing a state that no longer exists — and this card
+  // stays mounted while collapsed / off-tab, so nothing else would ever clear
+  // it. The dependency is the host-confirmed value, NOT the `nativeVisible`
+  // prop: the failure path rolls the optimistic edit back, which flips that prop
+  // and would erase the very message the rollback exists to explain.
+  const serverNativeVisible = detected.currentConfig?.nativeVisible === true
+  useEffect(() => {
+    setNativeVisibleError(undefined)
+  }, [serverNativeVisible])
 
   const rollback = (error: unknown): void => {
     onExposedChange(serverValue.current === undefined ? undefined : [...serverValue.current])
@@ -164,6 +185,27 @@ export function ModelCatalogBlock({
       setSaveError(error instanceof Error ? error.message : String(error))
     } finally {
       autoDiscoverBusy.current = false
+    }
+  }
+
+  /**
+   * The native-selector opt-in is a lightweight RPC here for the same reason as
+   * auto-discovery: it saves itself, never goes through `agent/save` (which
+   * stops the child and kills live sessions). Local error state, because the
+   * message belongs next to this control, not in the catalog's save line.
+   */
+  const toggleNativeVisible = async (next: boolean): Promise<void> => {
+    if (nativeVisibleBusy.current) return
+    nativeVisibleBusy.current = true
+    onNativeVisibleChange(next)
+    setNativeVisibleError(undefined)
+    try {
+      await acp.setNativeVisible(agentId, next)
+    } catch (error) {
+      onNativeVisibleChange(!next)
+      setNativeVisibleError(error instanceof Error ? error.message : String(error))
+    } finally {
+      nativeVisibleBusy.current = false
     }
   }
 
@@ -283,25 +325,78 @@ export function ModelCatalogBlock({
         </div>
       )}
 
-      <div className="dwa-inline-setting" style={{ marginTop: 12 }}>
-        <label
-          className="dwa-switch"
-          title={acp.label(
-            'Agent 新发布的模型会自动加入已选列表。默认「全部可用」时新模型本来就会列出；这条只在已手动收窄后生效。首次检测到的目录只作为基线，不会把整份目录写进配置。',
-            'Models the agent newly publishes are added to the selected list. While the list is left unset (all models), new models are offered anyway; this only matters after you narrow the list. The first observed catalog is only a baseline and is never written into the definition wholesale.',
-          )}
-        >
-          <input
-            type="checkbox"
-            checked={autoDiscover}
-            onChange={e => void toggleAutoDiscover(e.target.checked)}
-            style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
-          />
-          {acp.label('自动发现新模型', 'Auto-discover new models')}
-        </label>
-        <span className="dwa-setting-copy">
-          {acp.label('已收窄列表时，新增模型自动加入已选；默认全部可用状态不受影响。', 'After you narrow the list, new models join the selection automatically; the unset default already offers them.')}
-        </span>
+      {/* Two switches that govern WHERE these models are offered, laid out as
+          one card: option on the left, its explanation on the right. The right
+          column is what aligns them into a single reading edge — a plain flex
+          row let each copy collapse into a narrow ribbon beside its label and
+          left a dead column at the panel's right edge (user report). */}
+      <div className="dwa-model-switches">
+        <div className="dwa-model-switch">
+          <div className="dwa-model-switch-control">
+            <label
+              className="dwa-switch"
+              title={acp.label(
+                'Agent 新发布的模型会自动加入已选列表。默认「全部可用」时新模型本来就会列出；这条只在已手动收窄后生效。首次检测到的目录只作为基线，不会把整份目录写进配置。',
+                'Models the agent newly publishes are added to the selected list. While the list is left unset (all models), new models are offered anyway; this only matters after you narrow the list. The first observed catalog is only a baseline and is never written into the definition wholesale.',
+              )}
+            >
+              <input
+                type="checkbox"
+                checked={autoDiscover}
+                onChange={e => void toggleAutoDiscover(e.target.checked)}
+                style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
+              />
+              {acp.label('自动发现新模型', 'Auto-discover new models')}
+            </label>
+          </div>
+          <div className="dwa-model-switch-copy">
+            <span className="dwa-setting-copy">
+              {acp.label('已收窄列表时，新增模型自动加入已选；默认全部可用状态不受影响。', 'After you narrow the list, new models join the selection automatically; the unset default already offers them.')}
+            </span>
+          </div>
+        </div>
+
+        {/* Sits with the model surfaces it affects, not under 「高级」: the switch
+            is about where these models are OFFERED, which is this card's
+            question. It still saves itself (`agent/set-native-visible`) and never
+            rides `agent/save`, whose payload would restart the child. */}
+        <div className="dwa-model-switch">
+          <div className="dwa-model-switch-control">
+            <label
+              className="dwa-switch"
+              title={acp.label(
+                '实验性兼容功能：开启后，本 Agent 勾选的模型会进入 DSH 原生模型选择器（供移动端等外部界面调用），所有对话都能看到并选中。选中不会切入 NTR 模式：没有 ACP / 命令与技能菜单、没有智能体 Mode 与 NTR 视图、标准模式超长切模型仍受宿主压缩限制。已锁定到其他 Agent 的对话会拒绝这次选择。',
+                'Experimental compatibility feature: when on, the selected models appear in DSH\'s native model selector (for mobile/external UIs) across every conversation. Picking one does NOT switch to NTR mode: no ACP / commands or skills menu, no agent Mode or NTR view tab, and non-NTR model switches past the compaction threshold still fail. Conversations locked to another agent refuse the pick.',
+              )}
+            >
+              <input
+                type="checkbox"
+                checked={nativeVisible}
+                onChange={e => void toggleNativeVisible(e.target.checked)}
+                style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
+              />
+              {acp.label('原生模型选择器可见', 'Visible in native model selector')}
+            </label>
+            <span className="dwa-badge dwa-badge-warn">{acp.label('实验性', 'Experimental')}</span>
+          </div>
+          <div className="dwa-model-switch-copy">
+            <span className="dwa-setting-copy">
+              {acp.label(
+                '实验性兼容功能（供移动端等外部界面调用）：所有对话可见，但不会切入 NTR 模式，能力受限。',
+                'Experimental compatibility feature (for external/mobile UIs): visible everywhere, does not enter NTR mode, partial support.',
+              )}
+            </span>
+            {nativeVisible && (
+              <div className="dwa-deadline-warn" style={{ marginTop: 0 }}>
+                {acp.label(
+                  '实验性兼容限制：仅提供基础对话与审批。不支持 ACP 原生 / 命令与技能菜单（/compact 等重名命令会被宿主拦截）、智能体 Mode 切换及 NTR 过程视图；非 NTR 模式下超长对话（默认约 83.8 万 tokens 后）切模型仍会受宿主压缩机制拦截。完整功能请使用 NTR 模式。',
+                  'Experimental compatibility limits: basic chat and approvals only. ACP / commands & skills (host names like /compact are intercepted), agent Mode, and the NTR view tab are unavailable; in non-NTR modes, switching models past the host compaction threshold (~838K tokens by default) is still blocked. Use NTR mode for full support.',
+                )}
+              </div>
+            )}
+            {nativeVisibleError !== undefined && <div className="dwa-error">{nativeVisibleError}</div>}
+          </div>
+        </div>
       </div>
       {saveError !== undefined && <div className="dwa-error" style={{ marginTop: 4 }}>{saveError}</div>}
       {probeError !== undefined && (

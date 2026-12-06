@@ -231,8 +231,17 @@ const STYLE = `
 /* The input is transparent, so its own outline would be too: the ring goes on
    the track the user actually sees. */
 .dwa-pill input:focus-visible + .dwa-pill-track { outline: 2px solid var(--ntr-accent); outline-offset: 2px; }
-.dwa-inline-setting { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-2, #f9fafb); }
-.dwa-inline-setting .dwa-switch { flex-shrink: 0; margin-top: 1px; }
+/* The per-agent model switches: the option on the left, its explanation on the
+ * right. A two-column grid rather than a flex row — a flex row let every copy
+ * shrink into a narrow ribbon hugging its own label, so the two rows had no
+ * shared reading edge and the panel's right half stayed empty. The left column
+ * is sized by its content (with a floor wide enough for the longest label plus
+ * its badge); everything else belongs to the copy. */
+.dwa-model-switches { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.dwa-model-switch { display: grid; grid-template-columns: minmax(160px, auto) minmax(0, 1fr); align-items: start; gap: 6px 16px; padding: 10px 12px; border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-2, #f9fafb); }
+.dwa-model-switch-control { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.dwa-model-switch-control .dwa-switch { margin-top: 1px; }
+.dwa-model-switch-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 /* The DSH 技能发现 master card: one row — the capability and its one-line copy
    on the left, the switch on the right. It owns the 技能 page, so nothing here
    is positioned relative to the agent roster; the per-agent list below it is a
@@ -450,6 +459,9 @@ const STYLE = `
   .dwa-seg-wide > button { padding-inline: 5px; }
   .dwa-model-toolbar-actions { width: 100%; }
   .dwa-model-search { flex: 1 1 auto; width: auto; }
+  /* The option/explanation pair stacks: the left column's floor plus a readable
+     copy column do not both fit, and a squeezed copy was the original problem. */
+  .dwa-model-switch { grid-template-columns: minmax(0, 1fr); }
   .dwa-preference-row { align-items: flex-start; flex-direction: column; }
   /* The 技能 rows are the one exception: a name and a 34px pill fit side by
      side at any width the panel realistically gets, and the pill never

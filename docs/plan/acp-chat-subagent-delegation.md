@@ -337,7 +337,7 @@ export interface InteropCallerBinding {
 
 ### 8.3 设置页控件（`src/client/panel/agent-details.tsx` + `agent-row.tsx` + `form.ts`）
 
-- 在 `AgentDetails` 的「高级」页签（紧邻 `nativeVisible` 复选框区域）放置开关：
+- 在 `AgentDetails` 的「高级」页签放置开关（该位置后被「子智能体」页集中开关取代，见 [AGENTS/ui-panel.md](../../AGENTS/ui-panel.md) §8）：
   - **标题**：`允许在对话中委派 ACP 子智能体`（English: `Allow delegating ACP subagents in chat`）
   - **说明**（遵循约束 33，一行讲清）：`允许该智能体调用其他在 NTR 中配置好的智能体作为 worker（开启后该智能体的对话与被调起的子代理均使用独立进程，新会话生效）`
 - 遵循 `nativeVisible` 同款表单同步纪律：`AgentRow` 通过 `useEffect` 同步服务端的 `allowChatDelegate` 到 `AgentForm`，`buildPayload` / `payloadEquals` 三处同步，保证后续点「保存」不会把刚切的开关覆盖回去；`src/client/store.ts` 的 `agent/exposure` 处理分支也必须显式重置 `currentConfig.allowChatDelegate = event.allowChatDelegate === true ? true : undefined`，避免关闭开关后前端残留旧值。
