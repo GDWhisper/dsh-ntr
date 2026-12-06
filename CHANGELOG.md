@@ -2,6 +2,66 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.6.0] - 2026-12-06
+
+这一版让 NTR 聊天可以在对话内委派其他 ACP 子智能体，并集中打磨模型卡片、提问卡与子智能体面板。
+
+### 新增
+
+- **acp**：开启「对话内 ACP 委派」的根 NTR 会话可以在对话内向其他已配置的 ACP 子智能体派活，支持短等结果，答复异步回流时不打断主会话当前回合（开关在「子智能体」页，需新建对话生效）。([4c0b116](https://github.com/GDWhisper/dsh-ntr/commit/4c0b116))
+- **acp**：子智能体面板可以显示 OpenCode 派出的子代理，并与原生子智能体同列排布，可点进只读详情。([8cf9509](https://github.com/GDWhisper/dsh-ntr/commit/8cf9509))
+- **acp**：新增 Grok Build 预设（`grok acp`）。([7aef9d3](https://github.com/GDWhisper/dsh-ntr/commit/7aef9d3))
+
+### 改进
+
+- **acp**：智能体提问卡可以折叠成一行，只留待答数量、最近倒计时与展开键，折叠后分区与已输入草稿都不丢。([b8bcf00](https://github.com/GDWhisper/dsh-ntr/commit/b8bcf00))
+- **acp**：连接测试结果合并成一张着色卡，给平实的结论与下一步，可一键跳到高级设置或套用预设默认值，原始报错与 stderr 收进折叠详情。([a702f2b](https://github.com/GDWhisper/dsh-ntr/commit/a702f2b))
+- **acp**：首条消息发出即锁定 agent 并立刻播放碎裂到铭牌的交接，发送失败会回滚让选择器回来；铭牌可点击，悬停抬升、按压回弹并有触觉反馈，用量卡打开时外环常亮。([cca1c86](https://github.com/GDWhisper/dsh-ntr/commit/cca1c86))
+- **acp**：「原生模型选择器可见」开关移到模型页，与「自动发现新模型」并排。([6d763b0](https://github.com/GDWhisper/dsh-ntr/commit/6d763b0))
+- **acp**：模型卡片合并成一张勾选列表，去掉重复的「已选模型」，新增「全部取消」，搜索过滤隐藏已勾选行时提示隐藏数量。([51b7f25](https://github.com/GDWhisper/dsh-ntr/commit/51b7f25))
+
+### 修复
+
+- **agy**：派发帧到达前写入的创建步骤也能被认领，不再漏掉子代理的开头。([3c99a2c](https://github.com/GDWhisper/dsh-ntr/commit/3c99a2c))
+- **acp**：宿主 MCP 同步不再只读 `dsh-mcp-manager` 表，也能发现按 `dsh-mcp-client` 逐行挂载的服务器，两源合并、同名时以 manager 为准。([47fcd64](https://github.com/GDWhisper/dsh-ntr/commit/47fcd64)) ([#41](https://github.com/GDWhisper/dsh-ntr/issues/41))
+- **acp**：对话内委派不再把调用方自己列为可选目标，没有其他可用智能体时也不暴露派活工具。([f2638d5](https://github.com/GDWhisper/dsh-ntr/commit/f2638d5))
+- **acp**：Qwen 预设改用 `--acp`，跟上游废弃 `--experimental-acp` 后的启动参数对齐。([e942619](https://github.com/GDWhisper/dsh-ntr/commit/e942619))
+- **ui**：思考等级列表尚未读取时仍显示当前生效的等级，不再一律显示「思考 · 默认」。([ebb7338](https://github.com/GDWhisper/dsh-ntr/commit/ebb7338))
+- **acp**：模型目录尚未读取时不再把已勾选的模型误判为「已下架」，目录更新后卡片立即刷新；目录读回前，这类选择仍能看到并取消。([51b7f25](https://github.com/GDWhisper/dsh-ntr/commit/51b7f25)) ([8074f72](https://github.com/GDWhisper/dsh-ntr/commit/8074f72))
+- **acp**：子智能体的完成通知在原生聊天里不再被推迟一轮，`wait_agent` 不会空等到超时。([8797731](https://github.com/GDWhisper/dsh-ntr/commit/8797731))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.5.8...v0.6.0
+
+---
+
+This release lets NTR chats delegate to other ACP subagents from inside the conversation, and polishes the model card, question dock, and subagent panel.
+
+### Added
+
+- **acp**: root NTR chats with in-chat ACP delegation enabled can hand work to other configured ACP subagents from the conversation, with short waits, and a reply that returns asynchronously no longer interrupts the current turn (the switch lives on the Subagents page and applies to new chats). ([4c0b116](https://github.com/GDWhisper/dsh-ntr/commit/4c0b116))
+- **acp**: the subagent panel now shows subagents dispatched by OpenCode alongside native ones, each with a read-only detail view. ([8cf9509](https://github.com/GDWhisper/dsh-ntr/commit/8cf9509))
+- **acp**: add a Grok Build preset (`grok acp`). ([7aef9d3](https://github.com/GDWhisper/dsh-ntr/commit/7aef9d3))
+
+### Improved
+
+- **acp**: the agent question dock collapses into a single row carrying the pending count, the soonest countdown, and an expand action, without losing paging or typed drafts. ([b8bcf00](https://github.com/GDWhisper/dsh-ntr/commit/b8bcf00))
+- **acp**: connection test results merge into one tinted card with a plain conclusion and next steps, quick jumps to Advanced or the preset defaults, and raw errors and stderr tucked into a collapsed details drawer. ([a702f2b](https://github.com/GDWhisper/dsh-ntr/commit/a702f2b))
+- **acp**: sending the first message locks the agent immediately and plays the shatter-to-nameplate hand-off, rolling back to the picker when the send never locks; the nameplate is clickable, lifts on hover, dips on press with haptic feedback, and keeps a ring while the usage card is open. ([cca1c86](https://github.com/GDWhisper/dsh-ntr/commit/cca1c86))
+- **acp**: move the native model selector switch onto the Models tab, beside automatic model discovery. ([6d763b0](https://github.com/GDWhisper/dsh-ntr/commit/6d763b0))
+- **acp**: the model card becomes one check list: the duplicate selected-models list is gone, bulk clear joins bulk select, and a search filter that hides checked rows says how many it hides. ([51b7f25](https://github.com/GDWhisper/dsh-ntr/commit/51b7f25))
+
+### Fixed
+
+- **agy**: creation steps written before the dispatch frame arrives are now claimed, so the start of a subagent is no longer dropped. ([3c99a2c](https://github.com/GDWhisper/dsh-ntr/commit/3c99a2c))
+- **acp**: host MCP sync no longer reads only the `dsh-mcp-manager` table; servers mounted as `dsh-mcp-client` rows are discovered too, with the manager winning a name clash. ([47fcd64](https://github.com/GDWhisper/dsh-ntr/commit/47fcd64)) ([#41](https://github.com/GDWhisper/dsh-ntr/issues/41))
+- **acp**: in-chat delegation no longer offers the caller's own agent as a target, and exposes no delegation tools at all when no other agent is available. ([f2638d5](https://github.com/GDWhisper/dsh-ntr/commit/f2638d5))
+- **acp**: the Qwen preset launches with `--acp`, following upstream's deprecation of `--experimental-acp`. ([e942619](https://github.com/GDWhisper/dsh-ntr/commit/e942619))
+- **ui**: the composer's thought chip names the thought level in force instead of always reading "default" while the level list is still unknown. ([ebb7338](https://github.com/GDWhisper/dsh-ntr/commit/ebb7338))
+- **acp**: checked models are no longer accused of being withdrawn before the catalog has been read, the card refreshes as soon as the catalog moves, and such selections stay visible and removable in the meantime. ([51b7f25](https://github.com/GDWhisper/dsh-ntr/commit/51b7f25)) ([8074f72](https://github.com/GDWhisper/dsh-ntr/commit/8074f72))
+- **acp**: subagent settlements in native chats are no longer deferred a turn, so `wait_agent` stops blocking until its own timeout. ([8797731](https://github.com/GDWhisper/dsh-ntr/commit/8797731))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.5.8...v0.6.0
+
 ## [0.5.8] - 2026-12-04
 
 这一版完善子智能体默认委派体验与智能体提问卡片的交互细节。
