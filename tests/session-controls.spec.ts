@@ -615,7 +615,7 @@ describe('the thought card offers a fetch only for a model nobody has seen', () 
 
     const menu = menuFor('thought', { acp, agents: [agent], catalog, route })
     expect(menu.note).toContain('该模型还没连接过')
-    expect(menu.note).toContain('默认思考等级')
+    expect(menu.note).toContain('等级列表')
     // "Unknown levels" does not mean "no default": the model's own default is
     // still selectable, and it is the SAME sentinel the known state uses (the
     // pick handler clears the record with it — no probe, no notice).
@@ -641,20 +641,45 @@ describe('the thought card offers a fetch only for a model nobody has seen', () 
     expect(failed.sections[0]?.items[1]?.detail).toContain('重试')
   })
 
-  it('renders the default row from the FACTS when an unknown model still reports a level', () => {
+  it('names the recorded level even while the list is unknown', () => {
     // A live row can still name a level (a switch clears it, but the card
     // renders what the route says): the default row must stay, unmarked.
     const live = describeRoute(
       [agent],
-      { agentId: 'pi', agentTitle: 'Pi', sessionId: 's1', modelId: 'pi@never', reasoningEffort: 'high' },
+      { agentId: 'pi', agentTitle: 'Pi', sessionId: 's1', modelId: 'pi@never', reasoningEffort: 'max' },
       undefined,
       catalog,
     )
     expect(live.thoughtUnknown).toBe('never')
-    expect(live.effectiveEffort).toBe('high')
+    expect(live.effectiveEffort).toBe('max')
+    // The CHIP (not just the menu's mark) names that level: "levels unknown" is
+    // a fact about the list, not about the value this conversation is running.
+    // `max` is NOT the catalog's default (`high`), so this also proves the value
+    // came from the route rather than from the agent-level `defaultEffort`.
+    expect(thoughtChip(live, acp).label).toBe('思考 · max')
+    expect(thoughtChip(live, acp).title).toContain('记录')
     const items = menuFor('thought', { acp, agents: [agent], catalog, route: live }).sections[0]?.items ?? []
+    // The recorded level rides the card as its own (already active) row: the
+    // menu must not read as "默认" while the conversation runs this level, even
+    // though its name is only the raw value (the list was never read).
+    expect(items.map(item => item.id)).toEqual(['provider-default', 'max', FETCH_THOUGHT_ITEM])
     expect(items[0]).toMatchObject({ id: 'provider-default', active: false })
-    expect(items[1]?.id).toBe(FETCH_THOUGHT_ITEM)
+    expect(items[1]).toEqual({ id: 'max', label: 'max', active: true })
+  })
+
+  it('keeps the recorded level row while the fetch runs or has failed', () => {
+    const live = describeRoute(
+      [agent],
+      { agentId: 'pi', agentTitle: 'Pi', sessionId: 's1', modelId: 'pi@never', reasoningEffort: 'max' },
+      undefined,
+      catalog,
+    )
+    const busy = menuFor('thought', { acp, agents: [agent], catalog, route: live, probing: true })
+    expect(busy.sections[0]?.items.map(item => item.id)).toEqual(['provider-default', 'max', FETCH_THOUGHT_ITEM])
+    expect(busy.sections[0]?.items[2]).toMatchObject({ label: '正在获取…', disabled: true })
+    const failed = menuFor('thought', { acp, agents: [agent], catalog, route: live, error: 'acp: boom' })
+    expect(failed.sections[0]?.items[2]).toMatchObject({ label: '重试获取', disabled: false })
+    expect(failed.sections[0]?.items[1]).toEqual({ id: 'max', label: 'max', active: true })
   })
 
   it('never shows the button for a model with a record — even an empty one', () => {

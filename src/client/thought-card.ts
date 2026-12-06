@@ -16,8 +16,9 @@
 import type { AcpChatInjected, AcpMenuItem, AcpMenuSection } from './acp-ui.tsx'
 
 /**
- * The fetch row's id. Safe as a sentinel because the card renders it ONLY while
- * the model has no levels: no real level row exists beside it to collide with.
+ * The fetch row's id. Safe as a sentinel while the card renders it ONLY for an
+ * unknown list: the level in force may sit beside it, but that row's id is a
+ * real level value, never this marker.
  */
 export const FETCH_THOUGHT_ITEM = '__fetch-thought__'
 
@@ -36,8 +37,24 @@ export interface ThoughtProbe {
   error?: string
 }
 
-/** The chip's words: the level in force, or that this model's levels are unknown. */
+/** The chip's words: the level in force when there is one, else the unknown/default state. */
 export function thoughtChip(route: ThoughtRoute, acp: AcpChatInjected['acp']): { label: string; title: string } {
+  // A level actually IN FORCE outranks the "list unknown" state: unknown is a
+  // statement about the level LIST, not about the value this conversation is
+  // running. Testing `thoughtUnknown` first printed 默认 while the card had no
+  // row naming the level, so a conversation whose model had never been observed
+  // read as if that level had been lost on every render.
+  if (route.effectiveEffort !== undefined) {
+    return {
+      label: `${acp.label('思考', 'think')} · ${route.effortLabel ?? route.effectiveEffort}`,
+      title: route.thoughtUnknown === undefined
+        ? acp.label('思考等级（agent 的 thought_level）', "Thought level (the agent's thought_level)")
+        : acp.label(
+          '该模型还没连接过，显示的等级来自这条会话的记录；点开可获取该模型的等级列表',
+          "This model has not been connected yet; the level shown comes from this conversation's record. Open to fetch the model's levels",
+        ),
+    }
+  }
   if (route.thoughtUnknown !== undefined) {
     return {
       label: `${acp.label('思考', 'think')} · ${acp.label('默认', 'default')}`,
@@ -73,17 +90,24 @@ export function thoughtSection(
   if (route.thoughtUnknown !== undefined) {
     const probing = probe?.probing === true
     const failed = probe?.error !== undefined
+    // The level this conversation is actually running is a FACT the card owns,
+    // even when the model's list has never been read: an unknown list must not
+    // make the menu look like the level was lost. Its label may be the raw value
+    // when no name is known — that is still more honest than silence.
+    const inForce = route.effectiveEffort === undefined
+      ? []
+      : [{ id: route.effectiveEffort, label: route.effortLabel ?? route.effectiveEffort, active: true }]
     return {
       id: 'thought',
       // One sentence (§33): the mechanism lives in the module header.
       note: acp.label(
-        '该模型还没连接过，先跟随它的默认思考等级。',
-        'This model has not been connected yet — its default thought level applies for now.',
+        '该模型还没连接过，等级列表要先连一次 agent 才能读到。',
+        'This model has not been connected yet; its level list can only be read by connecting once.',
       ),
-      // Default first, then the fetch: an unknown list does not take the
-      // model's own default away. The pick handler recognizes the sentinel and
-      // sends no effort at all, so this row never probes.
-      items: [defaultRow, {
+      // Default first, then the level in force (if any), then the fetch: an
+      // unknown list takes neither the model's own default nor the pick away;
+      // the sentinel sends no effort at all, so the default row never probes.
+      items: [defaultRow, ...inForce, {
         id: FETCH_THOUGHT_ITEM,
         label: probing
           ? acp.label('正在获取…', 'Fetching…')
