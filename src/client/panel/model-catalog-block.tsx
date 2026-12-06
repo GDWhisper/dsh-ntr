@@ -230,15 +230,18 @@ export function ModelCatalogBlock({
   // only surface that named them, and dropping them silently would make the
   // count above disagree with what is actually configured.
   //
-  // Gated on a COMPLETED read. Treating "no rows yet" as "the agent withdrew
-  // everything" turned every configured model into a false 「已下架」 with a
-  // one-click delete under it, on every agent the panel had no cached catalog
-  // for (`null` from `agent/cached-models`, older host half, read in flight) —
-  // and the card said 「尚未读取模型目录」 in the same breath.
+  // Two different situations, and they must not share a sentence. Once the
+  // catalog HAS been read, a selected value missing from it is genuinely
+  // withdrawn. Before that read — `null` from `agent/cached-models`, an older
+  // host half, a read in flight — nothing is known about any model, and calling
+  // them withdrawn was a lie that also put a one-click delete under every one of
+  // them. The rows still get listed (they are checked, and this is the only
+  // place that names them), just without the accusation.
   const catalogKnown = result !== undefined
   const catalogValues = new Set(modelChoices.map(choice => choice.value))
+  const unverifiedChoices = catalogKnown ? [] : basis
   const droppedChoices = catalogKnown ? basis.filter(value => !catalogValues.has(value)) : []
-  const selectedInCatalog = basis.length - droppedChoices.length
+  const selectedInCatalog = basis.length - droppedChoices.length - unverifiedChoices.length
 
   const apply = (next: string[]): void => {
     // Selecting every published model IS the unset default: collapse it so a
@@ -584,7 +587,7 @@ export function ModelCatalogBlock({
             an exception, and an exception behind a fold is a hidden fact. */}
         {droppedChoices.length > 0 && (
           <div className="dwa-model-stale">
-            {/* No `dwa-hint` class here: it carries muted ink and would paint
+            {/* No dwa-hint class here: it carries muted ink and would paint
                 this sentence gray on the warning surface that exists to warn.
                 The type comes from the strip itself. */}
             <span>
@@ -602,6 +605,35 @@ export function ModelCatalogBlock({
                   // The chip's own text IS the model id, so the action goes in
                   // the accessible name instead of a `title` nobody tabbing
                   // through would read.
+                  aria-label={acp.label(`取消勾选 ${value}`, `Uncheck ${value}`)}
+                  title={acp.label(`取消勾选 ${value}`, `Uncheck ${value}`)}
+                  onClick={() => toggleChoice(value)}
+                >
+                  {value} ×
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Checked, but the catalog has never been read, so there is nothing to
+            check them against. Same chips, neutral tone, no claim either way:
+            the rows have to stay reachable (this is the only surface that names
+            them) without being accused of anything. */}
+        {unverifiedChoices.length > 0 && (
+          <div className="dwa-model-stale is-neutral">
+            <span>
+              {acp.label(
+                `已选 ${String(unverifiedChoices.length)} 个：尚未读取模型目录，暂无法核对它们是否仍在列表里。`,
+                `${String(unverifiedChoices.length)} selected — the catalog has not been read yet, so there is nothing to check them against.`,
+              )}
+            </span>
+            <div className="dwa-chip-list">
+              {unverifiedChoices.map(value => (
+                <button
+                  key={value}
+                  type="button"
+                  className="dwa-chip"
                   aria-label={acp.label(`取消勾选 ${value}`, `Uncheck ${value}`)}
                   title={acp.label(`取消勾选 ${value}`, `Uncheck ${value}`)}
                   onClick={() => toggleChoice(value)}

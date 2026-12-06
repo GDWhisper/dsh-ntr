@@ -281,6 +281,11 @@ const STYLE = `
  * The chip row reuses .dwa-chip-list but drops its 12px bottom margin — the
  * strip owns the spacing, and the chip list is its last child. */
 .dwa-model-stale { display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-state-warn-tertiary, #fffbeb); color: var(--ntr-warn); font-size: var(--ntr-font-xs); line-height: 1.55; }
+/* "Checked, but nothing to check them against yet" is not a warning: the
+ * neutral tone says the card is waiting for a catalog read, not that the agent
+ * withdrew anything. Same treatment the warn boxes use for their own neutral
+ * step (see .dwa-deadline-warn.is-neutral). */
+.dwa-model-stale.is-neutral { background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--ntr-muted); }
 .dwa-model-stale .dwa-chip-list { margin: 0; }
 .dwa-model-pane-head { display: flex; align-items: center; gap: 6px; padding: 7px 9px; border-bottom: var(--ntr-line); font-size: var(--ntr-font-xs); font-weight: 600; color: var(--dsw-alias-label-secondary, #4b5563); }
 /* Only the FIRST button is pushed to the right edge; a second bulk action sits

@@ -307,7 +307,7 @@ describe('AcpSettingsSection editing', () => {
     expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([])
   })
 
-  it('never names a selection as withdrawn before the catalog has been read', async () => {
+  it('never calls a selection withdrawn before the catalog has been read', async () => {
     // A host with no cached catalog (`null`) answers a read with nothing. The
     // card used to read "no rows" as "the agent withdrew every model", so each
     // configured model got a 「已下架」 chip whose click DELETES it from
@@ -318,12 +318,19 @@ describe('AcpSettingsSection editing', () => {
     await detail('模型')
 
     const card = screen.getByRole('button', { name: '收起 CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
-    expect(within(card).getByText(/尚未读取模型目录/)).toBeDefined()
-    // The selection is still counted honestly, but nothing is accused of being
-    // withdrawn and no destructive chip exists.
-    expect(within(card).getByText('已选 1')).toBeDefined()
+    expect(within(card).getByText('尚未读取模型目录，点「检测可用模型」从 Agent 读取。')).toBeDefined()
+    // Nothing is accused of having been withdrawn…
     expect(within(card).queryByText(/已下架但仍选中/)).toBeNull()
-    expect(within(card).queryByRole('button', { name: /取消勾选/ })).toBeNull()
+    // …but the checked value still has to be reachable, because this strip is
+    // the only surface that names it (the deleted 已选模型 pane used to).
+    expect(within(card).getByText(/暂无法核对/)).toBeDefined()
+    const strip = within(card).getByText(/暂无法核对/).closest('.dwa-model-stale') as HTMLElement
+    expect(strip.className).toContain('is-neutral')
+    expect(strip.className).not.toContain('dwa-hint')
+    // The count reads honestly: one selected. The empty catalog takes the
+    // "no denominator" branch, so it counts the selection rather than claiming
+    // a 0/0 fraction over a list nobody has read.
+    expect(within(card).getByText('已选 1')).toBeDefined()
     expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([])
   })
 
