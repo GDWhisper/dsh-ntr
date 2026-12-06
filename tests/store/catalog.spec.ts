@@ -8,7 +8,7 @@
  * cluster); `tests/store.spec.ts` keeps the rest of that describe.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AcpStore } from '../../src/client/store.ts'
 
 describe('AcpStore agent management', () => {
@@ -111,9 +111,54 @@ describe('AcpStore agent management', () => {
     expect(reads).toBe(2)
   })
 
+  it('re-reads the settings-card catalog snapshot when the host announces a change', async () => {
+    // The card compares `exposedModels` against this snapshot to tell "checked
+    // and withdrawn" apart from "checked and published". Auto-discovery appends
+    // on the HOST, so a snapshot that is never refreshed makes every newly
+    // appended model read as 「已下架」 — with a one-click delete under it.
+    let snapshotReads = 0
+    let published = ['a']
+    const store = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agent/cached-models') {
+          snapshotReads += 1
+          return {
+            ok: true,
+            value: {
+              agentId: 'pi', updatedAt: 1,
+              catalog: { model: { configId: 'model', name: 'Model', currentValue: 'a', choices: published.map(value => ({ value, name: value })) } },
+            },
+          }
+        }
+        if (endpoint === 'agent/catalog') return { ok: true, value: {} }
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await store.loadCachedModels('pi')
+    expect(snapshotReads).toBe(1)
+    expect(store.getSnapshot().modelCatalogs.pi?.catalog.model?.choices.map(choice => choice.value)).toEqual(['a'])
+
+    // The agent published `b` on a real session and auto-discovery appended it:
+    // the frame that says so must also refresh the snapshot.
+    published = ['a', 'b']
+    await (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent({
+      type: 'catalog/updated',
+      agentId: 'pi',
+      updatedAt: 2,
+    })
+    await vi.waitFor(() => expect(snapshotReads).toBe(2))
+    await vi.waitFor(() => expect(
+      store.getSnapshot().modelCatalogs.pi?.catalog.model?.choices.map(choice => choice.value),
+    ).toEqual(['a', 'b']))
+  })
+
   it('takes a host-side exposure change without a save, and re-reads the seat surface', async () => {
     // Auto-discovery appends models on the HOST while a session runs. The
-    // settings card must hear about it (its right pane is the selection) and
+    // settings card must hear about it (its checks are the selection) and
     // the composer must drop its cached seat list (the variants are a
     // projection of the same filter) — without an `agent/save`.
     let reads = 0

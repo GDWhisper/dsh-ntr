@@ -269,15 +269,27 @@ const STYLE = `
    the row's own label. */
 .dwa-info-btn { flex-shrink: 0; width: 16px; height: 16px; padding: 0; margin-top: 2px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 50%; background: none; color: var(--dsw-alias-label-tertiary, #6b7280); font: inherit; font-size: 10px; line-height: 1; font-style: italic; cursor: help; display: inline-flex; align-items: center; justify-content: center; }
 .dwa-info-btn:hover, .dwa-info-btn:focus-visible { color: var(--dsw-alias-label-primary, #111827); border-color: var(--dsw-alias-label-tertiary, #9ca3af); }
-/* Stacked, not side by side: the rows carry name, id and credit, and a
-   half-width pane truncated them at every realistic settings width. Each list
-   gets the whole column instead. */
-.dwa-model-transfer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-/* Tall enough for a comfortable selection (about ten rows) before scrolling;
-   the cap keeps the two stacked panes from pushing the rest of the card away. */
+/* ONE list, not two: the row's own mark says whether it is selected, so a
+ * second「已选模型」pane only restated the same fact while pushing the rest of the
+ * card off the screen. The list keeps the whole column. */
 .dwa-model-pane { min-width: 0; max-height: 360px; display: flex; flex-direction: column; border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); overflow: hidden; }
+/* Selected values the agent no longer publishes. An exception strip under the
+ * list, never folded into it: these rows exist nowhere else, and a quiet box
+ * keeps them from reading as part of the catalog above. The type is declared
+ * HERE rather than through a .dwa-hint child: that class sets muted ink, which
+ * would override the warning colour on the one sentence that has to carry it.
+ * The chip row reuses .dwa-chip-list but drops its 12px bottom margin — the
+ * strip owns the spacing, and the chip list is its last child. */
+.dwa-model-stale { display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-state-warn-tertiary, #fffbeb); color: var(--ntr-warn); font-size: var(--ntr-font-xs); line-height: 1.55; }
+.dwa-model-stale .dwa-chip-list { margin: 0; }
 .dwa-model-pane-head { display: flex; align-items: center; gap: 6px; padding: 7px 9px; border-bottom: var(--ntr-line); font-size: var(--ntr-font-xs); font-weight: 600; color: var(--dsw-alias-label-secondary, #4b5563); }
-.dwa-model-pane-head .dwa-btn { margin-left: auto; min-height: 26px; padding: 2px 8px; font-size: var(--ntr-font-xs); }
+/* Only the FIRST button is pushed to the right edge; a second bulk action sits
+ * beside it. The rule used to be margin-left:auto on every .dwa-btn in the
+ * head, which was fine while there was exactly one — with two, the auto margins
+ * split the free space and left 全部勾选 floating mid-header, away from the
+ * 全部取消 it belongs next to. */
+.dwa-model-pane-head .dwa-btn { min-height: 26px; padding: 2px 8px; font-size: var(--ntr-font-xs); }
+.dwa-model-pane-head > .dwa-btn:first-of-type { margin-left: auto; }
 .dwa-model-pane-head .dwa-caret-btn { flex: none; width: 22px; height: 22px; background: transparent; }
 .dwa-model-pane-head .dwa-caret-btn:hover { background: var(--dsw-alias-interactive-bg-active, #e5e7eb); }
 .dwa-model-pane.is-collapsed .dwa-model-list { display: none; }
@@ -310,8 +322,6 @@ const STYLE = `
   from { transform: translateX(0); }
   to { transform: translateX(var(--dwa-id-shift, 0px)); }
 }
-.dwa-model-row-remove { flex: none; opacity: 0.5; padding: 0 2px; }
-.dwa-model-row:hover .dwa-model-row-remove { opacity: 1; }
 .dwa-seg { display: inline-flex; gap: 4px; padding: 4px; box-sizing: border-box; border-radius: var(--ntr-radius-sm); border: var(--ntr-line); background: var(--dsw-alias-bg-layer-2, #f3f4f6); vertical-align: middle; }
 .dwa-seg > button { min-height: 32px; font: inherit; font-size: var(--ntr-font-sm); color: var(--ntr-muted); border: 1px solid transparent; border-radius: 4px; background: transparent; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
 .dwa-seg > button:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }

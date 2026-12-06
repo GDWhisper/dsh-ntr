@@ -1,11 +1,10 @@
 /**
- * The model / thought-level catalog card: a two-pane transfer list (every known
- * model ↔ the selection offered in the conversation) plus the per-agent
- * auto-discovery policy.
+ * The model / thought-level catalog card: one list of every known model whose
+ * mark IS the selection, plus the per-agent exposure policies.
  */
 import { useEffect, useRef, useState } from 'react'
 import type { AcpStore } from '../store.ts'
-import type { AcpCatalogChoice, DetectedAgentInfo } from '../../protocol.ts'
+import type { DetectedAgentInfo } from '../../protocol.ts'
 import { effectiveExposedModels } from '../../protocol.ts'
 import { useUi } from './shared.ts'
 
@@ -38,20 +37,28 @@ function armModelIdMarquee(row: HTMLElement): void {
 
 /**
  * Model / thought-level catalog display plus the per-agent exposure policies
- * (auto-discovery and native-selector visibility), as a two-pane transfer
- * list: every known model on the left, the selection that reaches the NTR
- * surfaces on the right. Unset is the
+ * (auto-discovery and native-selector visibility), as ONE check list: every
+ * known model in one column, its mark (`✓` / `+`) being the selection that
+ * reaches the NTR surfaces. Unset is the
  * default-open state (every published model is offered), and an explicitly
  * empty selection is a legitimate state (base entry only) — edits save
  * themselves (debounced), so there is no apply button and no second dirty
  * state to lose track of.
  *
- * The panes are ALWAYS shown, never gated on a probe: the right side comes from
- * the agent definition (`exposedModels`) and the left from the host's persisted
+ * There used to be a second「已选模型」pane under this one, and it was the same
+ * fact a second time: the list above already says what is selected, so the pane
+ * below only restated it while pushing the rest of the card off the screen
+ * (user report). The two things that only the lower pane could show survived
+ * the merge: the bulk clear became a toolbar button, and a model still selected
+ * after the agent stopped publishing it gets the strip under the list.
+ *
+ * The list is ALWAYS shown, never gated on a probe: the marks come from the
+ * agent definition (`exposedModels`) and the rows from the host's persisted
  * catalog cache, so opening the card shows what is already configured instead
  * of an empty box that costs one click per visit. 「检测可用模型」 therefore
- * sits with the list and acts as a REFRESH of the left pane only — models the
- * agent newly publishes appear, models it stopped advertising drop out.
+ * sits with the list and acts as a REFRESH of the rows only — models the
+ * agent newly publishes appear (unchecked unless the selection is unset),
+ * models it stopped advertising drop out.
  *
  * The auto-discovery switch is a per-agent POLICY, not a one-shot action: it
  * appends models the agent NEWLY publishes to the selection (see
@@ -108,14 +115,12 @@ export function ModelCatalogBlock({
   const modelChoices = result?.catalog.model?.choices ?? []
   /** Result of the last click on 「检测可用模型」 (what the refresh changed). */
   const [detectNote, setDetectNote] = useState<string | undefined>(undefined)
-  // Each list folds on its own so a long selection can be parked while the
-  // other pane keeps the full column. The list stays mounted (display-toggled)
-  // to keep its scroll position.
-  const [allCollapsed, setAllCollapsed] = useState(false)
-  const [selectedCollapsed, setSelectedCollapsed] = useState(false)
+  // The list folds so a long catalog can be parked. It stays mounted
+  // (display-toggled) to keep its scroll position.
+  const [collapsed, setCollapsed] = useState(false)
 
   // Display read, not a probe: the host answers from its persisted catalog
-  // cache, so the panes already list the known models the first time the card
+  // cache, so the list already shows the known models the first time the card
   // opens. Gated on `active` because every configured agent's body stays
   // mounted (display-toggled) and a collapsed card has nothing to show.
   useEffect(() => {
@@ -220,19 +225,34 @@ export function ModelCatalogBlock({
   // lives in `effectiveExposedModels`, shared with the host.
   const basis = effectiveExposedModels(exposed, modelChoices.map(choice => choice.value))
   const selected = new Set(basis)
-  // Right pane = selection in catalog order, then any selected value the last
-  // probe no longer lists (still saved and still usable — hiding it would make
-  // the two panes quietly disagree about what is configured).
-  const selectedChoices: AcpCatalogChoice[] = []
-  for (const choice of modelChoices) if (selected.has(choice.value)) selectedChoices.push(choice)
-  const listed = new Set(selectedChoices.map(choice => choice.value))
-  for (const value of basis) if (!listed.has(value)) selectedChoices.push({ value, name: value })
-  const selectedInCatalog = basis.filter(value => modelChoices.some(choice => choice.value === value)).length
+  // Selected values the last probe does not list. Still saved and still usable,
+  // so they are NOT silently dropped from the card — the old lower pane was the
+  // only surface that named them, and dropping them silently would make the
+  // count above disagree with what is actually configured.
+  //
+  // Gated on a COMPLETED read. Treating "no rows yet" as "the agent withdrew
+  // everything" turned every configured model into a false 「已下架」 with a
+  // one-click delete under it, on every agent the panel had no cached catalog
+  // for (`null` from `agent/cached-models`, older host half, read in flight) —
+  // and the card said 「尚未读取模型目录」 in the same breath.
+  const catalogKnown = result !== undefined
+  const catalogValues = new Set(modelChoices.map(choice => choice.value))
+  const droppedChoices = catalogKnown ? basis.filter(value => !catalogValues.has(value)) : []
+  const selectedInCatalog = basis.length - droppedChoices.length
 
   const apply = (next: string[]): void => {
     // Selecting every published model IS the unset default: collapse it so a
     // later agent catalog addition keeps flowing in, and the form matches the
     // persisted definition (no spurious dirty state).
+    //
+    // The length check counts `next` WHOLE, stale values included, and that is
+    // load-bearing: comparing against the published models alone would collapse
+    // a mixed selection like [A, B, S] (S no longer published) to `undefined`,
+    // and `undefined` means "the catalog", which would silently DROP S — the
+    // exact loss the stale strip exists to make visible. So a selection that
+    // happens to cover the whole catalog stays explicit while a stale value
+    // rides along; the cost is that new models do not auto-join in that one
+    // state, which is the conservative side of the trade.
     const wholeCatalog = modelChoices.length > 0
       && next.length === modelChoices.length
       && modelChoices.every(choice => next.includes(choice.value))
@@ -258,7 +278,7 @@ export function ModelCatalogBlock({
   }
 
   /**
-   * Refresh the left pane from the agent: re-probe, then report what moved.
+   * Refresh the list from the agent: re-probe, then report what moved.
    * The note is what makes the button legible — a refresh that changes nothing
    * looks identical to a dead button otherwise (the catalog `updatedAt` does
    * not even move, since the host keeps the entry when the answer is equal).
@@ -298,13 +318,20 @@ export function ModelCatalogBlock({
       : undefined
   )
 
-  const leftEmptyCopy = visibleChoices.length > 0
+  const emptyCopy = visibleChoices.length > 0
     ? undefined
     : modelChoices.length > 0
       ? acp.label('无匹配模型', 'No matching models')
       : result === undefined
         ? acp.label('尚未读取模型目录，点「检测可用模型」从 Agent 读取。', 'No catalog yet — click "Detect available models" to read it from the agent.')
         : acp.label('该 Agent 未暴露模型选择器（category: model）。', 'This agent exposes no model selector (category: model).')
+
+  // A filter can hide everything the user checked, and then the list looks like
+  // nothing is selected while the badge counts otherwise. Say how many checked
+  // rows the filter is hiding instead of letting the two disagree.
+  const hiddenSelected = query === ''
+    ? 0
+    : basis.filter(value => !visibleChoices.some(choice => choice.value === value)).length
 
   return (
     <div>
@@ -406,9 +433,9 @@ export function ModelCatalogBlock({
       )}
 
       {/* Always rendered, never gated on a probe: the selection is known from
-          the agent definition and the left list from the host's persisted
-          catalog cache. A card that only fills in after a click makes the
-          configured state invisible on every visit. */}
+          the agent definition and the rows from the host's persisted catalog
+          cache. A card that only fills in after a click makes the configured
+          state invisible on every visit. */}
       <div className="dwa-model-section">
         <div className="dwa-model-toolbar">
           <span className="dwa-form-label">
@@ -429,7 +456,7 @@ export function ModelCatalogBlock({
               controls below it wrap as one unit. */}
           {catalogStatus !== undefined && <span className="dwa-hint dwa-model-status">{catalogStatus}</span>}
           <div className="dwa-model-toolbar-actions">
-            {/* Sits with the list it acts on: a refresh of the LEFT pane only.
+            {/* Sits with the list it acts on: a refresh of the rows only.
                 Detection is not what reveals the models — the cache read above
                 already does — so keeping it at the top made it read as the
                 price of seeing anything at all. */}
@@ -439,15 +466,12 @@ export function ModelCatalogBlock({
               disabled={probing}
               onClick={() => void detect()}
               title={acp.label(
-                '重新读取 Agent 的模型目录：新增的加入左侧，已下架的从左侧移除；已选列表不受影响。',
-                'Re-read the agent catalog: newly published models join the left list, withdrawn ones drop out. The selection is untouched.',
+                '重新读取 Agent 的模型目录：新增的加入列表，已下架的从列表移除；已勾选的不受影响。',
+                'Re-read the agent catalog: newly published models join the list, withdrawn ones drop out. Your checks are untouched.',
               )}
             >
               {probing ? acp.label('模型检测中...', 'Probing models...') : acp.label('检测可用模型', 'Detect available models')}
             </button>
-            {/* The filter lives above BOTH panes, not inside the left one: a
-                search field between the pane head and its list made that pane
-                structurally taller, so the two could never share one height. */}
             <input
               className="dwa-input dwa-model-search"
               aria-label={acp.label('搜索模型', 'Search models')}
@@ -458,118 +482,69 @@ export function ModelCatalogBlock({
           </div>
         </div>
 
-        <div className="dwa-model-transfer">
-          <div className={`dwa-model-pane${allCollapsed ? ' is-collapsed' : ''}`}>
-            <div className="dwa-model-pane-head">
-              <span>{acp.label('全部模型', 'All models')}</span>
-              {result !== undefined && <span className="dwa-badge">{modelChoices.length}</span>}
-              <button
-                type="button"
-                className="dwa-btn dwa-btn-secondary"
-                disabled={visibleChoices.length === 0}
-                onClick={addVisible}
-                title={acp.label('把当前搜索范围内的模型全部加入右侧', 'Add every model matching the current search')}
-              >
-                {acp.label('全部加入', 'Add all')}
-              </button>
-              <button
-                type="button"
-                className="dwa-caret-btn"
-                aria-expanded={!allCollapsed}
-                onClick={() => setAllCollapsed(value => !value)}
-                title={allCollapsed ? acp.label('展开全部模型', 'Expand all models') : acp.label('收起全部模型', 'Collapse all models')}
-              >
-                <span className="dwa-caret" aria-hidden>{allCollapsed ? '▸' : '▾'}</span>
-              </button>
-            </div>
-            <div className="dwa-model-list">
-              {visibleChoices.map(choice => {
-                const checked = selected.has(choice.value)
-                // group 前缀仅来自 agent 返回的 SessionConfigSelectGroup（见 impl.ts
-                // pushCatalogChoice）；供应商可见性兜底靠原样展示 value，严禁从
-                // value 路径截取供应商段做标签（约束 8）。
-                const title = choice.description === undefined
-                  ? choice.value
-                  : `${choice.value}\n${choice.description}`
-                return (
-                  <button
-                    type="button"
-                    key={choice.value}
-                    className={`dwa-model-row${checked ? ' is-on' : ''}`}
-                    title={title}
-                    onClick={() => toggleChoice(choice.value)}
-                    onPointerEnter={event => { armModelIdMarquee(event.currentTarget) }}
-                  >
-                    <span className="dwa-model-row-mark">{checked ? '✓' : '+'}</span>
-                    <span className="dwa-model-row-name">
-                      {choice.group !== undefined && <span style={{ opacity: 0.7 }}>{choice.group} · </span>}
-                      {choice.name}
-                    </span>
-                    {choice.value !== choice.name && (
-                      <span className="dwa-model-row-value">
-                        <span className="dwa-model-row-value-text">{choice.value}</span>
-                      </span>
-                    )}
-                    {/* Credit / capability notes belong on the row itself: the
-                        list exists to compare models, and a hover-only price
-                        cannot be scanned. Grouped choices reuse the group label
-                        as their fallback description — that one is already
-                        printed before the name. */}
-                    {choice.description !== undefined && choice.description !== choice.group && (
-                      <span className="dwa-model-row-desc">{choice.description}</span>
-                    )}
-                  </button>
-                )
-              })}
-              {leftEmptyCopy !== undefined && <span className="dwa-hint dwa-model-empty">{leftEmptyCopy}</span>}
-            </div>
-          </div>
-
-          <div className={`dwa-model-pane${selectedCollapsed ? ' is-collapsed' : ''}`}>
-            <div className="dwa-model-pane-head">
-              <span>{acp.label('已选模型', 'Selected models')}</span>
-              <span className="dwa-badge dwa-badge-info">{basis.length}</span>
-              <button
-                type="button"
-                className="dwa-btn dwa-btn-secondary"
-                disabled={basis.length === 0}
-                onClick={clearAll}
-              >
-                {acp.label('清空', 'Clear')}
-              </button>
-              <button
-                type="button"
-                className="dwa-caret-btn"
-                aria-expanded={!selectedCollapsed}
-                onClick={() => setSelectedCollapsed(value => !value)}
-                title={selectedCollapsed ? acp.label('展开已选模型', 'Expand selected models') : acp.label('收起已选模型', 'Collapse selected models')}
-              >
-                <span className="dwa-caret" aria-hidden>{selectedCollapsed ? '▸' : '▾'}</span>
-              </button>
-            </div>
-            <div className="dwa-model-list">
-              {selectedChoices.length === 0 && (
-                <span className="dwa-hint dwa-model-empty">
-                  {exposed === undefined
-                    ? acp.label(
-                      '未设置筛选：默认全部可用。读取到模型目录后可在此收窄。',
-                      'No filter set — every model is offered by default. Narrow the list once the catalog is read.',
-                    )
-                    : acp.label(
-                      '已清空：菜单只保留当前模型。从「全部模型」中加入。',
-                      'Cleared — only the model currently in use is listed. Add from All models.',
-                    )}
-                </span>
+        <div className={`dwa-model-pane${collapsed ? ' is-collapsed' : ''}`}>
+          <div className="dwa-model-pane-head">
+            <span>{acp.label('全部模型', 'All models')}</span>
+            {result !== undefined && <span className="dwa-badge">{modelChoices.length}</span>}
+            {/* Bulk actions sit on the list they act on. 「全部取消」 used to
+                live in the 已选模型 pane's head; that pane is gone, and clear
+                belongs beside its opposite, not in the toolbar. */}
+            <button
+              type="button"
+              className="dwa-btn dwa-btn-secondary"
+              disabled={visibleChoices.length === 0}
+              onClick={addVisible}
+              title={acp.label('把当前搜索范围内的模型全部勾选', 'Check every model matching the current search')}
+            >
+              {acp.label('全部勾选', 'Check all')}
+            </button>
+            <button
+              type="button"
+              className="dwa-btn dwa-btn-secondary"
+              disabled={basis.length === 0}
+              onClick={clearAll}
+              title={acp.label(
+                '取消勾选全部模型（含当前搜索隐藏的、以及已下架仍选中的）：菜单只保留当前正在使用的那个。',
+                'Uncheck every model — including ones hidden by the current search and ones no longer published — so only the model in use stays listed.',
               )}
-              {selectedChoices.map(choice => (
+            >
+              {acp.label('全部取消', 'Clear all')}
+            </button>
+            <button
+              type="button"
+              className="dwa-caret-btn"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? acp.label('展开模型列表', 'Expand the model list') : acp.label('收起模型列表', 'Collapse the model list')}
+              onClick={() => setCollapsed(value => !value)}
+              title={collapsed ? acp.label('展开模型列表', 'Expand the model list') : acp.label('收起模型列表', 'Collapse the model list')}
+            >
+              <span className="dwa-caret" aria-hidden>{collapsed ? '▸' : '▾'}</span>
+            </button>
+          </div>
+          <div className="dwa-model-list">
+            {visibleChoices.map(choice => {
+              const checked = selected.has(choice.value)
+              // group 前缀仅来自 agent 返回的 SessionConfigSelectGroup（见 impl.ts
+              // pushCatalogChoice）；供应商可见性兜底靠原样展示 value，严禁从
+              // value 路径截取供应商段做标签（约束 8）。
+              const title = choice.description === undefined
+                ? choice.value
+                : `${choice.value}\n${choice.description}`
+              return (
                 <button
                   type="button"
                   key={choice.value}
-                  className="dwa-model-row is-on"
-                  title={choice.description === undefined ? choice.value : `${choice.value}\n${choice.description}`}
+                  className={`dwa-model-row${checked ? ' is-on' : ''}`}
+                  title={title}
+                  // The ✓ / + glyph is now the ONLY selection indicator on the
+                  // card (the second pane that used to state the selection in
+                  // words is gone), so the state has to reach assistive tech
+                  // too: `aria-pressed` carries it, the glyph is decoration.
+                  aria-pressed={checked}
                   onClick={() => toggleChoice(choice.value)}
                   onPointerEnter={event => { armModelIdMarquee(event.currentTarget) }}
                 >
+                  <span className="dwa-model-row-mark" aria-hidden>{checked ? '✓' : '+'}</span>
                   <span className="dwa-model-row-name">
                     {choice.group !== undefined && <span style={{ opacity: 0.7 }}>{choice.group} · </span>}
                     {choice.name}
@@ -579,15 +554,64 @@ export function ModelCatalogBlock({
                       <span className="dwa-model-row-value-text">{choice.value}</span>
                     </span>
                   )}
+                  {/* Credit / capability notes belong on the row itself: the
+                      list exists to compare models, and a hover-only price
+                      cannot be scanned. Grouped choices reuse the group label
+                      as their fallback description — that one is already
+                      printed before the name. */}
                   {choice.description !== undefined && choice.description !== choice.group && (
                     <span className="dwa-model-row-desc">{choice.description}</span>
                   )}
-                  <span className="dwa-model-row-remove" aria-hidden="true">×</span>
+                </button>
+              )
+            })}
+            {emptyCopy !== undefined && <span className="dwa-hint dwa-model-empty">{emptyCopy}</span>}
+            {hiddenSelected > 0 && (
+              <span className="dwa-hint dwa-model-empty">
+                {acp.label(
+                  `当前筛选另有 ${String(hiddenSelected)} 个已勾选的模型未显示，清除搜索即可看到。`,
+                  `${String(hiddenSelected)} checked model(s) are hidden by this filter — clear the search to see them.`,
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Models still selected that the agent no longer publishes. The old
+            已选模型 pane was the only place they were named, so this strip is
+            what keeps「已下架但还选着」visible instead of letting the count
+            above describe a row nobody can see. Not folded with the list: it is
+            an exception, and an exception behind a fold is a hidden fact. */}
+        {droppedChoices.length > 0 && (
+          <div className="dwa-model-stale">
+            {/* No `dwa-hint` class here: it carries muted ink and would paint
+                this sentence gray on the warning surface that exists to warn.
+                The type comes from the strip itself. */}
+            <span>
+              {acp.label(
+                `已下架但仍选中 ${String(droppedChoices.length)} 个：Agent 不再提供，菜单里不会出现；重新提供后自动恢复。`,
+                `${String(droppedChoices.length)} selected but no longer published: the agent stopped offering them, so they are not listed in menus; they come back if published again.`,
+              )}
+            </span>
+            <div className="dwa-chip-list">
+              {droppedChoices.map(value => (
+                <button
+                  key={value}
+                  type="button"
+                  className="dwa-chip"
+                  // The chip's own text IS the model id, so the action goes in
+                  // the accessible name instead of a `title` nobody tabbing
+                  // through would read.
+                  aria-label={acp.label(`取消勾选 ${value}`, `Uncheck ${value}`)}
+                  title={acp.label(`取消勾选 ${value}`, `Uncheck ${value}`)}
+                  onClick={() => toggleChoice(value)}
+                >
+                  {value} ×
                 </button>
               ))}
             </div>
           </div>
-        </div>
+        )}
 
         {result?.catalog.thought !== undefined && (
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>

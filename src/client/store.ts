@@ -553,6 +553,11 @@ export class AcpStore {
     return this.catalogService.loadCachedModels(agentId)
   }
 
+  /** Re-read one agent's persisted catalog even when a snapshot is cached (memory-only; never spawns). */
+  async refreshCachedModels(agentId: string): Promise<void> {
+    return this.catalogService.refreshCachedModels(agentId)
+  }
+
   /** Explicit probe (`agent/probe-models`); `model` fetches just that model's thought levels for the card. */
   async probeModels(agentId: string, model?: string): Promise<void> {
     return this.catalogService.probeModels(agentId, model)
@@ -1327,8 +1332,11 @@ export class AcpStore {
         // or an available_commands_update). The seat list is a cached
         // projection of both, so drop and re-read it — deduped by
         // `loadAgentCatalog`, and memory-only on the host, so this never starts
-        // a probe.
+        // a probe. The settings card's snapshot is a projection too: without the
+        // re-read, models the agent just published stay absent there and read as
+        // 「已下架」 against the selection auto-discovery is appending right now.
         this.invalidateSeatCatalog(event.agentId)
+        void this.refreshCachedModels(event.agentId)
         return this.loadAgentCatalog(event.agentId)
       }
       case 'agent/exposure': {
@@ -1353,6 +1361,10 @@ export class AcpStore {
         })
         this.invalidateSeatCatalog(event.agentId)
         this.mutate({ detectedAgents })
+        // Same projection, same staleness: a host-side auto-discovery append
+        // lands in `exposedModels` on this frame, so the card must re-read the
+        // snapshot it compares against or the appended models read as withdrawn.
+        void this.refreshCachedModels(event.agentId)
         return this.loadAgentCatalog(event.agentId)
       }
       case 'permission/request': {

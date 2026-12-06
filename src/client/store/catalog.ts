@@ -1,6 +1,6 @@
 /**
  * The ACP model catalog's browser half, lifted out of `AcpStore` (split plan
- * P3b): the cached/persisted catalog panes, the explicit probe, the ready-to-
+ * P3b): the cached/persisted catalog snapshot, the explicit probe, the ready-to-
  * render seat surface, the exposure filter writes and the invalidation hook.
  *
  * Nothing here spawns: `agent/catalog` answers from the host's memory and
@@ -42,13 +42,13 @@ export class CatalogService {
   constructor(private readonly host: CatalogHost) {}
 
   /**
-   * Seed one agent's model panes from the host's PERSISTENT catalog cache
+   * Seed one agent's model list from the host's PERSISTENT catalog cache
    * (`agent/cached-models`, memory-only: it never spawns).
    *
    * The settings card used to learn a catalog only from `agent/probe-models`,
-   * so its panes stayed blank until the user clicked 「检测可用模型」 on every
+   * so its list stayed blank until the user clicked 「检测可用模型」 on every
    * visit — including the models already configured, which are known from the
-   * agent definition and the on-disk catalog. This read fills both panes on
+   * agent definition and the on-disk catalog. This read fills the list on
    * mount; the probe stays the explicit REFRESH (add what the agent newly
    * publishes, drop what it stopped advertising).
    */
@@ -63,7 +63,36 @@ export class CatalogService {
       this.host.mutate({ modelCatalogs: { ...this.host.state().modelCatalogs, [agentId]: result } })
     } catch {
       // Older host without the endpoint, or an agent deleted meanwhile: the
-      // panes fall back to the selection alone, exactly as before a probe.
+      // list falls back to the selection alone, exactly as before a probe.
+    } finally {
+      this.cachedModelReads.delete(agentId)
+    }
+  }
+
+  /**
+   * Re-read one agent's persistent catalog even though a snapshot is cached.
+   *
+   * The settings card compares `exposedModels` against this snapshot to tell
+   * "checked but withdrawn" apart from "checked and published". A snapshot that
+   * lags the host inverts that comparison: auto-discovery appends the models the
+   * agent just published on the HOST, so against a stale snapshot every brand
+   * new model reads as withdrawn, with a one-click delete under it. Called from
+   * the frames that mean "the host's catalog moved" (`catalog/updated` /
+   * `agent/exposure`), still memory-only on this side — never a probe.
+   *
+   * A failed or empty re-read keeps the snapshot it already has: dropping it to
+   * `undefined` would be worse than a stale answer, because the card would stop
+   * being able to tell withdrawn from published at all (see `catalogKnown`).
+   */
+  async refreshCachedModels(agentId: string): Promise<void> {
+    if (this.cachedModelReads.has(agentId)) return
+    this.cachedModelReads.add(agentId)
+    try {
+      const result = await this.host.call<AgentProbeModelsResult | null>('agent/cached-models', { agentId })
+      if (result === null || result === undefined) return
+      this.host.mutate({ modelCatalogs: { ...this.host.state().modelCatalogs, [agentId]: result } })
+    } catch {
+      // Older host without the endpoint: keep whatever snapshot is there.
     } finally {
       this.cachedModelReads.delete(agentId)
     }

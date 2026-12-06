@@ -138,13 +138,13 @@ describe('AcpSettingsSection editing', () => {
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([
       { agentId: 'codebuddy' },
     ]))
-    await click(screen.getByRole('button', { name: '清空' }))
+    await click(screen.getByRole('button', { name: '全部取消' }))
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models').at(-1)).toEqual({ agentId: 'codebuddy', exposedModels: [] }))
     await click(screen.getByRole('checkbox', { name: '自动发现新模型' }))
     expect(payloads(fixture, 'agent/set-auto-discover-models')).toEqual([{ agentId: 'codebuddy', autoDiscoverModels: false }])
     await act(async () => { await fixture.store.resync() })
     expect((screen.getByRole('checkbox', { name: '自动发现新模型' }) as HTMLInputElement).checked).toBe(false)
-    expect((screen.getByRole('button', { name: '清空' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '全部取消' }) as HTMLButtonElement).disabled).toBe(true)
     expect(payloads(fixture, 'agent/save')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
     expect(payloads(fixture, 'agent/stop')).toEqual([])
@@ -305,5 +305,100 @@ describe('AcpSettingsSection editing', () => {
       expect(row.className).toContain('is-on')
     }
     expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([])
+  })
+
+  it('never names a selection as withdrawn before the catalog has been read', async () => {
+    // A host with no cached catalog (`null`) answers a read with nothing. The
+    // card used to read "no rows" as "the agent withdrew every model", so each
+    // configured model got a 「已下架」 chip whose click DELETES it from
+    // exposedModels — while the list's own empty copy said the catalog had
+    // never been read.
+    const fixture = await mountPanel({ catalogs: { codebuddy: null } })
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await detail('模型')
+
+    const card = screen.getByRole('button', { name: '收起 CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
+    expect(within(card).getByText(/尚未读取模型目录/)).toBeDefined()
+    // The selection is still counted honestly, but nothing is accused of being
+    // withdrawn and no destructive chip exists.
+    expect(within(card).getByText('已选 1')).toBeDefined()
+    expect(within(card).queryByText(/已下架但仍选中/)).toBeNull()
+    expect(within(card).queryByRole('button', { name: /取消勾选/ })).toBeNull()
+    expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([])
+  })
+
+  it('keeps a selected model the agent no longer publishes visible and removable', async () => {
+    // The lower 已选模型 pane used to be the only surface that named these.
+    // With one list, a selected value the catalog no longer carries would have
+    // no row at all — the badge above would count a model nobody could see.
+    const fixture = await mountPanel({
+      agents: [{
+        id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'],
+        cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+        exposedModels: ['deepseek-v3', 'retired-model'],
+      }],
+    })
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await detail('模型')
+
+    // 已选 1/2 = one of the two published models is checked; the third selected
+    // value (`retired-model`) is not in the catalog, so it is counted separately
+    // by the strip below rather than being folded into that fraction.
+    expect(screen.getByText('已选 1/2')).toBeDefined()
+    expect(screen.getByText(/已下架但仍选中 1 个/)).toBeDefined()
+
+    // Removing it from the strip deselects it like any other row would.
+    await click(screen.getByRole('button', { name: '取消勾选 retired-model' }))
+    await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models').at(-1)).toEqual({
+      agentId: 'codebuddy', exposedModels: ['deepseek-v3'],
+    }))
+    expect(screen.queryByText(/已下架但仍选中/)).toBeNull()
+    expect(payloads(fixture, 'agent/save')).toEqual([])
+  })
+
+  it('paints the withdrawn-models strip in warning ink and keeps its two bulk buttons adjacent', async () => {
+    await mountPanel()
+    const style = [...document.head.querySelectorAll('style')]
+      .map(node => node.textContent ?? '')
+      .find(text => text.includes('.dwa-model-stale')) ?? ''
+
+    // The strip must carry the warning colour. A `dwa-hint` wrapper inside it
+    // set muted ink on the sentence, so the warning looked like a footnote.
+    const strip = style.slice(style.indexOf('.dwa-model-stale {'))
+    expect(strip.slice(0, strip.indexOf('}'))).toContain('var(--ntr-warn)')
+    // And its type has to come from the strip, since no hint class supplies it.
+    expect(strip.slice(0, strip.indexOf('}'))).toContain('var(--ntr-font-xs)')
+
+    // Only the FIRST bulk button may take the auto margin. Applying it to both
+    // split the free space and floated 全部勾选 into the middle of the header,
+    // away from the 全部取消 it belongs beside.
+    expect(style).toContain('.dwa-model-pane-head > .dwa-btn:first-of-type { margin-left: auto; }')
+    const generic = style.slice(style.indexOf('.dwa-model-pane-head .dwa-btn {'))
+    expect(generic.slice(0, generic.indexOf('}'))).not.toContain('margin-left')
+  })
+
+  it('never drops a stale selection by collapsing a full catalogue back to default-open', async () => {
+    // With a stale value in play, checking the last unchecked published model
+    // must NOT collapse the selection to `undefined`: `undefined` means "the
+    // catalogue", so the stale value would silently disappear — the exact loss
+    // the strip above exists to prevent.
+    const fixture = await mountPanel({
+      agents: [{
+        id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'],
+        cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+        exposedModels: ['deepseek-v3', 'retired-model'],
+      }],
+    })
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await detail('模型')
+
+    // Check the one published model that is not yet selected: now the selection
+    // covers the whole catalogue AND carries a stale value.
+    await click(screen.getByRole('button', { name: /Claude Sonnet 4/ }))
+    await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models').at(-1)).toEqual({
+      agentId: 'codebuddy', exposedModels: ['deepseek-v3', 'retired-model', 'claude-sonnet-4'],
+    }))
+    // The stale value survived the round trip and is still named on screen.
+    expect(screen.getByText(/已下架但仍选中 1 个/)).toBeDefined()
   })
 })
