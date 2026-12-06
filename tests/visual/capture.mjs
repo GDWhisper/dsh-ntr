@@ -89,8 +89,38 @@ const origin = `http://127.0.0.1:${server.address().port}`
 const browser = await chromium.launch()
 
 /** Screenshot one fixture state; returns the page metrics it could see. */
+/**
+ * Crop to the composer card and anything anchored over it. The phone shots use
+ * a 1080×1920 device canvas (360×640 CSS at DPR 3) so the composer is captured
+ * at the user's screen ratio, but the evidence image itself stays focused on
+ * the input area instead of a mostly-empty page.
+ */
+async function composerClip(page) {
+  return page.evaluate(() => {
+    const nodes = [
+      document.querySelector('[data-composer-card]'),
+      ...document.querySelectorAll('.ntr-nselect-menu, .ntr-acp-menu'),
+      ...document.querySelectorAll('.ntr-acp-tag'),
+    ]
+    const boxes = nodes.map(node => node.getBoundingClientRect()).filter(rect => rect.width > 0 && rect.height > 0)
+    if (boxes.length === 0) return undefined
+    const pad = 12
+    // Phone evidence keeps the full 1080px device width; the crop is vertical
+    // only, so the card's side margins do not shrink the image below the
+    // reviewed canvas width.
+    const mobile = window.innerWidth <= 480
+    const left = mobile ? 0 : Math.max(0, Math.min(...boxes.map(rect => rect.left)) - pad)
+    const top = Math.max(0, Math.min(...boxes.map(rect => rect.top)) - pad)
+    const right = mobile ? window.innerWidth : Math.min(window.innerWidth, Math.max(...boxes.map(rect => rect.right)) + pad)
+    const bottom = Math.min(window.innerHeight, Math.max(...boxes.map(rect => rect.bottom)) + pad)
+    return { x: left, y: top, width: right - left, height: bottom - top }
+  })
+}
+
 async function shot(name, { side, agent, view, theme = 'light', width, height, lang = 'zh' }) {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2 })
+  // 360×640 at DPR 3 is the phone-sized 1080×1920 canvas the user reviews on.
+  const deviceScaleFactor = width <= 480 ? 3 : 2
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor })
   const query = new URLSearchParams({ agent, view, theme, lang })
   await page.goto(`${origin}/fixture/${side}?${query}`)
   await page.waitForFunction(() => document.documentElement.dataset.fixtureReady === '1', null, { timeout: 20000 }).catch(() => {})
@@ -99,7 +129,7 @@ async function shot(name, { side, agent, view, theme = 'light', width, height, l
     const menu = document.querySelector('.ntr-nselect-menu, .ntr-acp-menu')
     return {
       menu: menu !== null,
-      rows: document.querySelectorAll('.ntr-nselect-menu [role="menuitemradio"], .ntr-acp-menu [role="menuitemradio"], .ntr-acp-menu-item').length,
+      rows: document.querySelectorAll('.ntr-nselect-menu [role="menuitemradio"], .ntr-nselect-menu [role="menuitemcheckbox"], .ntr-acp-menu [role="menuitemradio"], .ntr-acp-menu-item').length,
       actions: document.querySelectorAll('.ntr-nselect-footer .ntr-nselect-action, .ntr-acp-menu-actions .ntr-acp-menu-action').length,
       trigger: document.querySelector('[data-ntr-selector="model"]') !== null ? 'native' : document.querySelector('.ntr-acp-chip') !== null ? 'chip' : 'none',
     }
@@ -109,17 +139,34 @@ async function shot(name, { side, agent, view, theme = 'light', width, height, l
     await page.close()
     return { ...metrics, skipped: true }
   }
+  const layout = await page.evaluate(() => {
+    const read = selector => {
+      const element = document.querySelector(selector)
+      if (element === null) return null
+      const rect = element.getBoundingClientRect()
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height }
+    }
+    return {
+      row: read('[data-control-row]'),
+      tools: read('.tools'),
+      trailing: read('.trailing'),
+      model: read('[data-model-seat]'),
+      permission: read('[data-permission-seat]'),
+      send: read('[data-send]'),
+    }
+  })
   const file = resolve(shots, `${name}.png`)
   await mkdir(dirname(file), { recursive: true })
-  await page.screenshot({ path: file, fullPage: false })
+  const clip = await composerClip(page)
+  await page.screenshot({ path: file, fullPage: false, ...(clip === undefined ? {} : { clip }) })
   await page.close()
-  return metrics
+  return { ...metrics, layout }
 }
 
 const captured = []
 async function record(name, options) {
   const metrics = await shot(name, options)
-  if (metrics.skipped !== true) captured.push({ name, ...options })
+  if (metrics.skipped !== true) captured.push({ name, ...options, layout: metrics.layout })
   return metrics
 }
 
@@ -127,8 +174,8 @@ async function record(name, options) {
 for (const agent of VARIANTS) {
   await record(`before/${agent}/closed-light-1280`, { side: 'before', agent, view: 'closed', width: 1280, height: 360 })
   await record(`after/${agent}/closed-light-1280`, { side: 'after', agent, view: 'closed', width: 1280, height: 360 })
-  await record(`before/${agent}/closed-light-360`, { side: 'before', agent, view: 'closed', width: 360, height: 360 })
-  await record(`after/${agent}/closed-light-360`, { side: 'after', agent, view: 'closed', width: 360, height: 360 })
+  await record(`before/${agent}/closed-light-360`, { side: 'before', agent, view: 'closed', width: 360, height: 640 })
+  await record(`after/${agent}/closed-light-360`, { side: 'after', agent, view: 'closed', width: 360, height: 640 })
   await record(`before/${agent}/closed-dark-1280`, { side: 'before', agent, view: 'closed', theme: 'dark', width: 1280, height: 360 })
   await record(`after/${agent}/closed-dark-1280`, { side: 'after', agent, view: 'closed', theme: 'dark', width: 1280, height: 360 })
   if (agent === 'unloaded') continue
@@ -136,11 +183,11 @@ for (const agent of VARIANTS) {
   await record(`after/${agent}/root-light-1280`, { side: 'after', agent, view: 'root', width: 1280, height: 620 })
   await record(`before/${agent}/menu-dark-1280`, { side: 'before', agent, view: 'menu', theme: 'dark', width: 1280, height: 620 })
   await record(`after/${agent}/root-dark-1280`, { side: 'after', agent, view: 'root', theme: 'dark', width: 1280, height: 620 })
-  await record(`after/${agent}/root-light-360`, { side: 'after', agent, view: 'root', width: 360, height: 620 })
+  await record(`after/${agent}/root-light-360`, { side: 'after', agent, view: 'root', width: 360, height: 640 })
   for (const pane of PANES) {
     await record(`after/${agent}/${pane}-light-1280`, { side: 'after', agent, view: pane, width: 1280, height: 680 })
   }
-  await record(`after/${agent}/mode-light-360`, { side: 'after', agent, view: 'mode', width: 360, height: 560 })
+  await record(`after/${agent}/mode-light-360`, { side: 'after', agent, view: 'mode', width: 360, height: 640 })
 }
 
 // 3. Issue #42 acceptance: send stays inside the card and hittable at 320/360.
@@ -172,6 +219,18 @@ for (const width of NARROW_WIDTHS) {
 }
 const failures = narrow.filter(entry => entry.side === 'after' && (entry.inside !== true || entry.hittable !== true || entry.overlap === true))
 
+// A phone composer must keep the permission and model controls on the send
+// button's line. The before side is expected to stack chips; the after side
+// regressing to two rows is a visual failure, not a larger screenshot.
+const rowChecks = captured
+  .filter(entry => entry.side === 'after' && entry.width === 360 && entry.view === 'closed' && entry.layout?.send !== null)
+  .map(entry => {
+    const { layout } = entry
+    const sameRow = target => target === null || target.height === 0 || Math.abs(target.top - layout.send.top) <= 6
+    return { name: entry.name, singleRow: sameRow(layout.model) && sameRow(layout.permission), layout }
+  })
+const rowFailures = rowChecks.filter(entry => !entry.singleRow)
+
 // 4. Comparison pages + index.
 const variants = VARIANTS.filter(agent => agent !== 'unloaded')
 const htmlEscape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -189,7 +248,7 @@ section{max-width:1320px;margin:0 auto}</style></head><body><section>
 <h1>${agent} · 修改前 / 修改后</h1>
 <p>两边都是本仓库真实组件 + 同一份 fake store（同一个 agent、同一个选择、同一份目录），只有待审代码不同。主题：${theme}。</p>
 <h2>收起状态</h2><div class="grid">${img(`before/${agent}/closed-${theme}-1280`, '修改前 · 桌面')}${img(`after/${agent}/closed-${theme}-1280`, '修改后 · 桌面')}</div>
-<h2>窄屏收起（360）</h2><div class="grid">${img(`before/${agent}/closed-light-360`, '修改前 · 窄屏')}${img(`after/${agent}/closed-light-360`, '修改后 · 窄屏')}</div>
+<h2>手机画布（1080 宽，裁输入区）</h2><div class="grid">${img(`before/${agent}/closed-light-360`, '修改前 · 窄屏')}${img(`after/${agent}/closed-light-360`, '修改后 · 窄屏')}</div>
 <h2>选择器打开</h2><div class="grid">${img(`before/${agent}/menu-${theme}-1280`, '修改前 · 点开 agent 底座')}${img(`after/${agent}/root-${theme}-1280`, '修改后 · 根菜单（模型 / 推理等级 / 智能体 / 高级）')}</div>
 ${captured.some(entry => entry.name === `after/${agent}/mode-light-360`) ? `<h2>权限座位：agent mode（360）</h2><div class="grid">${img(`after/${agent}/mode-light-360`, '修改后 · 原生权限选择器样式的 mode 菜单')}</div>` : ''}
 ${panes.length === 0 ? '' : `<h2>修改后的各轴列表</h2><div class="grid">${panes.map(pane => img(`after/${agent}/${pane}-light-1280`, `修改后 · ${pane}`)).join('')}</div>`}
@@ -218,6 +277,18 @@ const report = [
   ...narrow.map(entry => `| ${entry.width} | ${entry.side} | ${entry.inside} | ${entry.hittable} | ${entry.overlap} |`),
   '',
   failures.length === 0 ? 'PASS: the after composer keeps the send button visible and hittable.' : `FAIL: ${failures.length} narrow state(s) break the send button.`,
+  '',
+  '## Phone footer rows',
+  '',
+  '| shot | permission/model on the send line | tops (send / model / permission / trailing) |',
+  '| :--- | :--- | :--- |',
+  ...rowChecks.map(entry => {
+    const { layout } = entry
+    const top = target => target === null ? '-' : Math.round(target.top)
+    return `| ${entry.name} | ${entry.singleRow} | ${top(layout.send)} / ${top(layout.model)} / ${top(layout.permission)} / ${top(layout.trailing)} |`
+  }),
+  '',
+  rowFailures.length === 0 ? 'PASS: every phone composer keeps one footer row.' : `FAIL: ${rowFailures.length} phone composer(s) wrap the footer.`,
 ].join('\n')
 await writeFile(resolve(out, 'report.md'), report)
 process.stdout.write(report + '\n')
@@ -225,4 +296,4 @@ process.stdout.write(report + '\n')
 await browser.close()
 server.close()
 await rm(bundles, { recursive: true, force: true })
-if (failures.length > 0) process.exitCode = 1
+if (failures.length > 0 || rowFailures.length > 0) process.exitCode = 1
