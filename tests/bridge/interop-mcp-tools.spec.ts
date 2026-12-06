@@ -383,6 +383,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
       agent: {
         id: 'root-rollback',
         status: 'running',
+        session: { header: { agentPreset: 'acp' } },
         inbox: {
           nextStep,
           nextTurn,
@@ -413,6 +414,138 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
       header: { agentPreset: 'acp' },
       snapshotEvents: () => [{ type: 'agent-preset/selected', data: { agentPreset: 'standard' } }],
     })).toBe('standard')
+  })
+
+  // Regression: the deferral must never touch a plain chat session. `next-step` is
+  // the only wakeup source of `wait_agent` (its `waitForInput` reads `inbox.nextStep`
+  // alone), so parking a settlement in `nextTurn` while the native turn sits inside
+  // `wait_agent` makes the notice invisible until that turn ends — the reported
+  // incident. A native chat turn also needs no protection: unlike NTR, its
+  // `agent/pre-step` consumes `subagent-settled` as an ordinary step message.
+  it('never defers subagent-settled out of next-step for a non-NTR parent session', () => {
+    rememberLocalChild({
+      childId: 'child-native',
+      parentSessionId: 'root-native',
+      targetAgentId: 'mock',
+      generation: 1,
+      residency: 'live',
+    })
+    const msg = {
+      id: 'm-native-settled',
+      source: { kind: 'subagent-settled', senderSessionId: 'child-native', stopReason: 'completed' },
+      content: [{ type: 'text', text: 'Background subagent agent-1 finished.' }],
+    }
+    const sendCalls: unknown[] = []
+    // A live host `Session` has no `.events`: `sessionAgentPreset` folds the
+    // `agent-preset/selected` log through `seq` + `eventAt`, so these shapes are the
+    // ones that actually reach `SettlementDeferral` in production.
+    const buildAgent = (session: unknown) => {
+      const nextStep: unknown[] = [msg]
+      const nextTurn: unknown[] = []
+      return {
+        nextStep,
+        nextTurn,
+        agent: {
+          id: 'root-native',
+          status: 'running',
+          ...(session === undefined ? {} : { session }),
+          inbox: {
+            nextStep,
+            nextTurn,
+            remove: (id: string) => {
+              const idx = nextStep.findIndex(m => (m as { id?: string }).id === id)
+              if (idx < 0) return false
+              nextStep.splice(idx, 1)
+              return true
+            },
+            append: () => { sendCalls.push('append') },
+          },
+          send: (m: unknown, _target: string, _wakeup: boolean) => { sendCalls.push(m) },
+        },
+      }
+    }
+
+    const deferral = new SettlementDeferral({
+      consumeWaiting: () => false,
+      isTurnActive: () => true,
+    })
+
+    // A settled plain chat session, one whose only record is the creation header,
+    // a preset-less session, and an agent without a session at all: every one of
+    // them keeps the notice where the running turn — and `wait_agent` — sees it.
+    for (const session of [
+      { header: { agentPreset: 'standard' }, seq: 1, eventAt: () => undefined },
+      { header: { agentPreset: 'standard' }, seq: 0, eventAt: () => undefined },
+      { header: {}, seq: 0, eventAt: () => undefined },
+      undefined,
+    ]) {
+      const built = buildAgent(session)
+      deferral.onInboxInserted({ agent: built.agent, message: msg })
+      expect(built.nextStep).toEqual([msg])
+      expect(built.nextTurn).toEqual([])
+      expect(sendCalls).toEqual([])
+    }
+  })
+
+  it('defers subagent-settled to next-turn for a running NTR parent session, including a mid-life preset flip', () => {
+    rememberLocalChild({
+      childId: 'child-ntr',
+      parentSessionId: 'root-ntr',
+      targetAgentId: 'mock',
+      generation: 1,
+      residency: 'live',
+    })
+    const msg = {
+      id: 'm-ntr-settled',
+      source: { kind: 'subagent-settled', senderSessionId: 'child-ntr', stopReason: 'completed' },
+      content: [{ type: 'text', text: 'Background subagent agent-1 finished.' }],
+    }
+    // Header says `standard`, but the log records the switch to `acp`: the fold must
+    // win over the header, otherwise a pre-first-turn flip would silently escape the
+    // deferral and cancel the running ACP turn.
+    const flip = {
+      header: { agentPreset: 'standard' },
+      seq: 2,
+      eventAt: (i: number) => (i === 0
+        ? { type: 'session/end-seed', data: {} }
+        : { type: 'agent-preset/selected', data: { agentPreset: 'acp' } }),
+    }
+    for (const session of [{ header: { agentPreset: 'acp' } }, flip]) {
+      const nextStep: Array<typeof msg> = [msg]
+      const nextTurn: Array<typeof msg> = []
+      const sends: Array<{ message: unknown; target: string; wakeup: boolean }> = []
+      const deferral = new SettlementDeferral({
+        consumeWaiting: () => false,
+        isTurnActive: () => true,
+      })
+      deferral.onInboxInserted({
+        agent: {
+          id: 'root-ntr',
+          status: 'running',
+          session,
+          inbox: {
+            nextStep,
+            nextTurn,
+            remove: (id: string) => {
+              const idx = nextStep.findIndex(m => m.id === id)
+              if (idx < 0) return false
+              nextStep.splice(idx, 1)
+              return true
+            },
+          },
+          send: (m: typeof msg, target: 'next-turn' | 'next-step', wakeup: boolean) => {
+            sends.push({ message: m, target, wakeup })
+            if (target === 'next-turn') nextTurn.push(m)
+          },
+        },
+        message: msg,
+      })
+      expect(nextStep).toEqual([])
+      expect(nextTurn).toEqual([msg])
+      // The wakeup flag matters: the queued notice must start a turn even though the
+      // current one has not closed yet.
+      expect(sends).toEqual([{ message: msg, target: 'next-turn', wakeup: true }])
+    }
   })
 
   it('rejects delegate_task cleanly when persistence/query is unavailable or allowChatDelegate is turned off', async () => {

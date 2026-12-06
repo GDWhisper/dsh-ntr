@@ -8,9 +8,29 @@
  *    `next-turn` so `ReactLoopAgent.turn` finishes its current turn cleanly
  *    without triggering `reclaimChatPrompt` (`session/cancel`), then auto-starts
  *    the next turn with the settlement notice.
+ *
+ * WHY THE PARENT MUST BE A ROOT NTR SESSION: the move is not free. `next-step`
+ * is what a running host turn actually reads, and it is also the ONLY wakeup
+ * source of `wait_agent` (`dsh-tool-subagent-control` · `waitForInput` resolves
+ * on a new `agent.inbox.nextStep` id and ignores `nextTurn`). Deferring a notice
+ * that a native chat turn is waiting for therefore parks it in a list nothing
+ * reads until that turn ends: `wait_agent` stays blocked until its own timeout,
+ * and the settlement only reaches the model once the current turn is over and
+ * the next one begins. A plain chat session also has nothing to protect — its
+ * `agent/pre-step` accepts `subagent-settled` and its loop consumes the notice
+ * as an ordinary step message, so an immediate `next-step` steering is delivered
+ * at the next step boundary and cancels nothing. NTR is the opposite case: the
+ * preset guard deliberately lets the verified settlement through (see
+ * `isVerifiedInteropMessage` in `presets/acp/acp-guard.mjs`), so it reaches
+ * `AcpLlmAdapter` at that step boundary, is not a tool continuation, and is
+ * forwarded as a fresh prompt while the agent's ACP turn is still in flight —
+ * `claimTurn` answers `busy` and the turn is reclaimed with `session/cancel`.
+ * That interruption is exactly what step 2 exists to avoid.
  */
+import { sessionAgentPreset } from '../impl.ts'
 import type { InteropCallerAgentLike, InteropInboxMessageLike } from './interop-mcp-access.ts'
 import { localChildRegistry } from './registries.ts'
+import { ACP_PRESET_ID } from './state-paths.ts'
 
 export interface ExtractedSettledContent {
   readonly stopReason: string
@@ -92,6 +112,13 @@ export class SettlementDeferral {
 
     // 2. If root session A is still running its host turn (including continuation steps),
     // move `subagent-settled` to `next-turn` so A is not cancelled mid-turn.
+    // Only a root NTR session needs this, and only there is it safe: a plain chat
+    // session would just have the notice parked in a list its running turn never
+    // reads (see the class doc). The preset can only be picked before a session's
+    // first turn (`agent-preset/locked` afterwards), and `SessionLogLike` folds
+    // `agent-preset/selected` over the creation header, so that pre-first-turn
+    // choice is what this read sees.
+    if (sessionAgentPreset(agent.session) !== ACP_PRESET_ID) return
     const rootRunning = agent.status === 'running' || this.host.isTurnActive(agent.id)
     if (!rootRunning) return
     if (!agent.inbox.remove(message.id)) return
