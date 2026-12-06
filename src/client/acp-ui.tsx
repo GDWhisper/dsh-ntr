@@ -759,13 +759,31 @@ export function AcpShatterParts(props: { mode: 'out' | 'in' }) {
 // ---- Styles ----
 
 const STYLE = `
-.ntr-acp-cluster { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; flex-wrap: nowrap; }
+.ntr-acp-cluster { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; flex-wrap: nowrap;
+  /* The composer's control row is an inline-size container on the host
+     (InputBar.module.css). Cap the cluster against the row it actually has,
+     leaving room for the submit control and its gap:
+     the host pins the trailing group with 'flex: none', so an uncapped
+     max-content cluster pushes the send button past the card's edge on a
+     narrow screen (issue #42). 56px = 34px send circle + the row's 8px
+     compact gap + slack. The first declaration is the fallback for hosts
+     without container queries; the second only parses in browsers that
+     support container units. */
+  max-width: calc(100cqw - 56px); }
 /* The last chip is the cluster's fixed right-hand anchor: it never shrinks
    below its label, while the chips to its left absorb the squeeze. Before the
    lock that is the agent base; after it retires, the model / thought pair
    inherits the edge. Without this a long model name could compress the agent
    base into invisibility — the "selector disappeared" symptom. */
 .ntr-acp-cluster > .ntr-acp-chip:last-child { flex: none; }
+/* When the card itself is phone-sized the anchor may no longer fit beside the
+   submit control, and CSS cannot shrink one chip on behalf of another (flex
+   shrink is proportional to the flex base size). Let the anchor shrink too:
+   it keeps a truncated label, its menu and its tap target — better than a
+   clipped composer. */
+@container (max-width: 480px) {
+  .ntr-acp-cluster > .ntr-acp-chip:last-child { flex: 0 1 auto; }
+}
 /* The agent tag after the base retires. It rides the composer card's top edge:
    the overlay anchor is a zero-height absolute box at that edge, so translateY
    (-50%) puts half the tag above the card and half inside it — a nameplate
@@ -788,7 +806,7 @@ const STYLE = `
 .ntr-acp-tag-plate { position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; }
 .ntr-acp-tag-plate::before { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1, #fff)); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); }
 .ntr-acp-tag > .ntr-acp-chip.is-active > .ntr-acp-tag-plate::before { border-color: var(--dsw-alias-state-business-primary, #2563eb); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent); }
-.ntr-acp-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; max-width: 220px; font: inherit; font-size: 12px; line-height: 1.4; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; }
+.ntr-acp-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 220px; font: inherit; font-size: 12px; line-height: 1.4; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; }
 .ntr-acp-chip:hover { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
 .ntr-acp-chip.is-static { cursor: default; }
 .ntr-acp-chip.is-static:hover { background: var(--dsw-alias-bg-layer-2, #f3f4f6); }
