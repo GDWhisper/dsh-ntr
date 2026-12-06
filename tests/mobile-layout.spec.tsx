@@ -54,11 +54,11 @@ describe('mobile & dsh-Go responsive layout adaptation', () => {
     host.appendChild(anchor)
     document.body.appendChild(host)
     try {
-      const { container } = render(
+      render(
         <AcpMenu model={model} anchor={anchor} onPick={onPick} onClose={onClose} />,
         { container: host.appendChild(document.createElement('div')) },
       )
-      const menuEl = container.querySelector('.ntr-acp-menu') as HTMLElement
+      const menuEl = document.querySelector('.ntr-nselect-menu') as HTMLElement
       expect(menuEl.style.transform).toBe('')
 
       fireEvent(anchor, new Event('pointerdown', { bubbles: true }))
@@ -74,7 +74,7 @@ describe('mobile & dsh-Go responsive layout adaptation', () => {
   it('keeps stylesheet braces balanced, includes island & narrow rules, and avoids extra display:none !important', () => {
     expect((MOBILE_STYLE.match(/\{/g) ?? []).length).toBe((MOBILE_STYLE.match(/\}/g) ?? []).length)
     expect(MOBILE_STYLE).toContain('html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-acp-tag')
-    expect(MOBILE_STYLE).toContain('html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-acp-menu')
+    expect(MOBILE_STYLE).toContain('html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-nselect-menu')
     expect(MOBILE_STYLE).toContain('@media (max-width: 640px)')
     expect(MOBILE_STYLE).toContain('.ntr-permission-tool')
     expect(MOBILE_STYLE).toContain('100dvh')
@@ -120,13 +120,13 @@ describe('mobile & dsh-Go responsive layout adaptation', () => {
     const useSession = ((sel: (s: { running: boolean }) => unknown) => sel({ running: false })) as never
 
     const { container: c1 } = render(<AcpSessionControls acp={stubStore} sessionId="s2" useSession={useSession} />)
-    expect(c1.querySelector('.ntr-acp-cluster')?.getAttribute('data-dsh-adapt')).toBe('off')
+    expect(c1.querySelector('.ntr-nselect-trigger')?.getAttribute('data-dsh-adapt')).toBe('off')
 
     const { container: cTag } = render(<AcpComposerAgentTag acp={stubStore} sessionId="s1" useSession={useSession} />)
     expect(cTag.querySelector('.ntr-acp-tag')?.getAttribute('data-dsh-adapt')).toBe('off')
 
     const { container: c2 } = render(<AcpComposerMode acp={stubStore} sessionId="s1" useSession={useSession} />)
-    expect(c2.querySelector('label')?.getAttribute('data-dsh-adapt')).toBe('off')
+    expect(c2.querySelector('.ntr-nselect-trigger')?.getAttribute('data-dsh-adapt')).toBe('off')
 
     const { container: cBranch } = render(<AcpBranchAction acp={stubStore} sessionId="s1" useSession={useSession} host={() => null} />)
     expect(cBranch.querySelector('.ntr-branch-action')?.getAttribute('data-dsh-adapt')).toBe('off')

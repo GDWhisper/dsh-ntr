@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { agentModeTitle, agentModeVisible, modeInForce } from '../src/client/composer-mode.tsx'
+import { agentModeTitle, agentModeVisible, modeGlyphName, modeInForce } from '../src/client/composer-mode.tsx'
 import {
   acpSettingsDialogIsOpen,
   closeAcpSettingsDialog,
@@ -263,7 +263,7 @@ describe('the agent base retires after the first turn, locks the agent, and the 
 
   it('names the locked agent and says switching is closed', () => {
     const tag = agentTagChip('Pi', acp)
-    expect(tag.label).toBe('NTR · Pi')
+    expect(tag.label).toBe('NTR')
     expect(tag.title).toContain('锁定')
     expect(tag.title).toContain('不能切换')
     expect(tag.title).toContain('新建会话')
@@ -398,6 +398,20 @@ describe('a parked session row yields to the conversation pick, so a pre-switch 
     const route = describeRoute([agent], live, undefined, catalog, 'pi', pick)
     expect(route.modelId).toBe('pi@sonnet')
     expect(route.effortLabel).toBe('Low')
+  })
+
+  it('maps an agent mode vocabulary onto the native permission glyph set', () => {
+    // The four host glyphs are semantic: reading, writing, full access and
+    // review. ACP agents name their modes freely, so the map reads the common
+    // words and keeps workspace-write as the neutral default.
+    expect(modeGlyphName('read-only', 'Read only')).toBe('read-only')
+    expect(modeGlyphName('plan', 'Plan')).toBe('read-only')
+    expect(modeGlyphName('acceptEdits', 'Accept edits')).toBe('workspace-write')
+    expect(modeGlyphName('workspace-write', undefined)).toBe('workspace-write')
+    expect(modeGlyphName(undefined, 'Default')).toBe('workspace-write')
+    expect(modeGlyphName('bypassPermissions', 'Bypass permissions')).toBe('full-access')
+    expect(modeGlyphName('danger-full-access', undefined)).toBe('full-access')
+    expect(modeGlyphName('auto-review', undefined)).toBe('auto-review')
   })
 
   it('applies the same precedence to the mode select (modeInForce)', () => {

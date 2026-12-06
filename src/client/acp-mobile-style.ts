@@ -18,19 +18,15 @@ html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-acp-tag {
   position: static; top: auto; left: auto; transform: none;
   max-width: 100%; margin: 0 0 6px;
 }
-html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-acp-cluster {
-  flex-wrap: wrap;
-}
-html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-acp-cluster > .ntr-acp-chip:last-child {
-  flex: 0 1 auto;
-}
 html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-acp-chip {
   min-width: 0; max-width: 100%;
 }
-html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-acp-menu {
-  box-sizing: border-box;
-  position: static; bottom: auto; left: auto; transform: none !important;
-  width: 100%; max-height: 260px; margin-top: 6px;
+html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-nselect-trigger,
+html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-nselect-trigger.is-permission {
+  max-width: 100%;
+}
+html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-nselect-menu {
+  max-height: 60dvh;
 }
 html[data-dsh-go-island] .ntr-pending-dock,
 html[data-dsh-go-island] .ntr-released-banner,
@@ -42,13 +38,10 @@ html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-elicit-dock { max
 
 /* ---- Narrow mobile viewports ---- */
 @media (max-width: 640px) {
-  .ntr-acp-cluster { flex-wrap: wrap; }
-  .ntr-acp-cluster > .ntr-acp-chip:last-child { flex: 0 1 auto; }
   .ntr-acp-chip { max-width: 100%; min-width: 0; }
-  .ntr-acp-menu { box-sizing: border-box; width: min(360px, calc(100vw - 16px)); max-height: min(420px, 60dvh); }
+  .ntr-nselect-trigger { max-width: calc(100cqw - 56px); }
+  .ntr-nselect-trigger.is-permission { max-width: min(160px, calc(45cqw - 32px)); }
   .ntr-acp-subagent-menu { max-height: min(320px, 50dvh); }
-  .ntr-acp-menu-actions { flex-wrap: wrap; }
-  .ntr-acp-menu-item-label { min-width: 0; flex-shrink: 1; }
   .ntr-acp-view-head,
   .ntr-acp-subagents-row,
   .ntr-acp-tool-head,
@@ -86,18 +79,20 @@ html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-elicit-dock { max
 @media (pointer: coarse) {
   .ntr-acp-chip,
   .ntr-acp-subagent-trigger { min-height: 32px; }
+  .ntr-nselect-option,
+  .ntr-nselect-cell,
+  .ntr-nselect-action { min-height: 36px; }
   .ntr-permission-option,
   .ntr-permission-cancel,
   .ntr-elicit-option,
   .ntr-elicit-submit,
   .ntr-elicit-secondary,
   .ntr-elicit-quiet,
-  .ntr-acp-menu-item,
   .ntr-acp-more { min-height: 36px; }
 }
 
 @media (pointer: coarse) and (max-width: 640px) {
-  .ntr-acp-menu-search,
+  .ntr-nselect-search,
   .ntr-elicit-input { font-size: 16px; }
 }
 `

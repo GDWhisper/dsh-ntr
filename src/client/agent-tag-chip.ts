@@ -10,7 +10,7 @@ export function agentTagUsageAvailable(agent: Pick<AgentView, 'command' | 'args'
 
 export function agentTagChip(agentTitle: string, acp: AcpChatInjected['acp'], usageAvailable = false): { label: string; title: string } {
   return {
-    label: `NTR · ${agentTitle}`,
+    label: 'NTR',
     title: usageAvailable
       ? acp.label(
         `这条会话已锁定在 ${agentTitle}；点击查看 agy 账号用量。换 agent 请新建会话。`,
