@@ -31,6 +31,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { MOBILE_STYLE } from './acp-mobile-style.ts'
 import { TAG_AFFORDANCE_STYLE } from './agent-tag-affordance.ts'
 import { ELICITATION_STYLE } from './elicitation-style.ts'
+import { NATIVE_SELECT_STYLE } from './native-select-style.ts'
 import { useSyncExternalStore } from 'react'
 import type { AcpStore, UiState } from './store.ts'
 
@@ -435,12 +436,19 @@ export interface SessionListSource {
 
 // ---- The one open menu (composer overlay slot) ----
 
-/** Which picker the composer overlay is showing. */
+/** One drilled picker pane. */
 export type AcpMenuKind = 'agent' | 'model' | 'thought' | 'advanced'
+
+/**
+ * What the composer overlay is showing: the selector's root pane (the native
+ * two-level menu's first level) or one drilled axis. The root is not an axis —
+ * it only lists the cells the trigger's display logic made visible.
+ */
+export type AcpMenuTarget = 'root' | AcpMenuKind
 
 interface MenuState {
   sessionId: string
-  kind: AcpMenuKind
+  kind: AcpMenuTarget
   /** The control that opened the picker; the popup docks to it. */
   trigger?: HTMLElement
   /** Last pick failure, rendered inside the open picker (its own retry surface). */
@@ -454,8 +462,8 @@ function emitMenu(): void {
   for (const listener of [...menuListeners]) listener()
 }
 
-/** Toggle-style open: pressing the same chip twice closes its menu. */
-export function openAcpMenu(sessionId: string, kind: AcpMenuKind, trigger?: HTMLElement): void {
+/** Toggle-style open: pressing the same trigger twice closes its menu. */
+export function openAcpMenu(sessionId: string, kind: AcpMenuTarget, trigger?: HTMLElement): void {
   menuState = menuState !== null && menuState.sessionId === sessionId && menuState.kind === kind
     ? null
     : { sessionId, kind, ...trigger === undefined ? {} : { trigger } }
@@ -600,6 +608,8 @@ export function useSubagentDetailTarget(): SubagentDetailTarget | null {
 export interface AcpMenuItem {
   id: string
   label: string
+  /** Optional leading mark (an agent brand or a permission glyph). */
+  icon?: ReactNode
   detail?: string
   /** Current value (rendered with the accent + a check). */
   active?: boolean
@@ -759,13 +769,6 @@ export function AcpShatterParts(props: { mode: 'out' | 'in' }) {
 // ---- Styles ----
 
 const STYLE = `
-.ntr-acp-cluster { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; flex-wrap: nowrap; }
-/* The last chip is the cluster's fixed right-hand anchor: it never shrinks
-   below its label, while the chips to its left absorb the squeeze. Before the
-   lock that is the agent base; after it retires, the model / thought pair
-   inherits the edge. Without this a long model name could compress the agent
-   base into invisibility — the "selector disappeared" symptom. */
-.ntr-acp-cluster > .ntr-acp-chip:last-child { flex: none; }
 /* The agent tag after the base retires. It rides the composer card's top edge:
    the overlay anchor is a zero-height absolute box at that edge, so translateY
    (-50%) puts half the tag above the card and half inside it — a nameplate
@@ -788,7 +791,7 @@ const STYLE = `
 .ntr-acp-tag-plate { position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; }
 .ntr-acp-tag-plate::before { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1, #fff)); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); }
 .ntr-acp-tag > .ntr-acp-chip.is-active > .ntr-acp-tag-plate::before { border-color: var(--dsw-alias-state-business-primary, #2563eb); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent); }
-.ntr-acp-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; max-width: 220px; font: inherit; font-size: 12px; line-height: 1.4; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; }
+.ntr-acp-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 220px; font: inherit; font-size: 12px; line-height: 1.4; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; }
 .ntr-acp-chip:hover { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
 .ntr-acp-chip.is-static { cursor: default; }
 .ntr-acp-chip.is-static:hover { background: var(--dsw-alias-bg-layer-2, #f3f4f6); }
@@ -873,33 +876,6 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 .ntr-acp-seat-main { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ntr-acp-seat-sub { color: var(--dsw-alias-label-secondary, #6b7280); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ntr-acp-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.ntr-acp-tick { margin-left: auto; color: var(--dsw-alias-state-business-primary, #2563eb); }
-.ntr-acp-check { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 13px; height: 13px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 3px; font-size: 10px; line-height: 1; color: var(--dsw-alias-state-business-primary, #2563eb); }
-.ntr-acp-check.is-on { border-color: var(--dsw-alias-state-business-primary, #2563eb); }
-.ntr-acp-menu { position: absolute; bottom: calc(100% + 8px); left: 8px; z-index: 100; width: min(360px, 100%); max-height: min(420px, 60vh); display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16); font-size: 12px; overflow: hidden; }
-.ntr-acp-menu-head { padding: 8px 10px 6px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
-.ntr-acp-menu-title { flex: 1; }
-.ntr-acp-menu-spin { opacity: 0.5; }
-.ntr-acp-menu-note { padding: 0 10px 6px; font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); line-height: 1.5; }
-.ntr-acp-menu-error { margin: 0 10px 6px; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #b91c1c) 12%, transparent); color: var(--dsw-alias-state-error-primary, #b91c1c); font-size: 11px; }
-.ntr-acp-menu-search { margin: 0 10px 6px; padding: 5px 8px; font: inherit; font-size: 12px; color: inherit; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px; background: var(--dsw-alias-bg-layer-2, #f3f4f6); }
-.ntr-acp-menu-search:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 1px; }
-.ntr-acp-menu-hint { padding: 6px 10px 8px; font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); text-align: center; }
-.ntr-acp-menu-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 4px 10px 6px; }
-.ntr-acp-menu-actions .ntr-acp-menu-hint { flex: 1; min-width: 0; padding: 0; text-align: left; }
-.ntr-acp-menu-action { flex: none; font: inherit; font-size: 11px; padding: 3px 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px; background: none; color: var(--dsw-alias-label-secondary, #6b7280); cursor: pointer; }
-.ntr-acp-menu-action:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #0000000d); color: inherit; }
-.ntr-acp-menu-action:disabled { opacity: 0.45; cursor: default; }
-.ntr-acp-menu-body { overflow: auto; min-height: 0; flex: 1 1 auto; max-height: 240px; padding: 0 4px 6px; }
-.ntr-acp-menu-section { display: flex; flex-direction: column; padding-top: 4px; }
-.ntr-acp-menu-section-title { padding: 6px 8px 4px; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary, #6b7280); }
-.ntr-acp-menu-item { display: flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; text-align: left; padding: 6px 8px; border: none; border-radius: 6px; background: none; color: inherit; cursor: pointer; width: 100%; }
-.ntr-acp-menu-item:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
-.ntr-acp-menu-item:disabled { opacity: 0.45; cursor: default; }
-.ntr-acp-menu-item.is-active { font-weight: 600; }
-.ntr-acp-menu-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ntr-acp-menu-item-detail { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; text-align: right; }
-.ntr-acp-menu-empty { padding: 10px; text-align: center; color: var(--dsw-alias-label-secondary, #6b7280); }
 /* ---- ACP view tab ---- */
 .ntr-acp-view { display: flex; flex-direction: column; height: 100%; min-height: 0; font-size: 13px; line-height: 1.6; }
 .ntr-acp-view-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--dsw-alias-border-l2, #e5e7eb); font-size: 12px; color: var(--dsw-alias-label-secondary, #6b7280); }
@@ -1302,7 +1278,7 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remove rating"] {
 .ntr-tool-diff-text { overflow-x: auto; }
 .ntr-tool-inspect { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; margin: 4px 0 2px 4px; padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; cursor: pointer; }
 .ntr-tool-inspect:hover { background: var(--dsw-alias-interactive-bg-hover-solid); color: var(--dsw-alias-label-primary); }
-${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}
+${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}
 `
 
 let styleMounted = false

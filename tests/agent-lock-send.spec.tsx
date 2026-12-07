@@ -5,7 +5,8 @@ import { act, cleanup, render } from '@testing-library/react'
 import { FORM_MS, SHATTER_MS } from '../src/client/agent-lock-anim.ts'
 import { openAcpMenu, useAcpMenu } from '../src/client/acp-ui.tsx'
 import type { AcpSessionSnapshot } from '../src/client/acp-ui.tsx'
-import { AcpComposerAgentTag, AcpSessionControls, AcpSessionMenu } from '../src/client/session-controls.tsx'
+import { AcpComposerAgentTag, AcpSessionControls } from '../src/client/session-controls.tsx'
+import { AcpSessionMenu } from '../src/client/session-menu.tsx'
 import { AcpStore } from '../src/client/store.ts'
 import type { AgentView } from '../src/protocol.ts'
 
@@ -84,7 +85,7 @@ describe('send-time agent base to edge tag transition', () => {
     )
 
     // Before send: agent base chip is visible; no edge tag yet.
-    expect(container.querySelector('.ntr-acp-cluster')?.textContent).toContain('NTR · Pi')
+    expect(container.querySelector('.ntr-nselect-trigger [data-agent-icon="pi"]')).not.toBeNull()
     expect(container.querySelector('.ntr-acp-tag')).toBeNull()
 
     // User sends: DSH adds pendingSubmission synchronously before running flips or host answers.
@@ -101,8 +102,13 @@ describe('send-time agent base to edge tag transition', () => {
     act(() => {
       vi.advanceTimersByTime(SHATTER_MS)
     })
-    expect(container.querySelector('.ntr-acp-cluster')).toBeNull()
+    expect(container.querySelector('.ntr-nselect-trigger')).toBeNull()
+    // The tag is the only surface that names the locked agent, so it keeps the
+    // readable `NTR · <agent>` text and never trades the name for a mark (a
+    // custom roster entry would fall back to the generic robot and read as
+    // nothing). The selector and the root menu's agent row still carry icons.
     expect(container.querySelector('.ntr-acp-tag.is-forming')?.textContent).toContain('NTR · Pi')
+    expect(container.querySelector('.ntr-acp-tag [data-agent-icon]')).toBeNull()
 
     // Host later finishes spawning and emits chat/agent-locked: must confirm without replaying.
     await act(async () => {
@@ -170,7 +176,7 @@ describe('send-time agent base to edge tag transition', () => {
     })
     expect(store.getSnapshot().chatPendingLock?.['s1']).toBeUndefined()
     expect(container.querySelector('.ntr-acp-tag')).toBeNull()
-    expect(container.querySelector('.ntr-acp-cluster')?.textContent).toContain('NTR · Pi')
+    expect(container.querySelector('.ntr-nselect-trigger [data-agent-icon="pi"]')).not.toBeNull()
 
     // Retry: a fresh send starts a fresh reveal ceremony.
     act(() => {
@@ -211,7 +217,7 @@ describe('send-time agent base to edge tag transition', () => {
     expect(store.getSnapshot().chatLockedAgent['s1']).toBeUndefined()
     expect(store.getSnapshot().chatPendingLock?.['s1']).toBeUndefined()
     expect(container.querySelector('.ntr-acp-tag')).toBeNull()
-    expect(container.querySelector('.ntr-acp-cluster')?.textContent).toContain('NTR · Pi')
+    expect(container.querySelector('.ntr-nselect-trigger [data-agent-icon="pi"]')).not.toBeNull()
 
     act(() => {
       session.set({ running: false, pendingSubmissions: [], blank: false })
@@ -270,7 +276,7 @@ describe('send-time agent base to edge tag transition', () => {
     })
     expect(store.getSnapshot().chatPendingLock?.['s1']).toBeUndefined()
     expect(container.querySelector('.ntr-acp-tag')).toBeNull()
-    expect(container.querySelector('.ntr-acp-cluster')?.textContent).toContain('NTR · Pi')
+    expect(container.querySelector('.ntr-nselect-trigger [data-agent-icon="pi"]')).not.toBeNull()
   })
 
   it('handles mismatched optimistic vs host agent without a third reveal when chat-list races ahead', async () => {
@@ -317,11 +323,11 @@ describe('send-time agent base to edge tag transition', () => {
       </>,
     )
 
-    const anchor = container.querySelector('.ntr-acp-chip') as HTMLElement
+    const anchor = container.querySelector('[data-ntr-selector="model"]') as HTMLElement
     act(() => {
-      openAcpMenu('s1', 'agent', anchor)
+      openAcpMenu('s1', 'root', anchor)
     })
-    expect(getByTestId('menu-state').textContent).toBe('agent')
+    expect(getByTestId('menu-state').textContent).toBe('root')
 
     act(() => {
       session.set({ running: false, pendingSubmissions: [{ requestId: 'req-1' }], blank: true })
@@ -351,7 +357,7 @@ describe('send-time agent base to edge tag transition', () => {
     // Switching back to idle s1 clears stale pending lock immediately.
     rerender(<AcpSessionControls acp={store} sessionId="s1" useSession={s1.useSession} />)
     expect(store.getSnapshot().chatPendingLock?.['s1']).toBeUndefined()
-    expect(container.querySelector('.ntr-acp-cluster')?.textContent).toContain('NTR · Pi')
+    expect(container.querySelector('.ntr-nselect-trigger [data-agent-icon="pi"]')).not.toBeNull()
 
     // Leaving ACP mode clears any pending lock too.
     act(() => {

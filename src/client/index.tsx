@@ -21,7 +21,8 @@ import { AcpStore, type RpcCall } from './store.ts'
 import { AcpSettingsSection } from './panel.tsx'
 import { AcpComposerMode } from './composer-mode.tsx'
 import { AcpContextMeter } from './context-meter.tsx'
-import { AcpComposerAgentTag, AcpSessionControls, AcpSessionMenu } from './session-controls.tsx'
+import { AcpComposerAgentTag, AcpSessionControls } from './session-controls.tsx'
+import { AcpSessionMenu } from './session-menu.tsx'
 import { AcpConversationView } from './acp-view.tsx'
 import { AcpSettingsDialog } from './settings-dialog.tsx'
 import { SaveGuardToast } from './save-guard-toast.tsx'
@@ -335,24 +336,14 @@ export function apply(ctx: Context): void {
     inject: () => ({ acp: store }),
   }, SubagentDetailDialog as unknown as SlotComponent<any>)), 'dsh-ntr: subagent detail overlay')
 
-  // The agent's OWN modes sit in the composer tool row — the seat the slot
-  // contract reserves for exactly this ("entries sit beside that chrome, never
-  // replace it"). They are a different layer from everything the host controls:
-  // this is HOW the agent works, not what it may touch.
-  ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-    name: 'conversation.input.left',
-    id: 'acp-mode',
-    order: 20,
-    // The id rides the injected face rather than the standard kit: the kit's
-    // top-level `sessionId` only exists in newer renderers, while the positional
-    // inject argument is the contract every version honors (see
-    // composer-mode.tsx).
-    inject: (sessionId: unknown) => chatFace(sessionId),
-    // The cast is the price of the slot map's published `.d.ts` dropping its
-    // `owner` field: the props contract is declared structurally in
-    // composer-mode.tsx, so the composed-props constraint cannot be met by type
-    // (see the note there). Runtime passes the real shares either way.
-  }, AcpComposerMode as unknown as SlotComponent<any>)), 'dsh-ntr: composer agent-mode control')
+  // The agent's OWN mode switch does NOT get a seat of its own: it takes the
+  // host composer's permission seat through the same ACP-mode claim that owns
+  // the model seat (see `createPermissionSeatClaim` below). That is the slot
+  // the native permission selector occupies, and the mode control's visual
+  // contract is exactly that selector; the adapter between the two is
+  // `composer-mode.tsx`. Registering it unconditionally in
+  // `conversation.input.left` as well would put two controls for one setting
+  // on screen.
 
   // The agent's OWN context occupancy in the composer's bottom info row
   // (`conversation.composer.dock` — the dock below the input card where the
@@ -773,6 +764,14 @@ export function apply(ctx: Context): void {
       permissionSeatDiag = `staged ${staged.sessionId} is ACP mode`
       permissionClaim ??= createPermissionSeatClaim({
         slots: ctx.slots as unknown as SeatSlots,
+        // The permission seat now renders the agent's own mode switch instead
+        // of the host Access mode. Same visual contract as the native
+        // permission selector; the data and the write path are the plugin's.
+        occupant: () => AcpComposerMode,
+        // Session-scoped seat: without the injected face the entry receives
+        // only the standard kit and the slot's error boundary abdicates it
+        // (same failure mode as the model seat above).
+        inject: (sessionId: unknown) => chatFace(sessionId),
         onDiag: (line) => { permissionSeatDiag = `staged ${staged.sessionId} · ${line}` },
       })
       permissionClaim.sync()

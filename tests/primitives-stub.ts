@@ -22,6 +22,42 @@ export function IconBranchOutlineMedium(): null {
   return null
 }
 
+// Native select kit glyphs: structural in unit tests (layout is CSS-tested),
+// so empty markers are enough for the composer specs to observe their seats.
+export function IconChevronDownOutlineRegular(): null {
+  return null
+}
+
+export function IconChevronRightOutlineRegular(): null {
+  return null
+}
+
+export function IconCheckOutlineRegular(): null {
+  return null
+}
+
+export function IconCloseFillRegular(): null {
+  return null
+}
+
+// Permission glyphs: structural only in unit tests (the components are
+// asserted by their seats, not their artwork).
+export function PermissionIconReadOnlyRegular(): null {
+  return null
+}
+
+export function PermissionIconWorkspaceWriteRegular(): null {
+  return null
+}
+
+export function PermissionIconFullAccessRegular(): null {
+  return null
+}
+
+export function PermissionIconAutoReviewRegular(): null {
+  return null
+}
+
 export function Tooltip(props: { label?: unknown; side?: unknown; children: ReactNode }): ReactNode {
   return createElement(
     'span',

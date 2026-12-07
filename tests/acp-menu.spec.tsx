@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 /**
- * The composer picker's in-menu search: threshold, scrolling long lists,
- * matching, Escape staging and the keyboard hop between the search box and the
- * rows. The component is mounted bare (no store, no provider); a null anchor
- * makes the placement effect a no-op.
+ * The native two-level picker shell: root cells drill into a pane, the text
+ * filter keeps NTR's matching rules, and pinned actions stay outside the radio
+ * list. Mounts bare (no store, no provider); a null anchor keeps placement a
+ * no-op while the portaled surface still renders.
  */
 
+import { useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -13,9 +14,34 @@ import {
   MENU_SEARCH_THRESHOLD,
   filterMenuSections,
 } from '../src/client/acp-menu.tsx'
-import type { AcpMenuItem, AcpMenuSection } from '../src/client/acp-ui.tsx'
+import type { AcpMenuKind, AcpMenuItem, AcpMenuSection } from '../src/client/acp-ui.tsx'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+/**
+ * jsdom has no layout: give the trigger and the portaled card real boxes so
+ * `useAnchoredPopup` can finish its first measurement (any other element keeps
+ * a 120x28 box, like the native trigger).
+ */
+function stubPopupGeometry(): void {
+  const box = (width: number, height: number, top: number): DOMRect => ({
+    width, height, top, left: 0, right: width, bottom: top + height, x: 0, y: top, toJSON: () => ({}),
+  }) as DOMRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('ntr-nselect-menu') ? box(240, 320, 200) : box(120, 28, 300)
+  })
+}
+
+/** A focusable trigger planted outside the component tree, like the real seat. */
+function mountAnchor(): HTMLButtonElement {
+  const anchor = document.createElement('button')
+  anchor.textContent = 'trigger'
+  document.body.appendChild(anchor)
+  return anchor
+}
 
 function items(count: number, overrides: (index: number) => Partial<AcpMenuItem> = () => ({})): AcpMenuItem[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -29,12 +55,13 @@ function section(id: string, rows: AcpMenuItem[], title?: string): AcpMenuSectio
   return { id, ...(title === undefined ? {} : { title }), items: rows }
 }
 
-function renderMenu(sections: AcpMenuSection[], onPick = vi.fn(), onClose = vi.fn()) {
+function renderMenu(sections: AcpMenuSection[], onPick = vi.fn(), onClose = vi.fn(), searchable?: boolean) {
   render(
     <AcpMenu
       model={{ title: 'Test menu', sections }}
       anchor={null}
       label={zh => zh}
+      {...searchable === true ? { searchable } : {}}
       onPick={onPick}
       onClose={onClose}
     />,
@@ -42,56 +69,50 @@ function renderMenu(sections: AcpMenuSection[], onPick = vi.fn(), onClose = vi.f
   return { onPick, onClose }
 }
 
-/** The same menu as an element, for tests that re-render while it stays open. */
-function menu(sections: AcpMenuSection[], onPick = vi.fn(), onClose = vi.fn()) {
-  return (
-    <AcpMenu
-      model={{ title: 'Test menu', sections }}
-      anchor={null}
-      label={zh => zh}
-      onPick={onPick}
-      onClose={onClose}
-    />
-  )
-}
-
-/** The menu's selectable rows; pinned rows render as actions, not rows. */
 function rows(): HTMLElement[] {
   return screen.queryAllByRole('menuitemradio').concat(screen.queryAllByRole('menuitemcheckbox'))
 }
 
-describe('AcpMenu search visibility', () => {
-  it(`shows the search box above ${MENU_SEARCH_THRESHOLD} rows`, () => {
-    renderMenu([section('s', items(MENU_SEARCH_THRESHOLD + 1))])
-    expect(screen.getByRole('searchbox', { name: '搜索菜单项' })).toBeTruthy()
-    expect(screen.getByPlaceholderText('搜索…')).toBeTruthy()
+describe('filterMenuSections', () => {
+  it('matches label, detail and id, and drops empty sections', () => {
+    const first = section('first', items(3, index => ({ id: `a-${index}`, label: `Alpha ${index}` })), 'First')
+    const second = section('second', [
+      { id: 'beta-row', label: 'Beta', detail: 'has a speedy detail' },
+      { id: 'needle-id', label: 'Gamma' },
+    ], 'Second')
+
+    const speedy = filterMenuSections([first, second], 'speedy')
+    expect(speedy).toHaveLength(1)
+    expect(speedy[0]?.items.map(item => item.id)).toEqual(['beta-row'])
+
+    expect(filterMenuSections([first, second], 'needle')[0]?.items.map(item => item.id)).toEqual(['needle-id'])
+    expect(filterMenuSections([first, second], 'alpha 2')[0]?.items.map(item => item.id)).toEqual(['a-2'])
+    expect(filterMenuSections([first, second], 'zzz')).toHaveLength(0)
   })
 
-  it('keeps short menus unchanged (no search box)', () => {
+  it('leaves pinned rows out of matching and returns the list unchanged for a blank query', () => {
+    const pinned: AcpMenuItem = { id: 'refresh', label: 'Refresh list', pinned: true }
+    const list = [section('s', [...items(2), pinned])]
+    expect(filterMenuSections(list, '')).toBe(list)
+    const filtered = filterMenuSections(list, 'model 1')
+    expect(filtered[0]?.items.map(item => item.id)).toEqual(['m-1', 'refresh'])
+  })
+})
+
+describe('AcpMenu search', () => {
+  it(`shows and focuses the box above ${MENU_SEARCH_THRESHOLD} rows`, () => {
+    renderMenu([section('s', items(MENU_SEARCH_THRESHOLD + 1))])
+    const input = screen.getByRole('searchbox', { name: '搜索菜单项' })
+    expect(screen.getByPlaceholderText('搜索…')).toBeTruthy()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('keeps short menus without a box, and forces one on request', () => {
     renderMenu([section('s', items(MENU_SEARCH_THRESHOLD - 1))])
     expect(screen.queryByRole('searchbox')).toBeNull()
-  })
+    cleanup()
 
-  it('shows the box when the model axis forces it, even below the threshold', () => {
-    // A narrowed model list still scrolls and is the menu people scan by name.
-    render(
-      <AcpMenu
-        model={{ title: 'Test menu', sections: [section('s', items(5))] }}
-        anchor={null}
-        searchable
-        label={zh => zh}
-        onPick={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    )
-    expect(screen.getByRole('searchbox')).toBeTruthy()
-  })
-
-  it('draws the line exactly at the threshold', () => {
-    const { rerender } = render(menu([section('s', items(MENU_SEARCH_THRESHOLD))]))
-    expect(screen.queryByRole('searchbox')).toBeNull()
-
-    rerender(menu([section('s', items(MENU_SEARCH_THRESHOLD + 1))]))
+    renderMenu([section('s', items(4))], vi.fn(), vi.fn(), true)
     expect(screen.getByRole('searchbox')).toBeTruthy()
   })
 
@@ -101,89 +122,22 @@ describe('AcpMenu search visibility', () => {
     expect(screen.queryByRole('searchbox')).toBeNull()
   })
 
-  it('focuses the search box once when the menu opens', () => {
-    renderMenu([section('s', items(MENU_SEARCH_THRESHOLD + 1))])
-    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
-  })
-
-  it('does not steal focus when the menu grows past the threshold while open', () => {
-    const { rerender } = render(menu([section('s', items(MENU_SEARCH_THRESHOLD - 1))]))
-    expect(screen.queryByRole('searchbox')).toBeNull()
-
-    rerender(menu([section('s', items(MENU_SEARCH_THRESHOLD + 1))]))
-    expect(screen.queryByRole('searchbox')).not.toBeNull()
-    expect(document.activeElement).not.toBe(screen.getByRole('searchbox'))
-  })
-
-  it('clears a leftover query when the menu shrinks below the threshold', () => {
-    const onPick = vi.fn()
-    const { rerender } = render(menu([section('s', items(MENU_SEARCH_THRESHOLD + 1))], onPick))
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Model 1' } })
-
-    rerender(menu([section('s', items(MENU_SEARCH_THRESHOLD - 1))], onPick))
-    expect(screen.queryByRole('searchbox')).toBeNull()
-    // Without the reset the old query would still filter the short list.
-    expect(rows().length).toBe(MENU_SEARCH_THRESHOLD - 1)
-
-    rerender(menu([section('s', items(MENU_SEARCH_THRESHOLD + 1))], onPick))
-    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('')
-  })
-})
-
-describe('AcpMenu long list', () => {
-  it('renders every row and leaves the scroll window to the body', () => {
-    const pinned: AcpMenuItem = { id: 'refresh', label: 'Refresh list', pinned: true }
-    const rowsInMenu = items(199, index => (index === 150 ? { active: true } : {}))
-    rowsInMenu.push(pinned)
-    renderMenu([section('s', rowsInMenu)])
-
-    // No truncation: the body scrolls, so the scrollbar reaches every row.
-    expect(rows()).toHaveLength(199)
-    expect(screen.getByRole('menu').className).toBe('ntr-acp-menu-body')
-    expect(screen.getByText('Model 150')).toBeTruthy()
-    expect(screen.getByText('Refresh list')).toBeTruthy()
-    expect(screen.getByText('共 199 项，输入关键词筛选')).toBeTruthy()
-  })
-})
-
-describe('AcpMenu query filtering', () => {
-  it('matches label, detail and id, and drops non-matching sections', () => {
-    const first = section('first', items(29, index => ({ id: `a-${index}`, label: `Alpha ${index}` })), 'First')
-    const second = section('second', [
-      { id: 'beta-row', label: 'Beta', detail: 'has a speedy detail' },
-      { id: 'needle-id', label: 'Gamma' },
-    ], 'Second')
-    renderMenu([first, second])
+  it('filters the rows and says so when nothing matches', () => {
+    renderMenu([section('s', items(31))])
     const input = screen.getByRole('searchbox')
-
-    fireEvent.change(input, { target: { value: 'speedy' } })
-    expect(rows().map(row => row.textContent)).toEqual(['Betahas a speedy detail'])
-
-    fireEvent.change(input, { target: { value: '#needle' } })
-    expect(rows()).toHaveLength(0)
-
-    fireEvent.change(input, { target: { value: 'needle' } })
-    expect(screen.getByText('Gamma')).toBeTruthy()
-    expect(screen.queryByText('First')).toBeNull()
-
-    fireEvent.change(input, { target: { value: 'alpha 3' } })
-    expect(screen.getByText('Alpha 3')).toBeTruthy()
-    expect(screen.queryByText('Alpha 4')).toBeNull()
-
+    fireEvent.change(input, { target: { value: 'Model 12' } })
+    expect(rows().map(row => row.textContent)).toEqual(['Model 12'])
     fireEvent.change(input, { target: { value: 'zzz' } })
+    expect(rows()).toHaveLength(0)
     expect(screen.getByText('没有匹配项')).toBeTruthy()
   })
 
-  it('filters every match and reports the match count', () => {
+  it('Enter picks the first available row, never a pinned action', () => {
+    const onPick = vi.fn()
     const pinned: AcpMenuItem = { id: 'refresh', label: 'Refresh list', pinned: true }
-    renderMenu([section('s', [...items(200), pinned])])
-    const input = screen.getByRole('searchbox')
-
-    fireEvent.change(input, { target: { value: 'model' } })
-    // Every match stays in the list; the body scrolls through them.
-    expect(rows()).toHaveLength(200)
-    expect(screen.getByText('Refresh list')).toBeTruthy()
-    expect(screen.getByText('匹配 200 项')).toBeTruthy()
+    renderMenu([section('s', [pinned, ...items(31)])], onPick)
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
+    expect(onPick).toHaveBeenCalledWith('m-0', 's')
   })
 })
 
@@ -195,14 +149,14 @@ describe('AcpMenu pinned actions', () => {
     pinned: true,
   }
 
-  it('renders a pinned row as an action outside the list and picks it on click', () => {
+  it('renders a pinned row as a footer action outside the radio list', () => {
     const onPick = vi.fn()
     renderMenu([section('s', [...items(3), pinned])], onPick)
 
-    const button = screen.getByRole('button', { name: 'Refresh list' })
-    const menu = screen.getByRole('menu')
-    expect(menu.contains(button)).toBe(false)
-    expect(menu.previousElementSibling).toBe(button.parentElement)
+    const button = screen.getByRole('menuitem', { name: 'Refresh list' })
+    const list = screen.getByRole('menu')
+    expect(list.contains(button)).toBe(false)
+    expect(button.parentElement?.className).toBe('ntr-nselect-footer')
     expect(button.getAttribute('title')).toBe('re-read the model list')
     expect(rows()).toHaveLength(3)
 
@@ -212,119 +166,163 @@ describe('AcpMenu pinned actions', () => {
 
   it('renders a probing pinned action as a disabled button', () => {
     renderMenu([section('s', [{ ...pinned, disabled: true }])])
-    expect(screen.getByRole('button', { name: 'Refresh list' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('menuitem', { name: 'Refresh list' }).hasAttribute('disabled')).toBe(true)
   })
 
-  it('shares one row with the total hint when both are present', () => {
-    renderMenu([section('s', [...items(MENU_SEARCH_THRESHOLD + 1), pinned])])
-    const hint = screen.getByText(`共 ${MENU_SEARCH_THRESHOLD + 1} 项，输入关键词筛选`)
-    const button = screen.getByRole('button', { name: 'Refresh list' })
-    expect(hint.parentElement).toBe(button.parentElement)
-    expect(hint.parentElement?.className).toBe('ntr-acp-menu-actions')
-  })
-
-  it('draws no action row when there is neither a hint nor a pinned action', () => {
+  it('draws no footer when there is neither a pinned action nor a hint', () => {
     renderMenu([section('s', items(3))])
-    expect(document.querySelector('.ntr-acp-menu-actions')).toBeNull()
+    expect(document.querySelector('.ntr-nselect-footer')).toBeNull()
   })
 })
 
-describe('AcpMenu keyboard', () => {
-  it('ArrowDown enters the list, ArrowUp from the first row returns to the box', () => {
-    renderMenu([section('s', items(31))])
-    const input = screen.getByRole('searchbox')
-    const list = rows()
-
-    fireEvent.keyDown(input, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(list[0])
-
-    fireEvent.keyDown(list[0] as HTMLElement, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(input)
-
-    fireEvent.keyDown(input, { key: 'ArrowDown' })
-    fireEvent.keyDown(list[0] as HTMLElement, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(list[1])
+describe('AcpMenu keyboard and dismissal', () => {
+  it('Escape closes a single-pane menu', () => {
+    const { onClose } = renderMenu([section('s', items(3))])
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('Enter in the search box picks the first available row', () => {
-    const onPick = vi.fn()
-    renderMenu([section('s', items(31))], onPick)
-    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
-    expect(onPick).toHaveBeenCalledWith('m-0', 's')
+  it('a pointerdown outside the panel closes it', () => {
+    const { onClose } = renderMenu([section('s', items(3))])
+    fireEvent(document.body, new Event('pointerdown', { bubbles: true }))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('Enter and ArrowDown never start on a pinned action', () => {
-    const onPick = vi.fn()
-    const pinned: AcpMenuItem = { id: 'refresh', label: 'Refresh list', pinned: true }
-    renderMenu([section('s', [pinned, ...items(31)])], onPick)
-    const input = screen.getByRole('searchbox')
-
-    fireEvent.keyDown(input, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(rows()[0])
-
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onPick).toHaveBeenCalledWith('m-0', 's')
+  it('Escape dismisses while focus is outside the card, and hands it back to the trigger', () => {
+    const anchor = mountAnchor()
+    const onClose = vi.fn()
+    try {
+      // No geometry stub: the card is still on its hidden pre-measurement
+      // frame, so focus cannot be inside it. The old surface listened on
+      // `document`; the rebuilt one only listened on the portaled card, which
+      // made this exact state undismissable.
+      render(<Harness anchor={anchor} onClose={onClose} />)
+      anchor.focus()
+      fireEvent.keyDown(anchor, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(anchor)
+    } finally {
+      anchor.remove()
+    }
   })
 
-  it('prefers a matching row over a pinned action when Enter is pressed', () => {
-    const onPick = vi.fn()
-    const pinned: AcpMenuItem = { id: 'refresh', label: 'Refresh list', pinned: true }
-    renderMenu([section('s', [pinned, ...items(31)])], onPick)
-    const input = screen.getByRole('searchbox')
-    fireEvent.change(input, { target: { value: 'Model 3' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onPick).toHaveBeenCalledWith('m-3', 's')
-  })
-
-  it('Enter skips a disabled first row and ignores an IME composition', () => {
-    const onPick = vi.fn()
-    renderMenu([section('s', items(MENU_SEARCH_THRESHOLD + 2, index => (index === 0 ? { disabled: true } : {})))], onPick)
-    const input = screen.getByRole('searchbox')
-
-    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
-    expect(onPick).not.toHaveBeenCalled()
-
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onPick).toHaveBeenCalledWith('m-1', 's')
-  })
-
-  it('Enter never activates a pinned row when the query matches nothing', () => {
-    const onPick = vi.fn()
-    const pinned: AcpMenuItem = { id: 'refresh', label: 'Refresh list', pinned: true }
-    renderMenu([section('s', [...items(31), pinned])], onPick)
-    const input = screen.getByRole('searchbox')
-
-    fireEvent.change(input, { target: { value: 'zzz' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onPick).not.toHaveBeenCalled()
-  })
-
-  it('Escape clears a non-empty query before it closes the menu', () => {
-    const { onClose } = renderMenu([section('s', items(31))])
-    const input = screen.getByRole('searchbox') as HTMLInputElement
-    fireEvent.change(input, { target: { value: 'Model 1' } })
-    expect(input.value).toBe('Model 1')
-
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(onClose).not.toHaveBeenCalled()
-    expect(input.value).toBe('')
-
-    fireEvent.keyDown(document, { key: 'Escape' })
+  it('Shift+Tab dismisses the menu like Escape', () => {
+    const { onClose } = renderMenu([section('s', items(3))])
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Tab', shiftKey: true })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
 
-describe('filterMenuSections', () => {
-  const pinned: AcpMenuItem = { id: 'refresh', label: 'Refresh list', pinned: true }
+function Harness(props: {
+  anchor?: HTMLElement | null
+  onPick?: (itemId: string, sectionId: string) => void
+  onClose?: () => void
+  onBack?: () => void
+}) {
+  const [pane, setPane] = useState<AcpMenuKind | undefined>(undefined)
+  return (
+    <AcpMenu
+      root={{
+        title: '模型与智能体',
+        cells: [
+          { kind: 'model', label: '模型', value: 'Pi-1' },
+          { kind: 'agent', label: '智能体', value: 'Pi' },
+        ],
+      }}
+      {...pane === undefined ? {} : {
+        paneKind: pane,
+        model: { title: '模型', sections: [section('model', items(3))] },
+      }}
+      anchor={props.anchor ?? null}
+      label={zh => zh}
+      onDrill={kind => { setPane(kind) }}
+      onBack={() => { props.onBack?.(); setPane(undefined) }}
+      onPick={props.onPick ?? vi.fn()}
+      onClose={props.onClose ?? vi.fn()}
+    />
+  )
+}
 
-  it('keeps pinned rows out of matching and drops empty sections', () => {
-    const sections = [
-      section('first', [{ id: 'alpha', label: 'Alpha' }], 'First'),
-      section('second', [pinned, { id: 'gamma', label: 'Gamma' }], 'Second'),
-    ]
-    const filtered = filterMenuSections(sections, 'gamma')
-    expect(filtered.map(entry => entry.id)).toEqual(['second'])
-    expect(filtered[0]?.items.map(item => item.id)).toEqual(['refresh', 'gamma'])
-    expect(filterMenuSections(sections, '')).toBe(sections)
+describe('AcpMenu root pane', () => {
+  it('lists one cell per visible axis and drills into the clicked one', () => {
+    const onClose = vi.fn()
+    render(<Harness onClose={onClose} />)
+
+    const cells = screen.getAllByRole('menuitem')
+    expect(cells).toHaveLength(2)
+    expect(cells[0]?.textContent).toBe('模型Pi-1')
+    expect(document.activeElement).toBe(cells[0])
+    expect(screen.queryByRole('searchbox')).toBeNull()
+
+    fireEvent.click(cells[0] as HTMLElement)
+    expect(screen.getByRole('menu').getAttribute('aria-label')).toBe('模型')
+    expect(rows()).toHaveLength(3)
+  })
+
+  it('Escape in a drilled pane returns to the root instead of closing', () => {
+    const onBack = vi.fn()
+    const onClose = vi.fn()
+    render(<Harness onBack={onBack} onClose={onClose} />)
+    fireEvent.click(screen.getAllByRole('menuitem')[0] as HTMLElement)
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(onBack).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    // The root is back with both cells.
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2)
+  })
+
+  it('hands the keyboard back to the cell that drilled in', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('menuitem')[1] as HTMLElement)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    const cells = screen.getAllByRole('menuitem')
+    expect(cells).toHaveLength(2)
+    expect(document.activeElement).toBe(cells[1])
+  })
+
+  it('does not take focus while the anchored popup is still on its hidden frame', () => {
+    // jsdom measures every box as 0x0, so `useAnchoredPopup` never lands a
+    // position: the element is frozen on the `visibility: hidden` frame that
+    // a browser refuses to focus. The focus pass must wait instead of moving
+    // the caret into an invisible card (where the browser would then drop it
+    // and never retry).
+    const anchor = mountAnchor()
+    try {
+      anchor.focus()
+      render(<Harness anchor={anchor} />)
+      expect(document.activeElement).toBe(anchor)
+    } finally {
+      anchor.remove()
+    }
+  })
+
+  it('focuses the first root cell only once the anchored popup has been placed', () => {
+    stubPopupGeometry()
+    const anchor = mountAnchor()
+    // A browser refuses to focus an element inside a `visibility: hidden`
+    // card; jsdom does not, so record the card's visibility at the moment
+    // focus lands instead. The pre-measurement frame must never take the
+    // root's one focus pass (the bug this pins was exactly that lost pass).
+    const visibilityAtFocus: string[] = []
+    const originalFocus = HTMLElement.prototype.focus
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+      const menu = this.closest<HTMLElement>('.ntr-nselect-menu')
+      if (menu !== null) visibilityAtFocus.push(menu.style.visibility)
+      originalFocus.call(this)
+    })
+    try {
+      render(<Harness anchor={anchor} />)
+      expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0])
+      expect(visibilityAtFocus).toEqual([''])
+    } finally {
+      anchor.remove()
+    }
+  })
+
+  it('does not draw a search box on the root even when the pane is large', () => {
+    render(<Harness />)
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    fireEvent.click(screen.getAllByRole('menuitem')[0] as HTMLElement)
+    expect(screen.queryByRole('searchbox')).toBeNull()
   })
 })

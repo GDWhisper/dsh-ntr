@@ -91,6 +91,18 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const IconChecklistOutlineRegular: ComponentType<IconProps> | undefined
   export const IconSparkleRegular: ComponentType<IconProps> | undefined
   export const IconInspectOutlineRegular: ComponentType<IconProps> | undefined
+  // The native select kit draws exactly the glyphs the host's own ModelSelect
+  // and PermissionSelect use: chevrons, a check marker and the search clear.
+  export const IconChevronDownOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconChevronRightOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconCheckOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconCloseFillRegular: ComponentType<IconProps> | undefined
+  // The native permission selector's four semantic glyphs (read / write /
+  // full access / auto review); modes map onto these by vocabulary.
+  export const PermissionIconReadOnlyRegular: ComponentType<IconProps> | undefined
+  export const PermissionIconWorkspaceWriteRegular: ComponentType<IconProps> | undefined
+  export const PermissionIconFullAccessRegular: ComponentType<IconProps> | undefined
+  export const PermissionIconAutoReviewRegular: ComponentType<IconProps> | undefined
 
   export const DisclosureRow: ComponentType<DisclosureRowProps> | undefined
   export const TextShimmer: ComponentType<TextShimmerProps> | undefined

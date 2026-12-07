@@ -1,19 +1,17 @@
 /**
- * ACP-native mode control for the conversation composer
- * (`conversation.input.left` — the seat the slot contract reserves for a small
- * native control).
+ * The agent's own mode switch, rendered in the host composer's permission seat
+ * (`conversation.input.permission`) with the native permission selector's
+ * look.
  *
- * THE TWO MODE CONTROLS NEVER SHARE A SCREEN (audit finding F27): the ACP-mode
- * gate that lets this entry render also occupies the host's Access mode seat
- * with a claim that renders nothing (`createPermissionSeatClaim` in
- * model-seat.tsx) — the host's write policy (仅可查看 / 工作区内修改 / 完全权限)
- * says nothing about an external agent process, so showing it next to an ACP
- * conversation only misleads. This select is therefore NOT "complementary" to
- * the Access mode: in the only conversation where it appears, the Access mode is
- * hidden and this IS the mode switch. What it switches is the agent's own
- * `session/set_mode` vocabulary (`plan`, `acceptEdits`, …). An ordinary
- * conversation renders nothing here at all — the entry is registered
- * unconditionally and gates itself (see `isAcp` below).
+ * WHY THIS SEAT: the host's Access mode (仅可查看 / 工作区内修改 / 完全权限)
+ * describes DSH's write policy and says nothing about an external agent
+ * process; an ACP conversation has its own `session/set_mode` vocabulary
+ * (`plan`, `acceptEdits`, …). The two controls therefore never share a screen
+ * (audit finding F27): the ACP-mode gate occupies the Access seat, and this is
+ * what stands there instead. Its position and visual chrome are the native
+ * permission selector's — 28px trigger, 13/20/500 label, caption chevron — while
+ * the OPTIONS, the precedence of "which mode is in force" and the write path
+ * stay exactly the plugin's own (see `modeInForce` / `agentModeVisible`).
  *
  * The host supplies the data by chat session id (`session/chat-list`), so the
  * control renders nothing until an ACP agent has actually run in this
@@ -21,8 +19,15 @@
  */
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import type { ComponentType, ReactNode } from 'react'
+import {
+  PermissionIconAutoReviewRegular, PermissionIconFullAccessRegular,
+  PermissionIconReadOnlyRegular, PermissionIconWorkspaceWriteRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { AcpSessionHook } from './acp-ui.tsx'
+import { AcpMenu } from './acp-menu.tsx'
+import { NativeSelectTrigger } from './native-select.tsx'
 import type { AcpStore } from './store.ts'
 
 /**
@@ -30,14 +35,15 @@ import type { AcpStore } from './store.ts'
  * the chat session id, like every other entry in this plugin) plus the
  * framework's session standard kit, of which only `useSession` is read.
  *
- * `conversation.input.left` declares no `owner` share — the composer bar calls
- * `renderSlot('conversation.input.left', {})` — so the ONLY props that exist are
- * the standard kit (session-scope `sessionId` + the bound `use<Name>` selector
- * hooks + `useProjection`/`inputActions`) and whatever our `inject` returns. The
- * session id deliberately rides the injected face rather than the standard kit:
- * the kit's top-level `sessionId` is a newer renderer addition, while the
- * positional inject argument (`binding.key`) is the contract every version in
- * play honors. Inventing a prop here is a render crash, not a silent undefined.
+ * `conversation.input.permission` declares an owner share (`locked`) but no
+ * data face of its own; the ACP-mode gate's claim installs this component with
+ * the same `chatFace(sessionId)` inject the model seat uses. The session id
+ * deliberately rides the injected face rather than the standard kit: the kit's
+ * top-level `sessionId` is a newer renderer addition, while the positional
+ * inject argument (`binding.key`) is the contract every version in play
+ * honors. `locked` stays unread on purpose — the host's composer lock is about
+ * the DSH access mode's write gate, not about the agent's own mode switch,
+ * whose writability is the plugin's `switching` flag.
  */
 export interface ComposerModeProps {
   /** Injected face: the chat session id this control belongs to. */
@@ -49,6 +55,47 @@ export interface ComposerModeProps {
 
 function useUi(acp: AcpStore) {
   return useSyncExternalStore(cb => acp.subscribe(cb), () => acp.getSnapshot())
+}
+
+type PermissionGlyph = ComponentType<{ className?: string; size?: number }> | undefined
+
+/**
+ * Pick the native permission glyph that matches an agent mode.
+ *
+ * The host's permission selector maps its own preset values to four glyphs;
+ * ACP modes are arbitrary agent-defined ids/names, so this maps the common
+ * vocabulary onto the same design set. Unknown modes keep the workspace-write
+ * glyph rather than inventing a fifth meaning; the label remains visible at
+ * desktop width and in the menu rows, so the glyph is never the only clue
+ * about which mode is selected (the narrow trigger says it in its title and
+ * accessible name instead).
+ */
+export type ModeGlyphName = 'read-only' | 'workspace-write' | 'full-access' | 'auto-review'
+
+/** The semantic glyph a mode's vocabulary maps onto; exported for its spec. */
+export function modeGlyphName(modeId: string | undefined, modeName: string | undefined): ModeGlyphName {
+  const text = `${modeId ?? ''} ${modeName ?? ''}`.toLowerCase()
+  if (/(full|bypass|danger|yolo|unrestricted)/.test(text)) return 'full-access'
+  if (/(auto.?review|review)/.test(text)) return 'auto-review'
+  if (/(read.?only|readonly|plan|ask|dry.?run)/.test(text)) return 'read-only'
+  return 'workspace-write'
+}
+
+const MODE_GLYPHS: Record<ModeGlyphName, PermissionGlyph> = {
+  'read-only': PermissionIconReadOnlyRegular,
+  'workspace-write': PermissionIconWorkspaceWriteRegular,
+  'full-access': PermissionIconFullAccessRegular,
+  'auto-review': PermissionIconAutoReviewRegular,
+}
+
+function modeGlyph(modeId: string | undefined, modeName: string | undefined): PermissionGlyph {
+  return MODE_GLYPHS[modeGlyphName(modeId, modeName)]
+}
+
+/** Render a permission glyph when this host ships the design set. */
+function ModeIcon(props: { modeId: string | undefined; modeName: string | undefined }): ReactNode {
+  const Icon = modeGlyph(props.modeId, props.modeName)
+  return Icon === undefined ? null : <Icon />
 }
 
 /**
@@ -114,6 +161,8 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
   // re-read whenever the running flag settles.
   const running = useSession(snapshot => snapshot.running)
   const [switching, setSwitching] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [anchor, setAnchor] = useState<HTMLElement>()
 
   useEffect(() => {
     void acp.loadChatSessions(dshSessionId)
@@ -122,25 +171,11 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
   const bound = ui.chatSessionsFor === dshSessionId ? ui.chatSessions : []
   // Prefer the live binding; a released one still describes the conversation.
   const target = bound.find(session => !session.released) ?? bound[0]
-  // ISOLATION — this entry is NOT inside the ACP-mode gate (`syncAcpMode` holds
-  // the model/permission seats, but `conversation.input.left` is registered
-  // unconditionally), so it must gate itself. The `defaultAgent` fallback below
-  // would otherwise put an ACP mode select into ORDINARY conversations: the
-  // agent id is plugin-global, so "an agent is configured" is not the same
-  // question as "this conversation is served by one". A live session is proof
-  // only while the host has not answered; an explicit `false` wins over the
-  // lingering row a preset switch leaves behind (see `agentModeVisible`).
+  // ISOLATION — this entry is not unconditionally registered any more (the ACP
+  // gate now installs it in the host's permission seat), but the guard stays:
+  // a lingering live session row survives a preset switch, and an explicit
+  // non-ACP verdict must still win.
   const isAcp = agentModeVisible(ui.acpMode[dshSessionId], target !== undefined)
-  // The agent this conversation is set up on, live session or not. Before the
-  // first message there is no session to read a mode list from, yet the user is
-  // already choosing the agent — and the mode is one of the things they may
-  // want to choose with it (user report, 2026-10-18: this control vanished on a
-  // conversation set up ahead of its first message).
-  //
-  // The `defaultAgent` fallback applies ONLY inside an ACP-mode conversation.
-  // Without that gate an ordinary chat would resolve an agent id it has nothing
-  // to do with and read ITS catalog — and reading a catalog can spawn a probe
-  // (user report, 2026-10-18: an unrelated agent showed up "已连接").
   const agentId = target?.agentId
     // A locked conversation belongs to this agent even when no session is live
     // (after a restart / agent stop). It must outrank the binding read and the
@@ -159,20 +194,22 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
     void acp.loadAgentCatalog(agentId)
   }, [acp, agentId, isAcp, target])
 
-  // The whole control is ACP-only: a lingering live session row survives a
-  // preset switch, so its `availableModes` are NOT a licence to render here.
-  // Without this guard an ordinary conversation kept an agent-mode select
-  // beside its native controls (reported as "the bottom bar lost its native
-  // capabilities").
-  if (!isAcp) return null
   const live = target?.modes?.availableModes ?? []
   // TWO sources, one list. A live session's `session/new` answer is the
   // authority on which modes exist and which is in force; the probed catalog
-  // carries the same list for the window before one exists (it is what the
-  // agent published on ITS throwaway session). A live session always wins.
+  // carries the same list for the window before one exists. A live session
+  // always wins.
   const modes = live.length > 0
     ? live
     : (catalog?.mode?.choices ?? []).map(choice => ({ id: choice.id, name: choice.name, description: choice.description }))
+  // A menu that outlives its list (a preset switch, a reload that dropped the
+  // session) must close rather than render an empty popup.
+  useEffect(() => {
+    if (modes.length === 0 || !isAcp) setOpen(false)
+  }, [isAcp, modes.length])
+  // The whole control is ACP-only: a lingering live session row survives a
+  // preset switch, so its `availableModes` are NOT a licence to render here.
+  if (!isAcp) return null
   if (modes.length === 0) return null
   // The mode IN FORCE: a live session is the authority, before one exists (or
   // while one is parked) the claims available are the pick this conversation
@@ -199,42 +236,49 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
     catalog?.mode?.currentValue ?? modes[0]?.id,
     shownDefault,
   )
+  const currentMode = modes.find(mode => mode.id === current)
+  const label = currentMode?.name ?? currentMode?.id ?? current
+  const title = agentModeTitle(agentId, acp)
 
   return (
-    <label
-      data-dsh-adapt="off"
-      style={{ display: 'inline-flex', alignItems: 'center', fontSize: 12 }}
-      // No visible "Agent mode" caption (user decision, 2026-10-17): the option
-      // labels are the agent's own mode names (Plan / Accept edits / …), which
-      // read as what they are on their own — a caption beside a single select
-      // only adds a second line of chrome to a control whose value already says
-      // it. The explanation stays in the tooltip for whoever goes looking.
-      title={agentModeTitle(agentId, acp)}
-    >
-      <select
-        aria-label={acp.label('agent 模式', 'agent mode')}
-        value={current}
+    <>
+      <NativeSelectTrigger
+        kind="permission"
+        selector="mode"
+        label={label}
+        icon={<ModeIcon modeId={currentMode?.id ?? current} modeName={label} />}
+        ariaLabel={acp.label(`agent 模式：${label}`, `agent mode: ${label}`)}
+        title={title}
+        open={open}
         disabled={switching}
-        onChange={event => {
-          const modeId = event.target.value
-          setSwitching(true)
-          void acp.setChatSessionMode(dshSessionId, modeId, agentId).finally(() => { setSwitching(false) })
+        onClick={(trigger) => {
+          setAnchor(trigger)
+          setOpen(value => !value)
         }}
-        style={{
-          font: 'inherit',
-          fontSize: 12,
-          padding: '2px 4px',
-          borderRadius: 6,
-          border: '1px solid var(--dsw-alias-border-l2, #d1d5db)',
-          background: 'transparent',
-          color: 'inherit',
-          maxWidth: 180,
-        }}
-      >
-        {modes.map(mode => (
-          <option key={mode.id} value={mode.id}>{mode.name ?? mode.id}</option>
-        ))}
-      </select>
-    </label>
+      />
+      {open && (
+        <AcpMenu
+          model={{
+            title: acp.label('agent 模式', 'agent mode'),
+            sections: [{
+              id: 'mode',
+              items: modes.map(mode => ({
+                id: mode.id,
+                label: mode.name ?? mode.id,
+                icon: <ModeIcon modeId={mode.id} modeName={mode.name} />,
+                active: mode.id === current,
+              })),
+            }],
+          }}
+          anchor={anchor}
+          onPick={(modeId) => {
+            setOpen(false)
+            setSwitching(true)
+            void acp.setChatSessionMode(dshSessionId, modeId, agentId).finally(() => { setSwitching(false) })
+          }}
+          onClose={() => { setOpen(false) }}
+        />
+      )}
+    </>
   )
 }

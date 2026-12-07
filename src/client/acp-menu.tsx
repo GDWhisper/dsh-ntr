@@ -1,73 +1,82 @@
 /**
- * The composer picker shell (`conversation.input.overlay`), split out of
- * `acp-ui.tsx` to stay within its size budget. It owns the popup's placement,
- * its dismissal gestures, and — for menus with more rows than a person can
- * scan — an in-menu search box. The list keeps every row and scrolls inside a
- * fixed-height body, so the scrollbar reaches the rows a query does not name.
+ * The composer picker shell (`conversation.input.overlay`) in the native DSH
+ * menu shape, split out of `acp-ui.tsx` to keep its size budget.
  *
- * The module is deliberately store-free: it imports only TYPES from
- * `acp-ui.tsx`, so `acp-ui.tsx` can re-export `AcpMenu` as a value without a
- * runtime import cycle. Bilingual copy arrives through the optional `label`
- * prop (the caller passes `acp.label`); the default resolves against the
- * browser locale so a bare mount (tests, a host without the locale service)
- * still renders one language.
+ * The shell owns presentation only: the two-level root (cells with a value and
+ * a right chevron) drilling into a list pane, the in-menu search, focus and
+ * dismissal. NTR's own decisions — which axes exist, what the rows say, what a
+ * pick writes — stay in `session-controls.tsx` / `menuFor` and arrive as the
+ * `root` / `model` props. That is the "reuse the UI, keep the display logic"
+ * split: the surface is the host's model-selector material, the content is
+ * exactly the plugin's existing menu model.
+ *
+ * A single-pane `model` without a `root` remains supported: the agent-mode
+ * control and the existing menu tests use it. Search appears above the
+ * threshold, or when the caller forces it (the model axis does — a narrowed
+ * list still scrolls and is the list people scan by name).
  */
 
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { AcpMenuItem, AcpMenuSection } from './acp-ui.tsx'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import type { AcpMenuKind, AcpMenuItem, AcpMenuSection } from './acp-ui.tsx'
+import {
+  NativeMenuAction, NativeMenuCell, NativeMenuError, NativeMenuGroup, NativeMenuList, NativeMenuOption,
+  NativeMenuSearch, NativeMenuStatus, NativeMenuSurface, handleNativeMenuKey, popupPlaced, popupStyle,
+  useAnchoredPopup,
+} from './native-select.tsx'
+import { placePopup } from './popup-placement.ts'
 
-/** Row count above which the picker grows its search box. */
+/** Row count above which a single-pane picker grows its search box. */
 export const MENU_SEARCH_THRESHOLD = 30
 
-/** Props of the picker shell rendered into `conversation.input.overlay`. */
+/** Compatibility export for the geometry tests: the pure placement rule. */
+export { placePopup as placeMenu }
+
+/** One root cell: the axis name, its value in force and the drill affordance. */
+export interface AcpRootCell {
+  kind: AcpMenuKind
+  label: string
+  value: ReactNode
+  title?: string
+}
+
+/** The root pane handed to the shell. */
+export interface AcpMenuRoot {
+  /** Accessible label of the popup. Not painted: the native root has no header. */
+  title: string
+  cells: readonly AcpRootCell[]
+}
+
+/** The drilled pane's content, unchanged from the existing menu model. */
+export interface AcpMenuModel {
+  title: string
+  note?: string
+  sections: readonly AcpMenuSection[]
+  error?: string
+  loading?: boolean
+}
+
+/** Props of the shell. `root` + `paneKind` and a bare `model` are alternatives. */
 export interface AcpMenuProps {
-  /** Menu model; `undefined` renders nothing (closed). */
-  model?: {
-    title: string
-    note?: string
-    sections: readonly AcpMenuSection[]
-    error?: string
-    loading?: boolean
-  }
-  /** The control that opened the menu; the popup docks above it (see `placeMenu`). */
+  /** Model-selector root; omitted for a single-pane picker. */
+  root?: AcpMenuRoot
+  /** Which drilled pane `model` describes; omitted while the root is shown. */
+  paneKind?: AcpMenuKind
+  /** The pane's content, or a standalone single-pane menu. */
+  model?: AcpMenuModel
+  /** The control that opened the popup; the card docks to it. */
   anchor?: HTMLElement | null
-  /**
-   * Force the search box on regardless of row count. The model axis passes
-   * this: even a narrowed list scrolls, and its rows are the ones people scan
-   * for a name.
-   */
+  /** Force the search box on regardless of row count. */
   searchable?: boolean
+  /** Root cell click: the caller switches the pane. */
+  onDrill?: (kind: AcpMenuKind) => void
+  /** Drill pane back: the caller returns to the root. */
+  onBack?: () => void
   onPick(itemId: string, sectionId: string): void
   onClose(): void
   /** Bilingual resolver (`acp.label`); the browser locale is the fallback. */
   label?: (zh: string, en: string) => string
-}
-
-/**
- * Pure popup placement, viewport coordinates: the menu docks with its right
- * edge under the trigger's, `gap`px above it — and only then clamps to the
- * viewport (flip below when the top has no room, slide left at the right edge).
- * Separated from the DOM measurement so the geometry stays testable.
- */
-export function placeMenu(
-  trigger: { left: number; right: number; top: number; bottom: number },
-  menu: { width: number; height: number },
-  viewport: { width: number; height: number; offsetLeft?: number; offsetTop?: number },
-  gap = 8,
-): { x: number; y: number } {
-  const vx = viewport.offsetLeft ?? 0
-  const vy = viewport.offsetTop ?? 0
-  const x = Math.min(
-    Math.max(vx + gap, trigger.right - menu.width),
-    Math.max(vx + gap, vx + viewport.width - menu.width - gap),
-  )
-  const above = trigger.top - menu.height - gap
-  let y = above >= vy + gap ? above : trigger.bottom + gap
-  if (y + menu.height > vy + viewport.height - gap) {
-    y = Math.max(vy + gap, vy + viewport.height - menu.height - gap)
-  }
-  return { x, y }
 }
 
 /** Case-insensitive substring match against the fields a picker row shows. */
@@ -98,313 +107,229 @@ export function filterMenuSections(
   return kept
 }
 
-/** Browser-locale fallback for the shell's bilingual pairs. */
-function browserLabel(zh: string, en: string): string {
-  if (typeof navigator === 'undefined') return zh
-  return /^zh\b/i.test(navigator.language) ? zh : en
+/** Browser-locale fallback for the bare mounts (tests, a host without locale). */
+function fallbackLabel(zh: string, en: string): string {
+  if (typeof navigator !== 'undefined' && /^zh/i.test(navigator.language)) return zh
+  return en
 }
 
-const NO_SECTIONS: readonly AcpMenuSection[] = []
-
 /**
- * The picker shell. It rides the composer's overlay anchor (the card's top
- * edge) — the seat the platform reserves for menus, so the popup is never
- * clipped by the card's own scrollport — and then docks itself to the control
- * that opened it (`anchor`): the seat or a chip is a dropdown trigger, and a
- * menu that materializes elsewhere on the card reads as "nothing happened".
+ * The picker shell.
  *
- * Long menus (more rows than {@link MENU_SEARCH_THRESHOLD}) grow a search box
- * above the list. Every row is rendered and the body scrolls; short menus keep
- * their previous appearance and behavior.
+ * Root pane: one cell per visible axis, in the native reading order (model,
+ * effort, agent, advanced). Drilled pane: either the searchable model/agent
+ * list or the effort/config rows, plus a footer for pinned actions so Enter
+ * never fires one by accident. The panel is portaled to the body and docked to
+ * its trigger, matching the native model selector's placement.
  */
-export function AcpMenu({ model, anchor, searchable: forceSearch, onPick, onClose, label = browserLabel }: AcpMenuProps) {
-  const rootRef = useRef<HTMLDivElement>(null)
-  const bodyRef = useRef<HTMLDivElement>(null)
-  const searchRef = useRef<HTMLInputElement>(null)
+export function AcpMenu(props: AcpMenuProps): ReactNode {
+  const label = props.label ?? fallbackLabel
+  const id = useId()
   const [query, setQuery] = useState('')
-  const queryRef = useRef('')
-  const didAutoFocus = useRef(false)
-  const setQueryValue = (next: string): void => {
-    queryRef.current = next
-    setQuery(next)
-  }
-  const sections = model?.sections ?? NO_SECTIONS
-  const open = model !== undefined
-  // `pinned` rows are fixed actions (e.g. "refresh the directory") and
-  // `disabled` rows are status lines: neither drives the search threshold nor
-  // `N items`.
-  const selectableTotal = useMemo(
-    () => sections.reduce(
-      (count, section) => count + section.items.filter(item => item.pinned !== true && item.disabled !== true).length,
-      0,
-    ),
-    [sections],
-  )
-  const showSearch = (forceSearch ?? selectableTotal > MENU_SEARCH_THRESHOLD) && selectableTotal > 0
-  // `useMemo` deps are exactly the section list and the query: the filter is
-  // pure, so a section only changes when one of them does.
-  const view = useMemo(() => {
-    const filtered = filterMenuSections(sections, query)
-    const matching = filtered.reduce(
-      (count, section) => count + section.items.filter(item => item.pinned !== true).length,
-      0,
-    )
-    return { sections: filtered, matching }
-  }, [sections, query])
-  // The row Enter / ArrowDown starts from: the first enabled entry. Pinned
-  // rows are fixed actions in the menu's action bar, never a pick target —
-  // Enter must not fire "refresh the directory" on a query the user narrowed.
-  const firstPick = useMemo(() => {
-    for (const section of view.sections) {
-      for (const item of section.items) {
-        if (item.pinned !== true && item.disabled !== true) {
-          return { item, sectionId: section.id }
-        }
-      }
-    }
-    return undefined
-  }, [view])
-  // Pinned rows are hoisted out of the list into the action bar above it: they
-  // are commands about the list (e.g. "re-read the model list"), not entries.
-  const pinnedActions = useMemo(() => {
-    const out: { item: AcpMenuItem; sectionId: string }[] = []
-    for (const section of view.sections) {
-      for (const item of section.items) {
-        if (item.pinned === true) out.push({ item, sectionId: section.id })
-      }
-    }
-    return out
-  }, [view])
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  // Which pane this mount has already placed focus in. `null` = none yet, so a
+  // single-pane mount (paneKind undefined) still runs its first focus pass.
+  const focusedPane = useRef<string | null>(null)
+  // The cell Escape / Shift+Tab left when it backed out of a drilled pane, so
+  // the root focus pass can hand the keyboard back to it.
+  const backTo = useRef<AcpMenuKind | null>(null)
+  const { menuRef, position } = useAnchoredPopup(true, props.anchor ?? undefined)
 
-  useLayoutEffect(() => {
-    const node = rootRef.current
-    if (node === null || model === undefined) return
-    const place = (): void => {
-      try {
-        const doc = document.documentElement
-        // In a `dsh-go.chat` panel island, CSS flows the picker inline inside
-        // the scrollable sheet so upward/viewport placement cannot clip it.
-        if (doc.hasAttribute('data-dsh-go-island') && doc.getAttribute('data-dsh-go-island-form') === 'panel') {
-          node.style.transform = ''
-          return
-        }
-        if (anchor === undefined || anchor === null || !anchor.isConnected) {
-          node.style.transform = ''
-          return
-        }
-        const menuRect = node.getBoundingClientRect()
-        const triggerRect = anchor.getBoundingClientRect()
-        const vv = window.visualViewport
-        const { x, y } = placeMenu(
-          triggerRect,
-          menuRect,
-          {
-            width: vv?.width ?? window.innerWidth,
-            height: vv?.height ?? window.innerHeight,
-            offsetLeft: vv?.offsetLeft ?? 0,
-            offsetTop: vv?.offsetTop ?? 0,
-          },
-        )
-        // Translate from wherever CSS parked the popup: the offset parent is
-        // the platform's zero-height overlay anchor, so plain left/top would
-        // need its exact geometry — measuring the delta needs none.
-        node.style.transform = 'none'
-        const base = node.getBoundingClientRect()
-        node.style.transform = `translate(${x - base.left}px, ${y - base.top}px)`
-      } catch { /* placement must never break the menu */ }
-    }
-    place()
-    window.addEventListener('resize', place)
-    window.visualViewport?.addEventListener('resize', place)
-    window.visualViewport?.addEventListener('scroll', place)
-    return () => {
-      window.removeEventListener('resize', place)
-      window.visualViewport?.removeEventListener('resize', place)
-      window.visualViewport?.removeEventListener('scroll', place)
-    }
-  }, [model, anchor])
+  const root = props.root
+  const model = props.model
+  // A bare `model` is a standalone single-pane picker (the agent-mode control
+  // and the legacy tests); the model selector always has a root.
+  const paneVisible = props.paneKind !== undefined || (root === undefined && model !== undefined)
+  const focusKey = props.paneKind ?? (root === undefined ? 'single' : 'root')
+  const total = model === undefined
+    ? 0
+    : model.sections.reduce((sum, section) => sum + section.items.filter(item => item.pinned !== true).length, 0)
+  const showSearch = model !== undefined && (props.searchable === true || total > MENU_SEARCH_THRESHOLD)
+  const view = model === undefined ? undefined : { ...model, sections: filterMenuSections(model.sections, query) }
+  const pinned = (view?.sections ?? []).flatMap(section => section.items
+    .filter(item => item.pinned === true)
+    .map(item => ({ item, sectionId: section.id })))
+  const empty = view !== undefined
+    && view.sections.every(section => section.items.every(item => item.pinned === true))
+
+  // A drilled pane replaces its trigger row; put focus somewhere useful. The
+  // root starts on its first cell (or the cell that drilled in when Escape
+  // came back), a searchable pane on the query box, and a plain pane on the
+  // checked row (the value in force) or its first row.
+  //
+  // The pass waits for `popupPlaced`: a portaled card is `visibility: hidden`
+  // until `useAnchoredPopup` has measured it, and the browser drops `focus()`
+  // on that hidden first frame. Marking `focusedPane` before the placement
+  // landed would spend the one pass and leave the keyboard on the trigger —
+  // while the native menu contract requires the root cell to take focus.
   useEffect(() => {
-    if (model === undefined) return
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      // Two-stage Escape: clear the query first, close only on the second one.
-      // A single branch, so a press can never both clear and close.
+    const menu = menuRef.current
+    if (menu === null) return
+    if (!popupPlaced(props.anchor, position)) return
+    if (focusedPane.current === focusKey) return
+    focusedPane.current = focusKey
+    if (focusKey === 'root') {
+      const cells = Array.from(menu.querySelectorAll<HTMLElement>('button[role="menuitem"]'))
+      const origin = backTo.current
+      backTo.current = null
+      const index = origin === null || root === undefined
+        ? -1
+        : root.cells.findIndex(cell => cell.kind === origin)
+      ;(index >= 0 ? cells[index] : cells[0])?.focus()
+      return
+    }
+    if (showSearch) {
+      searchRef.current?.focus()
+      return
+    }
+    const checked = menu.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not(:disabled)')
+    ;(checked ?? menu.querySelector<HTMLElement>('button[role="menuitemradio"]:not(:disabled)'))?.focus()
+  }, [menuRef, focusKey, showSearch, props.anchor, position, root])
+
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent): void => {
+      if (!(event.target instanceof Node)) return
+      if (menuRef.current?.contains(event.target) === true) return
+      if (props.anchor?.contains(event.target) === true) return
+      props.onClose()
+    }
+    document.addEventListener('pointerdown', closeOutside, true)
+    return () => { document.removeEventListener('pointerdown', closeOutside, true) }
+  }, [menuRef, props.anchor, props.onClose])
+
+  // Dismissal cannot live on the surface: focus is not guaranteed to be inside
+  // the portaled card (Tab leaves it, the trigger keeps it for the placement
+  // frame), and a keydown listener on the card only sees keys that already
+  // belong to it. The old popup listened on `document`; the rebuilt shell kept
+  // the handler on the card and so lost both Escape and Shift+Tab whenever
+  // focus sat elsewhere. This is the native menu contract: Escape and
+  // Shift+Tab leave a drilled pane first and otherwise close back to the
+  // trigger, which takes focus again. Both keys are consumed in the capture
+  // phase so a page-level Escape handler cannot fire behind an open menu.
+  const paneKind = props.paneKind
+  const onBack = props.onBack
+  const onClose = props.onClose
+  const anchor = props.anchor
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.isComposing || event.defaultPrevented) return
+      if (event.key !== 'Escape' && !(event.key === 'Tab' && event.shiftKey)) return
+      event.preventDefault()
       event.stopPropagation()
-      if (queryRef.current !== '') {
-        event.preventDefault()
-        setQueryValue('')
-        searchRef.current?.focus()
+      if (paneKind !== undefined && root !== undefined) {
+        backTo.current = paneKind
+        onBack?.()
         return
       }
       onClose()
+      anchor?.focus()
     }
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!(event.target instanceof Node)) return
-      if (rootRef.current?.contains(event.target)) return
-      // Clicking the composer card itself must not close the menu (the chips
-      // live there); everything else outside does. In a detached dsh-Go island,
-      // sibling chips live inside the shared island frame instead of [data-composer-card].
-      if (rootRef.current?.closest('[data-composer-card]')?.contains(event.target) === true) return
-      if (
-        rootRef.current?.closest('[data-dsh-go-island~="frame"]')?.contains(event.target) === true
-        && event.target instanceof Element
-        && event.target.closest('.ntr-acp-chip') !== null
-      ) return
-      onClose()
-    }
-    document.addEventListener('keydown', onKey, true)
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      document.removeEventListener('pointerdown', onPointerDown, true)
-    }
-  }, [model, onClose])
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => { document.removeEventListener('keydown', onKeyDown, true) }
+  }, [anchor, onBack, onClose, paneKind, root])
 
-  // Focus the box once per opening, not once per growth: a menu that crosses
-  // the threshold while open (e.g. a directory refresh) must not steal the
-  // caret from the control the user just used.
   useEffect(() => {
-    if (!open) {
-      didAutoFocus.current = false
-      setQueryValue('')
-      return
-    }
-    if (didAutoFocus.current) return
-    didAutoFocus.current = true
-    if (showSearch) searchRef.current?.focus()
-  }, [open])
-
-  // Shrinking below the threshold unmounts the box; a leftover query would
-  // keep filtering the list with no visible way to clear it.
-  useEffect(() => {
-    if (!showSearch && queryRef.current !== '') setQueryValue('')
+    if (showSearch) return
+    setQuery('')
   }, [showSearch])
 
-  if (model === undefined) return null
+  if (root === undefined && model === undefined) return null
 
-  const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'ArrowDown' && firstPick !== undefined) {
-      event.preventDefault()
-      bodyRef.current?.querySelector<HTMLButtonElement>('.ntr-acp-menu-item:not(:disabled)')?.focus()
-      return
-    }
-    // Enter activates the first available row, except while an IME is composing.
-    // With no match there is nothing to pick — never fall through to a pinned
-    // row (e.g. "refresh"), which would fire on a query the user just narrowed.
-    if (event.key === 'Enter' && event.nativeEvent.isComposing === false) {
-      if (query.trim() !== '' && view.matching === 0) return
-      if (firstPick === undefined) return
-      event.preventDefault()
-      onPick(firstPick.item.id, firstPick.sectionId)
-    }
+  const pickFirst = (): void => {
+    if (view === undefined) return
+    const first = view.sections.flatMap(section => section.items
+      .filter(item => item.pinned !== true && item.disabled !== true)
+      .map(item => ({ item, sectionId: section.id })))[0]
+    if (first !== undefined) props.onPick(first.item.id, first.sectionId)
   }
 
-  const onBodyKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-    const target = event.target
-    if (!(target instanceof HTMLElement) || !target.classList.contains('ntr-acp-menu-item')) return
-    const buttons = Array.from(
-      bodyRef.current?.querySelectorAll<HTMLButtonElement>('.ntr-acp-menu-item:not(:disabled)') ?? [],
-    )
-    const index = buttons.indexOf(target as HTMLButtonElement)
-    if (index < 0) return
-    event.preventDefault()
-    if (event.key === 'ArrowDown') {
-      buttons[(index + 1) % buttons.length]?.focus()
-      return
-    }
-    if (index > 0) {
-      buttons[index - 1]?.focus()
-      return
-    }
-    // First row: back to the search box when there is one, else wrap.
-    if (searchRef.current !== null) searchRef.current.focus()
-    else buttons[buttons.length - 1]?.focus()
+  // Arrow navigation only; dismissal is the document-level capture listener
+  // above (Escape / Shift+Tab must work while focus is outside the card).
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    handleNativeMenuKey(event)
   }
 
-  const hint = query.trim() === ''
-    ? label(`共 ${selectableTotal} 项，输入关键词筛选`, `${selectableTotal} items — type to filter`)
-    : label(`匹配 ${view.matching} 项`, `${view.matching} matches`)
-  // An empty list means no selectable rows; a menu with only pinned actions
-  // still shows its action bar, not a placeholder row.
-  const empty = view.sections.every(section => section.items.every(item => item.pinned === true))
-
-  return (
-    <div ref={rootRef} className="ntr-acp-menu">
-      <div className="ntr-acp-menu-head">
-        <span className="ntr-acp-menu-title">{model.title}</span>
-        {model.loading && <span className="ntr-acp-menu-spin" aria-hidden>…</span>}
-      </div>
-      {showSearch && (
-        <input
-          ref={searchRef}
-          type="search"
-          className="ntr-acp-menu-search"
-          aria-label={label('搜索菜单项', 'Search menu items')}
-          placeholder={label('搜索…', 'Search…')}
-          value={query}
-          onChange={(event) => { setQueryValue(event.target.value) }}
-          onKeyDown={onSearchKeyDown}
-        />
-      )}
-      {model.note !== undefined && <div className="ntr-acp-menu-note">{model.note}</div>}
-      {model.error !== undefined && <div className="ntr-acp-menu-error">{model.error}</div>}
-      {/* Outside the scrollport: the cap hint and the fixed actions must stay
-          visible without scrolling. Neither present → no line at all. */}
-      {(pinnedActions.length > 0 || showSearch) && (
-        <div className="ntr-acp-menu-actions">
-          {showSearch && <span className="ntr-acp-menu-hint">{hint}</span>}
-          {pinnedActions.map(({ item, sectionId }) => (
-            <button
-              key={`${sectionId}/${item.id}`}
-              type="button"
-              className="ntr-acp-menu-action"
-              disabled={item.disabled === true}
-              title={item.detail}
-              onClick={() => { onPick(item.id, sectionId) }}
-            >
-              {item.label}
-            </button>
+  const surface = (
+    <NativeMenuSurface
+      menuRef={menuRef}
+      id={`${id}-menu`}
+      style={props.anchor === undefined || props.anchor === null ? undefined : popupStyle(position)}
+      className={props.paneKind === undefined ? undefined : 'is-pane'}
+      onKeyDown={onMenuKeyDown}
+    >
+      {props.paneKind === undefined && root !== undefined && (
+        <div className="ntr-nselect-list" role="menu" aria-label={root.title}>
+          {root.cells.map(cell => (
+            <NativeMenuCell
+              key={cell.kind}
+              label={cell.label}
+              value={cell.value}
+              title={cell.title}
+              onClick={() => { props.onDrill?.(cell.kind) }}
+            />
           ))}
         </div>
       )}
-      <div ref={bodyRef} className="ntr-acp-menu-body" role="menu" aria-label={model.title} onKeyDown={onBodyKeyDown}>
-        {view.sections.map(section => {
-          // Pinned rows live in the action bar; a section left with none of
-          // its own rows would only render a title over blank space.
-          const visible = section.items.filter(item => item.pinned !== true)
-          if (visible.length === 0) return null
-          return (
-            <div key={section.id} className="ntr-acp-menu-section">
-              {section.title !== undefined && <div className="ntr-acp-menu-section-title">{section.title}</div>}
-              {section.note !== undefined && <div className="ntr-acp-menu-note">{section.note}</div>}
-              {visible.map(item => (
-                <button
-                  key={`${section.id}/${item.id}`}
-                  type="button"
-                  role={item.checkbox === true ? 'menuitemcheckbox' : 'menuitemradio'}
-                  aria-checked={item.active === true}
-                  className={`ntr-acp-menu-item${item.active === true ? ' is-active' : ''}`}
+      {paneVisible && model !== undefined && view !== undefined && (
+        <>
+          {showSearch && (
+            <NativeMenuSearch
+              inputRef={searchRef}
+              value={query}
+              placeholder={label('搜索…', 'Search…')}
+              ariaLabel={label('搜索菜单项', 'Search menu items')}
+              onChange={setQuery}
+              onSubmit={pickFirst}
+            />
+          )}
+          {model.loading === true && <NativeMenuStatus>{label('正在读取…', 'Loading…')}</NativeMenuStatus>}
+          {model.note !== undefined && <div className="ntr-nselect-note">{model.note}</div>}
+          {model.error !== undefined && <NativeMenuError text={model.error} />}
+          {pinned.length > 0 && (
+            <div className="ntr-nselect-footer">
+              {pinned.map(({ item, sectionId }) => (
+                <NativeMenuAction
+                  key={`${sectionId}/${item.id}`}
+                  label={item.label}
+                  detail={item.detail}
+                  title={item.detail}
                   disabled={item.disabled === true}
-                  onClick={() => { onPick(item.id, section.id) }}
-                >
-                  {item.dot !== undefined && <span className="ntr-acp-dot" style={{ background: item.dot }} aria-hidden />}
-                  {item.checkbox === true && (
-                    <span className={`ntr-acp-check${item.active === true ? ' is-on' : ''}`} aria-hidden>{item.active === true ? '✓' : ''}</span>
-                  )}
-                  <span className="ntr-acp-menu-item-label">{item.label}</span>
-                  {item.active === true && item.checkbox !== true && <span className="ntr-acp-tick" aria-hidden>✓</span>}
-                  {item.detail !== undefined && <span className="ntr-acp-menu-item-detail">{item.detail}</span>}
-                </button>
+                  onClick={() => { props.onPick(item.id, sectionId) }}
+                />
               ))}
             </div>
-          )
-        })}
-        {query.trim() !== '' && view.matching === 0 && (
-          <div className="ntr-acp-menu-empty">{label('没有匹配项', 'No matching items')}</div>
-        )}
-        {query.trim() === '' && empty && <div className="ntr-acp-menu-empty">—</div>}
-      </div>
-    </div>
+          )}
+          <NativeMenuList id={`${id}-rows`} ariaLabel={model.title}>
+            {view.sections.map(section => {
+              const rows = section.items.filter(item => item.pinned !== true)
+              if (rows.length === 0) return null
+              return (
+                <NativeMenuGroup key={section.id} label={section.title} note={section.note}>
+                  {rows.map(item => (
+                    <NativeMenuOption
+                      key={`${section.id}/${item.id}`}
+                      label={item.label}
+                      icon={item.icon}
+                      detail={item.detail}
+                      active={item.active}
+                      checkbox={item.checkbox}
+                      disabled={item.disabled === true}
+                      dot={item.dot}
+                      title={item.detail}
+                      onClick={() => { props.onPick(item.id, section.id) }}
+                    />
+                  ))}
+                </NativeMenuGroup>
+              )
+            })}
+            {query.trim() !== '' && total > 0 && view.sections.every(section => section.items.every(item => item.pinned === true))
+              && <NativeMenuStatus>{label('没有匹配项', 'No matching items')}</NativeMenuStatus>}
+            {query.trim() === '' && empty && <NativeMenuStatus>—</NativeMenuStatus>}
+          </NativeMenuList>
+        </>
+      )}
+    </NativeMenuSurface>
   )
+
+  return createPortal(surface, document.body)
 }

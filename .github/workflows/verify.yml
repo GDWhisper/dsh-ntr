@@ -1,0 +1,83 @@
+name: Verify
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify (size gate + build + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify
+        run: npm run verify
+
+  ui-snapshots:
+    name: "composer before/after (all agents)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The "before" half is the PR base (or main on a manual run). Both trees
+      # are bundled with the same React fixture and the same fake store, so the
+      # only variable is the composer code under review.
+      - name: Check out the base revision
+        id: base
+        run: |
+          BASE="${{ github.event.pull_request.base.sha }}"
+          if [ -z "$BASE" ]; then
+            git fetch --no-tags --depth=1 origin main
+            BASE="$(git rev-parse origin/main)"
+          else
+            git fetch --no-tags --depth=1 origin "$BASE"
+          fi
+          git worktree add "$RUNNER_TEMP/composer-base" "$BASE"
+          echo "sha=$BASE" >> "$GITHUB_OUTPUT"
+
+      - name: Install bundler and Playwright Chromium
+        run: |
+          npm install --no-save --no-package-lock esbuild@0.25.10 playwright@1.65.2
+          npx playwright install --with-deps chromium
+
+      - name: Capture before/after screenshots and check the control row
+        run: |
+          node tests/visual/capture.mjs \
+            --base "$RUNNER_TEMP/composer-base" \
+            --head . \
+            --out artifacts/composer
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: composer-before-after-${{ steps.base.outputs.sha }}
+          path: artifacts/composer
+          if-no-files-found: warn
+          retention-days: 30
