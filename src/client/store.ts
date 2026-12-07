@@ -23,6 +23,7 @@ import type { ChatForkOutcome } from "./store/fork.ts"
 import { reduceElicitationEvent } from "./store/elicitation.ts"
 import { removePendingRequest, syncPendingRequests, upsertPendingRequest } from "./store/pending.ts"
 import type { PendingPermission } from "./store/permission.ts"
+import { pendingPermissionFrom } from "./store/permission.ts"
 import { normalizeSaveGateStatus } from "./store/save-gate.ts"
 import type { AcpLogEntry, ChatTranscript, RpcCall, UiState } from "./store/state.ts"
 import { LOG_MAX_ENTRIES } from "./store/state.ts"
@@ -39,7 +40,7 @@ import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
-import type { AcpApprovalDeadlines, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
+import type { AcpApprovalDeadlines, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswers, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
 import { DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
 
@@ -952,9 +953,14 @@ export class AcpStore {
     }
   }
 
-  async respondPermission(requestId: string, optionId?: string): Promise<void> {
-    try { await this.call('permission/respond', { requestId, ...(optionId === undefined ? {} : { optionId }) }) }
-    catch (error) { this.flashError(error); throw error }
+  async respondPermission(requestId: string, optionId?: string, answers?: PermissionAnswers): Promise<void> {
+    try {
+      await this.call('permission/respond', {
+        requestId,
+        ...(optionId === undefined ? {} : { optionId }),
+        ...(answers === undefined ? {} : { answers }),
+      })
+    } catch (error) { this.flashError(error); throw error }
   }
   async respondElicitation(requestId: string, outcome: ElicitationOutcome): Promise<void> {
     try { await this.call('elicitation/respond', { requestId, ...outcome }) }
@@ -1403,23 +1409,8 @@ export class AcpStore {
         return this.loadAgentCatalog(event.agentId)
       }
       case 'permission/request': {
-        // Verbatim copy of the host's frame. The host decides what the ask is
-        // called (`toolName` / `reason`) and which options exist; deriving a
-        // title from `toolCall` here used to make the card say something the
-        // host never said.
-        const permission: PendingPermission = {
-          requestId: event.requestId,
-          sessionId: event.sessionId,
-          ...(event.dshSessionId === undefined ? {} : { dshSessionId: event.dshSessionId }),
-          toolName: event.toolName,
-          ...(event.reason === undefined ? {} : { reason: event.reason }),
-          options: event.options,
-          timeoutMode: event.timeoutMode,
-          ...(event.deadlineAt === undefined ? {} : { deadlineAt: event.deadlineAt }),
-          ...(event.askKind === undefined ? {} : { askKind: event.askKind }),
-          ...(event.questionTimeoutMode === undefined ? {} : { questionTimeoutMode: event.questionTimeoutMode }),
-          ...(event.autoOptionName === undefined ? {} : { autoOptionName: event.autoOptionName }),
-        }
+        // Verbatim copy of the host's frame — see `pendingPermissionFrom`.
+        const permission = pendingPermissionFrom(event)
         this.mutate({
           permissions: upsertPendingRequest(this.state.permissions, permission),
         })

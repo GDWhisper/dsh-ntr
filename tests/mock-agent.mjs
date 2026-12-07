@@ -233,6 +233,7 @@ import { Writable, Readable } from 'node:stream'
 import { appendFileSync } from 'node:fs'
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
 import { agyLateAnswer, agyLoadReplay, agyPrompt, sendOpeningToolCard } from './mock-agent-agy.mjs'
+import { askQuestion, cbTag, registerResolveHandler } from './mock-codebuddy-ask.mjs'
 
 const sessions = new Map()
 /**
@@ -601,6 +602,7 @@ const app = agent({ name: 'mock-acp-agent' })
     })
     return {}
   })
+  // The CodeBuddy question round-trip lives in `mock-codebuddy-ask.mjs`.
   .onRequest(methods.agent.session.prompt, async ctx => {
     const { sessionId } = ctx.params
     const imageBlocks = ctx.params.prompt.filter(part => part.type === 'image')
@@ -621,6 +623,7 @@ const app = agent({ name: 'mock-acp-agent' })
 
     const send = update => ctx.client.notify(methods.client.session.update, { sessionId, update })
     let permissionAnswer = 'none'
+    let cbAnswer
     const agyStop = await agyPrompt(send, sessionId, text, cancelPromise)
     if (agyStop !== false) return { stopReason: agyStop === true ? 'end_turn' : agyStop }
     // Stale-cancel swallow: a prompt inside the PREVIOUS cancel's cleanup window is answered from that cancel — no updates, no turn.
@@ -1669,6 +1672,8 @@ const app = agent({ name: 'mock-acp-agent' })
       permissionAnswer = response.outcome.outcome === 'selected' ? response.outcome.optionId : 'cancelled'
     }
 
+    if (text.includes('CBASK')) ({ permissionAnswer, cbAnswer } = await askQuestion(ctx.client, sessionId))
+
     await send({ sessionUpdate: 'tool_call_update', toolCallId: MAIN_CALL_ID, status: 'in_progress' })
     if (LONG_TOOL_TITLE) {
       // codebuddy rewrites titles mid-call: the raw command must never ride
@@ -1743,10 +1748,11 @@ const app = agent({ name: 'mock-acp-agent' })
     // emitted by ANY child, so it cannot prove the process changed. The pid can.
     const pidTag = text.includes('PIDTAG') ? ` PID:${String(process.pid)}` : ''
     const imgTag = imageBlocks.length > 0 ? ` images=${String(imageBlocks.length)}` : ''
-    await send({ sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: ` echo ${text} perm=${permissionAnswer}${pidTag}${imgTag}` } })
+    await send({ sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: ` echo ${text} perm=${permissionAnswer}${cbTag(cbAnswer)}${pidTag}${imgTag}` } })
     await send({ sessionUpdate: 'usage_update', used: 123, size: 1000 })
     return agyLateAnswer(sessionId)
   })
 
 const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin))
+registerResolveHandler(app, sessions)
 app.connect(stream)

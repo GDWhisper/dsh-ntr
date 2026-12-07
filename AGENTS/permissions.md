@@ -190,14 +190,22 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 
 ### 5.1 问题型 permission（`askKind: 'question'`）
 
-agy 把自己的固定选择题（「你选哪个方案」）放在 `session/request_permission` 里发，`toolCallId` 以 `interaction_` 开头。插件把它与工具审批区分开（`src/impl/permission.ts` · `permissionAskKind`；门禁 `src/bridge/question-ask.ts` · `questionAskKindOf` 只对 `isAntigravityAgent` 生效，读不出前缀一律 fail-open 回审批）：
+两个 agent 都把自己的选择题放在 `session/request_permission` 里发，但**答案通道不同**。插件把它与工具审批区分开：门禁只有 `src/bridge/question-ask.ts` · `questionAskKindOf` / `questionFormOf` 一处，按 agent 分派、互不影响，读不出结构一律 fail-open 回审批（`tests/impl/codebuddy-ask.spec.ts` + `tests/bridge/expired-ask.spec.ts` 钉住）。
 
-- **永不按 kind 优先级代答**：`pickAutoOption` 不参与（它会先挑 `allow_always`，对问题是错的答案）；到期取值只走 `pickQuestionDefault`（第一个 `optionId` 非空的选项，agent 原序）。
-- **独立窗口**：用 `elicitationTimeoutMs`，不看 `permissionTimeoutMode`；`0` = 不设限。
-- **独立到期轴** `questionTimeoutMode: 'cancel' | 'first'`（默认 `cancel`）：`cancel` 到期结算 `cancelled` 并留一条 notice「cancelled, not answered for you」；`first` 发送第一项并点名。窗口为 `0` 时 `first` 不触发，设置页同屏提示。
-- **委派会话**没有人类可答：`cancel` 时到达即结算 `cancelled`（不猜），`first` 按同一规则代答。
-- 帧上新增可选字段 `askKind` / `questionTimeoutMode` / `autoOptionName`（`permission/expired` 带 `askKind`）；审批帧一个字段都不加。
+- **agy**：`toolCallId` 以 `interaction_` 开头（`src/impl/permission.ts` · `permissionAskKind`），答案就是某个 `optionId`。
+- **CodeBuddy**（`codebuddy` / `cbc` + **`--acp` 旗标**，不是 `agy` / `opencode` 的裸 `acp` 子命令）：`_meta['codebuddy.ai/toolName']` 或 `rawInput.toolName` 是 `AskUserQuestion`，选项在 `rawInput.questions`（无能力声明时被 `DeferExecuteTool` 包一层，落在 `rawInput.params.questions`）。**它的 approval 选项 Always Allow / Allow / Reject 没有一个是答案**，所以卡上不渲染它们；答案是 `q_<i>` / 问题原文 → 标签的映射，经私有扩展 `_codebuddy.ai/resolveInterruption` 的 `answers` 送回（`src/impl/codebuddy-ask.ts` / `src/bridge/codebuddy-ask.ts`），结算成新的 `outcome: 'answered'`，而对 ACP 的响应**恒为 `cancelled`**（回 `allow` 会让 agent 当成「用户没回答」，实测）。
+- **永不按 kind 优先级代答**：`pickAutoOption` 不参与。agy 到期取 `pickQuestionDefault`（第一个 `optionId` 非空、agent 原序）；CodeBuddy 取 `pickCodebuddyDefault`，**只在恰好一个单选问题**时用它自己的第一项，多问 / 多选一律取消——替用户答第 1 题会让 agent 一直等剩下的。
+- **独立窗口** `elicitationTimeoutMs`（`0` = 不设限）；到期**先投递、后播报**，投递失败降级 `cancelled`（notice 绝不宣称一个 agent 没收到过的答案）。
+- **独立到期轴** `questionTimeoutMode: 'cancel' | 'first'`（默认 `cancel`）：`cancel` 结算 `cancelled` 并留一条 notice「cancelled, not answered for you」；`first` 发送第一项并点名。窗口为 `0` 时 `first` 不触发，设置页同屏提示。
+- **委派会话**没有人类可答：`cancel` 时到达即结算 `cancelled`（不猜），`first` 按同一规则代答；审计里 `answered` 与 `selected` 同计 autoAnswered，只有 `cancelled` 计 refused。
+- **答复入口唯一**：`AgentBridge.respondCodebuddyQuestion` → `answerCodebuddyQuestion`。`inflight` Set 是**唯一**互斥，在 `await` 前同步占位（ledger 条目在整个 await 期间都在，`has()` 挡不住双击），到期自动代答走同一个 `deliverStructuredAnswer` 共享它。交付失败**不结算**，条目保留可重试，错误回卡片。
+- **作答在途时谁都不能改判**：`/acp` RPC 面对带 `questions` 的 ask 传 `optionId` → `bad_payload`（否则会当 `selected` 把 `allow` 发给 agent）；`isAnswering` 期间取消 → `unknown_request`（否则卡片消失说「取消」，agent 却按用户答案继续）。取消本身（无 `optionId`）合法，那是卡片的取消键。到期侧同理：`expireAsk` **入口**就对 `inflight` 判定，`cancel` 档与自动代答档都不覆盖在途作答；那一跳若因在途而空转，`armExpiry` 按 1 s 重挂同档位，避免条目永久停在倒计时。
+- **到期 host 面必须在 ledger 条目建好之后装配**（`AgentBridge.handlePermissionRequest` 里 `host: this.expiredAskHost(requestId)`）：`isPending`、`inflight` 互斥、`armExpiry` 的重挂全部靠它注入的 `requestId`，漏传则三者一起静默失效且没有任何报错——这是本功能最容易被构造顺序吃掉的一处。`settleExpiredAsk` 的两条到达路径没有 ledger 条目，必须保持无参。
+- `answers` 的键必须是本题的 `q_<i>` 或问题原文，且**每题都要答**（少答一题即 `undefined`）；`__proto__` / `constructor` / `prototype` 一律拒绝——题干来自 agent，同样过这道守卫。这是拦截注入的边界，不只是形状检查。
+- 帧上新增可选字段 `askKind` / `questionTimeoutMode` / `autoOptionName` / `questions`（`permission/expired` 带 `askKind` / `reason`，后者的值是提问原文，因为 `permissionToolName` 只会说 `DeferExecuteTool`）；审批帧一个字段都不加。
 - 策略与窗口在询问开始时读一次，热改只影响下一次询问。
+
+**排查：CodeBuddy 会话里看不到提问卡，先看权限档。** `--permission-mode bypassPermissions`（用户自己的默认档）下模型手里根本没有 `AskUserQuestion` 工具，它会改用纯文本提问——这不是识别漏判，插件没有任何帧可接。反过来，`default` / `acceptEdits` 档才走上面这条通路。两者的区别只看**有没有 `permission/request` 帧**，不看对话里有没有问句。
 
 ## 代码索引
 
@@ -208,8 +216,8 @@ agy 把自己的固定选择题（「你选哪个方案」）放在 `session/req
 | 表单提问处理 | `src/bridge/elicitation-bridge.ts` · `handleBridgeElicitationRequest`；`src/impl/elicitation.ts` · `parseElicitationForm` / `validateElicitationOutcome` / `ElicitationLedger` / `elicitationRequestFrame` / `elicitationReplayFrames` |
 | 对话审批与表单卡 | `src/client/pending-dock.tsx` · `PendingDockShell` / `DeadlineBadge` / `useDeadlineClock`；`src/client/permission-dock.tsx` · `PermissionDock`；`src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/index.tsx` · `conversation.input.dock` 注册 |
 | 重连重放 | `src/impl.ts` · `permissionRequestFrame` / `permissionReplayFrames` / `elicitationRequestFrame` / `elicitationReplayFrames`；`src/index.ts` · `/api/acp/stream` |
-| 超时收场 | `src/bridge/expired-ask.ts` · `announceExpiredAsk` / `settleExpiredAsk`；`src/bridge/elicitation-bridge.ts` · `elicitationTimeoutMs` 到期逻辑；`src/impl.ts` · `pickAutoOption` / `pickQuestionDefault` |
-| 问题型 permission | `src/impl/permission.ts` · `permissionAskKind` / `AGY_QUESTION_TOOL_CALL_PREFIX`；`src/bridge/question-ask.ts` · `questionAskKindOf`；`src/protocol/ui.ts` · `QuestionTimeoutMode`；`src/client/permission-dock.tsx` · `PermissionAskCard`（问题形态）；`src/bridge/expired-ask.ts` · `permissionChatLine` / `expiredChatLine` |
+| 超时收场 | `src/bridge/expired-ask.ts` · `expireAsk` / `settleExpiredAsk` / `ExpiredAskInput`；`src/bridge/elicitation-bridge.ts` · `elicitationTimeoutMs` 到期逻辑；`src/impl.ts` · `pickAutoOption` / `pickQuestionDefault` |
+| 问题型 permission | `src/impl/permission.ts` · `permissionAskKind` / `AGY_QUESTION_TOOL_CALL_PREFIX`；`src/impl/codebuddy-ask.ts` · `codebuddyQuestionsOf` / `normalizeCodebuddyAnswers` / `pickCodebuddyDefault`；`src/bridge/question-ask.ts` · `questionAskKindOf` / `questionFormOf`；`src/bridge/codebuddy-ask.ts` · `answerCodebuddyQuestion` / `sendResolveInterruption`；`src/bridge/permission-ask.ts` · `buildPermissionAsk`；`src/protocol/ui.ts` · `QuestionTimeoutMode`；`src/client/permission-dock.tsx` · `PermissionAskCard`；`src/client/permission-question-card.tsx` · `PermissionQuestionCard`（结构化提问形态）；`src/bridge/expired-ask.ts` · `permissionChatLine` / `expiredChatLine` |
 | 期限与模式热改 | `src/bridge/settings-service.ts` · `approvalDeadlines` / `applyDeadlineTuning`；`src/bridge/agent-bridge.ts` · `applyApprovalDeadlines`；`src/impl.ts` · `validateApprovalDeadlines` / `validateApprovalDeadlineMs` / `validatePermissionTimeoutMode` / `validateQuestionTimeoutMode` |
 | 期限 UI | `src/client/panel/approval-deadlines-card.tsx` · `ApprovalDeadlinesCard` / `DeadlineModeBlock` / `DeadlineSliderBlock` / `QuestionExpiryBlock`；`src/client/store.ts` · `setApprovalDeadline` / `setApprovalTimeoutMode` / `setQuestionTimeoutMode` / `resetApprovalDeadlines` |
 | fs 围栏 | `src/bridge/agent-bridge.ts` · `handleFsWrite` / `guardFsPath`；`src/impl.ts` · `resolveFsPath` |

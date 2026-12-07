@@ -1037,6 +1037,24 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 .ntr-permission-warning { padding: 4px 8px; border-radius: 6px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 10%, transparent); color: var(--dsw-alias-state-warn-label, #b45309); font-size: 11px; word-break: break-word; }
 .ntr-permission-warning-option { font-weight: 600; }
 .ntr-permission-error { padding: 4px 8px; border-radius: 6px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #b91c1c) 12%, transparent); color: var(--dsw-alias-state-error-primary, #b91c1c); font-size: 11px; word-break: break-word; }
+/* ---- Structured question form (permission-question-card.tsx) ----
+   The choices of a CodeBuddy AskUserQuestion are NOT its approval options, so
+   they get their own list: full-width rows, one per label, description under it.
+   The dock above already caps the height and scrolls; a card must not scroll on
+   its own or the submit button would sit outside the visible area. */
+.ntr-question-block { display: flex; flex-direction: column; gap: 4px; }
+.ntr-question-index { font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); }
+.ntr-question-title { font-size: 12px; line-height: 1.5; word-break: break-word; }
+.ntr-question-header { margin-right: 6px; padding: 0 6px; border-radius: 5px; background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; }
+.ntr-question-options { display: flex; flex-direction: column; gap: 4px; }
+.ntr-question-option, .ntr-question-submit { display: flex; flex-direction: column; gap: 2px; font: inherit; font-size: 12px; line-height: 1.4; padding: 5px 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; white-space: normal; text-align: left; }
+.ntr-question-option:hover:not(:disabled), .ntr-question-submit:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
+.ntr-question-option:disabled, .ntr-question-submit:disabled { opacity: 0.5; cursor: default; }
+.ntr-question-option:focus-visible, .ntr-question-submit:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 2px; }
+.ntr-question-option.is-picked { border-color: var(--dsw-alias-state-business-primary, #2563eb); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 12%, transparent); font-weight: 600; }
+.ntr-question-option-label { word-break: break-word; }
+.ntr-question-option-desc { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; font-weight: 400; word-break: break-word; }
+.ntr-question-submit { align-items: center; border-color: var(--dsw-alias-state-business-primary, #2563eb); color: var(--dsw-alias-state-business-primary, #2563eb); font-weight: 600; }
 /* ---- Elicitation form dock (conversation.input.dock, elicitation-dock.tsx) ---- */
 ${ELICITATION_STYLE}
 /* ---- Released-session banner (conversation.input.dock, released-banner.tsx) ---- */

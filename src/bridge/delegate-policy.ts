@@ -40,7 +40,11 @@ export class AcpChildPolicyService {
       if (child === undefined) return
       const counts = this.senderAudits.get(owner.childId) ?? new Map<string, { autoAnswered: number; refused: number }>()
       const sender = counts.get(owner.senderSessionId) ?? { autoAnswered: 0, refused: 0 }
-      if (event.outcome.outcome === 'selected') {
+      // `selected` and `answered` both mean the plugin settled the ask on the
+      // user's behalf; only `cancelled` is a refusal. Counting `answered` as a
+      // refusal would report a delegated question as "refused" while its answer
+      // actually reached the agent.
+      if (event.outcome.outcome === 'selected' || event.outcome.outcome === 'answered') {
         child.autoAnswered += 1
         sender.autoAnswered += 1
       } else {

@@ -9,7 +9,7 @@
  */
 
 import type {
-  AcpEvent, PermissionAskKind, PermissionOptionView, PermissionTimeoutMode, QuestionTimeoutMode,
+  AcpEvent, PermissionAskKind, PermissionOptionView, PermissionQuestionView, PermissionTimeoutMode, QuestionTimeoutMode,
 } from '../protocol.ts'
 import { pendingReplayFrames } from './pending-request.ts'
 
@@ -174,6 +174,12 @@ export interface PendingPermissionFields {
   questionTimeoutMode?: QuestionTimeoutMode
   /** Only on a question ask that WILL be answered on expiry: the option the host will send. */
   autoOptionName?: string
+  /**
+   * Only on a question ask whose choices are NOT its approval options
+   * (CodeBuddy). Absent = read the answers off `options`, which is what
+   * Antigravity does and what every approval does.
+   */
+  questions?: PermissionQuestionView[]
 }
 
 /** One outstanding ask as a reconnecting client must be re-shown it. */
@@ -206,6 +212,7 @@ export function permissionRequestFrame(view: PendingPermissionView): AcpEvent {
     ...(view.askKind === undefined ? {} : { askKind: view.askKind }),
     ...(view.questionTimeoutMode === undefined ? {} : { questionTimeoutMode: view.questionTimeoutMode }),
     ...(view.autoOptionName === undefined ? {} : { autoOptionName: view.autoOptionName }),
+    ...(view.questions === undefined ? {} : { questions: view.questions }),
   }
 }
 

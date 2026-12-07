@@ -28,7 +28,12 @@
 
 ### 10.0.2 问题型权限卡（同座，`askKind: 'question'`）
 
-agy 的固定选择题与审批同一方法下发，`PermissionDock` 按 `askKind` 分形态：标题用提问原文（`reason`，缺失回 `toolName`），选项**单列**、点击即答，不显示工具名、不出现「Always / 永久允许」措辞；底部一行说明到期行为（`cancel` → 取消、不代答；`first` → 自动选「X」，X 用宿主给的 `autoOptionName`，浏览器不自己推）。倒计时取 `elicitationTimeoutMs`，与审批模式无关，所以审批处于 `wait` 档时问题卡仍显示倒计时。
+问题与审批同一方法下发，`PermissionDock` 按帧里有没有 `questions` 分两种形态——两者都**不显示工具名、不出现「Always / 永久允许」措辞**，倒计时都取 `elicitationTimeoutMs`（与审批模式无关，所以审批处于 `wait` 档时问题卡仍显示倒计时），底部都有一行说明到期行为（`cancel` → 取消、不代答；`first` → 自动选「X」，X 用宿主给的 `autoOptionName`，浏览器不自己推）。
+
+- **agy 形态**（无 `questions`）：`PermissionAskCard`。标题用提问原文（`reason`，缺失回 `toolName`），选项**单列**、点击即答——它的选项本身就是答案。
+- **结构化形态**（有 `questions`，CodeBuddy）：`PermissionQuestionCard`（`src/client/permission-question-card.tsx`）。**它的 approval 选项 Always Allow / Allow / Reject 一个都不渲染**，因为其中没有一个是答案；卡上按问题逐个渲染 `header` + 题干 + 标签（`description` 作次行），多问时每题前有「第 N / M 题」。**单击即答只在「恰好一个问题且单选」时成立**：多问或多选先攒草稿、必须显式 **Submit**，且所有问题都答完才解禁——替用户答第 1 题会让 agent 一直等剩下的；多选标签以数组提交。提交中按钮 `disabled`，失败就地显示在卡片里（`role="alert"`）且**条目保持待答**（可重试），与审批卡的 `catch` 契约相同。
+- **头部只放可扫读的标签**（单问「提问」/ 多问「N 个问题」）与倒计时：题干已在卡体里完整显示，再把 `permission.reason`（它就是第一题的原文）印一遍等于同一句话在卡里写两遍。
+- 设置页镜像（`MirrorQuestionForm`）用同一套规则与同一段头部标签——它是没有对话的那条询问**唯一**的答案面；它内联样式而非复用 dock 的 `.ntr-*` 类，因为设置页不加载那份 CSS。
 
 ### 10.1 释放横幅（`acp-released-banner`，同座）
 
@@ -58,7 +63,7 @@ agent 因配额拒绝本轮时，`conversation.input.dock` 的第三条目 `Quot
 | 主题 | 位置 |
 |---|---|
 | 共享 dock 壳体 | `src/client/pending-dock.tsx` · `PendingDockShell` / `DeadlineBadge` / `useDeadlineClock`；`src/client/store/pending.ts` · `pendingForSession` / `upsertPendingRequest` / `removePendingRequest` / `syncPendingRequests` |
-| 权限卡 | `src/client/permission-dock.tsx` · `PermissionDock` / `PermissionAskCard`；`src/client/store/permission.ts` · `permissionsForSession` / `deadlineRemainingLabel`；`src/client/index.tsx` · `acp-permissions` 注册处 |
+| 权限卡 | `src/client/permission-dock.tsx` · `PermissionDock` / `PermissionAskCard` / `questionExpiryLabel`；`src/client/permission-question-card.tsx` · `PermissionQuestionCard` / `questionNeedsSubmit` / `questionAnswersOf`；`src/client/store/permission.ts` · `permissionsForSession` / `deadlineRemainingLabel` / `pendingPermissionFrom`；`src/client/index.tsx` · `acp-permissions` 注册处 |
 | 表单提问卡 | `src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/elicitation-style.ts` · `ELICITATION_STYLE`；`src/client/store/elicitation.ts` · `elicitationsForSession` / `reduceElicitationEvent` / `buildElicitationContent`；`src/client/index.tsx` · `acp-elicitations` 注册处 |
 | 释放横幅 | `src/client/released-banner.tsx` · `ReleasedBanner` / `releasedBannerVisible`；`src/client/store/chat-sessions.ts` · `resumeChatSession`；`src/client/store/blocks.ts` · `withSessionReleased`；`src/client/index.tsx` · `acp-released-banner` 注册处 |
 | 限流横幅 | `src/client/quota-banner.tsx` · `QuotaBanner` / `quotaRefusalMessage`；`src/client/index.tsx` · `acp-quota-banner` 注册处；`src/bridge/shape.ts` · `agentRefusalDetail` / `snapshot` 的 `quotaRefusal` |

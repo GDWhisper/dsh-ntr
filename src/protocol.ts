@@ -34,6 +34,7 @@ export {
   effectiveWriteTextFileEnabled,
   findMcpServersError,
   isAntigravityCommand,
+  isCodeBuddyCommand,
   isOpenCodeCommand,
 } from './protocol/agent-def.ts'
 
@@ -82,9 +83,12 @@ export type {
 
 export type {
   AcpEvent,
+  PermissionAnswers,
   PermissionAskKind,
   PermissionOptionView,
   PermissionOutcome,
+  PermissionQuestionOptionView,
+  PermissionQuestionView,
 } from './protocol/events.ts'
 
 export type {

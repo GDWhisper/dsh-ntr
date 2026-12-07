@@ -4,7 +4,10 @@
  * `src/client/store.ts` (split plan P3a), which re-exports it unchanged.
  */
 
-import type { PermissionAskKind, PermissionOptionView, PermissionTimeoutMode, QuestionTimeoutMode } from "../../protocol.ts"
+import type {
+  AcpEvent, PermissionAskKind, PermissionOptionView, PermissionQuestionView, PermissionTimeoutMode,
+  QuestionTimeoutMode,
+} from "../../protocol.ts"
 import { pendingForSession } from "./pending.ts"
 
 /**
@@ -32,10 +35,48 @@ export interface PendingPermission {
   questionTimeoutMode?: QuestionTimeoutMode
   /** Only on a question ask that WILL be answered on expiry: the option the host will send. */
   autoOptionName?: string
+  /**
+   * Only on a question ask whose choices are NOT its approval options
+   * (CodeBuddy): the real choices, and the questions the answer must name.
+   * Absent = answer by `optionId`, as every approval and Antigravity question does.
+   */
+  questions?: PermissionQuestionView[]
 }
 
 /** Returned by {@link deadlineRemainingLabel} once the deadline has passed. */
 export const PERMISSION_DEADLINE_EXPIRED = 'expired'
+
+/**
+ * One `permission/request` frame as the card's state.
+ *
+ * A VERBATIM copy, deliberately: the host decides what the ask is called
+ * (`toolName` / `reason`), which options exist (order included), whether it
+ * carries a deadline, and — for a CodeBuddy question — which choices the answer
+ * really has. Deriving any of that here used to make the card say something the
+ * host never said.
+ *
+ * Lives beside the shape it builds rather than inline in the store's event
+ * switch: the store is under a hard line-count ratchet, and every field added
+ * to this frame would otherwise have to grow it.
+ */
+export function pendingPermissionFrom(
+  event: Extract<AcpEvent, { type: 'permission/request' }>,
+): PendingPermission {
+  return {
+    requestId: event.requestId,
+    sessionId: event.sessionId,
+    ...(event.dshSessionId === undefined ? {} : { dshSessionId: event.dshSessionId }),
+    toolName: event.toolName,
+    ...(event.reason === undefined ? {} : { reason: event.reason }),
+    options: event.options,
+    timeoutMode: event.timeoutMode,
+    ...(event.deadlineAt === undefined ? {} : { deadlineAt: event.deadlineAt }),
+    ...(event.askKind === undefined ? {} : { askKind: event.askKind }),
+    ...(event.questionTimeoutMode === undefined ? {} : { questionTimeoutMode: event.questionTimeoutMode }),
+    ...(event.autoOptionName === undefined ? {} : { autoOptionName: event.autoOptionName }),
+    ...(event.questions === undefined ? {} : { questions: event.questions }),
+  }
+}
 
 /**
  * The asks that belong to one DSH chat conversation. An ask without a

@@ -26,6 +26,7 @@
 import { useState } from 'react'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import { DeadlineBadge, PendingDockShell, useDeadlineClock } from './pending-dock.tsx'
+import { PermissionQuestionCard } from './permission-question-card.tsx'
 import { permissionsForSession } from './store.ts'
 import type { AcpStore, PendingPermission } from './store.ts'
 import type { PermissionOptionView } from '../protocol.ts'
@@ -76,7 +77,12 @@ export function PermissionDock({ acp, sessionId }: PermissionDockProps) {
       ariaLabel={acp.label('待处理的权限请求', 'Pending permission requests')}
     >
       {pending.map(permission => (
-        <PermissionAskCard key={permission.requestId} acp={acp} permission={permission} now={now} />
+        // A structured question is a FORM, not a list of approvals: its choices
+        // are not the approval options, so it gets its own card. Keyed the same
+        // way so switching shapes between frames cannot mix up state.
+        permission.questions === undefined
+          ? <PermissionAskCard key={permission.requestId} acp={acp} permission={permission} now={now} />
+          : <PermissionQuestionCard key={permission.requestId} acp={acp} permission={permission} now={now} />
       ))}
     </PendingDockShell>
   )

@@ -192,6 +192,25 @@ export function isOpenCodeCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): b
 }
 
 /**
+ * Whether a command+args tuple launches CodeBuddy's ACP server
+ * (`codebuddy --acp`).
+ *
+ * WHY the argument differs from the two above: `agy` / `opencode` take a bare
+ * `acp` SUBCOMMAND, CodeBuddy takes the `--acp` FLAG. Copying
+ * `args.includes('acp')` here would never match, and the gate would silently
+ * keep CodeBuddy on the approval pipeline forever.
+ *
+ * WHY two names: the CodeBuddy preset declares `executables: ['codebuddy',
+ * 'cbc']` (`state-paths.ts` · `AGENT_PRESETS`), so a user who configured the
+ * short alias would otherwise get the old behaviour back.
+ */
+export function isCodeBuddyCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): boolean {
+  const program = def.command.split(/[\\/]/).at(-1) ?? def.command
+  const bare = program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
+  return (bare === 'codebuddy' || bare === 'cbc') && (def.args ?? []).includes('--acp')
+}
+
+/**
  * Effective `fs.writeTextFile` capability advertised in `initialize`:
  * explicit per-agent override wins; otherwise Antigravity defaults to `false`
  * (keeping native diff output) and generic agents default to `true`.

@@ -134,6 +134,11 @@ export type AcpEvent =
       questionTimeoutMode?: QuestionTimeoutMode
       /** Only on a question ask that WILL be answered on expiry: the option the host will send. */
       autoOptionName?: string
+      /**
+       * Only on a question ask whose choices are NOT its approval options
+       * (CodeBuddy). Absent = read the answers off `options` as before.
+       */
+      questions?: PermissionQuestionView[]
     }
   | { type: 'permission/resolved'; requestId: string; sessionId: string; outcome: PermissionOutcome }
   /**
@@ -151,6 +156,12 @@ export type AcpEvent =
       /** Absent = `approval`; a question's expiry reads differently in the chat. */
       askKind?: PermissionAskKind
       toolCall: unknown
+      /**
+       * What the ask was about, when `toolCall` alone cannot say it — a
+       * CodeBuddy question's text lives in `rawInput.questions`, and
+       * `permissionToolName` would name the wrapper (`DeferExecuteTool`).
+       */
+      reason?: string
       /** How long the ask waited before the deadline fired. */
       timeoutMs: number
       /** What the plugin answered with. */
@@ -251,4 +262,48 @@ export interface PermissionOptionView {
   warning?: string
 }
 
-export type PermissionOutcome = { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }
+/** One choice inside a {@link PermissionQuestionView}. */
+export interface PermissionQuestionOptionView {
+  label: string
+  description?: string
+}
+
+/**
+ * One question an agent asked THROUGH the approval method.
+ *
+ * Antigravity's questions arrive as approval OPTIONS (their `optionId` is the
+ * answer). CodeBuddy's arrive as a structured form with none of the answers in
+ * `options` — the approval options are just Allow / Always Allow / Reject — so
+ * the real choices have to travel beside them, and the answer goes back over a
+ * private extension method instead of an `optionId`
+ * (docs/plan/codebuddy-question-asks.md §2.3).
+ */
+export interface PermissionQuestionView {
+  question: string
+  /** Short heading the agent offered for this question. */
+  header?: string
+  /** The agent accepts more than one answer. */
+  multiSelect?: boolean
+  options: PermissionQuestionOptionView[]
+}
+
+/**
+ * A structured answer to {@link PermissionQuestionView}: question key → chosen
+ * label(s). Keys are the agent's own (`q_0`, `q_1`, …) or the question text;
+ * CodeBuddy accepts either (measured, see the plan's evidence 4).
+ */
+export type PermissionAnswers = Record<string, string | string[]>
+
+/**
+ * How one ask was settled.
+ *
+ * `selected` is the approval vocabulary (and Antigravity's question answers —
+ * its answer IS an option). `answered` exists because a CodeBuddy question has
+ * NO answer among its approval options: the choice is a separate payload, and
+ * modelling it as "no answer" (`cancelled`) would make the one thing that
+ * happened inexpressible.
+ */
+export type PermissionOutcome =
+  | { outcome: 'selected'; optionId: string }
+  | { outcome: 'answered'; answers: PermissionAnswers }
+  | { outcome: 'cancelled' }

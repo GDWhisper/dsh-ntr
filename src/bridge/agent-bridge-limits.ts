@@ -48,6 +48,17 @@ export const STALE_START_KILL_BUDGET_MS = 2_000
 export const TEST_EXIT_GRACE_MS = 250
 
 /**
+ * How long an expiring ask waits before trying its deadline again, when a click
+ * happened to be delivering an answer at the exact moment it fired.
+ *
+ * WHY a retry exists at all: the deadline timer is one-shot, and the exchange it
+ * collided with can fail — leaving the entry pending with no timer left to
+ * settle it, which shows up as a card frozen on its countdown. Short, because
+ * the collision window is one network round-trip.
+ */
+export const APPROVAL_ANSWER_RETRY_MS = 1_000
+
+/**
  * The WHOLE host-shutdown budget for killing children, shared by every bridge
  * (bridges run concurrently, so this is the worst case for all of them, not
  * per bridge). One number, one deadline: `AgentBridge.shutdown` hands what is

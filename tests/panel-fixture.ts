@@ -453,11 +453,23 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           return ok({ idleRelease })
         }
         case 'permission/respond': {
-          const { requestId, optionId } = payload as { requestId: string; optionId?: string }
+          const { requestId, optionId, answers } = payload as {
+            requestId: string
+            optionId?: string
+            answers?: Record<string, string | string[]>
+          }
           const ask = pending.get(requestId)
           if (ask === undefined) return ok({ done: false })
           if (optionId !== undefined && !ask.options.some(option => option.optionId === optionId)) {
             throw new Error(`Unknown fixture permission option: ${optionId}`)
+          }
+          // A structured answer: the choices are NOT the approval options, so it
+          // settles as `answered` and the fixture validates against `questions`.
+          if (answers !== undefined) {
+            if (ask.questions === undefined) throw new Error('fixture: answers on an ask without questions')
+            const outcome: PermissionOutcome = { outcome: 'answered', answers }
+            await applyEvent({ type: 'permission/resolved', requestId, sessionId: ask.sessionId, outcome })
+            return ok({ done: true })
           }
           const outcome: PermissionOutcome = optionId === undefined ? { outcome: 'cancelled' } : { outcome: 'selected', optionId }
           await applyEvent({ type: 'permission/resolved', requestId, sessionId: ask.sessionId, outcome })

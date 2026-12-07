@@ -165,6 +165,22 @@ export {
   pickQuestionDefault,
 } from './impl/permission.ts'
 
+// ---- CodeBuddy questions (answered over a private extension, not `optionId`) ----
+
+export {
+  CODEBUDDY_META_NAMESPACE,
+  CODEBUDDY_QUESTION_LIMITS,
+  CODEBUDDY_QUESTION_TOOL,
+  CODEBUDDY_RESOLVE_METHOD,
+  CODEBUDDY_TOOL_NAME_META_KEY,
+  codebuddyAnswersFor,
+  codebuddyAskKindOf,
+  codebuddyQuestionsOf,
+  normalizeCodebuddyAnswers,
+  parseCodebuddyAnswers,
+  pickCodebuddyDefault,
+} from './impl/codebuddy-ask.ts'
+
 // ---- Shared pending human-input ledger ----
 
 export type { PendingRequestEntry, PendingRequestLedgerOptions } from './impl/pending-request.ts'

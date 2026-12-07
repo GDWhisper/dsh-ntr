@@ -8,21 +8,25 @@ import {
 } from '@agentclientprotocol/sdk'
 import {
   AcpError, ElicitationLedger, PermissionLedger, Transcript, childEnv, normalizeApprovalWindow,
-  normalizePromptUsage, parseCatalogOptions, permissionOptionWarning, permissionRequestFrame, pickQuestionDefault, randomUUID,
+  normalizeCodebuddyAnswers, normalizePromptUsage, parseCatalogOptions, permissionOptionWarning,
+  permissionRequestFrame, pickCodebuddyDefault, pickQuestionDefault, randomUUID,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
 import type { AcpTurnUsage, EventHub } from '../impl.ts'
 import {
   effectiveWriteTextFileEnabled,
-  type AcpAgentDef, type AcpReleaseCause, type AgentView, type PermissionOutcome, type PermissionOptionView, type PermissionTimeoutMode, type QuestionTimeoutMode, type SessionView,
+  isCodeBuddyCommand,
+  type AcpAgentDef, type AcpReleaseCause, type AgentView, type PermissionAnswers, type PermissionOutcome,
+  type PermissionOptionView, type PermissionTimeoutMode, type QuestionTimeoutMode, type SessionView,
 } from '../protocol.ts'
 import { PLUGIN_VERSION, isSingleSessionProtocolAgent, perSessionLaunchArgs, perSessionLaunchEnv, type BridgeScope } from './identity.ts'
 import type { BridgeState, BridgeTuning, SessionWorkspaceResolver, StartAttempt } from './types.ts'
 import { chatWorkspaceRoot, safeSpawnCwd } from './state-paths.ts'
 import { disposeChild, ensureAgentExecutable, findExecutable, trackAgentChild, waitForChildExit, windowsShimLaunch } from './process.ts'
 import { handleBridgeElicitationRequest } from './elicitation-bridge.ts'
-import { announceExpiredAsk, settleExpiredAsk, type ExpiredAskHost } from './expired-ask.ts'
-import { questionAskKindOf } from './question-ask.ts'
+import { armExpiry, settleExpiredAsk, type ExpiredAskHost, type ExpiryTimer } from './expired-ask.ts'
+import { answerCodebuddyQuestion, codebuddyClientCapabilities, type AgentRequest } from './codebuddy-ask.ts'
+import { buildPermissionAsk } from './permission-ask.ts'
 import {
   activeDrain,
   chunkTextOf,
@@ -101,6 +105,19 @@ export class AgentBridge {
   /** Inflight `session/load` resumes, shared so concurrent prompts don't double-resume. */
   private readonly resuming = new Map<string, Promise<LiveSession>>()
   readonly permissions = new PermissionLedger()
+  /**
+   * Question asks whose answers are IN FLIGHT to the agent (private RPC).
+   *
+   * `permissions.has` is not a guard for this: the entry stays in the ledger for
+   * the whole `await`, so two clicks would both pass it and both send. Claimed
+   * synchronously before the first byte leaves, released when the send settles.
+   */
+  private readonly answersInflight = new Set<string>()
+
+  /** Whether a structured answer for this ask is on its way to the agent. */
+  isAnswering(requestId: string): boolean {
+    return this.answersInflight.has(requestId)
+  }
   readonly elicitations = new ElicitationLedger()
   private readonly startupTimeoutMs: number
   /**
@@ -876,6 +893,12 @@ export class AgentBridge {
           terminal: false,
           elicitation: { form: {} },
           session: { configOptions: { boolean: {} }, compaction: {} },
+          // CodeBuddy asks its question tool through the APPROVAL method, and
+          // this flag only decides whether it calls the tool directly or wraps
+          // it in `DeferExecuteTool`. Both shapes are handled, so this is not a
+          // correctness switch — it keeps the tool name the human sees real.
+          // Sent to no other agent: a capability is a claim about the client.
+          ...(isCodeBuddyCommand(this.def) ? { _meta: codebuddyClientCapabilities() } : {}),
         },
         clientInfo: { name: 'dsh-ntr', title: 'DSH NTR', version: PLUGIN_VERSION },
       }),
@@ -1923,56 +1946,44 @@ export class AgentBridge {
     // bridge knobs; the pair then sticks even if settings rewrite mid-flight.
     const mode = session.permissionPolicy?.mode ?? this.permissionTimeoutMode
     const timeoutMs = session.permissionPolicy?.windowMs ?? this.permissionTimeoutMs
-    // A question is not an approval: it is never answered by kind priority,
-    // never settled on arrival, and it waits under the form-question window.
-    const askKind = questionAskKindOf(this.def, toolCall)
-    const question = askKind === 'question'
-    const questionMode = this.questionTimeoutMode
-    const windowMs = question ? this.elicitationTimeoutMs : timeoutMs
+    // The view — kind gate, questions, reason, options, deadline — is built in
+    // one pure step (`permission-ask.ts`), from values read ONCE here.
+    const ask = buildPermissionAsk({
+      def: this.def,
+      toolCall,
+      options,
+      mode,
+      timeoutMs,
+      elicitationTimeoutMs: this.elicitationTimeoutMs,
+      questionTimeoutMode: this.questionTimeoutMode,
+      ...(session.dshSessionId === undefined ? {} : { dshSessionId: session.dshSessionId }),
+      now: Date.now(),
+    })
+    const question = ask.expiry.askKind === 'question'
+    // One snapshot for every expiry path below: a hot settings write must never
+    // change what an already-armed deadline does.
+    const expiry = {
+      host: this.expiredAskHost(), session, mode, toolCall, options,
+      timeoutMs: ask.windowMs,
+      ...ask.expiry,
+    }
     // A delegated session has nobody to ask: settle at once under both
     // `cancel` and `first` rather than waiting for a human who does not exist.
     if (question && session.permissionPolicy !== undefined) {
-      return settleExpiredAsk(this.expiredAskHost(), session, mode, toolCall, options, 0, askKind, questionMode)
+      return settleExpiredAsk({ ...expiry, timeoutMs: 0 })
     }
     // 不等待（0）只属自动推进：请求到达即按那一档收场，不建 ledger 条目、不发卡
     // ——问都来不及问。超时中止没有这一档（它会立刻拒绝每一问，agent 在每个门口
     // 都停住），它的窗口最短是真实等待。
     if (!question && mode === 'auto' && timeoutMs === 0) {
-      return settleExpiredAsk(this.expiredAskHost(), session, mode, toolCall, options, 0, askKind, questionMode)
+      return settleExpiredAsk({ ...expiry, timeoutMs: 0 })
     }
-    const optionViews = options.map((o): PermissionOptionView => {
-      const warning = permissionOptionWarning(o)
-      return {
-        optionId: o.optionId,
-        name: o.name,
-        kind: o.kind,
-        ...(warning === undefined ? {} : { warning }),
-      }
-    })
-    const reason = permissionAskReason(toolCall)
-    // Computed once, at ask creation: the frame, the chat line and the timer
-    // all describe the same instant, and a slow reader cannot stretch it.
-    const deadlineAt = windowMs > 0 && (question || mode !== 'wait') ? Date.now() + windowMs : undefined
-    const autoOption = question && deadlineAt !== undefined && questionMode === 'first' ? pickQuestionDefault(optionViews) : undefined
-    const view = {
-      ...(session.dshSessionId === undefined ? {} : { dshSessionId: session.dshSessionId }),
-      // Kept whole for the reconnect replay: a client that connects after the
-      // ask was broadcast must be re-shown the very card it has to answer.
-      toolCall,
-      toolName: permissionToolName(toolCall),
-      ...(reason === '' ? {} : { reason }),
-      options: optionViews,
-      timeoutMode: mode,
-      ...(deadlineAt === undefined ? {} : { deadlineAt }),
-      ...(question ? { askKind } : {}),
-      ...(question && deadlineAt !== undefined ? { questionTimeoutMode: questionMode } : {}),
-      ...(autoOption === undefined ? {} : { autoOptionName: autoOption.name }),
-    }
+    const { view, deadlineAt } = ask
     return new Promise<RequestPermissionResponse>(resolve => {
-      let timer: ReturnType<typeof setTimeout> | undefined
+      let timer: ExpiryTimer | undefined
       let detachSignal: (() => void) | undefined
       const requestId = this.permissions.create(session.sessionId, (outcome: PermissionOutcome) => {
-        clearTimeout(timer)
+        timer?.clear()
         detachSignal?.()
         this.touch()
         // The answer releases the agent to continue; the turn's clock restarts
@@ -1984,6 +1995,10 @@ export class AgentBridge {
           sessionId: session.sessionId,
           outcome,
         })
+        // A structured answer already travelled over the private extension, so
+        // this response only unblocks the inbound request. It must never look
+        // like a grant: `allow` here is what made the agent say "the user chose
+        // not to answer" (plan evidence 2).
         resolve(outcome.outcome === 'selected'
           ? { outcome: { outcome: 'selected', optionId: outcome.optionId } }
           : { outcome: { outcome: 'cancelled' } })
@@ -1992,16 +2007,14 @@ export class AgentBridge {
       // reconnecting client receives exactly what a live one did.
       this.hub.broadcast(permissionRequestFrame({ requestId, sessionId: session.sessionId, ...view }))
       if (deadlineAt !== undefined) {
-        timer = setTimeout(() => {
-          if (!this.permissions.has(requestId)) return
-          // Settle IN PLACE: exactly one notice, one `permission/expired` (the
-          // conversation's trace of the expiry) and the ledger answer.
-          const outcome = announceExpiredAsk(this.expiredAskHost(), session, mode, toolCall, options, windowMs, askKind, questionMode)
-          this.permissions.respond(requestId, outcome)
-        }, Math.max(0, deadlineAt - Date.now()))
-        timer.unref?.()
-      }
-      // The agent's own withdrawal settles the entry cancelled; the ledger's
+        // The ledger entry exists by now, so the expiry can be bound to it: that
+        // binding is what makes `isPending` / `inflight` (and therefore the
+        // click-versus-deadline arbitration) real. Without it the host face has
+        // no `requestId`, and every one of those checks silently passes.
+        timer = armExpiry({ ...expiry, host: this.expiredAskHost(requestId), deadlineAt }, outcome => {
+          if (this.permissions.has(requestId)) this.permissions.respond(requestId, outcome)
+        })
+      }      // The agent's own withdrawal settles the entry cancelled; the ledger's
       // resolve callback broadcasts `permission/resolved`, and drops this
       // listener, so nothing outlives the ask.
       if (signal !== undefined) {
@@ -2022,12 +2035,58 @@ export class AgentBridge {
   /**
    * The expiry path's host face (see `expired-ask.ts`).
    *
-   * The expiry logic lives outside this file for the size ratchet, and because
-   * the question branch needs the same one-notice / one-frame discipline the
-   * approval branch already had.
+   * A `requestId` (the ledger entry, when there is one) makes the expiry consult
+   * the LIVE ledger, so a user click during a delivery `await` wins instead of
+   * being overwritten by a timeout. The sender and the in-flight mutex are
+   * shared with that click: it is the same private extension either way, and two
+   * conflicting answers would leave the agent holding whichever landed first.
    */
-  private expiredAskHost(): ExpiredAskHost {
-    return { agentId: this.def.id, hub: this.hub }
+  private expiredAskHost(requestId?: string): ExpiredAskHost {
+    return {
+      agentId: this.def.id,
+      hub: this.hub,
+      sendAnswer: this.agentRequest(),
+      inflight: this.answersInflight,
+      ...(requestId === undefined ? {} : { requestId, isPending: () => this.permissions.has(requestId) }),
+    }
+  }
+
+  /**
+   * The bridge's private extension channel, or `undefined` with no connection.
+   *
+   * The connection belongs to this bridge alone, which is why the answer path
+   * has to come through here rather than through the RPC service.
+   */
+  private agentRequest(): AgentRequest | undefined {
+    const conn = this.conn
+    if (conn === undefined) return undefined
+    return (method, params) => conn.agent.request(method as never, params as never) as Promise<unknown>
+  }
+
+  /**
+   * Answer one pending structured question from the browser.
+   *
+   * A thin adapter: the send, the validation and the in-flight guard all live in
+   * `codebuddy-ask.ts`, next to the private extension they are about.
+   */
+  async respondCodebuddyQuestion(requestId: string, rawAnswers: unknown): Promise<void> {
+    const view = this.permissions.pendingOf(requestId)
+    // The ledger keys asks by the HOST-minted id; the agent only knows the ACP
+    // id (`session.acpSessionId`). Sending the former reaches nothing.
+    const session = view === undefined ? undefined : this.sessions.get(view.sessionId)
+    return answerCodebuddyQuestion({
+      requestId,
+      rawAnswers,
+      ask: view?.questions === undefined || session === undefined
+        ? undefined
+        : { acpSessionId: session.acpSessionId, toolCall: view.toolCall, questions: view.questions },
+      request: this.agentRequest(),
+      inflight: this.answersInflight,
+      // The deadline may have settled the ask while this send was in flight.
+      settle: outcome => {
+        if (this.permissions.has(requestId)) this.permissions.respond(requestId, outcome)
+      },
+    })
   }
 
   private settlePermissions(session: LiveSession): void {

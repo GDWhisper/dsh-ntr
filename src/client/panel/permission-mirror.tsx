@@ -3,11 +3,13 @@
  * whose conversation is not open, or which have no chat identity at all) and
  * the copy that names a failed connection test's cause.
  */
-import type { AcpStore, UiState } from '../store.ts'
+import { useState } from 'react'
+import type { AcpStore, PendingPermission, UiState } from '../store.ts'
 import type { Translate } from '../acp-view.tsx'
 import { ElicitationAskCard } from '../elicitation-dock.tsx'
 import { useDeadlineClock } from '../pending-dock.tsx'
 import { PermissionOptionWarnings, questionExpiryLabel } from '../permission-dock.tsx'
+import { questionAnswersOf, questionNeedsSubmit } from '../permission-question-card.tsx'
 import type { AgentTestResult } from '../../protocol.ts'
 
 /**
@@ -233,7 +235,15 @@ export function PermissionMirrorCard(props: { acp: AcpStore; ui: UiState }) {
           >
             <span style={question ? { fontWeight: 600 } : { flex: 1, minWidth: 160 }}>
               {question ? (
-                permission.reason ?? permission.toolName
+                // A STRUCTURED question prints its own text per question below,
+                // so repeating `reason` (which IS the first question's text)
+                // would print the same sentence twice. The heading therefore
+                // carries the same glanceable tag the conversation card uses.
+                permission.questions === undefined
+                  ? (permission.reason ?? permission.toolName)
+                  : (permission.questions.length === 1
+                    ? acp.label('提问', 'Question')
+                    : acp.label(`${String(permission.questions.length)} 个问题`, `${String(permission.questions.length)} questions`))
               ) : (
                 <>
                   <span style={{ fontWeight: 600 }}>{permission.toolName}</span>
@@ -243,26 +253,34 @@ export function PermissionMirrorCard(props: { acp: AcpStore; ui: UiState }) {
                 </>
               )}
             </span>
-            {permission.options.map(option => (
-              <button
-                key={option.optionId}
-                type="button"
-                className="dwa-btn"
-                style={question ? { textAlign: 'left' } : undefined}
-                title={option.warning === undefined ? option.name : `${option.name}\n${option.warning}`}
-                onClick={() => { void acp.respondPermission(permission.requestId, option.optionId).catch(() => undefined) }}
-              >
-                {option.name}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="dwa-btn dwa-btn-quiet"
-              style={question ? { textAlign: 'left' } : undefined}
-              onClick={() => { void acp.respondPermission(permission.requestId).catch(() => undefined) }}
-            >
-              {acp.label('取消', 'Cancel')}
-            </button>
+            {permission.questions === undefined
+              ? (
+                  <>
+                    {permission.options.map(option => (
+                      <button
+                        key={option.optionId}
+                        type="button"
+                        className="dwa-btn"
+                        style={question ? { textAlign: 'left' } : undefined}
+                        title={option.warning === undefined ? option.name : `${option.name}\n${option.warning}`}
+                        onClick={() => { void acp.respondPermission(permission.requestId, option.optionId).catch(() => undefined) }}
+                      >
+                        {option.name}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="dwa-btn dwa-btn-quiet"
+                      style={question ? { textAlign: 'left' } : undefined}
+                      onClick={() => { void acp.respondPermission(permission.requestId).catch(() => undefined) }}
+                    >
+                      {acp.label('取消', 'Cancel')}
+                    </button>
+                  </>
+                )
+              // A structured question's choices are NOT its approval options
+              // (`allow_always` / `allow` / `reject`), so it needs a real form.
+              : <MirrorQuestionForm acp={acp} permission={permission} />}
             <PermissionOptionWarnings options={permission.options} />
             {expiry !== undefined && (
               <div className="dwa-hint" style={{ fontSize: 11 }}>{expiry}</div>
@@ -275,6 +293,115 @@ export function PermissionMirrorCard(props: { acp: AcpStore; ui: UiState }) {
           <ElicitationAskCard acp={acp} elicitation={elicitation} now={now} />
         </div>
       ))}
+    </div>
+  )
+}
+
+/**
+ * The settings-page form for a structured question (CodeBuddy `AskUserQuestion`).
+ *
+ * WHY it exists here at all: this card is the ONLY answer surface for an ask
+ * whose conversation is not open, and an `/acp` RPC ask never has one. Rendering
+ * the approval options instead would offer "Always Allow" as the answer to a
+ * question — the exact confusion the conversation card was built to remove.
+ *
+ * Same interaction rules as `PermissionQuestionCard`, inline-styled to match the
+ * rest of this card (the dock's CSS classes are not loaded on this page).
+ */
+function MirrorQuestionForm(props: { acp: AcpStore; permission: PendingPermission }) {
+  const { acp, permission } = props
+  const questions = permission.questions ?? []
+  const [picks, setPicks] = useState<Record<number, string[]>>({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const needsSubmit = questionNeedsSubmit(questions)
+  const complete = questions.every((_, index) => (picks[index]?.length ?? 0) > 0)
+  const send = (answers?: Record<string, string | string[]>): void => {
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    // A failure is SHOWN, not swallowed like the approval buttons below: an
+    // answer that never reached the agent leaves it waiting forever.
+    void acp.respondPermission(permission.requestId, undefined, answers)
+      .catch((failure: unknown) => { setError(failure instanceof Error ? failure.message : String(failure)) })
+      .finally(() => { setBusy(false) })
+  }
+  const choose = (index: number, label: string, multi: boolean): void => {
+    if (busy) return
+    const current = picks[index] ?? []
+    const next = multi
+      ? (current.includes(label) ? current.filter(one => one !== label) : [...current, label])
+      : [label]
+    const updated = { ...picks, [index]: next }
+    setPicks(updated)
+    if (!needsSubmit && next.length > 0) send(questionAnswersOf(questions, updated))
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {questions.map((question, index) => (
+        <div key={`${String(index)}:${question.question}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {questions.length > 1 && (
+            <div style={{ color: 'var(--ntr-muted)', fontSize: 11 }}>
+              {acp.label(`第 ${String(index + 1)} / ${String(questions.length)} 题`, `Question ${String(index + 1)} of ${String(questions.length)}`)}
+            </div>
+          )}
+          <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+            {question.header !== undefined && (
+              <span style={{ color: 'var(--ntr-muted)' }}>{question.header} · </span>
+            )}
+            {question.question}
+          </div>
+          {question.options.map((option, optionIndex) => {
+            const picked = (picks[index] ?? []).includes(option.label)
+            return (
+              <button
+                // Index in the key: two options may share a label (or be
+                // truncated to one), and a duplicate key would reuse state.
+                key={`${String(optionIndex)}:${option.label}`}
+                type="button"
+                className="dwa-btn"
+                style={{ textAlign: 'left', ...(picked ? { fontWeight: 600 } : {}) }}
+                disabled={busy}
+                onClick={() => { choose(index, option.label, question.multiSelect === true) }}
+              >
+                {option.label}
+                {option.description !== undefined && (
+                  <span style={{ color: 'var(--ntr-muted)' }}> · {option.description}</span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {needsSubmit && (
+          <button
+            type="button"
+            className="dwa-btn"
+            disabled={busy || !complete}
+            onClick={() => { send(questionAnswersOf(questions, picks)) }}
+          >
+            {busy && needsSubmit ? acp.label('提交中…', 'Submitting…') : acp.label('提交', 'Submit')}
+          </button>
+        )}
+        <button
+          type="button"
+          className="dwa-btn dwa-btn-quiet"
+          disabled={busy}
+          onClick={() => { send() }}
+        >
+          {acp.label('取消', 'Cancel')}
+        </button>
+      </div>
+      {error !== undefined && (
+        <div
+          className="dwa-hint"
+          role="alert"
+          style={{ color: 'var(--dsw-alias-state-error-primary, #b91c1c)' }}
+        >
+          {error}
+        </div>
+      )}
     </div>
   )
 }

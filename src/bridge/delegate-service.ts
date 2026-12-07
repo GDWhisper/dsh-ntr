@@ -808,9 +808,11 @@ export class AcpDelegateService {
               if (event.sessionId !== sessionId) return
               // A settled ask is activity too — it renews the silence window.
               touchSilence()
-              // `selected` = auto-answered; anything else (the degraded abort
-              // when no legal option can be picked) = refused.
-              if (event.outcome.outcome === 'selected') autoAnswered += 1
+              // `selected` and `answered` = settled for the user (an option, or
+              // a structured question's labels); anything else — including the
+              // degraded `cancelled` when no legal answer can be picked — is a
+              // refusal.
+              if (event.outcome.outcome === 'selected' || event.outcome.outcome === 'answered') autoAnswered += 1
               else refused += 1
               return
             case 'turn/end':

@@ -70,6 +70,21 @@ export class PendingRequestLedger<TFields extends object, TOutcome> {
     return this.pending.has(requestId)
   }
 
+  /**
+   * One pending entry as its full view (ids included), or `undefined` when it is
+   * gone.
+   *
+   * WHY a reader and not just `has`: validating an answer needs the QUESTION
+   * the ask carries (which labels are legal), and that must be read before the
+   * entry is settled — an answer sent to the agent and validated afterwards
+   * would be a validation that never ran.
+   */
+  pendingOf(requestId: string): ({ requestId: string; sessionId: string } & TFields) | undefined {
+    const entry = this.pending.get(requestId)
+    if (entry === undefined || entry.view === undefined) return undefined
+    return { requestId: entry.requestId, sessionId: entry.sessionId, ...entry.view }
+  }
+
   settleFor(predicate: (entry: { requestId: string; sessionId: string }) => boolean): string[] {
     const settled: string[] = []
     for (const [id, entry] of [...this.pending]) {

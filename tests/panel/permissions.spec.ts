@@ -192,4 +192,68 @@ describe('AcpSettingsSection permissions', () => {
     expect(screen.queryByText('Pick strategy')).toBeNull()
     expect(screen.getByText('到期将自动选择「Allow once」')).toBeDefined()
   })
+
+  it('mirrors a STRUCTURED question as a form, not as approval options', async () => {
+    // A CodeBuddy question's approval options are Allow / Always Allow / Reject,
+    // and none of them is an answer. The settings card is the ONLY answer surface
+    // for an ask whose conversation is not open, so it must render the form.
+    const fixture = await mountPanel()
+    await category('智能体')
+    await act(async () => {
+      await fixture.applyEvent(permission({
+        requestId: 'q-structured-1',
+        toolCall: { toolCallId: 'call_00_abc' },
+        toolName: 'AskUserQuestion',
+        reason: 'Which bug should I fix first?',
+        askKind: 'question',
+        questions: [{
+          question: 'Which bug should I fix first?',
+          header: 'Priority',
+          options: [{ label: 'Crash on save' }, { label: 'Slow list', description: 'List loads in 4s' }],
+        }],
+      }))
+    })
+    // The real choices are on screen; the approval vocabulary is not.
+    expect(screen.getByRole('button', { name: /Crash on save/ })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Always Allow' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull()
+    // A lone single-select question answers on click, like the dock card.
+    await click(screen.getByRole('button', { name: /Slow list/ }))
+    expect(payloads(fixture, 'permission/respond')).toEqual([
+      { requestId: 'q-structured-1', answers: { q_0: 'Slow list' } },
+    ])
+    expect(screen.queryByText('待处理权限与提问')).toBeNull()
+  })
+
+  it('mirrors a multi-question STRUCTURED form and submits all answers at once', async () => {
+    const fixture = await mountPanel()
+    await category('智能体')
+    await act(async () => {
+      await fixture.applyEvent(permission({
+        requestId: 'q-structured-2',
+        toolCall: { toolCallId: 'call_00_xyz' },
+        toolName: 'AskUserQuestion',
+        reason: 'First?',
+        askKind: 'question',
+        questions: [
+          { question: 'First?', options: [{ label: 'A' }, { label: 'B' }] },
+          { question: 'Second?', options: [{ label: 'C' }, { label: 'D' }] },
+        ],
+      }))
+    })
+    expect(screen.getByText('2 个问题')).toBeDefined()
+    expect(screen.getByText('第 1 / 2 题')).toBeDefined()
+    const submit = screen.getByRole('button', { name: '提交' }) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    await click(screen.getByRole('button', { name: 'B' }))
+    // One click answers nothing: a partial form is not a smaller answer.
+    expect(payloads(fixture, 'permission/respond')).toEqual([])
+    expect(submit.disabled).toBe(true)
+    await click(screen.getByRole('button', { name: 'C' }))
+    expect(submit.disabled).toBe(false)
+    await click(submit)
+    expect(payloads(fixture, 'permission/respond')).toEqual([
+      { requestId: 'q-structured-2', answers: { q_0: 'B', q_1: 'C' } },
+    ])
+  })
 })

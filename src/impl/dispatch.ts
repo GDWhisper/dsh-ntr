@@ -12,11 +12,12 @@
 
 import type {
   AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
-  AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
+  AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswers, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
 } from '../protocol.ts'
 import { DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl } from '../protocol.ts'
 import { subagentToolCallId } from '../subagent-records.ts'
+import { parseCodebuddyAnswers } from './codebuddy-ask.ts'
 import { validateElicitationOutcome } from './elicitation.ts'
 import { AcpError } from './errors.ts'
 import type { PromptContentBlock } from './image.ts'
@@ -38,7 +39,7 @@ export interface AcpManager {
   closeSession(sessionId: string): Promise<void>
   setMode(sessionId: string, modeId: string): Promise<void>
   setConfigOption(sessionId: string, configId: string, value: string | boolean): Promise<void>
-  respondPermission(requestId: string, optionId: string | undefined): void
+  respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswers): Promise<void>
   respondElicitation(requestId: string, outcome: ElicitationOutcome): void
   transcript(sessionId: string, afterSeq: number | undefined): { session: unknown; entries: Array<{ seq: number; update: unknown }> }
   sessions(): unknown[]
@@ -465,8 +466,21 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
         await manager.setConfigOption(str(body, 'sessionId', 64), str(body, 'configId', 128), value)
         return ok({ done: true })
       }
-      case 'permission/respond':
-        return ok({ done: manager.respondPermission(str(body, 'requestId', 64), optionalStr(body, 'optionId', 128)) })
+      case 'permission/respond': {
+        const requestId = str(body, 'requestId', 64)
+        // A structured answer (CodeBuddy's question) travels beside `optionId`:
+        // its choices are NOT the approval options, so an `optionId` cannot
+        // carry one. Shape-bounded here; matched against the ask itself in the
+        // bridge, before anything is sent to the agent.
+        if (body.answers !== undefined) {
+          const answers = parseCodebuddyAnswers(body.answers)
+          if (answers === undefined) throw new AcpError('bad_payload', 'acp: answers must be question key → label(s)')
+          await manager.respondPermission(requestId, undefined, answers)
+          return ok({ done: true })
+        }
+        await manager.respondPermission(requestId, optionalStr(body, 'optionId', 128))
+        return ok({ done: true })
+      }
       case 'elicitation/respond': {
         const requestId = str(body, 'requestId', 64)
         const outcome = validateElicitationOutcome(body.action, body.content)

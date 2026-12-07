@@ -10,7 +10,7 @@ import { realpathSync } from 'node:fs'
 import type { ContentBlock } from '@agentclientprotocol/sdk'
 import type { EventHub } from '../impl.ts'
 import { AcpError, randomUUID, resolveSessionCwd } from '../impl.ts'
-import type { AcpDelegatePolicy, AcpStartSessionOpts, ElicitationOutcome } from '../protocol.ts'
+import type { AcpDelegatePolicy, AcpStartSessionOpts, ElicitationOutcome, PermissionAnswers } from '../protocol.ts'
 import type { BridgeRegistryService } from './bridge-registry-service.ts'
 import { describeError } from './errors.ts'
 import { isSingleSessionProtocolAgent, type BridgeScope } from './identity.ts'
@@ -278,7 +278,45 @@ export class BridgeRpcService {
     await bridge.setConfigOption(session, configId, value)
   }
 
-  respondPermission(requestId: string, optionId: string | undefined): void {
+  /**
+   * Answer one pending permission ask.
+   *
+   * Async because a CodeBuddy question's answer is NOT an `optionId`: it has to
+   * reach the agent over a private extension method BEFORE the ledger entry is
+   * settled, or a failed delivery would look like a delivered answer. The
+   * bridge owns both the connection and the ledger, so it does the send; this
+   * method only routes to the bridge holding the ask.
+   */
+  async respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswers): Promise<void> {
+    if (answers !== undefined) {
+      // A structured answer needs the bridge's CONNECTION, so it cannot go
+      // through `respondInBridges` (which reports "done" synchronously).
+      for (const bridge of this.host.bridgeRegistry.bridges.values()) {
+        if (!bridge.permissions.has(requestId)) continue
+        await bridge.respondCodebuddyQuestion(requestId, answers)
+        return
+      }
+      throw new AcpError('unknown_request', `acp: no pending permission ${requestId}`)
+    }
+    for (const bridge of this.host.bridgeRegistry.bridges.values()) {
+      if (!bridge.permissions.has(requestId)) continue
+      if (bridge.permissions.pendingOf(requestId)?.questions === undefined) break
+      // A question's approval options are NOT answers: settling one as
+      // `selected` would grant `allow` and make the agent believe the user
+      // declined to answer. Only `answers` can settle a structured ask, so an
+      // `optionId` here is a caller bug.
+      if (optionId !== undefined) {
+        throw new AcpError('bad_payload', 'acp: a question must be answered with `answers`, not `optionId`')
+      }
+      // Cancellation IS legal (it is the card's 取消 button), but not while an
+      // answer is mid-delivery: that answer has already left for the agent, so
+      // settling the ledger as cancelled would hide the card and tell the
+      // conversation "cancelled" while the agent acts on the answer it got.
+      if (bridge.isAnswering(requestId)) {
+        throw new AcpError('unknown_request', 'acp: this answer is already on its way to the agent')
+      }
+      break
+    }
     this.respondInBridges(requestId, 'permission', bridge => {
       if (!bridge.permissions.has(requestId)) return false
       bridge.permissions.respond(requestId, optionId === undefined ? { outcome: 'cancelled' } : { outcome: 'selected', optionId })
