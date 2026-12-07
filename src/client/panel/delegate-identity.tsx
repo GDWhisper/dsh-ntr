@@ -45,12 +45,25 @@ export const DELEGATE_IDENTITY_PRESETS: readonly DelegateIdentityPreset[] = [
     description: 'General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks.',
   },
   {
-    identity: 'code-reviewer',
-    description: 'Reviews new or modified code for logic bugs, edge cases, security risks, performance issues, and convention deviations, providing severity-ordered feedback. Ideal for pre-commit checks, PR reviews, and refactoring assessments. Accepts diffs, file paths, or code snippets.',
+    // The light rung: "where is X / how does Y work", answered fast. Both
+    // negations are load-bearing, not decoration — a caller reaching for a
+    // read-only child used to read "changes no files" as "safe to review with"
+    // and sent review passes here instead of to a reviewer.
+    identity: 'explore',
+    description: 'Lightweight read-only exploration: locates files, symbols and call sites, traces how something works, and answers "where is X" or "how does Y work" quickly. Reads only, never edits and never reviews.',
   },
   {
+    // Named `reviewer`, not `code-reviewer`: the shipped scope is code, diffs,
+    // specs AND documents, and the old name made a caller with a spec or a
+    // config file to check conclude this row was not for them.
+    identity: 'reviewer',
+    description: 'Reviews new or modified work — code, diffs, specs and documents — for logic bugs, edge cases, security risks, performance issues and convention deviations, with severity-ordered feedback. Suited to pre-commit checks, PRs, spec and design review. Accepts diffs, paths, docs or snippets.',
+  },
+  {
+    // The heavy rung, deliberately contrasted with `explore`: that one finds
+    // the road, this one commits to a conclusion and shows the evidence.
     identity: 'Research',
-    description: 'Read-only research and second opinions: reads code and docs, returns conclusions and tradeoffs, changes no files.',
+    description: 'Deep research across multiple sources: gathers evidence from files, docs and the web, traces a question to its root, and returns a reasoned conclusion with its tradeoffs. Read-only.',
   },
 ]
 

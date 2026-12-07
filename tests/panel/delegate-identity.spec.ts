@@ -32,28 +32,76 @@ function presetText(identity: string): string {
   return preset.description
 }
 
+describe('the shipped preset table', () => {
+  // The roster row is model-facing copy, so a preset's wording IS the routing
+  // rule. These assertions pin the one distinction that a real session got
+  // wrong: a caller hunting for a read-only child read "changes no files" as
+  // "safe to review with" and sent review passes to the lightweight explorer.
+  it('keeps explore and Research as a light/heavy pair, not two names for one thing', () => {
+    const explore = presetText('explore')
+    const research = presetText('Research')
+    expect(explore).not.toBe(research)
+    // The negation is load-bearing: "read-only" ALONE is what misled the
+    // caller — the explorer must say out loud that reviewing is somebody
+    // else's job, or it becomes the safest-looking review target again.
+    expect(explore).toMatch(/never reviews/i)
+    expect(explore).toMatch(/read-only/i)
+    // And it must not claim the heavy rung's territory.
+    expect(research).toMatch(/deep research/i)
+    expect(research).not.toBe(explore)
+  })
+
+  it('scopes reviewer to everything it actually reviews, not just code', () => {
+    // The tag is what a caller compares ACROSS rows, so an over-narrow name
+    // excludes work the description would happily accept. `code-reviewer` did
+    // exactly that: a caller holding a spec or a config file to check read the
+    // name, concluded "not for me", and sent the pass to the read-only rung.
+    const reviewer = presetText('reviewer')
+    expect(reviewer).toMatch(/specs/i)
+    expect(reviewer).toMatch(/documents/i)
+    expect(reviewer).toMatch(/code/i)
+    // No `code`-prefixed tag may be shipped again.
+    expect(DELEGATE_IDENTITY_PRESETS.some(preset => preset.identity === 'code-reviewer')).toBe(false)
+  })
+
+  it('offers every preset inside the schema limits', () => {
+    // `delegateAgentDocLine` folds each description into ONE roster line; a
+    // value over the cap is rejected by the host validator, never rendered.
+    for (const preset of DELEGATE_IDENTITY_PRESETS) {
+      expect(preset.identity.length).toBeLessThanOrEqual(40)
+      expect(preset.description.length).toBeLessThanOrEqual(300)
+      // One line, or the per-agent roster grammar splits mid-row.
+      expect(preset.description).not.toMatch(/[\r\n]/)
+      // The roster row separates its segments with `; `, so a semicolon inside
+      // a seed muddies the grammar a caller reads left to right (the TAG's own
+      // fold to `,` does not reach the description). Keep seeds free of it.
+      expect(preset.description).not.toMatch(/;/)
+    }
+  })
+})
+
 describe('the identity seeding rule', () => {
   it('seeds when there is nothing to destroy', () => {
     // A blank description is the whole point of a preset.
-    expect(identityFillDecision('code-reviewer', undefined, undefined)).toBe('fill')
-    expect(identityFillDecision('code-reviewer', undefined, '   ')).toBe('fill')
+    expect(identityFillDecision('reviewer', undefined, undefined)).toBe('fill')
+    expect(identityFillDecision('reviewer', undefined, '   ')).toBe('fill')
     // Swapping one preset for another is not losing user work: the text on
     // screen is still the CURRENT identity's own seed.
-    expect(identityFillDecision('Research', 'code-reviewer', presetText('code-reviewer'))).toBe('fill')
+    expect(identityFillDecision('Research', 'reviewer', presetText('reviewer'))).toBe('fill')
   })
 
   it('asks when the description is the user’s own', () => {
-    expect(identityFillDecision('Research', 'code-reviewer', '只改单文件，别碰测试')).toBe('confirm')
+    expect(identityFillDecision('Research', 'reviewer', '只改单文件，别碰测试')).toBe('confirm')
     // Another preset's text under a CUSTOM identity is still user text.
-    expect(identityFillDecision('code-reviewer', '我的标签', presetText('Research'))).toBe('confirm')
+    expect(identityFillDecision('reviewer', '我的标签', presetText('Research'))).toBe('confirm')
   })
 
   it('leaves the description alone when there is nothing to seed', () => {
     // A custom tag carries no preset text, and clearing the tag never reaches
     // this rule at all.
-    expect(identityFillDecision('运维值守', 'code-reviewer', '我自己的描述')).toBe('none')
+    expect(identityFillDecision('运维值守', 'reviewer', '我自己的描述')).toBe('none')
     // A preset whose own text is empty has nothing to seed either.
-    expect(identityFillDecision('code-reviewer', 'Research', '我自己的描述')).toBe('confirm')
+    expect(identityFillDecision('reviewer', 'Research', '我自己的描述')).toBe('confirm')
   })
 })
 
@@ -79,23 +127,23 @@ describe('the identity control', () => {
   it('seeds the description from the preset in ONE write', async () => {
     const { calls } = await mountDefaults({ ...DELEGATE_BASE }, {})
     await category('子智能体')
-    await pickIdentity('code-reviewer')
+    await pickIdentity('reviewer')
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toHaveLength(1))
     expect(writes(calls, 'ui/delegate-set')[0]).toEqual({
-      agentDefaults: { codebuddy: { identity: 'code-reviewer', description: presetText('code-reviewer') } },
+      agentDefaults: { codebuddy: { identity: 'reviewer', description: presetText('reviewer') } },
     })
     // The seeded text lands in the description input's own draft, so the user
     // sees what the caller will read.
     await waitFor(() => {
       expect((screen.getByRole('textbox', { name: `描述（写给主智能体看） · ${TITLE}` }) as HTMLInputElement).value)
-        .toBe(presetText('code-reviewer'))
+        .toBe(presetText('reviewer'))
     })
   })
 
   it('swaps one preset for another without asking', async () => {
     const { calls } = await mountDefaults({
       ...DELEGATE_BASE,
-      agentDefaults: { codebuddy: { identity: 'code-reviewer', description: presetText('code-reviewer') } },
+      agentDefaults: { codebuddy: { identity: 'reviewer', description: presetText('reviewer') } },
     }, {})
     await category('子智能体')
     await pickIdentity('Research')
@@ -109,7 +157,7 @@ describe('the identity control', () => {
   it('asks before replacing a description the user wrote, and 不替换 keeps it', async () => {
     const { calls } = await mountDefaults({
       ...DELEGATE_BASE,
-      agentDefaults: { codebuddy: { identity: 'code-reviewer', description: '只改单文件，别碰测试' } },
+      agentDefaults: { codebuddy: { identity: 'reviewer', description: '只改单文件，别碰测试' } },
     }, {})
     await category('子智能体')
     await pickIdentity('Research')
@@ -131,7 +179,7 @@ describe('the identity control', () => {
   it('替换 writes the identity and the preset description together', async () => {
     const { calls } = await mountDefaults({
       ...DELEGATE_BASE,
-      agentDefaults: { codebuddy: { identity: 'code-reviewer', description: '只改单文件，别碰测试' } },
+      agentDefaults: { codebuddy: { identity: 'reviewer', description: '只改单文件，别碰测试' } },
     }, {})
     await category('子智能体')
     await pickIdentity('Research')
@@ -220,7 +268,7 @@ describe('the identity control', () => {
     // user can see on screen and has not committed.
     const input = screen.getByRole('textbox', { name: `描述（写给主智能体看） · ${TITLE}` }) as HTMLInputElement
     await act(async () => { fireEvent.change(input, { target: { value: '正在写，还没提交' } }) })
-    await pickIdentity('code-reviewer')
+    await pickIdentity('reviewer')
     const dialog = screen.getByRole('alertdialog', { name: '替换描述' })
     expect(within(dialog).getByText('正在写，还没提交')).toBeDefined()
     expect(writes(calls, 'ui/delegate-set')).toHaveLength(0)
@@ -232,7 +280,7 @@ describe('the identity control', () => {
       agentDefaults: { codebuddy: { description: '我自己的描述' } },
     }, {})
     await category('子智能体')
-    await pickIdentity('code-reviewer')
+    await pickIdentity('reviewer')
     expect(screen.getByRole('alertdialog', { name: '替换描述' })).toBeDefined()
     // Moving off the pick must close the old question: its buttons would
     // otherwise write back an identity the user has already left. (The custom
@@ -246,13 +294,13 @@ describe('the identity control', () => {
     await mountDefaults({
       ...DELEGATE_BASE,
       agentDefaults: { codebuddy: { model: 'deepseek-v3' } },
-      configured: { agentDefaults: { codebuddy: { identity: 'code-reviewer' } } },
+      configured: { agentDefaults: { codebuddy: { identity: 'reviewer' } } },
     }, {})
     await category('子智能体')
     // The override fact must name what the config file actually asks for: a row
     // claiming「全部默认」while the file names an identity is a lie (constraint 33).
     await waitFor(() => {
-      expect(screen.getByText(/配置文件要求：/).textContent).toContain('身份 code-reviewer')
+      expect(screen.getByText(/配置文件要求：/).textContent).toContain('身份 reviewer')
     })
   })
 })
