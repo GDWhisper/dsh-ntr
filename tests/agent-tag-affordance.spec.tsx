@@ -275,6 +275,51 @@ describe('clickable composer tag affordance', () => {
     expect(document.body.querySelector('.ntr-acp-usage-card')).toBeNull()
   })
 
+  it('re-reads the quota when switching between two agy conversations', () => {
+    // The host reuses ONE component instance across a conversation switch (see
+    // the same `rerender` shape in agent-lock-send.spec.tsx), so `warmUsage` can
+    // stay 'agy' while the conversation under the tag changed: two agy
+    // conversations resolve to the same agent id. A switch must still re-check
+    // the freshness window, which it can only do if `sessionId` is a dependency.
+    const loadAgentUsage = vi.fn(() => Promise.resolve())
+    const listeners = new Set<() => void>()
+    // A stable object per conversation: the store's snapshot identity must not
+    // change between renders, or useSyncExternalStore re-renders forever. Both
+    // rows are kept in BOTH snapshots, like the real store accumulates them —
+    // otherwise a stale in-between render could drop `warmUsage` to undefined
+    // and let the buggy version pass on the identity bounce alone.
+    const rows = { chatLockedAgent: { s1: 'agy', s2: 'agy' }, acpMode: { s1: true, s2: true } }
+    const snapshots = {
+      s1: { ...snapshotFor(AGY), chatSessionsFor: 's1', ...rows },
+      s2: { ...snapshotFor(AGY), chatSessionsFor: 's2', ...rows },
+    }
+    let current = snapshots.s1
+    const store = {
+      ...storeFace(() => current, cb => { listeners.add(cb); return () => { listeners.delete(cb) } }),
+      loadAgentUsage,
+    } as never
+    const switchTo = (sessionId: 's1' | 's2'): void => {
+      current = snapshots[sessionId]
+      for (const listener of [...listeners]) listener()
+    }
+
+    const { rerender } = render(<AcpComposerAgentTag acp={store} sessionId="s1" useSession={useSession} />)
+    expect(loadAgentUsage).toHaveBeenCalledTimes(1)
+    expect(loadAgentUsage).toHaveBeenNthCalledWith(1, 'agy')
+
+    // Same store, same instance, same agy agent — only the conversation changes.
+    switchTo('s2')
+    rerender(<AcpComposerAgentTag acp={store} sessionId="s2" useSession={useSession} />)
+    expect(loadAgentUsage).toHaveBeenCalledTimes(2)
+    expect(loadAgentUsage).toHaveBeenNthCalledWith(2, 'agy')
+
+    // Switching back re-checks too: the window is per conversation, not a
+    // one-shot warm of the agent.
+    switchTo('s1')
+    rerender(<AcpComposerAgentTag acp={store} sessionId="s1" useSession={useSession} />)
+    expect(loadAgentUsage).toHaveBeenCalledTimes(3)
+  })
+
   it('leaves a non-agy tag static', () => {
     const { container } = render(<AcpComposerAgentTag acp={stubStore(OTHER)} sessionId="s1" useSession={useSession} />)
     const tag = container.querySelector('.ntr-acp-tag') as HTMLElement

@@ -610,11 +610,18 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   const affordance = useTagAffordance(usageAvailable)
   // Opening (or being handed) a visible agy conversation warms its quota in the
   // background: the card then paints instantly instead of spawning on the
-  // click, and `sessionId` is a dependency so switching between two agy
-  // conversations re-checks the window and closes the previous card.
+  // click. The SNAPSHOT is agent-scoped on purpose (see `UsageService`: one
+  // account, so two conversations of the same agent share one entry), but the
+  // TRIGGER is per conversation — the host hands this one instance a new
+  // `sessionId` when the user switches. Without `sessionId` here, two agy
+  // conversations resolve to the same agent id, the effect never re-runs, and a
+  // switch onto a conversation whose snapshot has gone stale (or was dropped
+  // when the agent's last live session released) would leave the card cold
+  // until something else read the quota. Re-running is cheap and spawns
+  // nothing while the snapshot is fresh: `loadAgentUsage` returns early then.
   const warmUsage = agentTagUsageAgent(ui.acpMode[sessionId], lockedTo, usageAvailable)
   useEffect(() => { setUsageAnchor(undefined) }, [sessionId, lockedTo, usageAvailable])
-  useEffect(() => { if (warmUsage !== undefined) void acp.loadAgentUsage(warmUsage) }, [acp, warmUsage])
+  useEffect(() => { if (warmUsage !== undefined) void acp.loadAgentUsage(warmUsage) }, [acp, sessionId, warmUsage])
   // The tag stays away while the base is still breaking apart: the hand-off is
   // base → debris → tag, never both on screen at once.
   if (phase === 'shatter') return null
