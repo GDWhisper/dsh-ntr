@@ -263,7 +263,7 @@ describe('the agent base retires after the first turn, locks the agent, and the 
 
   it('names the locked agent and says switching is closed', () => {
     const tag = agentTagChip('Pi', acp)
-    expect(tag.label).toBe('NTR')
+    expect(tag.label).toBe('NTR · Pi')
     expect(tag.title).toContain('锁定')
     expect(tag.title).toContain('不能切换')
     expect(tag.title).toContain('新建会话')

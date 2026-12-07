@@ -103,7 +103,12 @@ describe('send-time agent base to edge tag transition', () => {
       vi.advanceTimersByTime(SHATTER_MS)
     })
     expect(container.querySelector('.ntr-nselect-trigger')).toBeNull()
-    expect(container.querySelector('.ntr-acp-tag.is-forming [data-agent-icon="pi"]')).not.toBeNull()
+    // The tag is the only surface that names the locked agent, so it keeps the
+    // readable `NTR · <agent>` text and never trades the name for a mark (a
+    // custom roster entry would fall back to the generic robot and read as
+    // nothing). The selector and the root menu's agent row still carry icons.
+    expect(container.querySelector('.ntr-acp-tag.is-forming')?.textContent).toContain('NTR · Pi')
+    expect(container.querySelector('.ntr-acp-tag [data-agent-icon]')).toBeNull()
 
     // Host later finishes spawning and emits chat/agent-locked: must confirm without replaying.
     await act(async () => {

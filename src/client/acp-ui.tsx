@@ -774,7 +774,6 @@ const STYLE = `
    (-50%) puts half the tag above the card and half inside it — a nameplate
    hanging on the box. Above the menu's siblings but below the picker (z 100). */
 .ntr-acp-tag { position: absolute; top: 0; left: 24px; z-index: 90; transform: translateY(-50%); display: inline-flex; max-width: calc(100% - 48px); }
-.ntr-acp-tag-icon { flex: none; }
 /* The chip is the FIXED hit area: it keeps the resting plate's box and paints
    nothing. The plate below is the only thing that ever moves — otherwise a swing
    or a press drags the click target (and the :hover driving it) around with it.

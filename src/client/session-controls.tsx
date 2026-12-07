@@ -581,8 +581,13 @@ export function selectorView(input: SelectorViewInput): {
  * The composer's agent base retires when the conversation's first ACP turn
  * starts, and that turn LOCKS the conversation to its agent (user decision,
  * 2026-10-20): a different agent would have none of the context. This tag is
- * therefore a NAMEPLATE for the locked agent. Non-agy tags stay static; an agy
- * tag also opens the read-only account-usage card. Switching agents still
+ * therefore a NAMEPLATE for the locked agent — and it keeps the agent's NAME
+ * as text (`NTR · <agent>`), never just a mark: once locked it is the only
+ * surface that says whose conversation this is, and a custom roster entry has
+ * no known mark (it would fall back to the generic robot and read as
+ * nothing). `AgentIcon` belongs to the selector trigger and the root menu's
+ * agent row, where a model name sits next to it. Non-agy tags stay static; an
+ * agy tag also opens the read-only account-usage card. Switching agents still
  * requires a new conversation. If the turn delivered nothing, the host rolls
  * the lock back and this tag leaves with it.
  *
@@ -641,7 +646,6 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
           popup={usageAvailable ? 'dialog' : undefined}
           onClick={usageAvailable ? trigger => { setUsageAnchor(current => current === undefined ? trigger : undefined) } : undefined}
         >
-          <AgentIcon agentId={lockedTo} title={agentTitle} size={14} className="ntr-acp-tag-icon" />
           <span className="ntr-acp-tag-plate" aria-hidden="true">{phase === 'form' && <AcpShatterParts mode="in" />}</span>
         </AcpChip>
       </span>
