@@ -3,9 +3,10 @@
  *
  * Both cells are `single`, session-scoped slots the composer bar renders
  * unconditionally, and both are held by claims this module defines — one that
- * REPLACES what is there (`conversation.input.model`, see
- * {@link createModelSeatClaim}) and one that EMPTIES it
- * (`conversation.input.permission`, see {@link createPermissionSeatClaim}).
+ * replaces the model seat with the ACP selector (`conversation.input.model`,
+ * see {@link createModelSeatClaim}) and one that replaces the permission seat
+ * with the agent's own mode switch (`conversation.input.permission`, see
+ * {@link createPermissionSeatClaim}).
  *
  * WHAT IT IS: `conversation.input.model` is a `single` slot the host's composer
  * bar renders unconditionally, in the TRAILING group (`margin-left: auto`),
@@ -91,10 +92,12 @@ export const MODEL_SEAT_KEY = 'conversation.input.model'
  * file-write policy the HOST applies to its own tools, read from the
  * `permissions` projection `dsh-permission-presets` owns. An ACP conversation's
  * writes belong to the external agent's process, which never consults that
- * policy, so there is nothing to put in this cell in ACP mode — which is why
- * {@link createPermissionSeatClaim} installs a `null`-rendering occupant rather
- * than a replacement control, and why its lifetime must be exactly the ACP-mode
- * verdict's lifetime (see the claim's own note in `index.tsx`).
+ * policy; the agent has its own `session/set_mode` vocabulary instead. In ACP
+ * mode the claim therefore installs the agent-mode control
+ * (`composer-mode.tsx`) in this seat, drawn with the native permission
+ * selector's visual contract — one seat, one control, and never the host
+ * Access mode beside it. Its lifetime must be exactly the ACP-mode verdict's
+ * lifetime (see the claim's own note in `index.tsx`).
  */
 export const PERMISSION_SEAT_KEY = 'conversation.input.permission'
 
@@ -430,10 +433,10 @@ const emptyInject = (): Record<string, never> => ({})
  *
  * Same lifecycle as {@link createModelSeatClaim} — created when the staged
  * conversation enters ACP mode, `sync()`ed on every gate evaluation,
- * `release()`d the instant it leaves — with one difference worth saying out
- * loud: this claim has NO occupant to show for itself. Its entire product is
- * the ABSENCE of the host's Access mode control, and absence is exactly what
- * cannot be inspected after the fact. A permission claim that outlives its
+ * `release()`d the instant it leaves. Production installs the agent-mode
+ * control as the occupant (`index.tsx`); the default `null` occupant remains
+ * for callers that only need the host Access mode suppressed. A permission
+ * claim that outlives its
  * reason does not render an obvious wrong thing on an ACP conversation; it
  * silently removes a control from ordinary ones, and every path through the
  * gate that cannot confirm the verdict releases it.

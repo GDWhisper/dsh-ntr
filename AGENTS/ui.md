@@ -1,16 +1,17 @@
-# 浏览器半区：座位、芯片与视图
+# 浏览器半区：座位、选择器与视图
 
 本文是 [AGENTS.md](../AGENTS.md) 的展开层，覆盖 `src/client/` 的会话面接线纪律（§1–§7、§12）。
 对话内 dock 的权限卡 / 释放横幅 / 限流横幅（§10、§10.1、§10.2）见 [conversation-dock.md](./conversation-dock.md)。
 设置页、保存横幅、更新卡、文案与主题见 [ui-panel.md](./ui-panel.md)（§8、§8.1、§8.2、§9、§11）。
 浏览器半区**严禁**引入 Node 内置模块或 `@agentclientprotocol/sdk`，通信只走 RPC / SSE。
 
-## 1. 模型底座：占座与闸门
+## 1. 模型选择器：占座、闸门与显示逻辑
 
-NTR 底座（`conversation.input.model`，`AcpSessionControls`）**只作首轮前启动 / 切换 agent 的入口**：下拉里只有智能体列表（`menuFor('agent')` 只返回 `agentSection`），模型 / 思考等级 / agent 模式各有自己的控件。菜单只有一个标题「选择你的 Agent」。
+NTR 的 composer 面**只复用宿主模型选择器的显示壳**：一个 28px trigger（首轮前带 agent 图标，后接模型名与思考强度 caption，末端 chevron），点开是两级菜单——根级每个可见轴一格（`模型 → 推理等级 → 智能体 → 高级配置`，顺序固定，缺轴的格子不画），点格进入该轴列表。DATA、可见性判定与写入仍是插件自己的：`selectorView` 是 trigger 与根菜单共用的唯一判定函数，`menuFor` 仍是各列表内容的唯一来源（section / note / pinned / 错误原样保留）。原生 `ModelSelect` / `PermissionSelect` 是各自包内私有组件、绑宿主 `modelDirectory` / `permission` 服务且 CSS module 类名是构建哈希，**严禁**直接 import / 渲染；视觉等价由 `native-select.tsx` + `native-select-style.ts` 用宿主 alias token 自带实现。因此原生 agent-team 开关（「启用智能体团队协作」）不会出现：NTR 面从不注册 `conversation.input.model.options`。
 
-- **位置**：底座占的是原生模型底座那个 `single` cell——composer bar 行尾（`.trailing` 组，`margin-left: auto`）、提交键左边。原生 occupant 是宿主 `client-ui-model-selection` 的 `ModelSelect`（列 DSH 全量 provider，点一下写全局默认模型），所以 NTR 会话里必须由我们接管。
-- **一个 cell、一个 occupant**。cluster 内顺序固定 `高级 → model → thought → agent`：首轮前 agent 底座是右端锚点（它也是 `:last-child`，CSS `flex: none`，长模型名或额外 chip 只能挤压它左边的内容，**严禁**把 agent 底座排在前面——实测会被挤到看不见）；首轮锁定、底座退场后，`thought`（没有时 `model`）成为右端锚点。高级底座始终紧贴模型左侧。
+- **位置**：选择器占的是原生模型底座那个 `single` cell——composer bar 行尾（`.trailing` 组，`margin-left: auto`）、提交键左边。原生 occupant 是宿主 `client-ui-model-selection` 的 `ModelSelect`（列 DSH 全量 provider，点一下写全局默认模型），所以 NTR 会话里必须由我们接管。
+- **一个 cell、一个 occupant**。首轮前「智能体」格在根菜单里，trigger 的 `prefixIcon` 用 `AgentIcon` 的 agent 图形锚定身份（不占名字宽度）；首轮锁定后该格消失、图标退场（trigger 的粉碎与挂牌凝聚共用 `agent-lock-anim.ts` 的相位钟），模型 / 推理等级 / 高级配置继续在同一 trigger 里。窄屏下 trigger 以 `100cqw - 56px` 为上限（34px 发送圆钮 + 间距 + 余量）；模型 trigger 在 ≤560px 再收到 `100cqw - 150px`、≤460px 隐藏思考强度 caption，让 tools / 选择器 / 发送键保持同一行。agent 图标固定 14px，**发送键永远不能被挤出卡片**（issue #42）。
+- **键盘契约与关闭**：与宿主 `ModelSelect` 一致——根菜单用 ↑/↓ 在格子间移动；打开后焦点落在第一个格子，下钻后落在搜索框或当前值那行。浮层首帧是 `visibility: hidden` 等测量，**严禁**在落位前对焦：浏览器会丢弃这次 `focus()`，而一次性的 `focusedPane` 会因此永远不再重试（`popupPlaced` 是唯一判定，`acp-menu.tsx` 的对焦 effect 必须等它）。Escape / Shift+Tab **必须在 `document` 捕获阶段消费**——焦点可能根本不在 portal 卡片里（首帧还在 trigger、Tab 也能把焦点留在外面），只挂卡片 `onKeyDown` 就是真实回归；语义是先退出已下钻的 pane（焦点回到钻进来的那格），在根级则关闭并把焦点还给 trigger。pane 内 ↑/↓ 仍归 `handleNativeMenuKey`。
 - **隔离靠闸门，不靠组件自隐**：`src/client/index.tsx` 的 `syncAcpMode` 只在舞台会话跑 ACP preset 时创建 claim，切走即 `release()`。非 NTR 会话里这条 entry 根本不存在。舞台会话取宿主当前选择（`uiSession.adapter.current` 的 key）优先，列表 `retainedBy.mainView` 只是没有 scope adapter 时的兜底——多视图残留两行时按第一个行会判错会话。
 - **claim 机制**（`src/client/model-seat.tsx` · `createModelSeatClaim`）：
   - cell 归属由客户端 runner 的页面级递减计数器决定（非 chain 槽位的声明优先级被改写，最后一个注册者赢）。`@hytime/dsh-thinking-effort` 也往这个 cell 注 slider，且排在我们之后注册。
@@ -21,11 +22,12 @@ NTR 底座（`conversation.input.model`，`AcpSessionControls`）**只作首轮�
 
 ## 2. 底座退场与挂牌
 
-首轮**发出**时（浏览器在 `pendingSubmissions` / `running` 转活的片刻经 `notePendingChatLock` 乐观锁定；随后宿主侧 ACP 会话 materialize、`chat/agent-locked` 广播确认）锁定 agent，agent chip 从 cluster 消失，粉碎 → 挂牌动效同时开始。锁定语义见 [architecture.md §7](./architecture.md)。
+首轮**发出**时（浏览器在 `pendingSubmissions` / `running` 转活的片刻经 `notePendingChatLock` 乐观锁定；随后宿主侧 ACP 会话 materialize、`chat/agent-locked` 广播确认）锁定 agent：根菜单的「智能体」格消失、trigger 的 agent 图标退场，粉碎 → 挂牌动效同时开始。锁定语义见 [architecture.md §7](./architecture.md)。
 
-- 判定走 `lockedAgentOf`（宿主 `lockedAgentId` → 活/挂起 ACP 会话 → 发消息瞬间的乐观锁 `chatPendingLock`）与 `agentBaseHidden`，不拿插件默认 agent 兜底，也不查 roster。首轮之前底座一直在，用户可以先选好再改；如果首轮在宿主锁定前失败或提交被放弃（`sending` 归 `false` 时 `clearPendingChatLock`），或者首轮无产出回滚（`chat/agent-unlocked`），乐观锁立即退回、底座回来。
-- **空 roster 也保留底座**：`agents` 为空且宿主已经答过 `agents/list`（`ui.agentsLoaded`）时，底座照常渲染成「选择 Agent」（tooltip 改说「前往 NTR 设置添加」，不再承诺一个菜单给不出的选择），菜单里第一行是不可点的「还没有配置 NTR agent」，第二行是动作「打开 NTR 设置」（`OPEN_SETTINGS_ITEM`）。动作打开插件自己的 NTR 设置对话框（`settings-dialog.tsx` · `AcpSettingsDialog`，挂在根级 `shell.overlay`），里面挂的是与设置外壳同一个 `AcpSettingsSection`。宿主设置外壳**没有**从对话面编程打开的接缝：`settings.launcher` 是 account 菜单占用的 single 座，`openSection` 只发给 `settings.onboarding`，所以不要假装能驱动外壳模态。`agentsLoaded` 之前（宿主尚未回答）底座不渲染——那时的 `agents: []` 表示「还没读到」，不是「没配置」。→ 见 [ui-panel.md §8](./ui-panel.md)。
-- 退场后当前 agent 由 `conversation.input.overlay` 的挂牌 `AcpComposerAgentTag` 显示（`NTR · <agent>`，样式 `.ntr-acp-tag`）：骑在 composer 卡片上边缘，一半在卡片外、一半压在上边框（overlay anchor `top: 0` + `translateY(-50%)`）。在 `dsh-Go` 的 `data-dsh-go-island-form="panel"` WebView 孤岛与窄屏（`@media (max-width: 640px)`）下，挂牌与 `AcpMenu` 等响应式规则集中在 `src/client/acp-mobile-style.ts`（`MOBILE_STYLE`，拼在 `acp-ui.tsx` 的 `STYLE` 末尾以免撑破文件行数基线）：孤岛中改为正常文档流免去上沿裁切，`AcpMenu` 跟踪 `visualViewport` 并豁免孤岛内兄弟 chip 点击；同时在 `AcpSessionControls` / `AcpComposerAgentTag` / `AcpComposerMode` / `AcpBranchAction` / `AcpToolRow` / `OwnSubagentCatalog` 上加 `data-dsh-adapt="off"`，避免 `dsh-Go` 网页模式的 `pointer: coarse` 44px 规则把紧凑芯片和行内按钮撑变形。
+- 判定走 `lockedAgentOf`（宿主 `lockedAgentId` → 活/挂起 ACP 会话 → 发消息瞬间的乐观锁 `chatPendingLock`）与 `agentBaseHidden`，不拿插件默认 agent 兜底，也不查 roster。首轮之前智能体格与 trigger 的 agent 图标一直在，用户可以先选好再改；如果首轮在宿主锁定前失败或提交被放弃（`sending` 归 `false` 时 `clearPendingChatLock`），或者首轮无产出回滚（`chat/agent-unlocked`），乐观锁立即退回、智能体格与 agent 图标回来。
+- **空 roster 也保留选择器**：`agents` 为空且宿主已经答过 `agents/list`（`ui.agentsLoaded`）时，trigger 照常渲染成「选择 Agent」（tooltip 改说「前往 NTR 设置添加」，不再承诺一个菜单给不出的选择），根菜单只剩「智能体」一格，点入后的 pane 第一行是不可点的「还没有配置 NTR agent」，第二行是动作「打开 NTR 设置」（`OPEN_SETTINGS_ITEM`）。动作打开插件自己的 NTR 设置对话框（`settings-dialog.tsx` · `AcpSettingsDialog`，挂在根级 `shell.overlay`），里面挂的是与设置外壳同一个 `AcpSettingsSection`。宿主设置外壳**没有**从对话面编程打开的接缝：`settings.launcher` 是 account 菜单占用的 single 座，`openSection` 只发给 `settings.onboarding`，所以不要假装能驱动外壳模态。`agentsLoaded` 之前（宿主尚未回答）选择器不渲染——那时的 `agents: []` 表示「还没读到」，不是「没配置」。→ 见 [ui-panel.md §8](./ui-panel.md)。
+- 退场后当前 agent 由 `conversation.input.overlay` 的挂牌 `AcpComposerAgentTag` 显示（`NTR · <agent>`，样式 `.ntr-acp-tag`）：骑在 composer 卡片上边缘，一半在卡片外、一半压在上边框（overlay anchor `top: 0` + `translateY(-50%)`）。在 `dsh-Go` 的 `data-dsh-go-island-form="panel"` WebView 孤岛与窄屏（`@media (max-width: 640px)`）下，挂牌与原生样式弹层的响应式规则集中在 `src/client/acp-mobile-style.ts`（`MOBILE_STYLE`，拼在 `acp-ui.tsx` 的 `STYLE` 末尾以免撑破文件行数基线）：孤岛中挂牌改为正常文档流免去上沿裁切；同时在 `AcpSessionControls` / `AcpComposerAgentTag` / `AcpComposerMode` / `AcpBranchAction` / `AcpToolRow` / `OwnSubagentCatalog` 上保留 `data-dsh-adapt="off"`，避免 `dsh-Go` 网页模式的 `pointer: coarse` 44px 规则把紧凑控件和行内按钮撑变形。**窄屏必须保住发送键**：选择器占的是宿主 `conversation.input.model` 座，宿主控制行（`container-type: inline-size`）内的 `.trailing` 是 `flex: none`，不夹宽度的最大内容宽度会把发送圆钮挤出卡片（issue #42）；`.ntr-nselect-trigger` 因此以 `100cqw - 56px` 为上限（34px 发送圆钮 + 间距 + 余量）；模型 trigger 在 ≤560px 进一步收到 `100cqw - 150px`，`label` 收缩省略（`min-width: 0`）、`caption` 在 ≤460px 隐藏，agent 图标固定不缩，≤640px 的既有规则负责换行。布局回归由 `tests/visual/` 的真实组件 fixture + `verify.yml` 的 `ui-snapshots` 作业在 GitHub Actions 里跑（各 agent × 各视图 × 主题的前后截图 + 发送键命中测试；手机截图取 360×640 CSS / DPR 3 = 1080×1920 画布，再裁到输入区），不在本地起浏览器。
+- **挂牌必须保留可读的 agent 名字（`NTR · <agent>`），不能换成图标**：锁定后这是唯一说出「这条会话属于谁」的面，而且自定义 roster 条目会回落成通用机器人图标、读不出任何身份。`AgentIcon` 只属于收起的选择器与根菜单的智能体行。
 - 挂牌的 agent 身份**只读**，换 agent 只能新建会话；非 agy 仍是静态 `span`。agy 挂牌不附加 caret，点击打开 `AgyUsageCard`（`src/client/agy-usage-card.tsx`）：portal 到 body、按 `placeMenu` 贴挂牌放置，只读展示官方账号配额与重置时间，打开走宿主 60 秒缓存（不强制刷新），仅手动刷新绕过缓存；卡片不自轮询、不触发登录，非 NTR / 非 agy / 已删除 agent 不渲染入口。
 - 挂牌自带闸门 `agentTagVisible`：显式 `acpMode === false` 压过残留 `chatSessions`，`undefined` 才回落到锁本身。
 - **可点击挂牌的按压反馈**归 `src/client/agent-tag-affordance.ts`（`useTagAffordance` + `TAG_AFFORDANCE_STYLE`，样式拼在 `acp-ui.tsx` 的 `STYLE` 末尾）：挂牌 span 带 `is-clickable`（chip 有 `onClick`）与 `is-open`（卡片开着）；hover 抬升放大 + 一次阻尼摆动（`is-swing`）、按下回弹 + 抖动（`is-buzz`）并触发 `navigator.vibrate(12)`（没有该 API 的桌面浏览器是 no-op）、打开期间留一圈外描边。**静态牌（无 `onClick`）严禁挂任何动效**——会骗人去点。
@@ -33,9 +35,9 @@ NTR 底座（`conversation.input.model`，`AcpSessionControls`）**只作首轮�
   - 挂牌 chip **不再吃**通用 hover 半透底色（`.ntr-acp-tag > .ntr-acp-chip:hover { background: none }`）：可点击牌改由位移 / 缩放 / 投影说明「能点」。
   - **不用纯 CSS**：挂在 `:hover` / `:active` 上的动画在指针移出时会被硬切——所以状态走 `scale` / `translate` / `filter` 独立属性，两个关键帧动画由 class + 定时器重放（`TAG_SWING_MS` / `TAG_BUZZ_MS` 必须与 CSS 时长一致），且都以 `:not(.is-forming)` 让开凝聚动画；光晕的 `animation` 在牌面 `::before` 上，与 plate 的动效互不覆盖。`prefers-reduced-motion` 下不位移不抖动，但**必须**保留静态投影与外圈，否则关掉系统动画效果的用户连「能点」都看不出来。
 - **存活光晕**：挂牌判定 `agentTagAlive(bound, lockedTo)`——会话视图存在、未 released、且属于被挂牌的 agent——为真时按设置页「对话外观 → 挂牌光晕」的选择展示：`breath`（蓝色呼吸光晕，慢速 5.2s / 正常 3.2s / 快速 1.2s，经挂牌 span 上的 `--ntr-halo-period` 变量下发，映射在 `TAG_HALO_PERIODS` / `agentTagHaloPresentation`）或 `steady`（恒定光，无动画）。reduced-motion 下都退化为静态光。偏好持久化在 `agents.json` 的 `tagHalo` 键，经 `ui/tag-halo` / `ui/tag-halo-set` 读写；store 写入先行（乐观），失败回退。耦合不变量：`session/released` / `session/closed` 事件必须同步翻转 / 删除 store 的 `chatSessions` 行（composer 自己的清单），`session/reset`（resume）必须把同一行翻回 live（`withSessionReleased`）——否则挂牌对着已释放进程一直呼吸、释放横幅对着已恢复的进程赖着不走；没有别的路径会替 composer 重读这份清单。
-- **动效**：底座立即播放 460ms 粉碎（`.ntr-acp-shatter` + `AcpShatterParts` 的 `out` 沙粒），随后挂牌以 540ms 凝聚（`.ntr-acp-tag.is-forming` + `in` 沙粒）。
+- **动效**：trigger 立即播放 460ms 粉碎（`.ntr-acp-shatter` + `AcpShatterParts` 的 `out` 沙粒），随后挂牌以 540ms 凝聚（`.ntr-acp-tag.is-forming` + `in` 沙粒）。
   - 两半在**不同的 slot**（`conversation.input.model` / `conversation.input.overlay`），所以共读 `agent-lock-anim.ts` 的同一相位钟，**严禁**各自计时。
-  - **不在轮次结束时播**：事件就是开始信号。首轮无输出被回滚（`chat/agent-unlocked`）时底座直接回来，不播反向动效。
+  - **不在轮次结束时播**：事件就是开始信号。首轮无输出被回滚（`chat/agent-unlocked`）时智能体格与 agent 图标直接回来，不播反向动效。
   - 只在本页经历过的锁定上播放：`AcpStore.agentLockReveal` 在本页发出首轮消息（`notePendingChatLock`）、`chat/agent-locked` 帧到达时（若乐观锁已为同一 agent 启动过本次动画则跳过不重播）、或非首次 `session/chat-list` 回答首次报出 `lockedAgentId` 的兜底路径递增。打开一条早已锁定的会话（哪怕正在运行后续轮次）不播。`chatUnlocked` 集合挡住「回滚前发出、回滚后才落地」的读，防止把锁复活。
   - 重试成功会得到新的 reveal serial，`agent-lock-anim.ts` 用 epoch 让旧 ceremony 的定时器失效。`agentLockPhaseOf` 对「有新 reveal 但动画尚未启动」直接返回 `shatter`，避免中间一帧「两处都没有」。`prefers-reduced-motion` 下整段跳过。
 - 首轮开始前已打开的 picker 必须 `closeAcpMenu`，否则会留下一个点击必然 `agent_locked` 的活控件。
@@ -51,12 +53,12 @@ NTR 底座（`conversation.input.model`，`AcpSessionControls`）**只作首轮�
 | 当前在哪个模型 / 思考等级 | `bound?.modelId ?? pick?.modelId`；`bound?.reasoningEffort ?? pick?.effort`（released 行反过来：pick 优先，见下）；没选过时回落 `catalog.currentModel`，`catalog.reasoning.defaultEffort` 只在路由模型与它一致（或没有显式模型选择 / 裸 agent 路由）时才用——换了模型后的首轮前显示「默认」。思考等级**候选**由 `reasoningForModel(catalog, 路由模型)` 决定：裸路由 / 目录当前模型用 `catalog.reasoning`，另一个模型只认 `reasoningByModel` 里它自己的记录；没有记录就是未知（菜单给「跟随 agent 默认」→ 生效等级行（`effectiveEffort` 有值时，标签取 `effortLabel`，候选未知时就是原始值）→「获取模型思考等级列表」；chip 有生效等级时写该等级——来源可为 live 会话上报的 `reasoningEffort` 或 pick 的 `effort`，没有生效等级才写「思考 · 默认」，见下），**严禁**沿用旧模型的候选 | `setChatSessionModel` / `setChatSessionEffort` |
 | agent 的额外 config options | `agent/catalog` 的 `extras`（model / thought_level / mode 之外的 select 与 boolean，含未知 category） | `setChatSessionConfig`（`session/chat-config-set`），落 `AcpConversationChoice.extraConfigs`（select 存字符串，boolean 存真布尔） |
 
-- **released 会话上四轴只记录、不唤醒**（用户决策 2026-10-30）：mode / model / effort / config 对挂起的会话只写 `chatChoice`，由 `applyChatChoice` 在下一次恢复（下一条消息或横幅的「恢复进程」）时统一应用；进程只在「发消息」或「点恢复按钮」时回来。显示优先级因此分两态：**live 会话 > pick**（live 是正在跑的事实），**pick > released 行的旧值**（released 行只描述挂起前跑过什么，pick 才是恢复时会生效的东西；没有 pick 时 released 行仍兜底）——不对调，提前切换看起来就像死控件（芯片一重读就弹回旧值）。实现两处：`describeRoute`（model / effort）与 `modeInForce`（mode）。
+- **released 会话上四轴只记录、不唤醒**（用户决策 2026-10-30）：mode / model / effort / config 对挂起的会话只写 `chatChoice`，由 `applyChatChoice` 在下一次恢复（下一条消息或横幅的「恢复进程」）时统一应用；进程只在「发消息」或「点恢复按钮」时回来。显示优先级因此分两态：**live 会话 > pick**（live 是正在跑的事实），**pick > released 行的旧值**（released 行只描述挂起前跑过什么，pick 才是恢复时会生效的东西；没有 pick 时 released 行仍兜底）——不对调，提前切换看起来就像死控件（trigger 一重读就弹回旧值）。实现两处：`describeRoute`（model / effort）与 `modeInForce`（mode）。
 - **默认 agent 也算 routed**：新会话没有绑定 / pick 时，`routeAgentId` 回落到插件默认 agent；它和手动选中的 agent 一样展示 model / 思考 / 高级 chip，并读取该 agent 的 catalog（纯内存）。**严禁**要求用户先手动点一次 agent 才出现这些控件。
-- **显示什么就必须跑什么**：首轮前显示的 catalog 当前值在 `session/new` 前被捕获，并在新会话提供时写成这条会话的 pick（`displayedChatDefaults` / `seedChatChoiceFromCatalog`，见 [state.md §3](./state.md)）。否则就是「芯片写 B、agent 跑 A」——新会话的 agent 默认模型与缓存目录不同时必然发生。思考等级同一条规则：catalog 的 `defaultEffort` 属于它最后观测到的那个模型，模型被换掉后既不算显示默认值、也不写成 pick；候选集合同样换成 `reasoningByModel` 里新模型自己的记录（没有就是未知，见下）。
+- **显示什么就必须跑什么**：首轮前显示的 catalog 当前值在 `session/new` 前被捕获，并在新会话提供时写成这条会话的 pick（`displayedChatDefaults` / `seedChatChoiceFromCatalog`，见 [state.md §3](./state.md)）。否则就是「选择器写着 B、agent 跑 A」——新会话的 agent 默认模型与缓存目录不同时必然发生。思考等级同一条规则：catalog 的 `defaultEffort` 属于它最后观测到的那个模型，模型被换掉后既不算显示默认值、也不写成 pick；候选集合同样换成 `reasoningByModel` 里新模型自己的记录（没有就是未知，见下）。
 - **严禁**回到 `directory.select` / `selectModel`。
 - **思考等级的「未知」态只属于「本会话模型没有任何 per-model 记录」**（`thoughtLevelsUnknown` / `thoughtChip` / `thoughtSection`，`thought-card.ts`）：chip 有生效等级时写那个等级、没有生效等级才写「思考 · 默认」，菜单写明「该模型还没连接过，等级列表要先连一次 agent 才能读到」，行序固定 **「跟随 agent 默认」（与已知态同一个 `provider-default`，选中只清记录、不探测、不发 notice）→ 生效等级行（`effectiveEffort` 有值时才有，标 active；候选未知时标签就是原始值）→「获取模型思考等级列表」**——探测中禁用并显示「正在获取…」，失败就地显示原因（menu `error`）并变「重试获取」。点击发 `agent/probe-models { agentId, model }`（同一个探测 RPC / 同一个 spawn 入口），菜单保持打开等新候选。**有记录（哪怕 `{ efforts: [] }`）严禁出现按钮**；目录当前模型以 agent 级槽为答案（缺槽 = 已知没有该轴，不是未知），无 catalog / 无法命名模型时也不渲染。失败只进 `probeErrors`（卡片内），**严禁**写设置页 notice。
-- 没有绑定 / pick / 默认 agent 时 `routeAgentId` 返回 `undefined`，`describeRoute` 每条轴都退化成空。芯片**严禁**借 `agents[0]?.id` 填名字（审计 F5：芯片写着某个 agent，却没有任何消息会送到它）。此时 agent chip 由 `agentBaseChip` 渲染成「选择 Agent / Choose agent」入口，tooltip 明说「这条会话当前没有 NTR agent 服务；点开可选择 agent」。
+- 没有绑定 / pick / 默认 agent 时 `routeAgentId` 返回 `undefined`，`describeRoute` 每条轴都退化成空。选择器**严禁**借 `agents[0]?.id` 填名字（审计 F5：trigger 写着某个 agent，却没有任何消息会送到它）。此时根菜单的智能体格与 trigger 由 `agentBaseChip` 渲染成「选择 Agent / Choose agent」入口，tooltip 明说「这条会话当前没有 NTR agent 服务；点开可选择 agent」。
 - 会话权限档**插件不提供切换面**（整格占空，见 [permissions.md](./permissions.md)）。
 
 ### 3.1 模型 picker 一行一个模型
@@ -73,9 +75,9 @@ NTR 底座（`conversation.input.model`，`AcpSessionControls`）**只作首轮�
 
 `splitAcpModelId`（`src/client/acp-ui.tsx`）是宿主 `splitAdapterModelId` 的手拷贝（浏览器半区不得 import 宿主平面模块，`protocol.ts` 又只能是纯类型）。改其一必须同步另一处，`tests/acp-view.spec.ts` 用同一样本集做等价断言。`isAbsolutePathLike` 与宿主 `isAbsolutePath` 同理（见 [paths.md](./paths.md)）。`AGENT_ID_PATTERN` 的客户端拷贝收敛在 `src/client/agent-id.ts`（`agent-row.tsx` / `subagent-panel.tsx` 共享，禁第二份字面量），宿主原值在 `src/impl/validate.ts`，等价钉在 `tests/agent-id.spec.ts`。
 
-### 3.3 高级底座
+### 3.3 高级配置轴
 
-- 只有 agent 发布了主位之外的配置项（select 且有 choices，或 boolean 开关）才渲染，位置在**模型 chip 左侧**；chip 文案 `高级 · <N>`，菜单里每个配置项一节。
+- 只有 agent 发布了主位之外的配置项（select 且有 choices，或 boolean 开关）才出现根菜单的「高级配置」格；一格都不发布时整格不画。格值显示当前生效项名，点入后每个配置项一节。
 - **boolean 渲染为一行复选框**：section 不带 title（行标签就是选项名），单个 item 的 `active` 是当前值、`checkbox: true` 让它按 `menuitemcheckbox` 渲染，`id` 是点击后要写入的**相反**值（`'true'` / `'false'`）。布尔项永远不进 `thought` / `model` / `mode` 槽位——那些控件是在 choices 里挑一个，空 choices 只会让控件消失（`parseCatalogOptions` 把 boolean 一律放进 `extras` 并带 `kind: 'boolean'`）。
 - section id 必须带 `config:` 前缀（`config:<configId>`）：picker 把 section id 原样交给 pick 处理器，而 `agent` / `model` / `thought` 已被三条主位占用。agent 完全可以把某个额外项命名为 `model`。
 - 当前值 = `choice.extraConfigs[configId]` ?? `catalog.extras[].currentValue`；`choice.agentId` 与 catalog 的 agent 不一致时**严禁**套用（那是上一个 agent 的词汇，`advancedOptions` 负责过滤）。
@@ -84,15 +86,15 @@ NTR 底座（`conversation.input.model`，`AcpSessionControls`）**只作首轮�
 
 ## 4. agent mode 控件
 
-注册在 `conversation.input.left`（`src/client/composer-mode.tsx`），调用 agent 自己的 `session/set_mode`。
+注册在 `conversation.input.permission`（`src/client/composer-mode.tsx`），调用 agent 自己的 `session/set_mode`。它占的是宿主 Access mode（仅可查看 / 工作区内修改 / 完全权限）那个 `single` cell：两套模式**永不同屏**（审计 F27），ACP 会话里 Access mode 不适用，由 ACP-mode gate 的 `createPermissionSeatClaim` 装上这个控件，切走即释放。视觉上复用原生权限选择器：28px trigger、13/20/500、`icon` 按 mode 词汇映射到宿主的四种权限图形（只读 / 工作区写 / 完全权限 / 自动审查），列表行同样带图标；窄 composer 下 `.is-permission:has(.ntr-nselect-icon)` 隐藏 label，trigger 收成图标宽度（与宿主同一 `@container` 规则）。**只借壳**，选项与写入仍全归插件。
 
-- **不写可见标签**：agent 下发的 mode 名自解释（omp `Default`/`Plan`，codebuddy `Always Ask`/`Accept Edits`/…）。解释留在 `title` 与 `aria-label`（可访问性不能删）。
+- **不写冗余解释**：agent 下发的 mode 名自解释（omp `Default`/`Plan`，codebuddy `Always Ask`/`Accept Edits`/…）。解释留在 `title` 与 `aria-label`（可访问性不能删）；窄屏上图标 + 这两个字段承担全部语义。
 - **选项不依赖活会话**：先取活会话的 `modes`，没有时回落 `agent/catalog` 的 `mode`（探测来的 `category: 'mode'` select，与 `session/new` 同源）。
 - **显示的值就是首轮要跑的值**：没有 pick 时它优先显示 `AcpAgentDef.defaultMode`（设置页「高级」的新对话默认），没有才回落 `catalog.mode.currentValue`（那可能是同一 agent 别的会话抬上来的）；released 行的 parked mode 低于这个默认（下次 resume 会应用它），live 行仍是权威。`displayedChatDefaults` / `seedChatChoiceFromCatalog` 必须在 `session/new` 前捕获并把它写成会话的 pick（与 model / effort 同一契约，见 [state.md §3](./state.md)），否则就是「下拉写着 Bypass、首轮跑 Always Ask」。
-- **控件是否出现由「agent 发布了什么轴」决定，不能由「用户点过什么」决定**。`describeRoute` 让 `modelLabel` 只在有 pick 时才有值是真实回归：只点过思考等级的会话整块模型 chip 消失。配套：`agentCatalog` 必须同时回 `currentModel` 与 `mode`。
-- **自带 ACP 闸门**（`agentModeVisible`：显式 `ui.acpMode === false` 压过残留活会话行，`undefined` 时活会话才算证据；且 `!isAcp` 时整个控件 `return null`，残留活会话的 `availableModes` **不放行**）：它在 `conversation.input.left`，不在 `syncAcpMode` 的 claim 生命周期里，而 `agentId` 会回落到插件默认 `defaultAgent`，不闸就是普通会话凭空多一个 ACP 控件。
+- **控件是否出现由「agent 发布了什么轴」决定，不能由「用户点过什么」决定**。`describeRoute` 让 `modelLabel` 只在有 pick 时才有值是真实回归：只点过思考等级的会话整个模型轴消失。配套：`agentCatalog` 必须同时回 `currentModel` 与 `mode`。
+- **自带 ACP 闸门**（`agentModeVisible`：显式 `ui.acpMode === false` 压过残留活会话行，`undefined` 时活会话才算证据；且 `!isAcp` 时整个控件 `return null`，残留活会话的 `availableModes` **不放行**）：座位由 `syncAcpMode` 的 claim 动态装撤，控件仍再 gate 一次，且 `agentId` 会回落到插件默认 `defaultAgent`，不闸就是普通会话凭空多一个 ACP 控件。
 - `setChatSessionMode` 对没有活会话**或已释放**的会话只记录 pick、不 spawn（与 `setChatSessionModel` 一致；2026-10-30 起 released 不再先 resume，见 §3「只记录、不唤醒」），`applyChatChoice` 在建 / 恢复会话时再应用。
-- 该 series 的公开 `.d.ts` 里 slot 条目**不含 `owner` 字段**（`OwnerOf` 解析为 `object`），所以组件里声明结构类型（`ComposerModeProps`），注册处 `as unknown as SlotComponent<any>`；新增 client 模块依赖要加进 package.json 的 `dsh.client.inject`。
+- 该 series 的公开 `.d.ts` 里 slot 条目**不含 `owner` 字段**（`OwnerOf` 解析为 `object`），但 `conversation.input.permission` 声明 `locked` owner share；组件里只声明自己读的字段（`ComposerModeProps` 不读 `locked`——宿主的写闸门与 agent mode 无关），注册处 `as unknown as SlotComponent<any>`；新增 client 模块依赖要加进 package.json 的 `dsh.client.inject`。
 
 ### 4.1 composer 上下文占用环（`conversation.composer.dock`）
 `src/client/context-meter.tsx` 在输入框下方的底部信息栏（宿主原生 ContextMeter 所在的同一行），只报 agent `usage_update` 的 `used/size`。
@@ -131,7 +133,7 @@ NTR 底座（`conversation.input.model`，`AcpSessionControls`）**只作首轮�
 - 流式更新靠 store 把 SSE 的 `session/update` 折进被观察的 transcript（`chatTranscripts` + `MAX_WATCHED` 上限）；**严禁**视图自己轮询。
 - **空流文案分两态**（`historyAwaitsReplay`）：released 且 `hasHistory`（恢复自磁盘的记录，历史在 agent 侧等回放）说「历史将在恢复后回放显示」；否则才是「还没有消息」——对一条聊天面里还留着昨天对话的会话说「还没有消息」，正是本文件文案规则要防的自相矛盾。
 
-**空状态有两种含义**：`chatTranscriptOf` 回 `undefined` 同时覆盖「从没被 NTR agent 服务过」与「ACP 会话记录已经没了」（`closeSession` / `forgetDshSession` 销毁记录；停止 agent 会关闭 live 行、它们照旧消失，但已 parked 的记录保留——停止只清 bridge 本地的挂起表，注册表行还在），而绑定与 chip 仍指着那个 agent。用一句话描述两种状态会让视图与芯片互相矛盾。
+**空状态有两种含义**：`chatTranscriptOf` 回 `undefined` 同时覆盖「从没被 NTR agent 服务过」与「ACP 会话记录已经没了」（`closeSession` / `forgetDshSession` 销毁记录；停止 agent 会关闭 live 行、它们照旧消失，但已 parked 的记录保留——停止只清 bridge 本地的挂起表，注册表行还在），而绑定与选择器仍指着那个 agent。用一句话描述两种状态会让视图与选择器互相矛盾。
 
 - `boundAgentOf`（活会话 → 宿主 `chatBoundAgent` → 持久 `chatChoice`）先判「这台会话有没有 agent」，`acpEmptyCopy` 再选文案。
 - 有绑定时说「这个会话当前没有可显示的 ACP 会话」并提示「给它发一条消息」，hint 写 `绑定的是 · <agent>`；什么都没有时才说「这个会话还没有 NTR agent 参与」。
@@ -180,7 +182,7 @@ NTR 会话里，宿主的点赞 / 点踩 / 分支三图标是插件的业务：a
 
 | 主题 | 位置 |
 |---|---|
-| 底座 / 菜单 | `src/client/session-controls.tsx` · `AcpSessionControls` / `AcpSessionMenu` / `menuFor` / `describeRoute` / `routeAgentId` / `agentBaseChip` / `advancedOptions` |
+| 底座 / 菜单 | `src/client/session-controls.tsx` · `AcpSessionControls` / `selectorView` / `menuFor` / `describeRoute` / `routeAgentId` / `agentBaseChip` / `advancedOptions`；`src/client/session-menu.tsx` · `AcpSessionMenu`；`src/client/native-select.tsx` / `native-select-style.ts` · 原生样式 trigger / 菜单层 / `popupPlaced` 落位判定 / pane 内方向键；`src/client/acp-menu.tsx` · `AcpMenu`（落位后对焦、`document` 捕获的 Escape/Shift+Tab 关闭）；`src/client/agent-icon.tsx` · `AgentIcon` 品牌图形；`src/client/composer-mode.tsx` · `AcpComposerMode` / `modeGlyphName` |
 | 座位 | `src/client/model-seat.tsx` · `createModelSeatClaim` / `createPermissionSeatClaim`；`src/client/index.tsx` · `syncAcpMode` |
 | 锁定 UI | `src/client/session-controls.tsx` · `lockedAgentOf` / `agentBaseHidden` / `agentTagVisible` / `agentTagAlive` / `agentTagHaloPresentation` / `AcpComposerAgentTag`；`src/client/agent-lock-anim.ts` |
 | 视图 | `src/client/acp-view.tsx` · `boundAgentOf` / `acpEmptyCopy` / `diffRows` / `isNewFileDiff` / `historyAwaitsReplay` / `SubagentSection` / `subagentSectionCopy` / `subagentRowsFor` / `subagentFreshness` / `subagentTriggerLabel`；`src/client/context-meter.tsx` · `AcpContextMeter` / `acpMeterUsage` / `contextOccupancy` / `compactTokenCount`；`src/client/index.tsx` · `acp-context-meter` 注册处 |

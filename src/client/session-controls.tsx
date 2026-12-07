@@ -58,14 +58,16 @@
  * the entry point for conversations no agent has served.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 // Type-only: pulls the ui-conversation SlotMap merge into this program.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  AcpChip, AcpMenu, AcpShatterParts, buildAcpModelId, closeAcpMenu, ensureAcpStyle,
-  openAcpMenu, openAcpSettingsDialog, setAcpMenuError, splitAcpModelId, useAcpMenu, useUi,
+  AcpChip, AcpShatterParts, buildAcpModelId, closeAcpMenu, ensureAcpStyle,
+  openAcpMenu, splitAcpModelId, useAcpMenu, useUi,
 } from './acp-ui.tsx'
+import type { AcpRootCell } from './acp-menu.tsx'
+import { NativeSelectTrigger } from './native-select.tsx'
 import { playAgentLockAnim, useAgentLockPhase, usePendingSendLock } from './agent-lock-anim.ts'
 import { useTagAffordance } from './agent-tag-affordance.ts'
 import type {
@@ -75,6 +77,7 @@ import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, 
 import { reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
+import { AgentIcon } from './agent-icon.tsx'
 import { agentTagChip, agentTagUsageAvailable } from './agent-tag-chip.ts'
 export { agentTagChip, agentTagUsageAvailable } from './agent-tag-chip.ts'
 
@@ -126,7 +129,7 @@ interface RouteInfo {
 }
 
 /** The live (non-released) ACP session bound to this chat, if any. */
-function boundSession(ui: { chatSessions: ChatSessionView[]; chatSessionsFor?: string }, sessionId: string): ChatSessionView | undefined {
+export function boundSession(ui: { chatSessions: ChatSessionView[]; chatSessionsFor?: string }, sessionId: string): ChatSessionView | undefined {
   if (ui.chatSessionsFor !== sessionId) return undefined
   return ui.chatSessions.find(session => !session.released) ?? ui.chatSessions[0]
 }
@@ -149,7 +152,7 @@ function boundSession(ui: { chatSessions: ChatSessionView[]; chatSessionsFor?: s
  * name no message would ever reach (audit finding F5). The honest chip there is
  * the "选择 Agent" entry point, not a borrowed name.
  */
-function routeAgentId(
+export function routeAgentId(
   boundAgentId: string | undefined,
   bound: ChatSessionView | undefined,
   agents: readonly AgentView[],
@@ -217,7 +220,7 @@ export function agentBaseHidden(lockedTo: string | undefined): boolean {
 }
 
 /**
- * Whether the composer-edge `NTR · <agent>` tag should render.
+ * Whether the composer-edge `NTR` tag should render.
  *
  * The tag is the locked agent's nameplate: it appears exactly when the base
  * has stood down. The `acpMode` gate matters because the overlay entry is
@@ -467,6 +470,110 @@ export function agentBaseChip(
   return { label, title }
 }
 
+/** The effort VALUE the native trigger shows beside the model (not the chip label). */
+export function effortValue(route: RouteInfo, acp: AcpChatInjected['acp']): string {
+  if (route.effectiveEffort !== undefined) return route.effortLabel ?? route.effectiveEffort
+  if (route.thoughtUnknown !== undefined) return acp.label('默认', 'default')
+  return route.effortLabel ?? acp.label('默认', 'default')
+}
+
+/** Inputs of the one native model selector's display state. */
+export interface SelectorViewInput {
+  acp: AcpChatInjected['acp']
+  route: RouteInfo
+  agents: readonly AgentView[]
+  /** The resolved agent is still in the roster (a deleted one hides the axes). */
+  agentListed: boolean
+  /** The conversation's committed agent, if any. */
+  lockedTo?: string
+  rosterLoaded: boolean
+  extras: readonly AdvancedOption[]
+  /** Keep the agent base on screen through the lock hand-off's shatter half. */
+  keepAgentBase?: boolean
+}
+
+/**
+ * What the composer's native model selector shows: the trigger's label/caption
+ * and the root pane's cells.
+ *
+ * Pure on purpose: the trigger, the root menu and the tests all read the same
+ * decision, so "which axes exist" can never disagree between the closed control
+ * and the opened menu. The rules are the pre-existing NTR display logic moved
+ * into one function — the agent base retires on the lock, model/effort need a
+ * listed agent, advanced needs extras, and an empty roster still keeps the
+ * "choose agent" entry point. The native two-level presentation changes WHERE
+ * these axes live (one cell each in the root), not WHICH of them exist.
+ */
+export function selectorView(input: SelectorViewInput): {
+  cells: readonly AcpRootCell[]
+  label: string
+  caption?: string
+  title: string
+  showAgentBase: boolean
+  showModel: boolean
+  showThought: boolean
+  showAdvanced: boolean
+} {
+  const { acp, route, agents, agentListed, lockedTo, extras } = input
+  const routed = route.agentId !== undefined
+  const showAgentBase = !agentBaseHidden(lockedTo) || input.keepAgentBase === true
+  const showModel = agentListed && routed && route.modelLabel !== undefined
+  const showThought = agentListed && routed && (route.efforts.length > 0 || route.thoughtUnknown !== undefined)
+  const showAdvanced = agentListed && routed && extras.length > 0
+  const agentBase = agentBaseChip(route, routed, acp, agents.length === 0)
+  const thought = thoughtChip(route, acp)
+  const effort = effortValue(route, acp)
+  const modelTitle = acp.label('agent 自己的模型目录', "the agent's own model directory")
+  const advancedNames = extras.map(option => option.name)
+  const advancedTitle = acp.label(
+    `agent 的额外配置项：${advancedNames.join('、')}`,
+    `extra agent config options: ${advancedNames.join(', ')}`,
+  )
+  const cells: AcpRootCell[] = []
+  if (showModel) {
+    cells.push({ kind: 'model', label: acp.label('模型', 'Model'), value: route.modelLabel ?? '', title: modelTitle })
+  }
+  if (showThought) {
+    cells.push({ kind: 'thought', label: acp.label('推理等级', 'Effort'), value: effort, title: thought.title })
+  }
+  if (showAgentBase) {
+    cells.push({
+      kind: 'agent',
+      label: acp.label('智能体', 'Agent'),
+      value: route.agentTitle ?? acp.label('选择 Agent', 'Choose agent'),
+      title: agentBase.title,
+    })
+  }
+  if (showAdvanced) {
+    cells.push({
+      kind: 'advanced',
+      label: acp.label('高级配置', 'Advanced'),
+      value: advancedNames.join(acp.label('、', ', ')),
+      title: advancedTitle,
+    })
+  }
+  let label: string
+  let title: string
+  if (showModel) {
+    label = route.modelLabel ?? ''
+    title = modelTitle
+  } else if (showThought) {
+    label = thought.label
+    title = thought.title
+  } else if (showAgentBase) {
+    label = agentBase.label
+    title = agentBase.title
+  } else {
+    label = `${acp.label('高级', 'Advanced')} · ${String(extras.length)}`
+    title = advancedTitle
+  }
+  const caption = showModel && showThought ? effort : undefined
+  return {
+    cells, label, title, ...caption === undefined ? {} : { caption },
+    showAgentBase, showModel, showThought, showAdvanced,
+  }
+}
+
 /**
  * The agent tag riding the composer card's top edge
  * (`conversation.input.overlay`).
@@ -474,8 +581,13 @@ export function agentBaseChip(
  * The composer's agent base retires when the conversation's first ACP turn
  * starts, and that turn LOCKS the conversation to its agent (user decision,
  * 2026-10-20): a different agent would have none of the context. This tag is
- * therefore a NAMEPLATE for the locked agent. Non-agy tags stay static; an agy
- * tag also opens the read-only account-usage card. Switching agents still
+ * therefore a NAMEPLATE for the locked agent — and it keeps the agent's NAME
+ * as text (`NTR · <agent>`), never just a mark: once locked it is the only
+ * surface that says whose conversation this is, and a custom roster entry has
+ * no known mark (it would fall back to the generic robot and read as
+ * nothing). `AgentIcon` belongs to the selector trigger and the root menu's
+ * agent row, where a model name sits next to it. Non-agy tags stay static; an
+ * agy tag also opens the read-only account-usage card. Switching agents still
  * requires a new conversation. If the turn delivered nothing, the host rolls
  * the lock back and this tag leaves with it.
  *
@@ -487,7 +599,7 @@ export function agentBaseChip(
  * with conversation chrome that is not about the agent.
  *
  * It gates itself: the overlay slot is registered for EVERY conversation, so
- * it must not leak `NTR · <agent>` into ordinary chats, and it may only appear
+ * it must not leak the `NTR` tag into ordinary chats, and it may only appear
  * once the base has actually stood down (see `agentTagVisible`).
  */
 export function AcpComposerAgentTag(props: AcpClusterProps) {
@@ -544,7 +656,22 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   )
 }
 
-/** The composer cluster: agent, model and thought level — or nothing at all. */
+/**
+ * The composer's native model selector: the one control in the host's
+ * `conversation.input.model` seat.
+ *
+ * The visual contract is the host's own `ModelSelect` (see `native-select.tsx`
+ * for the measured rules); the DATA and the display decisions are NTR's,
+ * unchanged from the chip version: which axes exist, what they say, when the
+ * agent base retires, and every pick action come from the same helpers as
+ * before. `selectorView` is the single decision function behind both the
+ * closed trigger and the root menu, so the two can never disagree.
+ *
+ * The root menu is one cell per visible axis — model, effort, agent, advanced.
+ * Agent selection therefore lives INSIDE the model selector as requested, and
+ * leaves the root with the agent base when the first turn locks the
+ * conversation (the composer-edge tag remains the identity from then on).
+ */
 export function AcpSessionControls(props: AcpClusterProps) {
   ensureAcpStyle()
   const { acp, sessionId, useSession } = props
@@ -570,32 +697,31 @@ export function AcpSessionControls(props: AcpClusterProps) {
     if (reveal !== undefined) playAgentLockAnim(sessionId, reveal)
   }, [reveal, sessionId])
   const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, ui.defaultAgent)
-  // A deleted locked agent has no surface to show: suppress its chips instead
+  // The popup can be open when the first turn starts (the send button sits in
+  // the composer card, which the picker treats as its own furniture, so pointer
+  // dismissal does not fire). A lock retires the agent cell and makes an agent
+  // switch impossible, so close the popup instead of leaving a stale root over
+  // a locked conversation. Kept above every early return for hook order.
+  const lockedBeforeRef = useRef(lockedTo)
+  useEffect(() => {
+    const previous = lockedBeforeRef.current
+    lockedBeforeRef.current = lockedTo
+    // Only the unlocked -> locked edge retires an open popup. A conversation
+    // that mounts already locked must still be able to open its model/effort
+    // axes; keying this on `menu` alone closed the popup the moment it opened.
+    if (previous === undefined && lockedTo !== undefined && menu !== null && menu.sessionId === sessionId) closeAcpMenu()
+  }, [lockedTo, menu?.sessionId, sessionId])
+  // A deleted locked agent has no surface to show: suppress its axes instead
   // of keeping a dead agent's last-known model menu interactive.
   const agentListed = agentId !== undefined && agents.some(agent => agent.id === agentId)
   const catalog = agentListed ? ui.seatCatalogs[agentId] : undefined
   // Read the catalog ONLY for a conversation that actually points at an agent
-  // (`routeAgentId`'s answer, which includes the plugin default). The old gate
-  // listed only bound / pick / optimistic binding, so a NEW conversation
-  // served by the default agent showed no model/thought chips until the user
-  // re-picked the agent by hand. `agent/catalog` is pure memory (it never
-  // spawns), so reading the default agent's surface cannot start a process.
-  // (The 2026-10-18 spawn report is about the retired probe-on-read path;
-  // the host answers this RPC from memory.)
+  // (`routeAgentId`'s answer, which includes the plugin default). The read is
+  // memory-only; it never spawns.
   const served = agentId !== undefined
   useEffect(() => {
     if (served && agentListed && agentId !== undefined) void acp.loadAgentCatalog(agentId)
   }, [acp, served, agentListed, agentId])
-  // The picker could already be open when the first turn starts (clicking the
-  // send button is inside the composer card, which AcpMenu treats as its own
-  // furniture, so it does not close the menu). Once locked, that menu can only
-  // offer a switch the host will refuse — close it instead of leaving a live
-  // control over a locked conversation. Kept above every early return so the
-  // component never changes its hook order between renders.
-  useEffect(() => {
-    if (lockedTo === undefined || menu === null) return
-    if (menu.sessionId === sessionId && menu.kind === 'agent') closeAcpMenu()
-  }, [lockedTo, menu?.sessionId, menu?.kind, sessionId])
   const route = describeRoute(
     agents,
     bound,
@@ -609,96 +735,55 @@ export function AcpSessionControls(props: AcpClusterProps) {
   // An empty roster is the SETUP case, not "no story": the base stays and its
   // picker carries the way into NTR settings. Only the window before the host
   // has answered `agents/list` stays blank — `agents: []` there means "not read
-  // yet", and the setup entry would accuse a configured deployment (see
-  // `agentBaseHasData`).
+  // yet", and the setup entry would accuse a configured deployment.
   if (!agentBaseHasData(bound, agents, ui.agentsLoaded)) return null
-  // Set up = an agent serves this conversation: a live session, a persisted
-  // pick, the host's optimistic binding, OR the plugin default the guard's
-  // route rewrite falls back to. The last one is what makes a brand-new
-  // conversation show its model / thought chips without a manual re-pick.
-  const routed = route.agentId !== undefined
-  // The base's retirement and the conversation's one-way agent lock are the
-  // same event (see `agentBaseHidden`): the first ACP turn. From then on the
-  // base never comes back, and the tag is the only place the agent's name
-  // lives.
-  //
-  // The gate releases this cell when the conversation leaves ACP mode, and it
-  // only ever installs the claim for a session whose verdict it has already
-  // folded as TRUE — so the occupant requires that same affirmative fact. A
-  // claim held for one more evaluation (or a layout with more than one visible
-  // session) must never put NTR chips on an ordinary conversation's bar.
-  // Placed AFTER every hook: an early return above a hook would change the
-  // hook order between renders.
+  // The gate releases this seat when the conversation leaves ACP mode, and it
+  // only installs the claim for a session whose verdict it has already folded
+  // as TRUE. A claim held for one more evaluation must never put NTR chrome on
+  // an ordinary conversation's bar. Placed AFTER every hook: an early return
+  // above a hook would change the hook order between renders.
   if (ui.acpMode[sessionId] !== true) return null
-  // Keep the base mounted for the shatter half even though the lock already
-  // retired it: unmounting on the same commit the lock arrives would skip the
-  // transition entirely (the tag waits for the same phase to leave 'shatter').
+  // Keep the base on screen for the shatter half even though the lock already
+  // retired it; the tag waits for the same phase to leave 'shatter'.
   const shattering = lockPhase === 'shatter' && lockedTo !== undefined
-  const showAgentBase = !agentBaseHidden(lockedTo) || shattering
-  const modelLabel = routed ? route.modelLabel : undefined
-  const showModel = agentListed && modelLabel !== undefined
-  const showThought = agentListed && routed && (route.efforts.length > 0 || route.thoughtUnknown !== undefined)
   const extras = advancedOptions(catalog, choice)
-  const showAdvanced = agentListed && routed && extras.length > 0
-  // Nothing left to show: the cell stays claimed (the claim owns it), but this
-  // occupant renders an empty cluster rather than a bare wrapper.
-  if (!showAgentBase && !showAdvanced && !showModel && !showThought) return null
-  const open = (kind: AcpMenuKind, trigger: HTMLElement): void => { openAcpMenu(sessionId, kind, trigger) }
-
-  // Ordering (user decision, 2026-10-21): the AGENT base stays the fixed
-  // right-hand anchor BEFORE the first turn — that is where users know it
-  // from, and it must not be squeezed out by chips the agent happens to
-  // publish. The advanced entry sits immediately left of the model, so the
-  // agent's extra options never push the primary axes around. Once the first
-  // turn locks the conversation the base retires (2026-10-20) and the
-  // model / thought pair inherits the right edge.
+  const selector = selectorView({
+    acp,
+    route,
+    agents,
+    agentListed,
+    ...lockedTo === undefined ? {} : { lockedTo },
+    rosterLoaded: ui.agentsLoaded,
+    extras,
+    keepAgentBase: shattering,
+  })
+  // Nothing left to show: the seat stays claimed (the claim owns it), but this
+  // occupant renders nothing rather than a bare wrapper.
+  if (selector.cells.length === 0) return null
+  const open = menu?.sessionId === sessionId
+  // The agent segment is always a mark now. When the agent is the ONLY axis
+  // (no catalog / effort / extras yet), the old trigger printed `NTR · <name>`
+  // as its label; the mark carries that identity instead, and the tooltip on
+  // the icon still names the agent.
+  const agentOnly = selector.showAgentBase && route.agentId !== undefined && !selector.showModel && !selector.showThought
   return (
-    <span className="ntr-acp-cluster" data-dsh-adapt="off">
-      {/* Immediately left of the model: the advanced base collects everything
-          the agent publishes that is NOT one of the primary axes. */}
-      {showAdvanced && (
-        <AcpChip
-          label={`${acp.label('高级', 'Advanced')} · ${String(extras.length)}`}
-          title={acp.label(
-            `agent 的额外配置项：${extras.map(option => option.name).join('、')}`,
-            `extra agent config options: ${extras.map(option => option.name).join(', ')}`,
-          )}
-          active={menu?.sessionId === sessionId && menu.kind === 'advanced'}
-          onClick={(trigger) => { open('advanced', trigger) }}
-        />
-      )}
-      {showModel && modelLabel !== undefined && (
-        <AcpChip
-          label={modelLabel}
-          title={acp.label('agent 自己的模型目录', "the agent's own model directory")}
-          active={menu?.sessionId === sessionId && menu.kind === 'model'}
-          onClick={(trigger) => { open('model', trigger) }}
-        />
-      )}
-      {showThought && (
-        <AcpChip
-          {...thoughtChip(route, acp)}
-          active={menu?.sessionId === sessionId && menu.kind === 'thought'}
-          onClick={(trigger) => { open('thought', trigger) }}
-        />
-      )}
-      {/* Last on purpose while present: the fixed right-hand anchor before the
-          lock. CSS gives the last chip `flex: none`, so a long model name or
-          an extra chip can only squeeze what is to its left — the agent base
-          never disappears. It retires after the first ACP turn (user decision,
-          2026-10-20) and the composer-edge tag replaces it; the retirement
-          itself is the shatter played here (see `shattering`). */}
-      {showAgentBase && (
-        <AcpChip
-          {...agentBaseChip(route, routed, acp, agents.length === 0)}
-          active={routed}
-          className={shattering ? 'ntr-acp-shatter' : undefined}
-          onClick={shattering ? undefined : (trigger) => { open('agent', trigger) }}
-        >
-          {shattering && <AcpShatterParts mode="out" />}
-        </AcpChip>
-      )}
-    </span>
+    <NativeSelectTrigger
+      kind="model"
+      selector="model"
+      label={agentOnly ? '' : selector.label}
+      {...selector.caption === undefined ? {} : { caption: selector.caption }}
+      {...selector.showAgentBase
+        ? { prefixIcon: <AgentIcon agentId={route.agentId} title={route.agentTitle} /> }
+        : {}}
+      title={selector.title}
+      {...shattering ? { className: 'ntr-acp-shatter', decoration: <AcpShatterParts mode="out" /> } : {}}
+      open={open}
+      onClick={(trigger) => {
+        // The base is leaving: its pixels must not open a menu that is about to
+        // name a different state.
+        if (!shattering) openAcpMenu(sessionId, 'root', trigger)
+      }}
+    />
   )
 }
 
@@ -739,6 +824,7 @@ function agentSection(context: MenuContext): AcpMenuSection {
   const items: AcpMenuItem[] = context.agents.map(agent => ({
     id: agent.id,
     label: agent.title ?? agent.id,
+    icon: <AgentIcon agentId={agent.id} title={agent.title} size={16} />,
     detail: agentStateText(acp, agent.state),
     dot: STATE_COLORS[agent.state],
     active: route.agentId === agent.id,
@@ -890,7 +976,7 @@ function modelSection(context: MenuContext): AcpMenuSection | undefined {
 /**
  * The advanced base's sections: one per extra config option.
  *
- * Section ids carry a `config:` prefix because `AcpMenu.onPick` hands the
+ * Section ids carry a `config:` prefix because the picker hands the
  * section id back and the other pickers already own `agent` / `model` /
  * `thought` — an agent could legitimately name one of its options `model`,
  * and the pick would then be read as the primary model axis.
@@ -923,7 +1009,7 @@ function advancedSections(context: MenuContext): AcpMenuSection[] {
 /**
  * REMOVED on purpose (2026-10-17): the agent's own `session/set_mode` list used
  * to ride inside the agent base's menu. It has its own control
- * (`AcpComposerMode`, the native-mode select in `conversation.input.left`), so
+ * (`AcpComposerMode`, the native permission-seat control), so
  * duplicating it in the base made two entries for one setting and put four
  * unrelated axes behind a control whose only job is "who serves this
  * conversation". Do not reintroduce it here — the editor belongs to
@@ -985,136 +1071,4 @@ export function menuFor(kind: AcpMenuKind, context: MenuContext): {
   }
 
   return { title: acp.label('NTR', 'NTR'), sections: [], ...errorField }
-}
-
-/**
- * The picker itself, living in the composer's overlay seat. It renders nothing
- * unless a chip of THIS session opened it, so a stale menu can never leak
- * across a session switch.
- */
-export function AcpSessionMenu(props: AcpClusterProps) {
-  ensureAcpStyle()
-  const { acp, sessionId } = props
-  const ui = useUi(acp)
-  const menu = useAcpMenu()
-  const [busy, setBusy] = useState(false)
-  const bound = boundSession(ui, sessionId)
-  const agents = ui.agents
-  const choice = ui.chatChoice[sessionId]
-  // Same lock rule as the cluster: a locked conversation belongs to its agent
-  // even when the host's bound-agent mirror or the plugin default says
-  // otherwise — the menu must list ITS extras, not a stranger's.
-  const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound, ui.chatPendingLock?.[sessionId])
-  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, ui.defaultAgent)
-  const catalog = agentId === undefined ? undefined : ui.seatCatalogs[agentId]
-  // Same rule as the cluster: a menu that is not open, or a conversation that
-  // points at no agent, must not read anybody's catalog. The default agent is
-  // included: the guard's route rewrite uses it, and the read is memory-only.
-  const served = agentId !== undefined
-  useEffect(() => {
-    if (menu !== null && served && agentId !== undefined) void acp.loadAgentCatalog(agentId)
-  }, [acp, menu, served, agentId])
-
-  if (menu === null || menu.sessionId !== sessionId) return null
-  // A stale picker must not outlive the conversation's ACP mode (the gate
-  // releases the view/tab, but the overlay is unconditionally registered).
-  if (ui.acpMode[sessionId] !== true) return null
-  const route = describeRoute(
-    agents,
-    bound,
-    lockedTo === undefined ? ui.defaultAgent : undefined,
-    catalog,
-    lockedTo ?? ui.chatBoundAgent[sessionId],
-    choice,
-  )
-  // A menu-model bug must never retire the whole picker: a render throw inside
-  // this slot entry makes the error boundary ABDICATE it for the rest of the
-  // session (every later click silently opens nothing). Show the failure inside
-  // the menu instead of dying.
-  let model: ReturnType<typeof menuFor>
-  try {
-    const probeKind = menu.kind === 'model' || menu.kind === 'thought'
-    const probing = probeKind && agentId !== undefined && ui.probingModels[agentId] === true
-    // The thought card only owns a probe error while it IS the unknown card.
-    const ownError = menu.kind === 'thought' && route.thoughtUnknown === undefined ? undefined : (agentId === undefined ? undefined : ui.probeErrors[agentId])
-    const menuError = menu.error ?? ownError
-    model = menuFor(menu.kind, {
-      acp,
-      agents,
-      route,
-      ...catalog === undefined ? {} : { catalog },
-      ...choice === undefined ? {} : { choice },
-      ...probing ? { probing: true } : {},
-      ...menuError === undefined ? {} : { error: menuError },
-    })
-  } catch (error) {
-    model = {
-      title: acp.label('NTR', 'NTR'),
-      sections: [],
-      error: error instanceof Error ? error.message : String(error),
-    }
-  }
-
-  const pick = async (sectionId: string, itemId: string): Promise<void> => {
-    // Everything here writes into the PLUGIN's own binding for this chat
-    // session — never a DSH model route (see the module header).
-    try {
-      if (sectionId === 'model' && itemId === REFRESH_CATALOG_ITEM) {
-        // The one explicit refresh gesture: an `agent/probe-models` request.
-        // Opening the menu never probes; this row does. Keep the picker open so
-        // the fresh list (or the probe error) lands where the user asked.
-        if (agentId !== undefined) await acp.probeModels(agentId)
-        return
-      }
-      if (sectionId === 'thought' && itemId === FETCH_THOUGHT_ITEM) {
-        // The unknown card's gesture: the same probe RPC, one model. Keep the
-        // menu open so the fetched levels (or the failure) land where the user
-        // asked; a success re-renders this card with the real level rows.
-        if (agentId !== undefined && route.thoughtUnknown !== undefined) await acp.probeModels(agentId, route.thoughtUnknown)
-        return
-      }
-      if (sectionId === 'agent' && itemId === OPEN_SETTINGS_ITEM) {
-        // The empty roster's way out (see `agentSection`): there is no agent to
-        // bind, so this row opens the NTR settings surface instead. Close the
-        // picker first — the dialog is a frame overlay and the menu must not
-        // linger behind it.
-        closeAcpMenu()
-        openAcpSettingsDialog()
-        return
-      }
-      if (sectionId === 'agent') {
-        await acp.bindChatAgent(sessionId, itemId)
-      } else if (sectionId === 'model') {
-        await acp.setChatSessionModel(sessionId, itemId, agentId)
-      } else if (sectionId === 'thought') {
-        await acp.setChatSessionEffort(sessionId, itemId === 'provider-default' ? undefined : itemId, agentId)
-      } else if (sectionId.startsWith('config:')) {
-        // One section per extra option; the id after the prefix names the
-        // agent's own `configId` (see advancedSections).
-        await acp.setChatSessionConfig(sessionId, sectionId.slice('config:'.length), itemId, agentId)
-      } else {
-        // `agent-mode` used to be handled here; the agent's mode list now lives
-        // only in the composer-mode control (see the removed-section note).
-        return
-      }
-      await acp.loadChatSessions(sessionId)
-      closeAcpMenu()
-    } catch (error) {
-      setAcpMenuError(error instanceof Error ? error.message : String(error))
-    }
-  }
-
-  return (
-    <AcpMenu key={menu.kind}
-      model={model} label={acp.label} searchable={menu.kind === 'model' || menu.kind === 'agent'}
-      anchor={menu.trigger}
-      onPick={(itemId, sectionId) => {
-        if (busy) return
-        setAcpMenuError(undefined)
-        setBusy(true)
-        void pick(sectionId, itemId).finally(() => { setBusy(false) })
-      }}
-      onClose={() => { closeAcpMenu() }}
-    />
-  )
 }
