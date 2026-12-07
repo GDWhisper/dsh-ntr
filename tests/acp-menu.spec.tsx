@@ -16,7 +16,32 @@ import {
 } from '../src/client/acp-menu.tsx'
 import type { AcpMenuKind, AcpMenuItem, AcpMenuSection } from '../src/client/acp-ui.tsx'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+/**
+ * jsdom has no layout: give the trigger and the portaled card real boxes so
+ * `useAnchoredPopup` can finish its first measurement (any other element keeps
+ * a 120x28 box, like the native trigger).
+ */
+function stubPopupGeometry(): void {
+  const box = (width: number, height: number, top: number): DOMRect => ({
+    width, height, top, left: 0, right: width, bottom: top + height, x: 0, y: top, toJSON: () => ({}),
+  }) as DOMRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('ntr-nselect-menu') ? box(240, 320, 200) : box(120, 28, 300)
+  })
+}
+
+/** A focusable trigger planted outside the component tree, like the real seat. */
+function mountAnchor(): HTMLButtonElement {
+  const anchor = document.createElement('button')
+  anchor.textContent = 'trigger'
+  document.body.appendChild(anchor)
+  return anchor
+}
 
 function items(count: number, overrides: (index: number) => Partial<AcpMenuItem> = () => ({})): AcpMenuItem[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -162,9 +187,34 @@ describe('AcpMenu keyboard and dismissal', () => {
     fireEvent(document.body, new Event('pointerdown', { bubbles: true }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('Escape dismisses while focus is outside the card, and hands it back to the trigger', () => {
+    const anchor = mountAnchor()
+    const onClose = vi.fn()
+    try {
+      // No geometry stub: the card is still on its hidden pre-measurement
+      // frame, so focus cannot be inside it. The old surface listened on
+      // `document`; the rebuilt one only listened on the portaled card, which
+      // made this exact state undismissable.
+      render(<Harness anchor={anchor} onClose={onClose} />)
+      anchor.focus()
+      fireEvent.keyDown(anchor, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(anchor)
+    } finally {
+      anchor.remove()
+    }
+  })
+
+  it('Shift+Tab dismisses the menu like Escape', () => {
+    const { onClose } = renderMenu([section('s', items(3))])
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Tab', shiftKey: true })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })
 
 function Harness(props: {
+  anchor?: HTMLElement | null
   onPick?: (itemId: string, sectionId: string) => void
   onClose?: () => void
   onBack?: () => void
@@ -183,7 +233,7 @@ function Harness(props: {
         paneKind: pane,
         model: { title: '模型', sections: [section('model', items(3))] },
       }}
-      anchor={null}
+      anchor={props.anchor ?? null}
       label={zh => zh}
       onDrill={kind => { setPane(kind) }}
       onBack={() => { props.onBack?.(); setPane(undefined) }}
@@ -219,6 +269,54 @@ describe('AcpMenu root pane', () => {
     expect(onClose).not.toHaveBeenCalled()
     // The root is back with both cells.
     expect(screen.getAllByRole('menuitem')).toHaveLength(2)
+  })
+
+  it('hands the keyboard back to the cell that drilled in', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('menuitem')[1] as HTMLElement)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    const cells = screen.getAllByRole('menuitem')
+    expect(cells).toHaveLength(2)
+    expect(document.activeElement).toBe(cells[1])
+  })
+
+  it('does not take focus while the anchored popup is still on its hidden frame', () => {
+    // jsdom measures every box as 0x0, so `useAnchoredPopup` never lands a
+    // position: the element is frozen on the `visibility: hidden` frame that
+    // a browser refuses to focus. The focus pass must wait instead of moving
+    // the caret into an invisible card (where the browser would then drop it
+    // and never retry).
+    const anchor = mountAnchor()
+    try {
+      anchor.focus()
+      render(<Harness anchor={anchor} />)
+      expect(document.activeElement).toBe(anchor)
+    } finally {
+      anchor.remove()
+    }
+  })
+
+  it('focuses the first root cell only once the anchored popup has been placed', () => {
+    stubPopupGeometry()
+    const anchor = mountAnchor()
+    // A browser refuses to focus an element inside a `visibility: hidden`
+    // card; jsdom does not, so record the card's visibility at the moment
+    // focus lands instead. The pre-measurement frame must never take the
+    // root's one focus pass (the bug this pins was exactly that lost pass).
+    const visibilityAtFocus: string[] = []
+    const originalFocus = HTMLElement.prototype.focus
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+      const menu = this.closest<HTMLElement>('.ntr-nselect-menu')
+      if (menu !== null) visibilityAtFocus.push(menu.style.visibility)
+      originalFocus.call(this)
+    })
+    try {
+      render(<Harness anchor={anchor} />)
+      expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0])
+      expect(visibilityAtFocus).toEqual([''])
+    } finally {
+      anchor.remove()
+    }
   })
 
   it('does not draw a search box on the root even when the pane is large', () => {

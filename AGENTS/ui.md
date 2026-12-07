@@ -11,6 +11,7 @@ NTR 的 composer 面**只复用宿主模型选择器的显示壳**：一个 28px
 
 - **位置**：选择器占的是原生模型底座那个 `single` cell——composer bar 行尾（`.trailing` 组，`margin-left: auto`）、提交键左边。原生 occupant 是宿主 `client-ui-model-selection` 的 `ModelSelect`（列 DSH 全量 provider，点一下写全局默认模型），所以 NTR 会话里必须由我们接管。
 - **一个 cell、一个 occupant**。首轮前「智能体」格在根菜单里，trigger 的 `prefixIcon` 用 `AgentIcon` 的 agent 图形锚定身份（不占名字宽度）；首轮锁定后该格消失、图标退场（trigger 的粉碎与挂牌凝聚共用 `agent-lock-anim.ts` 的相位钟），模型 / 推理等级 / 高级配置继续在同一 trigger 里。窄屏下 trigger 以 `100cqw - 56px` 为上限（34px 发送圆钮 + 间距 + 余量）；模型 trigger 在 ≤560px 再收到 `100cqw - 150px`、≤460px 隐藏思考强度 caption，让 tools / 选择器 / 发送键保持同一行。agent 图标固定 14px，**发送键永远不能被挤出卡片**（issue #42）。
+- **键盘契约与关闭**：与宿主 `ModelSelect` 一致——根菜单用 ↑/↓ 在格子间移动；打开后焦点落在第一个格子，下钻后落在搜索框或当前值那行。浮层首帧是 `visibility: hidden` 等测量，**严禁**在落位前对焦：浏览器会丢弃这次 `focus()`，而一次性的 `focusedPane` 会因此永远不再重试（`popupPlaced` 是唯一判定，`acp-menu.tsx` 的对焦 effect 必须等它）。Escape / Shift+Tab **必须在 `document` 捕获阶段消费**——焦点可能根本不在 portal 卡片里（首帧还在 trigger、Tab 也能把焦点留在外面），只挂卡片 `onKeyDown` 就是真实回归；语义是先退出已下钻的 pane（焦点回到钻进来的那格），在根级则关闭并把焦点还给 trigger。pane 内 ↑/↓ 仍归 `handleNativeMenuKey`。
 - **隔离靠闸门，不靠组件自隐**：`src/client/index.tsx` 的 `syncAcpMode` 只在舞台会话跑 ACP preset 时创建 claim，切走即 `release()`。非 NTR 会话里这条 entry 根本不存在。舞台会话取宿主当前选择（`uiSession.adapter.current` 的 key）优先，列表 `retainedBy.mainView` 只是没有 scope adapter 时的兜底——多视图残留两行时按第一个行会判错会话。
 - **claim 机制**（`src/client/model-seat.tsx` · `createModelSeatClaim`）：
   - cell 归属由客户端 runner 的页面级递减计数器决定（非 chain 槽位的声明优先级被改写，最后一个注册者赢）。`@hytime/dsh-thinking-effort` 也往这个 cell 注 slider，且排在我们之后注册。
@@ -180,7 +181,7 @@ NTR 会话里，宿主的点赞 / 点踩 / 分支三图标是插件的业务：a
 
 | 主题 | 位置 |
 |---|---|
-| 底座 / 菜单 | `src/client/session-controls.tsx` · `AcpSessionControls` / `selectorView` / `menuFor` / `describeRoute` / `routeAgentId` / `agentBaseChip` / `advancedOptions`；`src/client/session-menu.tsx` · `AcpSessionMenu`；`src/client/native-select.tsx` / `native-select-style.ts` · 原生样式 trigger / 菜单层；`src/client/agent-icon.tsx` · `AgentIcon` 品牌图形；`src/client/composer-mode.tsx` · `AcpComposerMode` / `modeGlyphName` |
+| 底座 / 菜单 | `src/client/session-controls.tsx` · `AcpSessionControls` / `selectorView` / `menuFor` / `describeRoute` / `routeAgentId` / `agentBaseChip` / `advancedOptions`；`src/client/session-menu.tsx` · `AcpSessionMenu`；`src/client/native-select.tsx` / `native-select-style.ts` · 原生样式 trigger / 菜单层 / `popupPlaced` 落位判定 / pane 内方向键；`src/client/acp-menu.tsx` · `AcpMenu`（落位后对焦、`document` 捕获的 Escape/Shift+Tab 关闭）；`src/client/agent-icon.tsx` · `AgentIcon` 品牌图形；`src/client/composer-mode.tsx` · `AcpComposerMode` / `modeGlyphName` |
 | 座位 | `src/client/model-seat.tsx` · `createModelSeatClaim` / `createPermissionSeatClaim`；`src/client/index.tsx` · `syncAcpMode` |
 | 锁定 UI | `src/client/session-controls.tsx` · `lockedAgentOf` / `agentBaseHidden` / `agentTagVisible` / `agentTagAlive` / `agentTagHaloPresentation` / `AcpComposerAgentTag`；`src/client/agent-lock-anim.ts` |
 | 视图 | `src/client/acp-view.tsx` · `boundAgentOf` / `acpEmptyCopy` / `diffRows` / `isNewFileDiff` / `historyAwaitsReplay` / `SubagentSection` / `subagentSectionCopy` / `subagentRowsFor` / `subagentFreshness` / `subagentTriggerLabel`；`src/client/context-meter.tsx` · `AcpContextMeter` / `acpMeterUsage` / `contextOccupancy` / `compactTokenCount`；`src/client/index.tsx` · `acp-context-meter` 注册处 |

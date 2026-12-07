@@ -22,7 +22,8 @@ import { createPortal } from 'react-dom'
 import type { AcpMenuKind, AcpMenuItem, AcpMenuSection } from './acp-ui.tsx'
 import {
   NativeMenuAction, NativeMenuCell, NativeMenuError, NativeMenuGroup, NativeMenuList, NativeMenuOption,
-  NativeMenuSearch, NativeMenuStatus, NativeMenuSurface, handleNativeMenuKey, popupStyle, useAnchoredPopup,
+  NativeMenuSearch, NativeMenuStatus, NativeMenuSurface, handleNativeMenuKey, popupPlaced, popupStyle,
+  useAnchoredPopup,
 } from './native-select.tsx'
 import { placePopup } from './popup-placement.ts'
 
@@ -129,6 +130,9 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
   // Which pane this mount has already placed focus in. `null` = none yet, so a
   // single-pane mount (paneKind undefined) still runs its first focus pass.
   const focusedPane = useRef<string | null>(null)
+  // The cell Escape / Shift+Tab left when it backed out of a drilled pane, so
+  // the root focus pass can hand the keyboard back to it.
+  const backTo = useRef<AcpMenuKind | null>(null)
   const { menuRef, position } = useAnchoredPopup(true, props.anchor ?? undefined)
 
   const root = props.root
@@ -149,15 +153,29 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
     && view.sections.every(section => section.items.every(item => item.pinned === true))
 
   // A drilled pane replaces its trigger row; put focus somewhere useful. The
-  // root starts on its first cell, a searchable pane on the query box, and a
-  // plain pane on the checked row (the value in force) or its first row.
+  // root starts on its first cell (or the cell that drilled in when Escape
+  // came back), a searchable pane on the query box, and a plain pane on the
+  // checked row (the value in force) or its first row.
+  //
+  // The pass waits for `popupPlaced`: a portaled card is `visibility: hidden`
+  // until `useAnchoredPopup` has measured it, and the browser drops `focus()`
+  // on that hidden first frame. Marking `focusedPane` before the placement
+  // landed would spend the one pass and leave the keyboard on the trigger —
+  // while the native menu contract requires the root cell to take focus.
   useEffect(() => {
     const menu = menuRef.current
     if (menu === null) return
+    if (!popupPlaced(props.anchor, position)) return
     if (focusedPane.current === focusKey) return
     focusedPane.current = focusKey
     if (focusKey === 'root') {
-      menu.querySelector<HTMLElement>('button[role="menuitem"]')?.focus()
+      const cells = Array.from(menu.querySelectorAll<HTMLElement>('button[role="menuitem"]'))
+      const origin = backTo.current
+      backTo.current = null
+      const index = origin === null || root === undefined
+        ? -1
+        : root.cells.findIndex(cell => cell.kind === origin)
+      ;(index >= 0 ? cells[index] : cells[0])?.focus()
       return
     }
     if (showSearch) {
@@ -166,7 +184,7 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
     }
     const checked = menu.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not(:disabled)')
     ;(checked ?? menu.querySelector<HTMLElement>('button[role="menuitemradio"]:not(:disabled)'))?.focus()
-  }, [menuRef, focusKey, showSearch])
+  }, [menuRef, focusKey, showSearch, props.anchor, position, root])
 
   useEffect(() => {
     const closeOutside = (event: PointerEvent): void => {
@@ -179,21 +197,43 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
     return () => { document.removeEventListener('pointerdown', closeOutside, true) }
   }, [menuRef, props.anchor, props.onClose])
 
+  // Dismissal cannot live on the surface: focus is not guaranteed to be inside
+  // the portaled card (Tab leaves it, the trigger keeps it for the placement
+  // frame), and a keydown listener on the card only sees keys that already
+  // belong to it. The old popup listened on `document`; the rebuilt shell kept
+  // the handler on the card and so lost both Escape and Shift+Tab whenever
+  // focus sat elsewhere. This is the native menu contract: Escape and
+  // Shift+Tab leave a drilled pane first and otherwise close back to the
+  // trigger, which takes focus again. Both keys are consumed in the capture
+  // phase so a page-level Escape handler cannot fire behind an open menu.
+  const paneKind = props.paneKind
+  const onBack = props.onBack
+  const onClose = props.onClose
+  const anchor = props.anchor
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.isComposing || event.defaultPrevented) return
+      if (event.key !== 'Escape' && !(event.key === 'Tab' && event.shiftKey)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (paneKind !== undefined && root !== undefined) {
+        backTo.current = paneKind
+        onBack?.()
+        return
+      }
+      onClose()
+      anchor?.focus()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => { document.removeEventListener('keydown', onKeyDown, true) }
+  }, [anchor, onBack, onClose, paneKind, root])
+
   useEffect(() => {
     if (showSearch) return
     setQuery('')
   }, [showSearch])
 
   if (root === undefined && model === undefined) return null
-
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    handleNativeMenuKey(event, {
-      onEscape: () => {
-        if (props.paneKind !== undefined && root !== undefined) props.onBack?.()
-        else props.onClose()
-      },
-    })
-  }
 
   const pickFirst = (): void => {
     if (view === undefined) return
@@ -203,13 +243,19 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
     if (first !== undefined) props.onPick(first.item.id, first.sectionId)
   }
 
+  // Arrow navigation only; dismissal is the document-level capture listener
+  // above (Escape / Shift+Tab must work while focus is outside the card).
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    handleNativeMenuKey(event)
+  }
+
   const surface = (
     <NativeMenuSurface
       menuRef={menuRef}
       id={`${id}-menu`}
       style={props.anchor === undefined || props.anchor === null ? undefined : popupStyle(position)}
       className={props.paneKind === undefined ? undefined : 'is-pane'}
-      onKeyDown={onKeyDown}
+      onKeyDown={onMenuKeyDown}
     >
       {props.paneKind === undefined && root !== undefined && (
         <div className="ntr-nselect-list" role="menu" aria-label={root.title}>

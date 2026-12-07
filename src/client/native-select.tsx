@@ -195,6 +195,21 @@ export function popupStyle(position: { left: number; top: number } | undefined):
   return position === undefined ? { visibility: 'hidden' } : { left: position.left, top: position.top }
 }
 
+/**
+ * Whether the portaled surface has finished its first placement (and is
+ * therefore visible). Until then it is `visibility: hidden` (see
+ * `popupStyle`), and the browser silently drops `focus()` on a hidden element,
+ * so callers that move focus into the popup must wait for this. A bare mount
+ * without an anchor never measures — its surface is visible from the first
+ * frame, so it is placed by definition.
+ */
+export function popupPlaced(
+  anchor: HTMLElement | null | undefined,
+  position: { left: number; top: number } | undefined,
+): boolean {
+  return anchor === null || anchor === undefined || position !== undefined
+}
+
 /* ---- Popup surface ---- */
 
 /** Props of the portaled surface. */
@@ -392,21 +407,18 @@ export function NativeMenuError(props: { text: string }): ReactNode {
 /* ---- Keyboard ---- */
 
 /**
- * Shared keyboard movement for the composer popups: Escape hands control back
- * to the caller (root pane / close), arrow keys cycle the enabled menuitem
- * rows, and everything else is left to the native button/input behaviour.
- * Focus starts on the first row when nothing inside the menu owns it.
+ * Shared arrow-key movement for the composer popups: arrow keys cycle the
+ * enabled menuitem rows, and everything else is left to the native
+ * button/input behaviour. Focus enters at the end the step comes from when
+ * nothing inside the menu owns it.
+ *
+ * Dismissal is deliberately NOT here: the surface must dismiss while focus is
+ * outside the portaled card (Tab can leave it, the trigger keeps focus for the
+ * first frame), so the popup shell listens for Escape / Shift+Tab on
+ * `document` in the capture phase instead of relying on a bubbling keydown.
  */
-export function handleNativeMenuKey(
-  event: ReactKeyboardEvent<HTMLElement>,
-  options: { onEscape: () => void },
-): void {
+export function handleNativeMenuKey(event: ReactKeyboardEvent<HTMLElement>): void {
   if (event.nativeEvent.isComposing) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    options.onEscape()
-    return
-  }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
   const root = event.currentTarget
   const items = Array.from(root.querySelectorAll<HTMLElement>(
