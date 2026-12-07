@@ -67,24 +67,105 @@ export function reduceElicitationEvent(
 }
 
 /**
+ * The marks an agent puts on a free-form box to say "this is my custom answer
+ * to the question above me".
+ *
+ * They live in one of three places and agents disagree about which:
+ *   - the KEY   — Antigravity `<name>_other`, OpenCode `<name>_custom`;
+ *   - the TITLE — "Other", `<question> (other)` (OpenCode, claude-agent-acp);
+ *   - the DESC  — "Optional free-form answer to: <question>" (Antigravity),
+ *                 "Type your own answer" / "Add your own answer" (OpenCode).
+ *
+ * A mark is only evidence when it points back at THIS question (see
+ * `keyCompanionOf` / `companionTitleEchoes`), and the desc form is anchored:
+ * "Type your own answer in JSON" is a real instruction, not the generic echo.
+ * Any one of them is enough. A key suffix ALONE is not: one agent's naming
+ * convention is not a contract another agent honours, and requiring it is what
+ * split OpenCode's question across two pages. The markers are read together so
+ * a plain optional text question that follows a choice question keeps its own
+ * page.
+ */
+const COMPANION_KEY_RE = /^(.+)[-_](?:other|custom)$/i
+const COMPANION_TITLE_SUFFIX_RE = /\s*[(（]\s*(?:other|其他|其它|自定义)\s*[)）]\s*$/
+const COMPANION_TITLE_ONLY_RE = /^(?:other|others|其他|其它|其他补充|自定义|自定义答案)$/i
+const COMPANION_DESC_RE = /^(?:optional free-form answer to:.*|(?:type|add) your own answer[.!]?)$/i
+
+/**
+ * Whether a field's title/description says nothing but "this is the custom
+ * answer box" — no question content, no instruction of its own. Those are the
+ * only strings the card may replace or drop; anything longer is information
+ * the user needs. Kept next to the companion gate: both read the same marks.
+ */
+export function isCompanionEchoCopy(text: string): boolean {
+  const trimmed = text.trim()
+  return COMPANION_TITLE_ONLY_RE.test(trimmed) || COMPANION_DESC_RE.test(trimmed)
+}
+
+/** The key of `field` names `select`'s companion (`<select.name>` + `_other` / `_custom`). */
+function keyCompanionOf(select: ElicitationFieldView, field: ElicitationFieldView): boolean {
+  const match = COMPANION_KEY_RE.exec(field.name)
+  return match !== null && match[1] === select.name
+}
+
+/**
+ * Whether `field`'s title points back at `select` — `<select.title> (other)`.
+ * The prefix must BE this question's title: a distinct title that happens to
+ * end in "(other)" ("Fallback endpoint (other)") is its own label and keeps it.
+ */
+export function companionTitleEchoes(select: ElicitationFieldView, field: ElicitationFieldView): boolean {
+  const title = field.title.trim()
+  if (!COMPANION_TITLE_SUFFIX_RE.test(title)) return false
+  const prefix = title.replace(COMPANION_TITLE_SUFFIX_RE, '').trim().toLowerCase()
+  return prefix !== '' && prefix === select.title.trim().toLowerCase()
+}
+
+function carriesCompanionMark(select: ElicitationFieldView, field: ElicitationFieldView): boolean {
+  if (keyCompanionOf(select, field)) return true
+  if (COMPANION_TITLE_ONLY_RE.test(field.title.trim())) return true
+  if (companionTitleEchoes(select, field)) return true
+  return field.description !== undefined && isCompanionEchoCopy(field.description)
+}
+
+/**
+ * Whether `field` is the free-form companion of the choice field `select`.
+ *
+ * The relation is read from the SCHEMA SHAPE plus a mark that points back at
+ * that very question — never from a key suffix alone. An optionless choice
+ * field renders as a text input so it cannot own a companion, and a REQUIRED
+ * text field is its own question.
+ */
+export function isElicitationCompanion(select: ElicitationFieldView, field: ElicitationFieldView): boolean {
+  if (select.kind !== 'single-select' && select.kind !== 'multi-select') return false
+  if ((select.options?.length ?? 0) === 0) return false
+  if (field.kind !== 'string' || field.required) return false
+  return carriesCompanionMark(select, field)
+}
+
+/** The choice `fields[index]` is the free-form companion of, or `undefined`. */
+export function elicitationCompanionOf(
+  fields: readonly ElicitationFieldView[],
+  index: number,
+): ElicitationFieldView | undefined {
+  const field = fields[index]
+  const previous = index > 0 ? fields[index - 1] : undefined
+  if (field === undefined || previous === undefined) return undefined
+  return isElicitationCompanion(previous, field) ? previous : undefined
+}
+
+/**
  * Group form fields into logical pages.
  *
- * Agents such as Antigravity emit each multiple-choice question as a select
- * field (`q1`) paired with an optional free-form companion (`q1_other`).
- * Keeping that trailing `*_other` text field on the same page as its select
- * field prevents one question with a custom answer from paginating into two.
+ * Each choice question sits on its own page, and its optional free-form
+ * companion rides along on that same page. Without the pairing, one question
+ * with a custom answer paginates into two — the user answers the choices, gets
+ * "Next", and finds the custom box on a page of its own.
  */
 export function groupElicitationFields(fields: readonly ElicitationFieldView[]): ElicitationFieldView[][] {
   const pages: ElicitationFieldView[][] = []
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]!
     const next = fields[i + 1]
-    const hasOtherCompanion = (field.kind === 'single-select' || field.kind === 'multi-select')
-      && next !== undefined
-      && next.kind === 'string'
-      && !next.required
-      && next.name === `${field.name}_other`
-    if (hasOtherCompanion) {
+    if (next !== undefined && isElicitationCompanion(field, next)) {
       pages.push([field, next])
       i += 1
     } else {

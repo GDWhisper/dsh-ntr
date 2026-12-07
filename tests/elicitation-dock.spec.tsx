@@ -234,6 +234,89 @@ describe('ElicitationDock', () => {
     expect(respond).toHaveBeenNthCalledWith(2, 'req-7', { action: 'cancel' })
   })
 
+  it('keeps an OpenCode question and its <question>_custom box on one page', () => {
+    // The exact schema OpenCode sends (`packages/cli/src/acp/elicitation.ts`):
+    // the choice field, then `<key>_custom` titled "<question> (other)" with
+    // "Type your own answer" as its description. The key is NOT `_other`.
+    const { acp, respond } = fakeStore([
+      {
+        requestId: 'req-oc-1',
+        sessionId: 's1',
+        dshSessionId: 'chat-1',
+        message: 'The agent has a question.',
+        fields: [
+          {
+            name: 'q1',
+            kind: 'single-select',
+            title: '计数语义',
+            required: false,
+            options: [
+              { value: 'a', label: '按字符' },
+              { value: 'b', label: '按 token' },
+            ],
+          },
+          {
+            name: 'q1_custom',
+            kind: 'string',
+            title: '计数语义 (other)',
+            description: 'Type your own answer',
+            required: false,
+          },
+        ],
+      },
+    ])
+
+    render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    // One logical question: no pager, no Next, the custom box rides along.
+    expect(screen.queryByText(/问题 2 \/ 2|Question 2 of 2/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+    expect(screen.getByRole('radio', { name: '按字符' })).toBeTruthy()
+    // Titles that only point back at the question are replaced by the card's
+    // own label; the agent's "Type your own answer" echo is not repeated.
+    expect(screen.getByLabelText(/Other/)).toBeTruthy()
+    expect(screen.queryByText('计数语义 (other)')).toBeNull()
+    expect(screen.queryByText('Type your own answer')).toBeNull()
+    fireEvent.change(screen.getByLabelText(/Other/), { target: { value: '按行数' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    expect(respond).toHaveBeenCalledWith('req-oc-1', { action: 'accept', content: { q1_custom: '按行数' } })
+  })
+
+  it('pages two OpenCode questions into 2 steps instead of 4', () => {
+    const { acp, respond } = fakeStore([
+      {
+        requestId: 'req-oc-2',
+        sessionId: 's1',
+        dshSessionId: 'chat-1',
+        message: 'The agent has questions.',
+        fields: [
+          {
+            name: 'q1', kind: 'single-select', title: 'First question', required: false,
+            options: [{ value: '1', label: 'First A' }],
+          },
+          { name: 'q1_custom', kind: 'string', title: 'First question (other)', required: false },
+          {
+            name: 'q2', kind: 'multi-select', title: 'Second question', required: false,
+            options: [{ value: '2', label: 'Second B' }],
+          },
+          { name: 'q2_custom', kind: 'string', title: 'Second question (other)', required: false },
+        ],
+      },
+    ])
+
+    render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'First A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Second B' }))
+    fireEvent.change(screen.getByLabelText(/Other/), { target: { value: 'custom 2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    expect(respond).toHaveBeenCalledWith('req-oc-2', {
+      action: 'accept',
+      content: { q1: '1', q2: ['2'], q2_custom: 'custom 2' },
+    })
+  })
+
   it('keeps a select question and its trailing *_other custom field on one unpaged card', () => {
     const { acp, respond } = fakeStore([
       {

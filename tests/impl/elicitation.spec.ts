@@ -197,6 +197,51 @@ describe('ACP form elicitation parsing and validation', () => {
     })
   })
 
+  it('parses the OpenCode question schema so its custom box pairs with the choice on the host side too', () => {
+    // Verbatim shape from OpenCode's ACP elicitation
+    // (`packages/cli/src/acp/elicitation.ts` · `properties` + `other`): the
+    // choice under its own key, then `<key>_custom` titled "<question> (other)".
+    const parsed = parseElicitationForm({
+      mode: 'form',
+      sessionId: 'ses_oc',
+      message: '计数语义',
+      requestedSchema: {
+        type: 'object',
+        properties: {
+          q1: {
+            type: 'string',
+            title: '计数语义',
+            oneOf: [
+              { const: 'chars', title: '按字符' },
+              { const: 'tokens', title: '按 token' },
+            ],
+          },
+          q1_custom: { type: 'string', title: '计数语义 (other)', description: 'Type your own answer' },
+        },
+      },
+    })
+
+    expect(parsed?.fields).toEqual([
+      {
+        name: 'q1',
+        kind: 'single-select',
+        title: '计数语义',
+        required: false,
+        options: [
+          { value: 'chars', label: '按字符' },
+          { value: 'tokens', label: '按 token' },
+        ],
+      },
+      {
+        name: 'q1_custom',
+        kind: 'string',
+        title: '计数语义 (other)',
+        description: 'Type your own answer',
+        required: false,
+      },
+    ])
+  })
+
   it('rejects non-form modes and missing sessionId', () => {
     expect(parseElicitationForm({ mode: 'url', sessionId: 's1', elicitationId: 'e1', url: 'https://x.test', message: 'hi' })).toBeUndefined()
     expect(parseElicitationForm({ mode: 'form', message: 'missing session' })).toBeUndefined()
