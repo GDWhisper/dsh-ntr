@@ -228,8 +228,9 @@ export function apply(ctx: Context): void {
     return typeof resolved === 'string' && resolved !== '' ? resolved : browserPrefersZh ? zhText : enText
   }
 
-  const store = new AcpStore(call, label)
-  store.start()
+  const store = new AcpStore(call, label); store.start()
+  // The quota cadence outlives components but not the bundle; a hot reload must not leave two pollers.
+  ctx.effect(() => () => { store.dispose() }, 'dsh-ntr: agy usage cadence')
 
   // A locale switch changes no data, only which side of each pair renders;
   // republishing the snapshot is what re-runs them. Attached through

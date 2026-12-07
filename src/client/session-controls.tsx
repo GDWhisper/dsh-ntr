@@ -75,8 +75,8 @@ import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, 
 import { reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
-import { agentTagChip, agentTagUsageAvailable } from './agent-tag-chip.ts'
-export { agentTagChip, agentTagUsageAvailable } from './agent-tag-chip.ts'
+import { agentTagChip, agentTagUsageAgent, agentTagUsageAvailable, agentTagVisible } from './agent-tag-chip.ts'
+export { agentTagChip, agentTagUsageAgent, agentTagUsageAvailable, agentTagVisible } from './agent-tag-chip.ts'
 
 /**
  * Props every entry in this file receives: the injected face (built in
@@ -214,25 +214,6 @@ export function lockedAgentOf(
  */
 export function agentBaseHidden(lockedTo: string | undefined): boolean {
   return lockedTo !== undefined
-}
-
-/**
- * Whether the composer-edge `NTR · <agent>` tag should render.
- *
- * The tag is the locked agent's nameplate: it appears exactly when the base
- * has stood down. The `acpMode` gate matters because the overlay entry is
- * registered for EVERY conversation while `ui.chatSessions` can still carry an
- * ACP session record after a conversation switched back to an ordinary preset:
- * an explicit `false` verdict must win over that lingering record, or the tag
- * would keep advertising an agent the conversation no longer runs. `undefined`
- * is "the host has not answered yet" and falls back to the lock itself, which
- * is proof this conversation was served by an agent.
- */
-export function agentTagVisible(
-  acpMode: boolean | undefined,
-  lockedTo: string | undefined,
-): boolean {
-  return (acpMode ?? true) && lockedTo !== undefined
 }
 
 /**
@@ -515,7 +496,13 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   const agent = ui.agents.find(agent => agent.id === lockedTo)
   const usageAvailable = agentTagUsageAvailable(agent)
   const affordance = useTagAffordance(usageAvailable)
-  useEffect(() => { setUsageAnchor(undefined) }, [lockedTo, usageAvailable])
+  // Opening (or being handed) a visible agy conversation warms its quota in the
+  // background: the card then paints instantly instead of spawning on the
+  // click, and `sessionId` is a dependency so switching between two agy
+  // conversations re-checks the window and closes the previous card.
+  const warmUsage = agentTagUsageAgent(ui.acpMode[sessionId], lockedTo, usageAvailable)
+  useEffect(() => { setUsageAnchor(undefined) }, [sessionId, lockedTo, usageAvailable])
+  useEffect(() => { if (warmUsage !== undefined) void acp.loadAgentUsage(warmUsage) }, [acp, warmUsage])
   // The tag stays away while the base is still breaking apart: the hand-off is
   // base → debris → tag, never both on screen at once.
   if (phase === 'shatter') return null

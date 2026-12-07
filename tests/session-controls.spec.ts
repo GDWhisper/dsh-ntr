@@ -32,6 +32,7 @@ import {
   agentTagChip,
   agentTagAlive,
   agentTagHaloPresentation,
+  agentTagUsageAgent,
   agentTagUsageAvailable,
   agentTagVisible,
   describeRoute,
@@ -228,6 +229,15 @@ describe('the agent base retires after the first turn, locks the agent, and the 
     // lock, which itself proves ACP.
     expect(agentTagVisible(false, 'pi')).toBe(false)
     expect(agentTagVisible(undefined, 'pi')).toBe(true)
+  })
+
+  it('warms the quota only for a tag that is actually on screen', () => {
+    // The same gate as the tag: an entry nobody can see must not spawn agy.
+    expect(agentTagUsageAgent(true, 'agy', true)).toBe('agy')
+    expect(agentTagUsageAgent(undefined, 'agy', true)).toBe('agy')
+    expect(agentTagUsageAgent(false, 'agy', true)).toBeUndefined() // switched back to a plain preset
+    expect(agentTagUsageAgent(true, undefined, true)).toBeUndefined()
+    expect(agentTagUsageAgent(true, 'pi', false)).toBeUndefined() // not an agy agent
   })
 
   it('reads the tag as alive only for a live session of the tagged agent', () => {

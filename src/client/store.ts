@@ -101,6 +101,8 @@ export class AcpStore {
 
   private readonly listeners = new Set<Listener>()
   private source?: EventSource
+  /** Terminal (the plugin bundle was torn down): no reconnect, no further frames. */
+  private disposed = false
   private readonly lastSeq = new Map<string, number>()
   /** Sessions with a finalized turn (dedups the cancel-fallback + late real turn/end pair). */
   private readonly openTurns = new Set<string>()
@@ -151,7 +153,14 @@ export class AcpStore {
     const flashError = (error: unknown): void => { this.flashError(error) }
     const label = (zh: string, en: string): string => this.label(zh, en)
     this.settingsService = new SettingsService({ call, mutate, state, flashError })
-    this.updateService = new UpdateService({ call, mutate, state, label }); this.usageService = new UsageService({ call, mutate, state, label })
+    this.updateService = new UpdateService({ call, mutate, state, label }); this.usageService = new UsageService({
+      call,
+      mutate,
+      state,
+      label,
+      // A hidden tab keeps its snapshot but must never start a process on its own.
+      visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
+    })
     this.catalogService = new CatalogService({
       call,
       mutate,
@@ -380,8 +389,16 @@ export class AcpStore {
 
   /** Open the shared event stream once; schedule first snapshot fetch. */
   start(): void {
-    if (this.source !== undefined) return
+    if (this.disposed || this.source !== undefined) return
     this.connectStream()
+  }
+
+  /**
+   * Tear the store down: stop the quota cadence and close the stream. A hot
+   * reload installs a new store; the old one must not keep consuming frames.
+   */
+  dispose(): void {
+    this.disposed = true; this.source?.close(); this.source = undefined; this.usageService.dispose()
   }
 
   private connectStream(): void {
@@ -486,6 +503,9 @@ export class AcpStore {
       // `force`: a read that began before the outage missed every frame the
       // stream dropped, so its answer must not be reused here.
       if (this.state.chatSessionsFor !== undefined) void this.loadChatSessions(this.state.chatSessionsFor, { force: true })
+      // The reconnected snapshot is the first honest list of live sessions: an
+      // agy conversation that outlived the outage keeps its quota warm.
+      this.usageService.sync(this.state)
       const active = this.state.activeSessionId ?? sessions[0]?.sessionId
       if (active !== undefined) await this.loadTranscript(active)
     } catch (error) {
@@ -642,6 +662,7 @@ export class AcpStore {
         ? this.state.sessions.map(s => (s.sessionId === sessionId ? session : s))
         : [...this.state.sessions, session]
       this.mutate({ sessions, blocks, activeSessionId: sessionId })
+      this.usageService.sync(this.state) // the ACP panel can see a live session before its frame
     } catch {
       this.mutate({ blocks: [] })
     }
@@ -1138,7 +1159,21 @@ export class AcpStore {
     }
   }
 
-  private applyEvent(event: AcpEvent): Promise<void> {
+  /**
+   * Fold one host frame, then let the quota poller follow the new snapshot: a
+   * live agy session starts (or stops) keeping the account usage warm. Cheap
+   * per frame — `sync` early-returns while the live set is unchanged.
+   */
+  private async applyEvent(event: AcpEvent): Promise<void> {
+    if (this.disposed) return
+    try {
+      await this.foldEvent(event)
+    } finally {
+      this.usageService.sync(this.state)
+    }
+  }
+
+  private foldEvent(event: AcpEvent): Promise<void> {
     const release = event.type === 'session/released' ? releaseDetailsFromEvent(event, Date.now()) : undefined
     this.noteChatRowFrame(event, release)
     switch (event.type) {

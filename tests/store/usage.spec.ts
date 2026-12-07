@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AcpStore } from '../../src/client/store.ts'
-import type { AgentUsageResult } from '../../src/protocol.ts'
+import type { UiState } from '../../src/client/store.ts'
+import { AGY_USAGE_POLL_MS, AGY_USAGE_STALE_MS, UsageService, usagePollAgents } from '../../src/client/store/usage.ts'
+import type { UsageHost } from '../../src/client/store/usage.ts'
+import type { AgentUsageResult, AgentView, SessionView } from '../../src/protocol.ts'
 
 const result: AgentUsageResult = {
   agentId: 'agy',
@@ -8,6 +11,227 @@ const result: AgentUsageResult = {
   fetchedAt: 1,
   groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', name: 'Five hour', window: '5h', remainingFraction: 0.5 }] }],
 }
+
+function usageResult(agentId: string): AgentUsageResult {
+  return { ...result, agentId }
+}
+
+const agyAgent = (): AgentView => ({
+  id: 'agy',
+  title: 'Antigravity',
+  command: 'agy',
+  args: ['acp'],
+  allowedCwdRoots: [],
+  state: 'ready',
+  liveSessions: [],
+})
+
+const agySession = (overrides: Partial<SessionView> = {}): SessionView => ({
+  sessionId: 's1',
+  agentId: 'agy',
+  acpSessionId: 'a1',
+  cwd: '/work',
+  running: false,
+  closed: false,
+  ...overrides,
+})
+
+/** A mutable snapshot plus a recording `agent/usage` face (the service's own seams). */
+function makeUsageHost(respond: (agentId: string, refresh: boolean) => Promise<AgentUsageResult> = async id => usageResult(id)) {
+  const state = { agents: [], sessions: [], agentUsage: {}, loadingAgentUsage: {} } as unknown as UiState
+  const calls: Array<{ agentId: string; refresh?: boolean }> = []
+  let visible = true
+  const host = {
+    call: async <T>(_endpoint: string, payload?: unknown): Promise<T> => {
+      const body = payload as { agentId: string; refresh?: boolean }
+      calls.push(body)
+      return (await respond(body.agentId, body.refresh === true)) as T
+    },
+    mutate: (patch: Partial<UiState>): void => { Object.assign(state, patch) },
+    state: (): UiState => state,
+    label: (zh: string): string => zh,
+    visible: (): boolean => visible,
+  } satisfies UsageHost
+  return {
+    host,
+    state,
+    calls,
+    setVisible: (value: boolean): void => { visible = value },
+    /** Fill the snapshot the poller derives from. */
+    sessions: (sessions: SessionView[], agents: AgentView[] = [agyAgent()]): void => {
+      Object.assign(state, { agents, sessions })
+    },
+  }
+}
+
+/**
+ * Let pending promise chains settle under whichever timer implementation is in
+ * force: a fake clock also fakes `setTimeout`, so a real 0 ms wait never fires.
+ */
+const flush = async (): Promise<void> => {
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0)
+  else await new Promise(resolve => { setTimeout(resolve, 0) })
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('usagePollAgents', () => {
+  it('keeps an agent warm only while it is agy and has a live session', () => {
+    const agents = [agyAgent()]
+    expect(usagePollAgents({ agents, sessions: [agySession()] })).toEqual(['agy'])
+    expect(usagePollAgents({ agents, sessions: [agySession({ released: true })] })).toEqual([])
+    expect(usagePollAgents({ agents, sessions: [agySession({ closed: true })] })).toEqual([])
+    expect(usagePollAgents({ agents: [{ ...agyAgent(), command: 'codebuddy' }], sessions: [agySession()] })).toEqual([])
+    // Account scoped: two conversations of the same agent are one entry.
+    expect(usagePollAgents({ agents, sessions: [agySession(), agySession({ sessionId: 's2' })] })).toEqual(['agy'])
+  })
+})
+
+describe('UsageService cadence', () => {
+  it('reads when a conversation starts and reuses that snapshot for five minutes', async () => {
+    vi.useFakeTimers()
+    const { host, calls, sessions } = makeUsageHost()
+    const service = new UsageService(host)
+    sessions([agySession()])
+    service.sync(host.state())
+    await flush()
+    expect(calls).toHaveLength(1)
+    // Opening the card (or switching back to the conversation) inside the
+    // window renders what the page already holds and spawns nothing.
+    await service.loadAgentUsage('agy')
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(AGY_USAGE_STALE_MS)
+    await service.loadAgentUsage('agy')
+    expect(calls).toHaveLength(2)
+    service.dispose()
+  })
+
+  it('polls every ten minutes while the page is in front and pauses when it is hidden', async () => {
+    vi.useFakeTimers()
+    const { host, calls, sessions, setVisible } = makeUsageHost()
+    const service = new UsageService(host)
+    sessions([agySession()])
+    service.sync(host.state())
+    await flush()
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(AGY_USAGE_POLL_MS)
+    expect(calls).toHaveLength(2)
+    setVisible(false)
+    await vi.advanceTimersByTimeAsync(AGY_USAGE_POLL_MS)
+    expect(calls).toHaveLength(2)
+    setVisible(true)
+    await vi.advanceTimersByTimeAsync(AGY_USAGE_POLL_MS)
+    expect(calls).toHaveLength(3)
+    service.dispose()
+  })
+
+  it('drops the snapshot once the last conversation of that agent releases', async () => {
+    vi.useFakeTimers()
+    const { host, calls, sessions, state } = makeUsageHost()
+    const service = new UsageService(host)
+    sessions([agySession(), agySession({ sessionId: 's2' })])
+    service.sync(host.state())
+    await flush()
+    expect(state.agentUsage.agy).toBeDefined()
+    // One of two conversations releasing keeps the snapshot (the account is
+    // still in use) …
+    service.sync({ agents: [agyAgent()], sessions: [agySession(), agySession({ sessionId: 's2', released: true })] })
+    expect(state.agentUsage.agy).toBeDefined()
+    // … the last one releasing ends the cadence and forgets the numbers.
+    service.sync({ agents: [agyAgent()], sessions: [agySession({ released: true })] })
+    expect(state.agentUsage.agy).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(AGY_USAGE_POLL_MS * 2)
+    expect(calls).toHaveLength(1)
+    service.dispose()
+  })
+
+  it('does not let a read that lands after the release revive the snapshot', async () => {
+    vi.useFakeTimers()
+    let settle: ((value: AgentUsageResult) => void) | undefined
+    const { host, sessions, state } = makeUsageHost(() => new Promise(resolve => { settle = resolve }))
+    const service = new UsageService(host)
+    sessions([agySession()])
+    service.sync(host.state())
+    service.sync({ agents: [agyAgent()], sessions: [agySession({ released: true })] })
+    settle?.(usageResult('agy'))
+    await flush()
+    expect(state.agentUsage.agy).toBeUndefined()
+    expect(state.loadingAgentUsage.agy).toBeUndefined()
+    service.dispose()
+  })
+
+  it('counts a failed read as an attempt instead of respawning on every open', async () => {
+    vi.useFakeTimers()
+    const { host, calls, sessions } = makeUsageHost(async () => { throw new Error('network unavailable') })
+    const service = new UsageService(host)
+    sessions([agySession()])
+    service.sync(host.state())
+    await flush()
+    expect(calls).toHaveLength(1)
+    await service.loadAgentUsage('agy')
+    await service.loadAgentUsage('agy')
+    expect(calls).toHaveLength(1)
+    service.dispose()
+  })
+
+  it('stays torn down: a frame reaching a disposed service starts no second poller', async () => {
+    vi.useFakeTimers()
+    const { host, calls, sessions } = makeUsageHost()
+    const service = new UsageService(host)
+    sessions([agySession()])
+    service.sync(host.state())
+    await flush()
+    expect(calls).toHaveLength(1)
+    service.dispose()
+    // A hot-reloaded bundle's old store can still see frames on its open stream.
+    sessions([agySession({ sessionId: 's2' })])
+    service.sync(host.state())
+    await service.loadAgentUsage('agy', true)
+    await vi.advanceTimersByTimeAsync(AGY_USAGE_POLL_MS * 2)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('restarts the passive clock after a user gesture instead of racing it', async () => {
+    vi.useFakeTimers()
+    const { host, calls, sessions } = makeUsageHost()
+    const service = new UsageService(host)
+    sessions([agySession()])
+    service.sync(host.state())
+    await flush()
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    // The refresh button at t=4m: one read, and the passive clock moves to t=14m.
+    await service.loadAgentUsage('agy', true)
+    expect(calls).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(6 * 60_000)
+    expect(calls).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    expect(calls).toHaveLength(3)
+    service.dispose()
+  })
+
+  it('lets the next conversation read at once while the previous read is still in flight', async () => {
+    vi.useFakeTimers()
+    const settles: Array<(value: AgentUsageResult) => void> = []
+    const { host, calls, sessions, state } = makeUsageHost(() => new Promise(resolve => { settles.push(resolve) }))
+    const service = new UsageService(host)
+    sessions([agySession()])
+    service.sync(host.state())
+    service.sync({ agents: [agyAgent()], sessions: [agySession({ released: true })] })
+    service.sync({ agents: [agyAgent()], sessions: [agySession()] })
+    // The re-joined agent's pre-warm is NOT swallowed by the superseded read.
+    expect(calls).toHaveLength(2)
+    settles[0]?.(usageResult('agy'))
+    await flush()
+    expect(state.agentUsage.agy).toBeUndefined()
+    settles[1]?.(usageResult('agy'))
+    await flush()
+    expect(state.agentUsage.agy).toEqual(usageResult('agy'))
+    service.dispose()
+  })
+})
 
 describe('AcpStore agy usage', () => {
   it('loads, dedupes and explicitly refreshes the account snapshot', async () => {
@@ -26,6 +250,7 @@ describe('AcpStore agy usage', () => {
     expect(payloads).toEqual([{ agentId: 'agy', refresh: true }])
     expect(store.getSnapshot().agentUsage.agy).toEqual(result)
     expect(store.getSnapshot().loadingAgentUsage.agy).toBe(false)
+    store.dispose()
   })
 
   it('keeps query failures inside the card state', async () => {
@@ -34,6 +259,7 @@ describe('AcpStore agy usage', () => {
     expect(store.getSnapshot().agentUsage.agy).toMatchObject({ agentId: 'agy', status: 'error' })
     expect(store.getSnapshot().agentUsage.agy?.message).toContain('旧版本')
     expect(store.getSnapshot().loadingAgentUsage.agy).toBe(false)
+    store.dispose()
   })
 
   it('keeps the last good quota when the browser transport fails', async () => {
@@ -47,5 +273,22 @@ describe('AcpStore agy usage', () => {
     await store.loadAgentUsage('agy', true)
     expect(store.getSnapshot().agentUsage.agy).toMatchObject({ agentId: 'agy', status: 'error', groups: result.groups, fetchedAt: result.fetchedAt })
     expect(store.getSnapshot().loadingAgentUsage.agy).toBe(false)
+    store.dispose()
+  })
+
+  it('warms the quota as soon as a live agy session is reported', async () => {
+    const calls: Array<{ endpoint: string; payload: unknown }> = []
+    const store = new AcpStore(async (_channel, endpoint, payload) => {
+      calls.push({ endpoint, payload })
+      return endpoint === 'agent/usage' ? { ok: true, value: result } : { ok: true, value: {} }
+    }, zh => zh)
+    const apply = (event: unknown): Promise<void> =>
+      (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent(event)
+    await apply({ type: 'agent/status', agentId: 'agy', state: 'ready', agent: agyAgent() })
+    await apply({ type: 'session/created', session: agySession() })
+    await flush()
+    expect(calls.some(call => call.endpoint === 'agent/usage')).toBe(true)
+    expect(store.getSnapshot().agentUsage.agy).toEqual(result)
+    store.dispose()
   })
 })
