@@ -5,14 +5,15 @@
  * WHAT IT IS: a nameplate that does something when clicked (today only an agy
  * tag, which opens the account-usage card) has to say so before the click.
  * This module owns that answer end to end: hovering lifts and enlarges the
- * plate and gives it one damped swing, a press dips it, buzzes and asks the
- * device for a short haptic pulse, and the plate keeps an outer ring for as
- * long as its card is open. A tag with no `onClick` gets NONE of it — a plate
- * that swings when it cannot be clicked teaches the wrong thing.
+ * nameplate and gives it one damped swing, a press dips it, buzzes and asks the
+ * device for a short haptic pulse, and it keeps an outer ring for as long as its
+ * card is open. A tag with no `onClick` gets NONE of it — a plate that swings
+ * when it cannot be clicked teaches the wrong thing.
  *
  * THE CLICK TARGET NEVER MOVES. The chip is the fixed hit area and paints
- * nothing; every transform below lands on `.ntr-acp-tag-plate`, an inner
- * `pointer-events: none` layer that carries the painted face (its `::before`).
+ * nothing; every transform below lands on `.ntr-acp-tag-face`, the inner
+ * `pointer-events: none` carrier that holds both the painted plate and the
+ * label — so the nameplate moves as one body and the hit area cannot follow it.
  * A swing or a press that moved the chip would drag the hit area — and the
  * `:hover` that drives it — around with it, which is how a hover starts
  * flickering and a click starts missing.
@@ -21,9 +22,9 @@
  * moment the pointer leaves, so the two keyframe animations are replayed from a
  * class plus a timer. The states themselves use the individual `scale` /
  * `translate` / `filter` properties, which compose with `transform` instead of
- * replacing it. Both animations step aside while `is-forming` owns the plate's
- * `animation`, and the halo's own animation lives on the face, so nothing here
- * overwrites the lock hand-off or the breathing halo.
+ * replacing it. Both animations step aside while `is-forming` owns the carrier's
+ * `animation`, and the halo's own animation lives on the plate's face, so
+ * nothing here overwrites the lock hand-off or the breathing halo.
  *
  * WHY A MODULE OF ITS OWN: `acp-ui.tsx` and `session-controls.tsx` both sit on
  * the file-size ratchet, and a style block plus a two-handler hook is a
@@ -81,7 +82,7 @@ export function useTagAffordance(clickable: boolean): TagAffordance {
   const onPointerEnter = useCallback(() => { if (clickable) play('is-swing') }, [clickable, play])
   const onPointerDown = useCallback(() => {
     if (!clickable) return
-    // A press supersedes a running swing: both own the plate's `animation`, so
+    // A press supersedes a running swing: both own the carrier's `animation`, so
     // leaving the swing on would let its timer cut the buzz short and restart it.
     stop('is-swing')
     play('is-buzz')
@@ -94,22 +95,26 @@ export function useTagAffordance(clickable: boolean): TagAffordance {
 
 export const TAG_AFFORDANCE_STYLE = `
 /* ---- Clickable composer tag: press affordance ---- */
-/* Every rule here ends at .ntr-acp-tag-plate: the chip stays the fixed hit area
-   and the plate is the only thing that moves. The swing pivots on the plate's
-   left hang point. */
-.ntr-acp-tag.is-clickable > .ntr-acp-chip > .ntr-acp-tag-plate {
+/* Every rule here ends at .ntr-acp-tag-face: the chip stays the fixed hit area
+   and the face is the only thing that moves. The pivot is the plate's left hang
+   point and it is declared ONCE, on the resting face — scaling and swinging
+   must share it, or the class the swing timer removes at the end would move the
+   origin back to the centre and the still-scaled plate would jump a few pixels
+   sideways (a real defect, fixed by keeping the origin unconditional). */
+.ntr-acp-tag.is-clickable > .ntr-acp-chip > .ntr-acp-tag-face {
+  transform-origin: 14px 50%;
   transition: scale 180ms cubic-bezier(0.2, 0.9, 0.3, 1.2), translate 180ms ease-out, filter 180ms linear;
 }
-.ntr-acp-tag.is-clickable:hover > .ntr-acp-chip > .ntr-acp-tag-plate {
+.ntr-acp-tag.is-clickable:hover > .ntr-acp-chip > .ntr-acp-tag-face {
   scale: 1.05;
   translate: 0 -1px;
   filter: drop-shadow(0 4px 8px color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 30%, transparent));
 }
-.ntr-acp-tag.is-clickable:active > .ntr-acp-chip > .ntr-acp-tag-plate { scale: 0.96; translate: 0 1px; transition-duration: 70ms; }
-.ntr-acp-tag.is-clickable:not(.is-forming).is-swing > .ntr-acp-chip > .ntr-acp-tag-plate { transform-origin: 14px 50%; animation: ntr-acp-tag-swing 520ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
-.ntr-acp-tag.is-clickable:not(.is-forming).is-buzz > .ntr-acp-chip > .ntr-acp-tag-plate { animation: ntr-acp-tag-buzz 220ms linear both; }
+.ntr-acp-tag.is-clickable:active > .ntr-acp-chip > .ntr-acp-tag-face { scale: 0.96; translate: 0 1px; transition-duration: 70ms; }
+.ntr-acp-tag.is-clickable:not(.is-forming).is-swing > .ntr-acp-chip > .ntr-acp-tag-face { animation: ntr-acp-tag-swing 520ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+.ntr-acp-tag.is-clickable:not(.is-forming).is-buzz > .ntr-acp-chip > .ntr-acp-tag-face { animation: ntr-acp-tag-buzz 220ms linear both; }
 /* The card is open: the outer ring stays for as long as it is. */
-.ntr-acp-tag.is-clickable.is-open > .ntr-acp-chip > .ntr-acp-tag-plate {
+.ntr-acp-tag.is-clickable.is-open > .ntr-acp-chip > .ntr-acp-tag-face {
   outline: 2px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 35%, transparent);
   outline-offset: 2px;
 }
@@ -122,10 +127,10 @@ export const TAG_AFFORDANCE_STYLE = `
 @media (prefers-reduced-motion: reduce) {
   /* Nothing moves, but a clickable plate must still read as pressable: the
      shared hover wash is gone, so the glow and the open ring carry it alone. */
-  .ntr-acp-tag.is-clickable > .ntr-acp-chip > .ntr-acp-tag-plate { transition: none; }
-  .ntr-acp-tag.is-clickable:hover > .ntr-acp-chip > .ntr-acp-tag-plate,
-  .ntr-acp-tag.is-clickable:active > .ntr-acp-chip > .ntr-acp-tag-plate { scale: none; translate: none; }
-  .ntr-acp-tag.is-clickable:not(.is-forming).is-swing > .ntr-acp-chip > .ntr-acp-tag-plate,
-  .ntr-acp-tag.is-clickable:not(.is-forming).is-buzz > .ntr-acp-chip > .ntr-acp-tag-plate { animation: none; }
+  .ntr-acp-tag.is-clickable > .ntr-acp-chip > .ntr-acp-tag-face { transition: none; }
+  .ntr-acp-tag.is-clickable:hover > .ntr-acp-chip > .ntr-acp-tag-face,
+  .ntr-acp-tag.is-clickable:active > .ntr-acp-chip > .ntr-acp-tag-face { scale: none; translate: none; }
+  .ntr-acp-tag.is-clickable:not(.is-forming).is-swing > .ntr-acp-chip > .ntr-acp-tag-face,
+  .ntr-acp-tag.is-clickable:not(.is-forming).is-buzz > .ntr-acp-chip > .ntr-acp-tag-face { animation: none; }
 }
 `
