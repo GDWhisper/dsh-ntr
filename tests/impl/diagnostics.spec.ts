@@ -374,6 +374,58 @@ describe('retention', () => {
   it('drops nothing when under the cap', () => {
     expect(pruneReports([{ name: 'a.txt', at: 1, bytes: 1, kind: 'manual' }], 20)).toEqual([])
   })
+
+  it('prunes a same-millisecond burst by its collision number, not as text', () => {
+    // The name comparator is shared with `diagnostics/list`, so retention and
+    // display agree on which report is newer. A text sort would call `-1.txt`
+    // OLDER than the unsuffixed first write (`-` < `.`) and `-10` older than
+    // `-2`, deleting the newest evidence of a scan tick that finalized a dozen
+    // sessions at once.
+    const base = '2026-01-01T00-00-00-000Z-inactivity_timeout-a'
+    const files: DiagnosticsReportFile[] = [0, 1, 2, 10].map(suffix => ({
+      name: `${base}${suffix === 0 ? '' : `-${String(suffix)}`}.txt`,
+      at: 0,
+      bytes: 10,
+      kind: 'inactivity_timeout',
+    }))
+    // Keep the two newest: `-10` and `-2`, never the unsuffixed first write.
+    expect(pruneReports(files, 2).sort()).toEqual([files[0]!.name, files[1]!.name].sort())
+  })
+
+  it('prunes a hand-made .txt before any real report', () => {
+    // A letter is greater than the `2026` every real report starts with, so a
+    // plain sort would keep `notes.txt` and delete the report just written.
+    const files: DiagnosticsReportFile[] = [
+      { name: 'notes.txt', at: 0, bytes: 1, kind: 'manual' },
+      { name: '2026-01-01T00-00-00-000Z-inactivity_timeout-a.txt', at: 0, bytes: 1, kind: 'inactivity_timeout' },
+    ]
+    expect(pruneReports(files, 1)).toEqual(['notes.txt'])
+  })
+
+  it('accepts an ISO-named file whose kind this plugin never writes as foreign', () => {
+    // The kind alternation is closed on purpose: a file that copies the stamp
+    // but names no known kind is not a report this writer produced, so it must
+    // not take the real-report branch (whose tail would be read as an agent id).
+    const files: DiagnosticsReportFile[] = [
+      { name: '2026-01-01T00-00-00-000Z-notes-agent.txt', at: 0, bytes: 1, kind: 'manual' },
+      { name: '2026-01-01T00-00-00-000Z-inactivity_timeout-a.txt', at: 0, bytes: 1, kind: 'inactivity_timeout' },
+    ]
+    expect(pruneReports(files, 1)).toEqual(['2026-01-01T00-00-00-000Z-notes-agent.txt'])
+  })
+
+  it('does not read an agent id that ends in digits as a collision suffix', () => {
+    // `codebuddy-2` writes unsuffixed first, then `-1`. Without the directory
+    // set the first file would be keyed as collision 2 and the second as 1, so
+    // the older report would be kept and the newer one deleted.
+    const stamp = '2026-01-01T00-00-00-000Z'
+    const files: DiagnosticsReportFile[] = [0, 1].map(collision => ({
+      name: `${stamp}-inactivity_timeout-codebuddy-2${collision === 0 ? '' : `-${String(collision)}`}.txt`,
+      at: 0,
+      bytes: 1,
+      kind: 'inactivity_timeout',
+    }))
+    expect(pruneReports(files, 1)).toEqual([files[0]!.name])
+  })
 })
 
 describe('rendered report', () => {

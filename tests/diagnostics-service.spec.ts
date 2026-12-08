@@ -6,7 +6,7 @@
  * is about the directory the host owns — how many files survive, and that a
  * broken directory never turns a failed turn into a crashed one.
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -166,28 +166,139 @@ describe('retained reports', () => {
   })
 
   it('lists newest first with the kind and agent recovered from the name', () => {
-    const service = new DiagnosticsService(makeHost(dir))
-    service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', message: 'first' })
-    const second = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'agy', message: 'second' })
+    // The two writes must land in DIFFERENT milliseconds so "newest" is a real
+    // fact rather than a coincidence: with real time they can straddle one, and
+    // the host filesystem stamps both with the same mtime (coarse granularity),
+    // which is exactly the case the name-keyed sort exists for. Drive the clock
+    // instead of trusting it.
+    vi.useFakeTimers()
+    try {
+      const service = new DiagnosticsService(makeHost(dir))
+      vi.setSystemTime(new Date('2026-12-08T03:50:11.123Z'))
+      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', message: 'first' })
+      vi.setSystemTime(new Date('2026-12-08T03:50:11.124Z'))
+      const second = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'agy', message: 'second' })
 
-    const { reports } = service.list(dir)
-    expect(reports).toHaveLength(2)
-    expect(reports[0]!.name).toBe(second)
-    expect(reports[0]!.agentId).toBe('agy')
-    expect(reports[1]!.kind).toBe('inactivity_timeout')
+      const { reports } = service.list(dir)
+      expect(reports).toHaveLength(2)
+      expect(reports[0]!.name).toBe(second)
+      expect(reports[0]!.agentId).toBe('agy')
+      expect(reports[1]!.kind).toBe('inactivity_timeout')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('orders by the name stamp, not by the file mtime', () => {
+    // `prune` already keeps files by NAME order (the name leads with the ISO
+    // stamp the writer took), and the list must agree with it: on a filesystem
+    // whose mtime granularity is coarser than a millisecond, every report of one
+    // scan tick ties on `mtimeMs`, and an `at`-keyed sort then falls back to
+    // arbitrary `readdir` order and shows an older report above a newer one.
+    // Force the two to disagree so only a name-keyed sort can pass, and give the
+    // OLDER report the alphabetically GREATER agent id so the expected order can
+    // only come from the stamps.
+    vi.useFakeTimers()
+    try {
+      const service = new DiagnosticsService(makeHost(dir))
+      vi.setSystemTime(new Date('2026-12-08T03:50:11.123Z'))
+      const oldest = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'zeta', message: 'old' })!
+      vi.setSystemTime(new Date('2026-12-08T03:50:11.124Z'))
+      const newest = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'alpha', message: 'new' })!
+      const now = Date.now() / 1000
+      utimesSync(join(dir, oldest), now + 60, now + 60)
+      utimesSync(join(dir, newest), now - 60, now - 60)
+
+      expect(service.list(dir).reports.map(report => report.name)).toEqual([newest, oldest])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('orders same-millisecond collisions newest last, not as text', () => {
+    // A scan tick can force-finalize several sessions of one agent inside one
+    // millisecond. `-` (45) sorts below `.` (46) and `-10` below `-2` as text,
+    // so a plain string sort would put the FIRST report of the burst on top and
+    // hand retention the wrong file to delete.
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-08T03:50:11.123Z'))
+      const service = new DiagnosticsService(makeHost(dir))
+      const written = Array.from({ length: 12 }, (_, index) =>
+        service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionIds: [`s${String(index)}`], message: `m${String(index)}` })!)
+
+      // Newest first: the last write leads, the unsuffixed first write trails.
+      expect(service.list(dir).reports.map(report => report.name)).toEqual([...written.slice(1)].reverse().concat(written[0]!))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the real reports over a hand-made .txt file when pruning', () => {
+    // Anything the plugin did not write (`notes.txt`) starts with a letter, and
+    // a letter is GREATER than the `2026` every real report starts with: a plain
+    // sort would pin it to the top and let retention delete real evidence to
+    // keep it.
+    vi.useFakeTimers()
+    try {
+      const service = new DiagnosticsService(makeHost(dir))
+      for (let index = 0; index < 20; index += 1) {
+        vi.setSystemTime(new Date(Date.UTC(2026, 11, 8, 3, 50, 11, 100 + index)))
+        service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', message: `m${String(index)}` })
+      }
+      writeFileSync(join(dir, 'notes.txt'), 'hand-made', 'utf-8')
+      // One more real report over the cap: the hand-made file is what goes.
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 8, 3, 50, 12)))
+      const newest = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', message: 'newest' })!
+
+      const { reports } = service.list(dir)
+      expect(reports[0]!.name).toBe(newest)
+      expect(reports.map(report => report.name)).not.toContain('notes.txt')
+      expect(existsSync(join(dir, 'notes.txt'))).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('caps the directory instead of growing without limit', () => {
-    const service = new DiagnosticsService(makeHost(dir))
-    for (let index = 0; index < 26; index += 1) {
-      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', message: `failure-${String(index)}` })
+    // Each write gets its own millisecond: with real time two adjacent writes
+    // can tie, and the burst then produces a collision suffix whose text order
+    // (`-` < `.`) disagrees with the write order. Pinning the clock keeps this
+    // test about the CAP, which is what it is for.
+    vi.useFakeTimers()
+    try {
+      const service = new DiagnosticsService(makeHost(dir))
+      let newest: string | undefined
+      for (let index = 0; index < 26; index += 1) {
+        vi.setSystemTime(new Date(Date.UTC(2026, 11, 8, 3, 50, 11, index)))
+        newest = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', message: `failure-${String(index)}` })
+      }
+      // The cap is the budget; the retained count cannot exceed it.
+      expect(readdirSync(dir).length).toBeLessThanOrEqual(20)
+      // The NEWEST survive: the old ones are the ones nobody will ask about.
+      expect(service.list(dir).reports[0]!.name).toBe(newest)
+      expect(service.list(dir).reports).toHaveLength(20)
+    } finally {
+      vi.useRealTimers()
     }
-    // The cap is the budget; the retained count cannot exceed it.
-    expect(readdirSync(dir).length).toBeLessThanOrEqual(20)
-    // The NEWEST survive: the old ones are the ones nobody will ask about.
-    expect(service.list(dir).reports[0]!.name).toBe(
-      readdirSync(dir).sort().at(-1),
-    )
+  })
+
+  it('keeps an agent id that ends in a digit group out of the collision rule', () => {
+    // `codebuddy-2` is a legal agent id, and its first report is written with NO
+    // suffix; the second one (same millisecond) gets `-1`. Reading the tail as a
+    // collision would call the first report `-2` and the second `-1`, swapping
+    // them — and retention would then delete the newer file.
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-08T03:50:11.123Z'))
+      const service = new DiagnosticsService(makeHost(dir))
+      const written = [0, 1, 2, 10].map(index =>
+        service.recordFailure({ kind: 'inactivity_timeout', agentId: 'codebuddy-2', sessionIds: [`s${String(index)}`], message: `m${String(index)}` })!)
+
+      expect(service.list(dir).reports.map(report => report.name)).toEqual([...written].reverse())
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('never overwrites a report when two failures share a millisecond', () => {

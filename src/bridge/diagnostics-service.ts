@@ -29,7 +29,7 @@ import {
   DIAGNOSTICS_MAX_SESSIONS,
   DIAGNOSTICS_MAX_STORED,
 } from '../protocol.ts'
-import { buildAgentDiagnostics, buildSessionDiagnostics, diagnosticsFileName, diagnosticsText, pruneReports } from './diagnostics.ts'
+import { buildAgentDiagnostics, buildSessionDiagnostics, compareReportNames, diagnosticsFileName, diagnosticsText, pruneReports } from './diagnostics.ts'
 import { isSettling, lifecycleOf, type SessionLifecycle, type TurnSlot } from './session-lifecycle.ts'
 
 /**
@@ -397,9 +397,27 @@ export class DiagnosticsService {
     }
   }
 
-  /** The retained reports, newest first (bounded for the wire). */
+  /**
+   * The retained reports, newest first (bounded for the wire).
+   *
+   * Ordered by NAME through the same {@link compareReportNames} retention uses,
+   * NOT by mtime. The name carries the stamp the writer took, so it stays
+   * correct on filesystems whose mtime is coarser than a millisecond (every
+   * report of one scan tick would tie, and an `at`-keyed sort then falls back to
+   * arbitrary `readdir` order). Sharing the comparator is the point: a list and
+   * a retention pass that disagree would show one report and delete another.
+   *
+   * The whole name set goes in with it, so an agent id that itself ends in
+   * `-<digits>` is not mistaken for a collision suffix.
+   */
   list(dir: string): DiagnosticsListResult {
-    return { reports: this.listReports(dir).sort((a, b) => b.at - a.at).slice(0, DIAGNOSTICS_MAX_STORED) }
+    const files = this.listReports(dir)
+    const present = new Set(files.map(file => file.name))
+    return {
+      reports: files
+        .sort((a, b) => compareReportNames(b.name, a.name, present))
+        .slice(0, DIAGNOSTICS_MAX_STORED),
+    }
   }
 
   private listReports(dir: string): DiagnosticsReportFile[] {

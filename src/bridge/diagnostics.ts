@@ -492,15 +492,113 @@ const TRIGGER_KINDS: Readonly<Record<string, AcpDiagnosticsTriggerKind>> = {
 }
 
 /**
+ * Order two report file NAMES from oldest to newest.
+ *
+ * ONE comparator for both retention (`pruneReports`) and the list RPC
+ * (`DiagnosticsService.list`): they answer the same question — which report is
+ * newer — and a disagreement between them shows an older report on top while
+ * deleting a newer one.
+ *
+ * A plain string sort is NOT good enough, in three ways that all bite exactly
+ * when a user has the one thing this directory exists to keep:
+ *
+ * 1. `-` is ASCII 45 and `.` is 46, so an unsuffixed `<base>.txt` sorts ABOVE
+ *    its own same-millisecond sibling `<base>-1.txt`. The newest report of a
+ *    burst would be listed below the oldest and pruned first.
+ * 2. `-10` sorts before `-2` as text, so a burst of ten or more inverts again.
+ * 3. Anything not produced by {@link diagnosticsFileName} (`notes.txt`, or an
+ *    ISO-named file with a kind this plugin never writes) starts with a letter
+ *    or names no known kind: a hand-made file would pin itself to the top and
+ *    take a retention slot from the report the user actually needs.
+ *
+ * So: real reports first (by their ISO stamp, then the collision suffix read as
+ * a NUMBER), then everything else by code unit. The stamp is fixed-width, so
+ * comparing it as text is comparing it chronologically.
+ *
+ * `present` is the directory's own name set and exists for ONE ambiguity: a
+ * legal agent id may itself end in `-<digits>` (`codebuddy-2`), which is
+ * indistinguishable from the collision suffix of `codebuddy` on a single name.
+ * A suffix is only split off when the unsuffixed sibling is actually there —
+ * the same rule {@link agentIdFromReportName} applies when reading a report
+ * back. Pass the WHOLE set, never `{a, b}`: a per-pair answer would make the
+ * comparator non-transitive and let `Array.sort` produce a different order
+ * depending on the input order.
+ */
+export function compareReportNames(a: string, b: string, present?: ReadonlySet<string>): number {
+  const left = parseReportName(a, present)
+  const right = parseReportName(b, present)
+  if (left !== undefined && right !== undefined) {
+    const byStamp = codeUnitOrder(left.stamp, right.stamp)
+    if (byStamp !== 0) return byStamp
+    if (left.collision !== right.collision) return left.collision - right.collision
+    return codeUnitOrder(a, b)
+  }
+  // A hand-made file sorts BEFORE every real report: retention drops it first,
+  // and the newest-first list therefore shows it at the bottom.
+  if (left !== undefined) return 1
+  if (right !== undefined) return -1
+  return codeUnitOrder(a, b)
+}
+
+/** Deterministic code-unit order; `localeCompare` reorders `_` / `-` per machine locale. */
+function codeUnitOrder(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+/**
+ * `<iso>-<kind>-<tail>[-<n>].txt`, anchored on the SAME closed kind set the
+ * writer uses. Anchoring the kind is what keeps an ISO-named file with an
+ * unknown kind (`…-notes.txt`) out of the real-report branch instead of
+ * treating its tail as an agent id.
+ */
+const REPORT_ORDER_NAME = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)-(inactivity_timeout|agent_crashed|start_failed)-([^/\\]+)\.txt$/
+
+/** A tail's collision suffix: `-<digits>` at the very end. */
+const COLLISION_SUFFIX = /^(.*)-(\d+)$/
+
+/**
+ * The sort key of a name this plugin wrote, or `undefined` for a foreign file.
+ *
+ * The collision suffix is absent on the first report of a millisecond and counts
+ * up from `-1`, which is why it compares as a number rather than as text (`-10`
+ * must be NEWER than `-2`).
+ *
+ * The suffix is taken off ONLY when the base name has its own unsuffixed
+ * sibling in the directory. Without that check `codebuddy-2`'s first report
+ * (written unsuffixed) would be read as collision 2 of `codebuddy`, and the
+ * write that really came second (`codebuddy-2-1.txt`) as collision 1 — the two
+ * would swap and retention would delete the newer file.
+ */
+function parseReportName(
+  name: string,
+  present: ReadonlySet<string> | undefined,
+): { stamp: string; collision: number } | undefined {
+  const match = REPORT_ORDER_NAME.exec(name)
+  if (match === null) return undefined
+  const stamp = match[1]!
+  const kind = match[2]!
+  const tail = match[3]!
+  const suffixed = COLLISION_SUFFIX.exec(tail)
+  if (suffixed === null) return { stamp, collision: 0 }
+  // No directory set to consult: assume the suffix is real. Callers that can
+  // supply the set always should, since only the set can rule the ambiguity out.
+  const base = `${stamp}-${kind}-${suffixed[1]!}.txt`
+  if (present !== undefined && !present.has(base)) return { stamp, collision: 0 }
+  return { stamp, collision: Number(suffixed[2]) }
+}
+
+/**
  * Keep only the newest {@link keep} reports.
  *
  * The directory is a debugging aid, not an archive: an unbounded one eventually
  * either fills a small disk or makes `diagnostics/list` too slow to answer. The
- * caller passes the names it just stat'd; ordering is by name, which sorts
- * chronologically because {@link diagnosticsFileName} starts with an ISO stamp.
+ * caller passes the names it just stat'd; ordering is {@link compareReportNames},
+ * shared with the list RPC so retention drops exactly the rows shown last.
  */
 export function pruneReports(files: readonly DiagnosticsReportFile[], keep: number): string[] {
   if (files.length <= keep) return []
-  const ordered = [...files].sort((a, b) => a.name.localeCompare(b.name))
+  const present = new Set(files.map(file => file.name))
+  const ordered = [...files].sort((a, b) => compareReportNames(a.name, b.name, present))
   return ordered.slice(0, ordered.length - keep).map(file => file.name)
 }
+
