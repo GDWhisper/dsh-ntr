@@ -31,7 +31,6 @@ import type {
   SkillsMcpResult,
 } from '../../protocol.ts'
 import {
-  DEFAULT_DELEGATE_CONTINUABLE,
   DEFAULT_DELEGATE_GUIDANCE,
 } from '../../protocol.ts'
 import type { UiState } from './state.ts'
@@ -50,14 +49,25 @@ import type { UiState } from './state.ts'
 export const DELEGATE_DEFAULTS: Pick<AcpDelegateSettings, DelegateSettingKey> = {
   guidance: DEFAULT_DELEGATE_GUIDANCE,
   timeoutMs: 2_400_000,
-  defaultContinuable: DEFAULT_DELEGATE_CONTINUABLE,
   defaultAgent: undefined,
   agentDefaults: {},
 }
 
-/** Reset one key optimistically to the baseline the reset restores. */
+/**
+ * Reset one key optimistically to the baseline the reset restores.
+ *
+ * A key the baseline has NO value for is DELETED rather than assigned
+ * `undefined`. The settings view is a plain object that gets spread
+ * (`{ ...previous, … }`) and compared against the host answer, so a lingering
+ * `key: undefined` survives `Object.hasOwn` / `'key' in view` while reading as
+ * absent everywhere else — the reset would invent a key the host never
+ * reports. `defaultAgent` is exactly that case (its baseline is "follow the
+ * global default", i.e. no override); `guidance` / `timeoutMs` /
+ * `agentDefaults` always have a baseline value and take the assignment branch.
+ */
 function resetDelegateKey<K extends DelegateSettingKey>(next: AcpDelegateSettings, key: K, baseline: AcpDelegateSettings): void {
-  next[key] = baseline[key]
+  if (baseline[key] === undefined) delete next[key]
+  else next[key] = baseline[key]
 }
 
 /**
@@ -311,7 +321,6 @@ export class SettingsService {
         ...previous,
         ...(payload.guidance === undefined ? {} : { guidance: payload.guidance }),
         ...(payload.timeoutMs === undefined ? {} : { timeoutMs: payload.timeoutMs }),
-        ...(payload.defaultContinuable === undefined ? {} : { defaultContinuable: payload.defaultContinuable }),
         ...(payload.defaultAgent === undefined ? {} : { defaultAgent: payload.defaultAgent }),
         ...(payload.agentDefaults === undefined
           ? {}

@@ -59,7 +59,6 @@ async function mountDelegate(
         ...current,
         ...(patch.guidance === undefined ? {} : { guidance: patch.guidance }),
         ...(patch.timeoutMs === undefined ? {} : { timeoutMs: patch.timeoutMs }),
-        ...(patch.defaultContinuable === undefined ? {} : { defaultContinuable: patch.defaultContinuable }),
         ...(patch.defaultAgent === undefined ? {} : { defaultAgent: patch.defaultAgent }),
       }
       if (patch.agentDefaults !== undefined) {
@@ -74,7 +73,6 @@ async function mountDelegate(
       for (const key of patch.reset ?? []) {
         if (key === 'timeoutMs') next = { ...next, timeoutMs: current.configured?.timeoutMs ?? current.defaultTimeoutMs ?? next.timeoutMs }
         if (key === 'guidance') next = { ...next, guidance: current.configured?.guidance ?? 'off' }
-        if (key === 'defaultContinuable') next = { ...next, defaultContinuable: current.configured?.defaultContinuable ?? true }
         if (key === 'defaultAgent') next = { ...next, defaultAgent: current.configured?.defaultAgent }
         if (key === 'agentDefaults') next = { ...next, agentDefaults: current.configured?.agentDefaults ?? {} }
       }
@@ -360,47 +358,32 @@ describe('SubagentCard', () => {
     expect(writes(calls, 'agent/save')).toEqual([])
   })
 
-  it('writes defaultContinuable immediately, warns when host lacks continuable support, and hides on older hosts', async () => {
-    const { store, calls } = await mountDelegate({ ...BASE, defaultContinuable: true, continuableAvailable: true })
+  it('never offers a delegation-mode switch; only the external-only degradation is shown', async () => {
+    // A capable host (persistence + query present): the mode is not a setting,
+    // so no switch and no degradation notice — the card says nothing about it.
+    const { store, calls } = await mountDelegate({ ...BASE, continuableAvailable: true })
     await category('子智能体')
-    const group = screen.getByRole('group', { name: '默认委派模式' })
-    const buttons = within(group).getAllByRole('button')
-    expect(buttons.map(btn => btn.textContent)).toEqual(['可续接委派', '单次委派'])
-    const [continuableBtn, oneShotBtn] = buttons
-    expect(continuableBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(oneShotBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByText(/默认创建可继续对话的子智能体/)).toBeDefined()
-    expect(screen.queryByText(/当前运行环境暂不支持可续接会话/)).toBeNull()
+    expect(screen.queryByRole('group', { name: '默认委派模式' })).toBeNull()
+    expect(screen.queryByText(/默认创建可继续对话的子智能体/)).toBeNull()
+    expect(screen.queryByText(/默认只执行单次任务并直接返回结果/)).toBeNull()
+    expect(screen.queryByText(/当前运行环境不支持子会话/)).toBeNull()
+    expect(writes(calls, 'ui/delegate-set')).toEqual([])
+    expect(store.getSnapshot().delegate).not.toHaveProperty('defaultContinuable')
 
-    await click(oneShotBtn)
-    await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ defaultContinuable: false }]))
-    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(false)
-    expect(continuableBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(oneShotBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText(/默认只执行单次任务并直接返回结果/)).toBeDefined()
-
-    await click(continuableBtn)
-    await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ defaultContinuable: false }, { defaultContinuable: true }]))
-    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(true)
-    expect(continuableBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(oneShotBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByText(/默认创建可继续对话的子智能体/)).toBeDefined()
-
+    // A host without those seams: the ONLY remaining mention — the honest
+    // degradation fact, with no control beside it.
     cleanup()
-    await mountDelegate({
-      ...BASE,
-      defaultContinuable: true,
-      continuableAvailable: false,
-      configured: { defaultContinuable: false },
-    })
+    await mountDelegate({ ...BASE, continuableAvailable: false })
     await category('子智能体')
-    expect(screen.getByText(/当前运行环境暂不支持可续接会话，将自动改用单次委派。/)).toBeDefined()
-    expect(screen.getByText(/配置文件要求：单次委派/)).toBeDefined()
+    expect(screen.queryByRole('group', { name: '默认委派模式' })).toBeNull()
+    expect(screen.getByText(/当前运行环境不支持子会话，委派将以单次任务执行/)).toBeDefined()
 
+    // An older host half that reports no capability at all: still no switch.
     cleanup()
     await mountDelegate(BASE)
     await category('子智能体')
     expect(screen.queryByRole('group', { name: '默认委派模式' })).toBeNull()
+    expect(screen.queryByText(/当前运行环境不支持子会话/)).toBeNull()
   })
 
   it('renders per-agent allowChatDelegate pill switches in roster order, toggles via lightweight RPC, and syncs agent/exposure', async () => {

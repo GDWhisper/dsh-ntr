@@ -23,7 +23,7 @@ describe('acp_delegate native activation (mock agent)', () => {
   const events: AcpEvent[] = []
   hub.subscribe(event => { events.push(event) })
   const manager = new BridgeManager([{ ...def, id: 'dnative', cwd: workspace, allowedCwdRoots: [workspace] }], hub, 500)
-  manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000, defaultContinuable: false })
+  manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000 })
 
   /** The exact host face src/index.ts wires. */
   const service = new AcpDelegateService({
@@ -45,7 +45,16 @@ describe('acp_delegate native activation (mock agent)', () => {
   // the delegation inherits (the same root the chat path trusts).
   const exec = { agent: { id: 'parent-session', session: { header: { id: 'parent-session', cwd: workspace } } }, signal: new AbortController().signal }
 
-  /** One full wiring: provider registered, tool registered through the seam. */
+  /**
+   * One full wiring: provider registered, tool registered through the seam.
+   *
+   * This suite pins the EXTERNAL delegation path end to end (a real
+   * `BridgeManager` + a real ACP child process), so the host is declared as one
+   * WITHOUT session persistence/query — that is the only condition under which
+   * the external leaf is still reachable now that the shape follows host
+   * capability rather than a caller flag. Only the `acp` provider is
+   * registered, matching that host.
+   */
   function wire(opts?: { capacity?: number; seam?: boolean }) {
     const fake = fakeSubagentsService(opts)
     fake.service.registerProvider(new AcpSubagentProvider({ service }))
@@ -57,6 +66,7 @@ describe('acp_delegate native activation (mock agent)', () => {
       config: () => manager.delegateConfig(),
       forceMask: fakeMask(),
       ...(opts?.seam === false ? {} : { subagents: () => fake.service as DelegateSubagentsLike }),
+      continuableAvailable: () => false,
     })
     registration.sync()
     const definition = tools.registered[0].definition
@@ -87,7 +97,10 @@ describe('acp_delegate native activation (mock agent)', () => {
     // SLOW holds the mock's turn for 5s: a synchronous shell could not return
     // before it, the async shell returns as soon as the child is published.
     const value = await w.definition.execute({ task: 'SLOW native chain', agent: 'dnative' }, exec) as unknown as AcpDelegateAsyncOutput
-    expect(value).toEqual({ kind: 'activation', name: 'agent-1', agent: 'dnative' })
+    // An external-only host also reports WHY the child has no session.
+    expect(value).toMatchObject({ kind: 'activation', name: 'agent-1', agent: 'dnative' })
+    expect(value).not.toHaveProperty('continuable')
+    expect((value as { note?: string }).note).toContain('cannot persist session-backed children')
     expect(Date.now() - started).toBeLessThan(4_000)
     expect(w.specs[0].label).toBe('dnative: SLOW native chain')
     expect(w.specs[0].delivery).toBe('parent')
@@ -121,7 +134,7 @@ describe('acp_delegate native activation (mock agent)', () => {
     const w = wire()
     // Hot config: the core reads the window live per run — no re-registration
     // needed for the window itself.
-    manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 500, defaultContinuable: false })
+    manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 500 })
     try {
       const value = await w.definition.execute({ task: 'HANG silence please', agent: 'dnative' }, exec) as unknown as AcpDelegateAsyncOutput
       expect(value).toMatchObject({ kind: 'activation' })
@@ -130,7 +143,7 @@ describe('acp_delegate native activation (mock agent)', () => {
       expect(result.diagnostic).toContain('timed out after 500ms of silence')
       expect(result.output).toEqual([]) // the wedged agent produced no text
     } finally {
-      manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000, defaultContinuable: false })
+      manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000 })
     }
   }, 30_000)
 
@@ -161,26 +174,35 @@ describe('acp_delegate native activation (mock agent)', () => {
     expect(value.stopReason).toBe('end_turn')
   }, 30_000)
 
-  it('forwards continuableAvailable through delegateSettings and defaultContinuable through delegateConfig', async () => {
+  it('forwards the host capability through delegateSettings and keeps the retired mode key out of it', async () => {
     manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000 })
     try {
+      // Before any registration probe is wired, the read reports neither the
+      // capability nor the retired mode key.
       expect(manager.delegateSettings()).not.toHaveProperty('continuableAvailable')
-      expect(manager.delegateSettings()?.defaultContinuable).toBe(true)
-      expect(manager.delegateConfig().defaultContinuable).toBe(true)
+      expect(manager.delegateSettings()).not.toHaveProperty('defaultContinuable')
+      expect(manager.delegateConfig()).not.toHaveProperty('defaultContinuable')
 
       const w = wire()
       manager.setDelegateRegistration(w.registration)
-      expect(manager.delegateSettings()?.continuableAvailable).toBe(true)
-      expect(w.tools.registered[0].definition.description).toContain('Set continuable=false')
-      await manager.setDelegateSettings({ defaultContinuable: false })
-      expect(manager.delegateSettings()?.defaultContinuable).toBe(false)
-      expect(manager.delegateConfig().defaultContinuable).toBe(false)
-      expect(w.tools.registered[0].definition.description).toContain('Set continuable=true')
+      // `wire()` declares a host WITHOUT persistence/query, and the manager now
+      // forwards that fact to the browser half.
+      expect(manager.delegateSettings()?.continuableAvailable).toBe(false)
+      // This host gets the external wording — no mode parameter is advertised.
+      expect(w.tools.registered[0].definition.description).toContain('cannot persist subagent sessions')
+      const properties = (w.tools.registered[0].definition as unknown as { parameters: { properties: Record<string, unknown> } }).parameters.properties
+      expect(properties).not.toHaveProperty('continuable')
+
+      // The retired key is accepted by the write door and changes nothing —
+      // neither the reported settings nor the registered wording.
+      await manager.setDelegateSettings({ defaultContinuable: true })
+      expect(manager.delegateSettings()).not.toHaveProperty('defaultContinuable')
+      expect(manager.delegateConfig()).not.toHaveProperty('defaultContinuable')
+      expect(w.tools.registered[0].definition.description).toContain('cannot persist subagent sessions')
       await manager.setDelegateSettings({ reset: ['defaultContinuable'] })
-      expect(manager.delegateConfig().defaultContinuable).toBe(true)
-      expect(w.tools.registered[0].definition.description).toContain('Set continuable=false')
+      expect(manager.delegateSettings()).not.toHaveProperty('defaultContinuable')
     } finally {
-      manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000, defaultContinuable: false })
+      manager.setConfiguredDelegate({ guidance: 'on', timeoutMs: 600_000 })
     }
   })
 })

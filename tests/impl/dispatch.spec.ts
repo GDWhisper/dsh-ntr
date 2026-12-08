@@ -550,8 +550,10 @@ describe('dispatchRpc', () => {
       await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { defaultContinuable: bad }))
         .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     }
+    // The RETIRED mode key: a legal boolean is accepted and dropped before the
+    // manager sees it (the mode is a host capability fact now).
     await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { defaultContinuable: true })).resolves.toMatchObject({ ok: true })
-    expect(manager.calls).toContainEqual(['setDelegateSettings', { defaultContinuable: true }])
+    expect(manager.calls).toContainEqual(['setDelegateSettings', {}])
     // The retired permission key is no longer part of the reset vocabulary.
     const retired = ['permission', 'Mode'].join('')
     await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { reset: [retired] }))

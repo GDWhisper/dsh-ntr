@@ -52,7 +52,6 @@ import type {
 import type { HostMcpSnapshot } from './host-mcp.ts'
 import type { SessionMcpLiveContext } from './mcp.ts'
 import {
-  DEFAULT_DELEGATE_CONTINUABLE,
   DEFAULT_DELEGATE_GUIDANCE,
   DEFAULT_SESSION_TITLE_PREFIX,
   DEFAULT_TAG_HALO,
@@ -649,7 +648,17 @@ export class SettingsService {
    * once by the host entry; the boot replay reconciles via `applyDelegateTuning`.
    */
   setConfiguredDelegate(config: AcpDelegateConfig | undefined): void {
-    this.configuredDelegate = config ?? {}
+    // Drop the RETIRED mode key at the single entry point every source flows
+    // through (the config-file door already drops it, but the host entry threads
+    // the validated object directly and a fake may hand over anything). Keeping
+    // it would surface it in `configured` as a baseline nothing reads — the card
+    // would then claim the deployment asks for a mode that does not exist.
+    if (config === undefined) {
+      this.configuredDelegate = {}
+      return
+    }
+    const { defaultContinuable: _retired, ...rest } = config
+    this.configuredDelegate = rest
   }
 
   /**
@@ -676,7 +685,6 @@ export class SettingsService {
     const settings: Omit<AcpDelegateSettings, 'toolAvailable' | 'restrictAvailable' | 'continuableAvailable'> = {
       guidance: this.delegateOverride.guidance ?? this.configuredDelegate.guidance ?? DEFAULT_DELEGATE_GUIDANCE,
       timeoutMs: this.delegateOverride.timeoutMs ?? baselineTimeoutMs,
-      defaultContinuable: this.delegateOverride.defaultContinuable ?? this.configuredDelegate.defaultContinuable ?? DEFAULT_DELEGATE_CONTINUABLE,
       defaultTimeoutMs: baselineTimeoutMs,
     }
     // The default-agent facts: the override in force (unfiltered — a stale
@@ -713,7 +721,9 @@ export class SettingsService {
     for (const key of reset) delete this.delegateOverride[key]
     if (patch.guidance !== undefined) this.delegateOverride.guidance = patch.guidance
     if (patch.timeoutMs !== undefined) this.delegateOverride.timeoutMs = patch.timeoutMs
-    if (patch.defaultContinuable !== undefined) this.delegateOverride.defaultContinuable = patch.defaultContinuable
+    // `defaultContinuable` is retired (host capability, not a preference); the
+    // validator already dropped it from the patch, and this line keeps an
+    // older browser half from resurrecting it.
     if (patch.defaultAgent !== undefined) this.delegateOverride.defaultAgent = patch.defaultAgent
     if (patch.agentDefaults !== undefined) {
       // Per-agent WHOLE-ENTRY replacement: {} is a valid all-default override
@@ -900,7 +910,10 @@ export class SettingsService {
       }
       const timeoutMs = raw.timeoutMs
       if (typeof timeoutMs === 'number' && Number.isInteger(timeoutMs) && timeoutMs >= DELEGATE_TIMEOUT_MIN_MS && timeoutMs <= DELEGATE_TIMEOUT_MAX_MS) next.timeoutMs = timeoutMs
-      if (typeof raw.defaultContinuable === 'boolean') next.defaultContinuable = raw.defaultContinuable
+      // A persisted `defaultContinuable` from an older release is DROPPED here
+      // rather than carried: the delegation mode is a host capability fact now,
+      // and restoring a stale preference would let it fight the capability on
+      // the next read. See AGENTS.md constraint 40.
       // The new choice keys re-validate through the SAME shape gate the
       // config-file door uses, each key independently so one unreadable key
       // cannot drop its sibling. Stale-but-legal values survive (keep+mark):

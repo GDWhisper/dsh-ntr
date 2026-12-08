@@ -110,7 +110,7 @@ describe('AcpLocalSubagentProvider (real stdio mock)', () => {
     expect(specs[0]).toMatchObject({ provider: 'acp-local', agentPreset: 'acp', delivery: 'parent' })
   })
 
-  it('falls back honestly to external one-shot when persistence/query is unavailable', async () => {
+  it('falls back honestly to the external leaf when persistence/query is unavailable', async () => {
     const specs: SubagentActivationSpec[] = []
     const subagents: DelegateSubagentsLike = {
       registerProvider: () => () => {},
@@ -124,8 +124,10 @@ describe('AcpLocalSubagentProvider (real stdio mock)', () => {
       subagents,
       continuableAvailable: () => false,
     })
+    // The retired flag no longer selects anything: even a caller asking for a
+    // local child gets the external leaf, because THIS host cannot persist one.
     const value = await execute({ task: 'local task', agent: 'alpha', continuable: true }, { agent: { session: { header: { cwd: '/work' } } } })
-    expect(value).toMatchObject({ kind: 'activation', note: expect.stringContaining('fell back to external one-shot') })
+    expect(value).toMatchObject({ kind: 'activation', note: expect.stringContaining('cannot persist session-backed children') })
     expect(value).not.toHaveProperty('continuable')
     expect(specs[0]?.provider).toBe('acp')
     expect(specs[0]?.agentPreset).toBeUndefined()

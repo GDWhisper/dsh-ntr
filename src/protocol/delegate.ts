@@ -21,7 +21,11 @@ export interface AcpDelegateActivationOutput {
   agent: string
   /** True for a local continuable child; absent/false for the external leaf. */
   continuable?: boolean
-  /** Present when a requested local child fell back to external one-shot. */
+  /**
+   * Present on EVERY external-leaf activation: that shape exists only on a host
+   * without session persistence/query, and the note says so (no child session,
+   * no readable progress). Never set on a local child.
+   */
   note?: string
 }
 

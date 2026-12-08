@@ -147,7 +147,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 
 ### 2.5 委派会话的权限策略（`acp_delegate`）
 
-`acp_delegate` 经 `acp` external leaf（宿主工具委派，[architecture.md §5](./architecture.md)）起的子会话**没有 `dshSessionId`**，对话审批卡不出现；走 `acp-local`（`defaultContinuable` 默认开启或显式 `continuable:true`）的 local child 则有 DSH child Session id。两者都不能靠服务层代答——bridge 级 `auto` + `0` 到达即收场、根本不广播 `permission/request`，服务层拦不到。所以委派有自己的**会话级**策略，主会话审批一字不改。
+`acp_delegate` 经 `acp` external leaf（宿主工具委派，[architecture.md §5](./architecture.md)）起的子会话**没有 `dshSessionId`**，对话审批卡不出现；走 `acp-local`（宿主具备 persistence/query 时的**唯一**形态，`continuableAvailable` 决定）的 local child 则有 DSH child Session id。两者都不能靠服务层代答——bridge 级 `auto` + `0` 到达即收场、根本不广播 `permission/request`，服务层拦不到。所以委派有自己的**会话级**策略，主会话审批一字不改。
 
 - **接缝**：`LiveSession.permissionPolicy?`（`{ mode, windowMs, preferOnce? }`，`src/bridge/live-session.ts`）只写在委派自己的 `sessionId` 上（`BridgeRpcService.setPermissionPolicy`，成功 claim turn 后、prompt 之前；无独立 RPC 面）。`handlePermissionRequest` 的两行读取原地改写为 `session.permissionPolicy?.mode ?? this.permissionTimeoutMode`（窗口同理），询问开始读一次；auto+0 分支、`deadlineAt`、帧、定时器全部复用现有路径。`announceExpiredAsk` 把 `session.permissionPolicy?.preferOnce === true` 传给 `pickAutoOption` 第二参。**bridge 级字段一个字节不碰**（`applyApprovalDeadlines` / `setApprovalDeadlines` 不动），非 A1 共用 bridge 也不串档。
 - **恒 auto**（`delegate-service.ts` · `autoPolicyFor`）：策略恒为 `{auto, 0}`（非 A1 带 `preferOnce`），到达即代答，不建 ledger、不发帧，只留 `agent/notice` + `permission/expired`。权限档轴已退役（见 [retired.md](./retired.md)）：没有 abort / ask 选项，服务也不再自己答复 `permission/request` 帧（auto+0 由 bridge 就地收场）。

@@ -3,16 +3,17 @@
  * (docs/plan/acp-delegate-native-subagent.md §2 / §4 / §6).
  *
  * On a host with the `ctx.subagents` seam the plugin registers the `acp`
- * SubagentProvider (one-shot external leaf: `start` only, no
- * `prepareContinuable`, all start capabilities false) and the tool's execute
- * becomes the ASYNC shell: validate → `startActivation` → return the name at
- * once. Resolved `continuable:true` (the built-in default via
- * `defaultContinuable`) selects the separate `acp-local` provider when
- * persistence/query are available, while `continuable:false` (or unavailable
- * host seams) selects the external leaf. The answer is delivered by the HOST's settlement notification into
- * the parent session — the tool never awaits the result (awaiting would
- * double-deliver the content and occupy the parent turn for the whole child
- * run).
+ * SubagentProvider (external leaf: `start` only, no `prepareContinuable`, all
+ * start capabilities false) and the tool's execute becomes the ASYNC shell:
+ * validate → `startActivation` → return the name at once. The provider is
+ * chosen by HOST CAPABILITY, never by a caller flag: a host that can persist
+ * and cold-resume a child session selects the `acp-local` provider (a real
+ * child Session, so the host's catalog row carries live state and an openable
+ * detail view), and only a host missing `sessionPersistence` / `sessionQuery`
+ * selects the external leaf. The answer is delivered by the HOST's settlement
+ * notification into the parent session — the tool never awaits the result
+ * (awaiting would double-deliver the content and occupy the parent turn for
+ * the whole child run).
  *
  * The external provider reuses the delegation core (`AcpDelegateService.begin`):
  * the agent id rides in the activation label (impl/delegate-label.ts), the cwd
@@ -321,18 +322,36 @@ export function delegateCwdFence(
 }
 
 /**
+ * The note an EXTERNAL activation always carries: on such a host the child has
+ * no Session, so the host's catalog row is inert (no state, no navigation) and
+ * the answer only arrives as the settlement notice. Said once, here, because
+ * this is the exact moment the caller decides how to wait.
+ */
+const EXTERNAL_ONLY_NOTE = 'This host cannot persist session-backed children (session persistence/query is missing), so the delegation runs as an external one-shot: it creates no child session, its progress cannot be read, and its answer arrives as a settlement notice.'
+
+/**
  * The ASYNC execute shell (plan §2): pre-validate the foreseeable errors
  * (task/agent/cwd shape, agent resolution) BEFORE any activation, then start
- * the external child and return its name IMMEDIATELY — never awaiting the
- * receipt's result. `delivery: 'parent'` is the catalog-row precondition and
- * the settlement-notification route; the label carries the per-call agent
+ * the child and return its name IMMEDIATELY — never awaiting the receipt's
+ * result. `delivery: 'parent'` is the catalog-row precondition and the
+ * settlement-notification route; the label carries the per-call agent
  * choice (the request shape has no custom fields). Every refusal becomes an
  * explicit `{kind:'error'}` the model can read, never a thrown execute.
+ *
+ * ONE TRACK. The provider is chosen by HOST CAPABILITY alone, never by a
+ * per-call flag: a host that can persist a child session always gets the
+ * `acp-local` provider (a real child Session — the header list shows a live
+ * badge, an elapsed clock and an openable detail view), and only a host
+ * without persistence/query falls back to the external leaf. Splitting the two
+ * on a caller-chosen `continuable` boolean made identical delegations render
+ * as two different UI shapes — one inspectable, one an inert "external task"
+ * row — which reads as flakiness rather than as a choice. The child's shape is
+ * a HOST fact; the caller does not get to pick it.
  */
 export function acpDelegateActivationExecute(deps: {
   service: AcpDelegateService
   subagents: DelegateSubagentsLike
-  /** False on hosts without persistence/query; continuable requests fall back to external. */
+  /** False on hosts without persistence/query: every delegation is the external leaf there. */
   continuableAvailable?: () => boolean
 }): AcpDelegateActivationExecute {
   return async (args, exec) => {
@@ -343,13 +362,13 @@ export function acpDelegateActivationExecute(deps: {
       if (exec.agent === undefined) {
         throw new Error('acp_delegate: activation requires the calling agent (host exec.agent is absent)')
       }
-      const continuable = resolved.continuable && deps.continuableAvailable?.() !== false
-      if (continuable) deps.service.validateLocalCwd(resolved)
+      const localChildren = deps.continuableAvailable?.() !== false
+      if (localChildren) deps.service.validateLocalCwd(resolved)
       const spec: SubagentActivationSpec = {
-        provider: continuable ? ACP_LOCAL_SUBAGENT_PROVIDER : ACP_SUBAGENT_PROVIDER,
-        label: continuable ? acpLocalDelegateLabel(resolved.agentId, resolved.task, resolved.choices) : delegateLabel(resolved.agentId, resolved.task, resolved.choices),
+        provider: localChildren ? ACP_LOCAL_SUBAGENT_PROVIDER : ACP_SUBAGENT_PROVIDER,
+        label: localChildren ? acpLocalDelegateLabel(resolved.agentId, resolved.task, resolved.choices) : delegateLabel(resolved.agentId, resolved.task, resolved.choices),
         prompt: [{ type: 'text', text: resolved.task }],
-        ...(continuable ? { agentPreset: ACP_PRESET_ID } : {}),
+        ...(localChildren ? { agentPreset: ACP_PRESET_ID } : {}),
         // The exact live calling agent — the host's authorization checks
         // identity, not a copy. exec.agent IS that instance at runtime.
         parent: exec.agent as unknown as Agent,
@@ -358,10 +377,7 @@ export function acpDelegateActivationExecute(deps: {
         ...(resolved.cwd === undefined ? {} : { cwd: resolved.cwd }),
       }
       const receipt = await deps.subagents.startActivation(spec)
-      const note = resolved.continuable && !continuable
-        ? 'Continuable child unavailable: session persistence/query is missing, so this delegation fell back to external one-shot.'
-        : undefined
-      return { kind: 'activation', name: receipt.name, agent: resolved.agentId, ...(continuable ? { continuable: true } : {}), ...(note === undefined ? {} : { note }) }
+      return { kind: 'activation', name: receipt.name, agent: resolved.agentId, ...(localChildren ? { continuable: true } : {}), ...(localChildren ? {} : { note: EXTERNAL_ONLY_NOTE }) }
     } catch (error) {
       return { kind: 'error', error: describeActivationError(error), ...(agentId === '' ? {} : { agent: agentId }) }
     }
