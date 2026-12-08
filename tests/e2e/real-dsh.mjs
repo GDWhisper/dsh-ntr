@@ -174,6 +174,12 @@ function buildAgentDefs({ workspace, apiUrl, apiKey, bridgeUrl, model, filter })
           ANTHROPIC_MODEL: model,
           ANTHROPIC_DEFAULT_SONNET_MODEL: model,
           ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
+          // Claude Code 2.1.233+ keeps the todo/task tools off unless the model
+          // is one of its own older ids; a third-party model id leaves them out
+          // of both the resident and the deferred tool list, so `ToolSearch`
+          // answers "No matching deferred tools found". This env var restores
+          // the very tools the adapter turns into ACP plan updates.
+          CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
         },
         kind: 'real-llm',
         // Headless SDK sessions expose the Task* tools instead of TodoWrite;
