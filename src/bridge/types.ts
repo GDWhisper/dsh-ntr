@@ -1,4 +1,4 @@
-import type { AcpReleaseCause, PermissionTimeoutMode, QuestionTimeoutMode, SessionView, SubagentStatus } from '../protocol.ts'
+import type { AcpReleaseCause, NativeToolsPresetId, PermissionTimeoutMode, QuestionTimeoutMode, SessionView, SubagentStatus } from '../protocol.ts'
 
 /** What the composer showed for an agent before a conversation picked it. */
 export interface DisplayedChatDefaults {
@@ -324,6 +324,9 @@ export type SessionWorkspaceResolver = (dshSessionId: string) => { workspaceRoot
  */
 export type AcpModeResolver = (dshSessionId: string) => boolean | undefined | Promise<boolean | undefined>
 
+/** Reports the effective DSH agent preset id (`'acp'`, `'acp-cordis'`, etc.) for a chat session. */
+export type SessionPresetResolver = (dshSessionId: string) => string | undefined | Promise<string | undefined>
+
 /**
  * Report one detached ACP worker to the host's parent-owned subagent catalog.
  * Display-only: the host records an EXTERNAL execution with no child session.
@@ -390,6 +393,7 @@ export interface PersistedChatSession {
    * the path) is the durable piece.
    */
   delegatedChild?: true
+  nativeToolsPresets?: NativeToolsPresetId[]
   title?: string
   modelId?: string
   reasoningEffort?: string

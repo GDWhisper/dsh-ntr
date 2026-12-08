@@ -236,6 +236,7 @@ function persistedChatSession(session: LiveSession): PersistedChatSession {
     dshSessionId: session.dshSessionId as string,
     cwd: session.cwd,
     ...(session.delegatedChild === true ? { delegatedChild: true as const } : {}),
+    ...(session.nativeToolsPresets?.length ? { nativeToolsPresets: [...session.nativeToolsPresets] } : {}),
     ...(session.title === undefined ? {} : { title: session.title }),
     ...(session.modelId === undefined ? {} : { modelId: session.modelId }),
     ...(session.reasoningEffort === undefined ? {} : { reasoningEffort: session.reasoningEffort }),

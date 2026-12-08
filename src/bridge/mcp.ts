@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url'
 
 import type { InitializeResponse, McpServer, McpServerHttp, McpServerSse, McpServerStdio } from '@agentclientprotocol/sdk'
-import type { AcpAgentDef, AcpMcpServerDef } from '../protocol.ts'
+import type { AcpAgentDef, AcpMcpServerDef, NativeToolsPresetId } from '../protocol.ts'
+import type { NativeToolsMcpService } from '../native-tools-mcp/contract.ts'
 import type { BridgeScope } from './identity.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { pluginStateDir } from './state-paths.ts'
@@ -27,32 +28,92 @@ export interface InteropMcpLiveTarget {
   readonly httpSupported: boolean
 }
 
-export function mergeSessionMcpContext(
-  live: boolean | SessionMcpLiveContext | undefined,
-  interop: InteropMcpLiveTarget | undefined,
-): boolean | SessionMcpLiveContext | undefined {
-  if (interop === undefined) return live
-  if (typeof live === 'boolean') return { skills: live, interop }
-  return { ...(live ?? { skills: false }), interop }
+/**
+ * The slice of the `nativeToolsMcp` cordis service this bridge consumes. The
+ * service (a separate Loader row) owns the MCP listener, the credentials and
+ * the preset tool exposure; the bridge only asks for a conversation's grants
+ * and reports the deletion of the conversation back.
+ */
+export type NativeToolsMcpSeam = Pick<NativeToolsMcpService, 'grant' | 'revoke'>
+
+/** Everything one root chat session's `session/new` / `session/load` may inject beyond static servers. */
+export interface PreparedRootSessionMcp {
+  /** `dsh-acp-subagents`' own loopback endpoint + bearer token. */
+  readonly interop?: InteropMcpLiveTarget
+  /** Normalized entries for the preset-native-tool servers (`dsh-preset-*`). */
+  readonly nativeServers?: readonly AcpMcpServerDef[]
 }
 
-/** Issue a scoped caller token ONLY when `scope` is an isolated root `{ kind: 'chat' }` with `allowChatDelegate`. */
-export async function prepareRootInteropMcp(
+/**
+ * Prepare the REQUEST-TIME MCP context for one root chat session.
+ *
+ * Only isolated root `{ kind: 'chat' }` sessions (never a delegated child) may
+ * receive anything per-session. Two independent grants live here:
+ *   - `dsh-acp-subagents` when `def.allowChatDelegate === true`, minted by the
+ *     interop token store;
+ *   - `dsh-preset-*` when the scope carries `nativeTools` (the conversation
+ *     runs a preset whose native tools are exposed, e.g. `NTR 创造模式`),
+ *     minted by the `nativeToolsMcp` service.
+ * Either may be absent; neither throws — a host without the service injects no
+ * native tools, and the conversation runs as plain NTR.
+ */
+export async function prepareRootSessionMcp(
   def: Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
   scope: BridgeScope,
   initResult: InitializeResponse | undefined,
   seam: InteropMcpBridgeSeam | undefined,
+  nativeTools: NativeToolsMcpSeam | undefined,
   dshSessionId: string | undefined,
   delegatedChild: boolean | undefined,
-): Promise<{ target?: InteropMcpLiveTarget; issuedTokenHash?: string }> {
-  if (seam === undefined || scope.kind !== 'chat' || delegatedChild === true || def.allowChatDelegate !== true) return {}
+): Promise<PreparedRootSessionMcp> {
+  if (scope.kind !== 'chat' || delegatedChild === true) return {}
   if (typeof dshSessionId !== 'string' || dshSessionId === '') return {}
-  const url = await seam.ensureUrl()
-  if (url === undefined) return {}
-  const { token, tokenHash } = seam.issueToken(dshSessionId, def.id)
+  const httpSupported = initResult?.agentCapabilities?.mcpCapabilities?.http === true
+  const nativeServers = await prepareNativeServers(nativeTools, dshSessionId, scope.nativeTools ?? [], httpSupported)
+  const result: { interop?: InteropMcpLiveTarget; nativeServers?: readonly AcpMcpServerDef[] } = {}
+  if (nativeServers.length > 0) result.nativeServers = nativeServers
+  if (seam !== undefined && def.allowChatDelegate === true) {
+    const url = await seam.ensureUrl()
+    if (url !== undefined) {
+      result.interop = { url, token: seam.issueToken(dshSessionId, def.id).token, httpSupported }
+    }
+  }
+  return result
+}
+
+/**
+ * Ask the `nativeToolsMcp` service for one conversation's preset-tool
+ * endpoints. A missing service, an empty preset list or a failed grant all
+ * collapse to "no servers" — the request proceeds without them.
+ */
+async function prepareNativeServers(
+  nativeTools: NativeToolsMcpSeam | undefined,
+  dshSessionId: string,
+  presetIds: readonly NativeToolsPresetId[],
+  httpSupported: boolean,
+): Promise<AcpMcpServerDef[]> {
+  if (nativeTools === undefined || presetIds.length === 0) return []
+  let grants: Awaited<ReturnType<NativeToolsMcpSeam['grant']>>
+  try {
+    grants = await nativeTools.grant({ dshSessionId, presetIds })
+  } catch {
+    return []
+  }
+  return grants.map(grant => dshInteropMcpServer({ url: grant.url, token: grant.token, httpSupported }, grant.serverName))
+}
+
+export function mergeSessionMcpContext(
+  live: boolean | SessionMcpLiveContext | undefined,
+  prepared: PreparedRootSessionMcp | undefined,
+): boolean | SessionMcpLiveContext | undefined {
+  const interop = prepared?.interop
+  const nativeServers = prepared?.nativeServers
+  if (interop === undefined && (nativeServers === undefined || nativeServers.length === 0)) return live
+  const base: SessionMcpLiveContext = typeof live === 'boolean' ? { skills: live } : (live ?? { skills: false })
   return {
-    target: { url, token, httpSupported: initResult?.agentCapabilities?.mcpCapabilities?.http === true },
-    issuedTokenHash: tokenHash,
+    ...base,
+    ...(interop === undefined ? {} : { interop }),
+    ...(nativeServers === undefined || nativeServers.length === 0 ? {} : { nativeServers }),
   }
 }
 
@@ -66,6 +127,8 @@ export interface SessionMcpLiveContext {
   shared?: readonly AcpMcpServerDef[]
   host?: readonly AcpMcpServerDef[]
   interop?: InteropMcpLiveTarget
+  /** Preset-native-tool servers (`dsh-preset-*`), granted per root chat session. */
+  nativeServers?: readonly AcpMcpServerDef[]
 }
 
 /**
@@ -103,10 +166,13 @@ export function dshSkillsMcpServer(): AcpMcpServerDef {
  * `mcpCapabilities.http === true`, falling back to `mcp/interop-bridge.mjs`
  * stdio forwarding otherwise.
  */
-export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerDef {
+export function dshInteropMcpServer(
+  target: InteropMcpLiveTarget,
+  name = DSH_ACP_SUBAGENTS_MCP_NAME,
+): AcpMcpServerDef {
   if (target.httpSupported) {
     return {
-      name: DSH_ACP_SUBAGENTS_MCP_NAME,
+      name,
       transport: 'http',
       url: target.url,
       headers: { Authorization: `Bearer ${target.token}` },
@@ -114,7 +180,7 @@ export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerD
   }
   const bridgePath = fileURLToPath(new URL('../../mcp/interop-bridge.mjs', import.meta.url))
   return {
-    name: DSH_ACP_SUBAGENTS_MCP_NAME,
+    name,
     transport: 'stdio',
     command: process.execPath,
     args: [bridgePath],
@@ -141,6 +207,8 @@ export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerD
  *   3. host-synced `hostSynced` (manager table + `dsh-mcp-client` loader rows — `readHostMcpSources`)
  *   4. built-in `dsh-skills` (when `skillsMcpEnabled`)
  *   5. built-in `dsh-acp-subagents` (ONLY when an isolated root chat provides `interop`)
+ *   6. preset-native-tool servers `dsh-preset-*` (ONLY when the root chat's
+ *      preset exposes them and the `native-tools-mcp` row granted them)
  *
  * The result is a NEW array every time; input arrays, server objects and the
  * `AcpAgentDef` are never mutated, and merged entries exist only in the request
@@ -153,6 +221,7 @@ export function sessionMcpServers(
   shared?: readonly AcpMcpServerDef[],
   hostSynced?: readonly AcpMcpServerDef[],
   interop?: InteropMcpLiveTarget,
+  nativeServers?: readonly AcpMcpServerDef[],
 ): AcpMcpServerDef[] {
   const result: AcpMcpServerDef[] = []
   const seen = new Set<string>()
@@ -172,8 +241,13 @@ export function sessionMcpServers(
     result.push(builtin)
   }
   if (interop !== undefined && !seen.has(DSH_ACP_SUBAGENTS_MCP_NAME)) {
+    seen.add(DSH_ACP_SUBAGENTS_MCP_NAME)
     result.push(dshInteropMcpServer(interop))
   }
+  // Preset-native-tool servers (`dsh-preset-*`) come from the separate
+  // `native-tools-mcp` row; they are appended last and still lose a name
+  // collision to a user-configured server (first-seen wins).
+  append(nativeServers)
   return result
 }
 
@@ -196,6 +270,7 @@ export function resolveSessionMcp(
     sharedOn ? ctx.shared : undefined,
     sharedOn ? ctx.host : undefined,
     ctx.interop,
+    ctx.nativeServers,
   )
 }
 

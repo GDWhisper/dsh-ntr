@@ -8,14 +8,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readHostMcpSources, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
+import { AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readHostMcpSources, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
 import { AcpSaveGate } from './save-gate.ts'
 import { installHmrReconcileGuard } from './hmr-guard.ts'
-import type { AcpEvent, ApprovalDeadlineKey } from './protocol.ts'
-import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
+import { isAcpPreset, type AcpEvent, type ApprovalDeadlineKey } from './protocol.ts'
+import type { NativeToolsMcpService } from './native-tools-mcp.ts'
+import type { RosterPresetRow, SessionCatalogLike, SessionLogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
 import type { UpdateManagerLike } from './update.ts'
 
@@ -545,6 +546,26 @@ export function apply(ctx: Context, config?: unknown): void {
 
   ctx.effect(() => () => interopRuntime.dispose(), 'dsh-ntr: acp chat-interop mcp server')
 
+  /**
+   * Preset native tools (`NTR 创造模式`): the server, the credentials and the
+   * tool exposure belong to the SEPARATE `native-tools-mcp` Loader row; this
+   * plugin contributes only the policy — which ACP preset exposes which DSH
+   * preset's tools (`nativeToolsForAcpPreset`) and which conversation scope
+   * carries them. The service is therefore PROBED, never injected: a profile
+   * that disables the row (or an older install that predates it) keeps loading
+   * this plugin, and every chat simply injects no `dsh-preset-*` server.
+   */
+  const wireNativeToolsMcp = (): void => {
+    const service = (typeof ctx.get === 'function' ? ctx.get('nativeToolsMcp') : undefined) as NativeToolsMcpService | undefined
+    manager.setNativeToolsMcp(service === undefined ? undefined : { grant: request => service.grant(request), revoke: dshSessionId => { service.revoke(dshSessionId) } })
+  }
+  wireNativeToolsMcp()
+  if (typeof ctx.inject === 'function') {
+    // Late arrival: the row may still be loading when this plugin applies.
+    ctx.inject(['nativeToolsMcp'], () => { wireNativeToolsMcp() })
+  }
+  ctx.effect(() => () => manager.setNativeToolsMcp(undefined), 'dsh-ntr: preset native-tools mcp seam')
+
   // Registration lifecycle: this initial sync is the REAL first registration
   // (the manager's boot replay ran before the seam was wired); unload / HMR
   // disposes the tool insertion and every force mask. Late tools / agents
@@ -673,51 +694,45 @@ export function apply(ctx: Context, config?: unknown): void {
    * (`undefined`, which every consumer reads as "not ACP", the allowed
    * failure mode).
    */
-  const wireAcpMode = (): void => {
-    const sessions = (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined) as SessionsLike | undefined
-    if (sessions === undefined) return
-    manager.setAcpModeResolver(dshSessionId => {
-      try {
-        const session = sessions.get(dshSessionId)
-        // An event-less session object proves nothing: `sessions.get` hands
-        // back placeholders for ids it has not hydrated (a restarted process
-        // serves empty stubs for cold sessions), and folding an empty log
-        // reads as the default preset — a guess, not a fact. Only a log with
-        // rows may answer synchronously; anything else falls through to the
-        // persisted log, which is the authoritative fold.
-        if (session !== undefined && (session.events?.length ?? 0) > 0) {
-          return sessionAgentPreset(session) === ACP_PRESET_ID
-        }
-      } catch {
-        // Fall through to the cold read.
-      }
-      return coldAcpMode(dshSessionId)
-    })
-  }
-
-  /**
-   * The ACP-preset verdict for a COLD session, read from the persistence
-   * store. The read handle observes the log without taking ownership (another
-   * writer, live or in another process, is untouched); the header plus the
-   * last `agent-preset/selected` event are the whole fold — the same
-   * newest-selection-wins rule the host's own `resolveSessionPreset` applies.
-   * Returns `undefined` when the service is absent, the session is unknown, or
-   * anything throws: a failed lookup must never read as "definitely not ACP".
-   */
-  const coldAcpMode = async (dshSessionId: string): Promise<boolean | undefined> => {
+  const coldSessionPreset = async (dshSessionId: string): Promise<string | undefined> => {
     const persistence = (typeof ctx.get === 'function' ? ctx.get('sessionPersistence') : undefined) as PersistenceLike | undefined
     if (persistence === undefined || typeof persistence.open !== 'function') return undefined
     try {
       const handle = await persistence.open(dshSessionId, 'read')
       try {
         const tail = await handle.read(0, COLD_READ_MAX_EVENTS)
-        return sessionAgentPresetFromLog(handle.header?.agentPreset, tail?.events ?? []) === ACP_PRESET_ID
+        return sessionAgentPresetFromLog(handle.header?.agentPreset, tail?.events ?? [])
       } finally {
         await handle.close()
       }
     } catch {
       return undefined
     }
+  }
+
+  const readSessionPreset = (dshSessionId: string): string | undefined | Promise<string | undefined> => {
+    try {
+      const agents = (typeof ctx.get === 'function' ? ctx.get('agents') : undefined) as AgentRegistryLike | undefined
+      const liveSession = (typeof agents?.get === 'function' ? agents.get(dshSessionId) : undefined) as { session?: SessionLogLike } | undefined
+      const livePreset = sessionAgentPreset(liveSession?.session)
+      if (livePreset !== undefined) return livePreset
+      const sessions = (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined) as SessionsLike | undefined
+      const session = sessions?.get(dshSessionId)
+      if (session !== undefined && (session.events?.length ?? 0) > 0) return sessionAgentPreset(session)
+    } catch { /* fall through to cold read */ }
+    const persistence = (typeof ctx.get === 'function' ? ctx.get('sessionPersistence') : undefined) as PersistenceLike | undefined
+    if (persistence === undefined || typeof persistence.open !== 'function') return undefined
+    return coldSessionPreset(dshSessionId)
+  }
+
+  const wireAcpMode = (): void => {
+    manager.setSessionPresetResolver(readSessionPreset)
+    const sessions = (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined) as SessionsLike | undefined
+    if (sessions === undefined) return
+    manager.setAcpModeResolver(dshSessionId => {
+      const r = readSessionPreset(dshSessionId)
+      return r instanceof Promise ? r.then(p => (p === undefined ? undefined : isAcpPreset(p))) : (r === undefined ? undefined : isAcpPreset(r))
+    })
   }
 
   /**

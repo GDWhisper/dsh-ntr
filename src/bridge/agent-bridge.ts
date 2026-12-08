@@ -46,7 +46,7 @@ import {
 import type { LiveSession } from './turn-stream.ts'
 import { assertLifecycle, beginTurnSlot, freshSessionFacts, hasPromptSlot, isSettling, lifecycleOf, markClosed, markLive, markParked, openTurnSlot, releasePromptSlot, settleTurnSlot } from './session-lifecycle.ts'
 import { applyDerivedSessionUpdate, permissionAskReason, snapshot } from './shape.ts'
-import { mergeSessionMcpContext, prepareRootInteropMcp, resolveSessionMcp, toAcpMcpServers, type InteropMcpLiveTarget, type SessionMcpLiveContext } from './mcp.ts'
+import { mergeSessionMcpContext, prepareRootSessionMcp, resolveSessionMcp, toAcpMcpServers, type NativeToolsMcpSeam, type PreparedRootSessionMcp, type SessionMcpLiveContext } from './mcp.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { DEFAULT_TUNING } from './tuning.ts'
 import {
@@ -284,6 +284,8 @@ export class AgentBridge {
     readonly scope: BridgeScope = { kind: 'agent' },
     /** Scoped chat-interop HTTP server + token lifecycle (optional; root chats only). */
     private readonly interopMcp?: InteropMcpBridgeSeam,
+    /** Preset-native-tool grants for root chats (the separate `native-tools-mcp` row; absent = plain NTR). */
+    private readonly nativeToolsMcp?: NativeToolsMcpSeam,
   ) {
     const merged = { ...DEFAULT_TUNING, ...tuning }
     this.startupTimeoutMs = merged.startupTimeoutMs
@@ -1032,9 +1034,16 @@ export class AgentBridge {
     }
   }
 
+  /** Drop this conversation's per-request credentials: the `dsh-acp-subagents` token and the preset-native-tool grant. */
+  private revokeSessionCredentials(dshSessionId: string | undefined): void {
+    if (dshSessionId === undefined) return
+    this.interopMcp?.revokeSession(dshSessionId)
+    this.nativeToolsMcp?.revoke(dshSessionId)
+  }
+
   /** Every session-creating request sends this ONE list, read at request time (AGENTS.md rule 32). */
-  private mcpServersForSession(interop?: InteropMcpLiveTarget): McpServer[] {
-    return toAcpMcpServers(resolveSessionMcp(this.def, mergeSessionMcpContext(this.skillsMcpEnabled?.(), interop)))
+  private mcpServersForSession(prepared?: PreparedRootSessionMcp): McpServer[] {
+    return toAcpMcpServers(resolveSessionMcp(this.def, mergeSessionMcpContext(this.skillsMcpEnabled?.(), prepared)))
   }
 
   /** The body of {@link createSession}; the caller keeps `pendingCreates` for it. */
@@ -1046,12 +1055,12 @@ export class AgentBridge {
     const conn = this.conn
     if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
     const resolved = resolveSessionCwd(this.def, cwd, p => realpathSync(p), extraRoots)
-    const { target: interopTarget, issuedTokenHash } = await prepareRootInteropMcp(
-      this.def, this.scope, this.initResult, this.interopMcp, sessionMeta?.dshSessionId, sessionMeta?.delegatedChild,
+    const prepared = await prepareRootSessionMcp(
+      this.def, this.scope, this.initResult, this.interopMcp, this.nativeToolsMcp, sessionMeta?.dshSessionId, sessionMeta?.delegatedChild,
     )
     try {
       const result = await this.withStartupTimeout(
-        conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: this.mcpServersForSession(interopTarget) }),
+        conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: this.mcpServersForSession(prepared) }),
         'session/new',
       )
       // An empty `configOptions` answer is a non-answer — see `usableConfigOptions`.
@@ -1097,7 +1106,7 @@ export class AgentBridge {
       this.touch()
       return session
     } catch (error) {
-      if (issuedTokenHash !== undefined) this.interopMcp?.revokeTokenHash(issuedTokenHash)
+      this.revokeSessionCredentials(sessionMeta?.dshSessionId)
       throw error
     }
   }
@@ -1457,7 +1466,6 @@ export class AgentBridge {
 
   private async doResumeSession(session: LiveSession, attempt: number): Promise<LiveSession> {
     const epoch = this.teardownEpoch
-    let issuedTokenHash: string | undefined
     try {
       // The cwd was validated when the session was created, but allowed roots
       // may have narrowed since; re-check before handing the path back. A chat
@@ -1515,13 +1523,12 @@ export class AgentBridge {
       // The whole replay lands before the response (ACP): flag the window so
       // replayed dispatches read as history, not new work. Cleared on failure
       // too — a parked session must not carry a stuck window into its retry.
-      const prepared = await prepareRootInteropMcp(
-        this.def, this.scope, this.initResult, this.interopMcp, session.dshSessionId, session.delegatedChild,
+      const prepared = await prepareRootSessionMcp(
+        this.def, this.scope, this.initResult, this.interopMcp, this.nativeToolsMcp, session.dshSessionId, session.delegatedChild,
       )
-      issuedTokenHash = prepared.issuedTokenHash
       session.loadingHistory = true
       const result = await this.withStartupTimeout(
-        conn.agent.request(methods.agent.session.load, { sessionId: session.acpSessionId, cwd: resolved, mcpServers: this.mcpServersForSession(prepared.target) }),
+        conn.agent.request(methods.agent.session.load, { sessionId: session.acpSessionId, cwd: resolved, mcpServers: this.mcpServersForSession(prepared) }),
         'session/load',
       ).finally(() => { session.loadingHistory = false })
       // A teardown or a newer attempt may have taken over while the load was in
@@ -1556,7 +1563,7 @@ export class AgentBridge {
       this.onSessionsDirty?.()
       return session
     } catch (error) {
-      if (issuedTokenHash !== undefined) this.interopMcp?.revokeTokenHash(issuedTokenHash)
+      this.revokeSessionCredentials(session.dshSessionId)
       // Only the CURRENT attempt may park/clear (a newer resume owns the record).
       if (session.resumeAttempt === attempt) {
         this.acpIndex.delete(session.acpSessionId)
@@ -1628,7 +1635,7 @@ export class AgentBridge {
       session.activeToolCalls.clear()
       clearAmbientState(session)
       markParked(session, this.released, { cause, reason, at: releasedAt })
-      if (session.dshSessionId !== undefined) this.interopMcp?.revokeSession(session.dshSessionId)
+      this.revokeSessionCredentials(session.dshSessionId)
       this.settlePermissions(session)
       this.hub.broadcast({ type: 'session/released', sessionId: session.sessionId, session: snapshot(session), reason, cause, releasedAt })
       parked += 1
@@ -1754,7 +1761,7 @@ export class AgentBridge {
     // blocked on an unanswered `session/request_permission` would otherwise be
     // able to hold the close open indefinitely.
     this.settlePermissions(session)
-    if (session.dshSessionId !== undefined) this.interopMcp?.revokeSession(session.dshSessionId)
+    this.revokeSessionCredentials(session.dshSessionId)
     const conn = this.conn
     if (conn !== undefined && this.state === 'ready') {
       // `session/close` is an optional capability; the local teardown stands
@@ -1830,7 +1837,7 @@ export class AgentBridge {
     this.clearIdleTimer()
     for (const session of [...this.sessions.values()]) {
       markClosed(session, this.released)
-      if (session.dshSessionId !== undefined) this.interopMcp?.revokeSession(session.dshSessionId)
+      this.revokeSessionCredentials(session.dshSessionId)
       this.settlePermissions(session)
       this.openSettleGate(session)
       session.activeToolCalls.clear()

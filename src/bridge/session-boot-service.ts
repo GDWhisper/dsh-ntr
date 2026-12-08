@@ -6,6 +6,7 @@
  * needs arrives through {@link SessionBootHost}, so this module never imports
  * `manager.ts` or `bridge.ts`. The manager keeps same-named delegates.
  */
+import { nativeToolsForAcpPreset, type NativeToolsPresetId } from '../protocol.ts'
 import type { EventHub } from '../impl.ts'
 import { AcpError } from '../impl.ts'
 import type { BridgeRegistryService } from './bridge-registry-service.ts'
@@ -44,10 +45,16 @@ export interface SessionBootHost {
   workspaceOverride?(dshSessionId: string | undefined): string | undefined
   /** Initialise the Antigravity-only transient sets on a NEW session. */
   initLateOutputState(session: LiveSession): void
+  /** Effective DSH agent preset id (`'acp'`, `'acp-cordis'`, etc.) for a chat session. */
+  resolveSessionPreset?(dshSessionId: string): string | undefined | Promise<string | undefined>
 }
 
 export class SessionBootService {
   constructor(private readonly host: SessionBootHost) {}
+
+  private async resolveChatNativeTools(dshSessionId: string): Promise<readonly NativeToolsPresetId[]> {
+    return nativeToolsForAcpPreset(await this.host.resolveSessionPreset?.(dshSessionId))
+  }
 
   /**
    * Bring one chat conversation's released session back on a fresh process on
@@ -78,6 +85,9 @@ export class SessionBootService {
     // and BEFORE the resume reads it (see `LiveSession.delegatedChild`).
     if (this.host.workspaceOverride?.(dshSessionId) !== undefined || localChildRegistry().has(dshSessionId)) {
       target.delegatedChild = true
+    } else if (target.nativeToolsPresets === undefined) {
+      const nativeTools = await this.resolveChatNativeTools(dshSessionId)
+      if (nativeTools.length > 0) target.nativeToolsPresets = [...nativeTools]
     }
     // The parked record belongs to the holder it was parked on; resuming on
     // any other process would open the same session twice.
@@ -156,12 +166,19 @@ export class SessionBootService {
       // it in `session/load` (see `LiveSession.delegatedChild`).
       if (dshSessionId !== undefined && (this.host.workspaceOverride?.(dshSessionId) !== undefined || localChildRegistry().has(dshSessionId))) {
         existing.delegatedChild = true
+      } else if (dshSessionId !== undefined && existing.delegatedChild !== true && existing.nativeToolsPresets === undefined) {
+        const nativeTools = await this.resolveChatNativeTools(dshSessionId)
+        if (nativeTools.length > 0) existing.nativeToolsPresets = [...nativeTools]
       }
       const fallbackScope: BridgeScope | undefined = dshSessionId === undefined
         ? undefined
         : existing.delegatedChild === true
           ? { kind: 'child', dshSessionId }
-          : { kind: 'chat', dshSessionId }
+          : {
+            kind: 'chat',
+            dshSessionId,
+            ...(existing.nativeToolsPresets?.length ? { nativeTools: existing.nativeToolsPresets } : {}),
+          }
       // The bridge that parked this record owns the resume; a chat or child
       // conversation falls back to its own scope. Without a DSH id the old
       // anonymous bucket stays as it was.
@@ -208,14 +225,14 @@ export class SessionBootService {
     // model, ran another". See `displayedChatDefaults`.
     const displayed = dshSessionId === undefined ? undefined : this.host.choices.displayedChatDefaults(agentId)
     const isDelegatedChild = dshSessionId !== undefined && (workspaceOverride !== undefined || localChildRegistry().has(dshSessionId))
+    const nativeTools = dshSessionId !== undefined && !isDelegatedChild ? await this.resolveChatNativeTools(dshSessionId) : []
     // Each delegated child gets its own `{ kind: 'child' }` process; root chats
-    // isolate when `allowChatDelegate` or A1 requires it; calls without a DSH id
-    // use the anonymous bucket.
+    // isolate when `allowChatDelegate`, creator preset (`nativeTools`), or A1 requires it.
     const scope: BridgeScope = dshSessionId === undefined
       ? { kind: 'ephemeral', token: 'anonymous' }
       : isDelegatedChild
         ? { kind: 'child', dshSessionId }
-        : { kind: 'chat', dshSessionId }
+        : { kind: 'chat', dshSessionId, ...(nativeTools.length > 0 ? { nativeTools } : {}) }
     const session = await this.host.bridgeRegistry.bridgeFor(agentId, scope).createSession(
       workspaceRoot ?? cwd,
       workspaceRoot === undefined ? [] : [workspaceRoot],
@@ -231,6 +248,7 @@ export class SessionBootService {
     // session; their permission cards are addressed by the ACP session only.
     session.dshSessionId = dshSessionId
     if (isDelegatedChild) session.delegatedChild = true
+    else if (nativeTools.length > 0) session.nativeToolsPresets = [...nativeTools]
     this.host.initLateOutputState(session)
     this.host.registry.putSession(session)
     // Turn the displayed defaults into this conversation's pick, so the first
