@@ -63,6 +63,14 @@ export interface BridgeRegistryHost {
   revokeInteropAgent?(agentId: string): void
   /** Revoke all chat-interop caller tokens (host shutdown). */
   revokeAllInterop?(): void
+  /**
+   * Persist the evidence behind a failure worth keeping (see `triggerForFailure`).
+   *
+   * Optional so a test double can omit it. MUST NOT throw: it runs inside the
+   * process-death path, where an exception would escape into a child's `exit`
+   * handler.
+   */
+  recordFailure?(input: { agentId: string; sessionIds?: readonly string[]; message: string; code?: string }): string | undefined
 }
 
 /** Routes host session ids to their owning bridge. */
@@ -151,6 +159,29 @@ export class BridgeRegistryService {
     const ids = new Set<string>()
     for (const session of bridge.sessionList) ids.add(session.sessionId)
     for (const session of bridge.releasedList) ids.add(session.sessionId)
+    return ids
+  }
+
+  /**
+   * The conversations that were DEPENDING on this process when it failed.
+   *
+   * Deliberately NOT `sessionIdsOf`: that one exists for isolation and cleanup,
+   * so it also lists PARKED sessions (which no longer depend on the process) and
+   * omits one mid-recovery (which does — `sessionIdsOf` only sees a session once
+   * `session/load` put it back in `sessions`, and a create is only a pending
+   * counter until `session/new` answers).
+   *
+   * For a failure report the question is "who was affected", so parked sessions
+   * are excluded and in-flight recovery is included. A first create has no id
+   * yet, so it contributes nothing.
+   */
+  affectedSessionIdsOf(bridge: AgentBridge): Set<string> {
+    const ids = new Set<string>()
+    for (const session of bridge.sessionList) ids.add(session.sessionId)
+    for (const session of this.host.registry.sessions()) {
+      if (session.agentId !== bridge.def.id) continue
+      if (bridge.inflightResume(session.sessionId) !== undefined) ids.add(session.sessionId)
+    }
     return ids
   }
 
@@ -294,7 +325,31 @@ export class BridgeRegistryService {
     // own processes, and matching by `agentId` would abort turns that are still
     // running fine. `releaseAll` below is already per-bridge (`parkSessions`
     // walks this instance's own `sessions`).
+    // Read the state FIRST: `releaseAll` below sets it to `stopped`.
+    const wasReady = bridge.state === 'ready'
     const owned = this.sessionIdsOf(bridge)
+    // For the REPORT, a narrower question than isolation: which conversations
+    // were DEPENDING on this process. `sessionIdsOf` also counts parked sessions
+    // (no longer depending on it) and misses one mid-recovery (which does).
+    const affected = this.affectedSessionIdsOf(bridge)
+    // Capture BEFORE `releaseAll`: it parks the sessions, which clears each one's
+    // open tool calls and its activity stamp — the two facts that say what the
+    // agent was doing when it died. A crash is one event with many victims, so
+    // the report names every conversation this process served.
+    //
+    // A process that dies while still STARTING is a failed start, not a crash:
+    // it never served a turn, and `noticeBridgeFailure` publishes (and records)
+    // that failure once the error state lands. Recording it here as
+    // `agent_crashed` would both mislabel a "program not installed" as a crash
+    // and write one extra report per retry.
+    if (wasReady) {
+      this.host.recordFailure?.({
+        agentId: bridge.def.id,
+        ...(affected.size === 0 ? {} : { sessionIds: [...affected] }),
+        message: reason,
+        code: 'AGENT_CRASHED',
+      })
+    }
     this.host.disposeTurnStreamsOf(controller => owned.has(controller.session.sessionId))
     bridge.releaseAll(reason, 'died')
   }
@@ -376,12 +431,44 @@ export class BridgeRegistryService {
     if (bridge.state !== 'error' || error === undefined) return
     if (this.noticedBridgeFailures.get(bridge) === error) return
     this.noticedBridgeFailures.set(bridge, error)
+    // The dedupe above is also the gate for the report: a failed start retries on
+    // every message, so recording per attempt would fill the directory with the
+    // same launch error. A start that never reached a session names no session.
+    const owned = this.affectedSessionIdsOf(bridge)
+    this.host.recordFailure?.({
+      agentId: bridge.def.id,
+      ...(owned.size === 0 ? {} : { sessionIds: [...owned] }),
+      // `errorText` is what the UI shows, but when the child dies mid-handshake
+      // that is only "ACP connection closed" — the line that actually names the
+      // problem (`spawn ENOENT`, a non-zero exit) lives on the start attempt.
+      message: this.startFailureMessage(bridge, error),
+      code: 'START_FAILED',
+    })
     this.host.hub.broadcast({
       type: 'agent/notice',
       agentId: bridge.def.id,
       level: 'error',
       text: `acp: agent "${bridge.def.id}" failed to start: ${error}`,
     })
+  }
+
+  /**
+   * The most specific text a failed start can offer.
+   *
+   * The start attempt records why the PROCESS failed (a spawn error, an exit
+   * code) separately from the error the UI finally shows, and only the first
+   * one names a wrong command or a missing binary.
+   */
+  private startFailureMessage(bridge: AgentBridge, fallback: string): string {
+    const attempt = bridge.startAttempt
+    if (attempt?.spawnError !== undefined) {
+      const code = attempt.spawnError.code === undefined ? '' : ` (${attempt.spawnError.code})`
+      return `spawn error${code}: ${attempt.spawnError.message}`
+    }
+    if (attempt?.exit !== undefined) {
+      return `agent process exited (code=${String(attempt.exit.code)}, signal=${String(attempt.exit.signal)}): ${fallback}`
+    }
+    return fallback
   }
 
   /**

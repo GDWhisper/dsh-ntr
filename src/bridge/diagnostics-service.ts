@@ -215,27 +215,32 @@ export class DiagnosticsService {
    * describes the whole deployment (what the copy button wants, since an
    * unexplained failure often spans a restart or two agents).
    *
-   * `sessionId` narrows to ONE session. The automatic failure report uses it: a
-   * crash report is about one turn, and carrying the deployment's other
+   * `sessionIds` narrows to a SET of conversations. The automatic failure report
+   * uses it: a report is about one failure, and carrying the deployment's other
    * conversations into a file the user pastes in public is a privacy leak that
    * buys nothing — the agent's own block already supplies the process context.
+   * A crash is exactly why this is a set: one dead process takes every chat it
+   * served down with it. An EMPTY array means "no conversation was involved"
+   * (a start that never reached a session) and must not be read as "all".
    */
-  snapshot(options: { agentIds?: readonly string[]; sessionId?: string; trigger?: AcpDiagnosticsTrigger } = {}): AcpDiagnosticsSnapshot {
+  snapshot(options: { agentIds?: readonly string[]; sessionIds?: readonly string[]; trigger?: AcpDiagnosticsTrigger } = {}): AcpDiagnosticsSnapshot {
     const at = Date.now()
     const scope = options.agentIds === undefined ? undefined : new Set(options.agentIds)
+    const sessionScope = options.sessionIds === undefined ? undefined : new Set(options.sessionIds)
     const allSessions = this.host.sessionFacts()
     const sessions = allSessions.filter(facts => {
       if (scope !== undefined && !scope.has(facts.agentId)) return false
-      if (options.sessionId !== undefined && facts.sessionId !== options.sessionId) return false
+      if (sessionScope !== undefined && !sessionScope.has(facts.sessionId)) return false
       return true
     })
     // Busiest first: a running session is the one a report is usually about.
-    // The TARGET session is pinned to the front so the cap can never push it
-    // out — a report about session X that omits X is worse than useless.
+    // Every TARGET session is pinned to the front, so the cap can never push one
+    // out — a report about session X that omits X is worse than useless, and a
+    // crash names several.
     const orderedSessions = [...sessions]
       .sort((a, b) => {
-        if (options.sessionId !== undefined) {
-          const pinned = Number(b.sessionId === options.sessionId) - Number(a.sessionId === options.sessionId)
+        if (sessionScope !== undefined) {
+          const pinned = Number(sessionScope.has(b.sessionId)) - Number(sessionScope.has(a.sessionId))
           if (pinned !== 0) return pinned
         }
         return Number(b.running) - Number(a.running)
@@ -259,9 +264,11 @@ export class DiagnosticsService {
           turnStallMs: facts.turnStallMs,
           turnStallToolMs: facts.turnStallToolMs,
         },
-        // Pass the report's target session (when there is one) so the stderr
-        // comes from the PROCESS that served the failure, not a sibling.
-        this.host.stderrTailOf(facts.id, options.sessionId) ?? [],
+        // Pass the report's first target session (when there is one) so the
+        // stderr comes from the PROCESS that served the failure, not a sibling.
+        // Any of the target ids resolves to the same process: a crash scopes to
+        // every conversation of one bridge.
+        this.host.stderrTailOf(facts.id, options.sessionIds?.[0]) ?? [],
         facts.env,
       ))
 
@@ -347,12 +354,13 @@ export class DiagnosticsService {
       const snapshot = this.snapshot({
         trigger,
         // Narrow to the agent the failure happened on: a report about one
-        // stalled turn must not carry OTHER agents' command lines and cwds into
-        // a file the user is about to paste in public. The failing session is
-        // pinned first (see `snapshot`), so the sibling sessions of the same
-        // agent stay as context without ever pushing it out of the cap.
+        // failure must not carry OTHER agents' command lines and cwds into a
+        // file the user is about to paste in public.
         agentIds: [trigger.agentId],
-        ...(trigger.sessionId === undefined ? {} : { sessionId: trigger.sessionId }),
+        // Narrow further to the conversations this failure actually affected.
+        // `trigger.sessionIds` is absent when none were involved (a start that
+        // never reached a session), which correctly widens to the whole agent.
+        ...(trigger.sessionIds === undefined ? {} : { sessionIds: trigger.sessionIds }),
       })
       // Two sessions of the SAME agent can stall within one scan tick, i.e. the
       // same millisecond. Bump a suffix until the name is free: overwriting the

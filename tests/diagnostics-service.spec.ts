@@ -86,7 +86,7 @@ describe('DiagnosticsService.snapshot', () => {
         return [`STDERR-FROM-${sessionId ?? 'none'}`]
       },
     })
-    const snapshot = new DiagnosticsService(host).snapshot({ agentIds: ['opencode'], sessionId: 'b' })
+    const snapshot = new DiagnosticsService(host).snapshot({ agentIds: ['opencode'], sessionIds: ['b'] })
     expect(snapshot.agents[0]!.stderrTail).toEqual(['STDERR-FROM-b'])
     expect(seen.every(([, sessionId]) => sessionId === 'b')).toBe(true)
   })
@@ -99,7 +99,7 @@ describe('DiagnosticsService.snapshot', () => {
     const many = Array.from({ length: 13 }, (_unused, index) =>
       sessionFacts({ sessionId: `s${String(index)}`, agentId: 'opencode', running: true }))
     const host = makeHost(undefined, { sessionFacts: () => many })
-    const snapshot = new DiagnosticsService(host).snapshot({ agentIds: ['opencode'], sessionId: 's12' })
+    const snapshot = new DiagnosticsService(host).snapshot({ agentIds: ['opencode'], sessionIds: ['s12'] })
     expect(snapshot.sessions.map(session => session.sessionId)).toContain('s12')
   })
 
@@ -113,7 +113,7 @@ describe('DiagnosticsService.snapshot', () => {
         sessionFacts: () => [sessionFacts({ sessionId: 'a', agentId: 'opencode' }), sessionFacts({ sessionId: 'b', agentId: 'agy' })],
       })
       const service = new DiagnosticsService(host)
-      const name = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionId: 'a', message: 'stalled' })
+      const name = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionIds: ['a'], message: 'stalled' })
       expect(name).toBeDefined()
       const text = service.read(temporary, name!)!
       expect(text).toContain('opencode')
@@ -156,7 +156,7 @@ describe('retained reports', () => {
 
   it('writes a report for a stall and can read it back', () => {
     const service = new DiagnosticsService(makeHost(dir))
-    const name = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionId: 's1', message: 'stalled', code: 'INACTIVITY_TIMEOUT' })
+    const name = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionIds: ['s1'], message: 'stalled', code: 'INACTIVITY_TIMEOUT' })
     expect(name).toBeDefined()
     expect(existsSync(join(dir, name!))).toBe(true)
 
@@ -198,8 +198,8 @@ describe('retained reports', () => {
     vi.setSystemTime(new Date('2026-12-08T03:50:11.123Z'))
     try {
       const service = new DiagnosticsService(makeHost(dir))
-      const first = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionId: 's1', message: 'first' })
-      const second = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionId: 's2', message: 'second' })
+      const first = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionIds: ['s1'], message: 'first' })
+      const second = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'opencode', sessionIds: ['s2'], message: 'second' })
       expect(first).toBeDefined()
       expect(second).toBeDefined()
       expect(second).not.toBe(first)
@@ -218,8 +218,8 @@ describe('retained reports', () => {
     vi.setSystemTime(new Date('2026-12-08T03:50:11.123Z'))
     try {
       const service = new DiagnosticsService(makeHost(dir))
-      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'stall-diag', sessionId: 's1', message: 'a' })
-      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'stall-diag', sessionId: 's2', message: 'b' })
+      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'stall-diag', sessionIds: ['s1'], message: 'a' })
+      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'stall-diag', sessionIds: ['s2'], message: 'b' })
       // A hyphen inside the agent id must not be mistaken for the suffix.
       for (const report of service.list(dir).reports) expect(report.agentId).toBe('stall-diag')
     } finally {
@@ -232,10 +232,10 @@ describe('retained reports', () => {
     vi.setSystemTime(new Date('2026-12-08T03:50:11.500Z'))
     try {
       const service = new DiagnosticsService(makeHost(dir))
-      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'codebuddy-2', sessionId: 's1', message: 'a' })
+      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'codebuddy-2', sessionIds: ['s1'], message: 'a' })
       expect(service.list(dir).reports[0]!.agentId).toBe('codebuddy-2')
       // A real collision on that same id must still be distinguishable.
-      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'codebuddy-2', sessionId: 's2', message: 'b' })
+      service.recordFailure({ kind: 'inactivity_timeout', agentId: 'codebuddy-2', sessionIds: ['s2'], message: 'b' })
       const ids = service.list(dir).reports.map(report => report.agentId)
       expect(ids).toEqual(['codebuddy-2', 'codebuddy-2'])
     } finally {
@@ -247,7 +247,7 @@ describe('retained reports', () => {
     // `AGENT_ID_PATTERN` allows an id like `a..b`, so refusing any name with
     // `..` in it would list that agent's report and then refuse to open it.
     const service = new DiagnosticsService(makeHost(dir))
-    const name = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'a..b', sessionId: 's1', message: 'dotdot' })
+    const name = service.recordFailure({ kind: 'inactivity_timeout', agentId: 'a..b', sessionIds: ['s1'], message: 'dotdot' })
     expect(name).toBeDefined()
     expect(service.read(dir, name!)).toContain('dotdot')
   })

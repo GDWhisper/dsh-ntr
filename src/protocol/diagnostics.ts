@@ -163,7 +163,14 @@ export type AcpDiagnosticsTriggerKind =
 export interface AcpDiagnosticsTrigger {
   kind: AcpDiagnosticsTriggerKind
   agentId: string
-  sessionId?: string
+  /**
+   * The conversations this failure took down, if any.
+   *
+   * A SET rather than one id because a crash is one event with many victims: a
+   * shared process serves every chat of its agent, and a report that named only
+   * one of them would hide the tool calls and silence facts of the rest.
+   */
+  sessionIds?: readonly string[]
   /** The turn's error text, exactly as the conversation showed it. */
   message: string
   /** The conversation's plug-in code, when one was carried (`INACTIVITY_TIMEOUT`). */

@@ -13,6 +13,7 @@ import {
   diagnosticsFileName,
   diagnosticsText,
   pruneReports,
+  redactCommandLine,
   redactSecrets,
   summarizeFrame,
   triggerForFailure,
@@ -114,6 +115,18 @@ describe('credential redaction outside env', () => {
     expect(redactSecrets('X-Api-Key: 51H8xQ2eZvKYlo2C')).toBe('X-Api-Key: ***')
   })
 
+  it('masks a GLUED key name with no separator at all', () => {
+    // `.env` files and config objects spell these without any separator, and an
+    // earlier stricter rule let every one of them through.
+    for (const name of ['PGPASSWORD', 'MYTOKEN', 'dbpassword', 'clientsecret', 'MYSECRET']) {
+      expect(redactSecrets(`${name}=51H8xQ2eZvKYlo2C`)).toBe(`${name}=***`)
+    }
+  })
+
+  it('masks a DOTTED key name inside a config object', () => {
+    expect(redactSecrets(JSON.stringify({ 'db.password': '51H8xQ2eZvKYlo2C' }))).toBe('{"db.password":"***"}')
+  })
+
   it('leaves a git commit hash and a digest alone', () => {
     // A pure-hex run of any length is a hash, not a secret. Masking these would
     // hide the very commit/checksum a maintainer is trying to read.
@@ -152,6 +165,36 @@ describe('credential redaction outside env', () => {
     // cwd is often the single most useful line in the report.
     const posix = '/home/runner/work/dshntr/dshntr/packages/core/plugin/src/index'
     expect(redactSecrets(posix)).toBe(posix)
+  })
+
+  it('masks a long passphrase but keeps a versioned command name', () => {
+    // Both are long, lowercase and hyphenated. The passphrase goes; the name
+    // stays, because a masked launch command makes the report much less useful.
+    const passphrase = 'correct-horse-battery-staple-through-forest'
+    expect(redactSecrets(passphrase)).toBe('***')
+    const versioned = 'node-modules-typescript-bin-v2'
+    expect(redactSecrets(versioned)).toBe(versioned)
+  })
+
+  it('keeps a launch command intact even when it looks passphrase-shaped', () => {
+    // The report's most useful line. A missing binary is spelled exactly like a
+    // passphrase, so the command line is redacted WITHOUT the long-blob net.
+    const command = 'dsh-ntr-definitely-not-a-real-binary-xyz'
+    expect(redactCommandLine(command)).toBe(command)
+    // A secret on the command line still goes: it arrives as a FLAG VALUE.
+    expect(redactCommandLine('agent --api-key 51H8xQ2eZvKYlo2C')).toBe('agent --api-key ***')
+    // The general rule still masks it, because outside a command line that shape
+    // is far more likely to be a passphrase than a program name.
+    expect(redactSecrets(command)).toBe('***')
+  })
+
+  it('leaves a launch command alone', () => {
+    // This one bit back: a loose key-name pattern masked `node` in
+    // `command : *** C:\…\mock-agent.mjs`, which is precisely the line a reader
+    // needs to reproduce the failure.
+    expect(redactSecrets('node M:\\Coding\\dsh-ntr\\tests\\mock-agent.mjs'))
+      .toBe('node M:\\Coding\\dsh-ntr\\tests\\mock-agent.mjs')
+    expect(redactSecrets('C:\\tools\\opencode.exe --acp')).toBe('C:\\tools\\opencode.exe --acp')
   })
 
   it('leaves ordinary text and paths alone', () => {
@@ -248,14 +291,57 @@ describe('frame summaries', () => {
 
 describe('which failures get a report', () => {
   it('accepts a force-finalized stall', () => {
-    expect(triggerForFailure({ agentId: 'opencode', sessionId: 's1', message: 'stalled', code: 'INACTIVITY_TIMEOUT' }))
-      .toEqual({ kind: 'inactivity_timeout', agentId: 'opencode', sessionId: 's1', message: 'stalled', code: 'INACTIVITY_TIMEOUT' })
+    expect(triggerForFailure({ agentId: 'opencode', sessionIds: ['s1'], message: 'stalled', code: 'INACTIVITY_TIMEOUT' }))
+      .toEqual({ kind: 'inactivity_timeout', agentId: 'opencode', sessionIds: ['s1'], message: 'stalled', code: 'INACTIVITY_TIMEOUT' })
+  })
+
+  it('accepts a crashed process, naming every conversation it took down', () => {
+    // A shared process serves all of its agent's chats, so one crash has several
+    // victims; a report naming only one would hide the rest.
+    const trigger = triggerForFailure({
+      agentId: 'opencode',
+      sessionIds: ['s1', 's2', 's3'],
+      message: 'agent process exited (code=137, signal=null)',
+      code: 'AGENT_CRASHED',
+    })
+    expect(trigger).toMatchObject({ kind: 'agent_crashed', agentId: 'opencode', sessionIds: ['s1', 's2', 's3'] })
+    expect(diagnosticsText(snapshotOf({ trigger: trigger! }))).toContain('agent_crashed')
+  })
+
+  it('accepts a failed start, which may name no conversation at all', () => {
+    // A start can fail before any session exists. An empty list must read as
+    // "no conversation was involved", not as "every conversation".
+    const trigger = triggerForFailure({ agentId: 'opencode', message: 'spawn opencode ENOENT', code: 'START_FAILED' })
+    expect(trigger).toEqual({ kind: 'start_failed', agentId: 'opencode', message: 'spawn opencode ENOENT', code: 'START_FAILED' })
+    expect(trigger?.sessionIds).toBeUndefined()
+    // An empty array from a caller is normalised to the same absence.
+    expect(triggerForFailure({ agentId: 'a', sessionIds: [], message: 'x', code: 'START_FAILED' })?.sessionIds).toBeUndefined()
+  })
+
+  it('renders one session line per affected conversation', () => {
+    const text = diagnosticsText(snapshotOf({
+      trigger: { kind: 'agent_crashed', agentId: 'a', sessionIds: ['s1', 's2'], message: 'died' },
+    }))
+    expect(text).toContain('session : s1')
+    expect(text).toContain('session : s2')
   })
 
   it('refuses a normal outcome: a cancel, a refusal or an unclassified error is not a defect to archive', () => {
     expect(triggerForFailure({ agentId: 'a', message: 'cancelled', code: 'ABORTED' })).toBeUndefined()
     expect(triggerForFailure({ agentId: 'a', message: 'rate limited', code: 'rate_limited' })).toBeUndefined()
     expect(triggerForFailure({ agentId: 'a', message: 'boom' })).toBeUndefined()
+    // An account problem and a configuration the agent chose are not defects.
+    expect(triggerForFailure({ agentId: 'a', message: 'quota', code: 'BILLING_ERROR' })).toBeUndefined()
+    expect(triggerForFailure({ agentId: 'a', message: 'auth', code: 'AUTH_ERROR' })).toBeUndefined()
+    expect(triggerForFailure({ agentId: 'a', message: 'no model', code: 'model_unavailable' })).toBeUndefined()
+  })
+
+  it('is not fooled by an inherited property name', () => {
+    // The table is a plain object; `constructor` / `__proto__` would otherwise
+    // return an inherited value and write a report with a non-string kind.
+    for (const code of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+      expect(triggerForFailure({ agentId: 'a', message: 'x', code })).toBeUndefined()
+    }
   })
 })
 

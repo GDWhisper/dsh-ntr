@@ -33,13 +33,13 @@ export interface TurnWatchdogHost {
   /** Rewrite `agents.json` after a session's burst aggregate changed. */
   persistAgents(): void
   /**
-   * Persist the evidence behind a force-finalized turn (see `recordFailureDiagnostics`).
+   * Persist the evidence behind a failure worth keeping (see `triggerForFailure`).
    *
    * Fires BEFORE the turn is settled, so the snapshot still sees the stalled
    * state: a settled session has already dropped its open tools and the frames
    * that would explain the silence. Optional so a test double can omit it.
    */
-  recordFailure?(input: { agentId: string; sessionId?: string; message: string; code?: string }): string | undefined
+  recordFailure?(input: { agentId: string; sessionIds?: readonly string[]; message: string; code?: string }): string | undefined
 }
 
 export class TurnWatchdogService {
@@ -177,7 +177,7 @@ export class TurnWatchdogService {
         try {
           reportName = this.host.recordFailure?.({
             agentId: session.agentId,
-            sessionId: session.sessionId,
+            sessionIds: [session.sessionId],
             message,
             code: 'INACTIVITY_TIMEOUT',
           })

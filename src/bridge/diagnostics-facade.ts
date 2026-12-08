@@ -136,7 +136,7 @@ export class DiagnosticsFacade {
     try {
       snapshot = this.service.snapshot({
         ...(options.agentId === undefined ? {} : { agentIds: [options.agentId] }),
-        ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+        ...(options.sessionId === undefined ? {} : { sessionIds: [options.sessionId] }),
       })
     } finally {
       this.collecting = undefined
@@ -150,7 +150,7 @@ export class DiagnosticsFacade {
   }
 
   /** Persist the evidence behind a failure worth keeping (see `triggerForFailure`). */
-  recordFailure(input: { agentId: string; sessionId?: string; message: string; code?: string }): string | undefined {
+  recordFailure(input: { agentId: string; sessionIds?: readonly string[]; message: string; code?: string }): string | undefined {
     const trigger = triggerForFailure(input)
     if (trigger === undefined) return undefined
     const notes: string[] = []

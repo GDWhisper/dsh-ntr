@@ -153,8 +153,8 @@ export function DiagnosticsCard(props: { acp: AcpStore }): React.ReactElement {
                   'This plugin build does not keep reports; "Copy diagnostics" above still works.',
                 )
                 : label(
-                  '还没有自动保存的报告。回合卡住（长时间没有任何动静）被强制结束时会自动留一份；正常结束、手动取消不会。',
-                  'No saved reports yet. A turn that stalls (goes silent) and gets force-finalized saves one; a normal finish or a cancel does not.',
+                  '还没有自动保存的报告。回合卡住、agent 进程崩溃或启动失败时会自动留一份；正常结束、手动取消不会。',
+                  'No saved reports yet. A stalled turn, a crashed agent process or a failed start saves one; a normal finish or a cancel does not.',
                 )}
           </div>
         )

@@ -156,12 +156,51 @@ describe('DiagnosticsFacade', () => {
       bridges: { 'opencode/s1': bridge('ready', ['noise']) },
       dir,
     }))
-    const name = facade.recordFailure({ agentId: 'opencode', sessionId: 's1', message: 'sent no activity for 600s', code: 'INACTIVITY_TIMEOUT' })
+    const name = facade.recordFailure({ agentId: 'opencode', sessionIds: ['s1'], message: 'sent no activity for 600s', code: 'INACTIVITY_TIMEOUT' })
     expect(name).toBeDefined()
     const text = facade.read(name!)!
     expect(text).toContain('### session s1')
     expect(text).toContain('INACTIVITY_TIMEOUT')
     expect(facade.list().reports.map(report => report.name)).toEqual([name])
+  })
+
+  it('records a crash naming every conversation the dead process served', () => {
+    // One process, several chats: the report must describe all of them, or a
+    // reader cannot tell a single-conversation fault from a process-wide one.
+    const facade = new DiagnosticsFacade(host({
+      defs: [def('opencode')],
+      sessions: [
+        session({ sessionId: 's1', agentId: 'opencode', running: true }),
+        session({ sessionId: 's2', agentId: 'opencode', running: true }),
+        session({ sessionId: 's3', agentId: 'opencode' }),
+      ],
+      bridges: { 'opencode': bridge('stopped', ['died']) },
+      dir,
+    }))
+    const name = facade.recordFailure({
+      agentId: 'opencode',
+      sessionIds: ['s1', 's2'],
+      message: 'agent process exited (code=137, signal=null)',
+      code: 'AGENT_CRASHED',
+    })
+    expect(name).toBeDefined()
+    const text = facade.read(name!)!
+    expect(text).toContain('agent_crashed')
+    expect(text).toContain('### session s1')
+    expect(text).toContain('### session s2')
+    // The third chat was not served by that process, so it is not in the report.
+    expect(text).not.toContain('### session s3')
+  })
+
+  it('records a start failure that names no conversation', () => {
+    const facade = new DiagnosticsFacade(host({ defs: [def('broken')], sessions: [], bridges: {}, dir }))
+    const name = facade.recordFailure({ agentId: 'broken', message: 'spawn broken ENOENT', code: 'START_FAILED' })
+    expect(name).toBeDefined()
+    const text = facade.read(name!)!
+    expect(text).toContain('start_failed')
+    expect(text).toContain('ENOENT')
+    // No session block at all: nothing had been created yet.
+    expect(text).not.toContain('## Sessions')
   })
 
   it('never writes a report for a failure that is not worth keeping', () => {

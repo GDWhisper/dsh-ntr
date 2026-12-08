@@ -364,6 +364,7 @@ export class BridgeManager {
       disarmStallTimer: () => { this.watchdog.disarmStallTimer() },
       revokeInteropAgent: agentId => { this.interopTokens.revokeAgent(agentId) },
       revokeAllInterop: () => { this.interopTokens.revokeAll() },
+      recordFailure: input => this.diagnostics.recordFailure(input), // crash / failed-start reports
     })
     // The `/acp` RPC face (see `BridgeRpcService`) needs the process table,
     // the turn-stream index, the session records and the stalled-turn reclaim
@@ -1235,7 +1236,7 @@ export class BridgeManager {
 
   setConfiguredDelegate(config: AcpDelegateConfig | undefined): void { this.settings.setConfiguredDelegate(config) }
 
-  delegateConfig(): { guidance: DelegateGuidance; timeoutMs: number; defaultContinuable?: boolean; defaultAgent?: string; agentDefaults: Record<string, AcpDelegateAgentDefaults> } { const { guidance, timeoutMs, defaultContinuable, defaultAgent, agentDefaults } = this.settings.delegateSettings(); return { guidance, timeoutMs, ...(defaultContinuable === undefined ? {} : { defaultContinuable }), ...(defaultAgent === undefined ? {} : { defaultAgent }), agentDefaults: agentDefaults ?? {} } }
+  delegateConfig(): { guidance: DelegateGuidance; timeoutMs: number; defaultAgent?: string; agentDefaults: Record<string, AcpDelegateAgentDefaults> } { const { guidance, timeoutMs, defaultAgent, agentDefaults } = this.settings.delegateSettings(); return { guidance, timeoutMs, ...(defaultAgent === undefined ? {} : { defaultAgent }), agentDefaults: agentDefaults ?? {} } }
 
   sessionOptions(sessionId: string): DelegateLiveOptions | undefined { const session = this.bridgeRegistry.tryLocate(sessionId)?.session; return session === undefined ? undefined : { configOptions: session.configOptions, ...(session.modes === undefined ? {} : { modes: { availableModes: session.modes.availableModes ?? [] } }) } }
 

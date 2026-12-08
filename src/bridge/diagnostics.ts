@@ -17,6 +17,7 @@ import type {
   AcpAgentDiagnostics,
   AcpDiagnosticsSnapshot,
   AcpDiagnosticsTrigger,
+  AcpDiagnosticsTriggerKind,
   AcpSessionDiagnostics,
   AcpTranscriptFrameSummary,
   DiagnosticsReportFile,
@@ -151,12 +152,31 @@ const MASK = '***'
 /**
  * A KEY NAME that marks the value after it as a credential.
  *
- * The trailing `(?![A-Za-z0-9_])` is what keeps ordinary words out: `secretary`
- * and `input_tokens` (a token COUNT, not a token) must survive, and both would
- * otherwise match `secret` / `token`. Requiring the name to END at a separator
- * makes the rule about whole words.
+ * Two shapes, because both are real and they pull in opposite directions:
+ * - SEGMENTED (`OPENAI_API_KEY`, `X-Api-Key`, `client_secret`): the strict form
+ *   that must not match prose.
+ * - GLUED (`PGPASSWORD`, `MYTOKEN`, `dbpassword`) and DOTTED (`db.password`):
+ *   no separator at all, so the word is matched as a direct suffix. These are
+ *   how `.env` files and config objects actually spell things, and leaving them
+ *   out let real passwords through.
+ *
+ * The trailing `(?![A-Za-z0-9_])` keeps `secretary` and the token COUNT
+ * `input_tokens` out for the same reason: the name must END there.
  */
-const SECRET_NAME = String.raw`[A-Za-z0-9_.-]*(?:api[_-]?key|apikey|access[_-]?key|secret|token|password|passwd|pwd|credential|authorization|auth[_-]?key)(?![A-Za-z0-9_])`
+/** The credential words, shared by every spelling of a key name. */
+const SECRET_WORDS = String.raw`(?:api[_-]?key|apikey|access[_-]?key|secret|token|password|passwd|pwd|credential|authorization|auth[_-]?key)`
+
+/**
+ * Either spelling, wrapped in ONE group so a caller's `(name)(separator)(value)`
+ * captures stay aligned: an unwrapped `a|b` alternation would change the group
+ * numbering and silently drop the separator.
+ *
+ * The glued form allows ANY leading word characters, which is what makes
+ * `PGPASSWORD` / `MYTOKEN` / `dbpassword` match. It cannot swallow `node`,
+ * because the verdict still requires a credential WORD at the end followed by
+ * `:`/`=` and a value — `node M:\…` ends in `node`, not in a secret word.
+ */
+const SECRET_NAME = String.raw`(?:[A-Za-z0-9._-]*${SECRET_WORDS}(?![A-Za-z0-9_]))`
 
 /** Does this value look like an opaque token rather than an English word? */
 function looksLikeToken(value: string): boolean {
@@ -182,7 +202,8 @@ function looksLikeToken(value: string): boolean {
  * names exactly what it takes, and the loose "long blob" net excludes both hex
  * digests and anything containing a path separator.
  */
-export function redactSecrets(text: string): string {
+export function redactSecrets(text: string, options: { longBlobs?: boolean } = {}): string {
+  const longBlobs = options.longBlobs !== false
   // `"api_key": "…"` / `'token': '…'`: the closing quote sits between the name
   // and the colon, which every unquoted rule below cannot cross. Handled first,
   // rebuilding the key and separator verbatim and replacing only the value.
@@ -190,7 +211,7 @@ export function redactSecrets(text: string): string {
     String.raw`(["']?)(${SECRET_NAME})\1(\s*[:=]\s*)(["'])([^"'\n]{4,400})\4`,
     'gi',
   )
-  return text
+  const redacted = text
     .replace(quoted, (_match, quote: string, name: string, separator: string, valueQuote: string) =>
       `${quote}${name}${quote}${separator}${valueQuote}${MASK}${valueQuote}`)
     // `Authorization: Bearer …` / `X-Api-Key: …`: the WHOLE header value goes,
@@ -211,11 +232,62 @@ export function redactSecrets(text: string): string {
     // token, so the phrase "bearer of bad news" survives.
     .replace(/\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{6,}=*)/gi,
       (match, scheme: string, space: string, value: string) => (looksLikeToken(value) ? `${scheme}${space}${MASK}` : match))
-    // A long opaque blob. Excludes anything with a path separator (a POSIX path
-    // is not a secret) and anything that is pure hex (a commit or digest, which
-    // a maintainer needs to read and which appears in stderr constantly).
-    .replace(/\b[A-Za-z0-9+_=-]{40,}\b/g, match => (/^[0-9a-fA-F]+$/.test(match) ? match : MASK))
+  // A long opaque blob is the last net, and the only one with a deliberate
+  // carve-out — see `redactCommandLine` for when it is skipped entirely.
+  //
+  // KNOWN LIMIT, stated rather than papered over: this net only fires past 40
+  // characters, so a SHORT free-standing secret (a 28-character passphrase, a
+  // bare 20-character token) is not caught here. Every keyed form
+  // (`PASSWORD=…`, `"token": "…"`, `--api-key …`) is caught by the rules above,
+  // which is how such values actually reach a report; catching unlabelled short
+  // strings would mean masking ordinary prose. The report therefore ends with a
+  // "skim before posting" line.
+  if (!longBlobs) return redacted
+  return redacted.replace(/\b[A-Za-z0-9+_=-]{40,}\b/g, match => {
+    if (/^[0-9a-fA-F]+$/.test(match)) return match
+    if (/^[a-z]{2,}(?:-[a-z]{2,}){2,}$/.test(match)) return looksLikePassphrase(match) ? MASK : match
+    return MASK
+  })
 }
+
+/**
+ * Redact a LAUNCH COMMAND line: the same rules, minus the long-blob net.
+ *
+ * WHY THE EXCEPTION: a command name (`dsh-ntr-definitely-not-a-real-binary`) is
+ * shape-identical to a hyphenated passphrase, and it is the single most useful
+ * line in a failed-start report — masking it turns "the program is not
+ * installed" into "something was wrong". A secret ARRIVES on a command line as a
+ * flag VALUE (`--api-key sk-…`), and that is still caught here by the flag rule.
+ * Everything else on the line is program names and paths.
+ */
+export function redactCommandLine(text: string): string {
+  return redactSecrets(text, { longBlobs: false })
+}
+
+/**
+ * Whether a hyphenated lowercase run reads as a PASSPHRASE rather than a name.
+ *
+ * Both are long, lowercase and hyphenated, so the discriminator has to be the
+ * WORD SHAPE. A passphrase is a few DICTIONARY words — long, no repetition, no
+ * tooling vocabulary. A command name is built from short fragments and often
+ * carries a tool-ish token (`bin`, `cli`, `node`, `exe`, `v2`, `xyz`).
+ *
+ * The bias is deliberate and stated: a masked command name still leaves the
+ * stderr tail and the failure message readable, while a leaked passphrase is
+ * unrecoverable.
+ */
+function looksLikePassphrase(value: string): boolean {
+  const segments = value.split('-')
+  if (segments.length < 4) return false
+  // Digits mean a version, a build id or a flag — not prose.
+  if (/[0-9]/.test(value)) return false
+  // Tooling vocabulary is a strong signal for "this is a program name".
+  if (segments.some(segment => TOOL_SEGMENTS.has(segment))) return false
+  return segments.every(segment => segment.length >= 4)
+}
+
+/** Fragments that appear in program names, never in a passphrase. */
+const TOOL_SEGMENTS = new Set(['bin', 'cli', 'exe', 'cmd', 'node', 'npm', 'npx', 'lib', 'src', 'app', 'dev', 'tool', 'tools', 'agent', 'acp', 'mcp', 'api', 'sdk', 'js', 'ts'])
 
 
 function triggerBlock(trigger: AcpDiagnosticsTrigger): string[] {
@@ -224,7 +296,10 @@ function triggerBlock(trigger: AcpDiagnosticsTrigger): string[] {
     `kind    : ${trigger.kind}`,
     `agent   : ${trigger.agentId}`,
   ]
-  if (trigger.sessionId !== undefined) lines.push(`session : ${trigger.sessionId}`)
+  // One line per affected conversation: a crash that took three chats down must
+  // show all three, or the reader cannot tell a single-session fault from a
+  // process-wide one.
+  for (const sessionId of trigger.sessionIds ?? []) lines.push(`session : ${sessionId}`)
   if (trigger.code !== undefined) lines.push(`code    : ${trigger.code}`)
   lines.push(`message : ${clip(redactSecrets(trigger.message))}`)
   return lines
@@ -246,7 +321,7 @@ function agentBlock(agent: AcpAgentDiagnostics): string[] {
   }
   // The command line is user-authored free text: scrub it, or `--api-key=…`
   // lands in a file the user is about to paste into a public issue.
-  const command = redactSecrets(`${agent.command}${agent.args.length > 0 ? ` ${agent.args.join(' ')}` : ''}`)
+  const command = redactCommandLine(`${agent.command}${agent.args.length > 0 ? ` ${agent.args.join(' ')}` : ''}`)
   lines.push(`  command      : ${command}`)
   if (agent.cwd !== undefined) lines.push(`  cwd          : ${redactSecrets(agent.cwd)}`)
   lines.push(`  loadSession  : ${agent.loadSession === true ? 'yes' : agent.loadSession === false ? 'no' : 'unknown'}`)
@@ -371,19 +446,49 @@ export function diagnosticsFileName(at: number, trigger: AcpDiagnosticsTrigger, 
 /**
  * Signatures that make a report worth writing, and MUST NOT be written.
  *
- * A stalled turn or a dead process is a defect someone will ask about. A user
- * cancel, a quota refusal or a model the agent no longer offers is a normal
- * outcome, and writing a file for each would turn the directory into noise the
- * user learns to ignore. `undefined` = not a diagnostics-worthy failure.
+ * A stalled turn, a dead process or a failed start is a defect someone will ask
+ * about. A user cancel, a quota refusal or a model the agent no longer offers is
+ * a normal outcome, and writing a file for each would turn the directory into
+ * noise the user learns to ignore. `undefined` = not a diagnostics-worthy
+ * failure.
  */
 export function triggerForFailure(
-  input: { agentId: string; sessionId?: string; message: string; code?: string },
+  input: { agentId: string; sessionIds?: readonly string[]; message: string; code?: string },
 ): AcpDiagnosticsTrigger | undefined {
   const code = input.code
-  if (code === 'INACTIVITY_TIMEOUT') {
-    return { kind: 'inactivity_timeout', agentId: input.agentId, ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }), message: input.message, ...(code === undefined ? {} : { code }) }
+  // `Object.hasOwn`, not `TRIGGER_KINDS[code]`: the table is a plain object, so a
+  // code of `constructor` or `__proto__` would return an inherited value and
+  // produce a report with a non-string `kind` and a garbage file name.
+  if (code === undefined || !Object.hasOwn(TRIGGER_KINDS, code)) return undefined
+  const kind = TRIGGER_KINDS[code]
+  if (kind === undefined) return undefined
+  const sessionIds = input.sessionIds?.filter(id => id !== '')
+  return {
+    kind,
+    agentId: input.agentId,
+    // An empty list means "no conversation was involved" (a start that never got
+    // as far as a session) and is OMITTED so it reads as the absence it is.
+    ...(sessionIds === undefined || sessionIds.length === 0 ? {} : { sessionIds }),
+    message: input.message,
+    code,
   }
-  return undefined
+}
+
+/**
+ * The plug-in codes that name a defect, and the report kind each maps to.
+ *
+ * A TABLE rather than a chain of `if`s because this is the single gate the whole
+ * feature rests on: adding a row is the only way to start writing reports for a
+ * new failure, and a reader can see the complete policy at a glance.
+ *
+ * Deliberately absent: `CANCELLED` (the user asked), `RATE_LIMITED` /
+ * `BILLING_ERROR` / `AUTH_ERROR` (the account, not the plugin), and every
+ * `_unavailable` code (a configuration the agent chose).
+ */
+const TRIGGER_KINDS: Readonly<Record<string, AcpDiagnosticsTriggerKind>> = {
+  INACTIVITY_TIMEOUT: 'inactivity_timeout',
+  AGENT_CRASHED: 'agent_crashed',
+  START_FAILED: 'start_failed',
 }
 
 /**
