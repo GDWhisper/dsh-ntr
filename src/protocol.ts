@@ -238,6 +238,30 @@ export type {
 } from './protocol/usage.ts'
 
 export type {
+  AcpAgentDiagnostics,
+  AcpDiagnosticsSnapshot,
+  AcpDiagnosticsTrigger,
+  AcpDiagnosticsTriggerKind,
+  AcpSessionDiagnostics,
+  AcpTranscriptFrameSummary,
+  DiagnosticsListResult,
+  DiagnosticsReadPayload,
+  DiagnosticsReadResult,
+  DiagnosticsReportFile,
+  DiagnosticsSnapshotPayload,
+  DiagnosticsSnapshotResult,
+} from './protocol/diagnostics.ts'
+
+export {
+  DIAGNOSTICS_FRAME_PREVIEW_CHARS,
+  DIAGNOSTICS_KEPT_FILES,
+  DIAGNOSTICS_MAX_SESSIONS,
+  DIAGNOSTICS_MAX_STORED,
+  DIAGNOSTICS_STDERR_LINES,
+  DIAGNOSTICS_TRANSCRIPT_FRAMES,
+} from './protocol/diagnostics.ts'
+
+export type {
   GenerateMessage,
   GenerateMessageSource,
   GenerateOptions,

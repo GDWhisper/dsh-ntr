@@ -587,4 +587,41 @@ describe('dispatchRpc', () => {
         .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     }
   })
+
+  describe('failure diagnostics on a host half that predates the feature', () => {
+    // `fakeManager` has no `diagnosticsFacade`, which is exactly the old-host
+    // shape. All three endpoints must say `unsupported` — an empty LIST would be
+    // the dangerous answer, because the settings card would then render "no
+    // saved reports yet" and promise retention this host cannot deliver.
+    it('reports every diagnostics endpoint as unsupported, never as an empty result', async () => {
+      const manager = fakeManager()
+      for (const endpoint of ['diagnostics/snapshot', 'diagnostics/list', 'diagnostics/read']) {
+        await expect(dispatchRpc(manager, endpoint, { name: 'x.txt' }))
+          .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+      }
+    })
+
+    it('validates the payload before reaching the facade', async () => {
+      const seen: string[] = []
+      const manager = fakeManager()
+      const withFacade = Object.assign(manager, {
+        diagnosticsFacade: {
+          snapshot: (options: unknown) => { seen.push(`snapshot:${JSON.stringify(options)}`); return { at: 0 } },
+          list: () => ({ reports: [] }),
+          read: (name: string) => { seen.push(`read:${name}`); return name === 'gone.txt' ? undefined : 'text' },
+        },
+      })
+      // An over-long name is rejected without the facade ever being asked.
+      await expect(dispatchRpc(withFacade, 'diagnostics/read', { name: 'a'.repeat(201) }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      expect(seen).toEqual([])
+      // A missing report is `not_found` — the code the settings card needs in
+      // order to say "pruned" instead of "update the plugin".
+      await expect(dispatchRpc(withFacade, 'diagnostics/read', { name: 'gone.txt' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'not_found' } })
+      // A present one comes back with its name and text.
+      await expect(dispatchRpc(withFacade, 'diagnostics/read', { name: 'here.txt' }))
+        .resolves.toEqual({ ok: true, value: { name: 'here.txt', text: 'text' } })
+    })
+  })
 })

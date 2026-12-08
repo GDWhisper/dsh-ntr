@@ -207,6 +207,18 @@ export function defaultAgentWorkspace(home: string = homedir()): string {
   return join(pluginStateDir(home), 'workspaces')
 }
 
+/**
+ * Where retained failure reports live (`~/.dsh/dsh-ntr/diagnostics`).
+ *
+ * Under the plugin's own state dir like every other runtime file (constraint
+ * 28), so a redirected `DSH_NTR_STATE_DIR` keeps it beside the rest and a test
+ * never writes into the real home. Retention itself is bounded by
+ * `DIAGNOSTICS_KEPT_FILES` — this directory is a debugging aid, not an archive.
+ */
+export function diagnosticsDir(home: string = homedir()): string {
+  return join(pluginStateDir(home), 'diagnostics')
+}
+
 // ---- ACP-mode agent preset ----
 
 /**

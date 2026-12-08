@@ -14,6 +14,7 @@ import type {
   AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswers, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
+  AcpDiagnosticsSnapshot, DiagnosticsListResult,
 } from '../protocol.ts'
 import { DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl } from '../protocol.ts'
 import { subagentToolCallId } from '../subagent-records.ts'
@@ -288,6 +289,20 @@ export interface AcpManager {
    * the badge rather than showing a number the browser invented.
    */
   pluginVersion?(): string | undefined
+  /**
+   * Failure diagnostics: the bounded, copy-pasteable report a user hands a
+   * maintainer when a turn ends without a cause on screen.
+   *
+   * ONE accessor instead of four methods: the facade owns its own RPC face, and
+   * the manager stays inside its line-count ratchet (which only shrinks). Absent
+   * on a host half from before the report existed, which the panel shows as
+   * unavailable rather than assembling a partial one from browser state.
+   */
+  diagnosticsFacade?: {
+    snapshot(options: { agentId?: string; sessionId?: string }): AcpDiagnosticsSnapshot
+    list(): DiagnosticsListResult
+    read(name: string): string | undefined
+  }
   /**
    * Ask the host's plugin manager what is published for this package. Read-only
    * toward the installation: never downloads, never swaps files, never restarts
@@ -626,6 +641,38 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
         // Absent on a host half from before the badge existed: the browser
         // hides it instead of naming a version it cannot know.
         return ok({ version: manager.pluginVersion?.() })
+      case 'diagnostics/snapshot': {
+        const diagnostics = manager.diagnosticsFacade
+        if (diagnostics === undefined) {
+          return fail('unsupported', 'acp: diagnostics/snapshot is not available')
+        }
+        const agentId = optionalStr(body, 'agentId', 64)
+        const sessionId = optionalStr(body, 'sessionId', 128)
+        return ok(diagnostics.snapshot({
+          ...(agentId === undefined ? {} : { agentId }),
+          ...(sessionId === undefined ? {} : { sessionId }),
+        }))
+      }
+      case 'diagnostics/list': {
+        // `unsupported` rather than an empty list: an older host must not look
+        // like a host with nothing to show, or the card's empty state would
+        // promise retention this host does not have.
+        const diagnostics = manager.diagnosticsFacade
+        if (diagnostics === undefined) {
+          return fail('unsupported', 'acp: diagnostics/list is not available')
+        }
+        return ok(diagnostics.list())
+      }
+      case 'diagnostics/read': {
+        const diagnostics = manager.diagnosticsFacade
+        if (diagnostics === undefined) {
+          return fail('unsupported', 'acp: diagnostics/read is not available')
+        }
+        const name = str(body, 'name', 200)
+        const text = diagnostics.read(name)
+        if (text === undefined) return fail('not_found', 'acp: no such diagnostics report')
+        return ok({ name, text })
+      }
       case 'save/status':
         // A host half without the gate answers the idle state, so the browser
         // never renders a pending toast it cannot resolve. `gateAvailable`

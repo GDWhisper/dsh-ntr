@@ -1,0 +1,401 @@
+/**
+ * Failure-diagnostics composition: turn facts the host already holds into ONE
+ * bounded, copy-pasteable report.
+ *
+ * WHY IT IS A SEPARATE MODULE: the collection half is trivial (read a field),
+ * but the RULES are not — what may be included, what must be redacted, and how
+ * each section is worded for a maintainer reading pasted text with no access to
+ * the machine. Those rules are pure and belong where they can be tested
+ * without spawning an agent.
+ *
+ * THE ONE RULE THAT MATTERS: an agent's environment is arbitrary user
+ * configuration and routinely holds credentials. Only the KEY NAMES ever leave
+ * this module (see {@link diagnosticsText}); a value must never be reachable
+ * through any exported function here, not even truncated.
+ */
+import type {
+  AcpAgentDiagnostics,
+  AcpDiagnosticsSnapshot,
+  AcpDiagnosticsTrigger,
+  AcpSessionDiagnostics,
+  AcpTranscriptFrameSummary,
+  DiagnosticsReportFile,
+} from '../protocol.ts'
+import {
+  DIAGNOSTICS_FRAME_PREVIEW_CHARS,
+  DIAGNOSTICS_STDERR_LINES,
+  DIAGNOSTICS_TRANSCRIPT_FRAMES,
+} from '../protocol.ts'
+
+/** Cap one stderr line for the report; a stack frame can be enormous. */
+const STDERR_LINE_MAX = 400
+
+/** Longest session / agent field the report echoes verbatim. */
+const FIELD_MAX = 200
+
+function clip(value: string, max = FIELD_MAX): string {
+  const oneLine = value.replace(/\r?\n/g, ' ⏎ ')
+  return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max)}…`
+}
+
+/**
+ * Reduce one raw `session/update` payload to a summary.
+ *
+ * Deliberately shape-driven: every ACP agent invents its own `_meta`, and a
+ * summarizer that special-cased one of them would go silent on the next. The
+ * stable half is the discriminator, the tool call id and the status; the free
+ * text is capped so one chatty frame cannot fill the report.
+ */
+export function summarizeFrame(raw: unknown, seq: number, at?: number): AcpTranscriptFrameSummary {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { seq, kind: '(non-object)', ...(at === undefined ? {} : { at }), preview: clip(String(raw), DIAGNOSTICS_FRAME_PREVIEW_CHARS) }
+  }
+  const row = raw as Record<string, unknown>
+  const kind = typeof row.sessionUpdate === 'string' && row.sessionUpdate !== '' ? row.sessionUpdate : '(none)'
+  const summary: AcpTranscriptFrameSummary = { seq, kind, ...(at === undefined ? {} : { at }) }
+  const toolCallId = stringAt(row, 'toolCallId')
+  if (toolCallId !== undefined) summary.toolCallId = toolCallId
+  // `status` sits at the top level for a `tool_call_update` and inside `state`
+  // for CodeBuddy-shaped agents; both are the same fact to a reader.
+  const status = stringAt(row, 'status') ?? stringAt(row, 'state')
+  if (status !== undefined) summary.toolStatus = status
+  const preview = framePreview(row)
+  if (preview !== undefined) summary.preview = preview
+  return summary
+}
+
+function stringAt(row: Record<string, unknown>, key: string): string | undefined {
+  const value = row[key]
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+/**
+ * The frame's own words, wherever this agent put them.
+ *
+ * ACP text lives in `content.text` for prose and `rawInput` / `input` /
+ * `arguments` for tool arguments; the search is shallow on purpose (nested
+ * `_meta` is an agent private shape, and guessing at it produces noise).
+ */
+function framePreview(row: Record<string, unknown>): string | undefined {
+  const candidates: unknown[] = [row.content, row.text, row.rawInput, row.input, row.arguments, row.title, row.name]
+  for (const candidate of candidates) {
+    const text = textOf(candidate)
+    if (text !== undefined && text !== '') return clip(text, DIAGNOSTICS_FRAME_PREVIEW_CHARS)
+  }
+  return undefined
+}
+
+function textOf(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) {
+    const parts: string[] = []
+    for (const item of value) {
+      const text = textOf(item)
+      if (text !== undefined && text !== '') parts.push(text)
+    }
+    return parts.length === 0 ? undefined : parts.join(' ')
+  }
+  if (typeof value === 'object' && value !== null) {
+    const row = value as Record<string, unknown>
+    for (const key of ['text', 'content', 'command', 'path', 'filePath', 'pattern', 'query', 'url', 'description', 'title']) {
+      const text = textOf(row[key])
+      if (text !== undefined && text !== '') return text
+    }
+    return undefined
+  }
+  return undefined
+}
+
+/** Bind a session's collected facts into the wire shape (frames truncated here). */
+export function buildSessionDiagnostics(
+  facts: Omit<AcpSessionDiagnostics, 'recentFrames' | 'transcriptFrames'>,
+  frames: Array<{ seq: number; update: unknown }>,
+  at?: (seq: number) => number | undefined,
+): AcpSessionDiagnostics {
+  const tail = frames.slice(-DIAGNOSTICS_TRANSCRIPT_FRAMES)
+  return {
+    ...facts,
+    transcriptFrames: frames.length,
+    recentFrames: tail.map(entry => summarizeFrame(entry.update, entry.seq, at?.(entry.seq))),
+  }
+}
+
+/** Bind one agent's collected facts into the wire shape (tail truncated here). */
+export function buildAgentDiagnostics(
+  facts: Omit<AcpAgentDiagnostics, 'stderrTail' | 'envKeys'>,
+  stderr: readonly string[],
+  env: Record<string, string> | undefined,
+): AcpAgentDiagnostics {
+  return {
+    ...facts,
+    stderrTail: stderr.slice(-DIAGNOSTICS_STDERR_LINES).map(line => clip(line, STDERR_LINE_MAX)),
+    // KEYS ONLY. See the module header: values are credentials often enough
+    // that they must not be reachable from any path this module can produce.
+    envKeys: env === undefined ? [] : Object.keys(env).sort(),
+  }
+}
+
+function seconds(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms)) return 'unknown'
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+function clock(epochMs: number | undefined): string {
+  if (epochMs === undefined || !Number.isFinite(epochMs)) return 'unknown'
+  return `${new Date(epochMs).toISOString()} (${new Date(epochMs).toLocaleString()})`
+}
+
+/** What a redacted value becomes. */
+const MASK = '***'
+
+/**
+ * A KEY NAME that marks the value after it as a credential.
+ *
+ * The trailing `(?![A-Za-z0-9_])` is what keeps ordinary words out: `secretary`
+ * and `input_tokens` (a token COUNT, not a token) must survive, and both would
+ * otherwise match `secret` / `token`. Requiring the name to END at a separator
+ * makes the rule about whole words.
+ */
+const SECRET_NAME = String.raw`[A-Za-z0-9_.-]*(?:api[_-]?key|apikey|access[_-]?key|secret|token|password|passwd|pwd|credential|authorization|auth[_-]?key)(?![A-Za-z0-9_])`
+
+/** Does this value look like an opaque token rather than an English word? */
+function looksLikeToken(value: string): boolean {
+  if (value.length >= 20) return true
+  if (/[0-9]/.test(value)) return true
+  // A random token mixes cases; `authentication` does not.
+  return /[A-Z]/.test(value) && /[a-z]/.test(value)
+}
+
+/**
+ * Mask credential-shaped text in anything headed for the clipboard.
+ *
+ * WHY THIS IS NOT JUST ABOUT `env`: the report is written to disk and handed to
+ * a stranger. Secrets reach it through several doors — the launch command
+ * (`--api-key sk-…`), the agent's own stderr (an SDK echoing the request it
+ * failed on, headers included), a tool frame's arguments (`curl -H
+ * 'Authorization: Bearer …'`), an agent that `cat`s a `.env` into a tool result,
+ * and a JSON config or error body (`{"api_key": "…"}`). Every one of those is
+ * free text, so the rule has to be textual.
+ *
+ * The hard part is the OTHER side: a report that mangles an ordinary path is
+ * useless, and cwd is often the most important evidence in it. So each rule
+ * names exactly what it takes, and the loose "long blob" net excludes both hex
+ * digests and anything containing a path separator.
+ */
+export function redactSecrets(text: string): string {
+  // `"api_key": "…"` / `'token': '…'`: the closing quote sits between the name
+  // and the colon, which every unquoted rule below cannot cross. Handled first,
+  // rebuilding the key and separator verbatim and replacing only the value.
+  const quoted = new RegExp(
+    String.raw`(["']?)(${SECRET_NAME})\1(\s*[:=]\s*)(["'])([^"'\n]{4,400})\4`,
+    'gi',
+  )
+  return text
+    .replace(quoted, (_match, quote: string, name: string, separator: string, valueQuote: string) =>
+      `${quote}${name}${quote}${separator}${valueQuote}${MASK}${valueQuote}`)
+    // `Authorization: Bearer …` / `X-Api-Key: …`: the WHOLE header value goes,
+    // scheme included, so no stray `Bearer` survives next to a masked token.
+    // Restricted to a real header line (line start or after punctuation) so an
+    // English sentence like "Basic authentication failed" is left alone.
+    .replace(/((?:^|[\s"'(=:[,])authorization\s*:\s*)(?:[A-Za-z]+\s+)?([^\s"',;]{6,})/gi,
+      (_match, prefix: string) => `${prefix}${MASK}`)
+    // `API_KEY=...` / `X-Api-Key: ...` / `client_secret: ...`, unquoted values.
+    .replace(new RegExp(String.raw`(\b${SECRET_NAME}\s*[:=]\s*)(["']?)([^\s"',;]{6,})\2`, 'gi'),
+      (_match, prefix: string, quote: string) => `${prefix}${quote}${MASK}${quote}`)
+    // `--api-key sk-xxx` / `--token xxx`: keep the flag, drop the value.
+    .replace(new RegExp(String.raw`((?:--?|[/])${SECRET_NAME}(?:=|\s+))(["']?)([^\s"']{6,})\2`, 'gi'),
+      (_match, prefix: string, quote: string) => `${prefix}${quote}${MASK}${quote}`)
+    // `sk-…` / `ghp_…` / `xoxb-…` / `AKIA…` style tokens standing on their own.
+    .replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[baprs]|AKIA)[-_][A-Za-z0-9_-]{8,}\b/g, MASK)
+    // `Bearer <token>` with no header name. Gated on the value looking like a
+    // token, so the phrase "bearer of bad news" survives.
+    .replace(/\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{6,}=*)/gi,
+      (match, scheme: string, space: string, value: string) => (looksLikeToken(value) ? `${scheme}${space}${MASK}` : match))
+    // A long opaque blob. Excludes anything with a path separator (a POSIX path
+    // is not a secret) and anything that is pure hex (a commit or digest, which
+    // a maintainer needs to read and which appears in stderr constantly).
+    .replace(/\b[A-Za-z0-9+_=-]{40,}\b/g, match => (/^[0-9a-fA-F]+$/.test(match) ? match : MASK))
+}
+
+
+function triggerBlock(trigger: AcpDiagnosticsTrigger): string[] {
+  const lines = [
+    '## Failure',
+    `kind    : ${trigger.kind}`,
+    `agent   : ${trigger.agentId}`,
+  ]
+  if (trigger.sessionId !== undefined) lines.push(`session : ${trigger.sessionId}`)
+  if (trigger.code !== undefined) lines.push(`code    : ${trigger.code}`)
+  lines.push(`message : ${clip(redactSecrets(trigger.message))}`)
+  return lines
+}
+
+function agentBlock(agent: AcpAgentDiagnostics): string[] {
+  // `title` and `agentInfo` are user/agent-supplied free text: `validateAgentDef`
+  // only requires a non-empty string, so both can carry a key or a newline.
+  const title = agent.title === undefined ? undefined : clip(redactSecrets(agent.title), 120)
+  const lines = [
+    `### agent "${agent.id}"${title !== undefined && title !== agent.id ? ` (${title})` : ''}`,
+    `  state        : ${agent.state}`,
+  ]
+  if (agent.agentInfo !== undefined) {
+    const info = [agent.agentInfo.name, agent.agentInfo.title, agent.agentInfo.version]
+      .map(part => (part === undefined ? undefined : clip(redactSecrets(part), 80)))
+      .filter(part => part !== undefined && part !== '')
+    if (info.length > 0) lines.push(`  version      : ${info.join(' / ')}`)
+  }
+  // The command line is user-authored free text: scrub it, or `--api-key=…`
+  // lands in a file the user is about to paste into a public issue.
+  const command = redactSecrets(`${agent.command}${agent.args.length > 0 ? ` ${agent.args.join(' ')}` : ''}`)
+  lines.push(`  command      : ${command}`)
+  if (agent.cwd !== undefined) lines.push(`  cwd          : ${redactSecrets(agent.cwd)}`)
+  lines.push(`  loadSession  : ${agent.loadSession === true ? 'yes' : agent.loadSession === false ? 'no' : 'unknown'}`)
+  lines.push(`  silence      : ${agent.turnStallMs === 0 ? 'watchdog disabled (turnStallMs: 0)' : `${seconds(agent.turnStallMs)} (${seconds(agent.turnStallToolMs)} while a tool runs)`}`)
+  if (agent.envKeys.length > 0) lines.push(`  env keys     : ${agent.envKeys.join(', ')}  (values never captured)`)
+  if (agent.lastError !== undefined) lines.push(`  last error   : ${clip(redactSecrets(agent.lastError))}`)
+  if (agent.stderrTail.length > 0) {
+    lines.push(`  stderr (last ${String(agent.stderrTail.length)}):`)
+    // An agent's stderr is the likeliest place a key leaks: SDKs echo the
+    // request they failed on, headers and all.
+    for (const line of agent.stderrTail) lines.push(`    | ${redactSecrets(line)}`)
+  } else {
+    lines.push('  stderr       : (empty)')
+  }
+  return lines
+}
+
+function sessionBlock(session: AcpSessionDiagnostics): string[] {
+  const lines = [
+    `### session ${session.sessionId}${session.title !== undefined ? ` — ${clip(redactSecrets(session.title), 120)}` : ''}`,
+    `  agent        : ${session.agentId}`,
+    `  lifecycle    : ${session.lifecycle}${session.running ? ', running' : ''}${session.settling ? ', settling' : ''}`,
+    `  acp session  : ${session.acpSessionId}`,
+  ]
+  if (session.dshSessionId !== undefined) lines.push(`  chat session : ${session.dshSessionId}`)
+  lines.push(`  cwd          : ${redactSecrets(session.cwd)}`)
+  if (session.modelId !== undefined) lines.push(`  model        : ${session.modelId}`)
+  if (session.reasoningEffort !== undefined) lines.push(`  effort       : ${session.reasoningEffort}`)
+  if (session.currentModeId !== undefined) lines.push(`  mode         : ${session.currentModeId}`)
+  lines.push(`  last activity: ${clock(session.lastAgentActivityAt)} — ${seconds(session.msSinceAgentActivity)} ago`)
+  lines.push(`  active tools : ${session.activeToolCalls.length === 0 ? 'none' : session.activeToolCalls.join(', ')}`)
+  if (session.turnSeq !== undefined) lines.push(`  turn seq     : ${String(session.turnSeq)}`)
+  if (session.orphanPromptTurnSeq !== undefined) lines.push(`  orphan turn  : ${String(session.orphanPromptTurnSeq)} (force-finalized)`)
+  if (session.releaseReason !== undefined) lines.push(`  release      : ${session.releaseCause ?? 'unknown'} — ${clip(redactSecrets(session.releaseReason))}`)
+  lines.push(`  transcript   : ${String(session.transcriptFrames)} frame(s) held; last ${String(session.recentFrames.length)} below`)
+  for (const frame of session.recentFrames) {
+    const bits = [`#${String(frame.seq)}`, frame.kind]
+    if (frame.toolCallId !== undefined) bits.push(`tool=${clip(frame.toolCallId, 60)}`)
+    if (frame.toolStatus !== undefined) bits.push(`status=${frame.toolStatus}`)
+    lines.push(`    - ${bits.join(' ')}`)
+    // A tool frame's arguments are free text: an `export TOKEN=…` or a curl
+    // with an Authorization header must not travel into a pasted report.
+    if (frame.preview !== undefined) lines.push(`      ${redactSecrets(frame.preview)}`)
+  }
+  return lines
+}
+
+/**
+ * Render the whole snapshot as the text a user pastes into an issue.
+ *
+ * Ordered by what a maintainer reads first: the failure, then the environment
+ * it happened in, then the agent that owed the answer, then the session's own
+ * timeline. Sections with nothing to say are omitted rather than rendered
+ * empty — an "unknown" line everywhere trains people to skip the report.
+ */
+export function diagnosticsText(snapshot: AcpDiagnosticsSnapshot): string {
+  const lines: string[] = []
+  lines.push('dsh-ntr diagnostics')
+  lines.push(`generated : ${clock(snapshot.at)}`)
+  if (snapshot.version !== undefined) lines.push(`plugin    : v${snapshot.version}`)
+  lines.push(`host      : ${snapshot.platform.platform} ${snapshot.platform.arch}, node ${snapshot.platform.node}`)
+  lines.push(`tuning    : turnStallMs=${String(snapshot.tuning.turnStallMs)} turnStallToolMs=${String(snapshot.tuning.turnStallToolMs)} idleTimeoutMs=${String(snapshot.tuning.idleTimeoutMs)}`)
+  lines.push('')
+
+  if (snapshot.trigger !== undefined) {
+    lines.push(...triggerBlock(snapshot.trigger))
+    lines.push('')
+  }
+
+  if (snapshot.agents.length > 0) {
+    lines.push('## Agents')
+    for (const agent of snapshot.agents) {
+      lines.push(...agentBlock(agent))
+      lines.push('')
+    }
+  }
+
+  if (snapshot.sessions.length > 0) {
+    lines.push('## Sessions')
+    for (const session of snapshot.sessions) {
+      lines.push(...sessionBlock(session))
+      lines.push('')
+    }
+  }
+
+  if (snapshot.notes.length > 0) {
+    lines.push('## Collection notes')
+    for (const note of snapshot.notes) lines.push(`- ${clip(redactSecrets(note), 300)}`)
+    lines.push('')
+  }
+
+  lines.push('## Next steps for the reporter')
+  lines.push('- The agent\'s own log usually names the real cause; it lives outside this plugin')
+  lines.push('  (e.g. OpenCode: ~/.local/share/opencode/log/ and opencode.db).')
+  lines.push('- Attach this report plus that log\'s lines around the failure timestamp above.')
+  lines.push('- Credential-shaped text is masked automatically, but this report still describes')
+  lines.push('  YOUR machine (paths, command lines, session titles). Skim it before posting it')
+  lines.push('  in a public issue.')
+
+  return lines.join('\n')
+}
+
+/**
+ * A report file name: sortable, collision-free, and safe on every filesystem.
+ *
+ * The ISO stamp leads so a plain name sort is a time sort — that is what
+ * retention relies on. `disambiguator` exists because two sessions of the SAME
+ * agent can be force-finalized inside the same millisecond (one scan tick sees
+ * both), and silently overwriting the first report would lose exactly the
+ * evidence one of the two users needed.
+ */
+export function diagnosticsFileName(at: number, trigger: AcpDiagnosticsTrigger, disambiguator?: number): string {
+  const iso = new Date(at).toISOString().replace(/[:.]/g, '-')
+  // 64 chars is the `AGENT_ID_PATTERN` maximum: truncating a legal id would make
+  // the list badge lie and could not be reversed. The full name still stays far
+  // below every filesystem's limit.
+  const agent = trigger.agentId.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64)
+  const suffix = disambiguator === undefined || disambiguator === 0 ? '' : `-${String(disambiguator)}`
+  return `${iso}-${trigger.kind}-${agent || 'agent'}${suffix}.txt`
+}
+
+/**
+ * Signatures that make a report worth writing, and MUST NOT be written.
+ *
+ * A stalled turn or a dead process is a defect someone will ask about. A user
+ * cancel, a quota refusal or a model the agent no longer offers is a normal
+ * outcome, and writing a file for each would turn the directory into noise the
+ * user learns to ignore. `undefined` = not a diagnostics-worthy failure.
+ */
+export function triggerForFailure(
+  input: { agentId: string; sessionId?: string; message: string; code?: string },
+): AcpDiagnosticsTrigger | undefined {
+  const code = input.code
+  if (code === 'INACTIVITY_TIMEOUT') {
+    return { kind: 'inactivity_timeout', agentId: input.agentId, ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }), message: input.message, ...(code === undefined ? {} : { code }) }
+  }
+  return undefined
+}
+
+/**
+ * Keep only the newest {@link keep} reports.
+ *
+ * The directory is a debugging aid, not an archive: an unbounded one eventually
+ * either fills a small disk or makes `diagnostics/list` too slow to answer. The
+ * caller passes the names it just stat'd; ordering is by name, which sorts
+ * chronologically because {@link diagnosticsFileName} starts with an ISO stamp.
+ */
+export function pruneReports(files: readonly DiagnosticsReportFile[], keep: number): string[] {
+  if (files.length <= keep) return []
+  const ordered = [...files].sort((a, b) => a.name.localeCompare(b.name))
+  return ordered.slice(0, ordered.length - keep).map(file => file.name)
+}

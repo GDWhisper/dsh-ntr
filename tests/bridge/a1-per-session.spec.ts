@@ -2,12 +2,12 @@ import { tmpdir } from 'node:os'
 import { type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, afterAll } from 'vitest'
 import { AcpLlmAdapter, AgentBridge, bridgeKey, BridgeManager, type BridgeTuning, isPerSessionAgent, perSessionLaunchArgs, perSessionLaunchEnv } from '../../src/bridge.ts'
 import { waitForChildExit } from '../../src/bridge/process.ts'
 import { type AcpAgentDef, type AcpEvent, type AgentCatalogResult, type ChatSessionView, type StreamChunk } from '../../src/protocol.ts'
 import { AcpError, dispatchRpc, EventHub } from '../../src/impl.ts'
-import { def, hostLoopTurn, isAlive, killTestProcessTree, until } from './harness.ts'
+import { def, hostLoopTurn, isAlive, isolateStateDir, killTestProcessTree, until } from './harness.ts'
 
 /**
  * A1: `codebuddy` is a CONNECTION-level single-session agent (one `session/new`
@@ -17,6 +17,8 @@ import { def, hostLoopTurn, isAlive, killTestProcessTree, until } from './harnes
  * transcript per child, and every teardown scoped to its own bridge.
  */
 describe('A1: codebuddy runs one agent process per conversation', () => {
+  // A forced stall here writes a failure report; the state dir comes from the ENVIRONMENT, not the manager's config path. See `isolateStateDir`.
+  afterAll(isolateStateDir())
   const codebuddy = (env: Record<string, string> = {}, extra: Partial<AcpAgentDef> = {}): AcpAgentDef => ({
     ...def,
     id: 'codebuddy',

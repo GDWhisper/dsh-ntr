@@ -31,6 +31,7 @@ import type { SubagentDetailState } from "./store/subagent.ts"
 import { isSubagentDowngrade, subagentKey } from "./store/subagent.ts"
 import { AgentAdminService } from "./store/agent-admin.ts"
 import { CatalogService } from "./store/catalog.ts"
+import { DiagnosticsClientService } from "./store/diagnostics.ts"
 import { ChatChoiceService } from "./store/chat-choice.ts"
 import { ChatSessionsService } from "./store/chat-sessions.ts"
 import { LogService } from "./store/log.ts"
@@ -145,7 +146,7 @@ export class AcpStore {
   private readonly saveBannersService: SaveBannersService
   private readonly agentAdminService: AgentAdminService
   private readonly chatChoiceService: ChatChoiceService
-  private readonly chatSessionsService: ChatSessionsService
+  private readonly chatSessionsService: ChatSessionsService; private readonly diagnosticsService: DiagnosticsClientService
 
   constructor(private readonly rpc: RpcCall, private readonly locale: (zh: string, en: string) => string) {
     const call = <T>(endpoint: string, payload: unknown = {}): Promise<T> => this.call<T>(endpoint, payload)
@@ -221,6 +222,7 @@ export class AcpStore {
       // through the same one.
       writeChoice: (dshSessionId, update, agentId) => this.chatChoiceService.writeChoice(dshSessionId, update, agentId),
     })
+    this.diagnosticsService = new DiagnosticsClientService({ call, label, flashError })
   }
 
   /**
@@ -1142,6 +1144,11 @@ export class AcpStore {
   markLogsRead(): void {
     if (this.state.logUnread === 0) return
     this.mutate({ logUnread: 0 })
+  }
+
+  /** Failure diagnostics (see `DiagnosticsClientService`). ONE accessor, because this facade is under the line-count ratchet. */
+  get diagnostics(): DiagnosticsClientService {
+    return this.diagnosticsService
   }
 
   private flashError(error: unknown): void {

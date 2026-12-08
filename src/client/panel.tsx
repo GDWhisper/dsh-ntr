@@ -26,6 +26,7 @@ import type { AcpStore } from './store.ts'
 import type { DetectedAgentInfo } from '../protocol.ts'
 import { ApprovalDeadlinesCard } from './panel/approval-deadlines-card.tsx'
 import { AgentRow } from './panel/agent-row.tsx'
+import { DiagnosticsCard } from './panel/diagnostics-card.tsx'
 import { IdleReleaseCard } from './panel/idle-release-card.tsx'
 import { PermissionMirrorCard } from './panel/permission-mirror.tsx'
 import { PluginUpdateBadge, PluginUpdateCard, updateCardVisible } from './panel/plugin-update.tsx'
@@ -440,6 +441,7 @@ export function AcpSettingsSection(props: WithStore) {
             )}
         </section>
       )}
+      {page === 'logs' && <DiagnosticsCard acp={acp} />}
       <footer className="dwa-health">
         <div className="dwa-health-status">
           <span className="dwa-dot" style={{ background: ui.stream === 'live' ? 'var(--ntr-success)' : ui.stream === 'down' ? 'var(--ntr-danger)' : 'var(--ntr-muted)' }} />

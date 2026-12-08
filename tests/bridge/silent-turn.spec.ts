@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { AcpLlmAdapter, BridgeManager } from '../../src/bridge.ts'
 import { type AcpEvent, type ChatTranscriptView, type StreamChunk } from '../../src/protocol.ts'
 import { dispatchRpc, EventHub } from '../../src/impl.ts'
-import { def, hostLoopTurn, settleTranscript } from './harness.ts'
+import { def, hostLoopTurn, isolateStateDir, settleTranscript } from './harness.ts'
 
 describe('a silent turn is force-finalized and the next message recovers (isolated manager)', () => {
   // Windows are small (the suite would take minutes at the ten-minute
@@ -76,6 +76,10 @@ describe('a silent turn is force-finalized and the next message recovers (isolat
     const seam = manager as unknown as { bridges: Map<string, { releaseAll(reason: string): void }> }
     for (const bridge of seam.bridges.values()) bridge.releaseAll('test teardown')
   }
+
+  // This suite force-finalizes ~18 turns, and every one now writes a diagnostics
+  // report; without the redirect they would land in the developer's real profile.
+  afterAll(isolateStateDir())
 
   afterAll(async () => {
     await noLoadManager.shutdownAll()
@@ -241,6 +245,16 @@ describe('a silent turn is force-finalized and the next message recovers (isolat
       expect(notices[0].text).toContain('the next message starts a new ACP session')
       expect(notices[0].text).not.toContain('does not support session resume')
       expect(notices[0].text).not.toContain('restart the agent and resume the session')
+      // The silence facts a maintainer needs: WHEN it went quiet (the timestamp
+      // to line up against the agent's own log) and whether a tool was running
+      // (which separates "the agent stopped talking" from "a tool hung").
+      expect(notices[0].text).toContain('Last sign of life was at')
+      expect(notices[0].text).toContain('No tool call was in flight')
+      // The pointer to the report EXISTS only when one was written. This turn
+      // writes one, so the promise must be there — and it must not be the
+      // empty-directory variant.
+      expect(notices[0].text).toContain('Copy diagnostics has the full report')
+      expect(notices[0].text).not.toContain('Press Copy diagnostics')
     }
   }, 15_000)
 

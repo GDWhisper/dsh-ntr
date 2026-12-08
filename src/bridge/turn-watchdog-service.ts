@@ -32,6 +32,14 @@ export interface TurnWatchdogHost {
   currentTuning(): Required<BridgeTuning>
   /** Rewrite `agents.json` after a session's burst aggregate changed. */
   persistAgents(): void
+  /**
+   * Persist the evidence behind a force-finalized turn (see `recordFailureDiagnostics`).
+   *
+   * Fires BEFORE the turn is settled, so the snapshot still sees the stalled
+   * state: a settled session has already dropped its open tools and the frames
+   * that would explain the silence. Optional so a test double can omit it.
+   */
+  recordFailure?(input: { agentId: string; sessionId?: string; message: string; code?: string }): string | undefined
 }
 
 export class TurnWatchdogService {
@@ -158,6 +166,25 @@ export class TurnWatchdogService {
         // back by `settle` (lock released, session closed), so the notice must
         // not promise a resume that will not happen.
         const willRollback = live !== undefined && live.session.provisionalLock === true && !live.sawVisibleBlock
+
+        // WRITE THE EVIDENCE BEFORE THE VIEW IS DISTURBED. "No activity" names
+        // no cause by construction: everything that WOULD explain it is on the
+        // host (the agent's stderr, the frames behind the silence), and none of
+        // it was reachable once the turn closed. Recording here means the user
+        // can still hand over a report after the fact — and the report is what
+        // turns "it failed" into an answerable question.
+        let reportName: string | undefined
+        try {
+          reportName = this.host.recordFailure?.({
+            agentId: session.agentId,
+            sessionId: session.sessionId,
+            message,
+            code: 'INACTIVITY_TIMEOUT',
+          })
+        } catch {
+          // Diagnostics must never turn a stalled turn into a crashed host.
+        }
+
         if (live !== undefined) live.settle({ kind: 'error', message, code: 'INACTIVITY_TIMEOUT' })
         else bridge.finalizeTurn(session, turnGen, message)
         // What the next message can do depends on the capability the agent
@@ -168,11 +195,27 @@ export class TurnWatchdogService {
           : capabilities?.loadSession === true
             ? 'The next message will restart the agent and resume the session.'
             : 'The next message will reset the ACP session; this agent does not support session resume.'
+        // The fact a maintainer needs first is WHEN the silence began: it is the
+        // timestamp to line up against the agent's own log, and the one thing
+        // the turn error never carried.
+        const lastActivity = session.lastAgentActivityAt
+        const silence = Number.isFinite(lastActivity) && lastActivity > 0
+          ? ` Last sign of life was at ${new Date(lastActivity).toISOString()}.`
+          : ''
+        const tools = session.activeToolCalls.size === 0
+          ? ' No tool call was in flight.'
+          : ` ${String(session.activeToolCalls.size)} tool call(s) were still open.`
+        // Promise a report ONLY when one was actually written: telling a user to
+        // go copy a report that does not exist is the dead end this feature
+        // exists to remove.
+        const report = reportName === undefined
+          ? ' Press Copy diagnostics in Settings → Logs to send the details to whoever is helping.'
+          : ' Settings → Logs → Copy diagnostics has the full report.'
         this.host.hub.broadcast({
           type: 'agent/notice',
           agentId: session.agentId,
           level: 'error',
-          text: `${message} ${next} If another conversation is still using the agent, the next send may be refused until that turn finishes.`,
+          text: `${message}.${silence}${tools} ${next} If another conversation is still using the agent, the next send may be refused until that turn finishes.${report}`,
         })
       }
     }

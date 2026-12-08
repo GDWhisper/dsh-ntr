@@ -83,6 +83,7 @@ import { PersistenceService } from './persistence-service.ts'
 import { SkillsService } from './skills-service.ts'; import { AgyUsageService } from './agy-usage-service.ts'; import { SessionBootService } from './session-boot-service.ts'
 import { describeError } from './errors.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
+import { DiagnosticsFacade } from './diagnostics-facade.ts'
 import type { ChildPromptAdmission } from '../impl/interop-contract.ts'
 import type { AgentMessageForward } from './agent-message-forward.ts'
 import { AcpChildTurnWatchdog } from './acp-child-watchdog.ts'
@@ -129,6 +130,8 @@ export class BridgeManager {
   private readonly persistence: PersistenceService
   /** `agent/skills` answers (see `SkillsService`): the per-agent + workspace scan cache. */
   private readonly skills: SkillsService
+  /** Failure diagnostics (see `DiagnosticsFacade`): the settings page's snapshot and its bounded retained reports. */
+  private readonly diagnostics: DiagnosticsFacade
   /**
    * Tuning in force, defaults applied. The approval deadline and the idle
    * window are rewritten IN PLACE by `SettingsService` (through the host's
@@ -325,6 +328,12 @@ export class BridgeManager {
           })
       },
     })
+    // Failure diagnostics (see `DiagnosticsFacade`), built BEFORE the watchdog: that one auto-writes a report when it force-finalizes a turn.
+    this.diagnostics = new DiagnosticsFacade({
+      defs: () => this.defsMap.values(), sessions: () => this.registry.sessions(), tuning: () => this.tuning,
+      // Resolve by SESSION: an isolated agent runs one process per scope, so the agent id alone does not name the process that served a failed session.
+      bridgeOwning: ({ agentId, sessionId }) => this.bridgeOwning(agentId, sessionId), version: () => this.pluginVersion(),
+    })
     // The turn watchdog / turn-stream index cluster (see `TurnWatchdogService`)
     // owns the controller index and the stall scan timer. Every capability
     // arrives as a closure, so the service never imports this module; the
@@ -335,6 +344,7 @@ export class BridgeManager {
       bridges: () => this.bridges.values(),
       currentTuning: () => this.tuning,
       persistAgents: () => this.persistence.persistAgents(),
+      recordFailure: input => this.diagnostics.recordFailure(input),
     })
     // The bridge registry / lifecycle cluster (see `BridgeRegistryService`)
     // owns the process table, the stop gate and the status aggregate. Every
@@ -855,6 +865,9 @@ export class BridgeManager {
   pluginVersion(): string {
     return this.settings.pluginVersion()
   }
+
+  /** Failure diagnostics (see `DiagnosticsFacade`). ONE accessor, because this file is under the line-count ratchet. */
+  get diagnosticsFacade(): DiagnosticsFacade { return this.diagnostics }
 
   /** Wire the built-in updater (host entry only; absent in pure tests). */
   setUpdateService(service?: UpdateService): void {
