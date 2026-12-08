@@ -172,6 +172,7 @@ export type {
 
 export type {
   AcpApprovalDeadlines,
+  AcpAutoDefaultAnswer,
   AcpDelegateAgentDefaults,
   AcpDelegatePolicy,
   AcpDelegateSettings,
@@ -182,6 +183,7 @@ export type {
   ApprovalDeadlinePatch,
   ApprovalDeadlinesResult,
   ApprovalDeadlinesSetPayload,
+  AutoDefaultResult,
   DelegateGuidance,
   DelegateResult,
   DelegateSetPayload,

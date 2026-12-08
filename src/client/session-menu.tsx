@@ -19,6 +19,7 @@ import {
   OPEN_SETTINGS_ITEM, REFRESH_CATALOG_ITEM, advancedOptions, boundSession, describeRoute,
   lockedAgentOf, menuFor, routeAgentId, selectorView,
 } from './session-controls.tsx'
+import { effectiveDefault } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM } from './thought-card.ts'
 
 /**
@@ -45,7 +46,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   // even when the host's bound-agent mirror or the plugin default says
   // otherwise — the menu must list ITS extras, not a stranger's.
   const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound, ui.chatPendingLock?.[sessionId])
-  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, ui.defaultAgent)
+  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, effectiveDefault(ui))
   const catalog = agentId === undefined ? undefined : ui.seatCatalogs[agentId]
   const served = agentId !== undefined
   useEffect(() => {
@@ -64,7 +65,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   const route = describeRoute(
     agents,
     bound,
-    lockedTo === undefined ? ui.defaultAgent : undefined,
+    lockedTo === undefined ? effectiveDefault(ui) : undefined,
     catalog,
     lockedTo ?? ui.chatBoundAgent[sessionId],
     choice,

@@ -300,12 +300,14 @@ describe('the conversation↔agent binding (no DSH model route)', () => {
     expect(bare.store.getSnapshot().defaultAgent).toBeUndefined()
 
     await store.setDefaultAgent('pi')
-    expect(calls.at(-1)).toEqual({ endpoint: 'default/agent-set', payload: { agentId: 'pi' } })
+    // The write is followed by a derived-route re-read (`default/agent-auto`), so
+    // assert on the write itself rather than "the last call".
+    expect(calls).toContainEqual({ endpoint: 'default/agent-set', payload: { agentId: 'pi' } })
     expect(store.getSnapshot().defaultAgent).toBe('pi')
 
     // Clearing is legal (the only way to remove a star).
     await store.setDefaultAgent(undefined)
-    expect(calls.at(-1)).toEqual({ endpoint: 'default/agent-set', payload: {} })
+    expect(calls).toContainEqual({ endpoint: 'default/agent-set', payload: {} })
     expect(store.getSnapshot().defaultAgent).toBeUndefined()
   })
 })

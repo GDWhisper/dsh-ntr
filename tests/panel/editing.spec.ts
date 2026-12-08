@@ -267,6 +267,38 @@ describe('AcpSettingsSection editing', () => {
     expect(screen.queryByRole('checkbox', { name: '允许在对话中委派 ACP 子智能体' })).toBeNull()
   })
 
+  it('clears the plugin default by pressing the「默认」badge itself', async () => {
+    const fixture = await mountPanel()
+    await click(screen.getByRole('button', { name: '管理 pi' }))
+    await click(screen.getByRole('button', { name: '设为默认智能体' }))
+    expect(payloads(fixture, 'default/agent-set')).toEqual([{ agentId: 'pi' }])
+    // The badge IS the un-set gesture: no second button exists beside it, and
+    // pressing it sends the EMPTY payload that clears the pointer.
+    const badge = screen.getByRole('button', { name: '取消 pi 的默认智能体身份' })
+    expect(within(badge).getByText('默认')).toBeDefined()
+    await click(badge)
+    expect(payloads(fixture, 'default/agent-set')).toEqual([{ agentId: 'pi' }, {}])
+    expect(fixture.store.getSnapshot().defaultAgent).toBeUndefined()
+    // With no explicit default the card says so instead of implying the user
+    // chose this agent — the fact has to be visible next to the gesture.
+    await click(screen.getByRole('button', { name: '设为默认智能体' }))
+    expect(screen.queryByText('未设默认，自动沿用上次使用的智能体')).toBeNull()
+  })
+
+  it('says which agent serves new NTR sessions while none is explicit', async () => {
+    // Start from "no explicit default", the only state this hint exists for.
+    const fixture = await mountPanel({ defaultAgentId: null })
+    expect(fixture.store.getSnapshot().defaultAgent).toBeUndefined()
+    // The host's derived answer is the FIRST configured agent (CodeBuddy here),
+    // so its card carries the reason; a collapsed card carries nothing.
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    const hint = screen.getByText('未设默认，自动选用名册中的第一个智能体')
+    // Collapsing keeps the body mounted (the panel preserves drafts), so the hint
+    // is hidden rather than unmounted — same contract as the other card bodies.
+    await click(screen.getByRole('button', { name: '收起 CodeBuddy' }))
+    expectHiddenButMounted(hint)
+  })
+
   it('persists the plugin default and appearance through their own RPCs', async () => {
     const fixture = await mountPanel()
     await click(screen.getByRole('button', { name: '管理 pi' }))

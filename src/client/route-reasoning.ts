@@ -54,6 +54,50 @@ export function modelOffersEffort(
   return reasoningForModel(catalog, modelValue)?.efforts.some(level => level.id === effort) ?? false
 }
 
+/**
+ * The default agent this page should route by: the user's EXPLICIT pick when one
+ * is set, otherwise the host's derived answer (the last-used agent, else the
+ * first configured one — see `AutoDefaultService`).
+ *
+ * Both halves come from the host, so the composer chip and the turn agree. Lives
+ * here (not in `session-controls.tsx`) because the store's own services need it
+ * too and must not import a component module. An older host half reports no
+ * derived answer, and this is then exactly `defaultAgent` — the previous
+ * behaviour of showing「选择 Agent」.
+ */
+export function effectiveDefault(
+  ui: { defaultAgent?: string; autoDefault?: { agentId?: string } },
+): string | undefined {
+  return ui.defaultAgent ?? ui.autoDefault?.agentId
+}
+
+/**
+ * The pick the composer should DISPLAY for a conversation that has not picked
+ * anything yet, derived from the host's auto-default answer.
+ *
+ * The host seeds exactly these values into the first turn (`overlayDisplayed`),
+ * so showing the catalog's own current model here would name one model while the
+ * turn ran another. Returns `undefined` whenever an explicit default exists or
+ * the derived answer carries no model / effort — then the catalog speaks.
+ */
+export function autoChoice(
+  ui: {
+    defaultAgent?: string
+    autoDefault?: { agentId?: string; modelId?: string; effort?: string }
+  },
+): { agentId: string; modelId?: string; effort?: string } | undefined {
+  const auto = ui.autoDefault
+  // An explicit default means the user chose this agent; the carried-over route
+  // belongs to the "nothing chosen" case only.
+  if (ui.defaultAgent !== undefined || auto?.agentId === undefined) return undefined
+  if (auto.modelId === undefined && auto.effort === undefined) return undefined
+  return {
+    agentId: auto.agentId,
+    ...(auto.modelId === undefined ? {} : { modelId: auto.modelId }),
+    ...(auto.effort === undefined ? {} : { effort: auto.effort }),
+  }
+}
+
 /** The choice half of an adapter model id (`agentId@choice`), or `undefined`. */
 export function modelValueOf(adapterModelId: string | undefined): string | undefined {
   if (adapterModelId === undefined) return undefined

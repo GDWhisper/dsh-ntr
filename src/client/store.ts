@@ -40,9 +40,10 @@ import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
-import type { AcpApprovalDeadlines, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswers, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
+import type { AcpApprovalDeadlines, AcpAutoDefaultAnswer, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswers, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
 import { DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
+import { effectiveDefault } from './route-reasoning.ts'
 
 interface Listener { (): void }
 
@@ -438,12 +439,16 @@ export class AcpStore {
   /** Snapshot refresh used on panel open and after a stream outage. */
   async resync(): Promise<void> {
     try {
-      const [{ agents }, { sessions }, defaultAgentInfo, detectResult, presetResult, tagHaloResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult] = await Promise.all([
+      const [{ agents }, { sessions }, defaultAgentInfo, autoDefaultInfo, detectResult, presetResult, tagHaloResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult] = await Promise.all([
         this.call<{ agents: AgentView[] }>('agents/list'),
         this.call<{ sessions: SessionView[] }>('sessions/list'),
         // The plugin's OWN default ACP agent — a plugin-private id, not a DSH
         // model route (see `defaultAgent` on the host half).
         this.call<{ agentId?: string }>('default/agent').catch(() => ({} as { agentId?: string })),
+        // What a conversation with NO explicit default runs on, and why. Absent
+        // on an older host half, which leaves `autoDefault` undefined and the
+        // panel's auto block unrendered.
+        this.call<{ auto?: AcpAutoDefaultAnswer }>('default/agent-auto').catch(() => ({} as { auto?: AcpAutoDefaultAnswer })),
         this.call<{ agents: DetectedAgentInfo[] }>('agents/detect').catch(() => null),
         // `null` (host without a preset roster) hides the panel block.
         this.call<{ preset: AcpPresetStatus | null }>('preset/status').catch(() => null),
@@ -481,6 +486,7 @@ export class AcpStore {
         agentsLoaded: true,
         sessions,
         defaultAgent: defaultAgentInfo?.agentId,
+        autoDefault: autoDefaultInfo?.auto,
         detectedAgents,
         preset: presetResult?.preset ?? undefined,
         tagHalo: tagHaloResult?.halo ?? { ...DEFAULT_TAG_HALO },
@@ -758,12 +764,13 @@ export class AcpStore {
       const live = this.state.chatSessions[0]
       if (live !== undefined) return live.agentId
     }
-    // The lock outlives the session: after the first turn it is the durable
-    // answer even when the ACP session is gone.
+    // The lock outlives the session: after the first turn it is the durable answer
+    // even when the ACP session is gone. `effectiveDefault` covers no explicit
+    // default — that answer gates the `/` menu's commands and skills.
     return this.state.chatLockedAgent[dshSessionId]
       ?? this.state.chatBoundAgent[dshSessionId]
       ?? this.state.chatChoice[dshSessionId]?.agentId
-      ?? this.state.defaultAgent
+      ?? effectiveDefault(this.state)
   }
 
   // ---- The `/` menu's ACP rows (implementation: store/skills.ts) ----
@@ -1015,14 +1022,16 @@ export class AcpStore {
   }
 
   /**
-   * Set the plugin's OWN default ACP agent (the panel's ★ gesture): which agent
-   * an ACP-mode conversation starts on. Plugin-private state — the host keeps it
-   * in its own agent registry file, and nothing here touches DSH's model
-   * selection (see docs/acp-convergence.md §2.2).
+   * Set the plugin's OWN default ACP agent (the panel's ★ gesture). Plugin-private
+   * state in the agent registry file; nothing here touches DSH's model selection
+   * (see docs/acp-convergence.md §2.2).
    */
   async setDefaultAgent(agentId: string | undefined): Promise<void> {
     return this.agentAdminService.setDefaultAgent(agentId)
   }
+
+  /** Re-read the derived default route (no host frame announces a turn changing it). */
+  async refreshAutoDefault(): Promise<void> { return this.agentAdminService.refreshAutoDefault() }
 
   // ---- Settings writes (implementation: store/settings.ts) ----
 

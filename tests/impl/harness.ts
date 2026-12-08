@@ -37,6 +37,7 @@ export function fakeManager(): AcpManager & { calls: Array<[string, unknown]> } 
     sessions: () => [],
     stopAgent: async id => { calls.push(['stop', id]) },
     defaultAgent: () => 'mock',
+    autoDefaultAgent: () => ({ agentId: 'sim', source: 'last-used' as const, modelId: 'sim@fast', effort: 'high' }),
     setDefaultAgent: async id => { calls.push(['setDefaultAgent', id]) },
     tagHalo: () => ({ mode: 'breath', speed: 'slow' }),
     setTagHalo: async halo => { calls.push(['setTagHalo', halo]) },

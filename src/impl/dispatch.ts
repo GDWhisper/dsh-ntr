@@ -51,6 +51,11 @@ export interface AcpManager {
    * docs/acp-convergence.md §2.2).
    */
   defaultAgent?(): string | undefined
+  /**
+   * The derived route for a conversation with no explicit default: the
+   * last-used agent (+ its model / effort), else the first configured agent.
+   */
+  autoDefaultAgent?(): { agentId?: string; source: 'last-used' | 'first-available' | 'none'; modelId?: string; effort?: string }
   /** Set (or clear, with `undefined`) the default ACP agent. */
   setDefaultAgent?(agentId: string | undefined): Promise<void>
   /** The agent tag's halo preference (composer display, plugin-private). */
@@ -699,6 +704,12 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
         // retired (see docs/acp-convergence.md §3 batch 1). The endpoint is
         // named for what it actually is.
         return ok({ agentId: manager.defaultAgent?.() })
+      case 'default/agent-auto':
+        // What a conversation with NO explicit default runs on, and where that
+        // answer came from — the panel says "自动选择：X" from this instead of
+        // implying the user picked X. Absent on an older host half: no auto
+        // block renders, and the composer keeps its previous behaviour.
+        return ok({ auto: manager.autoDefaultAgent?.() })
       case 'default/agent-set': {
         const agentId = optionalStr(body, 'agentId', 64)
         await manager.setDefaultAgent?.(agentId)

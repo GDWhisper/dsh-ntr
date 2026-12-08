@@ -4,7 +4,7 @@
  * (split plan P3a), which re-exports it unchanged.
  */
 
-import type { AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
+import type { AcpAutoDefaultAnswer, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
 import type { PendingPermission } from "./permission.ts"
@@ -112,6 +112,15 @@ export interface UiState {
    * one is global to every mode, and nothing in this bundle writes it.
    */
   defaultAgent?: string
+  /**
+   * What a conversation runs on when {@link defaultAgent} is UNSET, plus where
+   * that answer came from (last-used agent, else the first configured one).
+   *
+   * Kept separate from `defaultAgent` on purpose: the panel's「默认」badge means
+   * "the user picked this", so a derived fallback must never be folded into it.
+   * `undefined` means an older host half that answers no such endpoint.
+   */
+  autoDefault?: AcpAutoDefaultAnswer
   detectedAgents: DetectedAgentInfo[]
   detecting: boolean
   /**

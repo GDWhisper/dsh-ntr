@@ -106,7 +106,7 @@
    - 老宿主不在 preStep 固定路由，才把解析出的请求改写成绑定指向的 `acp/<agent>`。
    - 注册 `{ prepend: true }`：waterfall 外层后执行，其返回值才是 driver 看到的；harness 自己的 `installModelSelection` 先注册，只有最外层能让绑定赢。
    - 改写丢掉继承的 `reasoningEffort`：那是别的路由的 effort，agent 的思考等级走插件自己的轴，外来 effort 还会撞 adapter 校验。
-   - 无绑定的会话回落插件默认 agent；连默认 agent 都没有就不改写（部署默认照旧）。
+   - 无绑定的会话回落 `routeBindingRegistry().defaultModel`（宿主发布的 `resolvedDefaultAgent`：显式默认 ?? 上次使用的 agent / 名册第一个，见 §6）；连它都没有就不改写（部署默认照旧）。
    - 绑定注册表经 `globalThis[Symbol.for('dsh-ntr.acp-binding')]` 跨模块实例共享（guard 由 Loader 独立加载，import 不共享）。`ACP_ROUTE_BINDING_KEY`（`src/bridge/registries.ts`）与 guard 的 `BINDING_KEY` 是手拷贝，`tests/register.spec.ts` 断言两侧看到同一个注册表。
 3. **adapter 自己的复查**（`BridgeManager.streamPrompt`）
    - driver 仍带来旧 agent id（旧 header 回放、guard 未挂载）时，`conversationRouteModel` 的绑定 model 串优先。
@@ -184,11 +184,12 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 
 ## 6. 默认 agent
 
-- 插件自己的默认 agent 是**插件私有状态**：`defaultAgentId`，存在 `~/.dsh/dsh-ntr/agents.json`，RPC `default/agent` / `default/agent-set`，面板 ★。删除 agent 必须同时清空该指针。
+- 插件自己的默认 agent 是**插件私有状态**：`defaultAgentId`（显式值），存在 `~/.dsh/dsh-ntr/agents.json`，RPC `default/agent` / `default/agent-set`，面板「默认」徽标（悬浮变「取消默认」，点击即清除）。删除 agent 必须同时清空该指针。
+- **没有显式默认时的回落路线只由宿主算一次**（`AutoDefaultService`）：最近一次 ACP 回合的 agent + 它的 model / effort，从没跑过则取名册第一个；记录落 `agents.json` 的 `lastUsedAgent`，写点在 `streamPrompt` 的路由定稿处（会话 model / effort 已落定），委派子会话不写。`SettingsService.resolvedDefaultAgent()`（显式 ?? 自动）是唯一答案，`BridgeManager.syncDefaultRoute()` 是 `routeBindingRegistry().defaultModel` 的唯一写者（默认变更 / `noteUsed` / 增删 agent / 构造末尾都要调），浏览器侧同读 `effectiveDefault(ui)` / `autoChoice(ui)`。详见 [state.md §3.0](./state.md)。
 - 它只决定「新会话默认选哪个 agent」，与 DSH 的全局默认模型无关。插件**不主动**碰宿主的模型目录与默认模型：不读 `modelDirectories`、不走 `session/selectModel`；唯一的模型层写入是 guard 用 `agent.model.select()` 记会话路由。两处**被动**接缝是例外，都只做「别让别人的选择改掉全局状态」：
   - `AcpLlmAdapter.listModels('acp')` 在 agent 显式 opt-in（`nativeVisible`）后广告它的变体，让宿主原生选择器与其它插件看得见。advisory，路由从不读它（[state.md §4](./state.md)）。
   - `src/agent-default-model.ts`（`dsh-ntr/agent-default-model`）包住宿主 `AgentDefaultModelConfig.saveSelection`：宿主自己的 `session/select-model` 照例会写全局默认模型，而那是进程级且不分模式，一次原生选中 ACP 行会把所有新模式对话的默认模型改掉。该行只加一个 `provider === 'acp'` 即 no-op 的分支，其余原样委托，`currentSelection()` 与整条保存路径仍是宿主自己的。
-- 没有绑定、没有 pick、没有默认 agent 时，`routeAgentId` 返回 `undefined`。那是一个答案，不是待填的洞：芯片**严禁**借 `agents[0]?.id` 填一个名字，否则芯片上写着某个 agent 而没有任何消息会送到它那里。
+- 名册为空（连回落都没有）时 `routeAgentId` 返回 `undefined`。那是一个答案，不是待填的洞：芯片**严禁**借 `agents[0]?.id` 填一个名字，否则芯片上写着某个 agent 而没有任何消息会送到它那里。有回落答案时芯片显示的是**宿主真会路由到的那个** agent，不是借来的名字。
 
 ## 7. agent 锁定
 

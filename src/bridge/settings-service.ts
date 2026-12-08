@@ -82,6 +82,8 @@ export interface SettingsBridge {
 export interface SettingsHost {
   /** Whether an agent id is configured this boot (filters a stale default). */
   hasAgent(agentId: string): boolean
+  /** The derived fallback route when no explicit default is set. */
+  autoDefaultAgent(): string | undefined
   /** The live bridges a hot settings write must reach, in bridge order. */
   bridges(): Iterable<SettingsBridge>
   /** The tuning object currently in force (owned by the manager). */
@@ -352,8 +354,21 @@ export class SettingsService {
     }
     this.defaultAgentId = agentId
     this.host.persistAgents()
-    // The request-path rewrite falls back to it for never-bound conversations.
-    routeBindingRegistry().defaultModel = agentId
+    // The route publish is NOT done here: `BridgeManager.syncDefaultRoute` is the
+    // single writer of `routeBindingRegistry().defaultModel` (it owns the derived
+    // half this write cannot see), and its `setDefaultAgent` calls this method.
+  }
+
+  /**
+   * The route a never-bound conversation starts on: the EXPLICIT default when
+   * the user set one, otherwise the derived answer.
+   *
+   * Both the guard's rewrite (`routeBindingRegistry().defaultModel`) and the
+   * composer chip read this ONE answer, so "what the chip shows" and "what the
+   * turn runs on" cannot drift.
+   */
+  resolvedDefaultAgent(): string | undefined {
+    return this.defaultAgent() ?? this.host.autoDefaultAgent()
   }
 
   /**
