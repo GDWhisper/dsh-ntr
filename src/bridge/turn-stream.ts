@@ -7,6 +7,7 @@ import {
   compactCompletionLine,
   describeUnhandledUpdate,
   formatCompactionNotification,
+  isChildSessionUpdate,
   isFinalToolCallStatus,
   updateContentToText,
   type AcpToolCallSnapshot,
@@ -211,16 +212,31 @@ export function hasPendingBackgroundWork(
     }
   }
   // Observational subagent adapters (agy, OpenCode, …): pin within silence windows.
+  const now = Date.now()
   const facts = session.subagentFacts
   if (facts !== undefined) {
-    const now = Date.now()
     for (const map of facts.values()) {
       for (const d of map.values()) {
         if (d.terminal === undefined && dispatchWithinWindows(d, dispatchSilenceMs, openToolCeilingMs, now)) return true
       }
     }
   }
-  return (activeDrain(session.drains)?.lastActivityAt ?? Number.NEGATIVE_INFINITY) >= Date.now() - ambientStaleMs
+  const shells = session.backgroundShells
+  if (shells !== undefined) {
+    for (const startedAt of shells.values()) {
+      if (now - startedAt <= dispatchSilenceMs) return true
+    }
+  }
+  if (session.backgroundBusyAt !== undefined && now - session.backgroundBusyAt <= ambientStaleMs) return true
+  const report = session.backgroundReport
+  if (report !== undefined && report.requestId === undefined && !report.delivered) {
+    if (report.openToolCalls.size > 0
+      ? (openToolCeilingMs <= 0 || now - report.firstAt <= openToolCeilingMs)
+      : (now - report.lastAt <= ambientStaleMs)) {
+      return true
+    }
+  }
+  return (activeDrain(session.drains)?.lastActivityAt ?? Number.NEGATIVE_INFINITY) >= now - ambientStaleMs
 }
 
 /**
@@ -299,6 +315,8 @@ export function expireAmbientDrain(session: LiveSession): void {
 export function clearAmbientState(session: LiveSession): void {
   if (session.backgroundReport?.timer !== undefined) clearTimeout(session.backgroundReport.timer)
   session.backgroundReport = undefined
+  session.backgroundShells?.clear()
+  session.backgroundBusyAt = undefined
   session.drains = undefined
   session.quotaRefusal = undefined
   // The Antigravity late-output state is transient too: a replay record only
@@ -2102,7 +2120,7 @@ export class TurnStreamController {
 
   /** Capture live answer text even when a card boundary parks it for replay. */
   private noteLiveAnswer(update: Record<string, unknown>): void {
-    if (update.sessionUpdate !== 'agent_message_chunk' || codebuddyMetaOf(update)?.parentToolCallId !== undefined || this.isAmbientOwned(update)) return
+    if (update.sessionUpdate !== 'agent_message_chunk' || isChildSessionUpdate(update) || this.isAmbientOwned(update)) return
     const text = chunkTextOf(update.content)
     if (text === '') return
     const answer = this.turnAnswerText + text
@@ -2233,10 +2251,8 @@ export class TurnStreamController {
   /** Learn this turn's own CodeBuddy request id from the first update naming one. */
   private noteTurnRequestId(update: Record<string, unknown>): void {
     if (this.turnRequestId !== undefined) return
+    if (isChildSessionUpdate(update)) return
     const meta = codebuddyMetaOf(update)
-    // A detached worker's update names A WORKER, never this turn: adopting it
-    // would let the worker's own turn pass as the session's answer.
-    if (meta?.parentToolCallId !== undefined) return
     // While a hold runs, the only ids this turn owns are the drain ids it
     // accepted (see `BackgroundHold.acceptedIds`) — and those belong to the
     // background run, never to a second "own turn id" that would outlive the
@@ -2274,11 +2290,10 @@ export class TurnStreamController {
   private isForeignAmbientText(update: Record<string, unknown>): boolean {
     const meta = codebuddyMetaOf(update)
     const requestId = meta?.requestId
-    // A detached worker's own turn is never this session's answer, whichever
+    // A detached worker's / child session's own turn is never this session's answer, whichever
     // turn is on air (the fold-level guard lives in `foldInto` as well, for
-    // the replay paths that never ask this question). This includes a worker
-    // update that also names a drain id: its prose is the WORKER's.
-    if (meta?.parentToolCallId !== undefined) return true
+    // the replay paths that never ask this question).
+    if (isChildSessionUpdate(update)) return true
     // A detached-worker hold owns the drain phase: any run it accepted (the
     // response's id, an announcement that named a different one) is this
     // turn's answer, and every OTHER id is background noise — whatever the
@@ -2323,7 +2338,7 @@ export class TurnStreamController {
     // the user can read them) and the shared tool-output registry still sees
     // the call, but nothing reaches this turn's message and no card opens for
     // the host to execute. This applies to EVERY turn, not just a hold.
-    if (codebuddyMetaOf(update)?.parentToolCallId !== undefined) {
+    if (isChildSessionUpdate(update)) {
       this.noteToolRecord(update)
       return true
     }

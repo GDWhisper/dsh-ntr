@@ -41,11 +41,11 @@
  */
 import type { AcpEvent, AcpDelegateAgentDefaults, AcpDelegatePolicy, AcpDelegateAsyncOutput, AcpStartSessionOpts, DelegateGuidance } from '../protocol.ts'
 import { DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
-import { isAbsolutePath, planDelegateEffort, planDelegateModeAndModel, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
+import { isAbsolutePath, isChildSessionUpdate, planDelegateEffort, planDelegateModeAndModel, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
 import type { DelegateAgentDoc, DelegateChoiceSet, DelegateChoiceWrite, DelegateLiveOptions } from '../impl.ts'
 import { isSingleSessionProtocolAgent } from './identity.ts'
 import { describeError } from './errors.ts'
-import { chunkTextOf, codebuddyMetaOf } from './turn-stream.ts'
+import { chunkTextOf } from './turn-stream.ts'
 
 // The policy shape is authoritative in protocol/ui.ts (one definition for the
 // service, LiveSession, the RPC seam and the manager); re-exported so the
@@ -732,14 +732,14 @@ export class AcpDelegateService {
       silenceTimer = setTimeout(() => { settle('timed-out') }, config.timeoutMs)
     }
     // Shared by the live fold and the transcript fallback: seq dedupe, skip
-    // the agent's OWN subagent prose (parentToolCallId), accumulate in full.
+    // the agent's OWN subagent prose (CodeBuddy parentToolCallId / OpenCode child-session), accumulate in full.
     const collect = (seq: number, update: unknown): void => {
       if (seenSeq.has(seq)) return
       seenSeq.add(seq)
       if (typeof update !== 'object' || update === null) return
       const row = update as Record<string, unknown>
       if (row.sessionUpdate !== 'agent_message_chunk') return
-      if (codebuddyMetaOf(update)?.parentToolCallId !== undefined) return
+      if (isChildSessionUpdate(update)) return
       const chunk = chunkTextOf(row.content)
       if (chunk === '') return
       text += chunk

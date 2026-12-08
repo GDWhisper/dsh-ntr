@@ -37,4 +37,6 @@
 
 `src/bridge/subagent-adapter.ts` · `SubagentFactAdapter` 收敛为五个动词：`label`（身份）、`recognize`（wire→记录）、`observe`（生命周期→状态 / 活动 / 后台轮询）、`activeWork`（空闲释放贡献）、`detail`（按需读），外加共享 `terminalize` / `prune` / `disarm` 清理接缝。
 
+- **OpenCode 父会话后段输出、后台 shell 与子会话隔离**：① `parseOpenCodeShellId` 把后台 `bash`/`shell` 返回的 `sh_...` 记入 `LiveSession.backgroundShells` 钉住空闲释放，直到 `opencode.db` 合成消息或 `clearAmbientState` 清除；② `src/impl/content.ts` · `isChildSessionUpdate` 统一识别 `_meta["opencode/child-session"]` 与 `<ses_...>:` 前缀帧（以及 CodeBuddy `parentToolCallId`），由主对话流、`LiveToolCallIndex` 及通用空闲 collect 共同排除，避免子代理内部调用混入主气泡/卡片；③ `OpenCodeLateOutputService`（`src/bridge/opencode-late-output.ts`）通过 `readOpenCodeParentBaseline` / `readOpenCodeParentUpdates` 只读跟踪父会话后续唤醒，逐轮即时投递并保持 armed、`echoGuard: false`、`time_busy > time_idle` 时由 `LiveSession.backgroundBusyAt` 保活；DB 缺失时 `SubagentHost.isExternalLateOutputWatching` 放行，回落 `SubagentService.trackGenericIdleUpdate` 通用空闲 wire 兜底。
+
 相关：[docs/plan/implicit-state-machines.md](../docs/plan/implicit-state-machines.md) 系统治理隐式状态积累；[docs/plan/antigravity-subagent-panel.md](../docs/plan/antigravity-subagent-panel.md) 是 agy 事实源的设计与证据；[docs/plan/backlog/acp-subagent-native-visibility.md](../docs/plan/backlog/acp-subagent-native-visibility.md) 记录 OpenCode 适配与混合目录同屏。

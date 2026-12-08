@@ -48,7 +48,7 @@ describe('LiveToolCallIndex', () => {
     }])).toBe(true)
     expect(index.get('dsh-1', 'c2', owners)?.rawInput).toBe('git status')
 
-    // Detached worker updates (`codebuddy.ai/parentToolCallId`) must not populate or evict chat live tools.
+    // Detached worker updates (`codebuddy.ai/parentToolCallId`) and OpenCode child updates must not populate or evict chat live tools.
     expect(index.foldBatch('acp-1', [{
       update: {
         sessionUpdate: 'tool_call',
@@ -57,7 +57,24 @@ describe('LiveToolCallIndex', () => {
         _meta: { 'codebuddy.ai/parentToolCallId': 'dispatch-1' },
       },
     }])).toBe(false)
+    expect(index.foldBatch('acp-1', [{
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'c1',
+        title: 'OPENCODE META CHILD',
+        _meta: { 'opencode/child-session': { id: 'ses_child_1' } },
+      },
+    }])).toBe(false)
+    expect(index.foldBatch('acp-1', [{
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'ses_child_1:call_inner',
+        title: 'OPENCODE PREFIX CHILD',
+        status: 'in_progress',
+      },
+    }])).toBe(false)
     expect(index.get('dsh-1', 'c1', owners)?.title).toBe('Run tests')
+    expect(index.get('dsh-1', 'ses_child_1:call_inner', owners)).toBeUndefined()
   })
 
   it('evicts oldest calls and sessions at bounded LRU caps and isolates across dshSessionId', () => {

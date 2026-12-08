@@ -65,6 +65,7 @@ import {
 } from './agy-failure.ts'
 import { DEFAULT_TUNING } from './tuning.ts'
 import { AgyLateOutputService } from './agy-late-output.ts'
+import { OpenCodeLateOutputService } from './opencode-late-output.ts'
 import { agyStoreRoot, isAntigravityAgent } from './agy-transcript.ts'
 import { ArchiveReleaseService } from './archive-release-service.ts'
 import { AgentBridge } from './agent-bridge.ts'
@@ -212,9 +213,10 @@ export class BridgeManager {
     }
   }
 
-  /** Start watching a closed chat turn's transcript (see `AgyLateOutputService.arm`). */
+  /** Start watching a closed chat turn's transcript / DB (`AgyLateOutputService` / `OpenCodeLateOutputService`). */
   armLateOutputWatch(session: LiveSession, closedAt: number): void {
     this.lateOutput.arm(session, closedAt)
+    this.openCodeLateOutput.arm(session, closedAt)
   }
 
   /**
@@ -405,6 +407,7 @@ export class BridgeManager {
       sessions: () => this.registry.sessions(),
       persistAgents: () => this.persistence.persistAgents(),
       ambientTuning: () => this.ambientTuning,
+      isExternalLateOutputWatching: session => this.lateOutput.isWatching(session) || this.openCodeLateOutput.isWatching(session),
     })
     this.subagents.registerAdapter(ctx => createAgySubagentAdapter({
       isAgent: def => (lateOutputProbe === undefined ? isAntigravityAgent(def) : lateOutputProbe.isAgent(def)),
@@ -440,6 +443,17 @@ export class BridgeManager {
         defOf: agentId => this.defsMap.get(agentId),
         isBusy: session => session.running || hasPromptSlot(session),
         deliver: (session, text, thought, failure) => failure === true ? this.subagents.deliverLateFailure(session, text) : this.subagents.deliverLateReport(session, text, thought),
+      },
+    })
+    this.openCodeLateOutput = new OpenCodeLateOutputService({
+      dbPath: def => openCodeDbPath(def),
+      tuning: () => this.tuning,
+      host: {
+        defOf: agentId => this.defsMap.get(agentId),
+        isBusy: session => session.running || hasPromptSlot(session),
+        deliver: (session, text, failure) => failure === true
+          ? this.subagents.deliverLateFailure(session, text, { sourceLabel: "the agent's late output (read from opencode.db)" })
+          : this.subagents.deliverLateReport(session, text, undefined, { echoGuard: false, sourceLabel: "the agent's late output (read from opencode.db)" }),
       },
     })
     // The settings / tuning cluster (see `SettingsService`) needs the live
@@ -628,6 +642,7 @@ export class BridgeManager {
       // transcript watch: its writer is the process that is going away. The
       // subagent poll reads the same process's transcripts — same rule.
       this.lateOutput.disarm(session)
+      this.openCodeLateOutput.disarm(session)
       this.subagents.disarmFactPolls(session)
       this.subagents.terminalizeSessionDispatches(session, status)
     }, (session, update) => {
@@ -1262,6 +1277,7 @@ export class BridgeManager {
    * turn, kills a process or changes `running`.
    */
   private readonly lateOutput: AgyLateOutputService
+  private readonly openCodeLateOutput: OpenCodeLateOutputService
   private sessionWorkspaceResolver?: SessionWorkspaceResolver
   private attachmentResolver?: unknown
 

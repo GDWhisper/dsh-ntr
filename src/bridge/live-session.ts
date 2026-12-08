@@ -317,6 +317,20 @@ export interface LiveSession {
    */
   subagentFacts?: Map<string, Map<string, BackgroundDispatch>>
   /**
+   * Active OpenCode background shells (`sh_...` -> startedAt) launched on this
+   * session whose completion `<background-result kind="shell">` has not landed
+   * yet. Bounded by `dispatchSilenceMs` in `hasPendingBackgroundWork` and
+   * cleared on lifecycle teardown.
+   */
+  backgroundShells?: Map<string, number>
+  /**
+   * Timestamp while OpenCode's parent session is actively executing an
+   * off-turn background wakeup (`session_v2.time_busy > time_idle`). Bounded by
+   * `ambientStaleMs` in `hasPendingBackgroundWork` and cleared when idle lands
+   * or on lifecycle teardown.
+   */
+  backgroundBusyAt?: number
+  /**
    * Prose an IDLE background drain streamed while no turn controller observed
    * it. With the default "settle at the prompt response" (docs/acp-convergence
    * §派发即收口), CodeBuddy's unsolicited turn lands on a conversation nobody
