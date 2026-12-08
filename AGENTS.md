@@ -13,7 +13,7 @@
 
 ## 快速命令
 
-- **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：行数棘轮 + 两端 build，含 src 类型墙；**不查测试文件的类型**，也不扫 markdown）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（本文件 150 行上限与 `AGENTS/` 拆分阈值都没有门禁，靠自查）
+- **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：行数门禁 + 两端 build，含 src 类型墙；**不查测试文件的类型**，也不扫 markdown）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（本文件 150 行上限与 `AGENTS/` 拆分阈值都没有门禁，靠自查）
 - **提交前全量（约 7 分钟，只在收尾跑这一次）**：`npm run verify` = `prepack` + `vitest run tests`，其中 bridge 桶用真实 agent 子进程跑 stdio 全链路（474 例）；`prepack` 另由 `npm pack` / `npm publish` 自动触发，回归不许只挂在那里
 - **改了用户可见文字**：数十个 spec 把中英串逐字钉死（`tests/panel/`、`session-controls.spec.ts`、`acp-menu.spec.tsx` 等），先把改动的串 grep 进 `tests/`、命中即补跑那条 spec（都在 unit 桶、秒级）；唯一必须跑全量的是 `package.json` 的 `description` ↔ `locale/en.json` 的 `meta.description`（钉在 bridge 桶）
 - 定向测试：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`，非 bridge 桶 `npx vitest run --project unit`（约 2 分钟，其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；挂到本地 DSH `dsh plugin --profile web add ./`（只重建浏览器 Bundle：`npx tsdown`）
@@ -100,7 +100,7 @@
 - **禁止在 [`tsdown.config.mjs`](./tsdown.config.mjs) 取消 external**：`react`、`react-dom`、`react/jsx-runtime`、`@deepseek-ai/cordis`、`@deepseek-ai/dsh-client-ui-slots` 必须由运行时提供，打包进去会破坏 context。
 - **子进程环境按「同级 agent」处理**：默认继承完整宿主环境，再由 agent 自己的 `env` 按键覆盖（`src/impl.ts` · `childEnv`）。**严禁**重新引入隐式凭据过滤——依赖环境变量认证的 agent（如 pi 的自定义供应商）会静默丢掉整个供应商；将来要最小权限必须做成显式 per-agent 开关。
 - **模块纯度**：`src/protocol.ts` 是契约桶（只有再导出），契约本体按簇在 `src/protocol/`，两者都只准纯类型 / 纯常量 / 纯函数，**严禁**引入 Node 专属库、有副作用的运行时代码或 ACP SDK 运行时值；`src/impl.ts` 是纯逻辑桶（只有再导出），逻辑本体按簇在 `src/impl/`，两者都**严禁** Node 内置模块与 SDK，必须由 `tests/impl/` 覆盖；`src/client/` **严禁** Node 内置模块或 ACP SDK，通信只走 RPC / SSE。
-- **文件行数棘轮门禁**：`npm run check:size`（prepack 第一道）硬卡——新文件 ≤1000 行；存量超限文件锁在 [file-size-baseline.json](./scripts/file-size-baseline.json) 的当前行数，只许缩不许长（缩到 ≤1000 即删条目），**严禁**新增条目或抬线；单文件超 500 行或单次会话净增 200 行，收尾必须向用户报告行数与增长原因。
+- **文件行数门禁**：`npm run check:size`（prepack 第一道）按**有效代码行**（剔除空行与纯注释行）计数——非基线文件 ≤1000 行；存量基线文件锁在 [file-size-baseline.json](./scripts/file-size-baseline.json)，超基线告警、超`基线 + 30` 行才硬阻断（缩到 ≤1000 即删条目），**严禁**新增条目或抬线；**严禁**删空行、删改注释或把多条语句/方法挤在同一行凑行数，超限必须将一段内聚职责拆出到独立模块；单文件超 500 有效行或单次会话净增 200 有效行，收尾须向用户报告。
 
 ## 常见任务配方
 
