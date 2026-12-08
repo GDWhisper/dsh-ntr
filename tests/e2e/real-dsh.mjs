@@ -597,7 +597,9 @@ async function main() {
   writeFileSync(join(out, 'summary.md'), mdLines.join('\n'), 'utf8')
   console.log(mdLines.join('\n'))
 
-  const agyOk = results.some(r => r.id === 'agy' && r.status === 'passed' && r.hasPlanDock)
+  // A filtered run (`--agents claude`) only checks what it was asked to run.
+  const ranAgy = candidates.some(c => c.id === 'agy')
+  const agyOk = !ranAgy || results.some(r => r.id === 'agy' && r.status === 'passed' && r.hasPlanDock)
   const requiredFailed = results.some(r => r.optional !== true && r.status === 'failed')
   // Belt and braces: a plan-required agent that "passed" without a dock would
   // still be a failure for this PR's visual verification.
