@@ -2,6 +2,70 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.6.1] - 2026-12-09
+
+这一版集中打磨对话面：输入框换用宿主原生的选择器外观，agent 的提问、异常与迟到的输出也各有明确去处。
+
+### 新增
+
+- **acp**：CodeBuddy 的提问以表单出现，按它自己的选项作答——单选点选即答，多题或多选一次提交；到期自动处理只在选了「选第一项」且问题是一道单选时，才替你选它的第一个答案。([7bf33ff](https://github.com/GDWhisper/dsh-ntr/commit/7bf33ff))
+- **ui**：输入框的模型选择器改用宿主原生的两级弹窗，根层依次是模型、推理等级、智能体与高级配置，agent 未提供的轴不出现，首条消息锁定对话后智能体那一格交给铭牌；权限模式选择器同步换用原生外观与语义图标。([a84e593](https://github.com/GDWhisper/dsh-ntr/commit/a84e593)) ([#43](https://github.com/GDWhisper/dsh-ntr/pull/43))
+- **acp**：回合卡住、agent 崩溃或启动失败时自动留下一份现场报告，设置页「日志」可一键复制，另有「复制诊断」随时抓取当前状态，刷新或重启后仍在。([769db4a](https://github.com/GDWhisper/dsh-ntr/commit/769db4a)) ([1763cc3](https://github.com/GDWhisper/dsh-ntr/commit/1763cc3))
+- **acp**：设置页的「默认」徽标本身就是取消默认的手势，悬停或聚焦时变成「取消默认」；不指定默认时，新对话沿用最近一次 ACP 回合用过的 agent 及其模型与思考等级，从未跑过则取名册里的第一个，设置页也写明当前由谁承接。([3e952f5](https://github.com/GDWhisper/dsh-ntr/commit/3e952f5))
+
+### 改进
+
+- **acp**：已锁定的 agy 对话一打开就保持账号用量就绪，切到它时在后台读一次，卡片打开即显示已有快照；页面在前台时每十分钟刷新，打开卡片或点刷新会重新计时，同一 agent 的对话都释放后清空。([c7e2801](https://github.com/GDWhisper/dsh-ntr/commit/c7e2801))
+- **delegate**：委派名册把只读探索单列为 explore 一档（不编辑、不评审），研究档承载多来源取证与取舍说明，评审档名为 reviewer，覆盖代码、差异、规格与文档。([ab08861](https://github.com/GDWhisper/dsh-ntr/commit/ab08861))
+- **acp**：子会话可持久化的环境里，委派总是创建可续聊、可点开查看的子会话；子智能体页里不再适用的「默认委派模式」切换一并移除。([e1a0de4](https://github.com/GDWhisper/dsh-ntr/commit/e1a0de4))
+- **acp**：OpenCode 等标准 ACP agent 在回合结束后才跑完的后台任务，结果会回到对话里；OpenCode 的后台 shell 或唤醒回合运行期间，进程也不会被提前释放。([a6c584c](https://github.com/GDWhisper/dsh-ntr/commit/a6c584c))
+
+### 修复
+
+- **ui**：窄屏下输入框里的选择器自适应收窄，发送键留在卡片内可点。([a84e593](https://github.com/GDWhisper/dsh-ntr/commit/a84e593)) ([#42](https://github.com/GDWhisper/dsh-ntr/issues/42))
+- **acp**：OpenCode 的自定义答案框与它所属的问题排在同一页。([ea5bcd8](https://github.com/GDWhisper/dsh-ntr/commit/ea5bcd8))
+- **acp**：锁定后的 agent 铭牌在悬停、按压与锁定入场时，名字跟着铭牌整体一起动。([ab33f3b](https://github.com/GDWhisper/dsh-ntr/commit/ab33f3b))
+- **panel**：智能体行标题的模型数量与卡片里的选择一致，默认全部开放时显示「默认全部模型」。([e59052a](https://github.com/GDWhisper/dsh-ntr/commit/e59052a))
+- **acp**：无法渲染的表单，或已释放会话上的提问，会在设置页「日志」留下一条错误说明原因（仍按取消回复 agent）。([acdcc29](https://github.com/GDWhisper/dsh-ntr/commit/acdcc29))
+
+### 贡献者
+
+- [@Pheobe-Southwood](https://github.com/Pheobe-Southwood)（首次贡献）
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.6.0...v0.6.1
+
+---
+
+This release concentrates on the conversation surface: the composer adopts the host's native selector chrome, and agent questions, failures, and late background output each get a clear home.
+
+### Added
+
+- **acp**: CodeBuddy questions arrive as a form answered with its own options — a single choice answers on click, several questions or multi-select go through one submit — and the automatic deadline answers for you only when "pick the first option" is chosen and the question is a single choice. ([7bf33ff](https://github.com/GDWhisper/dsh-ntr/commit/7bf33ff))
+- **ui**: the composer's model selector adopts the host's native two-level menu — model, reasoning effort, agent and advanced config at the root, axes the agent does not offer are absent, and the agent cell hands over to the nameplate once the first turn locks the conversation; the permission mode selector adopts the native trigger look and icons. ([a84e593](https://github.com/GDWhisper/dsh-ntr/commit/a84e593)) ([#43](https://github.com/GDWhisper/dsh-ntr/pull/43))
+- **acp**: a stalled turn, an agent crash, or a failed start now leaves a failure report automatically, copyable in one click from the Logs tab, with "Copy diagnostics" grabbing the current state on demand and everything surviving a refresh or restart. ([769db4a](https://github.com/GDWhisper/dsh-ntr/commit/769db4a)) ([1763cc3](https://github.com/GDWhisper/dsh-ntr/commit/1763cc3))
+- **acp**: the settings "Default" badge is itself the gesture that clears the default, reading "Clear default" on hover or focus; with no explicit default, new conversations reuse the agent of the most recent ACP turn with its model and thought level, or the first in the roster when nothing has run, and the settings page names who serves them. ([3e952f5](https://github.com/GDWhisper/dsh-ntr/commit/3e952f5))
+
+### Improved
+
+- **acp**: a locked agy conversation keeps its account usage ready from the moment it opens, reading once in the background when you switch to it so the card shows the snapshot it already has; it refreshes every ten minutes while the page is in front, opening the card or pressing refresh restarts the clock, and the snapshot clears once that agent's conversations all release. ([c7e2801](https://github.com/GDWhisper/dsh-ntr/commit/c7e2801))
+- **delegate**: the delegation roster lists read-only exploration as its own `explore` entry (no edits, no reviews), research carries multi-source evidence and its tradeoffs, and the reviewer covers code, diffs, specs and documents. ([ab08861](https://github.com/GDWhisper/dsh-ntr/commit/ab08861))
+- **acp**: on a host that can persist a child session, delegation always creates a child you can keep chatting with and open to inspect, and the no-longer-applicable "Default delegation mode" switch is gone from the Subagents page. ([e1a0de4](https://github.com/GDWhisper/dsh-ntr/commit/e1a0de4))
+- **acp**: background work that OpenCode and other standard ACP agents only finish after the turn ends now comes back into the conversation, and OpenCode's process is not released while a background shell or a wake-up turn is still running. ([a6c584c](https://github.com/GDWhisper/dsh-ntr/commit/a6c584c))
+
+### Fixed
+
+- **ui**: on narrow screens the composer's selector shrinks to fit and the send button stays inside the card, in reach. ([a84e593](https://github.com/GDWhisper/dsh-ntr/commit/a84e593)) ([#42](https://github.com/GDWhisper/dsh-ntr/issues/42))
+- **acp**: OpenCode's custom answer box shares the page of the question it belongs to. ([ea5bcd8](https://github.com/GDWhisper/dsh-ntr/commit/ea5bcd8))
+- **acp**: the locked agent's name now moves with its nameplate on hover, press and the lock hand-off. ([ab33f3b](https://github.com/GDWhisper/dsh-ntr/commit/ab33f3b))
+- **panel**: an agent row's model count agrees with the selection in its card, reading "All models by default" while the selection is untouched. ([e59052a](https://github.com/GDWhisper/dsh-ntr/commit/e59052a))
+- **acp**: a form this client cannot render, or a question on an already released session, now leaves an error entry in the Logs tab saying why (the agent still gets a cancel). ([acdcc29](https://github.com/GDWhisper/dsh-ntr/commit/acdcc29))
+
+### Contributors
+
+- [@Pheobe-Southwood](https://github.com/Pheobe-Southwood) (first contribution)
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.6.0...v0.6.1
+
 ## [0.6.0] - 2026-12-06
 
 这一版让 NTR 聊天可以在对话内委派其他 ACP 子智能体，并集中打磨模型卡片、提问卡与子智能体面板。
