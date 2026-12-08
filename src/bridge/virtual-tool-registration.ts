@@ -17,8 +17,8 @@
  * registration never leaks into non-ACP sessions.
  */
 import { ACP_TOOL_CALL_NAME, sessionAgentPreset, type SessionLogLike } from '../impl.ts'
+import { isAcpPreset } from '../protocol.ts'
 import { routeBindingRegistry, type AcpRouteBindingRegistry } from './registries.ts'
-import { ACP_PRESET_ID } from './state-paths.ts'
 
 /** Must match `TOOL_OUTPUT_WAIT_MS` and the definition strings in `presets/acp/acp-guard.mjs`. */
 const TOOL_OUTPUT_WAIT_MS = 30 * 60 * 1000
@@ -60,7 +60,7 @@ export function admitsAcpVirtualTool(context: VirtualToolWhenContext): boolean {
     return true
   }
   const agent = context.agent as { session?: SessionLogLike } | undefined
-  return sessionAgentPreset(agent?.session) === ACP_PRESET_ID
+  return isAcpPreset(sessionAgentPreset(agent?.session))
 }
 
 function toolOutputFor(registry: AcpRouteBindingRegistry, callId: string): string | undefined {

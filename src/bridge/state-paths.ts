@@ -217,7 +217,7 @@ export function defaultAgentWorkspace(home: string = homedir()): string {
  * comes from), the browser half's `ACP_PRESET_ID` (`src/client/acp-ui.tsx`), and
  * this constant, which the host's session-log readers compare against.
  */
-export const ACP_PRESET_ID = 'acp'
+export { ACP_PRESET_ID } from '../protocol.ts'
 
 /** Same as {@link defaultAgentWorkspace}, best-effort creating it on disk. */
 export function ensureDefaultWorkspace(home: string = homedir()): string {

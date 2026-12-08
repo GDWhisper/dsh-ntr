@@ -80,3 +80,25 @@
           # against the patch file that inserted the row.
           - id: acp-guard
             name: dsh-ntr/acp-guard
+
+    - id: preset-acp-cordis
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: acp-cordis
+        name: NTR 创造模式
+        description: 会话由外接 Agent 驱动（Agent Client Protocol），并自动以 MCP 注入 DSH 创造模式插件工具（cordis_inspect_* / plugin_manager / plugin_market）；其余行为与 NTR 模式完全一致。
+        order: 7
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                This session's conversation is served by an external ACP agent
+                over the Agent Client Protocol. The harness provides no tools
+                and no context of its own: the agent's own instructions, tools,
+                and modes are authoritative.
+              complete: true
+              includeRuntimeContext: false
+
+          - id: acp-guard
+            name: dsh-ntr/acp-guard

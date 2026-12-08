@@ -45,8 +45,8 @@
  */
 
 import type { AcpSessionsSnapshot } from './acp-ui.tsx'
-import { ACP_PRESET_ID, rowAgentPreset, stagedSessionOf } from './acp-ui.tsx'
-import type { AgentSkillEntry } from '../protocol.ts'
+import { rowAgentPreset, stagedSessionOf } from './acp-ui.tsx'
+import { isAcpPreset, type AgentSkillEntry } from '../protocol.ts'
 import type { AgentCommand } from './store.ts'
 
 /** One menu row: the ACP command name, plus whatever makes it findable. */
@@ -161,7 +161,7 @@ export function slashAcpVerdict(
   const staged = stagedSessionOf(snapshot, currentSessionId)
   if (staged !== undefined && staged.sessionId === sessionId) {
     const listed = rowAgentPreset(staged.row)
-    if (listed !== undefined) return listed === ACP_PRESET_ID
+    if (listed !== undefined) return isAcpPreset(listed)
   }
   return verdict(sessionId)
 }

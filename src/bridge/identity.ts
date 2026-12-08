@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import type { AcpAgentDef } from '../protocol.ts'
+import type { AcpAgentDef, NativeToolsPresetId } from '../protocol.ts'
 
 /**
  * Version of this installed package, read from the shipped `package.json` —
@@ -39,8 +39,8 @@ export function isPerSessionAgent(agentId: string): boolean {
 export type BridgeScope =
   /** Shared agent-wide slot (non-isolated default). */
   | { kind: 'agent' }
-  /** One DSH root chat conversation. */
-  | { kind: 'chat'; dshSessionId: string }
+  /** One DSH root chat conversation (with optional creator-preset MCP tools). */
+  | { kind: 'chat'; dshSessionId: string; nativeTools?: readonly NativeToolsPresetId[] }
   /** One delegated `acp-local` subagent child conversation (always isolated). */
   | { kind: 'child'; dshSessionId: string }
   /** A `/acp` RPC session (its own token) or the anonymous turn bucket. */
@@ -59,6 +59,7 @@ export function shouldIsolateScope(
   if (isSingleSessionProtocolAgent(def.id)) return true
   if (scope.kind === 'child') return true
   if (def.allowChatDelegate === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
+  if (scope.kind === 'chat' && (scope.nativeTools?.length ?? 0) > 0) return true
   return false
 }
 
@@ -68,8 +69,8 @@ export function shouldIsolateScope(
  * separator cannot collide with an agent id or a DSH session id).
  *
  * Note: passing a bare string id instead of a definition only recognizes
- * {@link isSingleSessionProtocolAgent} and `{ kind: 'child' }`; callers for
- * agents that may enable `allowChatDelegate` should pass the definition object.
+ * {@link isSingleSessionProtocolAgent}, `{ kind: 'child' }`, and `chat` scopes
+ * carrying `nativeTools`; callers for agents with `allowChatDelegate` pass `def`.
  */
 export function bridgeKey(
   defOrAgentId: string | Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
@@ -77,7 +78,7 @@ export function bridgeKey(
 ): string {
   const agentId = typeof defOrAgentId === 'string' ? defOrAgentId : defOrAgentId.id
   const isolated = typeof defOrAgentId === 'string'
-    ? isSingleSessionProtocolAgent(agentId) || scope.kind === 'child'
+    ? isSingleSessionProtocolAgent(agentId) || scope.kind === 'child' || (scope.kind === 'chat' && (scope.nativeTools?.length ?? 0) > 0)
     : shouldIsolateScope(defOrAgentId, scope)
   if (!isolated) return agentId
   switch (scope.kind) {

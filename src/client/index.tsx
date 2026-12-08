@@ -41,7 +41,8 @@ import {
   PERMISSION_SEAT_KEY,
 } from './model-seat.tsx'
 import type { ModelSeatClaim, SeatSlots } from './model-seat.tsx'
-import { acpModeFromPresetEvent, ACP_PRESET_ID, rowAgentPreset, stagedIsAcpMode, stagedSessionOf, stagedSessionVerdict } from './acp-ui.tsx'
+import { isAcpPreset } from '../protocol.ts'
+import { acpModeFromPresetEvent, rowAgentPreset, stagedIsAcpMode, stagedSessionOf, stagedSessionVerdict } from './acp-ui.tsx'
 import type { AcpChatInjected, AcpHostForkFace, AcpSessionFace, AcpSessionsSnapshot, SessionListSource } from './acp-ui.tsx'
 import { createSlashIsolation, slashAcpVerdict } from './slash-isolation.ts'
 import type { SlashSource } from './slash-isolation.ts'
@@ -735,7 +736,7 @@ export function apply(ctx: Context): void {
       // direction: the runtime row IS the preset truth, and the branch
       // button's gate reads the folded map, not the snapshot.
       if (rowAgentPreset(staged.row) !== undefined) {
-        store.noteAcpMode(staged.sessionId, rowAgentPreset(staged.row) === ACP_PRESET_ID)
+        store.noteAcpMode(staged.sessionId, isAcpPreset(rowAgentPreset(staged.row)))
         disarmVerdictReask()
       }
       // Stays re-runnable on purpose: the seat is not declared before the

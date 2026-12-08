@@ -44,10 +44,9 @@
  * DI discipline: no manager import; the ctx face is a minimal probe-friendly
  * interface (the `reserveVirtualTool` precedent in presets/acp/acp-guard.mjs).
  */
-import { DEFAULT_DELEGATE_CONTINUABLE, type DelegateGuidance } from '../protocol.ts'
-import { delegateRosterDigest } from '../impl.ts'
+import { DEFAULT_DELEGATE_CONTINUABLE, isAcpPreset, type DelegateGuidance } from '../protocol.ts'
+import { delegateRosterDigest, sessionAgentPreset, type SessionLogLike } from '../impl.ts'
 import type { DelegateAgentDoc } from '../impl.ts'
-import { ACP_PRESET_ID } from './state-paths.ts'
 import { acpDelegateToolDefinition, type AcpDelegateActivationExecute, type AcpDelegateExecute, type AcpDelegateService } from './delegate-service.ts'
 import { acpDelegateActivationExecute, type DelegateSubagentsLike } from './delegate-provider.ts'
 import { acpReleaseToolDefinition, type AcpReleaseHost } from './release-tool.ts'
@@ -76,8 +75,8 @@ function messageOf(error: unknown): string {
  * whatever shape the host hands it (missing agent, primitive, null).
  */
 function excludesNtr(ctx: { agent?: unknown }): boolean {
-  const agent = ctx?.agent as { session?: { header?: { agentPreset?: unknown } } } | undefined
-  return agent?.session?.header?.agentPreset !== ACP_PRESET_ID
+  const agent = ctx?.agent as { session?: SessionLogLike } | undefined
+  return !isAcpPreset(sessionAgentPreset(agent?.session))
 }
 
 /**

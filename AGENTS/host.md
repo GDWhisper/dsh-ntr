@@ -21,10 +21,11 @@
 
 ## 2. agent preset 声明
 
-NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.patch` 列出的 patch 里那条 `preset-<id>` 声明（当前为 `presets/acp/acp.patch.yml` 的 `preset-acp` 行），内容为 `name: '@deepseek-ai/dsh-agent-preset'` + `config.{id,name,description,order,plugins}`。
+NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.patch` 列出的 patch 里那条 `preset-<id>` 声明（当前为 `presets/acp/acp.patch.yml` 的 `preset-acp` / `preset-acp-cordis` 两行：`NTR 模式` 与 `NTR 创造模式`），内容为 `name: '@deepseek-ai/dsh-agent-preset'` + `config.{id,name,description,order,plugins}`。
 
 - **载体**：**严禁**再往 `$DSH_HOME/.agent-presets/<id>/` 复制 `preset.yml` / `agent.cordis.yml` 或任何别的文件。那个目录没有任何读取方，复制进去既不进 roster，也不证明模式可用。**严禁**新增「安装 / 修复 preset」的配置项或按钮。
 - **解析基准**：`config.plugins` 的插件名按**声明者 Loader 的解析基准**（profile 目录）解析。相对路径（`./acp-guard.mjs`）会落到 profile 目录里不存在的文件上，导致整条声明激活失败、模式从选择器消失。随包的本地插件只能经**包名子路径**引用（`dsh-ntr/acp-guard` ← `package.json` `exports` 映射到 `presets/acp/acp-guard.mjs`）。`patch.insert` 顶层与 group 行才会被 app-boot 的 `anchorInsertedPluginNames` 改写成 patch 文件旁的绝对路径。
+- **同包的非 preset 装载行**：`cordis.patch.yml` 另插入本包自己的宿主行，全部按**包名子路径**引用、各自独立成一条 Loader row（面板可单独开关、HMR 可单独重载）：`dsh-ntr/agent-default-model`（`src/agent-default-model.ts`，见 §4 的模型默认值守卫）与 `dsh-ntr/native-tools-mcp`（`src/native-tools-mcp.ts` + `src/native-tools-mcp/`，把某个 DSH agent preset 的白名单原生工具经回环 MCP 暴露给外部进程；`src/index.ts` 只 `ctx.get('nativeToolsMcp')` + `ctx.inject(['nativeToolsMcp'])` 探测它的 `grant` / `revoke` 服务，行缺席时 `NTR 创造模式` 退化为普通 NTR，不注入任何 `dsh-preset-*`）。这些行**严禁**写进顶层 `inject`，也**严禁**反过来依赖 `dsh-ntr` 主行：一行只做一件事，缺它必须只是能力下降。
 - **状态**：面板读**宿主 roster**（`ctx.agentPresets.list()` 的 `preset-acp` 行，`acpPresetStatusFromRoster` 折叠，激活失败时原样显示 `broken`）；服务缺席时 `preset/status` 答 `null` 让面板整块隐藏。`preset/install` 已随旧机制删除——`preset/status` 只读，且**严禁**在插件自己的 `apply()` 里调 `list()`（registry 审计要等 Host 树 settle，会等在自己身上）。
 
 历史：0.1.7-rc.1 起 preset 改为 bundle patch 声明，旧的目录 roster 被移除。这次升级曾让 NTR 模式的 chip 直接消失，因为插件还在往旧目录复制文件、并按目录存在与否报告「已安装」。见 [acp-mode.md §2](../docs/acp-mode.md)。
@@ -35,7 +36,8 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
 
 - `sandboxPolicy` / `sessions` —— 工作区根解析（`wireWorkspace` 注入 `BridgeManager.setSessionWorkspaceResolver`，解析结果只有 `{ workspaceRoot }`，不含任何 mode / approval 语义）
 - `sessions.append` / `subagent/catalog` —— detached ACP worker 的外部子代理目录事实（`wireSubagentCatalog` → `appendExternalSubagentCatalog`）：只写 `mode: 'external'`，无子会话 / activity / continuation；宿主没有该事件时 `append` 抛错即静默跳过。它写进宿主 session log，不落 `~/.dsh/dsh-ntr/`。
-- `agentPresets` —— preset roster（`wirePresetRoster`）
+- `agentPresets` —— preset roster（`wirePresetRoster`）；插件行 `dsh-ntr/native-tools-mcp` 另在每次 `tools/list` / `tools/call` 时惰性 `acquireScope(presetId)` 取预设工具视图（**绝不在 `apply(ctx)` 期间**）
+- `nativeToolsMcp` —— `dsh-ntr/native-tools-mcp` 行提供的预设原生工具服务（`grant` / `revoke`，`src/index.ts` · `wireNativeToolsMcp` → `BridgeManager.setNativeToolsMcp`）：缺席时普通 NTR 不变、`NTR 创造模式` 不注入 `dsh-preset-*`；迟到由 `ctx.inject(['nativeToolsMcp'])` 补挂，卸载时清空 seam
 - `agents` —— idle background drain 唤醒与 local busy 替换的 Agent 寻址：`ctx.get('agents').list()` 按 `agent.session.id` 找到该聊天的 agent，调用 `agent.followup(...)` 注入隐藏唤醒消息；宿主没有该注册表或 `list` / `followup` 缺失时退回「drain 只进 transcript」。`agents.get(id)` 供 `SubagentRouteBinder` 校验 `agent/created` 的 exact instance，也供 busy 替换按 childId/senderSessionId 取 exact child/sender；child 的 `inbox.nextTurn` / `nextStep` 定位同一条 messageId，`inbox.remove` 后 `send(message,'next-turn',true)` 重发已接受消息。不创建 Agent、不写 catalog/record，与审批无关（见下方「宿主审批服务不再是协作方」说明）。
 - `subagents` —— 原生子代理接缝（`probeSubagents` 结构化探针：`registerProvider` + `startActivation` 双在才认）：在场时注册 `acp` 与 `acp-local` provider（`wireSubagentProvider`，effect 作用域 disposer，先于工具首次 sync）并让 `acp_delegate` 走 native 异步壳；`continuable:true` 还需 `sessionPersistence` + `sessionQuery`，缺失则明示回落 external。local binder/policy/lifecycle 只读宿主 descriptor/catalog，不写第二份事实；busy 替换在 accepted inbox 后以 user 或 exact ancestor authority 调 `subagents.interrupt`，宿主 keepInbox，再由插件移除并重发同一条消息；`AcpChildTurnWatchdog` 只在 local child 的 NTR prompt 在飞期间补 live 静默窗与 24h 绝对预算，不用于 busy 替换。缺席回落 legacy 同步壳（行为不变，描述文案两壳同步改写）。迟到经 `ctx.inject(['subagents'])` 重判壳位与 provider。宿主 0.2.2-rc.5+（`@deepseek-ai/dsh-subagent`），契约与裁决见 [architecture.md §5](./architecture.md)。
 - 浏览器侧 `sessions` —— 经 `service<T>(name)` 在调用点惰性解析（见 [ui.md](./ui.md)）
