@@ -296,6 +296,14 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           return pluginReleaseNotes === null ? unsupported() : ok(pluginReleaseNotes)
         case 'default/agent':
           return ok({ agentId: defaultAgentId !== undefined && definitions.has(defaultAgentId) ? defaultAgentId : undefined })
+        // The DERIVED route for a conversation with no explicit default. Mirrors
+        // the host: the first configured agent stands in when nothing ran yet.
+        case 'default/agent-auto': {
+          const agentId = defaultAgentId !== undefined
+            ? undefined
+            : [...definitions.keys()][0]
+          return ok(agentId === undefined ? { auto: { source: 'none' } } : { auto: { agentId, source: 'first-available' } })
+        }
         case 'default/agent-set': {
           const { agentId } = payload as { agentId?: string }
           if (agentId !== undefined) definition(agentId)

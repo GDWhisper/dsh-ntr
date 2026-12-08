@@ -282,6 +282,14 @@ describe('dispatchRpc', () => {
     // Clearing the default is legal and is the only way to remove a star.
     await expect(dispatchRpc(manager, 'default/agent-set', {})).resolves.toEqual({ ok: true, value: { done: true } })
     expect(manager.calls).toContainEqual(['setDefaultAgent', undefined])
+    // The DERIVED route, for the panel to say「自动选择」rather than imply the
+    // user picked it. Absent on an older host half → no block renders.
+    await expect(dispatchRpc(manager, 'default/agent-auto', {})).resolves.toEqual({
+      ok: true, value: { auto: { agentId: 'sim', source: 'last-used', modelId: 'sim@fast', effort: 'high' } },
+    })
+    await expect(dispatchRpc({ ...manager, autoDefaultAgent: undefined }, 'default/agent-auto', {})).resolves.toEqual({
+      ok: true, value: { auto: undefined },
+    })
     // The tag halo preference: read falls back to the default on an older host
     // half; writes are validated (only the settings card's enums pass).
     await expect(dispatchRpc(manager, 'ui/tag-halo', {})).resolves.toEqual({ ok: true, value: { halo: { mode: 'breath', speed: 'slow' } } })

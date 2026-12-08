@@ -69,6 +69,12 @@ export function AcpSettingsSection(props: WithStore) {
   const [addOpen, setAddOpen] = useState(false)
   const [addTarget, setAddTarget] = useState<DetectedAgentInfo | undefined>(undefined)
   const [updateOpen, setUpdateOpen] = useState(false)
+  // A turn changes the derived default (`lastUsedAgent`), and the host pushes no
+  // frame for it: re-read it on every mount so the「自动选择」hint and the
+  // composer chip describe the agent that NOW serves new NTR sessions.
+  useEffect(() => {
+    void acp.refreshAutoDefault()
+  }, [acp])
   // The store throttles this to one registry read per ten minutes, so every
   // remount (both settings entries mount this section) is cheap.
   useEffect(() => {

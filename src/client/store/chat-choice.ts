@@ -17,7 +17,7 @@
  */
 
 import type { AcpConversationChoice } from '../../protocol.ts'
-import { modelOffersEffort, modelValueOf } from '../route-reasoning.ts'
+import { effectiveDefault, modelOffersEffort, modelValueOf } from '../route-reasoning.ts'
 import type { UiState } from './state.ts'
 
 /** What the chat-choice service needs from the store, injected. */
@@ -82,7 +82,7 @@ export class ChatChoiceService {
       // so the chip does not keep naming it during the round-trip. A model the
       // catalog has no record for counts as "does not offer" — the same
       // conservative answer the host gives.
-      const owner = targetAgent ?? this.host.state().chatChoice[dshSessionId]?.agentId ?? this.host.state().chatBoundAgent[dshSessionId] ?? this.host.state().defaultAgent
+      const owner = targetAgent ?? this.host.state().chatChoice[dshSessionId]?.agentId ?? this.host.state().chatBoundAgent[dshSessionId] ?? effectiveDefault(this.host.state())
       const sessions = this.host.state().chatSessionsFor === dshSessionId ? this.host.state().chatSessions : []
       const dropEffort = this.host.state().chatChoice[dshSessionId]?.modelId !== modelId
         && !sessions.some(s => !s.released)
@@ -123,7 +123,7 @@ export class ChatChoiceService {
         return effort === undefined ? rest : { ...rest, effort }
       }, targetAgent)
       if (this.host.state().chatSessionsFor === dshSessionId) {
-        const owner = targetAgent ?? this.host.state().chatChoice[dshSessionId]?.agentId ?? this.host.state().chatBoundAgent[dshSessionId] ?? this.host.state().defaultAgent
+        const owner = targetAgent ?? this.host.state().chatChoice[dshSessionId]?.agentId ?? this.host.state().chatBoundAgent[dshSessionId] ?? effectiveDefault(this.host.state())
         let changed = false
         const chatSessions = this.host.state().chatSessions.map(s => {
           if (s.agentId !== owner || s.reasoningEffort === effort) return s
@@ -171,11 +171,11 @@ export class ChatChoiceService {
   writeChoice(dshSessionId: string, update: (choice: AcpConversationChoice) => AcpConversationChoice, agentId?: string): void {
     const state = this.host.state()
     const current = state.chatChoice[dshSessionId]
-    // The plugin default is a real route (the host applies it to a conversation
-    // nobody bound), so an optimistic pick in a fresh conversation belongs to
-    // it — without this the host recorded the pick but the chip waited for the
-    // next `session/chat-list`.
-    const owner = agentId ?? current?.agentId ?? state.chatBoundAgent[dshSessionId] ?? state.defaultAgent
+    // The plugin's route for a conversation nobody bound (explicit default, else
+    // the host's derived answer), so an optimistic pick in a fresh conversation
+    // belongs to it — without this the host recorded the pick but the chip waited
+    // for the next `session/chat-list`.
+    const owner = agentId ?? current?.agentId ?? state.chatBoundAgent[dshSessionId] ?? effectiveDefault(state)
     if (owner === undefined) return
     const next = update({ ...current, agentId: owner })
     this.host.mutate({ chatChoice: { ...state.chatChoice, [dshSessionId]: { ...next, agentId: owner } } })

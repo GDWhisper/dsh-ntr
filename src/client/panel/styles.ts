@@ -114,6 +114,26 @@ const STYLE = `
 .dwa-badge-success { background: var(--dsw-alias-state-success-tertiary, #dcfce7); color: var(--ntr-success); }
 .dwa-badge-warn { background: var(--dsw-alias-state-warn-tertiary, #fef3c7); color: var(--ntr-warn); }
 .dwa-badge-info { background: var(--dsw-alias-state-business-tertiary, #dbeafe); color: var(--dsw-alias-state-business-primary, #2563eb); }
+/* The「默认」badge IS the clear-default gesture (see DefaultBadge in
+   agent-row.tsx): it keeps the badge look at rest and swaps its label to the
+   action while engaged. A <button> carries browser chrome, so the badge
+   appearance is restored here — same treatment the update / version badges
+   already use. */
+.dwa-default-badge { border: 0; font-family: inherit; cursor: pointer; display: inline-grid; grid-template-areas: 'label'; align-items: center; justify-items: center; }
+.dwa-default-badge:hover,
+.dwa-default-badge:focus-visible { background: var(--dsw-alias-interactive-bg-hover-danger, #fee2e2); color: var(--ntr-danger); }
+.dwa-default-badge[aria-busy] { opacity: 0.6; cursor: progress; }
+/* Hover and focus swap the label: the resting copy names the STATE, the engaged
+   copy names the ACTION. focus-visible is included so a keyboard user gets the
+   same promise a mouse user sees. Both labels share ONE grid cell so the badge
+   always measures its widest one — engaging it cannot widen the row and push the
+   pointer out, which would fire hover-out and make the label flicker. */
+.dwa-default-badge-rest, .dwa-default-badge-hover { grid-area: label; white-space: nowrap; }
+.dwa-default-badge-hover { visibility: hidden; }
+.dwa-default-badge:hover .dwa-default-badge-rest,
+.dwa-default-badge:focus-visible .dwa-default-badge-rest { visibility: hidden; }
+.dwa-default-badge:hover .dwa-default-badge-hover,
+.dwa-default-badge:focus-visible .dwa-default-badge-hover { visibility: visible; }
 /* The update badge is a button (it expands the update card): strip the
    browser's default button chrome, keep the badge look. */
 .dwa-update-badge { border: 0; font-family: inherit; cursor: pointer; }

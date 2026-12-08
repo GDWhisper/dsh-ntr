@@ -74,7 +74,7 @@ import type {
   AcpChatInjected, AcpMenuKind, AcpMenuItem, AcpMenuSection, AcpSessionHook,
 } from './acp-ui.tsx'
 import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView } from '../protocol.ts'
-import { reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
+import { autoChoice, effectiveDefault, reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
 import { AgentIcon } from './agent-icon.tsx'
@@ -690,7 +690,7 @@ export function AcpSessionControls(props: AcpClusterProps) {
   useEffect(() => {
     if (reveal !== undefined) playAgentLockAnim(sessionId, reveal)
   }, [reveal, sessionId])
-  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, ui.defaultAgent)
+  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, effectiveDefault(ui))
   // The popup can be open when the first turn starts (the send button sits in
   // the composer card, which the picker treats as its own furniture, so pointer
   // dismissal does not fire). A lock retires the agent cell and makes an agent
@@ -720,10 +720,16 @@ export function AcpSessionControls(props: AcpClusterProps) {
     agents,
     bound,
     // A locked conversation has no default fallback: the lock is the answer.
-    lockedTo === undefined ? ui.defaultAgent : undefined,
+    lockedTo === undefined ? effectiveDefault(ui) : undefined,
     catalog,
     lockedTo ?? ui.chatBoundAgent[sessionId],
-    choice,
+    // Before the first message, a conversation with no pick shows what the HOST
+    // will actually run: the derived default carries the model / effort of the
+    // last ACP turn, and the host seeds exactly those into the first turn's pick
+    // (`AutoDefaultService.overlayDisplayed`). Without this the chip would name
+    // the catalog's current model while the turn ran the remembered one. An
+    // explicit default or an existing pick wins, so nothing is ever overwritten.
+    choice ?? autoChoice(ui),
   )
   usePendingSendLock({ acp, sessionId, useSession, acpMode: ui.acpMode[sessionId], lockedTo, agentId: route.agentId, hasPendingLock: ui.chatPendingLock?.[sessionId] !== undefined })
   // An empty roster is the SETUP case, not "no story": the base stays and its

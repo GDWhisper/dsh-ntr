@@ -26,6 +26,7 @@ import type {
   AcpModeResolver,
   BridgeReleaseReport,
   BridgeTuning,
+  DisplayedChatDefaults,
   DshAgentLike,
   SessionWorkspaceResolver,
   SubagentCatalogReporter,
@@ -80,6 +81,7 @@ import { ChatChoiceService } from './chat-choice-service.ts'
 import { AgentAdminService } from './agent-admin-service.ts'
 import { SessionRegistryService } from './session-registry-service.ts'
 import { PersistenceService } from './persistence-service.ts'
+import { AutoDefaultService, type AutoDefaultAnswer } from './auto-default-service.ts'
 import { SkillsService } from './skills-service.ts'; import { AgyUsageService } from './agy-usage-service.ts'; import { SessionBootService } from './session-boot-service.ts'
 import { describeError } from './errors.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
@@ -133,19 +135,15 @@ export class BridgeManager {
   /** Failure diagnostics (see `DiagnosticsFacade`): the settings page's snapshot and its bounded retained reports. */
   private readonly diagnostics: DiagnosticsFacade
   /**
-   * Tuning in force, defaults applied. The approval deadline and the idle
-   * window are rewritten IN PLACE by `SettingsService` (through the host's
-   * `replaceTuning`), which is why this is a live object rather than the
-   * constructor's parameter: every bridge built afterwards inherits the rewrite
-   * instead of the boot-time value.
+   * Tuning in force, defaults applied. The approval deadline and idle window are
+   * rewritten IN PLACE by `SettingsService` (via `replaceTuning`), so this is a live
+   * object rather than the constructor's parameter: bridges built afterwards
+   * inherit the rewrite, not the boot-time value.
    */
   private readonly tuning: Required<BridgeTuning>
   /**
-   * Turn watchdog + turn-stream index cluster (see `TurnWatchdogService`):
-   * the per-chat controller index, the stall scan timer, the live-turn reads
-   * and the tuning snapshots a controller reads at construction. The manager
-   * keeps same-named delegates; the index Map stays reachable through the
-   * `turnStreams` getter below (the service's OWN instance, never a copy)
+   * Turn watchdog + turn-stream index cluster (see `TurnWatchdogService`). The
+   * index Map stays reachable through `turnStreams` (the service's OWN instance)
    * because tests introspect it through the manager.
    */
   private readonly watchdog: TurnWatchdogService
@@ -153,19 +151,19 @@ export class BridgeManager {
     return this.watchdog.turnStreams
   }
   /**
-   * The `/acp` RPC face (see `BridgeRpcService`): session creation, the prompt
-   * turn loop, cancel / close, mode / config writes, permission answers and
-   * the transcript / session reads. The manager keeps same-named delegates;
-   * the stalled-turn reclaim it calls stays here (the chat plane shares it).
+   * The `/acp` RPC face (see `BridgeRpcService`); the stalled-turn reclaim it
+   * calls stays here because the chat plane shares it.
    */
   private readonly rpc: BridgeRpcService
   /**
    * Session boot / resume cluster (see `SessionBootService`): the chat
    * acquisition, the explicit resume gesture, the stalled-turn reclaim and the
-   * steer's cancel-then-resend gate. The manager keeps same-named delegates;
-   * `streamPrompt`, the RPC face and the tests call them here.
+   * steer's cancel-then-resend gate. `streamPrompt`, the RPC face and the tests
+   * call them here.
    */
   private readonly boot: SessionBootService
+  /** The derived fallback route when no explicit default is set (see `AutoDefaultService`). */
+  private readonly autoDefault: AutoDefaultService
   /** Local-child admission, policy, prompt budget and post-boot choice seams. */
   private childForward?: AgentMessageForward
   private childPolicy?: AcpChildPolicyService
@@ -450,6 +448,7 @@ export class BridgeManager {
     // one is passed as a closure so the service never imports this module.
     this.settings = new SettingsService({
       hasAgent: agentId => this.defsMap.has(agentId),
+      autoDefaultAgent: () => this.autoDefault.autoDefault().agentId,
       bridges: () => this.bridges.values(),
       currentTuning: () => this.tuning,
       replaceTuning: next => { Object.assign(this.tuning, next) },
@@ -475,7 +474,13 @@ export class BridgeManager {
       lockedAgentFor: dshSessionId => this.registry.lockedAgentFor(dshSessionId),
       persistAgents: () => this.persistence.persistAgents(),
     }, this.registry.picks)
-    // The session boot / resume cluster (see `SessionBootService`) needs the
+    this.autoDefault = new AutoDefaultService({
+      roster: () => [...this.defsMap.keys()], catalogFor: agentId => this.catalog.catalogFor(agentId),
+      displayedDefaults: agentId => this.choices.displayedChatDefaults(agentId),
+      modelReasoning: (id, modelValue) => this.catalog.modelReasoning(id, modelValue),
+      persistAgents: () => this.persistence.persistAgents(),
+      resolvedDefaultAgent: () => this.settings.resolvedDefaultAgent(),
+    }, () => { this.syncDefaultRoute() })    // The session boot / resume cluster (see `SessionBootService`) needs the
     // session records, the process table, the turn-stream index, the picks and
     // the state-file write; every capability arrives as a sibling service or a
     // closure, so it never imports this module.
@@ -489,6 +494,7 @@ export class BridgeManager {
       workspaceResolver: () => this.sessionWorkspaceResolver,
       workspaceOverride: dshSessionId => dshSessionId === undefined ? undefined : localChildRegistry().get(dshSessionId)?.workspaceRoot,
       initLateOutputState: session => this.initLateOutputState(session),
+      autoDefault: this.autoDefault,
     })
     // The agent-administration cluster (see `AgentAdminService`) needs the
     // registry, the bridge teardown, the strict state-file write, the live turn
@@ -498,7 +504,7 @@ export class BridgeManager {
     this.admin = new AgentAdminService({
       defOf: agentId => this.defsMap.get(agentId),
       defs: () => [...this.defsMap.values()],
-      replaceDef: def => { this.defsMap.set(def.id, def) },
+      replaceDef: def => { this.defsMap.set(def.id, def); this.syncDefaultRoute() },
       removeDef: agentId => {
         this.defsMap.delete(agentId)
         // The default agent is a pointer INTO this registry: deleting its
@@ -508,8 +514,9 @@ export class BridgeManager {
         for (const [dshSessionId, model] of routeBindingRegistry().conversations) {
           if (splitAdapterModelId(model).agentId === agentId) routeBindingRegistry().conversations.delete(dshSessionId)
         }
-        if (routeBindingRegistry().defaultModel === agentId) routeBindingRegistry().defaultModel = undefined
         this.catalog.forgetAgent(agentId)
+        // A deletion can change the DERIVED route too — republish it.
+        this.syncDefaultRoute()
       },
       hasBridge: agentId => this.bridges.has(agentId) || this.bridgesOf(agentId).length > 0,
       stopAgent: async (agentId, persist = false, keepReleased = true) => {
@@ -585,6 +592,8 @@ export class BridgeManager {
         for (const dshSessionId of this.registry.choiceKeys()) keep.add(dshSessionId)
         this.subagents.restore(raw, keep)
       },
+      lastUsedPersisted: () => this.autoDefault.persistedLastUsed(),
+      applyPersistedLastUsed: raw => { this.autoDefault.loadPersistedLastUsed(raw) },
     }, configStoragePath, this.transcriptMax)
     this.persistence.loadPersistedAgents()
     this.catalog.loadPersistedCatalogs()
@@ -597,8 +606,9 @@ export class BridgeManager {
     // seam; the entry's ctx.effect then performs the real first sync.
     this.settings.applyDelegateTuning()
     // The request-path rewrite falls back to this default for a conversation
-    // the user never bound explicitly — the same agent the composer chip shows.
-    routeBindingRegistry().defaultModel = this.settings.defaultAgent()
+    // the user never bound explicitly. `resolvedDefaultAgent` (explicit, else
+    // derived) keeps that promise after the default is CLEARED.
+    this.syncDefaultRoute()
   }
 
   private makeBridge(
@@ -649,16 +659,12 @@ export class BridgeManager {
   }
 
   /**
-   * Wire the host's chat-agent lookup, so an IDLE background drain can wake the
-   * conversation it belongs to.
-   *
-   * A CodeBuddy background drain runs after the prompt response (its documented
-   * `unsolicitedTurn` shape), so under the default "settle at the response"
-   * there is no driver step for its prose. The only entry into the chat plane
-   * is a driver step: the manager injects one hidden user message through the
-   * host agent's `followup` and the adapter answers it locally with the
-   * collected report (no ACP prompt — the agent already produced the text).
-   * An absent resolver degrades to the old transcript-only behavior.
+   * Wire the host's chat-agent lookup, so an IDLE background drain can wake its
+   * conversation. A CodeBuddy drain runs AFTER the prompt response (its documented
+   * `unsolicitedTurn` shape), so under "settle at the response" nothing drives its
+   * prose: the manager injects one hidden user message through the host agent's
+   * `followup` and the adapter answers it with the collected report (no ACP prompt
+   * — the agent already produced the text). Absent resolver: transcript-only.
    */
   setDshAgentResolver(resolver?: (dshSessionId: string) => DshAgentLike | undefined): void {
     this.subagents.setDshAgentResolver(resolver)
@@ -740,10 +746,9 @@ export class BridgeManager {
 
   /**
    * The ACP agent sessions backing one DSH chat session (see
-   * `SessionRegistryService.chatSessions`). The composer uses this to offer the
-   * agent's OWN modes next to the host's Access mode control — "how the agent
-   * works" beside "what it may touch", which is the split that keeps the two
-   * controls from reading as duplicates.
+   * `SessionRegistryService.chatSessions`). The composer offers the agent's OWN modes
+   * next to the host's Access mode control: "how the agent works" vs "what it may
+   * touch", the split that keeps the two from reading as duplicates.
    */
   chatSessions(dshSessionId: string): ChatSessionView[] {
     return this.registry.chatSessions(dshSessionId)
@@ -893,10 +898,10 @@ export class BridgeManager {
   // ---- Turn watchdog & turn-stream index (owned by `TurnWatchdogService`) ----
 
   /**
-   * Thin delegates: the controller index, the stall watchdog, the live-turn
-   * reads and the tuning snapshots live in `turn-watchdog-service.ts`. The
-   * adapter, the RPC handlers, the save gate and the tests call these on the
-   * manager, so their names and signatures stay put.
+   * Thin delegates: the controller index, stall watchdog, live-turn reads and
+   * tuning snapshots live in `turn-watchdog-service.ts`; names and signatures stay
+   * put because the adapter, the RPC handlers, the save gate and the tests call
+   * them on the manager.
    */
   turnStreamFor(dshSessionId: string): TurnStreamController | undefined {
     return this.watchdog.turnStreamFor(dshSessionId)
@@ -969,10 +974,9 @@ export class BridgeManager {
    */
 
   /**
-   * Wire the profile-save gate (host entry only). The gate is exposed as the
-   * `acpSaveGate` Cordis service so `dsh-settings` / `dsh-hmr` can ask before
-   * they write or replace the plugin; absent in pure bridge tests, where the
-   * RPC surface answers "always save now".
+   * Wire the profile-save gate (host entry only), exposed as the `acpSaveGate`
+   * service so `dsh-settings` / `dsh-hmr` can ask before they write or replace the
+   * plugin; absent in pure bridge tests, where the RPC surface answers "save now".
    */
   setSaveGate(gate?: AcpSaveGate): void {
     this.admin.setSaveGate(gate)
@@ -986,10 +990,9 @@ export class BridgeManager {
   /**
    * Global explicit "强制保存": execute EVERY queued write now.
    *
-   * This is the only caller of {@link AcpSaveGate.forceFlush}. A per-agent
-   * `agent/save` with `mode: 'force'` deliberately does NOT come here: that
-   * gesture was approved from one agent's dialog and may only drop that
-   * agent's own held write.
+   * The only caller of {@link AcpSaveGate.forceFlush}. A per-agent `agent/save`
+   * with `mode: 'force'` deliberately does NOT come here: that gesture was
+   * approved from one agent's dialog and may only drop that agent's own write.
    */
   async saveGateFlush(): Promise<SaveGateFlushResult> {
     return this.admin.saveGateFlush()
@@ -1016,10 +1019,9 @@ export class BridgeManager {
   // ---- Model catalog (owned by `ModelCatalogService`) ----
 
   /**
-   * Thin delegates to the catalog service: the model catalog / probe cluster
-   * lives in `catalog-service.ts`, but these entry points are part of the
-   * manager's public surface (RPC handlers, the LLM adapter and tests read them
-   * here), so their names and signatures stay put.
+   * Thin delegates to the catalog service: the model catalog / probe cluster lives
+   * in `catalog-service.ts`, but these entry points are part of the manager's public
+   * surface (RPC handlers, the LLM adapter and tests read them).
    */
   catalogFor(agentId: string): AcpAgentCatalog | undefined {
     return this.catalog.catalogFor(agentId)
@@ -1050,8 +1052,8 @@ export class BridgeManager {
   /**
    * Thin delegates: the process table, the stop gate, the status aggregate and
    * the teardown paths live in `bridge-registry-service.ts`. The RPC handlers,
-   * the adapter and the tests call these on the manager, so their names and
-   * signatures stay put.
+   * the adapter and the tests call these on the manager, so their signatures
+   * stay put.
    */
   private bridgeFor(agentId: string, scope: BridgeScope): AgentBridge { return this.bridgeRegistry.bridgeFor(agentId, scope) }
   private bridgesOf(agentId: string): AgentBridge[] { return this.bridgeRegistry.bridgesOf(agentId) }
@@ -1171,20 +1173,17 @@ export class BridgeManager {
     return this.rpc.sessions()
   }
 
-  /** The plugin's own default ACP agent (the panel's ★ gesture; see `SettingsService`). */
-  defaultAgent(): string | undefined {
-    return this.settings.defaultAgent()
+  /** The EXPLICIT default only — a derived fallback must never reach the badge. */
+  defaultAgent(): string | undefined { return this.settings.defaultAgent() }
+  /** The derived route (no explicit default) + the ONE `defaultModel` writer. */
+  autoDefaultAgent(): AutoDefaultAnswer { return this.autoDefault.autoDefault() }
+  syncDefaultRoute(): void { routeBindingRegistry().defaultModel = this.autoDefault.resolvedDefaultAgent() }  async setDefaultAgent(agentId: string | undefined): Promise<void> {
+    await this.settings.setDefaultAgent(agentId); this.syncDefaultRoute()
   }
-
-  async setDefaultAgent(agentId: string | undefined): Promise<void> {
-    return this.settings.setDefaultAgent(agentId)
-  }
-
   /** The agent tag's halo preference (composer display, plugin-private). */
   tagHalo(): AcpTagHalo {
     return this.settings.tagHalo()
   }
-
   async setTagHalo(halo: AcpTagHalo): Promise<void> {
     return this.settings.setTagHalo(halo)
   }
@@ -1685,7 +1684,8 @@ export class BridgeManager {
     session.choice = choice ?? splitAdapterModelId(effectiveModel).choice
     if (aligned.effortStale) session.reasoningEffort = undefined
     else if (turnEffort !== undefined) session.reasoningEffort = turnEffort
-
+    // The route is now REAL: it becomes the no-explicit-default route.
+    if (session.delegatedChild !== true) this.autoDefault.noteUsed(agentId, session.modelId, session.reasoningEffort)
     const promptText = selection.text
 
     // Re-resolve the ACP-preset verdict every turn; it reports UI mode only.

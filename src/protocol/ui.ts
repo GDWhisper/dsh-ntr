@@ -16,6 +16,24 @@ export interface AcpTagHalo {
   mode: 'breath' | 'steady'
   speed: 'slow' | 'normal' | 'fast'
 }
+/**
+ * `default/agent-auto`: what a conversation with NO explicit default runs on.
+ *
+ * `agentId` is absent only for an empty roster. `source` says WHY, so the panel
+ * can present it as「自动选择」instead of implying the user chose that agent —
+ * `last-used` carries the remembered model / effort the conversation will start
+ * on, `first-available` is the fresh-install floor (roster order).
+ */
+export interface AcpAutoDefaultAnswer {
+  agentId?: string
+  source: 'last-used' | 'first-available' | 'none'
+  /** The adapter model id (`agentId` or `agentId@choice`), `last-used` only. */
+  modelId?: string
+  /** The thought level, `last-used` only. */
+  effort?: string
+}
+/** `default/agent-auto`: the derived fallback route (absent on an older host half). */
+export type AutoDefaultResult = { auto?: AcpAutoDefaultAnswer }
 /** Default when nothing was ever saved: the breathing halo at normal speed. */
 export const DEFAULT_TAG_HALO: AcpTagHalo = { mode: 'breath', speed: 'normal' }
 /** `ui/tag-halo`: read the halo preference. */

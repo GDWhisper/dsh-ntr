@@ -20,6 +20,7 @@
 
 import type { AcpConversationChoice, ChatSessionView, ChatTranscriptView, SessionView, SubagentRecord } from '../../protocol.ts'
 import { foldUpdate, replayChatRowFrames, type Block } from './blocks.ts'
+import { effectiveDefault } from '../route-reasoning.ts'
 import type { ChatForkOutcome } from './fork.ts'
 import type { ChatRowFrame, ChatTranscript, UiState } from './state.ts'
 import { mergeSubagentSnapshot } from './subagent.ts'
@@ -295,7 +296,7 @@ export class ChatSessionsService {
       this.host.writeChoice(dshSessionId, choice => ({ ...choice, mode: modeId }), safeAgent)
       const state = this.host.state()
       if (state.chatSessionsFor === dshSessionId) {
-        const owner = safeAgent ?? state.chatChoice[dshSessionId]?.agentId ?? state.chatBoundAgent[dshSessionId] ?? state.defaultAgent
+        const owner = safeAgent ?? state.chatChoice[dshSessionId]?.agentId ?? state.chatBoundAgent[dshSessionId] ?? effectiveDefault(state)
         let changed = false
         const chatSessions = state.chatSessions.map(s => {
           if (s.agentId !== owner || !s.modes || s.modes.currentModeId === modeId) return s

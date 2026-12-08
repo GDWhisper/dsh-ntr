@@ -25,6 +25,7 @@ import type {
   SubagentRecord,
 } from '../protocol.ts'
 import type { PersistedChatSession } from './types.ts'
+import type { LastUsedAgent } from './auto-default-service.ts'
 import type { PersistedSettings } from './settings-service.ts'
 import type { LiveSession } from './turn-stream.ts'
 import {
@@ -76,6 +77,15 @@ export interface PersistenceHost {
   subagentsPersisted(): Record<string, SubagentRecord[]>
   /** Adopt the worker records read from disk, dropping orphan conversations. */
   applyPersistedSubagents(raw: unknown): void
+  /**
+   * The `lastUsedAgent` half of the payload (see
+   * `AutoDefaultService.persistedLastUsed`), or undefined when no ACP turn has
+   * run yet. It is the fallback route for a conversation with no explicit
+   * default, so it has to survive a restart like the default itself.
+   */
+  lastUsedPersisted(): LastUsedAgent | undefined
+  /** Adopt the last-used route read from disk. */
+  applyPersistedLastUsed(raw: unknown): void
 }
 
 export class PersistenceService {
@@ -133,9 +143,9 @@ export class PersistenceService {
       const rows = Array.isArray(parsed)
         ? parsed
         : (parsed !== null && typeof parsed === 'object' ? (parsed as { agents?: unknown }).agents : undefined)
+      let rewritten = false
       if (Array.isArray(rows)) {
         const defs = this.host.defs()
-        let rewritten = false
         for (const item of rows) {
           try {
             // `rewriteLegacyWorkspaceRoots` folds a definition that still names
@@ -150,12 +160,6 @@ export class PersistenceService {
             // Ignore invalid entry
           }
         }
-        // Write the corrected paths back. Without this the correction lives
-        // only in memory: the directory was already renamed, so the file on
-        // disk keeps naming a cwd that no longer exists, and every boot has to
-        // repair it again (and anything reading the file directly sees the
-        // stale path).
-        if (rewritten) this.persistAgents()
       }
       if (!Array.isArray(parsed) && parsed !== null && typeof parsed === 'object') {
         // The persisted preferences (default agent, halo, title prefix, approval
@@ -166,7 +170,16 @@ export class PersistenceService {
         this.loadPersistedChoices((parsed as { conversations?: unknown }).conversations)
         this.loadPersistedChatSessions((parsed as { chatSessions?: unknown }).chatSessions)
         this.loadPersistedSubagents((parsed as { subagents?: unknown }).subagents)
+        this.host.applyPersistedLastUsed((parsed as { lastUsedAgent?: unknown }).lastUsedAgent)
       }
+      // Write the corrected paths back — but ONLY after every half of the file
+      // has been read into memory. Writing inside the roster branch above would
+      // snapshot a half-loaded state (this runs BEFORE the settings / choices /
+      // last-used appliers) and silently erase those keys from the user's file.
+      // Without it the correction lives only in memory: the directory was
+      // already renamed, so the disk keeps naming a cwd that no longer exists and
+      // every boot repairs it again.
+      if (rewritten) this.persistAgents()
     } catch {
       // Storage load failure is non-fatal
     }
@@ -245,9 +258,14 @@ export class PersistenceService {
       // The settings half of the file (default agent, halo, title prefix,
       // approval deadlines, idle release), in its persisted key order.
       const persistedSettings = this.host.settingsPersisted()
+      const lastUsed = this.host.lastUsedPersisted()
       const payload = {
         version: 2,
         ...(persistedSettings.defaultAgentId === undefined ? {} : { defaultAgentId: persistedSettings.defaultAgentId }),
+        // The fallback route for a conversation with no explicit default: the
+        // agent, model and thought level the newest ACP turn ran on. Absent
+        // until a turn has actually run, so a fresh file stays unchanged.
+        ...(lastUsed === undefined ? {} : { lastUsedAgent: lastUsed }),
         tagHalo: persistedSettings.tagHalo,
         sessionTitlePrefix: persistedSettings.sessionTitlePrefix,
         // The built-in skills MCP switch: absent while never written, so a

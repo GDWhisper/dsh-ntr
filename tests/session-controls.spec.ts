@@ -41,6 +41,7 @@ import {
   OPEN_SETTINGS_ITEM,
   REFRESH_CATALOG_ITEM,
 } from '../src/client/session-controls.tsx'
+import { autoChoice, effectiveDefault } from '../src/client/route-reasoning.ts'
 import { AcpStore } from '../src/client/store.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip } from '../src/client/thought-card.ts'
 import type { AcpConversationChoice, AgentCatalogResult, AgentView, ChatSessionView } from '../src/protocol.ts'
@@ -77,8 +78,33 @@ describe('the agent base chip names only an agent that serves the conversation',
     expect(chip.title).toBe('这条会话当前没有 NTR agent 服务；点开可选择 agent')
   })
 
-  it('names the agent when a binding, a live session or the plugin default serves it', () => {
-    // All three are names the request path uses: the host reports the binding,
+  it('falls back to the host-derived default while no explicit one is set', () => {
+    // Clearing the default must NOT leave the composer showing「选择 Agent」while
+    // the host still routes the turn somewhere: `effectiveDefault` is the one
+    // answer both the chip and the guard use.
+    expect(effectiveDefault({ autoDefault: { agentId: 'omp', source: 'last-used' } })).toBe('omp')
+    // The explicit pick always wins over the derived answer.
+    expect(effectiveDefault({ defaultAgent: 'pi', autoDefault: { agentId: 'omp', source: 'last-used' } })).toBe('pi')
+    // An older host half reports no derived answer → previous behaviour.
+    expect(effectiveDefault({ defaultAgent: 'pi' })).toBe('pi')
+    expect(effectiveDefault({})).toBeUndefined()
+    expect(effectiveDefault({ autoDefault: { source: 'none' } })).toBeUndefined()
+  })
+
+  it('shows the remembered model and level for a conversation nobody picked for', () => {
+    // The host seeds exactly these into the first turn, so the chip must name
+    // them instead of the catalog's own current model.
+    const auto = { agentId: 'pi', source: 'last-used', modelId: 'pi@sonnet', effort: 'high' }
+    expect(autoChoice({ autoDefault: auto })).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'high' })
+    // An EXPLICIT default means the user chose the agent: the derived route's
+    // model is not that choice's vocabulary, so nothing is shown.
+    expect(autoChoice({ defaultAgent: 'codebuddy', autoDefault: auto })).toBeUndefined()
+    // Nothing remembered (first-available fallback): the catalog speaks.
+    expect(autoChoice({ autoDefault: { agentId: 'pi', source: 'first-available' } })).toBeUndefined()
+    expect(autoChoice({})).toBeUndefined()
+  })
+
+  it('names the agent when a binding, a live session or the plugin default serves it', () => {    // All three are names the request path uses: the host reports the binding,
     // the live session is the agent already running, and the guard falls back to
     // the plugin's default agent.
     expect(describeRoute(roster, bound, undefined, catalog).agentId).toBe('pi')

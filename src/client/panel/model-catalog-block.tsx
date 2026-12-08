@@ -93,6 +93,13 @@ export function ModelCatalogBlock({
   isDefault: boolean
 }) {
   const ui = useUi(acp)
+  // Whether THIS card's agent is the one the host picked automatically. Gated on
+  // the agent id, not merely on "no explicit default": the hint must not appear
+  // under every agent in the roster, and it must disappear the moment another
+  // agent becomes the answer.
+  const autoSource = ui.defaultAgent === undefined && ui.autoDefault?.agentId === agentId
+    ? ui.autoDefault.source
+    : undefined
   const [saveError, setSaveError] = useState<string | undefined>(undefined)
   const [search, setSearch] = useState('')
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -340,9 +347,19 @@ export function ModelCatalogBlock({
     <div>
       {!isDefault && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button className="dwa-btn" onClick={() => void acp.setDefaultAgent(agentId)}>
+          <button type="button" className="dwa-btn" onClick={() => void acp.setDefaultAgent(agentId)}>
             {acp.label('设为默认智能体', 'Set as default agent')}
           </button>
+          {/* Which agent serves new NTR sessions while nothing is explicit, and
+              why. One line, next to the gesture that would override it (the
+              settings copy budget, constraint 33). */}
+          {autoSource !== undefined && (
+            <span className="dwa-hint">
+              {autoSource === 'last-used'
+                ? acp.label('未设默认，自动沿用上次使用的智能体', 'No default set; reusing the agent you used last')
+                : acp.label('未设默认，自动选用名册中的第一个智能体', 'No default set; using the first agent in the roster')}
+            </span>
+          )}
         </div>
       )}
       {isDefault && (
