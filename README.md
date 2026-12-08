@@ -95,6 +95,14 @@ dsh plugin --profile web add ./
 
 agent 的回复和思考显示在主聊天区。工具活动按发生顺序插在它们中间：一行 `🛠️ **工具名** · 参数`，输出跟一个代码块。agent 一披露参数，命令就出现在行里——工具还在运行也照样显示，不必等它结束。agent 派发后台子代理时会先回复「已派…」，你可以继续对话；子代理跑完后的报告在 **NTR** 视图里。想看完整的工具输出、计划和 diff，切到对话头部的 **NTR** 标签页。
 
+### NTR 创造模式（让 agent 管 DSH 自己）
+
+模式选择里还有一项「**NTR 创造模式**」。它和 NTR 模式完全同权，唯一区别是：插件会把 **DSH 自己的创造模式工具**（`cordis_inspect_list` / `cordis_inspect_query` / `plugin_manager` / `plugin_market`）以 MCP 服务器的形式注入这条会话，于是对端 agent 能读宿主插件清单、查运行时的服务与工具、安装或开关插件。直接说「看看装了哪些插件」「把 dsh-pocket 停用」就行，不必自己翻设置页。
+
+- 注入是**按会话**的：只有选了 NTR 创造模式的会话拿得到；其它 NTR 会话、普通会话、模型探测与委派子会话都拿不到。
+- 这条会话独占一个 agent 进程（该模式不提供分叉），同一 agent 的普通 NTR 会话照常共享进程、互不影响。
+- 工具由随包的独立插件行 `dsh-ntr/native-tools-mcp` 提供。在插件面板里停用它，创造模式就退化成普通 NTR——不注入任何工具，也不报错。
+
 ---
 
 ## 你会用到的界面
@@ -305,11 +313,12 @@ dsh plugin --profile web add ./   # 挂载到 Web Profile
 
 以下每条都对应一处真实故障，改代码前先读对应文档。浏览器半区经 `/acp` RPC 与 `/api/acp/stream` SSE 和宿主半区通信；宿主半区每会话一个 `AgentBridge`，经 stdio JSON-RPC 驱动 agent 子进程。
 
-代码位置：`src/index.ts`（插件入口）· `src/protocol.ts`（共享类型）· `src/impl.ts`（纯宿主逻辑）· `src/bridge/`（子进程通信、回合、绑定、状态等宿主模块；`src/bridge.ts` 仅再导出）· `src/client/`（React 扩展）· `presets/acp/`（NTR 模式声明）· `~/.dsh/dsh-ntr/`（运行时落盘）。
+代码位置：`src/index.ts`（插件入口）· `src/protocol.ts`（共享类型）· `src/impl.ts`（纯宿主逻辑）· `src/bridge/`（子进程通信、回合、绑定、状态等宿主模块；`src/bridge.ts` 仅再导出）· `src/client/`（React 扩展）· `src/native-tools-mcp.ts` + `src/native-tools-mcp/`（预设工具 MCP 插件行）· `presets/acp/`（两种 NTR 模式声明）· `~/.dsh/dsh-ntr/`（运行时落盘）。
 
 - **DSH 只出显示层**：插件不写全局默认模型，不接管宿主的模型目录，也不让 ACP 模型出现在 DSH 原生选择器里；唯一的模型层写入是 guard 用 `agent.model.select()` 把会话绑定记成该会话的模型选择（宿主 0.2.2+ 在 step preparation 前固定路由）。
 - **工作区即侧栏路径**：侧栏点开的目录必须成为 `session/new` 的 cwd **和** agent 子进程自己的 cwd。有一条 agent（codebuddy）在进程启动那一刻就定死工作区。
 - **NTR 模式 = agent preset**：由 `presets/acp/acp.patch.yml` 随包声明，不挂工具、不注入项目指令、不做 compaction，让模型可见的表面完全属于对端 agent。
+- **预设工具 MCP 是独立插件行**：`dsh-ntr/native-tools-mcp` 自己拥有回环 MCP 监听、按会话凭据与工具暴露（按需 `acquireScope`）；`dsh-ntr` 只决定「哪个会话拿哪个预设的工具」并把授权翻成注入条目。该行缺席只让创造模式退化成普通 NTR，不影响其它功能。
 - **转发严格等于用户文本**：按 `source.kind === 'user'` 挑消息，不转发标题生成、compaction 这类辅助调用，也不拼任何边界叙述。
 - **逐步切分 = 原生交错的工具卡**：一个 ACP turn 按工具活动切成多个宿主 step——段以 `tool-call` 卡收尾即结束本次 stream，宿主落定消息、执行卡（真实输出经 guard 虚拟工具应答）、续跑下一步；续跑段续读同一个仍在飞的 `session/prompt`，绝不新发 prompt。卡片因此夹在两个 assistant 节点之间，与原生多步对话一致。
 - **绑定必须接到请求路径上**：guard 在唤醒驱动前用 `agent.model.select()` 把绑定记成会话的模型选择（`acp/<agent>`），adapter 再做一次复查；老宿主（无 `agent.model`）才用 `agent/request` waterfall（`prepend: true`）改写请求。
