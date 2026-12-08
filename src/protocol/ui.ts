@@ -64,6 +64,37 @@ export interface AcpHostMcpServerSummary {
   syncable: boolean
 }
 
+/** Standard NTR preset id and Creator Mode NTR preset id (keep synced with `presets/acp/acp.patch.yml`). */
+export const ACP_PRESET_ID = 'acp'
+export const ACP_CREATOR_PRESET_ID = 'acp-cordis'
+
+export const NATIVE_TOOLS_PRESET_IDS = ['cordis'] as const
+export type NativeToolsPresetId = (typeof NATIVE_TOOLS_PRESET_IDS)[number]
+
+/** NTR agent presets that automatically inject DSH native preset MCP servers into root chats. */
+export const ACP_PRESET_NATIVE_TOOLS: Readonly<Record<string, readonly NativeToolsPresetId[]>> = {
+  [ACP_CREATOR_PRESET_ID]: ['cordis'],
+}
+
+export function isAcpPreset(presetId: unknown): boolean {
+  return presetId === ACP_PRESET_ID
+    || (typeof presetId === 'string' && Object.hasOwn(ACP_PRESET_NATIVE_TOOLS, presetId))
+}
+
+export function nativeToolsForAcpPreset(presetId: unknown): readonly NativeToolsPresetId[] {
+  return typeof presetId === 'string' && Object.hasOwn(ACP_PRESET_NATIVE_TOOLS, presetId)
+    ? ACP_PRESET_NATIVE_TOOLS[presetId]!
+    : []
+}
+
+export function nativeToolsMcpServerName(presetId: NativeToolsPresetId): string {
+  return `dsh-preset-${presetId}`
+}
+
+export function isNativeToolsPresetId(value: unknown): value is NativeToolsPresetId {
+  return typeof value === 'string' && (NATIVE_TOOLS_PRESET_IDS as readonly string[]).includes(value)
+}
+
 /**
  * Unified MCP configuration managed on the settings page's「MCP」tab.
  * - `servers`: plugin-wide shared MCP servers offered to every non-opted-out agent.

@@ -19,6 +19,10 @@
       "types": "./lib/types/agent-default-model.d.ts",
       "default": "./lib/agent-default-model.js"
     },
+    "./native-tools-mcp": {
+      "types": "./lib/types/native-tools-mcp.d.ts",
+      "default": "./lib/native-tools-mcp.js"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
     "./acp-guard": "./presets/acp/acp-guard.mjs",
