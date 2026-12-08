@@ -76,6 +76,14 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     contentClassName?: string
   }
 
+  export type StateDotState = 'done' | 'ongoing' | 'idle' | 'warning' | 'error'
+
+  export interface StateDotProps {
+    state: StateDotState
+    size?: number
+    className?: string
+  }
+
   export const IconBranchOutline16: ComponentType<IconProps> | undefined
   export const IconBranchOutlineRegular: ComponentType<IconProps> | undefined
   export const IconBranchOutlineMedium: ComponentType<IconProps> | undefined
@@ -94,6 +102,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   // The native select kit draws exactly the glyphs the host's own ModelSelect
   // and PermissionSelect use: chevrons, a check marker and the search clear.
   export const IconChevronDownOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconChevronUpOutlineRegular: ComponentType<IconProps> | undefined
   export const IconChevronRightOutlineRegular: ComponentType<IconProps> | undefined
   export const IconCheckOutlineRegular: ComponentType<IconProps> | undefined
   export const IconCloseFillRegular: ComponentType<IconProps> | undefined
@@ -107,6 +116,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const DisclosureRow: ComponentType<DisclosureRowProps> | undefined
   export const TextShimmer: ComponentType<TextShimmerProps> | undefined
   export const DiffBlock: ComponentType<DiffBlockProps> | undefined
+  export const StateDot: ComponentType<StateDotProps> | undefined
 
   export const Tooltip: ComponentType<{
     label: ReactNode

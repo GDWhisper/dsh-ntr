@@ -29,6 +29,7 @@ import { SaveGuardToast } from './save-guard-toast.tsx'
 import { SubagentDetailDialog } from './subagent-detail.tsx'
 import { PermissionDock } from './permission-dock.tsx'
 import { ElicitationDock } from './elicitation-dock.tsx'
+import { installAcpPlanDock } from './plan-dock.tsx'
 import { ReleasedBanner } from './released-banner.tsx'
 import { QuotaBanner } from './quota-banner.tsx'
 import { AcpBranchAction, resolveHostFork } from './branch-action.tsx'
@@ -376,7 +377,8 @@ export function apply(ctx: Context): void {
     inject: (sessionId: unknown) => chatFace(sessionId),
   }, AcpComposerAgentTag as unknown as SlotComponent<any>)), 'dsh-ntr: composer agent tag')
 
-  // Pending permission & elicitation asks for the staged conversation (`conversation.input.dock`).
+  // Pending permission, elicitation & plan entries for the staged conversation (`conversation.input.dock`).
+  installAcpPlanDock(ctx, chatFace)
   ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: 'acp-permissions',
@@ -390,11 +392,7 @@ export function apply(ctx: Context): void {
     inject: (sessionId: unknown) => chatFace(sessionId),
   }, ElicitationDock as unknown as SlotComponent<any>)), 'dsh-ntr: conversation elicitation dock')
 
-  // The released-session banner in the same dock seat: when this
-  // conversation's agent process is parked (idle release or crash), one row
-  // says so and offers the explicit resume — the gesture form of the
-  // "next message resumes it" promise. Gated inside the component on the
-  // chat-list rows (released banner renders iff nothing live is left).
+  // Released-session banner (`conversation.input.dock`).
   ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: 'acp-released-banner',

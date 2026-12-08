@@ -31,7 +31,9 @@ export interface LiveSession {
   modes?: SessionView['modes']
   configOptions?: unknown[]
   availableCommands?: SessionView['availableCommands']
-  plan?: unknown[]
+  plan?: SessionView['plan']
+  /** Tool call ids recognized as plan/step updates (e.g. `update_steps`) so title-less updates keep folding. */
+  planToolCallIds?: Set<string>
   usage?: SessionView['usage']
   /**
    * The plugin's own measurable burst aggregate over this ACP session's turns

@@ -173,4 +173,10 @@ export class LiveToolCallIndex {
     }
     return matched
   }
+
+  /** Look up one buffered live tool call directly by ACP session id and tool call id. */
+  byAcpSession(sessionId: string, callId: string): AcpLiveToolCall | undefined {
+    if (sessionId === '' || callId === '') return undefined
+    return this.bySession.get(sessionId)?.get(callId)
+  }
 }

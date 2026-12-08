@@ -244,7 +244,7 @@ coordinator 用 `Agent` 工具派发 detached worker、说「已派…」，随�
 用户要求：ACP agent 发什么就兜住什么。截断与占位的损失不是「少看几行」，而是 agent 说了、我们当作它没说。
 
 - **通知层**：`session/update` 的每一种 kind 都必须有去处。
-  - `agent_message_chunk` → `text`；`agent_thought_chunk` → `reasoning`；`tool_call` / `tool_call_update` → 真正的 `tool-call` 块（快照 + 前缀扩展 delta，重述按 callId 折进已开的卡）。
+  - `agent_message_chunk` → `text`；`agent_thought_chunk` → `reasoning`；`tool_call` / `tool_call_update` → 真正的 `tool-call` 块（快照 + 前缀扩展 delta，重述按 callId 折进已开的卡；其中 `update_steps` / `todowrite` / `todo_write` / `write_todos` / `update_plan` 在 `applyDerivedSessionUpdate` 与浏览器 `planOfBatch` 同步归一化进 `session.plan` 驱动对话内计划面板，并在聊天时间线归入 `'plan'` 类呈现，但仍保留原始工具调用语义与参数）。
   - 其余 kind 在原生聊天流落成一行 `describeUnhandledUpdate` 文本（每种类一行、文本变了才重发）。**严禁** `default: 丢弃`。
   - `user_message_chunk` 是**唯一**在原生流整条丢弃的内容类 kind：它是 agent 对用户自己消息的回显（agy 每个 prompt 都发一条，resume 后还会回放积压），宿主已经渲染过那条用户消息，折进回答只会把原文 JSON 塞进助手气泡；ACP 视图仍按 `foldUpdate` 落成 `user` 条目，数据不丢。这是显式去处，不是 `default: 丢弃`。判定在 `USER_ECHO_UPDATES`（`src/impl/content.ts`），与 `BOOKKEEPING_UPDATES` 分表：回显是内容，不是状态。
   - 两张例外表分工不同：原生流对 `BOOKKEEPING_UPDATES`（`current_mode_update` / `config_option_update` / `available_commands_update` / `session_info_update` / `usage_update`）与 `USER_ECHO_UPDATES` 一个字都不发；ACP 视图只对 `STATE_ONLY_UPDATES`（`config_option_update` / `usage_update` / `session_info_update`）不落 block，其余（含 `current_mode_update` / `available_commands_update` / `plan`）落成带 `raw` 原文的 `event` block。

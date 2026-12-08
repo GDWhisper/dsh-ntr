@@ -41,6 +41,8 @@ export interface ChatSessionView {
    * agent can never see.
    */
   availableCommands?: SessionView['availableCommands']
+  /** Latest normalized task / plan list (`plan` updates or `update_steps`-style tool calls). */
+  plan?: SessionView['plan']
   /**
    * Context occupancy the agent last reported (`usage_update`): prompt-side
    * used/size, not request tokens. Absent until the agent reports one; the
