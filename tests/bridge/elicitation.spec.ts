@@ -190,6 +190,52 @@ describe('handleBridgeElicitationRequest', () => {
     expect(unknownRes).toEqual({ action: 'cancel' })
   })
 
+  it('never drops an unrenderable ask silently: each drop leaves exactly one error notice', async () => {
+    // The bug this pins: an ask the client cannot show used to be answered
+    // `cancel` with NO frame at all, so the agent told the model "the user
+    // dismissed it" and every surface stayed silent — no card, no log line, no
+    // clue. Constraint 29 forbids silent drops; a notice is the only trace an
+    // ask without a conversation-attached card can leave.
+    const events: AcpEvent[] = []
+    const hub = new EventHub()
+    hub.subscribe(e => { events.push(e) })
+    const host = {
+      agentId: 'opencode',
+      elicitationTimeoutMs: 0,
+      hub,
+      elicitations: new ElicitationLedger(),
+      sessionByAcpId: () => undefined,
+      touch: () => undefined,
+    }
+
+    // 1. Unsupported mode (URL elicitation is never advertised).
+    expect(await handleBridgeElicitationRequest(host, {
+      mode: 'url',
+      sessionId: 'ses_x',
+      elicitationId: 'e-url',
+      url: 'https://example.test/auth',
+      message: 'Open URL',
+    })).toEqual({ action: 'cancel' })
+
+    // 2. A form whose ACP session this bridge no longer serves (released / re-keyed).
+    expect(await handleBridgeElicitationRequest(host, {
+      mode: 'form',
+      sessionId: 'ses_dead',
+      message: 'Questions',
+      requestedSchema: { type: 'object', properties: {} },
+    })).toEqual({ action: 'cancel' })
+
+    const notices = events.filter((e): e is Extract<AcpEvent, { type: 'agent/notice' }> => e.type === 'agent/notice')
+    expect(notices).toHaveLength(2)
+    expect(notices[0]).toMatchObject({ agentId: 'opencode', level: 'error' })
+    expect(notices[0]?.text).toContain('url')
+    expect(notices[0]?.text).toContain('cancel')
+    expect(notices[1]?.text).toContain('ses_dead')
+    expect(notices[1]?.text).toContain('no longer live')
+    // No card was ever broadcast: the notice IS the whole trace.
+    expect(events.some(e => e.type === 'elicitation/request')).toBe(false)
+  })
+
   it('cancels and broadcasts agent/notice + elicitation/resolved when elicitationTimeoutMs expires', async () => {
     const hub = new EventHub()
     const elicitations = new ElicitationLedger()
