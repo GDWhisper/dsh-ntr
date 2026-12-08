@@ -298,13 +298,143 @@ describe('AcpSettingsSection editing', () => {
         cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
       }],
     })
+    const card = screen.getByRole('button', { name: '管理 CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
+    // Collapsed default-open rows have not read the catalog cache yet: they
+    // must say "All models by default" rather than falsely claiming 0 selected.
+    expect(within(card).getByText('默认全部模型')).toBeDefined()
+    expect(payloads(fixture, 'agent/cached-models')).toEqual([])
     await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
     await detail('模型')
+    expect(within(card).getByText('2 个已选模型')).toBeDefined()
     expect(screen.getByText('已选 2/2')).toBeDefined()
     for (const row of screen.getAllByRole('button', { name: /DeepSeek V3/ })) {
       expect(row.className).toContain('is-on')
     }
     expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([])
+  })
+
+  it('keeps the row summary aligned with a single-model catalog, explicit empty selection, and unread cache', async () => {
+    const singleCatalog = {
+      agentId: 'codebuddy', updatedAt: 1_700_000_000_000,
+      catalog: {
+        model: {
+          configId: 'model', name: 'Model', currentValue: 'gemini-4-hydrogen',
+          choices: [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+        },
+      },
+    }
+    const fixture = await mountPanel({
+      agents: [
+        {
+          id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'],
+          cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+        },
+        {
+          id: 'pi', title: 'pi', command: 'pi-acp', args: [],
+          cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+          exposedModels: [],
+        },
+      ],
+      catalogs: { codebuddy: singleCatalog },
+    })
+    const cbCard = screen.getByRole('button', { name: '管理 CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
+    const piCard = screen.getByRole('button', { name: '管理 pi' }).closest('.dwa-agent-card') as HTMLElement
+    expect(within(cbCard).getByText('默认全部模型')).toBeDefined()
+    expect(within(piCard).getByText('0 个已选模型')).toBeDefined()
+
+    // External `agent/exposure` updates reach even a still-collapsed row.
+    await act(async () => {
+      await fixture.applyEvent({
+        type: 'agent/exposure',
+        agentId: 'pi',
+        exposedModels: ['gpt-5', 'retired-model'],
+        autoDiscoverModels: true,
+        skillsMcpEnabled: true,
+        sharedMcpEnabled: true,
+      })
+    })
+    expect(within(piCard).getByText('2 个已选模型')).toBeDefined()
+
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    expect(within(cbCard).getByText('1 个已选模型')).toBeDefined()
+    expect(within(cbCard).getByText('已选 1/1')).toBeDefined()
+
+    // Unchecking the sole model sets exposedModels=[]; checking it again
+    // collapses back to undefined — the row summary must track both transitions
+    // and survive the debounced RPC + resync round-trip.
+    await click(within(cbCard).getByRole('button', { name: /Gemini 4 Hydrogen/ }))
+    expect(within(cbCard).getByText('0 个已选模型')).toBeDefined()
+    expect(within(cbCard).getByText('已选 0/1')).toBeDefined()
+    await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([
+      { agentId: 'codebuddy', exposedModels: [] },
+    ]))
+    expect(within(cbCard).getByText('0 个已选模型')).toBeDefined()
+
+    await click(within(cbCard).getByRole('button', { name: /Gemini 4 Hydrogen/ }))
+    expect(within(cbCard).getByText('1 个已选模型')).toBeDefined()
+    expect(within(cbCard).getByText('已选 1/1')).toBeDefined()
+    await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([
+      { agentId: 'codebuddy', exposedModels: [] },
+      { agentId: 'codebuddy' },
+    ]))
+    expect(within(cbCard).getByText('1 个已选模型')).toBeDefined()
+
+    await click(within(cbCard).getByRole('button', { name: '收起 CodeBuddy' }))
+    expect(within(cbCard).getByText('1 个已选模型')).toBeDefined()
+    expect(payloads(fixture, 'agent/save')).toEqual([])
+  })
+
+  it('uses default-open wording when the catalog is missing and singular/plural English counts', async () => {
+    await mountPanel({
+      agents: [{
+        id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'],
+        cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+      }],
+      catalogs: { codebuddy: null },
+      locale: (_zh, en) => en,
+    })
+    const card = screen.getByRole('button', { name: 'Manage CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
+    expect(within(card).getByText('All models by default')).toBeDefined()
+    await click(screen.getByRole('button', { name: 'Manage CodeBuddy' }))
+    expect(within(card).getByText('All models by default')).toBeDefined()
+    expect(within(card).getByText('All by default')).toBeDefined()
+
+    cleanup()
+    const fixture = await mountPanel({
+      agents: [
+        {
+          id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'],
+          cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+        },
+        {
+          id: 'pi', title: 'pi', command: 'pi-acp', args: [],
+          cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+        },
+      ],
+      catalogs: {
+        codebuddy: {
+          agentId: 'codebuddy', updatedAt: 1_700_000_000_000,
+          catalog: {
+            model: {
+              configId: 'model', name: 'Model', currentValue: 'gemini-4-hydrogen',
+              choices: [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+            },
+          },
+        },
+      },
+      locale: (_zh, en) => en,
+    })
+    const enCard = screen.getByRole('button', { name: 'Manage CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
+    const enPiCard = screen.getByRole('button', { name: 'Manage pi' }).closest('.dwa-agent-card') as HTMLElement
+    await click(screen.getByRole('button', { name: 'Manage CodeBuddy' }))
+    expect(within(enCard).getByText('1 selected model')).toBeDefined()
+    await click(within(enCard).getByRole('button', { name: /Gemini 4 Hydrogen/ }))
+    expect(within(enCard).getByText('0 selected models')).toBeDefined()
+    await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([
+      { agentId: 'codebuddy', exposedModels: [] },
+    ]))
+    await click(within(enPiCard).getByRole('button', { name: 'Manage pi' }))
+    expect(within(enPiCard).getByText('2 selected models')).toBeDefined()
   })
 
   it('never calls a selection withdrawn before the catalog has been read', async () => {

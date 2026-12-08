@@ -19,6 +19,7 @@ import {
 } from '../store.ts'
 import type { AcpStore } from '../store.ts'
 import type { ActiveTurnView, AgentSaveMode, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
+import { effectiveExposedModels } from '../../protocol.ts'
 import { AgentDetails } from './agent-details.tsx'
 import type { AgentForm } from './form.ts'
 import { buildPayload, idleValid, initialForm, mcpTextValid, payloadEquals } from './form.ts'
@@ -391,7 +392,20 @@ export function AgentRow({
     : (activeAgent?.title ?? detected.currentConfig?.title ?? detected.name)
   const stderr = activeAgent?.state === 'error' ? (activeAgent.stderrTail ?? []) : []
   const errorSummary = stderr.length > 0 ? stderr[stderr.length - 1] : undefined
-  const selectedModelCount = form.exposed?.length ?? 0
+  const catalogChoices = ui.modelCatalogs[detected.id]?.catalog.model?.choices ?? []
+  const selectedModelCount = effectiveExposedModels(
+    form.exposed,
+    catalogChoices.map(choice => choice.value),
+  ).length
+  // Unset (`undefined`) is default-open ("all models"), not 0 selected; until
+  // the catalog cache is read (collapsed rows stay silent), say so instead of
+  // reporting `0`. Matches `ModelCatalogBlock.selectionBadge`.
+  const modelSummary = form.exposed === undefined && catalogChoices.length === 0
+    ? acp.label('默认全部模型', 'All models by default')
+    : acp.label(
+      `${String(selectedModelCount)} 个已选模型`,
+      selectedModelCount === 1 ? '1 selected model' : `${String(selectedModelCount)} selected models`,
+    )
   const isPreset = PRESET_IDS.has(detected.id)
   // An error row opens itself so the stderr tail is never behind a click.
   const open = expanded || (activeAgent?.state === 'error' && configured)
@@ -416,7 +430,7 @@ export function AgentRow({
             {configured && (
               <>
                 {state !== undefined && <span className="dwa-agent-meta-separator">·</span>}
-                <span>{acp.label(`${String(selectedModelCount)} 个已选模型`, `${String(selectedModelCount)} selected models`)}</span>
+                <span>{modelSummary}</span>
               </>
             )}
             {!synthesized && !newCustom && !detected.detected && (
