@@ -61,6 +61,10 @@ function configureAgentHomes({ apiUrl, apiKey, bridgeUrl, model }) {
 
   writeJson(join(home, '.qwen', 'settings.json'), {
     security: { auth: { selectedType: 'openai' } },
+    // Qwen Code ships `todo_write` disabled by default: unless the setting is
+    // on, the tool is never registered, the model answers "not available in
+    // the current environment" and no plan update ever reaches the client.
+    tools: { todoWrite: { enabled: true } },
   })
 
   writeJson(join(home, '.pi', 'agent', 'models.json'), {
@@ -105,6 +109,12 @@ function configureAgentHomes({ apiUrl, apiKey, bridgeUrl, model }) {
     'approval_policy = "never"',
     'sandbox_mode = "workspace-write"',
     '',
+    // Codex 0.152 turned the planning tool into an opt-in: without this the
+    // model has no `update_plan` at all and answers "not available in this
+    // environment's toolset", so Codex can never emit a plan update.
+    '[tools.update_plan]',
+    'enabled = true',
+    '',
     '[model_providers.newapi]',
     'name = "NewAPI"',
     `base_url = "${bridgeUrl}/v1"`,
@@ -123,7 +133,7 @@ function buildAgentDefs({ workspace, apiUrl, apiKey, bridgeUrl, model, filter })
     command: `node ${JSON.stringify(agyScript)}`,
     kind: 'wire-sim',
     prompt: 'Inspect the workspace and track progress with update_steps.',
-    expectPlan: true,
+    plan: 'required',
   })
 
   if (apiKey !== '') {
@@ -132,26 +142,25 @@ function buildAgentDefs({ workspace, apiUrl, apiKey, bridgeUrl, model, filter })
       OPENAI_BASE_URL: `${apiUrl.replace(/\/+$/, '')}/v1`,
       OPENAI_MODEL: model,
     }
-    const planPrompt = [
-      'Use your todo/plan tool right now to record a 3-step plan for checking README.md:',
+    // Every ACP agent publishes its checklist through its own tool name, and the
+    // plan update is only emitted once that exact tool runs. Naming the tool in
+    // the prompt is what makes the plan-dock assertion meaningful: a missing
+    // dock means the agent never surfaced a todo list, so the run must fail
+    // instead of quietly passing with a plan-less screenshot.
+    const checklistPrompt = (toolName, fallback = '') => [
+      `Call your \`${toolName}\` tool right now (do NOT run shell commands or read other directories) to record this 3-step plan:`,
       '1) "Inspect README.md" (completed)',
       '2) "Summarize project purpose" (in_progress)',
       '3) "Final verification" (pending)',
+      fallback,
       'Then reply with one short confirmation sentence.',
-    ].join(' ')
+    ].filter(Boolean).join(' ')
 
     if (whichBin('opencode')) {
-      candidates.push({ id: 'opencode', title: 'OpenCode', command: 'opencode acp', kind: 'real-llm', prompt: planPrompt, expectPlan: true })
+      candidates.push({ id: 'opencode', title: 'OpenCode', command: 'opencode acp', kind: 'real-llm', prompt: checklistPrompt('todowrite'), plan: 'required' })
     }
     if (whichBin('qwen')) {
-      const qwenPrompt = [
-        'Call your `todo_write` tool right now (do NOT run any shell commands or read other directories) to record this 3-step plan:',
-        '1) "Inspect README.md" (completed)',
-        '2) "Summarize project purpose" (in_progress)',
-        '3) "Final verification" (pending)',
-        'Then reply with one short confirmation sentence.',
-      ].join(' ')
-      candidates.push({ id: 'qwen', title: 'Qwen Code', command: 'qwen --acp', env: openAiEnv, kind: 'real-llm', prompt: qwenPrompt, expectPlan: true })
+      candidates.push({ id: 'qwen', title: 'Qwen Code', command: 'qwen --acp', env: openAiEnv, kind: 'real-llm', prompt: checklistPrompt('todo_write'), plan: 'required' })
     }
     if (whichBin('claude-agent-acp')) {
       candidates.push({
@@ -167,39 +176,37 @@ function buildAgentDefs({ workspace, apiUrl, apiKey, bridgeUrl, model, filter })
           ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
         },
         kind: 'real-llm',
-        prompt: planPrompt,
-        expectPlan: true,
+        // Headless SDK sessions expose the Task* tools instead of TodoWrite;
+        // the adapter renders either shape as an ACP plan.
+        prompt: checklistPrompt('TodoWrite', 'If `TodoWrite` is not exposed, call `TaskCreate` instead.'),
+        plan: 'required',
       })
     }
     if (whichBin('codex-acp')) {
-      const codexPrompt = [
-        'Call your `update_plan` tool right now (do NOT run shell commands) to record this 3-step plan:',
-        '1) "Inspect README.md" (completed)',
-        '2) "Summarize project purpose" (in_progress)',
-        '3) "Final verification" (pending)',
-        'Then reply with one short confirmation sentence.',
-      ].join(' ')
       candidates.push({
         id: 'codex',
         title: 'Codex',
         command: 'codex-acp',
         env: { OPENAI_API_KEY: 'e2e-bridge-key', OPENAI_BASE_URL: `${bridgeUrl}/v1` },
         kind: 'real-llm',
-        prompt: codexPrompt,
-        expectPlan: true,
+        prompt: checklistPrompt('update_plan'),
+        plan: 'required',
       })
     }
     if (whichBin('omp')) {
-      candidates.push({ id: 'omp', title: 'Oh My Pi', command: 'omp acp', env: openAiEnv, kind: 'real-llm', prompt: 'Read README.md and summarize it in one sentence.', expectPlan: false })
+      candidates.push({ id: 'omp', title: 'Oh My Pi', command: 'omp acp', env: openAiEnv, kind: 'real-llm', prompt: checklistPrompt('todo'), plan: 'required' })
     }
     if (whichBin('pi-acp')) {
-      candidates.push({ id: 'pi', title: 'Pi Coding Agent', command: 'pi-acp', env: { ...openAiEnv, PI_OFFLINE: '1' }, kind: 'real-llm', prompt: 'Read README.md and summarize it in one sentence.', expectPlan: false })
+      // Pi ships no todo/plan tool, and `pi-acp` only forwards tool calls and
+      // messages (no plan updates). It still proves the NTR chat surface works,
+      // but it must never be presented as a plan-dock screenshot.
+      candidates.push({ id: 'pi', title: 'Pi Coding Agent', command: 'pi-acp', env: { ...openAiEnv, PI_OFFLINE: '1' }, kind: 'real-llm', prompt: 'Read README.md and summarize it in one sentence.', plan: 'unsupported' })
     }
     if (whichBin('codebuddy')) {
-      candidates.push({ id: 'codebuddy', title: 'CodeBuddy Code', command: 'codebuddy --acp', env: openAiEnv, kind: 'real-llm', prompt: planPrompt, expectPlan: false, optional: true })
+      candidates.push({ id: 'codebuddy', title: 'CodeBuddy Code', command: 'codebuddy --acp', env: openAiEnv, kind: 'real-llm', prompt: checklistPrompt('todo_write'), plan: 'optional', optional: true })
     }
     if (whichBin('qodercli')) {
-      candidates.push({ id: 'qoder', title: 'Qoder', command: 'qodercli --acp', env: openAiEnv, kind: 'real-llm', prompt: planPrompt, expectPlan: false, optional: true })
+      candidates.push({ id: 'qoder', title: 'Qoder', command: 'qodercli --acp', env: openAiEnv, kind: 'real-llm', prompt: checklistPrompt('todo_write'), plan: 'optional', optional: true })
     }
   }
 
@@ -423,7 +430,7 @@ async function runAgentTurn(page, candidate, shotsDir) {
   // Wait until streaming finishes, auto-allowing any stray permission dock if shown.
   const stopSelector = 'button[aria-label="Stop generating"], button[aria-label="停止生成"]'
   await page.waitForSelector(stopSelector, { timeout: 10_000 }).catch(() => {})
-  const deadline = Date.now() + 120_000
+  const deadline = Date.now() + 180_000
   while (Date.now() < deadline) {
     const allowBtn = page.locator('[data-testid="acp-permission-dock"] button, button:visible').filter({ hasText: /^(Allow once|Allow always|Allow|允许)$/i }).first()
     if (await allowBtn.isVisible().catch(() => false)) {
@@ -434,7 +441,7 @@ async function runAgentTurn(page, candidate, shotsDir) {
     await page.waitForTimeout(400)
   }
   if (await page.locator(stopSelector).count() > 0) {
-    throw new Error('Timed out waiting for turn generation to finish (120s)')
+    throw new Error('Timed out waiting for turn generation to finish (180s)')
   }
   await page.waitForTimeout(600)
 
@@ -480,6 +487,10 @@ async function runAgentTurn(page, candidate, shotsDir) {
     throw new Error(match ? match[1] : 'Turn failed')
   }
 
+  if (candidate.plan === 'required' && !hasPlanDock) {
+    throw new Error(`no plan/todo checklist surfaced for "${candidate.id}" — the AcpPlanDock never rendered, so this agent produced no todo screenshot worth publishing`)
+  }
+
   return { hasPlanDock, stepCount, screenshots }
 }
 
@@ -487,7 +498,7 @@ async function main() {
   const { out, agentsFilter } = parseArgs(process.argv)
   const apiKey = process.env.E2E_NEWAPI_KEY ?? ''
   const apiUrl = process.env.E2E_NEWAPI_URL ?? 'https://ai.cgxyserver.xyz'
-  const model = process.env.E2E_MODEL ?? 'gemini-3.8-flash'
+  const model = process.env.E2E_MODEL ?? 'DeepSeek-V4.1-Flash'
 
   rmSync(out, { recursive: true, force: true })
   const shotsDir = join(out, 'screenshots')
@@ -550,7 +561,7 @@ async function main() {
       try {
         await startFreshConversationAndSelectAgent(page, candidate.title, candidate.id, i === 0)
         const outcome = await runAgentTurn(page, candidate, shotsDir)
-        results.push({ id: candidate.id, title: candidate.title, kind: candidate.kind, status: 'passed', ...outcome })
+        results.push({ id: candidate.id, title: candidate.title, kind: candidate.kind, plan: candidate.plan, status: 'passed', ...outcome })
         console.log(`[e2e] ${candidate.id}: passed (planDock=${String(outcome.hasPlanDock)}, steps=${String(outcome.stepCount)})`)
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -558,7 +569,7 @@ async function main() {
         await page.screenshot({ path: join(shotsDir, errShot) }).catch(() => {})
         const authSkipped = candidate.optional === true && /Authentication required/i.test(message)
         const status = authSkipped ? 'skipped' : 'failed'
-        results.push({ id: candidate.id, title: candidate.title, kind: candidate.kind, optional: candidate.optional === true, status, error: message, screenshots: [errShot] })
+        results.push({ id: candidate.id, title: candidate.title, kind: candidate.kind, plan: candidate.plan, optional: candidate.optional === true, status, error: message, screenshots: [errShot] })
         console.error(`[e2e] ${candidate.id}: ${status} — ${message}`)
       }
     }
@@ -572,9 +583,9 @@ async function main() {
 
   writeJson(join(out, 'summary.json'), { model, dshUrl: dsh.url, results })
   const mdLines = [
-    '| Agent | Kind | Status | Plan Dock | Steps | Screenshots |',
-    '| --- | --- | --- | --- | --- | --- |',
-    ...results.map(r => `| ${r.id} | ${r.kind} | ${r.status} | ${r.hasPlanDock ? 'yes' : 'no'} | ${String(r.stepCount ?? 0)} | ${(r.screenshots ?? []).join(', ')} |`),
+    '| Agent | Kind | Plan | Status | Plan Dock | Steps | Screenshots |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...results.map(r => `| ${r.id} | ${r.kind} | ${r.plan ?? 'optional'} | ${r.status} | ${r.hasPlanDock ? 'yes' : 'no'} | ${String(r.stepCount ?? 0)} | ${(r.screenshots ?? []).join(', ')} |`),
     '',
   ]
   writeFileSync(join(out, 'summary.md'), mdLines.join('\n'), 'utf8')
@@ -582,8 +593,11 @@ async function main() {
 
   const agyOk = results.some(r => r.id === 'agy' && r.status === 'passed' && r.hasPlanDock)
   const requiredFailed = results.some(r => r.optional !== true && r.status === 'failed')
+  // Belt and braces: a plan-required agent that "passed" without a dock would
+  // still be a failure for this PR's visual verification.
+  const planMissed = results.some(r => r.plan === 'required' && r.status === 'passed' && !r.hasPlanDock)
   const realPassed = results.filter(r => r.kind === 'real-llm' && r.status === 'passed').length
-  if (!agyOk || requiredFailed || (apiKey !== '' && realPassed === 0)) {
+  if (!agyOk || requiredFailed || planMissed || (apiKey !== '' && realPassed === 0)) {
     process.exitCode = 1
   }
 }

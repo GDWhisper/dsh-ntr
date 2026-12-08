@@ -2,7 +2,7 @@
  * Local protocol bridge translating OpenAI Responses API (`/v1/responses`) and
  * Anthropic Messages API (`/v1/messages`) to OpenAI Chat Completions
  * (`${targetBaseUrl}/v1/chat/completions`) for E2E testing built-in ACP
- * agents (`codex-acp`, `claude-agent-acp`) against `gemini-3.8-flash`.
+ * agents (`codex-acp`, `claude-agent-acp`) against the configured NewAPI model.
  */
 
 import { createServer } from 'node:http'
@@ -183,7 +183,7 @@ async function callUpstreamChat(targetBaseUrl, apiKey, payload) {
   return JSON.parse(text)
 }
 
-export async function startApiBridge({ targetBaseUrl, apiKey, defaultModel = 'gemini-3.8-flash' }) {
+export async function startApiBridge({ targetBaseUrl, apiKey, defaultModel = 'DeepSeek-V4.1-Flash' }) {
   let seq = 0
   const server = createServer(async (req, res) => {
     try {

@@ -13,7 +13,7 @@ on:
       model:
         description: "Model id to use on NewAPI"
         required: false
-        default: "gemini-3.8-flash"
+        default: "DeepSeek-V4.1-Flash"
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
     name: Real DSH + ACP E2E & Screenshots
     if: github.event_name == 'workflow_dispatch' || github.repository_owner == 'Pheobe-Southwood'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -82,7 +82,7 @@ jobs:
         env:
           E2E_NEWAPI_KEY: ${{ secrets.E2E_NEWAPI_KEY }}
           E2E_NEWAPI_URL: ${{ secrets.E2E_NEWAPI_URL }}
-          E2E_MODEL: ${{ inputs.model || 'gemini-3.8-flash' }}
+          E2E_MODEL: ${{ inputs.model || 'DeepSeek-V4.1-Flash' }}
         run: |
           ARGS="--out artifacts/e2e-dsh"
           if [ -n "${{ inputs.agents }}" ]; then
