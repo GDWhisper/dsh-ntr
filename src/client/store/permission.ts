@@ -60,7 +60,7 @@ export const PERMISSION_DEADLINE_EXPIRED = 'expired'
  * to this frame would otherwise have to grow it.
  */
 export function pendingPermissionFrom(
-  event: Extract<AcpEvent, { type: 'permission/request' }>,
+  event: Omit<Extract<AcpEvent, { type: 'permission/request' }>, 'type'>,
 ): PendingPermission {
   return {
     requestId: event.requestId,

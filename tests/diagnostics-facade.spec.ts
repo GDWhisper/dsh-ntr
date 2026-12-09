@@ -213,4 +213,58 @@ describe('DiagnosticsFacade', () => {
     expect(facade.recordFailure({ agentId: 'a', message: 'cancelled', code: 'CANCELLED' })).toBeUndefined()
     expect(facade.list().reports.length).toBe(before)
   })
+
+  it('includes session-scoped pending permissions and elicitations in snapshot()', () => {
+    const facade = new DiagnosticsFacade(host({
+      defs: [def('opencode')],
+      sessions: [
+        session({ sessionId: 's1', agentId: 'opencode', running: true }),
+        session({ sessionId: 's2', agentId: 'opencode', running: true }),
+      ],
+      bridges: {
+        'opencode/s1': {
+          ...bridge('ready'),
+          permissions: {
+            pendingViews: () => [{
+              requestId: 'p-s1',
+              sessionId: 's1',
+              toolCall: {},
+              toolName: 'bash',
+              reason: 'Run ls',
+              askKind: 'question',
+              deadlineAt: 1_700_000_060_000,
+              options: [],
+              timeoutMode: 'wait' as const,
+            }, {
+              requestId: 'p-other',
+              sessionId: 's2',
+              toolCall: {},
+              toolName: 'edit',
+              options: [],
+              timeoutMode: 'wait' as const,
+            }],
+          },
+          elicitations: {
+            pendingViews: () => [{
+              requestId: 'e-s1',
+              sessionId: 's1',
+              toolCallId: 'call-q1',
+              title: '   ',
+              message: 'Pick one',
+              fields: [{ name: 'q1', title: 'Q1', kind: 'text', required: true }],
+            }],
+          },
+        } as unknown as ReturnType<typeof bridge>,
+      },
+      dir,
+    }))
+    const snapshot = facade.snapshot({ sessionId: 's1' })
+    expect(snapshot.sessions).toHaveLength(1)
+    expect(snapshot.sessions[0]!.pendingAsks).toEqual([
+      { kind: 'permission', requestId: 'p-s1', label: 'Run ls', askKind: 'question', deadlineAt: 1_700_000_060_000 },
+      { kind: 'elicitation', requestId: 'e-s1', toolCallId: 'call-q1', label: 'Pick one', fieldCount: 1 },
+    ])
+    expect(snapshot.text).toContain('pending asks : 2 waiting')
+    expect(snapshot.text).toContain('e-s1 elicitation tool=call-q1 fields=1: Pick one')
+  })
 })

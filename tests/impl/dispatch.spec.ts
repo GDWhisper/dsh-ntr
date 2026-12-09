@@ -634,4 +634,38 @@ describe('dispatchRpc', () => {
         .resolves.toEqual({ ok: true, value: { name: 'here.txt', text: 'text' } })
     })
   })
+
+  describe('pending/list', () => {
+    it('answers unsupported on a host half without pending view getters', async () => {
+      await expect(dispatchRpc(fakeManager(), 'pending/list', {}))
+        .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    })
+
+    it('returns pending permissions, pending elicitations, and streamEpoch', async () => {
+      const manager = Object.assign(fakeManager(), {
+        pendingPermissionViews: () => [{
+          requestId: 'p1',
+          sessionId: 's1',
+          toolCall: {},
+          toolName: 'bash',
+          options: [],
+          timeoutMode: 'wait' as const,
+        }],
+        pendingElicitationViews: () => [{
+          requestId: 'e1',
+          sessionId: 's1',
+          message: 'Question?',
+          fields: [],
+        }],
+      })
+      await expect(dispatchRpc(manager, 'pending/list', {}, { streamEpoch: 'epoch-123' })).resolves.toEqual({
+        ok: true,
+        value: {
+          permissions: [expect.objectContaining({ requestId: 'p1', toolName: 'bash' })],
+          elicitations: [expect.objectContaining({ requestId: 'e1', message: 'Question?' })],
+          epoch: 'epoch-123',
+        },
+      })
+    })
+  })
 })

@@ -219,6 +219,38 @@ describe('host plugin contract', () => {
     expect(frames[1]).toEqual({ type: 'permission/synced', requestIds: [] })
   })
 
+  it('closes active SSE streams when the plugin effect disposes on reload', async () => {
+    const disposers: Record<string, () => unknown> = {}
+    const ctx = fakeCtx()
+    ctx.effect.mockImplementation((fn: unknown, label?: unknown) => {
+      if (typeof fn === 'function') {
+        const result = (fn as () => unknown)()
+        if (typeof label === 'string' && typeof result === 'function') {
+          disposers[label] = result as () => unknown
+        }
+      }
+      return fn
+    })
+
+    apply(ctx as never, { agents: [{ id: 'a', command: 'x' }] })
+    const descriptor = ctx.connection.fetch.register.mock.calls.at(-1)?.[0] as {
+      fetch: (request: { signal?: AbortSignal }) => Promise<Response>
+    }
+    const response = await descriptor.fetch({})
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+
+    // Drain initial replay frames so the stream stays parked on keepalive/events.
+    await reader.read()
+    disposers['dsh-ntr: /api/acp/stream SSE route']?.()
+
+    // Once the plugin effect disposes, the active SSE reader must close cleanly
+    // instead of keeping an old : keepalive loop alive across hot reloads.
+    while (true) {
+      const { done } = await reader.read()
+      if (done) break
+    }
+  })
+
   it('registers the AcpLlmAdapter when llm service is available', () => {
     const ctx = fakeCtx()
     const registerAdapter = vi.fn()

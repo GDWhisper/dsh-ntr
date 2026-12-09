@@ -353,6 +353,19 @@ function sessionBlock(session: AcpSessionDiagnostics): string[] {
   if (session.currentModeId !== undefined) lines.push(`  mode         : ${session.currentModeId}`)
   lines.push(`  last activity: ${clock(session.lastAgentActivityAt)} — ${seconds(session.msSinceAgentActivity)} ago`)
   lines.push(`  active tools : ${session.activeToolCalls.length === 0 ? 'none' : session.activeToolCalls.join(', ')}`)
+  if (session.pendingAsks !== undefined && session.pendingAsks.length > 0) {
+    lines.push(`  pending asks : ${String(session.pendingAsks.length)} waiting`)
+    for (const ask of session.pendingAsks) {
+      const bits: string[] = [ask.kind]
+      if (ask.askKind !== undefined) bits.push(`kind=${ask.askKind}`)
+      if (ask.toolCallId !== undefined) bits.push(`tool=${clip(ask.toolCallId, 60)}`)
+      if (ask.fieldCount !== undefined) bits.push(`fields=${String(ask.fieldCount)}`)
+      if (ask.deadlineAt !== undefined) bits.push(`deadline=${clock(ask.deadlineAt)}`)
+      lines.push(`    - ${ask.requestId} ${bits.join(' ')}: ${clip(redactSecrets(ask.label), 120)}`)
+    }
+  } else {
+    lines.push('  pending asks : none')
+  }
   if (session.turnSeq !== undefined) lines.push(`  turn seq     : ${String(session.turnSeq)}`)
   if (session.orphanPromptTurnSeq !== undefined) lines.push(`  orphan turn  : ${String(session.orphanPromptTurnSeq)} (force-finalized)`)
   if (session.releaseReason !== undefined) lines.push(`  release      : ${session.releaseCause ?? 'unknown'} — ${clip(redactSecrets(session.releaseReason))}`)

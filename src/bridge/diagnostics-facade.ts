@@ -11,10 +11,13 @@
  * `DiagnosticsService` consumes. Every table arrives as a closure, so this
  * module never imports `manager.ts` or a bridge implementation.
  */
+import type { PendingPermissionView } from '../impl.ts'
 import type {
   AcpAgentDef,
   AcpDiagnosticsSnapshot,
+  AcpPendingAskDiagnostics,
   DiagnosticsListResult,
+  PendingElicitationView,
 } from '../protocol.ts'
 import { DiagnosticsService, sessionFactsOf, type DiagnosticsAgentFacts, type DiagnosticsSessionFacts, type LiveSessionLike } from './diagnostics-service.ts'
 import { diagnosticsText, triggerForFailure } from './diagnostics.ts'
@@ -34,6 +37,8 @@ export interface DiagnosticsBridge {
   view(): DiagnosticsAgentView
   readonly stderrTail: readonly string[]
   readonly errorText?: string
+  readonly permissions?: { pendingViews(): readonly PendingPermissionView[] }
+  readonly elicitations?: { pendingViews(): readonly PendingElicitationView[] }
 }
 
 /** The manager's raw tables, read lazily so a snapshot sees current state. */
@@ -98,6 +103,7 @@ export class DiagnosticsFacade {
         return []
       },
       stderrTailOf: (agentId, sessionId) => this.stderrTailOf(agentId, sessionId),
+      pendingAsksOf: (agentId, sessionId) => this.pendingAsksOf(agentId, sessionId),
       ...(host.version === undefined ? {} : { version: () => host.version?.() }),
       tuning: () => this.tuning(),
       diagnosticsDir: () => this.dir(),
@@ -263,6 +269,35 @@ export class DiagnosticsFacade {
       if (bridge !== undefined) return bridge.stderrTail
     }
     return []
+  }
+
+  private pendingAsksOf(agentId: string, sessionId: string): AcpPendingAskDiagnostics[] {
+    const bridge = this.host.bridgeOwning({ agentId, sessionId })
+    if (bridge === undefined) return []
+    const asks: AcpPendingAskDiagnostics[] = []
+    for (const p of bridge.permissions?.pendingViews() ?? []) {
+      if (p.sessionId !== sessionId) continue
+      asks.push({
+        kind: 'permission',
+        requestId: p.requestId,
+        label: p.reason ?? p.toolName,
+        ...(p.askKind === undefined ? {} : { askKind: p.askKind }),
+        ...(p.deadlineAt === undefined ? {} : { deadlineAt: p.deadlineAt }),
+      })
+    }
+    for (const e of bridge.elicitations?.pendingViews() ?? []) {
+      if (e.sessionId !== sessionId) continue
+      const title = e.title !== undefined && e.title.trim() !== '' ? e.title : undefined
+      asks.push({
+        kind: 'elicitation',
+        requestId: e.requestId,
+        ...(e.toolCallId === undefined ? {} : { toolCallId: e.toolCallId }),
+        label: title ?? (e.message !== '' ? e.message : 'form'),
+        fieldCount: e.fields.length,
+        ...(e.deadlineAt === undefined ? {} : { deadlineAt: e.deadlineAt }),
+      })
+    }
+    return asks
   }
 
   /** Every live session's diagnostic facts, read off the registry's records. */

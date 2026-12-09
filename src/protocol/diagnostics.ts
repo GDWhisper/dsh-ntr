@@ -56,6 +56,17 @@ export interface AcpTranscriptFrameSummary {
   preview?: string
 }
 
+/** One pending permission or elicitation ask waiting on a human. */
+export interface AcpPendingAskDiagnostics {
+  kind: 'permission' | 'elicitation'
+  requestId: string
+  toolCallId?: string
+  label: string
+  askKind?: 'approval' | 'question'
+  fieldCount?: number
+  deadlineAt?: number
+}
+
 /** What one live (or parked) ACP session reports about itself. */
 export interface AcpSessionDiagnostics {
   sessionId: string
@@ -95,6 +106,8 @@ export interface AcpSessionDiagnostics {
   recentFrames: AcpTranscriptFrameSummary[]
   /** How many frames the session's transcript ring currently holds. */
   transcriptFrames: number
+  /** Outstanding permission or elicitation asks holding the stall watchdog off. */
+  pendingAsks?: AcpPendingAskDiagnostics[]
 }
 
 /** One configured agent process, as the diagnostic reports it. */

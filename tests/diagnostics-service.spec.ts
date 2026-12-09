@@ -424,4 +424,31 @@ describe('sessionFactsOf', () => {
     })
     expect(facts.activeToolCalls).toEqual(['call-1', 'call-2'])
   })
+
+  it('collects pending asks per session through pendingAsksOf', () => {
+    const host = makeHost(undefined, {
+      sessionFacts: () => [
+        sessionFacts({ sessionId: 's1', agentId: 'opencode' }),
+        sessionFacts({ sessionId: 's2', agentId: 'opencode' }),
+      ],
+      pendingAsksOf: (_agentId, sessionId) => sessionId === 's1'
+        ? [{ kind: 'elicitation', requestId: 'e1', label: 'Question', fieldCount: 2 }]
+        : [],
+    })
+    const snapshot = new DiagnosticsService(host).snapshot()
+    expect(snapshot.sessions[0]!.pendingAsks).toHaveLength(1)
+    expect(snapshot.sessions[1]!.pendingAsks).toEqual([])
+    expect(snapshot.text).toContain('pending asks : 1 waiting')
+    expect(snapshot.text).toContain('pending asks : none')
+  })
+
+  it('records a note and keeps building the snapshot when pendingAsksOf throws', () => {
+    const host = makeHost(undefined, {
+      sessionFacts: () => [sessionFacts({ sessionId: 's1', agentId: 'opencode' })],
+      pendingAsksOf: () => { throw new Error('ledger unavailable') },
+    })
+    const snapshot = new DiagnosticsService(host).snapshot()
+    expect(snapshot.notes).toEqual(['could not read pending asks of s1: ledger unavailable'])
+    expect(snapshot.sessions[0]!.pendingAsks).toBeUndefined()
+  })
 })

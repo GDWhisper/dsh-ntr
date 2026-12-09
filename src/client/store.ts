@@ -41,6 +41,7 @@ import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
+import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
 import type { AcpApprovalDeadlines, AcpAutoDefaultAnswer, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswers, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
 import { DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
@@ -103,7 +104,12 @@ export class AcpStore {
   }
 
   private readonly listeners = new Set<Listener>()
-  private source?: EventSource
+  private readonly streamClient: AcpStreamClient
+  private sseEpoch?: string
+  /** Monotonic guard preventing an in-flight `pending/list` from clobbering newer SSE frames. */
+  private pendingSyncSeq = 0
+  /** Monotonic guard preventing an older in-flight `resync` from overwriting newer state or tearing down a fresh SSE stream. */
+  private resyncSeq = 0
   /** Terminal (the plugin bundle was torn down): no reconnect, no further frames. */
   private disposed = false
   private readonly lastSeq = new Map<string, number>()
@@ -224,6 +230,19 @@ export class AcpStore {
       writeChoice: (dshSessionId, update, agentId) => this.chatChoiceService.writeChoice(dshSessionId, update, agentId),
     })
     this.diagnosticsService = new DiagnosticsClientService({ call, label, flashError })
+    this.streamClient = new AcpStreamClient({
+      onOpen: () => {
+        this.sseEpoch = undefined
+        void this.resync()
+        this.mutate({ stream: 'live' })
+      },
+      onDown: () => {
+        this.mutate({ stream: 'down' })
+      },
+      onEvent: event => {
+        void this.applyEvent(event)
+      },
+    })
   }
 
   /**
@@ -393,8 +412,8 @@ export class AcpStore {
 
   /** Open the shared event stream once; schedule first snapshot fetch. */
   start(): void {
-    if (this.disposed || this.source !== undefined) return
-    this.connectStream()
+    if (this.disposed) return
+    this.streamClient.start()
   }
 
   /**
@@ -402,28 +421,7 @@ export class AcpStore {
    * reload installs a new store; the old one must not keep consuming frames.
    */
   dispose(): void {
-    this.disposed = true; this.source?.close(); this.source = undefined; this.usageService.dispose()
-  }
-
-  private connectStream(): void {
-    const source = new EventSource('/api/acp/stream')
-    source.onopen = () => {
-      void this.resync()
-      this.mutate({ stream: 'live' })
-    }
-    source.onerror = () => {
-      this.mutate({ stream: 'down' })
-    }
-    source.onmessage = raw => {
-      let event: AcpEvent
-      try {
-        event = JSON.parse(String(raw.data)) as AcpEvent
-      } catch {
-        return
-      }
-      void this.applyEvent(event)
-    }
-    this.source = source
+    this.disposed = true; this.streamClient.dispose(); this.usageService.dispose()
   }
 
   private async call<T>(endpoint: string, payload: unknown = {}): Promise<T> {
@@ -440,8 +438,12 @@ export class AcpStore {
 
   /** Snapshot refresh used on panel open and after a stream outage. */
   async resync(): Promise<void> {
+    if (this.disposed) return
+    if (this.streamClient.isClosed()) this.streamClient.reconnect()
+    const resyncId = ++this.resyncSeq
+    const pendingBefore = this.pendingSyncSeq
     try {
-      const [{ agents }, { sessions }, defaultAgentInfo, autoDefaultInfo, detectResult, presetResult, tagHaloResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult] = await Promise.all([
+      const [{ agents }, { sessions }, defaultAgentInfo, autoDefaultInfo, detectResult, presetResult, tagHaloResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult, pendingResult] = await Promise.all([
         this.call<{ agents: AgentView[] }>('agents/list'),
         this.call<{ sessions: SessionView[] }>('sessions/list'),
         // The plugin's OWN default ACP agent — a plugin-private id, not a DSH
@@ -471,7 +473,10 @@ export class AcpStore {
         // The settings badge's data source; older halves answer `unknown
         // endpoint`, which hides the badge.
         this.call<PluginVersionResult>('plugin/version').catch(() => null),
+        this.call<PendingListPayload>('pending/list').catch(() => null),
       ])
+      if (this.disposed || this.resyncSeq !== resyncId) return
+      const pendingPatch = pendingPatchFromResync(pendingResult, this.pendingSyncSeq === pendingBefore)
       const detectedAgents = (detectResult && detectResult.agents.length > 0)
         ? detectResult.agents
         : (this.state.detectedAgents.length > 0 ? this.state.detectedAgents : [...DEFAULT_KNOWN_PRESETS])
@@ -503,7 +508,12 @@ export class AcpStore {
           ? {}
           : this.saveBannersService.saveGatePatch(this.state.saveGate, nextSaveGate, false, true)),
         pluginVersion: versionResult?.version !== undefined && versionResult.version !== '' ? versionResult.version : undefined,
+        ...pendingPatch,
       })
+      if (hasStaleStreamEpoch(pendingResult?.epoch, this.sseEpoch)) {
+        this.sseEpoch = undefined
+        this.streamClient.reconnect()
+      }
       // `sessions/list` is the `/acp` RPC face; the composer's chat rows
       // (agent modes, occupancy) are a separate list. A reconnect must refresh
       // that list too or the ring keeps a pre-outage sample until a turn ends.
@@ -516,6 +526,7 @@ export class AcpStore {
       const active = this.state.activeSessionId ?? sessions[0]?.sessionId
       if (active !== undefined) await this.loadTranscript(active)
     } catch (error) {
+      if (this.disposed || this.resyncSeq !== resyncId) return
       this.mutate({ notice: String(error instanceof Error ? error.message : error) })
     }
   }
@@ -1270,6 +1281,7 @@ export class AcpStore {
           burstStats = { ...burstStats }
           delete burstStats[event.sessionId]
         }
+        this.pendingSyncSeq += 1
         this.mutate({
           sessions,
           activeSessionId: active,
@@ -1325,6 +1337,7 @@ export class AcpStore {
             'agent process died; the session is paused and will resume on your next message.',
           ), event.session.agentId)
         }
+        this.pendingSyncSeq += 1
         this.mutate({
           sessions,
           ...(chatSessions !== this.state.chatSessions ? { chatSessions } : {}),
@@ -1425,6 +1438,7 @@ export class AcpStore {
         return this.loadAgentCatalog(event.agentId)
       }
       case 'permission/request': {
+        this.pendingSyncSeq += 1
         // Verbatim copy of the host's frame — see `pendingPermissionFrom`.
         const permission = pendingPermissionFrom(event)
         this.mutate({
@@ -1433,16 +1447,19 @@ export class AcpStore {
         return Promise.resolve()
       }
       case 'permission/resolved': {
+        this.pendingSyncSeq += 1
         this.mutate({ permissions: removePendingRequest(this.state.permissions, event.requestId) })
         return Promise.resolve()
       }
       case 'permission/synced': {
+        this.pendingSyncSeq += 1
         this.mutate({ permissions: syncPendingRequests(this.state.permissions, event.requestIds) })
         return Promise.resolve()
       }
       case 'elicitation/request':
       case 'elicitation/resolved':
       case 'elicitation/synced': {
+        this.pendingSyncSeq += 1
         const elicitations = reduceElicitationEvent(this.state.elicitations, event)
         if (elicitations !== undefined) this.mutate({ elicitations })
         return Promise.resolve()
@@ -1544,6 +1561,7 @@ export class AcpStore {
         return Promise.resolve()
       }
       case 'hmr/settled': this.saveBannersService.clearHmrDelayBanner(); return Promise.resolve()
+      case 'stream/epoch': if (event.epoch !== '') this.sseEpoch = event.epoch; return Promise.resolve()
       case 'save/status': {
         const status = normalizeSaveGateStatus(event.status)
         this.mutate({

@@ -227,7 +227,7 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 
 | 位置 | 是什么 |
 |---|---|
-| `src/index.ts` | Cordis 插件宿主入口：挂载 `/acp` RPC 通道与 `/api/acp/stream` SSE 路由，接线可选宿主服务 |
+| `src/index.ts` | Cordis 插件宿主入口：挂载 `/acp` RPC 通道与 `/api/acp/stream` SSE 路由（`src/sse-stream.ts` · `createAcpSseStreamController`），接线可选宿主服务 |
 | `src/protocol.ts` | 前后端共享契约的桶：只有再导出，不含声明；契约本体按簇在 `src/protocol/`（`agent-def` / `views` / `events` / `save-gate` / `chat` / `rpc` / `catalog` / `llm` / `update` / `skills` / `ui` / `usage`），纯类型与常量，严禁 Node 专属库或运行时代码 |
 | `src/protocol-subagent.ts` | 子代理记录与详情的契约半区（`SubagentRecord` / `SubagentDetailEntry` / `SubagentDetailPayload` / 上限常量）：纯类型与常量，由 `protocol.ts` 重导出 |
 | `src/subagent-records.ts` | 子代理记录的归一与封顶（`normalizeSubagentRecord` / `capSubagentRecords` / `subagentToolCallId` / `boundSubagentDetailEntry`）：纯函数，由 `impl.ts` 重导出 |

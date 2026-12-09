@@ -461,4 +461,34 @@ describe('rendered report', () => {
     expect(text).not.toContain('## Sessions')
     expect(text).not.toContain('## Failure')
   })
+
+  it('renders pending asks per session and redacts secrets in ask labels', () => {
+    const secret = ['sk', 'live', '51H8xQ2eZvKYlo2C'].join('-')
+    const text = diagnosticsText(snapshotOf({
+      sessions: [buildSessionDiagnostics(
+        {
+          sessionId: 's1',
+          agentId: 'opencode',
+          acpSessionId: 'acp-1',
+          cwd: '/work',
+          lifecycle: 'live',
+          running: true,
+          settling: true,
+          activeToolCalls: ['call-q1'],
+          pendingAsks: [{
+            kind: 'elicitation',
+            requestId: 'req-1',
+            toolCallId: 'call-q1',
+            label: `Confirm token=${secret}`,
+            fieldCount: 2,
+          }],
+        },
+        [],
+      )],
+    }))
+    expect(text).toContain('pending asks : 1 waiting')
+    expect(text).toContain('req-1 elicitation tool=call-q1 fields=2')
+    expect(text).not.toContain(secret)
+    expect(text).toContain('***')
+  })
 })

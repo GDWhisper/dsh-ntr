@@ -78,7 +78,8 @@ ACP `session/request_permission` 原样映射：选项列表 / 名称 / 顺序 /
 `permission/request` **只在询问创建时广播一次**。之后才连上来的客户端（刷新页面、第二个标签页、SSE 断线重连）永远收不到它——而 ledger 条目（对话 dock 或设置页镜像）是它唯一的答案入口。OmniTerm dev 用 `PermissionManager::pending_events()` + 连接时的 `PermissionsSynced` 标记帧堵住同一个洞，本插件照做：
 
 - `AgentBridge.handlePermissionRequest` 建 ledger 条目时把**完整的 `PendingPermissionFields`**（`dshSessionId` / `toolCall` / `toolName` / `reason` / `options` / `timeoutMode` / `deadlineAt`）存进条目（`PermissionLedger.create` 第三参）；没有 view 的条目不参与重放——重放一张渲染不出来的卡比不重放更坏。
-- SSE 路由（`/api/acp/stream`）在 `stream/open` 之后、**订阅之后**取快照重放（`permissionReplayFrames` → `permissionRequestFrame`）：订阅后取快照，期间广播的询问会同时以实时帧和快照帧到达，客户端按 requestId 幂等折叠。
+- SSE 路由（`/api/acp/stream`，由 `src/sse-stream.ts` · `createAcpSseStreamController` 持有）在 `stream/open` 之后、**订阅之后**取快照重放（`permissionReplayFrames` → `permissionRequestFrame`）：订阅后取快照，期间广播的询问会同时以实时帧和快照帧到达，客户端按 requestId 幂等折叠；末尾附 `{ type: 'stream/epoch', epoch }` 标识当前宿主实例。插件卸载 / 重载时 `closeAll()` 主动关闭全部活跃 SSE 流（`ctx.connection.fetch.register` 卸载只删路由不关已打开响应，不主动关流会让旧流 `: keepalive` 把未刷新窗口一直钉在假绿灯「事件流已连接」上）。
+- 客户端 `AcpStreamClient`（`src/client/store/stream-client.ts`）在 `EventSource` 进入 `CLOSED`（2）时按退避调度重建；`AcpStore.resync()` 同时经 `/acp` RPC `pending/list` 对账（按 `pendingSyncSeq` 防在途 SSE 竞争覆盖），并在发现 RPC 返回的 `epoch` 领先于当前 SSE `sseEpoch` 时强制重连事件流。
 - **重放帧与实时帧逐字节一致**：`permissionRequestFrame` 是唯一 builder。`dshSessionId` 尤其不能丢——对话 dock 按它过滤，丢了这个字段，重连的客户端会**静默看不到**那张卡；`toolName` / `deadlineAt` 同理。
 - 终帧 `permission/synced` 带**活集合**：断线期间已被解决的询问不在其中，客户端据此丢掉自己还挂着的陈旧卡片（否则 `respond` 只会换来 `unknown_request`）。
 - 所有携带 view 的未决询问都走同一条重放路径（不再有「原生路由不广播、不重放」的例外）。

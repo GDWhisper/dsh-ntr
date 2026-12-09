@@ -244,6 +244,7 @@ export type {
   AcpDiagnosticsSnapshot,
   AcpDiagnosticsTrigger,
   AcpDiagnosticsTriggerKind,
+  AcpPendingAskDiagnostics,
   AcpSessionDiagnostics,
   AcpTranscriptFrameSummary,
   DiagnosticsListResult,

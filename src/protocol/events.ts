@@ -230,6 +230,12 @@ export type AcpEvent =
    * idle). Clears any lingering `hmr-delay` banner in the browser.
    */
   | { type: 'hmr/settled' }
+  /**
+   * Authoritative host plugin instance token for the `/api/acp/stream` session.
+   * Compared against `/acp` `pending/list` so an unrefreshed client can still
+   * detect a zombie SSE connection left behind by a hot-reloaded host instance.
+   */
+  | { type: 'stream/epoch'; epoch: string }
   | { type: 'save/status'; status: SaveGateStatus }
   /**
    * One external worker's plugin-owned lifecycle record changed state.

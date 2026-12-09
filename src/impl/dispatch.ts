@@ -14,8 +14,9 @@ import type {
   AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswers, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
-  AcpDiagnosticsSnapshot, DiagnosticsListResult,
+  AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
 } from '../protocol.ts'
+import type { PendingPermissionView } from './permission.ts'
 import { DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl } from '../protocol.ts'
 import { subagentToolCallId } from '../subagent-records.ts'
 import { parseCodebuddyAnswers } from './codebuddy-ask.ts'
@@ -42,6 +43,8 @@ export interface AcpManager {
   setConfigOption(sessionId: string, configId: string, value: string | boolean): Promise<void>
   respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswers): Promise<void>
   respondElicitation(requestId: string, outcome: ElicitationOutcome): void
+  pendingPermissionViews?(): PendingPermissionView[]
+  pendingElicitationViews?(): PendingElicitationView[]
   transcript(sessionId: string, afterSeq: number | undefined): { session: unknown; entries: Array<{ seq: number; update: unknown }> }
   sessions(): unknown[]
   stopAgent(agentId: string): Promise<void>
@@ -398,7 +401,12 @@ function optionalStr(payload: Record<string, unknown>, key: string, maxLen: numb
 }
 
 /** Dispatch one decoded `/acp` channel call. Never rejects; protocol errors come back as `ok:false`. */
-export async function dispatchRpc(manager: AcpManager, endpoint: string, payload: unknown): Promise<RpcResult<unknown>> {
+export async function dispatchRpc(
+  manager: AcpManager,
+  endpoint: string,
+  payload: unknown,
+  options?: { streamEpoch?: string },
+): Promise<RpcResult<unknown>> {
   const body = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
   try {
     switch (endpoint) {
@@ -507,6 +515,16 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
         const outcome = validateElicitationOutcome(body.action, body.content)
         manager.respondElicitation(requestId, outcome)
         return ok({ done: true })
+      }
+      case 'pending/list': {
+        if (manager.pendingPermissionViews === undefined || manager.pendingElicitationViews === undefined) {
+          return fail('unsupported', 'acp: pending/list is not available')
+        }
+        return ok({
+          permissions: manager.pendingPermissionViews(),
+          elicitations: manager.pendingElicitationViews(),
+          ...(options?.streamEpoch === undefined ? {} : { epoch: options.streamEpoch }),
+        })
       }
       case 'transcript/get': {
         const after = body.afterSeq

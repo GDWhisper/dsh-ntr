@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import type {
   AcpDiagnosticsSnapshot,
   AcpDiagnosticsTrigger,
+  AcpPendingAskDiagnostics,
   AcpSessionDiagnostics,
   DiagnosticsListResult,
   DiagnosticsReportFile,
@@ -87,6 +88,7 @@ export interface DiagnosticsSessionFacts {
   releaseReason?: string
   turnSeq?: number
   orphanPromptTurnSeq?: number
+  pendingAsks?: AcpPendingAskDiagnostics[]
 }
 
 /** One agent process's read-only facts. */
@@ -123,6 +125,8 @@ export interface DiagnosticsHost {
    * conversation's evidence to this failure.
    */
   stderrTailOf(agentId: string, sessionId: string | undefined): readonly string[] | undefined
+  /** Pending permission and elicitation asks waiting on a human for one session. */
+  pendingAsksOf?(agentId: string, sessionId: string): AcpPendingAskDiagnostics[]
   /** The installed plugin version, when the host half reports one. */
   version?(): string | undefined
   /** The tuning in force right now. */
@@ -311,6 +315,14 @@ export class DiagnosticsService {
     } catch (error) {
       note(`could not read transcript of ${facts.sessionId}: ${error instanceof Error ? error.message : String(error)}`)
     }
+    let pendingAsks = facts.pendingAsks
+    if (pendingAsks === undefined && this.host.pendingAsksOf !== undefined) {
+      try {
+        pendingAsks = this.host.pendingAsksOf(facts.agentId, facts.sessionId)
+      } catch (error) {
+        note(`could not read pending asks of ${facts.sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     return buildSessionDiagnostics(
       {
         sessionId: facts.sessionId,
@@ -334,6 +346,7 @@ export class DiagnosticsService {
         ...(facts.releaseReason === undefined ? {} : { releaseReason: facts.releaseReason }),
         turnSeq: facts.turnSeq,
         ...(facts.orphanPromptTurnSeq === undefined ? {} : { orphanPromptTurnSeq: facts.orphanPromptTurnSeq }),
+        ...(pendingAsks === undefined ? {} : { pendingAsks }),
       },
       frames,
     )
