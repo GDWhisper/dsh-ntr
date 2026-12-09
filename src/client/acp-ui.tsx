@@ -999,6 +999,7 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
   font-size: 12px; line-height: 1.5;
 }
 .ntr-permission-dock { gap: 6px; max-height: min(38vh, 320px); }
+.ntr-permission-dock.is-question { max-height: min(48vh, 460px); }
 .ntr-permission-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-left: 3px solid var(--dsw-alias-state-warn-primary, #d97706); border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #fff); }
 .ntr-permission-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .ntr-permission-tool { flex: none; font-weight: 600; }
@@ -1037,6 +1038,19 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 .ntr-question-option-label { word-break: break-word; }
 .ntr-question-option-desc { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; font-weight: 400; word-break: break-word; }
 .ntr-question-submit { align-items: center; border-color: var(--dsw-alias-state-business-primary, #2563eb); color: var(--dsw-alias-state-business-primary, #2563eb); font-weight: 600; }
+/* Paging: a multi-question ask shows ONE question per page, so the card stays
+   the size of one decision and the Submit button never leaves the dock. */
+.ntr-question-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.ntr-question-nav-btn { font: inherit; font-size: 12px; line-height: 1.4; padding: 4px 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; }
+.ntr-question-nav-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
+.ntr-question-nav-btn:disabled { opacity: 0.5; cursor: default; }
+.ntr-question-nav-btn:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 2px; }
+/* The user's own answer, which CodeBuddy's own clients offer per question. */
+.ntr-question-custom { display: flex; flex-direction: column; gap: 3px; }
+.ntr-question-custom-label { font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); }
+.ntr-question-input { box-sizing: border-box; width: 100%; font: inherit; font-size: 12px; line-height: 1.4; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; }
+.ntr-question-input::placeholder { color: var(--dsw-alias-label-tertiary, #9ca3af); }
+.ntr-question-input:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 1px; }
 /* ---- Elicitation form dock (conversation.input.dock, elicitation-dock.tsx) ---- */
 ${ELICITATION_STYLE}
 /* ---- Released-session banner (conversation.input.dock, released-banner.tsx) ---- */

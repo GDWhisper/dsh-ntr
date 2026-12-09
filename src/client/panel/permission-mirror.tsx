@@ -9,8 +9,16 @@ import type { Translate } from '../acp-view.tsx'
 import { ElicitationAskCard } from '../elicitation-dock.tsx'
 import { useDeadlineClock } from '../pending-dock.tsx'
 import { PermissionOptionWarnings, questionExpiryLabel } from '../permission-dock.tsx'
-import { questionAnswersOf, questionNeedsSubmit } from '../permission-question-card.tsx'
-import type { AgentTestResult } from '../../protocol.ts'
+import {
+  draftAnswered,
+  draftOf,
+  pickDraftLabel,
+  questionAnswersOf,
+  questionNeedsExplicitSubmit,
+  typeDraftCustom,
+  type QuestionDrafts,
+} from '../permission-question-card.tsx'
+import type { AgentTestResult, PermissionAnswersInput } from '../../protocol.ts'
 
 /**
  * The settings panel's permission-ledger rule.
@@ -311,12 +319,16 @@ export function PermissionMirrorCard(props: { acp: AcpStore; ui: UiState }) {
 function MirrorQuestionForm(props: { acp: AcpStore; permission: PendingPermission }) {
   const { acp, permission } = props
   const questions = permission.questions ?? []
-  const [picks, setPicks] = useState<Record<number, string[]>>({})
+  const [drafts, setDrafts] = useState<QuestionDrafts>({})
+  const [step, setStep] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const needsSubmit = questionNeedsSubmit(questions)
-  const complete = questions.every((_, index) => (picks[index]?.length ?? 0) > 0)
-  const send = (answers?: Record<string, string | string[]>): void => {
+  const paged = questions.length > 1
+  const lastStep = Math.max(0, questions.length - 1)
+  const safeStep = Math.min(step, lastStep)
+  const mustSubmit = questionNeedsExplicitSubmit(questions, drafts)
+  const complete = questions.every((_, index) => draftAnswered(draftOf(drafts, index)))
+  const send = (answers?: PermissionAnswersInput): void => {
     if (busy) return
     setBusy(true)
     setError(undefined)
@@ -328,60 +340,103 @@ function MirrorQuestionForm(props: { acp: AcpStore; permission: PendingPermissio
   }
   const choose = (index: number, label: string, multi: boolean): void => {
     if (busy) return
-    const current = picks[index] ?? []
-    const next = multi
-      ? (current.includes(label) ? current.filter(one => one !== label) : [...current, label])
-      : [label]
-    const updated = { ...picks, [index]: next }
-    setPicks(updated)
-    if (!needsSubmit && next.length > 0) send(questionAnswersOf(questions, updated))
+    const updated = { ...drafts, [index]: pickDraftLabel(draftOf(drafts, index), label, multi) }
+    setDrafts(updated)
+    if (!questionNeedsExplicitSubmit(questions, updated)) {
+      send(questionAnswersOf(questions, updated))
+      return
+    }
+    // Same rule as the conversation card: a decided single-select page moves on.
+    if (paged && !multi && safeStep < lastStep) setStep(safeStep + 1)
+  }
+  const type = (index: number, text: string, multi: boolean): void => {
+    if (busy) return
+    setDrafts(previous => ({ ...previous, [index]: typeDraftCustom(draftOf(previous, index), text, multi) }))
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {questions.map((question, index) => (
-        <div key={`${String(index)}:${question.question}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {questions.length > 1 && (
-            <div style={{ color: 'var(--ntr-muted)', fontSize: 11 }}>
-              {acp.label(`第 ${String(index + 1)} / ${String(questions.length)} 题`, `Question ${String(index + 1)} of ${String(questions.length)}`)}
-            </div>
-          )}
-          <div style={{ fontSize: 12, lineHeight: 1.5 }}>
-            {question.header !== undefined && (
-              <span style={{ color: 'var(--ntr-muted)' }}>{question.header} · </span>
+      {questions.map((question, index) => {
+        if (paged && index !== safeStep) return null
+        const draft = draftOf(drafts, index)
+        return (
+          <div key={`${String(index)}:${question.question}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {paged && (
+              <div style={{ color: 'var(--ntr-muted)', fontSize: 11 }}>
+                {acp.label(`第 ${String(index + 1)} / ${String(questions.length)} 题`, `Question ${String(index + 1)} of ${String(questions.length)}`)}
+              </div>
             )}
-            {question.question}
-          </div>
-          {question.options.map((option, optionIndex) => {
-            const picked = (picks[index] ?? []).includes(option.label)
-            return (
-              <button
-                // Index in the key: two options may share a label (or be
-                // truncated to one), and a duplicate key would reuse state.
-                key={`${String(optionIndex)}:${option.label}`}
-                type="button"
-                className="dwa-btn"
-                style={{ textAlign: 'left', ...(picked ? { fontWeight: 600 } : {}) }}
+            <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+              {question.header !== undefined && (
+                <span style={{ color: 'var(--ntr-muted)' }}>{question.header} · </span>
+              )}
+              {question.question}
+            </div>
+            {question.options.map((option, optionIndex) => {
+              const picked = draft.labels.includes(option.label)
+              return (
+                <button
+                  // Index in the key: two options may share a label (or be
+                  // truncated to one), and a duplicate key would reuse state.
+                  key={`${String(optionIndex)}:${option.label}`}
+                  type="button"
+                  className="dwa-btn"
+                  style={{ textAlign: 'left', ...(picked ? { fontWeight: 600 } : {}) }}
+                  disabled={busy}
+                  onClick={() => { choose(index, option.label, question.multiSelect === true) }}
+                >
+                  {option.label}
+                  {option.description !== undefined && (
+                    <span style={{ color: 'var(--ntr-muted)' }}> · {option.description}</span>
+                  )}
+                </button>
+              )
+            })}
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <span style={{ color: 'var(--ntr-muted)', fontSize: 11 }}>
+                {acp.label('其他（自定义输入）', 'Other (custom answer)')}
+              </span>
+              <input
+                type="text"
+                className="dwa-input"
+                style={{ fontSize: 12, padding: '4px 8px' }}
+                value={draft.custom}
                 disabled={busy}
-                onClick={() => { choose(index, option.label, question.multiSelect === true) }}
-              >
-                {option.label}
-                {option.description !== undefined && (
-                  <span style={{ color: 'var(--ntr-muted)' }}> · {option.description}</span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-      ))}
+                placeholder={acp.label('可在此输入自定义回答…', 'Type your own answer…')}
+                onChange={event => { type(index, event.target.value, question.multiSelect === true) }}
+              />
+            </label>
+          </div>
+        )
+      })}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {needsSubmit && (
+        {paged && (
+          <>
+            <button
+              type="button"
+              className="dwa-btn"
+              disabled={busy || safeStep === 0}
+              onClick={() => { setStep(safeStep - 1) }}
+            >
+              {acp.label('上一题', 'Previous')}
+            </button>
+            <button
+              type="button"
+              className="dwa-btn"
+              disabled={busy || safeStep >= lastStep}
+              onClick={() => { setStep(safeStep + 1) }}
+            >
+              {acp.label('下一题', 'Next')}
+            </button>
+          </>
+        )}
+        {mustSubmit && (
           <button
             type="button"
             className="dwa-btn"
             disabled={busy || !complete}
-            onClick={() => { send(questionAnswersOf(questions, picks)) }}
+            onClick={() => { send(questionAnswersOf(questions, drafts)) }}
           >
-            {busy && needsSubmit ? acp.label('提交中…', 'Submitting…') : acp.label('提交', 'Submit')}
+            {busy && mustSubmit ? acp.label('提交中…', 'Submitting…') : acp.label('提交', 'Submit')}
           </button>
         )}
         <button

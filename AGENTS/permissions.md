@@ -205,6 +205,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 - **作答在途时谁都不能改判**：`/acp` RPC 面对带 `questions` 的 ask 传 `optionId` → `bad_payload`（否则会当 `selected` 把 `allow` 发给 agent）；`isAnswering` 期间取消 → `unknown_request`（否则卡片消失说「取消」，agent 却按用户答案继续）。取消本身（无 `optionId`）合法，那是卡片的取消键。到期侧同理：`expireAsk` **入口**就对 `inflight` 判定，`cancel` 档与自动代答档都不覆盖在途作答；那一跳若因在途而空转，`armExpiry` 按 1 s 重挂同档位，避免条目永久停在倒计时。
 - **到期 host 面必须在 ledger 条目建好之后装配**（`AgentBridge.handlePermissionRequest` 里 `host: this.expiredAskHost(requestId)`）：`isPending`、`inflight` 互斥、`armExpiry` 的重挂全部靠它注入的 `requestId`，漏传则三者一起静默失效且没有任何报错——这是本功能最容易被构造顺序吃掉的一处。`settleExpiredAsk` 的两条到达路径没有 ledger 条目，必须保持无参。
 - `answers` 的键必须是本题的 `q_<i>` 或问题原文，且**每题都要答**（少答一题即 `undefined`）；`__proto__` / `constructor` / `prototype` 一律拒绝——题干来自 agent，同样过这道守卫。这是拦截注入的边界，不只是形状检查。
+- **未标记的值必须是该题自己的标签**；用户自己打的字只能以 `{ custom: "<text>" }` 上送（`PermissionAnswersInput` → 归一化成 `PermissionAnswers` 的纯字符串后才发给 agent），上限 `CODEBUDDY_QUESTION_LIMITS.custom`、去首尾空白后不能为空、**每题最多一段**、单选问不能同时带标签与自定义文本。CodeBuddy 自己的客户端就是 `answers = { q_0: "<typed>" }`，agent 端 `handleResolveInterruption` 只重映射键、值原样进 `askService.doneAsk`，所以这条通路是通的——**别再把「不做自由文本」当结论**（旧方案 §1.8 已作废，见 docs/plan/codebuddy-question-asks.md §10.5）。
 - 帧上新增可选字段 `askKind` / `questionTimeoutMode` / `autoOptionName` / `questions`（`permission/expired` 带 `askKind` / `reason`，后者的值是提问原文，因为 `permissionToolName` 只会说 `DeferExecuteTool`）；审批帧一个字段都不加。
 - 策略与窗口在询问开始时读一次，热改只影响下一次询问。
 

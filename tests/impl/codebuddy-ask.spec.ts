@@ -186,8 +186,8 @@ describe('normalizeCodebuddyAnswers', () => {
   })
 
   it('rejects anything the agent never offered', () => {
-    // This value goes straight into a private agent channel, so an unknown
-    // label is an injection attempt, not a typo to forgive.
+    // This value goes straight into a private agent channel, so an UNMARKED
+    // unknown label is an injection attempt, not a typo to forgive.
     expect(normalizeCodebuddyAnswers([ONE], { q_0: 'format C:' })).toBeUndefined()
     expect(normalizeCodebuddyAnswers([ONE], { q_9: 'Slow list' })).toBeUndefined()
     expect(normalizeCodebuddyAnswers([ONE], {})).toBeUndefined()
@@ -195,6 +195,39 @@ describe('normalizeCodebuddyAnswers', () => {
     expect(normalizeCodebuddyAnswers([ONE], 'nope')).toBeUndefined()
     // The same question named twice is ambiguous, not additive.
     expect(normalizeCodebuddyAnswers([ONE], { q_0: 'Slow list', [ONE.question]: 'Crash on save' })).toBeUndefined()
+  })
+
+  it('accepts the user`s own typed answer only when it is marked as such', () => {
+    // CodeBuddy's own clients offer a free-text box per question and its agent
+    // forwards answer values verbatim, so typed text must reach it — marked, so
+    // it can never be confused with a label the agent offered.
+    expect(normalizeCodebuddyAnswers([ONE], { q_0: { custom: '  my own answer  ' } })).toEqual({
+      q_0: 'my own answer',
+      [ONE.question]: 'my own answer',
+    })
+    // The marker is not a licence to send anything: the text is still bounded.
+    expect(normalizeCodebuddyAnswers([ONE], { q_0: { custom: '' } })).toBeUndefined()
+    expect(normalizeCodebuddyAnswers([ONE], { q_0: { custom: '   ' } })).toBeUndefined()
+    expect(normalizeCodebuddyAnswers([ONE], { q_0: { custom: 'x'.repeat(CODEBUDDY_QUESTION_LIMITS.custom + 1) } })).toBeUndefined()
+    // One typed answer per question; a second box would be a second answer the
+    // agent never asked for.
+    expect(normalizeCodebuddyAnswers([ONE], { q_0: [{ custom: 'a' }, { custom: 'b' }] })).toBeUndefined()
+    // A single-select question still has ONE answer.
+    expect(normalizeCodebuddyAnswers([ONE], { q_0: ['Slow list', { custom: 'a' }] })).toBeUndefined()
+  })
+
+  it('keeps typed text beside the picked labels of a multi-select question', () => {
+    const multi: PermissionQuestionView = { ...ONE, multiSelect: true }
+    expect(normalizeCodebuddyAnswers([multi], { q_0: ['Slow list', { custom: 'and something else' }] })).toEqual({
+      q_0: ['Slow list', 'and something else'],
+      [multi.question]: ['Slow list', 'and something else'],
+    })
+    expect(normalizeCodebuddyAnswers([multi], { q_0: { custom: 'only mine' } })).toEqual({
+      q_0: ['only mine'],
+      [multi.question]: ['only mine'],
+    })
+    // Still ONE typed answer per question.
+    expect(normalizeCodebuddyAnswers([multi], { q_0: [{ custom: 'a' }, { custom: 'b' }] })).toBeUndefined()
   })
 
   it('drops duplicate labels rather than sending the same choice twice', () => {
@@ -207,9 +240,11 @@ describe('normalizeCodebuddyAnswers', () => {
 })
 
 describe('parseCodebuddyAnswers (RPC boundary)', () => {
-  it('accepts strings and string arrays', () => {
+  it('accepts strings, marked custom text and arrays of either', () => {
     expect(parseCodebuddyAnswers({ q_0: 'A' })).toEqual({ q_0: 'A' })
     expect(parseCodebuddyAnswers({ q_0: ['A', 'B'] })).toEqual({ q_0: ['A', 'B'] })
+    expect(parseCodebuddyAnswers({ q_0: { custom: ' mine ' } })).toEqual({ q_0: { custom: 'mine' } })
+    expect(parseCodebuddyAnswers({ q_0: ['A', { custom: 'mine' }] })).toEqual({ q_0: ['A', { custom: 'mine' }] })
   })
 
   it('rejects a payload it cannot bound', () => {
@@ -223,6 +258,12 @@ describe('parseCodebuddyAnswers (RPC boundary)', () => {
     expect(parseCodebuddyAnswers({ '': 'A' })).toBeUndefined()
     expect(parseCodebuddyAnswers({ ['k'.repeat(CODEBUDDY_QUESTION_LIMITS.question + 1)]: 'A' })).toBeUndefined()
     expect(parseCodebuddyAnswers({ q_0: 'x'.repeat(CODEBUDDY_QUESTION_LIMITS.label + 1) })).toBeUndefined()
+    expect(parseCodebuddyAnswers({ q_0: { custom: '' } })).toBeUndefined()
+    expect(parseCodebuddyAnswers({ q_0: { custom: 'x'.repeat(CODEBUDDY_QUESTION_LIMITS.custom + 1) } })).toBeUndefined()
+    // Anything that is not exactly `{ custom }` is a payload we do not read.
+    expect(parseCodebuddyAnswers({ q_0: { custom: 'mine', extra: 1 } })).toBeUndefined()
+    expect(parseCodebuddyAnswers({ q_0: { text: 'mine' } })).toBeUndefined()
+    expect(parseCodebuddyAnswers({ q_0: [{ custom: 'mine' }, 1] })).toBeUndefined()
   })
 
   it('refuses prototype-polluting keys', () => {

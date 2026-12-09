@@ -12,7 +12,7 @@
 
 import type {
   AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
-  AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswers, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
+  AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
 } from '../protocol.ts'
@@ -41,7 +41,7 @@ export interface AcpManager {
   closeSession(sessionId: string): Promise<void>
   setMode(sessionId: string, modeId: string): Promise<void>
   setConfigOption(sessionId: string, configId: string, value: string | boolean): Promise<void>
-  respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswers): Promise<void>
+  respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswersInput): Promise<void>
   respondElicitation(requestId: string, outcome: ElicitationOutcome): void
   pendingPermissionViews?(): PendingPermissionView[]
   pendingElicitationViews?(): PendingElicitationView[]

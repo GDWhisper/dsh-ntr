@@ -301,6 +301,31 @@ export interface PermissionQuestionView {
 export type PermissionAnswers = Record<string, string | string[]>
 
 /**
+ * Free text the USER typed for one question, marked so the host can tell it
+ * apart from a label the agent offered.
+ *
+ * WHY the marker: an unmarked value must still be one of that question's own
+ * labels, or any text at all could reach the agent's private answer channel
+ * under the guise of an answer. CodeBuddy's own clients send typed text as a
+ * plain value (`answers = { q_0: "<typed>" }`) and its agent forwards values
+ * verbatim, so the marker exists only on OUR browser → host hop and is dropped
+ * before anything reaches the agent.
+ */
+export interface PermissionAnswerCustom {
+  custom: string
+}
+
+/** One answer as it arrives from the browser: a label, typed text, or a list of either. */
+export type PermissionAnswerInput = string | PermissionAnswerCustom | (string | PermissionAnswerCustom)[]
+
+/**
+ * The browser → host `answers` payload. Canonicalised into
+ * {@link PermissionAnswers} (plain strings) before the first byte leaves for
+ * the agent.
+ */
+export type PermissionAnswersInput = Record<string, PermissionAnswerInput>
+
+/**
  * How one ask was settled.
  *
  * `selected` is the approval vocabulary (and Antigravity's question answers —

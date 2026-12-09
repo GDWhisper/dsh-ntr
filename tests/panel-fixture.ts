@@ -16,6 +16,7 @@ import type {
   AcpIdleRelease,
   DetectedAgentInfo,
   IdleReleaseResult,
+  PermissionAnswersInput,
   PermissionOutcome,
   PluginReleaseNotes,
   PluginUpdateState,
@@ -464,7 +465,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           const { requestId, optionId, answers } = payload as {
             requestId: string
             optionId?: string
-            answers?: Record<string, string | string[]>
+            answers?: PermissionAnswersInput
           }
           const ask = pending.get(requestId)
           if (ask === undefined) return ok({ done: false })
@@ -475,7 +476,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           // settles as `answered` and the fixture validates against `questions`.
           if (answers !== undefined) {
             if (ask.questions === undefined) throw new Error('fixture: answers on an ask without questions')
-            const outcome: PermissionOutcome = { outcome: 'answered', answers }
+            const outcome: PermissionOutcome = { outcome: 'answered', answers: answers as Record<string, string | string[]> }
             await applyEvent({ type: 'permission/resolved', requestId, sessionId: ask.sessionId, outcome })
             return ok({ done: true })
           }

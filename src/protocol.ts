@@ -83,7 +83,10 @@ export type {
 
 export type {
   AcpEvent,
+  PermissionAnswerCustom,
+  PermissionAnswerInput,
   PermissionAnswers,
+  PermissionAnswersInput,
   PermissionAskKind,
   PermissionOptionView,
   PermissionOutcome,

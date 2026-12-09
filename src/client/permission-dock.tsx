@@ -73,7 +73,10 @@ export function PermissionDock({ acp, sessionId }: PermissionDockProps) {
   if (pending.length === 0) return null
   return (
     <PendingDockShell
-      className="ntr-permission-dock"
+      // A structured question form needs more room than a row of approval
+      // buttons (options with descriptions, a custom-answer box, paging and the
+      // submit button): the default cap would push Submit into the scroll area.
+      className={`ntr-permission-dock${pending.some(ask => ask.questions !== undefined) ? ' is-question' : ''}`}
       ariaLabel={acp.label('待处理的权限请求', 'Pending permission requests')}
     >
       {pending.map(permission => (
