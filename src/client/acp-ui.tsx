@@ -29,6 +29,7 @@
 
 import type { CSSProperties, ReactNode } from 'react'
 import { MOBILE_STYLE } from './acp-mobile-style.ts'
+import { CONTEXT_METER_STYLE } from './context-meter-style.ts'
 import { TAG_AFFORDANCE_STYLE } from './agent-tag-affordance.ts'
 import { ELICITATION_STYLE } from './elicitation-style.ts'
 import { NATIVE_SELECT_STYLE } from './native-select-style.ts'
@@ -811,15 +812,6 @@ const STYLE = `
 .ntr-acp-chip.is-static:hover { background: var(--dsw-alias-bg-layer-2, #f3f4f6); }
 .ntr-acp-chip.is-active { border-color: var(--dsw-alias-state-business-primary, #2563eb); color: var(--dsw-alias-state-business-primary, #2563eb); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent); }
 .ntr-acp-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Composer context-occupancy ring (conversation.composer.dock,
-   context-meter.tsx): the agent's own prompt-side used/size in the host
-   ContextMeter's ring geometry, pill and tokens, so it reads as that meter's
-   sibling in the bottom info row. Gated inside the component; absent until the
-   agent reports a sample. */
-.ntr-acp-meter { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 24px; color: var(--dsw-alias-label-tertiary, #9ca3af); font-family: inherit; font-size: var(--dsh-content-font-size-secondary, 13px); font-variant-numeric: tabular-nums; line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); white-space: nowrap; flex: none; }
-.ntr-acp-meter-track { fill: none; stroke: var(--dsw-alias-border-l3, #e5e7eb); stroke-width: 2px; }
-.ntr-acp-meter-fill { fill: none; stroke: var(--dsw-alias-label-tertiary, #9ca3af); stroke-width: 2px; stroke-linecap: round; }
-.ntr-acp-meter-percent { color: inherit; }
 /* In NTR mode, AcpContextMeter owns the composer dock's context ring; hide the
    host's native ContextMeter (which now sees request/context.contextWindow
    needed by non-NTR compaction-basic) without affecting ActivityPill or AcpContextMeter. */
@@ -1292,7 +1284,7 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remove rating"] {
 .ntr-tool-diff-text { overflow-x: auto; }
 .ntr-tool-inspect { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; margin: 4px 0 2px 4px; padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; cursor: pointer; }
 .ntr-tool-inspect:hover { background: var(--dsw-alias-interactive-bg-hover-solid); color: var(--dsw-alias-label-primary); }
-${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}
+${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}${CONTEXT_METER_STYLE}
 `
 
 let styleMounted = false
