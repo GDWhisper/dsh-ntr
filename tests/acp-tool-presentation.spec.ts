@@ -80,6 +80,10 @@ describe('classifyAcpTool', () => {
 
     expect(classifyAcpTool(undefined, 'todowrite')).toBe('plan')
     expect(classifyAcpTool(undefined, 'todo_write')).toBe('plan')
+    expect(classifyAcpTool(undefined, 'write_todos')).toBe('plan')
+    expect(classifyAcpTool(undefined, 'update_plan')).toBe('plan')
+    expect(classifyAcpTool(undefined, 'update_steps')).toBe('plan')
+    expect(classifyAcpTool('other', 'update_steps')).toBe('plan')
 
     // Exact lookup only — never substring-match
     expect(classifyAcpTool(undefined, 'my_bash_helper')).toBe('other')

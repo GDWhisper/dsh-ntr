@@ -31,6 +31,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { MOBILE_STYLE } from './acp-mobile-style.ts'
 import { TAG_AFFORDANCE_STYLE } from './agent-tag-affordance.ts'
 import { ELICITATION_STYLE } from './elicitation-style.ts'
+import { PLAN_DOCK_STYLE } from './plan-dock-style.ts'
 import { NATIVE_SELECT_STYLE } from './native-select-style.ts'
 import { useSyncExternalStore } from 'react'
 import type { AcpStore, UiState } from './store.ts'
@@ -1292,7 +1293,7 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remove rating"] {
 .ntr-tool-diff-text { overflow-x: auto; }
 .ntr-tool-inspect { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; margin: 4px 0 2px 4px; padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; cursor: pointer; }
 .ntr-tool-inspect:hover { background: var(--dsw-alias-interactive-bg-hover-solid); color: var(--dsw-alias-label-primary); }
-${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}
+${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}${PLAN_DOCK_STYLE}
 `
 
 let styleMounted = false

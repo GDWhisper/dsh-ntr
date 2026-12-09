@@ -1,7 +1,7 @@
 # 对话内 dock：权限卡、表单提问卡与横幅
 
-本文是 [AGENTS.md](../AGENTS.md) 的展开层，覆盖 `conversation.input.dock` 的四个事务条目（权限卡 / 表单提问卡 / 释放横幅 / 限流横幅），自 [ui.md](./ui.md) §10 家族拆出，节号沿用全仓连续编号。座位、芯片、视图、消息动作仍在 [ui.md](./ui.md)；设置页与保存横幅见 [ui-panel.md](./ui-panel.md)。
-四条都是纯附加条目：帧集合 / 行集本身就是闸门，本会话没有该事务就不渲染，普通会话不会凭空多一张卡；非 NTR 会话里该槽位由 DSH 原生的队列 / Todo dock 持有，本插件所有条目严格按会话自门禁、绝不遮蔽宿主条目；注册与隔离检查的总规矩见 [ui.md §7](./ui.md)。
+本文是 [AGENTS.md](../AGENTS.md) 的展开层，覆盖 `conversation.input.dock` 的五个事务条目（任务计划面板 / 权限卡 / 表单提问卡 / 释放横幅 / 限流横幅），自 [ui.md](./ui.md) §10 家族拆出，节号沿用全仓连续编号。座位、芯片、视图、消息动作仍在 [ui.md](./ui.md)；设置页与保存横幅见 [ui-panel.md](./ui-panel.md)。
+五条都是纯附加条目：帧集合 / 行集本身就是闸门，本会话没有该事务就不渲染，普通会话不会凭空多一张卡；非 NTR 会话里该槽位由 DSH 原生的队列 / Todo dock 持有，本插件所有条目严格按会话自门禁、绝不遮蔽宿主条目；注册与隔离检查的总规矩见 [ui.md §7](./ui.md)。
 
 ## 10. 对话内权限卡（`conversation.input.dock`）
 
@@ -59,10 +59,17 @@ agent 因配额拒绝本轮时，`conversation.input.dock` 的第三条目 `Quot
 - **瞬态**：宿主在下一条非限流响应与每个生命周期边界（close / release / resume / forceReset）清掉它并广播 `session/meta`，横幅随之消失；它**绝不**落进 `agents.json` 的 `chatSessions`。注册 `order: 30`（权限卡 10、释放横幅 20 之后），**无条件注册 + 组件自门禁**，与权限卡同 pattern——**不要**改挂 `syncAcpMode` 的 `holdAuxEntries`（那是 `list` 投影槽的规矩，见 [ui.md §7](./ui.md)）。
 - 宽度复用 InputBar 公式（`.ntr-quota-banner`），配色走仓库既有的 `state-error-tertiary` 底 / `state-error-primary` 前景（与 `panel.tsx` 的日志错误行同一对，`var()` 里带 fallback）。`src/` 与 `node_modules/@deepseek-ai/` 里都 grep 不到 `state-danger-*`，宿主 bundle 本身也只引用 `state-error-primary`——所以「宿主有 danger 档」这一条我核实不了，写成约定而非事实；宿主真新增 danger 档 token 时再改（约束 34）。
 
+### 10.3 任务计划面板（`acp-plan`，同座）
+
+会话的 ACP agent 上报任务清单时（标准 ACP `sessionUpdate: 'plan'`，或 Antigravity `update_steps` / `todowrite` / `todo_write` / `write_todos` / `update_plan` 工具调用经 `src/protocol/plan.ts` 归一化进 `session.plan` 与 `ChatSessionView.plan`），`AcpPlanDock`（`src/client/plan-dock.tsx` / `src/client/plan-dock-style.ts`）以 `id: 'acp-plan'`、`order: 0` 在输入框上方渲染与宿主 `TodoPanel` 风格一致的可折叠任务进度条（默认收起，显示已完成/进行中/待处理/失败计数；点击展开清单并用 `StateDot` 或回退圆点标示状态）。
+
+- **闸门是纯函数** `acpPlanEntries`（无 DOM 可测）：显式 `acpMode === false` 或 `chatSessionsFor !== dshSessionId` 或计划为空一律不渲染；优先读活行 `SessionView.plan` / `ChatSessionView.plan`，再回落 parked 行。脱离父回合的后台子智能体更新（`codebuddy.ai/parentToolCallId`）不得覆盖父会话计划；会话 `session/reset` 或新回合开始时若上一轮计划已全部完成则清零。
+
 ## 代码索引
 
 | 主题 | 位置 |
 |---|---|
+| 任务计划面板 | `src/client/plan-dock.tsx` · `AcpPlanDock` / `acpPlanEntries` / `installAcpPlanDock`；`src/client/plan-dock-style.ts` · `PLAN_DOCK_STYLE`；`src/client/store/plan.ts` · `planOfBatch` / `withSessionPlan` / `withLiveSessionPlan`；`src/protocol/plan.ts` · `normalizePlanEntries` / `extractPlanFromToolUpdate` |
 | 共享 dock 壳体 | `src/client/pending-dock.tsx` · `PendingDockShell` / `DeadlineBadge` / `useDeadlineClock`；`src/client/store/pending.ts` · `pendingForSession` / `upsertPendingRequest` / `removePendingRequest` / `syncPendingRequests` |
 | 权限卡 | `src/client/permission-dock.tsx` · `PermissionDock` / `PermissionAskCard` / `questionExpiryLabel`；`src/client/permission-question-card.tsx` · `PermissionQuestionCard` / `questionNeedsSubmit` / `questionAnswersOf`；`src/client/store/permission.ts` · `permissionsForSession` / `deadlineRemainingLabel` / `pendingPermissionFrom`；`src/client/index.tsx` · `acp-permissions` 注册处 |
 | 表单提问卡 | `src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/elicitation-style.ts` · `ELICITATION_STYLE`；`src/client/store/elicitation.ts` · `elicitationsForSession` / `reduceElicitationEvent` / `buildElicitationContent`；`src/client/index.tsx` · `acp-elicitations` 注册处 |

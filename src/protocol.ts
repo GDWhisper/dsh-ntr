@@ -276,3 +276,16 @@ export type {
   PreparedAdapterCall,
   StreamChunk,
 } from './protocol/llm.ts'
+
+export type {
+  AcpPlanEntry,
+  AcpPlanRawStatus,
+  AcpPlanStatus,
+} from './protocol/plan.ts'
+export {
+  extractPlanFromToolUpdate,
+  isPlanToolName,
+  normalizePlanEntries,
+  normalizePlanStatus,
+  planToolNameOf,
+} from './protocol/plan.ts'

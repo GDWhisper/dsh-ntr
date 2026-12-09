@@ -275,6 +275,7 @@ export class SessionRegistryService {
         ...(session.reasoningEffort === undefined ? {} : { reasoningEffort: session.reasoningEffort }),
         ...(session.modes === undefined ? {} : { modes: session.modes }),
         ...(session.availableCommands === undefined ? {} : { availableCommands: session.availableCommands }),
+        ...(session.plan === undefined ? {} : { plan: session.plan }),
         ...(session.usage === undefined ? {} : { usage: session.usage }),
         ...(session.burst === undefined ? {} : { burst: session.burst }),
         ...(lifecycleOf(session) === 'parked' ? {

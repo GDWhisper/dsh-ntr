@@ -5,7 +5,8 @@
  * re-exports every symbol here, so callers keep importing `./store.ts`.
  */
 
-import type { AcpReleaseCause, ChatSessionView, SessionView } from "../../protocol.ts"
+import type { AcpPlanEntry, AcpReleaseCause, ChatSessionView, SessionView } from "../../protocol.ts"
+import { normalizePlanEntries } from "../../protocol.ts"
 import type { ChatRowFrame } from "./state.ts"
 import { stripCompactionEnvelope } from "../../impl/compaction.ts"
 
@@ -40,7 +41,7 @@ export type Block =
     /** The whole notification this block was last written from, pretty-printed. */
     raw?: string
   }
-  | { kind: 'plan'; entries: Array<{ content: string; status: string; priority?: string }> }
+  | { kind: 'plan'; entries: AcpPlanEntry[] }
   /**
    * Any other ACP notification, kept whole: an available-commands list, a mode
    * change, or a kind newer than this build. `text` is the readable fold and
@@ -339,13 +340,7 @@ export function foldUpdate(blocks: Block[], update: Record<string, unknown>): bo
       return true
     }
     case 'plan': {
-      const entries = Array.isArray(update.entries)
-        ? (update.entries as Array<Record<string, unknown>>).map(e => ({
-          content: String(e.content ?? ''),
-          status: String(e.status ?? 'pending'),
-          ...(typeof e.priority === 'string' ? { priority: e.priority } : {}),
-        }))
-        : []
+      const entries = normalizePlanEntries(update.entries)
       for (let i = blocks.length - 1; i >= 0; i--) {
         const block = blocks[i]
         if (block?.kind !== 'plan') continue
