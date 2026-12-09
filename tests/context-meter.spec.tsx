@@ -192,29 +192,45 @@ describe('AcpContextMeter', () => {
     expect(screen.getByRole('dialog').querySelector('.ntr-acp-meter-segment')?.getAttribute('style')).toContain('width: 100%')
   })
 
-  it('measures the popup position instead of relying on CSS anchor support', () => {
+  it('measures the popup instead of relying on CSS anchor support, hanging its left edge off the ring', () => {
     mount({ used: 28, size: 100 })
     fireEvent.click(screen.getByRole('button'))
     const card = screen.getByRole('dialog')
-    // Above the trigger (bottom 622), right-aligned to its right edge (500 − 264).
-    expect(card.style.left).toBe('236px')
+    // Above the trigger (top 600) and left-aligned to the ring's left edge, so
+    // the card starts under the ring and runs rightward — the native meter's
+    // geometry. The composer pickers' right-aligned variant would put it at
+    // 500 − 264 = 236 instead.
+    expect(card.style.left).toBe('420px')
     expect(card.style.top).toBe('532px')
     expect(card.style.visibility).not.toBe('hidden')
   })
 
-  it('flips below and clamps inside the viewport when the ring sits near the top edge', () => {
+  it('flips below when the ring sits near the top edge, and clamps at the left gutter', () => {
     boxOf = element => {
       if (element.classList.contains('ntr-acp-meter-panel')) return rect(0, 0, 264, 60)
-      if (element.classList.contains('ntr-acp-meter')) return rect(20, 10, 80, 22)
+      if (element.classList.contains('ntr-acp-meter')) return rect(2, 10, 80, 22)
       return rect(0, 0, 0, 0)
     }
     mount({ used: 28, size: 100 })
     fireEvent.click(screen.getByRole('button'))
     const card = screen.getByRole('dialog')
-    // No room above (10 − 60 − 8 < 8), so it drops below the trigger; the right
-    // edge would fall off-screen to the left, so the gap clamps it in.
+    // No room above (10 − 60 − 8 < 8), so it drops below the trigger; a ring 2px
+    // from the left edge would push the card under the gutter, so it stops there.
     expect(card.style.top).toBe('40px')
     expect(card.style.left).toBe('8px')
+  })
+
+  it('slides back at the right edge so the card never leaves the viewport', () => {
+    boxOf = element => {
+      if (element.classList.contains('ntr-acp-meter-panel')) return rect(0, 0, 264, 60)
+      if (element.classList.contains('ntr-acp-meter')) return rect(1000, 600, 20, 22)
+      return rect(0, 0, 0, 0)
+    }
+    mount({ used: 28, size: 100 })
+    fireEvent.click(screen.getByRole('button'))
+    // Left-aligned at 1000 would run 264px past the 1024 viewport, so the card
+    // stops at the right gutter instead.
+    expect(screen.getByRole('dialog').style.left).toBe('752px')
   })
 
   it('re-measures on each open so a moved ring does not reuse stale coordinates', () => {

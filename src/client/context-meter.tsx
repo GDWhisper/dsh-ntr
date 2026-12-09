@@ -103,7 +103,10 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
   const [anchor, setAnchor] = useState<HTMLElement>()
   const rootRef = useRef<HTMLSpanElement>(null)
   const panelId = `ntr-context-${useId().replaceAll(':', '')}`
-  const { menuRef: panelRef, position } = useAnchoredPopup(open, anchor)
+  // The native meter's card hangs its LEFT edge off the ring (`left: anchor(left)`
+  // in ContextMeter.module.css) and grows rightward, unlike the composer's
+  // trailing pickers, which hang their right edge off the trigger.
+  const { menuRef: panelRef, position } = useAnchoredPopup(open, anchor, 'start')
   // A fresh conversation gets its ACP session binding during its first turn,
   // and no SSE frame announces that; the running flip is the re-read trigger
   // every composer entry shares.
