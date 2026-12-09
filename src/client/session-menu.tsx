@@ -19,7 +19,7 @@ import {
   OPEN_SETTINGS_ITEM, REFRESH_CATALOG_ITEM, advancedOptions, boundSession, describeRoute,
   lockedAgentOf, menuFor, routeAgentId, selectorView,
 } from './session-controls.tsx'
-import { effectiveDefault } from './route-reasoning.ts'
+import { displayedChoice, effectiveDefault } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM } from './thought-card.ts'
 
 /**
@@ -41,7 +41,11 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   const [busy, setBusy] = useState(false)
   const bound = boundSession(ui, sessionId)
   const agents = ui.agents
-  const choice = ui.chatChoice[sessionId]
+  // The SAME displayed pick the trigger read (`session-controls.tsx`): one
+  // reader for both mounts. `describeRoute` and the advanced base below must
+  // agree with the control that opened this card, or the two name different
+  // levels (`displayedChoice`).
+  const choice = displayedChoice(ui, sessionId)
   // Same lock rule as the selector: a locked conversation belongs to its agent
   // even when the host's bound-agent mirror or the plugin default says
   // otherwise — the menu must list ITS extras, not a stranger's.
@@ -68,6 +72,11 @@ export function AcpSessionMenu(props: AcpClusterProps) {
     lockedTo === undefined ? effectiveDefault(ui) : undefined,
     catalog,
     lockedTo ?? ui.chatBoundAgent[sessionId],
+    // `choice` is `displayedChoice(ui, sessionId)` — the trigger's own reader,
+    // and the advanced base's input below. The popup used to pass the
+    // conversation's record alone, so a card opened before the first pick named
+    // the catalog's default level while the trigger that opened it named the
+    // remembered one.
     choice,
   )
   const agentListed = agentId !== undefined && agents.some(agent => agent.id === agentId)

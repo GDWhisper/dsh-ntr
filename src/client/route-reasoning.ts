@@ -10,7 +10,7 @@
  *
  * Pure: no store, no clock, no I/O.
  */
-import type { AgentCatalogResult, LlmModelReasoningInfo } from '../protocol.ts'
+import type { AcpConversationChoice, AgentCatalogResult, LlmModelReasoningInfo } from '../protocol.ts'
 
 /**
  * The levels `modelValue` publishes, `undefined` when that is unknown.
@@ -96,6 +96,68 @@ export function autoChoice(
     ...(auto.modelId === undefined ? {} : { modelId: auto.modelId }),
     ...(auto.effort === undefined ? {} : { effort: auto.effort }),
   }
+}
+
+/**
+ * The pick the composer DISPLAYS for one conversation: its own record, with
+ * the host's derived first-turn route ({@link autoChoice}) filling the fields
+ * the record does not name.
+ *
+ * Every surface that names a model or a thought level must read THIS. The
+ * trigger and its popup are two separate mounts (the trigger belongs to the
+ * model seat, the popup to the composer overlay), and they used to compute the
+ * displayed pick independently: the trigger folded in `autoChoice(ui)` while
+ * the popup read `chatChoice` alone. On a conversation that has not picked yet
+ * with no explicit default — exactly the state right after sending — the
+ * trigger named the remembered level (`lastUsedAgent.effort`, e.g. `xhigh` /
+ * `Extra`) while the open card named the catalog's own default (`high` /
+ * `High`), and the card's checked row disagreed with the control that opened
+ * it. The two inputs cannot drift if there is one function reading them.
+ *
+ * The merge is PER FIELD, and that is not a refinement — it is the same rule
+ * the host applies. A record is created the moment any one axis is written
+ * (picking a mode, toggling an advanced option, or re-binding the same agent
+ * all land as `{ agentId, mode }`), and `seedChatChoiceFromCatalog` on the host
+ * fills each EMPTY field separately from `overlayDisplayed`, so the first turn
+ * still runs the remembered level. Spreading the record over the derived route
+ * wholesale — `record ?? derived`, the shape both surfaces used — would let
+ * such a partial record blank the remembered level on screen while the turn ran
+ * it: the same display/run split, just moved.
+ *
+ * `undefined` means "neither recorded nor derived": the caller then shows the
+ * catalog's own current values, exactly as before.
+ */
+export function displayedChoice(
+  ui: {
+    chatChoice: Record<string, AcpConversationChoice>
+    defaultAgent?: string
+    autoDefault?: { agentId?: string; modelId?: string; effort?: string }
+  },
+  sessionId: string,
+): AcpConversationChoice | undefined {
+  const record = ui.chatChoice[sessionId]
+  const derived = autoChoice(ui)
+  if (record === undefined) return derived
+  if (derived === undefined) return record
+  // A record belonging to ANOTHER agent is that agent's vocabulary: borrowing
+  // this agent's remembered route onto it would name a model the record's own
+  // agent may not offer. `describeRoute` discards such a pick wholesale anyway.
+  if (record.agentId !== derived.agentId) return record
+  const modelId = record.modelId ?? derived.modelId
+  // A thought level belongs to ONE model. The host's rule (`seedChatChoiceFromCatalog`'s
+  // `effortAppliesToDisplayedModel`) is exact: the derived level applies when
+  // the conversation names no model at all, or when the model it names IS the
+  // one the level was recorded against. A different model makes it that other
+  // model's level, and the host drops it there — so showing it would promise a
+  // value the first turn will not run.
+  const effort = record.effort
+    ?? (derived.modelId === undefined || derived.modelId === modelId ? derived.effort : undefined)
+  const out: AcpConversationChoice = { ...derived, ...record }
+  if (modelId === undefined) delete out.modelId
+  else out.modelId = modelId
+  if (effort === undefined) delete out.effort
+  else out.effort = effort
+  return out
 }
 
 /** The choice half of an adapter model id (`agentId@choice`), or `undefined`. */

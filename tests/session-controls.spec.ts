@@ -40,8 +40,9 @@ import {
   menuFor,
   OPEN_SETTINGS_ITEM,
   REFRESH_CATALOG_ITEM,
+  selectorView,
 } from '../src/client/session-controls.tsx'
-import { autoChoice, effectiveDefault } from '../src/client/route-reasoning.ts'
+import { autoChoice, displayedChoice, effectiveDefault } from '../src/client/route-reasoning.ts'
 import { AcpStore } from '../src/client/store.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip } from '../src/client/thought-card.ts'
 import type { AcpConversationChoice, AgentCatalogResult, AgentView, ChatSessionView } from '../src/protocol.ts'
@@ -102,6 +103,103 @@ describe('the agent base chip names only an agent that serves the conversation',
     // Nothing remembered (first-available fallback): the catalog speaks.
     expect(autoChoice({ autoDefault: { agentId: 'pi', source: 'first-available' } })).toBeUndefined()
     expect(autoChoice({})).toBeUndefined()
+  })
+
+  it('gives the trigger and its popup the SAME displayed pick', () => {
+    // The trigger (`conversation.input.model`) and the popup
+    // (`conversation.input.overlay`) are separate mounts; they used to read the
+    // conversation's record alone in one place and the derived default in the
+    // other. On a conversation that had not picked yet the trigger named the
+    // remembered level (`Extra`) while the open card named the catalog's own
+    // default (`High`) and checked the wrong row.
+    const auto = { agentId: 'pi', source: 'last-used' as const, modelId: 'pi@sonnet', effort: 'xhigh' }
+    const ui = { chatChoice: {}, autoDefault: auto }
+    // Nobody picked: the derived route is the answer, not `undefined`.
+    expect(displayedChoice(ui, 's1')).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    // A full recorded pick outranks it — the host seeds the derived values INTO
+    // the pick, so once a turn has run they are the same fact.
+    expect(displayedChoice({ ...ui, chatChoice: { s1: { agentId: 'pi', effort: 'low' } } }, 's1'))
+      .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'low' })
+    // Nothing recorded and nothing derived: the caller keeps the catalog values.
+    expect(displayedChoice({ chatChoice: {} }, 's1')).toBeUndefined()
+    // An explicit default suppresses the derived route (the user chose the
+    // agent, so its remembered model is not that choice's vocabulary).
+    expect(displayedChoice({ chatChoice: {}, defaultAgent: 'pi', autoDefault: auto }, 's1')).toBeUndefined()
+  })
+
+  it('fills a PARTIAL record field by field, exactly like the host does', () => {
+    // A record is born the moment any ONE axis is written: picking a mode,
+    // toggling an advanced option, or re-binding the same agent all persist
+    // `{ agentId, mode }` before a model or level was ever named. The host's
+    // `seedChatChoiceFromCatalog` then fills each EMPTY field separately, so
+    // the first turn still runs the remembered model and level. A wholesale
+    // `record ?? derived` would blank them on screen while running them.
+    const auto = { agentId: 'pi', source: 'last-used' as const, modelId: 'pi@sonnet', effort: 'xhigh' }
+    const partial = { agentId: 'pi', mode: 'plan' }
+    expect(displayedChoice({ chatChoice: { s1: partial }, autoDefault: auto }, 's1')).toEqual({
+      agentId: 'pi', mode: 'plan', modelId: 'pi@sonnet', effort: 'xhigh',
+    })
+    // A record that names a model and a mode keeps the derived MODEL but not the
+    // derived level: a level belongs to the model it was recorded on, so the
+    // previous model's level must not ride the new model (the host's
+    // `effortAppliesToDisplayedModel`).
+    expect(displayedChoice({
+      chatChoice: { s1: { agentId: 'pi', modelId: 'pi@other', mode: 'plan' } },
+      autoDefault: auto,
+    }, 's1')).toEqual({ agentId: 'pi', modelId: 'pi@other', mode: 'plan' })
+    // A record for another agent is that agent's vocabulary; the derived route
+    // is not mixed into it.
+    expect(displayedChoice({
+      chatChoice: { s1: { agentId: 'omp', effort: 'low' } },
+      autoDefault: auto,
+    }, 's1')).toEqual({ agentId: 'omp', effort: 'low' })
+  })
+
+  it('names the remembered level in BOTH the trigger and the opened card', () => {
+    // The reported defect, end to end at the model layer: an agy conversation
+    // with no pick yet, `lastUsedAgent` at `xhigh`/`Extra`, catalog default
+    // `high`. Both surfaces must say `Extra`, and the card must check that row.
+    const agy: AgentCatalogResult = {
+      agentId: 'agy',
+      title: 'Antigravity CLI',
+      base: { id: 'agy', name: 'Antigravity CLI · Gemini 4 Hydrogen' },
+      variants: [{ id: 'agy@gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+      currentModel: { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+      reasoning: {
+        efforts: [
+          { id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' },
+          { id: 'high', name: 'High' }, { id: 'xhigh', name: 'Extra' },
+        ],
+        defaultEffort: 'high',
+      },
+      probed: true,
+      updatedAt: 1,
+    }
+    const agyAgent: AgentView = {
+      id: 'agy', title: 'Antigravity CLI', command: 'agy', args: [],
+      allowedCwdRoots: [], state: 'ready', liveSessions: [],
+    }
+    const ui = {
+      chatChoice: {},
+      autoDefault: { agentId: 'agy', source: 'last-used' as const, modelId: 'agy@gemini-4-hydrogen', effort: 'xhigh' },
+    }
+    const pick = displayedChoice(ui, 's1')
+    // The trigger's caption: `selectorView` feeds it into `effortValue`, which
+    // is what the screenshot showed as "… Extra".
+    const triggerRoute = describeRoute([agyAgent], undefined, 'agy', agy, undefined, pick)
+    const selector = selectorView({
+      acp, route: triggerRoute, agents: [agyAgent], agentListed: true, rosterLoaded: true, extras: [],
+    })
+    expect(selector.caption).toBe('Extra')
+    // The card: same route, and the thought pane checks the SAME row.
+    const cardRoute = describeRoute([agyAgent], undefined, 'agy', agy, undefined, pick)
+    const pane = menuFor('thought', { acp, agents: [agyAgent], route: cardRoute })
+    const checked = pane.sections[0]?.items.filter(item => item.active === true).map(item => item.id)
+    expect(checked).toEqual(['xhigh'])
+    // And the card's root cell names it — the value the user reads at the top
+    // of the popup, which the defect showed as "High".
+    const rootCell = selector.cells.find(cell => cell.kind === 'thought')
+    expect(rootCell?.value).toBe('Extra')
   })
 
   it('names the agent when a binding, a live session or the plugin default serves it', () => {    // All three are names the request path uses: the host reports the binding,
