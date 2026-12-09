@@ -48,7 +48,7 @@
 
 ### 3.1 CodeBuddy（已在仓库内留档）
 
-见 `docs/plan/codebuddy-question-asks.md` §10.5（上一轮新增）与 §1.8（已标作废）。要点：线格式**没有**「允许自定义」标记；agent 端 `handleResolveInterruption` 只重映射 `answers` 的键、**值原样**交给 `askService.doneAsk`；插件原先按 §1.8 主动拒绝非选项文本，现已改为「显式 `{ custom }` 标记放行、未标记字符串仍必须是该题标签」。**这一轮改动尚未提交**（见 §8）。
+见 `docs/plan/codebuddy-question-asks.md` §10.5（上一轮新增）与 §1.8（已标作废）。要点：线格式**没有**「允许自定义」标记；agent 端 `handleResolveInterruption` 只重映射 `answers` 的键、**值原样**交给 `askService.doneAsk`；插件原先按 §1.8 主动拒绝非选项文本，现已改为「显式 `{ custom }` 标记放行、未标记字符串仍必须是该题标签」。该改动已提交（`d13c768 feat(acp): page CodeBuddy question asks and accept typed answers`）。
 
 ### 3.2 agy（本机 v1.5.23 实测，2026-12-10）
 
@@ -127,7 +127,7 @@
 
 ## 8. 接手须知
 
-- **工作区有未提交改动**（HEAD = `5901292 fix(acp): close active SSE streams on reload and expose pending asks in diagnostics`）：上一轮「CodeBuddy 提问卡分页 + 每题自定义输入」的全套改动尚未提交，涉及 `src/protocol/events.ts`、`src/protocol.ts`、`src/impl/codebuddy-ask.ts`、`src/impl/dispatch.ts`、`src/bridge/manager.ts`、`src/bridge/bridge-rpc-service.ts`、`src/client/store.ts`、`src/client/permission-question-card.tsx`、`src/client/permission-dock.tsx`、`src/client/panel/permission-mirror.tsx`、`src/client/acp-ui.tsx`、`tests/impl/codebuddy-ask.spec.ts`、`tests/permission-question-card.spec.tsx`、`tests/panel-fixture.ts`、`AGENTS.md`、`AGENTS/conversation-dock.md`、`AGENTS/permissions.md`、`docs/plan/codebuddy-question-asks.md`（§1.8 作废 + §10.5）。
+- **本文与前一轮改动都已提交**：提问卡分页 + 每题自定义输入 = `d13c768 feat(acp): page CodeBuddy question asks and accept typed answers`（涉及 `src/protocol/events.ts`、`src/protocol.ts`、`src/impl/codebuddy-ask.ts`、`src/impl/dispatch.ts`、`src/bridge/manager.ts`、`src/bridge/bridge-rpc-service.ts`、`src/client/store.ts`、`src/client/permission-question-card.tsx`、`src/client/permission-dock.tsx`、`src/client/panel/permission-mirror.tsx`、`src/client/acp-ui.tsx`、`tests/impl/codebuddy-ask.spec.ts`、`tests/permission-question-card.spec.tsx`、`tests/panel-fixture.ts`、`AGENTS.md`、`AGENTS/conversation-dock.md`、`AGENTS/permissions.md`、`docs/plan/codebuddy-question-asks.md`）；本文与 `docs/README.md` 的索引条目 = `bec860b docs(plan): record the ask-card presentation unification plan`。
 - **`docs/README.md` 与 `docs/plan/advisor-mode.md` 是用户自己的在途改动**，本方案未触碰；落地前不要顺手改写。
 - **已知既有失败（与本主题无关）**：`tests/bridge/interop-mcp-tools.spec.ts` 有一例确定性失败（`runStateOf` 期望 `consumed-by-wait`、实得 `settled-async`，全量 + 单独重跑共 3 次均失败，该 spec 零处引用 permission / question / answers）；`tests/bridge/a1-per-session.spec.ts` 在全量并发下偶发 `write EPIPE`，单独重跑即通过。
 - **验证命令**：`npm run verify:fast`（行数门禁 + tsc 类型墙 + 两端 build）；定向 `npx vitest run --project unit tests/elicitation-dock.spec.tsx tests/permission-question-card.spec.tsx tests/permission-dock.spec.tsx tests/panel/permissions.spec.ts`；收尾 `npm run verify`（约 7 分钟）。
