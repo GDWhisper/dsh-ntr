@@ -17,10 +17,32 @@ function service(roster: string[], onPersist: () => void = () => {}) {
     // No observation from this harness: "never observed" must never veto.
     modelReasoning: () => undefined,
     persistAgents: onPersist,
+    resolvedDefaultAgent: () => undefined,
   })
 }
 
 describe('AutoDefaultService', () => {
+  it('answers the agent half without touching the catalog', () => {
+    // `SettingsService` asks this on every route rewrite; it must equal
+    // `autoDefault().agentId` while reading nothing but the record and roster.
+    let catalogReads = 0
+    const auto = new AutoDefaultService({
+      roster: () => ['codebuddy', 'pi'],
+      catalogFor: () => { catalogReads++; return undefined },
+      displayedDefaults: () => { catalogReads++; return undefined },
+      modelReasoning: () => { catalogReads++; return undefined },
+      persistAgents: () => {},
+      resolvedDefaultAgent: () => undefined,
+    })
+    expect(auto.derivedAgentId()).toBe('codebuddy')
+    auto.noteUsed('pi', 'pi@sonnet', 'high')
+    expect(auto.derivedAgentId()).toBe('pi')
+    expect(catalogReads).toBe(0)
+    // ...and it agrees with the full answer, which does read the catalog.
+    expect(auto.derivedAgentId()).toBe(auto.autoDefault().agentId)
+    expect(catalogReads).toBeGreaterThan(0)
+  })
+
   it('falls back to the first configured agent while nothing has ever run', () => {
     expect(service(['codebuddy', 'pi']).autoDefault()).toEqual({ agentId: 'codebuddy', source: 'first-available' })
   })
@@ -35,13 +57,52 @@ describe('AutoDefaultService', () => {
     expect(auto.autoDefault()).toEqual({ agentId: 'pi', source: 'last-used', modelId: 'pi@sonnet', effort: 'high' })
   })
 
+  it('reports the SEEDED route, not the raw remembered one, for the browser', () => {
+    // The published answer is what the composer draws its chip from, so it must
+    // be the value `session/new` will actually run — the same `overlayDisplayed`
+    // output — never the record's untouched fields. Here the agent no longer
+    // offers the remembered model, so only the catalog's own values can run.
+    const auto = new AutoDefaultService({
+      roster: () => ['pi'],
+      catalogFor: () => ({ model: { choices: [{ value: 'opus' }] }, thought: { choices: [{ value: 'low' }] } }),
+      displayedDefaults: () => ({ modelId: 'pi@opus', effort: 'low' }),
+      modelReasoning: () => ({ efforts: [{ id: 'low' }] }),
+      persistAgents: () => {},
+      resolvedDefaultAgent: () => undefined,
+    })
+    auto.noteUsed('pi', 'pi@sonnet', 'xhigh')
+    // The stored record still names sonnet/xhigh (only a later turn rewrites it),
+    // but neither is offered any more, so the answer carries the displayed pair.
+    expect(auto.persistedLastUsed()).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    expect(auto.autoDefault()).toEqual({ agentId: 'pi', source: 'last-used', modelId: 'pi@opus', effort: 'low' })
+  })
+
+  it('drops a remembered level the model no longer publishes, for the browser too', () => {
+    const auto = new AutoDefaultService({
+      roster: () => ['pi'],
+      catalogFor: () => undefined,
+      displayedDefaults: () => ({ modelId: 'pi@sonnet' }),
+      modelReasoning: () => ({ efforts: [{ id: 'low' }] }),
+      persistAgents: () => {},
+      resolvedDefaultAgent: () => undefined,
+    })
+    auto.noteUsed('pi', 'pi@sonnet', 'xhigh')
+    // The catalog would veto `xhigh`; publishing it anyway is what made a chip
+    // name a level the turn could never run.
+    expect(auto.autoDefault()).toEqual({ agentId: 'pi', source: 'last-used', modelId: 'pi@sonnet' })
+  })
+
   it('skips a deleted agent on read but restores the memory when it returns', () => {
     const roster = ['codebuddy', 'pi']
     const auto = new AutoDefaultService({
       roster: () => roster,
       catalogFor: () => undefined,
       displayedDefaults: () => undefined,
+      // `autoDefault` publishes the SEEDED route, so it asks the per-model
+      // observation the same way `autoDisplayedDefaults` does.
+      modelReasoning: () => undefined,
       persistAgents: () => {},
+      resolvedDefaultAgent: () => undefined,
     })
     auto.noteUsed('pi', 'pi@sonnet', 'high')
     roster.splice(1, 1)
@@ -178,6 +239,7 @@ describe('per-model level resolution', () => {
       displayedDefaults: () => ({ modelId: 'pi@haiku', effort: 'low' }),
       modelReasoning: () => known,
       persistAgents: () => {},
+      resolvedDefaultAgent: () => undefined,
     })
   }
 

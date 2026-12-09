@@ -75,21 +75,43 @@ export function effectiveDefault(
  * The pick the composer should DISPLAY for a conversation that has not picked
  * anything yet, derived from the host's auto-default answer.
  *
- * The host seeds exactly these values into the first turn (`overlayDisplayed`),
- * so showing the catalog's own current model here would name one model while the
- * turn ran another. Returns `undefined` whenever an explicit default exists or
- * the derived answer carries no model / effort — then the catalog speaks.
+ * The host seeds exactly these values into the first turn, and the answer it
+ * publishes is ALREADY the seeded one: `AutoDefaultService.autoDefault` reports
+ * the output of `autoDisplayedDefaults`, catalog-validated, not the raw
+ * remembered record. So this function deliberately does no validating and no
+ * inventing of its own — a second computation of the same truth is exactly how
+ * the chip and the turn came to disagree. It only decides whether the answer
+ * applies to this route at all.
+ *
+ * It applies when the ROUTE resolves to the same agent the values were
+ * remembered for — including the case where that agent is the user's EXPLICIT
+ * default. An explicit default names which agent new conversations use; it says
+ * nothing about the model or level within that agent, and the host seeds the
+ * remembered ones regardless of it. Suppressing them there (the old rule: any
+ * explicit default means "nothing carried over") showed the catalog's default
+ * level while the turn ran the remembered one.
+ *
+ * `forAgentId` is the agent serving THIS conversation, not the page's default:
+ * the host seeds `autoDisplayedDefaults(agentId)` for whichever agent creates
+ * the session, so a conversation the user switched to the remembered agent
+ * carries its values even while the global default names someone else.
+ *
+ * Returns `undefined` when the answer belongs to another agent, carries neither
+ * a model nor a level, or there is no answer at all — then the catalog speaks.
  */
 export function autoChoice(
   ui: {
     defaultAgent?: string
     autoDefault?: { agentId?: string; modelId?: string; effort?: string }
   },
+  forAgentId: string | undefined = effectiveDefault(ui),
 ): { agentId: string; modelId?: string; effort?: string } | undefined {
   const auto = ui.autoDefault
-  // An explicit default means the user chose this agent; the carried-over route
-  // belongs to the "nothing chosen" case only.
-  if (ui.defaultAgent !== undefined || auto?.agentId === undefined) return undefined
+  if (auto?.agentId === undefined) return undefined
+  // Only the agent serving this route may carry the values: a remembered
+  // `pi@sonnet`/`high` says nothing about a codebuddy route, whose own catalog
+  // is the only vocabulary that applies.
+  if (forAgentId !== auto.agentId) return undefined
   if (auto.modelId === undefined && auto.effort === undefined) return undefined
   return {
     agentId: auto.agentId,
@@ -132,11 +154,20 @@ export function displayedChoice(
     chatChoice: Record<string, AcpConversationChoice>
     defaultAgent?: string
     autoDefault?: { agentId?: string; modelId?: string; effort?: string }
+    chatSessions?: readonly { released?: boolean }[]
+    chatSessionsFor?: string
   },
   sessionId: string,
+  servingAgentId: string | undefined = effectiveDefault(ui),
 ): AcpConversationChoice | undefined {
   const record = ui.chatChoice[sessionId]
-  const derived = autoChoice(ui)
+  // The derived route is only ever SEEDED while this conversation's first ACP
+  // session is being created (`SessionBootService.getOrCreateDshSession` →
+  // `seedChatChoiceFromCatalog`); once a row exists, the turn applies the record
+  // as it stands and nothing fills its empty fields. Filling them here would
+  // name a value that turn does not run — the record's silence is the user's
+  // own choice ("agent default"), not a gap for history to fill.
+  const derived = sessionExists(ui, sessionId) ? undefined : autoChoice(ui, servingAgentId)
   if (record === undefined) return derived
   if (derived === undefined) return record
   // A record belonging to ANOTHER agent is that agent's vocabulary: borrowing
@@ -144,20 +175,36 @@ export function displayedChoice(
   // agent may not offer. `describeRoute` discards such a pick wholesale anyway.
   if (record.agentId !== derived.agentId) return record
   const modelId = record.modelId ?? derived.modelId
-  // A thought level belongs to ONE model. The host's rule (`seedChatChoiceFromCatalog`'s
-  // `effortAppliesToDisplayedModel`) is exact: the derived level applies when
-  // the conversation names no model at all, or when the model it names IS the
-  // one the level was recorded against. A different model makes it that other
-  // model's level, and the host drops it there — so showing it would promise a
-  // value the first turn will not run.
-  const effort = record.effort
-    ?? (derived.modelId === undefined || derived.modelId === modelId ? derived.effort : undefined)
+  // A thought level belongs to ONE model. Mirrors the host's rule exactly
+  // (`seedChatChoiceFromCatalog`'s `effortAppliesToDisplayedModel`): the derived
+  // level applies when the record names NO model (it then rides the derived
+  // one), or when it names the very model the level was seeded against. A
+  // record naming a model with no derived model to compare against is the
+  // host's "cannot prove they agree" case — it drops the level there, so
+  // showing it would promise a value the first turn will not run.
+  const effortApplies = record.modelId === undefined
+    || (derived.modelId !== undefined && derived.modelId === record.modelId)
+  const effort = record.effort ?? (effortApplies ? derived.effort : undefined)
   const out: AcpConversationChoice = { ...derived, ...record }
   if (modelId === undefined) delete out.modelId
   else out.modelId = modelId
   if (effort === undefined) delete out.effort
   else out.effort = effort
   return out
+}
+
+/**
+ * Whether this conversation already has an ACP session row (live or released).
+ *
+ * Same test as `boundSession` in `session-controls.tsx`, kept here so the merge
+ * above can stay pure without importing a component module back.
+ */
+function sessionExists(
+  ui: { chatSessions?: readonly { released?: boolean }[]; chatSessionsFor?: string },
+  sessionId: string,
+): boolean {
+  if (ui.chatSessionsFor !== sessionId) return false
+  return (ui.chatSessions ?? []).length > 0
 }
 
 /** The choice half of an adapter model id (`agentId@choice`), or `undefined`. */

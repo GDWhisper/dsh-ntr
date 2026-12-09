@@ -41,16 +41,16 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   const [busy, setBusy] = useState(false)
   const bound = boundSession(ui, sessionId)
   const agents = ui.agents
-  // The SAME displayed pick the trigger read (`session-controls.tsx`): one
-  // reader for both mounts. `describeRoute` and the advanced base below must
-  // agree with the control that opened this card, or the two name different
-  // levels (`displayedChoice`).
-  const choice = displayedChoice(ui, sessionId)
   // Same lock rule as the selector: a locked conversation belongs to its agent
   // even when the host's bound-agent mirror or the plugin default says
   // otherwise — the menu must list ITS extras, not a stranger's.
   const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound, ui.chatPendingLock?.[sessionId])
   const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, effectiveDefault(ui))
+  // The SAME displayed pick the trigger read (`session-controls.tsx`): one
+  // reader for both mounts, and the SAME `agentId` it resolved. `describeRoute`
+  // and the advanced base below must agree with the control that opened this
+  // card, or the two name different levels (`displayedChoice`).
+  const choice = displayedChoice(ui, sessionId, agentId)
   const catalog = agentId === undefined ? undefined : ui.seatCatalogs[agentId]
   const served = agentId !== undefined
   useEffect(() => {

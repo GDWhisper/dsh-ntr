@@ -97,8 +97,14 @@ describe('the agent base chip names only an agent that serves the conversation',
     // them instead of the catalog's own current model.
     const auto = { agentId: 'pi', source: 'last-used', modelId: 'pi@sonnet', effort: 'high' }
     expect(autoChoice({ autoDefault: auto })).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'high' })
-    // An EXPLICIT default means the user chose the agent: the derived route's
-    // model is not that choice's vocabulary, so nothing is shown.
+    // An EXPLICIT default naming the SAME agent keeps them: it chooses which
+    // agent new conversations use, not which model within it, and the host
+    // seeds the remembered level regardless. Suppressing them here made the chip
+    // read the catalog's default while the turn ran the remembered level.
+    expect(autoChoice({ defaultAgent: 'pi', autoDefault: auto }))
+      .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'high' })
+    // A default naming ANOTHER agent is that route's vocabulary, so the
+    // remembered model / level say nothing about it.
     expect(autoChoice({ defaultAgent: 'codebuddy', autoDefault: auto })).toBeUndefined()
     // Nothing remembered (first-available fallback): the catalog speaks.
     expect(autoChoice({ autoDefault: { agentId: 'pi', source: 'first-available' } })).toBeUndefined()
@@ -122,9 +128,13 @@ describe('the agent base chip names only an agent that serves the conversation',
       .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'low' })
     // Nothing recorded and nothing derived: the caller keeps the catalog values.
     expect(displayedChoice({ chatChoice: {} }, 's1')).toBeUndefined()
-    // An explicit default suppresses the derived route (the user chose the
-    // agent, so its remembered model is not that choice's vocabulary).
-    expect(displayedChoice({ chatChoice: {}, defaultAgent: 'pi', autoDefault: auto }, 's1')).toBeUndefined()
+    // An explicit default naming the SAME agent still shows the remembered
+    // route: the host seeds it, so hiding it would restore the very mismatch
+    // this reader exists to prevent.
+    expect(displayedChoice({ chatChoice: {}, defaultAgent: 'pi', autoDefault: auto }, 's1'))
+      .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    // A default naming another agent belongs to that route's vocabulary.
+    expect(displayedChoice({ chatChoice: {}, defaultAgent: 'omp', autoDefault: auto }, 's1')).toBeUndefined()
   })
 
   it('fills a PARTIAL record field by field, exactly like the host does', () => {
@@ -153,6 +163,44 @@ describe('the agent base chip names only an agent that serves the conversation',
       chatChoice: { s1: { agentId: 'omp', effort: 'low' } },
       autoDefault: auto,
     }, 's1')).toEqual({ agentId: 'omp', effort: 'low' })
+    // A record naming a model the derived route has NO model to compare against:
+    // the host cannot prove they agree, so it does not seed the level. Showing
+    // it would name a level the turn never runs.
+    expect(displayedChoice({
+      chatChoice: { s1: { agentId: 'pi', modelId: 'pi@opus' } },
+      autoDefault: { agentId: 'pi', source: 'last-used' as const, effort: 'low' },
+    }, 's1')).toEqual({ agentId: 'pi', modelId: 'pi@opus' })
+  })
+
+  it('stops filling empty fields once the conversation has its own session', () => {
+    // The host seeds only while CREATING the first session. After that the turn
+    // applies the record as it stands, so a cleared level means "the agent's
+    // default" — history must not refill it on screen.
+    const auto = { agentId: 'pi', source: 'last-used' as const, modelId: 'pi@sonnet', effort: 'xhigh' }
+    const before = { chatChoice: { s1: { agentId: 'pi' } }, autoDefault: auto }
+    expect(displayedChoice(before, 's1')).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    // Same record, but this conversation now has a session row (live or parked).
+    const after = { ...before, chatSessionsFor: 's1', chatSessions: [{ agentId: 'pi', released: false }] }
+    expect(displayedChoice(after, 's1')).toEqual({ agentId: 'pi' })
+    // A row belonging to ANOTHER conversation must not suppress it here.
+    expect(displayedChoice({ ...before, chatSessionsFor: 's2', chatSessions: [{ agentId: 'pi' }] }, 's1'))
+      .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+  })
+
+  it('applies the remembered route to the agent serving THIS conversation', () => {
+    // The host seeds `autoDisplayedDefaults(agentId)` for whichever agent creates
+    // the session, so a conversation switched to the remembered agent carries its
+    // values even while the page default names someone else. The caller passes the
+    // agent it already resolved (lock / binding / row / default) — this reader
+    // must not work that precedence out a second time.
+    const auto = { agentId: 'pi', source: 'last-used' as const, modelId: 'pi@sonnet', effort: 'xhigh' }
+    const ui = { chatChoice: {}, defaultAgent: 'codebuddy', autoDefault: auto }
+    // No conversation identity, so the page default is the route: another agent.
+    expect(displayedChoice(ui, 's1')).toBeUndefined()
+    // This conversation is served by `pi` — the agent the values belong to.
+    expect(displayedChoice(ui, 's1', 'pi')).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    // A serving agent the record names nothing about still gets nothing.
+    expect(displayedChoice(ui, 's1', 'omp')).toBeUndefined()
   })
 
   it('names the remembered level in BOTH the trigger and the opened card', () => {

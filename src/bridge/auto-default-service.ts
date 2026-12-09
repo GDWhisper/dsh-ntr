@@ -158,19 +158,45 @@ export class AutoDefaultService {
    *
    * `explicit` is checked by the caller, not here: this service only knows the
    * derived answers, and a stored default must keep outranking them.
+   *
+   * The `modelId` / `effort` it reports are what {@link autoDisplayedDefaults}
+   * produces — the SAME seeded values the first turn runs, already validated
+   * against the live catalog — never the raw `lastUsedAgent` fields. The record
+   * keeps a model or a level the agent has since DROPPED until a later turn
+   * rewrites it, so reporting it raw would hand every reader a value this very
+   * service would veto: a chip built from it would name a level the turn can
+   * never run. Reporting the displayed answer is also what makes the browser
+   * half a pure reader — it must not re-derive a route of its own, because two
+   * computations of one truth drift (see `AGENTS/ui.md §3`).
    */
   autoDefault(): AutoDefaultAnswer {
     const remembered = this.lastUsedAgent()
-    if (remembered !== undefined) {
-      return {
-        agentId: remembered.agentId,
-        source: 'last-used',
-        ...(remembered.modelId === undefined ? {} : { modelId: remembered.modelId }),
-        ...(remembered.effort === undefined ? {} : { effort: remembered.effort }),
-      }
+    if (remembered === undefined) {
+      // Nothing was ever recorded, so there is no history to carry over: the
+      // first configured agent starts on its own catalog defaults, and the
+      // browser reads those from the catalog itself.
+      const first = this.firstAvailable()
+      return first === undefined ? { source: 'none' } : { agentId: first, source: 'first-available' }
     }
-    const first = this.firstAvailable()
-    return first === undefined ? { source: 'none' } : { agentId: first, source: 'first-available' }
+    const displayed = this.autoDisplayedDefaults(remembered.agentId)
+    return {
+      agentId: remembered.agentId,
+      source: 'last-used',
+      ...(displayed?.modelId === undefined ? {} : { modelId: displayed.modelId }),
+      ...(displayed?.effort === undefined ? {} : { effort: displayed.effort }),
+    }
+  }
+
+  /**
+   * The agent the derived answer names, WITHOUT resolving its model / effort.
+   *
+   * `SettingsService.resolvedDefaultAgent()` asks this on every route rewrite,
+   * and a rewrite needs the agent only — going through {@link autoDefault} would
+   * read the catalog (and the per-model observation) on every turn just to throw
+   * those values away.
+   */
+  derivedAgentId(): string | undefined {
+    return this.lastUsedAgent()?.agentId ?? this.firstAvailable()
   }
 
   /** The route a never-bound conversation starts on. */

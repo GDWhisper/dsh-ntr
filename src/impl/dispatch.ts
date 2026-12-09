@@ -54,7 +54,8 @@ export interface AcpManager {
   defaultAgent?(): string | undefined
   /**
    * The derived route for a conversation with no explicit default: the
-   * last-used agent (+ its model / effort), else the first configured agent.
+   * last-used agent (+ the model / effort the host will actually SEED for it,
+   * already catalog-validated), else the first configured agent.
    */
   autoDefaultAgent?(): { agentId?: string; source: 'last-used' | 'first-available' | 'none'; modelId?: string; effort?: string }
   /** Set (or clear, with `undefined`) the default ACP agent. */

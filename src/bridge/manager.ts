@@ -462,7 +462,10 @@ export class BridgeManager {
     // one is passed as a closure so the service never imports this module.
     this.settings = new SettingsService({
       hasAgent: agentId => this.defsMap.has(agentId),
-      autoDefaultAgent: () => this.autoDefault.autoDefault().agentId,
+      // The AGENT half only: routing needs to know where a never-bound
+      // conversation starts, not which model it starts on. Reading the full
+      // answer here would do the catalog work on every route rewrite.
+      autoDefaultAgent: () => this.autoDefault.derivedAgentId(),
       bridges: () => this.bridges.values(),
       currentTuning: () => this.tuning,
       replaceTuning: next => { Object.assign(this.tuning, next) },

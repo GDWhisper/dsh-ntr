@@ -84,11 +84,13 @@ function makeSessionHook(initial: AcpSessionSnapshot) {
 }
 
 /** A store that answers the surfaces this file mounts, over the given options. */
-function makeStore(options: { autoDefault?: AcpAutoDefaultAnswer; choice?: Record<string, unknown> }) {
+function makeStore(options: { autoDefault?: AcpAutoDefaultAnswer; choice?: Record<string, unknown>; defaultAgent?: string }) {
   return new AcpStore(async (_channel: unknown, endpoint: string, _payload?: unknown) => {
     if (endpoint === 'agents/list') return { ok: true, value: { agents: [AGY] } }
     if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
-    if (endpoint === 'default/agent') return { ok: true, value: {} }
+    if (endpoint === 'default/agent') {
+      return { ok: true, value: options.defaultAgent === undefined ? {} : { agentId: options.defaultAgent } }
+    }
     if (endpoint === 'default/agent-auto') {
       return { ok: true, value: options.autoDefault === undefined ? {} : { auto: options.autoDefault } }
     }
@@ -214,5 +216,30 @@ describe('the composer trigger and its card describe one state', () => {
       openAcpMenu('s1', 'root', anchor)
     })
     expect(rootCells()['推理等级']).toBe('Low')
+  })
+
+  it('keeps the remembered level when that same agent is the explicit default', async () => {
+    // An explicit default names which agent new conversations use; it says
+    // nothing about the model or level within it, and the host seeds the
+    // remembered ones regardless. Suppressing them here showed the catalog's
+    // `High` while the turn ran `Extra` — the same run/display split, reached
+    // through the settings page instead of through a missing pick.
+    const store = makeStore({ autoDefault: AUTO, defaultAgent: 'agy' })
+    await seed(store)
+    const session = makeSessionHook({ running: false, pendingSubmissions: [], blank: true })
+    const { container } = render(
+      <>
+        <AcpSessionControls acp={store} sessionId="s1" useSession={session.useSession} />
+        <AcpSessionMenu acp={store} sessionId="s1" useSession={session.useSession} />
+      </>,
+    )
+    expect(triggerCaption(container)).toBe('Extra')
+    const anchor = container.querySelector('[data-ntr-selector="model"]') as HTMLElement
+    act(() => {
+      openAcpMenu('s1', 'root', anchor)
+    })
+    expect(rootCells()['推理等级']).toBe('Extra')
+    drill('推理等级')
+    expect(checkedRow()).toBe('Extra')
   })
 })

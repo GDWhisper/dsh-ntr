@@ -1388,6 +1388,12 @@ export class AcpStore {
         // 「已下架」 against the selection auto-discovery is appending right now.
         this.invalidateSeatCatalog(event.agentId)
         void this.refreshCachedModels(event.agentId)
+        // The derived default carries the SEEDED model / effort, which the host
+        // validates against this very catalog (`autoDisplayedDefaults`). A
+        // catalog that just dropped a level therefore invalidates the cached
+        // answer too: without this the chip would keep naming a level the next
+        // turn can no longer run, while the host seeds the catalog's own.
+        void this.refreshAutoDefault()
         return this.loadAgentCatalog(event.agentId)
       }
       case 'agent/exposure': {

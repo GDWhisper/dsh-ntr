@@ -21,15 +21,24 @@ export interface AcpTagHalo {
  *
  * `agentId` is absent only for an empty roster. `source` says WHY, so the panel
  * can present it as「自动选择」instead of implying the user chose that agent —
- * `last-used` carries the remembered model / effort the conversation will start
- * on, `first-available` is the fresh-install floor (roster order).
+ * `last-used` carries the model / effort the conversation will start on,
+ * `first-available` is the fresh-install floor (roster order) and carries
+ * neither (that agent has no history to continue from).
  */
 export interface AcpAutoDefaultAnswer {
   agentId?: string
   source: 'last-used' | 'first-available' | 'none'
-  /** The adapter model id (`agentId` or `agentId@choice`), `last-used` only. */
+  /**
+   * The adapter model id (`agentId` or `agentId@choice`), `last-used` only.
+   *
+   * This is the SEEDED value, not the raw remembered field: it has already been
+   * validated against the agent's live catalog by `autoDisplayedDefaults`, so it
+   * is exactly what the first turn runs. A reader must display it as-is and must
+   * NOT re-derive a route of its own — a second computation of the same truth is
+   * how the composer chip and the turn came to disagree.
+   */
   modelId?: string
-  /** The thought level, `last-used` only. */
+  /** The thought level, `last-used` only, seeded for `modelId` just like above. */
   effort?: string
 }
 /** `default/agent-auto`: the derived fallback route (absent on an older host half). */

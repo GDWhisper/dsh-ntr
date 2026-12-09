@@ -677,11 +677,6 @@ export function AcpSessionControls(props: AcpClusterProps) {
   }, [acp, sessionId, running])
   const bound = boundSession(ui, sessionId)
   const agents = ui.agents
-  // The pick BOTH this trigger and its popup display: the conversation's own
-  // record, else the host's derived first-turn route. Reading it here (rather
-  // than the record alone) is what keeps the trigger, the root cells and the
-  // drilled panes naming one value.
-  const choice = displayedChoice(ui, sessionId)
   // The lock is resolved BEFORE the agent route: a locked conversation belongs
   // to its agent even when no session is live, so it must never fall back to
   // the plugin default (that would put another agent's models and thought
@@ -695,6 +690,14 @@ export function AcpSessionControls(props: AcpClusterProps) {
     if (reveal !== undefined) playAgentLockAnim(sessionId, reveal)
   }, [reveal, sessionId])
   const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, effectiveDefault(ui))
+  // The pick BOTH this trigger and its popup display: the conversation's own
+  // record, else the host's derived first-turn route. Reading it here (rather
+  // than the record alone) is what keeps the trigger, the root cells and the
+  // drilled panes naming one value. `agentId` is passed in rather than derived
+  // again: the host seeds the remembered route for the agent that SERVES this
+  // conversation, so a second, hand-copied precedence here would be one more
+  // computation free to drift.
+  const choice = displayedChoice(ui, sessionId, agentId)
   // The popup can be open when the first turn starts (the send button sits in
   // the composer card, which the picker treats as its own furniture, so pointer
   // dismissal does not fire). A lock retires the agent cell and makes an agent
@@ -728,13 +731,12 @@ export function AcpSessionControls(props: AcpClusterProps) {
     catalog,
     lockedTo ?? ui.chatBoundAgent[sessionId],
     // Before the first message, a conversation with no pick shows what the HOST
-    // will actually run: the derived default carries the model / effort of the
-    // last ACP turn, and the host seeds exactly those into the first turn's pick
-    // (`AutoDefaultService.overlayDisplayed`). Without this the chip would name
-    // the catalog's current model while the turn ran the remembered one. An
-    // explicit default or an existing pick wins, so nothing is ever overwritten.
-    // `choice` is `displayedChoice(ui, sessionId)` — the popup uses the same
-    // reader, and the two must never name different levels.
+    // will actually run: `default/agent-auto` already carries the catalog-checked
+    // model / effort the host seeds into the first turn's pick. Without this the
+    // chip would name the catalog's current model while the turn ran the
+    // remembered one. An existing pick wins, and so does any record field the
+    // user wrote; `choice` is `displayedChoice(ui, sessionId)`, the popup's own
+    // reader — the two must never name different levels.
     choice,
   )
   usePendingSendLock({ acp, sessionId, useSession, acpMode: ui.acpMode[sessionId], lockedTo, agentId: route.agentId, hasPendingLock: ui.chatPendingLock?.[sessionId] !== undefined })
