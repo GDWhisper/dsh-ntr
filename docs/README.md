@@ -43,7 +43,7 @@
   - 用途：A1（每 DSH 会话一个进程）与 A2（单进程多连接）的判定依据；证据原文与复现步骤见文内
 - [源码拆分第一轮：bridge 巨型文件（已完成 / 已归档）](./plan/archive/bridge-split.md)
   - `src/bridge.ts` 拆成 `src/bridge/` 模块 + 固定导出面的桶文件；`tests/bridge.spec.ts` 按主题拆进 `tests/bridge/`；各阶段独立审核、单独提交的完整记录
-- [巨型文件拆分第二轮：三件套 / 设置页 / 协议覆盖 / UI 面（未开始）](./plan/file-size-split.md)
+- [巨型文件拆分第二轮：三件套 / 设置页 / 协议覆盖 / UI 面（进行中：P0–P5 已完成，P6 待做）](./plan/file-size-split.md)
   - 为什么：行数基线仍锁着一批存量文件，其中 RPC 三件套（protocol / impl / store）、设置页、协议覆盖与 UI 面在爆发期仍持续增长；update / model-seat / bridge.spec 等功能面已封闭的不拆
   - 怎么做：P0 先把基线锁定值收紧到实测（补棘轮漏洞），再按 P1–P6 逐领域簇拆到 ≤1000 并删条目；沿用第一轮的桶文件、Host 回调上限、停止条件与独立审核纪律；计划不锁行数，执行时以 HEAD 重新盘点
 - [方案：NTR 会话内的消息动作接管（已完成 / 已归档）](./plan/archive/ntr-message-actions.md)
