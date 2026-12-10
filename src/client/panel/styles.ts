@@ -189,6 +189,10 @@ const STYLE = `
 /* The detail body lines up with the row's own text column: 16px card inset +
    38px avatar + 14px gap. */
 .dwa-agent-body { padding: 4px 16px 18px 68px; }
+/* The install strip sits between the row and the body: visible in "Add agent"
+   too, where the agent row is hidden and the preset is first picked. */
+.dwa-install-strip { padding: 0 16px 12px 68px; }
+.dwa-install-log { max-height: 120px; overflow: auto; font-family: monospace; font-size: var(--ntr-font-xs); white-space: pre-wrap; color: var(--ntr-muted); margin: 8px 0 0; }
 .dwa-subsection { min-width: 0; }
 .dwa-form-row { display: flex; gap: var(--ntr-gap-3); margin-bottom: 14px; align-items: stretch; }
 .dwa-form-col { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -227,6 +231,7 @@ const STYLE = `
 .dwa-menu-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px; }
 .dwa-add-panel .dwa-agent-row { display: none; }
 .dwa-add-panel .dwa-agent-body { padding: 0 0 24px; }
+.dwa-add-panel .dwa-install-strip { padding: 0 0 12px; }
 .dwa-add-panel .dwa-agent-card { border: 0; }
 .dwa-add-content { padding-top: 10px; }
 .dwa-chip { min-height: 30px; font: inherit; font-size: var(--ntr-font-sm); border: var(--ntr-line); border-radius: 999px; padding: 4px 12px; background: var(--dsw-alias-bg-layer-1, #fff); cursor: pointer; color: inherit; }
@@ -479,6 +484,7 @@ const STYLE = `
   /* The roster card owns its own padding now, so a stacked body must keep the
      card's inset instead of running to the edge. */
   .dwa-agent-body { padding-left: 16px; }
+  .dwa-install-strip { padding-left: 16px; }
   .dwa-agent-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; }
   .dwa-agent-avatar { width: 32px; height: 32px; }
   .dwa-section-heading { flex-wrap: wrap; }

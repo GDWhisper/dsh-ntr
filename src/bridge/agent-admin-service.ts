@@ -24,6 +24,7 @@ import {
 import type {
   AcpAgentDef,
   ActiveTurnView,
+  AgentInstallResult,
   AgentSaveMode,
   AgentSaveResult,
   AgentTestResult,
@@ -37,7 +38,7 @@ import type { AcpSaveGate } from '../save-gate.ts'
 import { SaveGateAborted } from '../save-gate.ts'
 import { AgentBridge, TEST_EXIT_GRACE_MS } from './agent-bridge.ts'
 import { describeError } from './errors.ts'
-import { detectHostAgents } from './process.ts'
+import { detectHostAgents, installPlanForAgent, runAgentInstall, type ResolvedInstallPlan } from './process.ts'
 import { ensureDefaultWorkspace } from './state-paths.ts'
 import { classifyTestFailure } from './test-failure.ts'
 
@@ -99,6 +100,9 @@ export interface AgentAdminHost {
   readonly hub: EventHub
 }
 
+/** How much installer output the settings row shows (tail only). */
+const INSTALL_LOG_LIMIT = 40
+
 export class AgentAdminService {
   /**
    * Process-lifetime delete tombstones. `deleteAgent` records the id BEFORE it
@@ -131,6 +135,48 @@ export class AgentAdminService {
 
   async detectAgents(): Promise<DetectedAgentInfo[]> {
     return detectHostAgents(this.host.defs())
+  }
+
+  /**
+   * Run one agent's install command, after the user confirmed it.
+   *
+   * The plan is resolved HERE, from the same presets the row displayed, so a
+   * stale browser cannot execute a command the host never offered — and an
+   * agent with no verified recipe is refused instead of guessed at. Output is
+   * captured (bounded) because an `ok: false` without the vendor's own last
+   * words is unactionable.
+   */
+  async installAgent(
+    agentId: string,
+    expectedCommand?: string,
+    install: (plan: ResolvedInstallPlan, onLog: (line: string) => void) => Promise<void> = runAgentInstall,
+  ): Promise<AgentInstallResult> {
+    const plan = installPlanForAgent(agentId, this.host.defOf(agentId))
+    if (plan === undefined) {
+      throw new AcpError('unsupported', `acp: no verified install command for "${agentId}"`)
+    }
+    // What the user confirmed is what runs. A definition edited between the
+    // detect and this call (a new npmPackage) resolves a DIFFERENT line, and
+    // silently running it would install something nobody approved.
+    if (expectedCommand !== undefined && expectedCommand !== plan.command) {
+      throw new AcpError('bad_payload', 'acp: the install command changed since it was shown; review it again')
+    }
+    // Replacing the binary under a live process is how Windows ends up with
+    // EBUSY and a half-updated install; the agent restarts on its next message.
+    if (this.host.hasBridge(agentId)) {
+      throw new AcpError('agent_running', `acp: agent "${agentId}" is running; stop it before installing`)
+    }
+    const log: string[] = []
+    const onLog = (line: string): void => {
+      log.push(line)
+      if (log.length > INSTALL_LOG_LIMIT) log.shift()
+    }
+    try {
+      await install(plan, onLog)
+      return { ok: true, command: plan.command, log }
+    } catch (error) {
+      return { ok: false, command: plan.command, log, error: describeError(error) }
+    }
   }
 
   /**

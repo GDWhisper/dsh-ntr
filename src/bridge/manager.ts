@@ -8,7 +8,7 @@ import type {
   RosterPresetRow,
 } from '../impl.ts'
 import type {
-  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
+  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
@@ -1101,6 +1101,11 @@ export class BridgeManager {
   /** Host-agent detection: the registry snapshot is the only input. */
   async detectAgents(): Promise<DetectedAgentInfo[]> {
     return this.admin.detectAgents()
+  }
+
+  /** Run one agent's verified install command (the settings row's install gesture). */
+  async installAgent(agentId: string, expectedCommand?: string): Promise<AgentInstallResult> {
+    return this.admin.installAgent(agentId, expectedCommand)
   }
 
   /** Save one definition; the gate semantics live in `AgentAdminService.saveAgent`. */

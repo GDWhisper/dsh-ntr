@@ -119,6 +119,8 @@ export type {
   AgentDetectResult,
   AgentExposedModelsPayload,
   AgentIdPayload,
+  AgentInstallPlan,
+  AgentInstallResult,
   AgentSaveMode,
   AgentSavePayload,
   AgentSaveResult,

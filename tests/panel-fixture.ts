@@ -9,6 +9,7 @@ import type {
   AgentExposedModelsPayload,
   AgentProbeModelsResult,
   AgentSavePayload,
+  AgentInstallResult,
   AgentTestResult,
   AgentView,
   SaveGateStatus,
@@ -76,6 +77,8 @@ export interface PanelFixtureOptions {
   agentNativeVisibleError?: string
   /** What `agent/test` answers; defaults to a successful handshake. */
   agentTest?: AgentTestResult
+  /** `agent/install`'s answer; absent = a fake success echoing the confirmed line. */
+  agentInstall?: AgentInstallResult
   locale?: (zh: string, en: string) => string
 }
 
@@ -362,6 +365,14 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         }
         case 'agent/test':
           return ok(options.agentTest ?? { ok: true, durationMs: 12, stderr: [], agentInfo: { name: (payload as AgentSavePayload).title ?? 'Preview agent' } })
+        case 'agent/install':
+          // The row echoes the host verdict, so the fake must answer the same
+          // shape the host does (an test can still override the whole result).
+          return ok(options.agentInstall ?? {
+            ok: true,
+            command: (payload as { command?: string }).command ?? 'npm install -g fake',
+            log: ['fake install finished'],
+          })
         case 'agent/cached-models':
           return ok(catalogs[(payload as { agentId: string }).agentId] ?? null)
         case 'agent/probe-models': {

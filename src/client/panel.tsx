@@ -103,7 +103,13 @@ export function AcpSettingsSection(props: WithStore) {
     name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
     enabled: info.currentConfig?.sharedMcpEnabled !== false,
   }))
-  const selected = addTarget ?? available[0] ?? NEW_AGENT_SEED
+  // `addTarget` is only the id the user clicked: the LIVE roster entry is what
+  // the form render uses. A re-detect (an install, a refresh) replaces that
+  // entry, and holding the click-time snapshot would keep showing the old
+  // "not installed" row for an agent that is now on disk.
+  const selected = (addTarget === undefined
+    ? undefined
+    : ui.detectedAgents.find(info => info.id === addTarget.id)) ?? addTarget ?? available[0] ?? NEW_AGENT_SEED
   const openAdd = (): void => {
     setAddOpen(true)
     setPage('add')

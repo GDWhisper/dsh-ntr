@@ -256,6 +256,30 @@ describe('dispatchRpc', () => {
     await expect(dispatchRpc(manager, 'agent/test', { id: 'pi' })).resolves.toMatchObject({ ok: false, error: { code: 'bad_config' } })
     const bareTest = { ...manager, testAgent: undefined }
     await expect(dispatchRpc(bareTest, 'agent/test', { id: 'pi', command: 'pi-acp' })).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    // `agent/install` only carries an id (plus the line the user confirmed):
+    // the host resolves the command from its own preset table and refuses a
+    // different one, so the row renders what the host echoes back.
+    const installing = {
+      ...manager,
+      installAgent: async (agentId: string, command?: string) => ({ ok: true, command: command ?? `npm install -g ${agentId}`, log: ['done'] }),
+    }
+    await expect(dispatchRpc(installing, 'agent/install', { agentId: 'gemini', command: 'npm install -g @google/gemini-cli' }))
+      .resolves.toEqual({
+        ok: true,
+        value: { ok: true, command: 'npm install -g @google/gemini-cli', log: ['done'] },
+      })
+    await expect(dispatchRpc(installing, 'agent/install', { agentId: 'gemini' })).resolves.toEqual({
+      ok: true,
+      value: { ok: true, command: 'npm install -g gemini', log: ['done'] },
+    })
+    await expect(dispatchRpc(installing, 'agent/install', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'agent/install', { agentId: 'gemini' }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    // A host-side refusal (no verified recipe, a changed command, a live
+    // process) arrives as the error envelope, never as `ok: true`.
+    const refusing = { ...manager, installAgent: async () => { throw new AcpError('unsupported', 'acp: no verified install command') } }
+    await expect(dispatchRpc(refusing, 'agent/install', { agentId: 'grok' }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
     await expect(dispatchRpc(manager, 'agent/delete', { agentId: 'pi' })).resolves.toEqual({ ok: true, value: { done: true } })
     expect(manager.calls).toContainEqual(['delete', 'pi'])
     await expect(dispatchRpc(manager, 'session/start', { agentId: 'a' })).resolves.toEqual({ ok: true, value: { sessionId: 'S' } })

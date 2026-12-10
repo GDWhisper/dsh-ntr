@@ -59,6 +59,34 @@ export interface DetectedAgentInfo {
   defaultCommand: string
   defaultArgs: string[]
   currentConfig?: AcpAgentDef
+  /**
+   * The install command this host would run, already resolved for this
+   * platform, or absent when no verified command is known. The browser renders
+   * it verbatim and never composes one itself: a preset whose installer we have
+   * not confirmed must not acquire a guessed one.
+   */
+  install?: AgentInstallPlan
+}
+
+/**
+ * One install a host is willing to run: the npm package or the vendor script,
+ * plus the EXACT command line that will execute. `command` is what the settings
+ * row shows before anything runs (nothing executes silently).
+ */
+export interface AgentInstallPlan {
+  kind: 'npm' | 'script'
+  command: string
+}
+
+/** Outcome of `agent/install`: the output tail is always worth showing, even on success. */
+export interface AgentInstallResult {
+  ok: boolean
+  /** Echo of the command that ran, so the row can name what it did. */
+  command?: string
+  /** Captured output tail, oldest first (bounded). */
+  log: string[]
+  /** Human-readable failure reason, present only when `ok` is false. */
+  error?: string
 }
 
 export type AgentDetectResult = { agents: DetectedAgentInfo[] }

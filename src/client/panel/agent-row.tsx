@@ -18,7 +18,7 @@ import {
   saveGateOutcomeSuperseded,
 } from '../store.ts'
 import type { AcpStore } from '../store.ts'
-import type { ActiveTurnView, AgentSaveMode, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
+import type { ActiveTurnView, AgentInstallResult, AgentSaveMode, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
 import { effectiveExposedModels } from '../../protocol.ts'
 import { AgentDetails } from './agent-details.tsx'
 import type { AgentForm } from './form.ts'
@@ -135,6 +135,27 @@ export function AgentRow({
   const [saveConfirm, setSaveConfirm] = useState<ActiveTurnView[] | undefined>(undefined)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<AgentTestOutcome | undefined>(undefined)
+  /**
+   * The install gesture's stages. `confirm` is the only one that runs nothing:
+   * the row shows the host-resolved command verbatim first, because an
+   * installer is a program that will write to this machine.
+   */
+  const [installPhase, setInstallPhase] = useState<'idle' | 'confirm' | 'running' | 'done'>('idle')
+  const [installResult, setInstallResult] = useState<AgentInstallResult | undefined>(undefined)
+  const runInstall = async (): Promise<void> => {
+    // The line the user is looking at, echoed back so the host can refuse to
+    // run a different one (an edited definition between detect and click).
+    const expected = detected.install?.command
+    setInstallPhase('running')
+    setInstallResult(undefined)
+    const result = await acp.installAgent(detected.id, expected)
+    setInstallResult(result)
+    // Re-detect BEFORE declaring the outcome: the success line has to describe
+    // the roster the user is looking at, not flash "still not found" while the
+    // fresh detection is in flight.
+    if (result.ok) await acp.detectAgents()
+    setInstallPhase('done')
+  }
   const patch = (next: Partial<AgentForm>): void => setForm(prev => ({ ...prev, ...next }))
 
   const serverExposureKey = exposureKey(detected.currentConfig?.exposedModels)
@@ -452,6 +473,24 @@ export function AgentRow({
       selectedModelCount === 1 ? '1 selected model' : `${String(selectedModelCount)} selected models`,
     )
   const isPreset = PRESET_IDS.has(detected.id)
+  /**
+   * The strip owns BOTH the trigger and the preview, so it must stay outside
+   * `.dwa-agent-row` (the "Add agent" panel hides that row by CSS, and that is
+   * exactly where an uninstalled preset is picked). It stays mounted while a
+   * run is in flight, even if `install` disappears from a refreshed detection.
+   */
+  const installVisible = !synthesized && !newCustom
+    && (installPhase !== 'idle' || (!detected.detected && detected.install !== undefined))
+  const installStatus = (): string => {
+    if (installPhase === 'running') return acp.label('正在安装…（需要网络，可能要一两分钟）', 'Installing… (needs network, may take a minute)')
+    if (installPhase === 'confirm') return acp.label('将在这台机器上执行下面的命令，确认后才会运行。', 'This command will run on this machine, only after you confirm.')
+    if (installResult?.ok === true) {
+      return detected.detected
+        ? acp.label('安装完成，已经能检测到这个程序。', 'Installed — the program is detected now.')
+        : acp.label('安装命令执行完了，但还没找到这个程序：可能需要重启 dsh，或把它的安装目录加进 PATH。', 'The installer finished but the program is still not found: restart dsh, or add its install folder to PATH.')
+    }
+    return acp.label('安装没有成功。', 'The installer did not succeed.')
+  }
   // An error row opens itself so the stderr tail is never behind a click.
   const open = expanded || (activeAgent?.state === 'error' && configured)
 
@@ -480,7 +519,7 @@ export function AgentRow({
             )}
             {!synthesized && !newCustom && !detected.detected && (
               <span style={{ color: 'var(--ntr-warn)' }} title={detected.description}>
-                · {acp.label('未在 PATH 中检测到', 'Not in PATH')}
+                · {acp.label('未找到程序', 'Program not found')}
               </span>
             )}
           </div>
@@ -512,6 +551,71 @@ export function AgentRow({
           )}
         </div>
       </div>
+
+      {/* The install gesture lives OUTSIDE the collapsible body AND outside
+          `.dwa-agent-row`: the "Add agent" panel hides that row by CSS
+          (`.dwa-add-panel .dwa-agent-row { display: none }`), which is exactly
+          where an uninstalled preset is picked. This strip stays visible in
+          both places and shows the command before anything runs. */}
+      {installVisible && (
+        <div className="dwa-install-strip" role="region" aria-label={acp.label(`${displayName} 安装`, `${displayName} install`)}>
+          {installPhase === 'idle' ? (
+            <div className="dwa-row-actions">
+              <button
+                type="button"
+                className="dwa-btn"
+                aria-label={acp.label(`安装 ${displayName}`, `Install ${displayName}`)}
+                onClick={() => { setInstallPhase('confirm') }}
+              >
+                {acp.label('一键安装', 'Install')}
+              </button>
+              <span className="dwa-hint">{acp.label('会先给你看要执行的命令', 'You see the command first')}</span>
+            </div>
+          ) : (
+            <>
+              <div className="dwa-hint" style={{ marginBottom: 6 }}>{installStatus()}</div>
+              <pre className="dwa-mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: '0 0 8px' }}>
+                {installResult?.command ?? detected.install?.command ?? ''}
+              </pre>
+              {/* A failure with no captured output (older host, refused RPC)
+                  still has to say WHY — the log tail is not the only evidence. */}
+              {installResult?.error !== undefined && (
+                <div className="dwa-error" style={{ marginBottom: 6 }}>{installResult.error}</div>
+              )}
+              {installResult !== undefined && installResult.log.length > 0 && (
+                <pre className={installResult.ok ? 'dwa-install-log' : 'dwa-stderr'}>
+                  {installResult.log.slice(-12).join('\n')}
+                </pre>
+              )}
+              {installPhase === 'confirm' && (
+                <div className="dwa-row-actions" style={{ marginTop: 8 }}>
+                  <button type="button" className="dwa-btn dwa-btn-primary" onClick={() => { void runInstall() }}>
+                    {acp.label('运行安装', 'Run install')}
+                  </button>
+                  <button type="button" className="dwa-btn dwa-btn-quiet" onClick={() => { setInstallPhase('idle') }}>
+                    {acp.label('取消', 'Cancel')}
+                  </button>
+                </div>
+              )}
+              {installPhase === 'done' && (
+                <div className="dwa-row-actions" style={{ marginTop: 8 }}>
+                  <button type="button" className="dwa-btn dwa-btn-quiet" onClick={() => { setInstallPhase('idle') }}>
+                    {acp.label('关闭', 'Dismiss')}
+                  </button>
+                  <button type="button" className="dwa-btn" onClick={() => { setInstallResult(undefined); setInstallPhase('confirm') }}>
+                    {acp.label('重新运行', 'Run again')}
+                  </button>
+                  {installResult?.ok === true && !detected.detected && (
+                    <button type="button" className="dwa-btn" onClick={() => { void acp.detectAgents() }}>
+                      {acp.label('重新检测', 'Check again')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* display-toggled (not conditionally mounted) so an in-progress edit
           survives collapsing the row. */}

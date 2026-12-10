@@ -4,8 +4,8 @@ import { basename, delimiter, dirname, join } from 'node:path'
 import { accessSync, constants, existsSync, realpathSync } from 'node:fs'
 
 import { AcpError, quoteCommandToken } from '../impl.ts'
-import type { AcpAgentDef, DetectedAgentInfo } from '../protocol.ts'
-import { AGENT_PRESETS } from './state-paths.ts'
+import type { AcpAgentDef, AgentInstallPlan, DetectedAgentInfo } from '../protocol.ts'
+import { AGENT_PRESETS, type AgentInstallRecipe, type AgentPreset } from './state-paths.ts'
 
 function executableLaunchPath(candidate: string): string {
   if (process.platform === 'win32') return realpathSync(candidate)
@@ -53,6 +53,28 @@ export function findExecutable(command: string): string | undefined {
     }
   }
   return undefined
+}
+
+/**
+ * Stop an installer AND everything it spawned.
+ *
+ * A vendored installer is a shell that starts `curl | sh` (or a PowerShell that
+ * starts MSI-ish children); killing only the direct child leaves those holding
+ * file locks and, on Windows, a wedged `npm`. Constraint 26 already requires a
+ * tree kill for the same reason on the agent path.
+ */
+function killInstaller(child: ReturnType<typeof spawn>): void {
+  const pid = child.pid
+  if (pid !== undefined && process.platform === 'win32') {
+    killProcessTree(pid)
+    return
+  }
+  // POSIX: the installer runs in its own process group (`detached`), so a
+  // negative pid reaches the pipeline children too.
+  try {
+    if (pid !== undefined && process.platform !== 'win32') process.kill(-pid, 'SIGKILL')
+    else child.kill('SIGKILL')
+  } catch { /* already gone */ }
 }
 
 /** Budget for one `npm install -g` triggered by `npmPackage` (cold installs are slow). */
@@ -290,11 +312,16 @@ export function npmInstallGlobal(pkg: string, onLog: (line: string) => void = ()
     const child = spawn('npm', ['install', '-g', '--no-fund', '--no-audit', pkg], {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
+      // Never flash a console window in the desktop host, and own the process
+      // group so a timeout can take the whole tree (`killInstaller`).
+      windowsHide: true,
+      detached: process.platform !== 'win32',
     })
     const output: string[] = []
     const collect = (chunk: unknown) => {
-      for (const line of String(chunk).split('\n')) {
-        if (line.trim() === '') continue
+      for (const raw of String(chunk).split('\n')) {
+        const line = raw.trim()
+        if (line === '') continue
         output.push(line)
         if (output.length > 40) output.splice(0, output.length - 40)
       }
@@ -304,7 +331,7 @@ export function npmInstallGlobal(pkg: string, onLog: (line: string) => void = ()
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', collect)
     const timer = setTimeout(() => {
-      child.kill()
+      killInstaller(child)
       settle(new AcpError('agent_unreachable', `acp: npm install -g ${pkg} timed out after ${NPM_INSTALL_TIMEOUT_MS}ms; output: ${output.slice(-5).join(' | ')}`))
     }, NPM_INSTALL_TIMEOUT_MS)
     timer.unref?.()
@@ -367,7 +394,132 @@ export async function ensureAgentExecutable(
   return { command: retry ?? def.command, installed: true }
 }
 
+/** Budget for one vendor install script (it downloads a release archive). */
+const SCRIPT_INSTALL_TIMEOUT_MS = 300_000
+
+export interface ResolvedInstallPlan extends AgentInstallPlan {
+  /** The npm package to hand to `npmInstallGlobal`; absent for scripts. */
+  package?: string
+}
+
+/**
+ * Resolve one preset's recipe for this platform.
+ *
+ * Detection calls this per row, so the settings page can show the EXACT line
+ * that would run without a second round trip; `agent/install` resolves it again
+ * from the same recipe, so what the user confirmed is what executes.
+ */
+export function resolveInstallPlan(
+  recipe: AgentInstallRecipe | undefined,
+  platform: NodeJS.Platform = process.platform,
+): ResolvedInstallPlan | undefined {
+  if (recipe === undefined) return undefined
+  if (recipe.kind === 'npm') {
+    return { kind: 'npm', command: `npm install -g ${recipe.package}`, package: recipe.package }
+  }
+  return { kind: 'script', command: platform === 'win32' ? recipe.windows : recipe.posix }
+}
+
+/** The preset row behind an agent id (a custom agent has none). */
+export function presetOf(agentId: string): AgentPreset | undefined {
+  return AGENT_PRESETS.find(preset => preset.id === agentId)
+}
+
+/**
+ * The install a row may offer. A configured `npmPackage` wins over the preset —
+ * the user said what their agent actually is — and a preset with no verified
+ * recipe offers nothing at all rather than a guessed command.
+ */
+export function installPlanForAgent(
+  agentId: string,
+  def: Pick<AcpAgentDef, 'npmPackage'> | undefined,
+  platform: NodeJS.Platform = process.platform,
+): ResolvedInstallPlan | undefined {
+  const explicit = def?.npmPackage?.trim()
+  if (explicit !== undefined && explicit !== '') {
+    return { kind: 'npm', command: `npm install -g ${explicit}`, package: explicit }
+  }
+  return resolveInstallPlan(presetOf(agentId)?.install, platform)
+}
+
+/**
+ * Run one install plan.
+ *
+ * `npm` reuses {@link npmInstallGlobal} — the same bounded, logged global
+ * install the first-spawn fallback already uses — while a vendor script runs
+ * through the platform shell. Both stream output into `onLog`, and both are
+ * invoked ONLY after the user confirmed `plan.command` verbatim (nothing here
+ * executes silently).
+ */
+export function runAgentInstall(
+  plan: ResolvedInstallPlan,
+  onLog: (line: string) => void = () => {},
+  timeoutMs: number = SCRIPT_INSTALL_TIMEOUT_MS,
+): Promise<void> {
+  if (plan.kind === 'npm') {
+    if (plan.package === undefined) {
+      return Promise.reject(new AcpError('bad_payload', 'acp: npm install plan without a package'))
+    }
+    return npmInstallGlobal(plan.package, onLog)
+  }
+  return new Promise<void>((resolveInstall, rejectInstall) => {
+    let settled = false
+    const output: string[] = []
+    onLog(`[dsh-ntr] running: ${plan.command}`)
+    // The recipe is ours, never user input: no interpolation happens here, and
+    // the whole line is one shell program string on purpose (the vendors ship
+    // `curl … | sh` / `irm … | iex`).
+    const child = process.platform === 'win32'
+      ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', plan.command], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      })
+      : spawn('/bin/sh', ['-c', plan.command], { stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+    const collect = (chunk: unknown) => {
+      for (const raw of String(chunk).split('\n')) {
+        const line = raw.trim()
+        if (line === '') continue
+        output.push(line)
+        if (output.length > 40) output.splice(0, output.length - 40)
+        onLog(line)
+      }
+    }
+    child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', collect)
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', collect)
+    const timer = setTimeout(() => {
+      killInstaller(child)
+      settle(new AcpError('agent_unreachable', `acp: install script timed out after ${String(timeoutMs)}ms; output: ${output.slice(-5).join(' | ')}`))
+    }, timeoutMs)
+    timer.unref?.()
+    child.on('error', error => {
+      settle(new AcpError('agent_unreachable', `acp: install script failed to run: ${error.message}`))
+    })
+    child.on('exit', (code, signal) => {
+      if (code === 0) {
+        onLog('[dsh-ntr] install script finished')
+        settle(undefined)
+        return
+      }
+      settle(new AcpError('agent_unreachable', `acp: install script exited code=${String(code)} signal=${String(signal)}; output: ${output.slice(-5).join(' | ')}`))
+    })
+
+    function settle(error: AcpError | undefined): void {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error === undefined) resolveInstall()
+      else rejectInstall(error)
+    }
+  })
+}
+
 export function detectHostAgents(configuredDefs: readonly AcpAgentDef[]): DetectedAgentInfo[] {
+  /** The wire carries only the decided command; the package stays host-side. */
+  function installFieldFor(plan: ResolvedInstallPlan | undefined): { install?: AgentInstallPlan } {
+    return plan === undefined ? {} : { install: { kind: plan.kind, command: plan.command } }
+  }
   const presetEntries = AGENT_PRESETS.map(preset => {
     let detectedPath: string | undefined
     for (const exe of preset.executables) {
@@ -387,6 +539,7 @@ export function detectHostAgents(configuredDefs: readonly AcpAgentDef[]): Detect
       defaultCommand: preset.defaultCommand,
       defaultArgs: [...preset.defaultArgs],
       currentConfig: current,
+      ...installFieldFor(installPlanForAgent(preset.id, current)),
     }
   })
   // Configured agents outside the preset table (custom ids created in the
@@ -407,6 +560,7 @@ export function detectHostAgents(configuredDefs: readonly AcpAgentDef[]): Detect
         defaultCommand: def.command,
         defaultArgs: [...(def.args ?? [])],
         currentConfig: def,
+        ...installFieldFor(installPlanForAgent(def.id, def)),
       }
     })
   return [...presetEntries, ...customEntries]

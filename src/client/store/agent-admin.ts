@@ -19,7 +19,7 @@
  * only through the host's `retryAgentSave`).
  */
 
-import type { AcpAutoDefaultAnswer, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, DetectedAgentInfo } from '../../protocol.ts'
+import type { AcpAutoDefaultAnswer, AgentInstallResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, DetectedAgentInfo } from '../../protocol.ts'
 import { DEFAULT_KNOWN_PRESETS } from './presets.ts'
 import type { UiState } from './state.ts'
 import type { SaveBannersService } from './save-banners.ts'
@@ -187,6 +187,29 @@ export class AgentAdminService {
         : msg
       this.host.mutate({ notice })
       throw error
+    }
+  }
+
+  /**
+   * Run one agent's verified install command.
+   *
+   * The command was already shown to (and confirmed by) the user; the host
+   * resolves it again from its own preset table, so this call cannot execute a
+   * line the browser made up. A host that predates the endpoint answers
+   * `unsupported`, which is reported as a plain failure — never as success.
+   */
+  async installAgent(agentId: string, expectedCommand?: string): Promise<AgentInstallResult> {
+    try {
+      return await this.host.call<AgentInstallResult>('agent/install', {
+        agentId,
+        ...(expectedCommand === undefined ? {} : { command: expectedCommand }),
+      })
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      const notice = msg.includes('unknown endpoint agent/install')
+        ? this.host.label('宿主服务运行着旧版本代码，请在终端重启 dsh web 服务以启用一键安装。', 'Host running older version. Please restart dsh web to enable one-click install.')
+        : msg
+      return { ok: false, log: [], error: notice }
     }
   }
 

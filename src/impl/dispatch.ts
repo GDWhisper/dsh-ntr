@@ -11,7 +11,7 @@
  */
 
 import type {
-  AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
+  AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
@@ -127,6 +127,13 @@ export interface AcpManager {
    */
   setDelegateSettings?(patch: DelegateSetPayload): Promise<void>
   detectAgents?(): Promise<DetectedAgentInfo[]>
+  /**
+   * Run this agent's verified install command (already shown to the user, who
+   * confirmed it). `expectedCommand` is that exact line: the host refuses to
+   * run a different one, so an edited definition cannot install silently.
+   * Never spawns the agent itself and never persists anything.
+   */
+  installAgent?(agentId: string, expectedCommand?: string): Promise<AgentInstallResult>
   saveAgent?(def: AcpAgentDef, mode?: AgentSaveMode): Promise<AgentSaveResult>
   deleteAgent?(agentId: string): Promise<void>
   /**
@@ -414,6 +421,16 @@ export async function dispatchRpc(
         return ok({ agents: manager.agentViews() })
       case 'agents/detect':
         return ok({ agents: await (manager.detectAgents?.() ?? Promise.resolve([])) })
+      case 'agent/install': {
+        if (manager.installAgent === undefined) {
+          return fail('unsupported', 'acp: agent/install is not available')
+        }
+        // A missing recipe is a host-side fact (`unsupported`), not a bad
+        // payload: the browser sends an id it saw in `agents/detect`. The
+        // optional `command` is the line the user confirmed — the host refuses
+        // to run a different one.
+        return ok(await manager.installAgent(str(body, 'agentId', 64), optionalStr(body, 'command', 4096)))
+      }
       case 'agent/save': {
         const mode = body.saveMode
         if (mode !== undefined && mode !== 'direct' && mode !== 'defer' && mode !== 'force') {

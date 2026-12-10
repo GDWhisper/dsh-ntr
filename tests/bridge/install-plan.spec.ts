@@ -1,0 +1,152 @@
+/**
+ * One-click install: the preset recipe → the exact command line the row shows →
+ * the run that `agent/install` performs.
+ *
+ * Kept beside the other bridge-door tests because the plan is resolved by the
+ * host from `AGENT_PRESETS`; nothing here spawns an agent, and the runner is
+ * always injected so a test can never reach npm or a vendor script.
+ */
+import { describe, expect, it } from 'vitest'
+import { AgentAdminService, type AgentAdminHost } from '../../src/bridge/agent-admin-service.ts'
+import { detectHostAgents, installPlanForAgent, resolveInstallPlan } from '../../src/bridge/process.ts'
+import { AGENT_PRESETS } from '../../src/bridge/state-paths.ts'
+import { DEFAULT_KNOWN_PRESETS } from '../../src/client/store/presets.ts'
+import { validateAgentDef } from '../../src/impl.ts'
+
+/**
+ * The service under test only reads definitions through its host and asks
+ * whether a process slot exists; nothing else is exercised here.
+ */
+const hostStub = (running = false) => ({
+  defOf: () => undefined,
+  defs: () => [],
+  hasBridge: () => running,
+}) as unknown as AgentAdminHost
+
+describe('install plan resolution', () => {
+  it('turns an npm recipe into the global install line and keeps the package host-side', () => {
+    expect(resolveInstallPlan({ kind: 'npm', package: '@google/gemini-cli' }, 'linux')).toEqual({
+      kind: 'npm',
+      command: 'npm install -g @google/gemini-cli',
+      package: '@google/gemini-cli',
+    })
+  })
+
+  it('picks the vendor script for the platform actually running', () => {
+    const recipe = { kind: 'script' as const, posix: 'curl -fsSL https://x/install.sh | sh', windows: 'irm https://x/install.ps1 | iex' }
+    expect(resolveInstallPlan(recipe, 'win32')).toEqual({ kind: 'script', command: 'irm https://x/install.ps1 | iex' })
+    expect(resolveInstallPlan(recipe, 'linux')).toEqual({ kind: 'script', command: 'curl -fsSL https://x/install.sh | sh' })
+    expect(resolveInstallPlan(recipe, 'darwin')).toEqual({ kind: 'script', command: 'curl -fsSL https://x/install.sh | sh' })
+  })
+
+  it('offers nothing rather than a guessed command', () => {
+    expect(resolveInstallPlan(undefined)).toBeUndefined()
+    // grok ships a vendor binary we have no verified installer for.
+    expect(installPlanForAgent('grok', undefined, 'linux')).toBeUndefined()
+    expect(installPlanForAgent('custom-agent', undefined, 'linux')).toBeUndefined()
+  })
+
+  it('lets a configured npmPackage win over the preset recipe', () => {
+    expect(installPlanForAgent('gemini', { npmPackage: '@scope/custom-agent' }, 'linux')).toEqual({
+      kind: 'npm',
+      command: 'npm install -g @scope/custom-agent',
+      package: '@scope/custom-agent',
+    })
+    // An empty field is "unset", not a plan with an empty package.
+    expect(installPlanForAgent('gemini', { npmPackage: '   ' }, 'linux'))
+      .toMatchObject({ command: 'npm install -g @google/gemini-cli' })
+  })
+
+  it('exposes only the decided command on the detect row', () => {
+    const rows = detectHostAgents([])
+    const gemini = rows.find(entry => entry.id === 'gemini')
+    expect(gemini?.install).toEqual({ kind: 'npm', command: 'npm install -g @google/gemini-cli' })
+    // The npm package name is host-side bookkeeping; the browser gets the line.
+    expect(gemini?.install).not.toHaveProperty('package')
+    expect(rows.find(entry => entry.id === 'grok')?.install).toBeUndefined()
+    expect(rows.find(entry => entry.id === 'agy')?.install).toMatchObject({ kind: 'script' })
+  })
+
+  it('offers the configured npmPackage for a custom agent too', () => {
+    const custom = { id: 'my-agent', command: 'my-agent', args: [], npmPackage: '@scope/my-agent' }
+    const row = detectHostAgents([custom]).find(entry => entry.id === 'my-agent')
+    expect(row?.install).toEqual({ kind: 'npm', command: 'npm install -g @scope/my-agent' })
+  })
+})
+
+describe('installAgent', () => {
+  it('runs the resolved plan through the injected runner and keeps the output tail', async () => {
+    const service = new AgentAdminService(hostStub())
+    let seen = ''
+    const result = await service.installAgent('gemini', undefined, async (plan, log) => {
+      seen = plan.command
+      for (let i = 0; i < 50; i += 1) log(`line ${String(i)}`)
+    })
+    expect(seen).toBe('npm install -g @google/gemini-cli')
+    expect(result).toMatchObject({ ok: true, command: 'npm install -g @google/gemini-cli' })
+    expect(result.log).toHaveLength(40)
+    expect(result.log.at(-1)).toBe('line 49')
+  })
+
+  it('reports a failed install as data, with the installer’s own last words', async () => {
+    const service = new AgentAdminService(hostStub())
+    const result = await service.installAgent('gemini', undefined, async (_plan, log) => {
+      log('npm ERR! 404 Not Found')
+      throw new Error('npm exploded')
+    })
+    expect(result.ok).toBe(false)
+    expect(result.command).toBe('npm install -g @google/gemini-cli')
+    expect(result.log).toEqual(['npm ERR! 404 Not Found'])
+    expect(result.error).toContain('npm exploded')
+  })
+
+  it('refuses an agent with no verified recipe instead of guessing a command', async () => {
+    const service = new AgentAdminService(hostStub())
+    await expect(service.installAgent('grok', undefined, async () => {})).rejects.toThrow(/no verified install command/)
+    await expect(service.installAgent('custom-agent', undefined, async () => {})).rejects.toThrow(/no verified install command/)
+  })
+
+  it('refuses to run a command other than the one the user confirmed', async () => {
+    const service = new AgentAdminService(hostStub())
+    let ran = false
+    await expect(service.installAgent('gemini', 'npm install -g something-else', async () => { ran = true }))
+      .rejects.toThrow(/changed since it was shown/)
+    expect(ran).toBe(false)
+    // The confirmed line itself is accepted.
+    await expect(service.installAgent('gemini', 'npm install -g @google/gemini-cli', async () => {})).resolves.toMatchObject({ ok: true })
+  })
+
+  it('refuses while the agent still has a live process', async () => {
+    const service = new AgentAdminService(hostStub(true))
+    let ran = false
+    await expect(service.installAgent('gemini', undefined, async () => { ran = true }))
+      .rejects.toThrow(/is running; stop it before installing/)
+    expect(ran).toBe(false)
+  })
+})
+
+describe('preset install recipes', () => {
+  it('only carries npm packages the real validator accepts', () => {
+    for (const preset of AGENT_PRESETS) {
+      const recipe = preset.install
+      if (recipe?.kind !== 'npm') continue
+      // Same gate `agent/save` and `loadPersistedAgents` apply: no whitespace,
+      // no shell metacharacters. A recipe that cannot survive it is a bug.
+      expect(() => validateAgentDef({ id: preset.id, command: preset.defaultCommand, npmPackage: recipe.package })).not.toThrow()
+    }
+  })
+
+  it('spells out both platform scripts for a vendor installer', () => {
+    for (const preset of AGENT_PRESETS) {
+      const recipe = preset.install
+      if (recipe?.kind !== 'script') continue
+      expect(recipe.posix.trim()).not.toBe('')
+      expect(recipe.windows.trim()).not.toBe('')
+      expect(recipe.posix).not.toBe(recipe.windows)
+    }
+  })
+
+  it('keeps recipes host-only: the browser fallback table carries none', () => {
+    expect(DEFAULT_KNOWN_PRESETS.every(entry => entry.install === undefined)).toBe(true)
+  })
+})

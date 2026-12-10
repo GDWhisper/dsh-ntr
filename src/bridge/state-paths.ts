@@ -240,6 +240,22 @@ export function ensureDefaultWorkspace(home: string = homedir()): string {
   return dir
 }
 
+/**
+ * How to install one preset's CLI on a machine that does not have it yet.
+ *
+ * Only commands that were verified against the vendor's own published
+ * installer (or the npm registry: package name AND the binary it exposes) get
+ * a recipe. A preset without one is NOT "nothing to install" — it is "we do not
+ * know a command we are willing to run", and the settings row must not invent
+ * one. Every recipe is shown to the user verbatim before it runs; nothing here
+ * executes silently.
+ */
+export type AgentInstallRecipe =
+  /** `npm install -g <package>`; the package exposes the preset's executable. */
+  | { kind: 'npm'; package: string }
+  /** The vendor's own installer script, spelled out per platform. */
+  | { kind: 'script'; posix: string; windows: string }
+
 export interface AgentPreset {
   id: string
   name: string
@@ -247,6 +263,8 @@ export interface AgentPreset {
   executables: string[]
   defaultCommand: string
   defaultArgs: string[]
+  /** Absent = we do not know a verified install command for this preset. */
+  install?: AgentInstallRecipe
 }
 
 /**
@@ -285,6 +303,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['codebuddy', 'cbc'],
     defaultCommand: 'codebuddy',
     defaultArgs: ['--acp'],
+    install: { kind: 'npm', package: '@tencent-ai/codebuddy-code' },
   },
   {
     id: 'claude',
@@ -309,6 +328,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['opencode'],
     defaultCommand: 'opencode',
     defaultArgs: ['acp'],
+    install: { kind: 'npm', package: 'opencode-ai' },
   },
   {
     id: 'cursor',
@@ -325,6 +345,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['qwen'],
     defaultCommand: 'qwen',
     defaultArgs: ['--acp'],
+    install: { kind: 'npm', package: '@qwen-code/qwen-code' },
   },
   {
     id: 'kiro',
@@ -341,6 +362,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['qodercli'],
     defaultCommand: 'qodercli',
     defaultArgs: ['--acp'],
+    install: { kind: 'npm', package: '@qoder-ai/qodercli' },
   },
   {
     id: 'qoder-cn',
@@ -358,6 +380,11 @@ export const AGENT_PRESETS: AgentPreset[] = [
     defaultCommand: 'agy',
     // Sub-agent permission prompts never reach ACP; without auto-approve the turn hangs.
     defaultArgs: ['acp', '--dangerously-skip-permissions'],
+    install: {
+      kind: 'script',
+      posix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      windows: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    },
   },
   {
     id: 'grok',
@@ -377,6 +404,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['gemini'],
     defaultCommand: 'gemini',
     defaultArgs: ['--acp'],
+    install: { kind: 'npm', package: '@google/gemini-cli' },
   },
   {
     id: 'copilot',
@@ -385,6 +413,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['copilot'],
     defaultCommand: 'copilot',
     defaultArgs: ['--acp'],
+    install: { kind: 'npm', package: '@github/copilot' },
   },
   {
     id: 'cline',
@@ -401,6 +430,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['kilo', 'kilocode'],
     defaultCommand: 'kilo',
     defaultArgs: ['acp'],
+    install: { kind: 'npm', package: '@kilocode/cli' },
   },
   {
     id: 'kimi',
@@ -417,6 +447,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['auggie'],
     defaultCommand: 'auggie',
     defaultArgs: ['--acp'],
+    install: { kind: 'npm', package: '@augmentcode/auggie' },
   },
   {
     id: 'goose',
