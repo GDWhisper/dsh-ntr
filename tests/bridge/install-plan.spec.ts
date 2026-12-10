@@ -42,7 +42,7 @@ describe('install plan resolution', () => {
   it('offers nothing rather than a guessed command', () => {
     expect(resolveInstallPlan(undefined)).toBeUndefined()
     // grok ships a vendor binary we have no verified installer for.
-    expect(installPlanForAgent('grok', undefined, 'linux')).toBeUndefined()
+    expect(installPlanForAgent('vibe', undefined, 'linux')).toBeUndefined()
     expect(installPlanForAgent('custom-agent', undefined, 'linux')).toBeUndefined()
   })
 
@@ -63,7 +63,7 @@ describe('install plan resolution', () => {
     expect(gemini?.install).toEqual({ kind: 'npm', command: 'npm install -g @google/gemini-cli' })
     // The npm package name is host-side bookkeeping; the browser gets the line.
     expect(gemini?.install).not.toHaveProperty('package')
-    expect(rows.find(entry => entry.id === 'grok')?.install).toBeUndefined()
+    expect(rows.find(entry => entry.id === 'vibe')?.install).toBeUndefined()
     expect(rows.find(entry => entry.id === 'agy')?.install).toMatchObject({ kind: 'script' })
   })
 
@@ -102,7 +102,7 @@ describe('installAgent', () => {
 
   it('refuses an agent with no verified recipe instead of guessing a command', async () => {
     const service = new AgentAdminService(hostStub())
-    await expect(service.installAgent('grok', undefined, async () => {})).rejects.toThrow(/no verified install command/)
+    await expect(service.installAgent('vibe', undefined, async () => {})).rejects.toThrow(/no verified install command/)
     await expect(service.installAgent('custom-agent', undefined, async () => {})).rejects.toThrow(/no verified install command/)
   })
 
@@ -136,14 +136,24 @@ describe('preset install recipes', () => {
     }
   })
 
-  it('spells out both platform scripts for a vendor installer', () => {
+  it('spells out a vendor script per platform, and lets a POSIX-only vendor stay silent on Windows', () => {
     for (const preset of AGENT_PRESETS) {
       const recipe = preset.install
       if (recipe?.kind !== 'script') continue
       expect(recipe.posix.trim()).not.toBe('')
-      expect(recipe.windows.trim()).not.toBe('')
-      expect(recipe.posix).not.toBe(recipe.windows)
+      if (recipe.windows !== undefined) {
+        expect(recipe.windows.trim()).not.toBe('')
+        expect(recipe.posix).not.toBe(recipe.windows)
+      }
     }
+    // goose documents only the bash installer (Git Bash/MSYS2 on Windows), so
+    // the Windows row must offer nothing instead of a substitute.
+    expect(resolveInstallPlan({ kind: 'script', posix: 'curl -fsSL https://x/install.sh | bash' }, 'win32'))
+      .toBeUndefined()
+    expect(resolveInstallPlan({ kind: 'script', posix: 'curl -fsSL https://x/install.sh | bash' }, 'linux'))
+      .toEqual({ kind: 'script', command: 'curl -fsSL https://x/install.sh | bash' })
+    expect(installPlanForAgent('goose', undefined, 'linux')).toMatchObject({ kind: 'script' })
+    expect(installPlanForAgent('goose', undefined, 'win32')).toBeUndefined()
   })
 
   it('keeps recipes host-only: the browser fallback table carries none', () => {

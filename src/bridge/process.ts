@@ -417,7 +417,11 @@ export function resolveInstallPlan(
   if (recipe.kind === 'npm') {
     return { kind: 'npm', command: `npm install -g ${recipe.package}`, package: recipe.package }
   }
-  return { kind: 'script', command: platform === 'win32' ? recipe.windows : recipe.posix }
+  // A vendor that documents only one platform (goose) offers no button on the
+  // other; inventing a command there would install nothing we verified.
+  const command = platform === 'win32' ? recipe.windows : recipe.posix
+  if (command === undefined || command.trim() === '') return undefined
+  return { kind: 'script', command }
 }
 
 /** The preset row behind an agent id (a custom agent has none). */

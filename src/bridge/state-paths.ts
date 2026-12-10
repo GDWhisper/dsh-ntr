@@ -253,8 +253,12 @@ export function ensureDefaultWorkspace(home: string = homedir()): string {
 export type AgentInstallRecipe =
   /** `npm install -g <package>`; the package exposes the preset's executable. */
   | { kind: 'npm'; package: string }
-  /** The vendor's own installer script, spelled out per platform. */
-  | { kind: 'script'; posix: string; windows: string }
+  /**
+   * The vendor's own installer script. `windows` is optional because a few
+   * vendors only document a POSIX one (goose: bash or MSYS2); on a platform
+   * with no command there is no button, never a substitute.
+   */
+  | { kind: 'script'; posix: string; windows?: string }
 
 export interface AgentPreset {
   id: string
@@ -278,6 +282,12 @@ export interface AgentPreset {
  *
  * Keep in sync with the browser fallback in `src/client/store/presets.ts`
  * (constraint 7) — same ids, names, descriptions and commands, same order.
+ *
+ * `install` records the VENDOR'S OWN recommended way in, and nothing else:
+ * an npm package whose published `bin` is exactly the executable this preset
+ * detects, or the vendor's documented install script (probed live before it was
+ * written down). No managed downloads, no guessed package names — a preset with
+ * no verifiable command simply carries no recipe.
  */
 export const AGENT_PRESETS: AgentPreset[] = [
   {
@@ -295,6 +305,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['omp'],
     defaultCommand: 'omp',
     defaultArgs: ['acp'],
+    install: { kind: 'npm', package: '@oh-my-pi/cli' },
   },
   {
     id: 'codebuddy',
@@ -337,6 +348,11 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['agent', 'cursor-agent'],
     defaultCommand: 'agent',
     defaultArgs: ['acp'],
+    install: {
+      kind: 'script',
+      posix: 'curl https://cursor.com/install -fsS | bash',
+      windows: 'irm https://cursor.com/install.ps1 | iex',
+    },
   },
   {
     id: 'qwen',
@@ -354,6 +370,11 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['kiro-cli'],
     defaultCommand: 'kiro-cli',
     defaultArgs: ['acp'],
+    install: {
+      kind: 'script',
+      posix: 'curl -fsSL https://cli.kiro.dev/install | bash',
+      windows: 'irm https://cli.kiro.dev/install.ps1 | iex',
+    },
   },
   {
     id: 'qoder',
@@ -394,6 +415,9 @@ export const AGENT_PRESETS: AgentPreset[] = [
     defaultCommand: 'grok',
     // `grok` has no `acp` subcommand: the ACP server is `grok agent stdio`.
     defaultArgs: ['agent', 'stdio'],
+    // No install recipe on purpose: `@xai-official/grok` exists, but its npm
+    // `latest` tag still points at 0.1.4 while the ACP-capable 1.0.x line is
+    // unpublished to it — `npm i -g` would install the wrong CLI.
   },
   // Vendor CLIs whose own binary speaks ACP: one preset per agent, command
   // equal to the executable the vendor installs.
@@ -422,6 +446,8 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['cline'],
     defaultCommand: 'cline',
     defaultArgs: ['--acp'],
+    // The ACP Registry entry (`cline`) is this npm package, bin `cline`.
+    install: { kind: 'npm', package: 'cline' },
   },
   {
     id: 'kilo',
@@ -439,6 +465,8 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['kimi'],
     defaultCommand: 'kimi',
     defaultArgs: ['acp'],
+    // ACP Registry id `kimi-code`: the npm distribution exposes `kimi`.
+    install: { kind: 'npm', package: '@moonshot-ai/kimi-code' },
   },
   {
     id: 'auggie',
@@ -456,6 +484,12 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['goose'],
     defaultCommand: 'goose',
     defaultArgs: ['acp'],
+    // The vendor documents this script for macOS, Linux, and Windows-via-Git-Bash
+    // only; there is no PowerShell installer, so Windows gets no button.
+    install: {
+      kind: 'script',
+      posix: 'curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash',
+    },
   },
   {
     id: 'junie',
@@ -464,6 +498,11 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['junie'],
     defaultCommand: 'junie',
     defaultArgs: ['--acp=true'],
+    install: {
+      kind: 'script',
+      posix: 'curl -fsSL https://junie.jetbrains.com/install.sh | bash',
+      windows: 'irm https://junie.jetbrains.com/install.ps1 | iex',
+    },
   },
   {
     id: 'devin',
@@ -472,6 +511,11 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['devin'],
     defaultCommand: 'devin',
     defaultArgs: ['acp'],
+    install: {
+      kind: 'script',
+      posix: 'curl -fsSL https://cli.devin.ai/install.sh | bash',
+      windows: 'irm https://cli.devin.ai/install.ps1 | iex',
+    },
   },
   {
     id: 'vibe',
