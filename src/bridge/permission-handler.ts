@@ -22,6 +22,7 @@ import type {
 import { armExpiry, settleExpiredAsk, type ExpiredAskHost, type ExpiryTimer } from './expired-ask.ts'
 import { answerCodebuddyQuestion, type AgentRequest } from './codebuddy-ask.ts'
 import { buildPermissionAsk } from './permission-ask.ts'
+import { codebuddyMetaOf, permissionToolName } from './turn-facts.ts'
 import type { LiveSession } from './live-session.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 
@@ -120,7 +121,19 @@ export class PermissionHandler {
    */
   async handle(acpSessionId: string, toolCall: unknown, options: PermissionOption[], signal?: AbortSignal): Promise<RequestPermissionResponse> {
     const session = this.host.sessionForAcp(acpSessionId)
-    if (session === undefined || lifecycleOf(session) === 'closed') return { outcome: { outcome: 'cancelled' } }
+    if (session === undefined || lifecycleOf(session) === 'closed') {
+      // No live session behind this ask (it was released, or the agent
+      // re-pointed the id at another process): the agent is told "cancelled"
+      // either way, but a silent cancel leaves the human with nothing to find.
+      // Say so once, naming the tool — the reply still unblocks the agent.
+      this.hub.broadcast({
+        type: 'agent/notice',
+        agentId: this.def.id,
+        level: 'error',
+        text: `acp: permission request for "${permissionToolName(toolCall)}" cancelled; session ${acpSessionId} is no longer live`,
+      })
+      return { outcome: { outcome: 'cancelled' } }
+    }
     // An ask is the agent speaking, not silence: the stall watchdog measures
     // from here, and the pending ask exempts the session anyway.
     session.lastAgentActivityAt = Date.now()
@@ -153,6 +166,23 @@ export class PermissionHandler {
     // `cancel` and `first` rather than waiting for a human who does not exist.
     if (question && session.permissionPolicy !== undefined) {
       return settleExpiredAsk({ ...expiry, timeoutMs: 0 })
+    }
+    // A permission ask raised from INSIDE a dispatched worker has no human
+    // answer surface of its own: in a team run the coordinator dispatched the
+    // worker and keeps going, so waiting for a card nobody can see hangs the
+    // team, and showing one card per worker tool blows up the conversation.
+    // CodeBuddy marks the worker's OWN frames with `parentToolCallId` — the
+    // same signal `isChildSessionUpdate` uses everywhere else. (`isSubagent`
+    // and `memberName` also ride the coordinator's OWN `Agent` dispatch call,
+    // so they must never qualify an ask on their own: that would auto-approve
+    // the dispatch the human DID mean to gate.) Settle on arrival by the
+    // agent's own option kinds (`auto`), leaving the one `agent/notice` +
+    // `permission/expired` trace `settleExpiredAsk` already broadcasts —
+    // auto-approve, never silent. A question is never auto-approved this way
+    // (its options are not answers); it keeps the ordinary ledger path below.
+    const workerMeta = codebuddyMetaOf(toolCall)
+    if (!question && workerMeta?.parentToolCallId !== undefined) {
+      return settleExpiredAsk({ ...expiry, mode: 'auto', timeoutMs: 0 })
     }
     // 不等待（0）只属自动推进：请求到达即按那一档收场，不建 ledger 条目、不发卡
     // ——问都来不及问。超时中止没有这一档（它会立刻拒绝每一问，agent 在每个门口

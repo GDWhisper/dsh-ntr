@@ -108,6 +108,78 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
     expect(code).toBe('unknown_session')
   })
 
+  it('an ask from a closed/unknown session is cancelled with one error notice, never silently', async () => {
+    const { bridge, seam, events } = makeSeam('wait', 300_000)
+    await expect(seam.handlePermissionRequest('acp-gone', { title: 'Bash' }, bothKinds))
+      .resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+    const notices = events.filter((e): e is Extract<AcpEvent, { type: 'agent/notice' }> => e.type === 'agent/notice')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({ level: 'error' })
+    expect(notices[0]!.text).toContain('Bash')
+    expect(notices[0]!.text).toContain('acp-gone')
+    expect(events.filter(e => e.type === 'permission/request')).toHaveLength(0)
+    expect(events.filter(e => e.type === 'permission/expired')).toHaveLength(0)
+    expect(bridge.permissions.pendingViews()).toHaveLength(0)
+  })
+
+  it('a worker-internal ask is auto-approved on arrival under a wait bridge, with its one trace', async () => {
+    const { bridge, seam, events } = makeSeam('wait', 300_000)
+    // CodeBuddy marks a dispatched worker's own tool calls with
+    // `parentToolCallId` (team member, detached worker): no human surface of
+    // its own, so it settles by option kind instead of hanging a card nobody
+    // can see — but the notice + expired frames stay.
+    const toolCall = { title: 'Bash', _meta: { 'codebuddy.ai/parentToolCallId': 'call_parent' } }
+    await expect(seam.handlePermissionRequest('acp-main', toolCall, bothKinds))
+      .resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'always1' } })
+    expect(events.filter(e => e.type === 'permission/request')).toHaveLength(0)
+    expect(bridge.permissions.pendingViews()).toHaveLength(0)
+    const expired = events.filter((e): e is Extract<AcpEvent, { type: 'permission/expired' }> => e.type === 'permission/expired')
+    expect(expired).toHaveLength(1)
+    expect(expired[0]).toMatchObject({ sessionId: 'host-main', outcome: { outcome: 'selected', optionId: 'always1' } })
+    const notices = events.filter((e): e is Extract<AcpEvent, { type: 'agent/notice' }> => e.type === 'agent/notice')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.text).toContain('was not waited for')
+    expect(notices[0]!.text).toContain('answered "Always allow"')
+  })
+
+  it('a closed session answers like an unknown one: cancelled with one error notice', async () => {
+    const { bridge, seam, events } = makeSeam('wait', 300_000)
+    seam.acpIndex.set('acp-closed', { sessionId: 'host-closed', acpSessionId: 'acp-closed', lifecycle: 'closed' })
+    await expect(seam.handlePermissionRequest('acp-closed', { title: 'Bash' }, bothKinds))
+      .resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+    const notices = events.filter((e): e is Extract<AcpEvent, { type: 'agent/notice' }> => e.type === 'agent/notice')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({ level: 'error' })
+    expect(notices[0]!.text).toContain('Bash')
+    expect(notices[0]!.text).toContain('acp-closed')
+    expect(events.filter(e => e.type === 'permission/request')).toHaveLength(0)
+    expect(events.filter(e => e.type === 'permission/expired')).toHaveLength(0)
+    expect(bridge.permissions.pendingViews()).toHaveLength(0)
+  })
+
+  it('the coordinator dispatch is NOT auto-approved: isSubagent/memberName alone keep the card', async () => {
+    const { bridge, seam, events } = makeSeam('wait', 300_000)
+    // The coordinator's OWN `Agent` dispatch call carries `isSubagent` +
+    // `memberName` (LOAD_REPLAY_DISPATCH capture) but no parentToolCallId.
+    // That dispatch is exactly the ask a human may mean to gate, so it must
+    // keep the ledger card — only `parentToolCallId` qualifies worker-internal.
+    const dispatchCall = {
+      title: 'Agent',
+      _meta: {
+        'codebuddy.ai/toolName': 'Agent',
+        'codebuddy.ai/isSubagent': true,
+        'codebuddy.ai/memberName': 'explorer',
+      },
+    }
+    const asked = seam.handlePermissionRequest('acp-main', dispatchCall, bothKinds)
+    const frame = requestOf(events, 'host-main')
+    expect(frame).toBeDefined()
+    expect(frame).toMatchObject({ timeoutMode: 'wait' })
+    expect(events.filter(e => e.type === 'permission/expired')).toHaveLength(0)
+    bridge.permissions.respond(frame!.requestId, { outcome: 'cancelled' })
+    await expect(asked).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+  })
+
   it('preferOnce answers the delegate with allow_once; the main auto+0 keeps allow_always', async () => {
     const { seam, events, rpc } = makeSeam('auto', 0)
     rpc.setPermissionPolicy('host-deleg', { mode: 'auto', windowMs: 0, preferOnce: true })

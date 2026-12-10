@@ -22,7 +22,7 @@ ACP `session/request_permission` 原样映射：选项列表 / 名称 / 顺序 /
 
 ## 2. 路由：ledger 是唯一管线
 
-`PermissionHandler.handle`（`src/bridge/permission-handler.ts`，`AgentBridge.handlePermissionRequest` 薄委托）对每一条询问建 `PermissionLedger` 条目（`auto` + `0` 的到达即收场除外，见 §2.1），随即用 `permissionRequestFrame` 广播一次 `permission/request`。条目同时保存 `view`（`PendingPermissionFields`），供重连重放（§2.2）；没有 view 的条目仍可被应答，只是无法重放。
+`PermissionHandler.handle`（`src/bridge/permission-handler.ts`，`AgentBridge.handlePermissionRequest` 薄委托）对每一条询问建 `PermissionLedger` 条目（到达即收场除外：`auto` + `0`、worker 内部审批、委派问题，即时以 `settleExpiredAsk` 收场、不建条目，见 §2.1 / §2.5），随即用 `permissionRequestFrame` 广播一次 `permission/request`。条目同时保存 `view`（`PendingPermissionFields`），供重连重放（§2.2）；没有 view 的条目仍可被应答，只是无法重放。**会话已不存在的早退**（`sessionForAcp` 查不到或记录已 `closed`）：不建条目、不广播卡，但恰广播一条 `level: 'error'` 的 `agent/notice`（点名工具与失活的 ACP 会话 id）后以 `cancelled` 收场——**严禁静默取消**，那会让 agent 收到「用户取消」而人既无卡也无日志（与 §5 表单提问的 `droppedAskNotice` 同纪律）。
 
 **帧字段**：
 
@@ -60,7 +60,7 @@ ACP `session/request_permission` 原样映射：选项列表 / 名称 / 顺序 /
 
 三档与 OmniTerm dev 的 `acp_perm_timeout_mode` 同名同义。**默认是 `wait`**：权限询问是**问人的**问题，默认就该等人——卡片全程可见，没人会被丢下一个「它去哪了」的疑问。`abort` / `auto` 是想要有界回合的部署**主动选**的档。
 
-- **不转移**：早期版本在 native 窗口到点后「撤回」，再把同一问题改走 ledger；这条连同 native 路由一起退役了。转移只买到一个「第二机会」，却把问题送到用户不在看的页面——那既不是挂起也不是取消，是没人要的混合态。现在到点**就地收场**：`announceExpiredAsk` 算出答案，`permissions.respond` 结算**同一个** ledger 条目（`settleExpiredAsk` 只用于 `auto` + `0` 的到达路径）。
+- **不转移**：早期版本在 native 窗口到点后「撤回」，再把同一问题改走 ledger；这条连同 native 路由一起退役了。转移只买到一个「第二机会」，却把问题送到用户不在看的页面——那既不是挂起也不是取消，是没人要的混合态。现在到点**就地收场**：`announceExpiredAsk` 算出答案，`permissions.respond` 结算**同一个** ledger 条目（`settleExpiredAsk` 只用于到达路径：`auto` + `0`、worker 内部审批、委派问题）。
 - **`auto` 的选法**：`pickAutoOption`（`src/impl.ts`）按 kind 优先级 `allow_always → allow_once → reject_once → reject_always → 首个可选项`。ACP 的 `PermissionOption` 只有 `{optionId, name, kind, _meta?}`，**没有「默认选项」字段**，只能按 kind 挑；挑不出合法选项时降级 `abort`（不瞎猜、不永久挂起）。与 OmniTerm dev 的 `pick_auto_option` 同策略（`allow_always` 优先由用户 2026-09-21 拍板）。
 - **审批只有一个等待窗口 `permissionTimeoutMs`**（默认 300_000，`0` = 不等待）：对话 dock 卡与设置页镜像问的是同一个问题（「有人在吗」），所以共用一个答案。早期版本是两个窗口（`nativeApprovalTimeoutMs` / `permissionFallbackTimeoutMs`），它们把设置卡变成三个看不出关联的旋钮——用户看不出「三行是不是一套」，而且两处可以配出互相矛盾的值。**一个数字管两处**，审批卡片因此只剩模式与等待时长两个关联控件；表单提问另有独立时限控件（§5）。
 - **定时器与人的答复赛跑**：条目一建立就 arm，所以**一张正常渲染出来、你只是还没点**的卡片同样会到点被拒。期限存在的理由是**无人值守的会话不该无限挂起**，不是「宿主没渲染」的探针——从插件这一侧看，「人太慢」和「没人看」长得一模一样。写 UI 文案时别把它读成前者。
@@ -155,6 +155,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 - **计数来源**：服务只数 `permission/expired` 的 outcome（`selected` = 自动代答，其余 = 拒绝——仅当挑不出合法选项降级 abort 时非零）；**不数 `permission/resolved`**——它是每条结算的通用帧，数它会与 expired 双计。legacy 壳 footer 写「拒绝 N 个审批 / 自动代答 M 个」；native 壳无 footer，计数只留在结算事实里（宿主摘要不含）。
 - **`preferOnce` 是委派专属**：`pickAutoOption(options, preferOnce)` 第二参为真时改用 `DELEGATE_AUTO_KIND_PRIORITY`（`allow_once → allow_always → reject_once → reject_always`）；主会话 auto 档的 `AUTO_OPTION_KIND_PRIORITY`（`allow_always` 优先）一字不改。非 A1 委派用 `allow_once` 优先（`preferOnce = !isPerSessionAgent(agentId)`）：共用进程上 agent 对 `allow_always` 的记忆可能活过委派会话、间接放宽主会话后续审批，窄授权不会。**`allow_always` 的记忆作用域宿主无知识**——它属对端 agent 自治（agent 依赖，插件无法核实也无法约束），所以插件侧只保证自己不递出宽授权；A1 ephemeral 进程随 close 死亡、无泄漏，仍 `allow_always` 优先。「不放宽既有审批」只在插件侧成立，这是登记在案的结论。
 - **local child 按 sender 隔离**（`delegate-policy.ts` · `AcpChildPolicyService`）：`continuable:true` 的 child 在 `streamPrompt` 成功 claim turn 后、prompt 前设置 `permissionPolicy`；busy 取消重开与 cold resume 都按新回合的当轮 sender 重设，不沿用被中断 turn 的策略。原始委派 parent（descriptor/catalog 的 `parentSessionId`）继承 external 同款 auto；其他 sender 一律 `{wait,0,preferOnce:true}`，不因同树或同 child 继承 auto。计数仍只取 `permission/expired`（`outcome.outcome === 'selected'` 为自动代答，其余为拒绝），按 child+sender 累计并在 `subagent/end` 报告增量；这是运行期审计，不另落 NTR 子代理事实。
+- **worker 内部审批不弹卡、自动通过、留痕**：CodeBuddy 在团队协作里派发 worker 后，worker 自己的工具调用走同一个 `session/request_permission`，工具调用上带 `codebuddy.ai/parentToolCallId` 标记（`src/bridge/turn-facts.ts` · `codebuddyMetaOf`，与全仓区分 worker 帧的 `isChildSessionUpdate` 同一口径）。这类请求没有人类可答的表面——协调者已经下派且不停，弹卡只会挂起整队 + 刷屏对话。规则：`PermissionHandler.handle` 在委托问题之后、`auto`+0 到达路径与建账本之前单独判定（仅 `parentToolCallId` 命中、非 `question`），以 `auto` 到达即代答（`settleExpiredAsk`，`mode: 'auto'`），不建 ledger、不广播 `permission/request`，但恰留一条 `agent/notice`（点名工具与所答选项）+ 一条 `permission/expired`——**自动通过，永不静默**。**`isSubagent` / `memberName` 不算命中信号**：它们也骑在协调者自己的 `Agent` 派发调用上（`LOAD_REPLAY_DISPATCH` 抓包样例），据此放行会把人本应把关的派发本身误放行。问题型（`askKind: 'question'`）绝不进这条路（它的选项不是答案），仍走账本卡。主会话无标记的询问（含 `/acp` 无身份）不受影响，照常弹卡——仅 worker 内部请求走本条。测试：`tests/bridge/delegate-permission.spec.ts` 的 `a worker-internal ask is auto-approved on arrival under a wait bridge, with its one trace` 与派发守卫、`tests/bridge/expired-ask.spec.ts` 的 CodeBuddy question 守卫。
 - **浏览器 direct follow-up 不是 parent**（`agent-message-forward.ts` · `AgentMessageForward.admit` + `interop-contract.ts` · `BROWSER_PROMPT_SENDER`）：child 的首 prompt 归原始委派 parent；后续浏览器 prompt（含 busy 取消重开）、cold resume 与其它非 `agent-message` 用户输入统一记 sender=`'user'`，因此按 wait policy 执行。`hasPrompted` 只区分首 prompt 与后续 prompt，不参与权限继承判定；同一 child 恢复出新 DSH Agent 也不会把 browser sender 错认成 parent。
 
 ## 3. 审批 UI
@@ -205,7 +206,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 - **作答在途时谁都不能改判**：`/acp` RPC 面对带 `questions` 的 ask 传 `optionId` → `bad_payload`（否则会当 `selected` 把 `allow` 发给 agent）；`isAnswering` 期间取消 → `unknown_request`（否则卡片消失说「取消」，agent 却按用户答案继续）。取消本身（无 `optionId`）合法，那是卡片的取消键。到期侧同理：`expireAsk` **入口**就对 `inflight` 判定，`cancel` 档与自动代答档都不覆盖在途作答；那一跳若因在途而空转，`armExpiry` 按 1 s 重挂同档位，避免条目永久停在倒计时。
 - **到期 host 面必须在 ledger 条目建好之后装配**（`PermissionHandler.handle` 里 `host: this.expiredAskHost(requestId)`）：`isPending`、`inflight` 互斥、`armExpiry` 的重挂全部靠它注入的 `requestId`，漏传则三者一起静默失效且没有任何报错——这是本功能最容易被构造顺序吃掉的一处。`settleExpiredAsk` 的两条到达路径没有 ledger 条目，必须保持无参。
 - `answers` 的键必须是本题的 `q_<i>` 或问题原文，且**每题都要答**（少答一题即 `undefined`）；`__proto__` / `constructor` / `prototype` 一律拒绝——题干来自 agent，同样过这道守卫。这是拦截注入的边界，不只是形状检查。
-- **未标记的值必须是该题自己的标签**；用户自己打的字只能以 `{ custom: "<text>" }` 上送（`PermissionAnswersInput` → 归一化成 `PermissionAnswers` 的纯字符串后才发给 agent），上限 `CODEBUDDY_QUESTION_LIMITS.custom`、去首尾空白后不能为空、**每题最多一段**、单选问不能同时带标签与自定义文本。CodeBuddy 自己的客户端就是 `answers = { q_0: "<typed>" }`，agent 端 `handleResolveInterruption` 只重映射键、值原样进 `askService.doneAsk`，所以这条通路是通的——**别再把「不做自由文本」当结论**（旧方案 §1.8 已作废，见 docs/plan/codebuddy-question-asks.md §10.5）。
+- **未标记的值必须是该题自己的标签**；用户自己打的字只能以 `{ custom: "<text>" }` 上送（`PermissionAnswersInput` → 归一化成 `PermissionAnswers` 的纯字符串后才发给 agent），上限 `CODEBUDDY_QUESTION_LIMITS.custom`、去首尾空白后不能为空、**每题最多一段**、单选问不能同时带标签与自定义文本。CodeBuddy 自己的客户端就是 `answers = { q_0: "<typed>" }`，agent 端 `handleResolveInterruption` 只重映射键、值原样进 `askService.doneAsk`，所以这条通路是通的——**别再把「不做自由文本」当结论**（旧方案 §1.8 已作废，见 docs/plan/archive/codebuddy-question-asks.md §10.5）。
 - 帧上新增可选字段 `askKind` / `questionTimeoutMode` / `autoOptionName` / `questions`（`permission/expired` 带 `askKind` / `reason`，后者的值是提问原文，因为 `permissionToolName` 只会说 `DeferExecuteTool`）；审批帧一个字段都不加。
 - 策略与窗口在询问开始时读一次，热改只影响下一次询问。
 
@@ -228,3 +229,4 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 | 设置页镜像 | `src/client/panel/permission-mirror.tsx` · `permissionLedgerCard` / `PermissionMirrorCard` |
 | 权限座位 | `src/client/model-seat.tsx` · `createPermissionSeatClaim` |
 | 委派会话策略（§2.5） | `src/bridge/live-session.ts` · `LiveSession.permissionPolicy`；`src/bridge/bridge-rpc-service.ts` · `setPermissionPolicy`；`src/bridge/delegate-service.ts` · `autoPolicyFor` / `AcpDelegatePolicy`；`src/impl/permission.ts` · `pickAutoOption` / `DELEGATE_AUTO_KIND_PRIORITY` |
+

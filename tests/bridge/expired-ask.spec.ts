@@ -635,6 +635,24 @@ describe('AgentBridge.handlePermissionRequest for CodeBuddy questions', () => {
     await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
   })
 
+  it('a worker-internal question is NOT auto-approved: it keeps the ledger card', async () => {
+    const { bridge: instance, events, ask } = bridge({ permissionTimeoutMode: 'wait', elicitationTimeoutMs: 0 })
+    const workerQuestion = {
+      ...TOOL_CALL,
+      _meta: {
+        'codebuddy.ai/toolName': 'AskUserQuestion',
+        'codebuddy.ai/parentToolCallId': 'call_parent',
+      },
+    }
+    const pending = ask(workerQuestion)
+    const live = events.find((e): e is Extract<AcpEvent, { type: 'permission/request' }> => e.type === 'permission/request')
+    expect(live).toBeDefined()
+    expect(live).toMatchObject({ askKind: 'question', reason: 'Which bug should I fix first?' })
+    expect(events.filter(e => e.type === 'permission/expired')).toHaveLength(0)
+    instance.permissions.respond(live!.requestId, { outcome: 'cancelled' })
+    await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+  })
+
   it('never promises `Always Allow` as the expired answer', async () => {
     const { bridge: instance, events, ask } = bridge({
       permissionTimeoutMode: 'wait',
