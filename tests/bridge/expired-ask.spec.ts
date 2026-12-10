@@ -666,11 +666,11 @@ describe('AgentBridge.handlePermissionRequest for CodeBuddy questions', () => {
     const live = events.find((e): e is Extract<AcpEvent, { type: 'permission/request' }> => e.type === 'permission/request')
     // Claim the ask's in-flight mutex exactly as a click would, before the
     // deadline fires.
-    ;(instance as unknown as { answersInflight: Set<string> }).answersInflight.add(live!.requestId)
+    ;(instance as unknown as { approvals: { answersInflight: Set<string> } }).approvals.answersInflight.add(live!.requestId)
     // Wait past the deadline: with the binding, the expiry must stay silent.
     await new Promise(resolve => setTimeout(resolve, 150))
     expect(events.filter(e => e.type === 'permission/expired')).toHaveLength(0)
-    ;(instance as unknown as { answersInflight: Set<string> }).answersInflight.delete(live!.requestId)
+    ;(instance as unknown as { approvals: { answersInflight: Set<string> } }).approvals.answersInflight.delete(live!.requestId)
     instance.permissions.respond(live!.requestId, { outcome: 'cancelled' })
     await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
   })

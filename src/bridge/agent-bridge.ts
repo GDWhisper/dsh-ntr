@@ -7,26 +7,23 @@ import {
   type PermissionOption, type RequestPermissionResponse, type SessionNotification, type SessionUpdate,
 } from '@agentclientprotocol/sdk'
 import {
-  AcpError, ElicitationLedger, PermissionLedger, Transcript, childEnv, normalizeApprovalWindow,
-  normalizeCodebuddyAnswers, normalizePromptUsage, parseCatalogOptions, permissionOptionWarning,
-  permissionRequestFrame, pickCodebuddyDefault, pickQuestionDefault, randomUUID,
+  AcpError, ElicitationLedger, PermissionLedger, Transcript, childEnv,
+  normalizePromptUsage, parseCatalogOptions, randomUUID,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
 import type { AcpTurnUsage, EventHub } from '../impl.ts'
 import {
   effectiveWriteTextFileEnabled,
   isCodeBuddyCommand,
-  type AcpAgentDef, type AcpReleaseCause, type AgentView, type PermissionAnswers, type PermissionOutcome,
-  type PermissionOptionView, type PermissionTimeoutMode, type QuestionTimeoutMode, type SessionView,
+  type AcpAgentDef, type AcpReleaseCause, type AgentView,
+  type PermissionTimeoutMode, type QuestionTimeoutMode, type SessionView,
 } from '../protocol.ts'
 import { PLUGIN_VERSION, isSingleSessionProtocolAgent, perSessionLaunchArgs, perSessionLaunchEnv, type BridgeScope } from './identity.ts'
 import type { BridgeState, BridgeTuning, SessionWorkspaceResolver, StartAttempt } from './types.ts'
 import { chatWorkspaceRoot, safeSpawnCwd } from './state-paths.ts'
 import { disposeChild, ensureAgentExecutable, findExecutable, trackAgentChild, waitForChildExit, windowsShimLaunch } from './process.ts'
 import { handleBridgeElicitationRequest } from './elicitation-bridge.ts'
-import { armExpiry, settleExpiredAsk, type ExpiredAskHost, type ExpiryTimer } from './expired-ask.ts'
-import { answerCodebuddyQuestion, codebuddyClientCapabilities, type AgentRequest } from './codebuddy-ask.ts'
-import { buildPermissionAsk } from './permission-ask.ts'
+import { codebuddyClientCapabilities, type AgentRequest } from './codebuddy-ask.ts'
 import {
   activeDrain,
   drainOf,
@@ -40,17 +37,19 @@ import {
   chunkTextOf,
   clearAmbientState,
   codebuddyMetaOf,
-  hasPendingBackgroundWork,
   isRetiredAmbientId,
   permissionToolName,
   reviveAmbientId,
   silenceWindowsOf,
 } from './turn-facts.ts'
-import { assertLifecycle, beginTurnSlot, freshSessionFacts, hasPromptSlot, isSettling, lifecycleOf, markClosed, markLive, markParked, openTurnSlot, releasePromptSlot, settleTurnSlot } from './session-lifecycle.ts'
-import { applyDerivedSessionUpdate, permissionAskReason, snapshot } from './shape.ts'
+import { assertLifecycle, beginTurnSlot, freshSessionFacts, isSettling, lifecycleOf, markClosed, markLive, markParked, openTurnSlot, releasePromptSlot, settleTurnSlot } from './session-lifecycle.ts'
+import { applyDerivedSessionUpdate, snapshot } from './shape.ts'
 import { mergeSessionMcpContext, prepareRootInteropMcp, resolveSessionMcp, toAcpMcpServers, type InteropMcpLiveTarget, type SessionMcpLiveContext } from './mcp.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { DEFAULT_TUNING } from './tuning.ts'
+import { IdleReleaseService } from './idle-release.ts'
+import { claimTurnSlot } from './turn-slot.ts'
+import { PermissionHandler } from './permission-handler.ts'
 import {
   KILL_ESCALATION_DELAY_MS,
   SESSION_CLOSE_TIMEOUT_MS,
@@ -107,40 +106,13 @@ export class AgentBridge {
   /** Inflight `session/load` resumes, shared so concurrent prompts don't double-resume. */
   private readonly resuming = new Map<string, Promise<LiveSession>>()
   readonly permissions = new PermissionLedger()
-  /**
-   * Question asks whose answers are IN FLIGHT to the agent (private RPC).
-   *
-   * `permissions.has` is not a guard for this: the entry stays in the ledger for
-   * the whole `await`, so two clicks would both pass it and both send. Claimed
-   * synchronously before the first byte leaves, released when the send settles.
-   */
-  private readonly answersInflight = new Set<string>()
-
-  /** Whether a structured answer for this ask is on its way to the agent. */
-  isAnswering(requestId: string): boolean {
-    return this.answersInflight.has(requestId)
-  }
   readonly elicitations = new ElicitationLedger()
   private readonly startupTimeoutMs: number
   /**
-   * The ONE approval deadline, and the mode it settles with. Neither is
-   * readonly, unlike their neighbors: the settings page rewrites them on a
-   * running bridge ({@link AgentBridge.applyApprovalDeadlines}), so a user
-   * editing the card does not have to kill every live session to see it take
-   * effect. Both are read per ask, so a reassignment reaches every ask from
-   * that moment on. An ask already holding an armed timer keeps the window it
-   * was started with.
+   * The approval pipeline: the ONE route every `session/request_permission`
+   * takes, its windows, and the structured-answer in-flight guard.
    */
-  private permissionTimeoutMs: number
-  /** Independent form-question deadline; hot writes affect the next ask, never an armed timer. */
-  private elicitationTimeoutMs: number
-  /**
-   * What an expired QUESTION ask does (`cancel` / `first`). Read once per ask,
-   * like the windows: a hot write never moves the goalposts under a card that
-   * already says what will happen.
-   */
-  private questionTimeoutMode: QuestionTimeoutMode
-  private permissionTimeoutMode: PermissionTimeoutMode
+  private readonly approvals: PermissionHandler
   private readonly cancelFallbackMs: number
   private readonly staleCancelRetryDelayMs: number
   private readonly staleCancelMaxRetries: number
@@ -151,12 +123,8 @@ export class AgentBridge {
   private readonly backgroundDispatchSilenceMs: number
   /** How long an OPEN worker tool call may stay open before it is presumed wedged. */
   private readonly backgroundOpenToolCeilingMs: number
-  private defaultIdleTimeoutMs: number
-  private readonly probeIdleTimeoutMs: number
-  /** Armed while READY; fires the idle-release check. */
-  private idleTimer?: ReturnType<typeof setTimeout>
-  /** Last observable activity; the idle window is measured from here. */
-  private lastActivityAt = 0
+  /** The idle-release clock and the predicates it releases by. */
+  private readonly idle: IdleReleaseService
   /** Throwaway catalog probes in flight — they hold no live session of their own. */
   private pendingProbes = 0
   /**
@@ -190,13 +158,6 @@ export class AgentBridge {
    * from killing the child out from under the caller.
    */
   private pendingForks = 0
-  /**
-   * Whether a REAL session has ever been registered on this bridge. Probes
-   * bypass session bookkeeping, so a bridge that has never hosted anything was
-   * spawned by a probe and honors {@link probeIdleTimeoutMs}; the first
-   * registered session flips it to the agent's own residency semantics.
-   */
-  private everHostedSession = false
   /** cwd the CURRENT child was spawned with (undefined while there is no child). */
   private spawnCwd?: string
   /**
@@ -289,12 +250,6 @@ export class AgentBridge {
   ) {
     const merged = { ...DEFAULT_TUNING, ...tuning }
     this.startupTimeoutMs = merged.startupTimeoutMs
-    this.permissionTimeoutMode = merged.permissionTimeoutMode
-    // 不等待 (0) is the `auto` mode's business; under `abort` it would refuse
-    // every ask on arrival, so the window is floored to the shortest real wait.
-    this.permissionTimeoutMs = normalizeApprovalWindow(this.permissionTimeoutMode, merged.permissionTimeoutMs)
-    this.elicitationTimeoutMs = merged.elicitationTimeoutMs
-    this.questionTimeoutMode = merged.questionTimeoutMode
     this.cancelFallbackMs = merged.cancelFallbackMs
     this.staleCancelRetryDelayMs = merged.staleCancelRetryDelayMs
     this.staleCancelMaxRetries = merged.staleCancelMaxRetries
@@ -303,8 +258,42 @@ export class AgentBridge {
     const silenceWindows = silenceWindowsOf(merged)
     this.backgroundDispatchSilenceMs = silenceWindows.silenceMs
     this.backgroundOpenToolCeilingMs = silenceWindows.openToolCeilingMs
-    this.defaultIdleTimeoutMs = merged.idleTimeoutMs
-    this.probeIdleTimeoutMs = merged.probeIdleTimeoutMs
+    this.approvals = new PermissionHandler({
+      sessionForAcp: acpSessionId => this.acpIndex.get(acpSessionId),
+      sessionById: sessionId => this.sessions.get(sessionId),
+      touch: () => { this.touch() },
+      agentRequest: () => this.agentRequest(),
+    }, def, hub, this.permissions, {
+      permissionTimeoutMs: merged.permissionTimeoutMs,
+      elicitationTimeoutMs: merged.elicitationTimeoutMs,
+      questionTimeoutMode: merged.questionTimeoutMode,
+      permissionTimeoutMode: merged.permissionTimeoutMode,
+    })
+    this.idle = new IdleReleaseService({
+      agentId: def.id,
+      state: () => this.state,
+      sessions: () => this.sessions,
+      released: () => this.released,
+      supportsLoad: () => this.supportsSessionLoad(),
+      work: () => ({
+        pendingProbes: this.pendingProbes,
+        pendingCreates: this.pendingCreates,
+        pendingForks: this.pendingForks,
+        resuming: this.resuming.size,
+        starting: this.starting !== undefined,
+        pendingPrompts: this.pendingPrompts,
+        pendingCommands: this.pendingCommands,
+        permissionSessionIds: this.permissions.sessionIds().map(entry => entry.sessionId),
+        elicitationSessionIds: this.elicitations.sessionIds().map(entry => entry.sessionId),
+      }),
+      release: reason => this.releaseAll(reason, 'idle'),
+    }, {
+      defaultIdleTimeoutMs: merged.idleTimeoutMs,
+      probeIdleTimeoutMs: merged.probeIdleTimeoutMs,
+      ambientStaleMs: merged.ambientStaleMs,
+      dispatchSilenceMs: silenceWindows.silenceMs,
+      openToolCeilingMs: silenceWindows.openToolCeilingMs,
+    }, def.idleTimeoutMs)
   }
 
   /**
@@ -318,14 +307,12 @@ export class AgentBridge {
    * Re-arming would move the goalposts under a human who is already deciding.
    */
   applyApprovalDeadlines(patch: { permissionTimeoutMs?: number; elicitationTimeoutMs?: number; mode?: PermissionTimeoutMode; questionTimeoutMode?: QuestionTimeoutMode }): void {
-    if (patch.permissionTimeoutMs !== undefined) this.permissionTimeoutMs = patch.permissionTimeoutMs
-    if (patch.elicitationTimeoutMs !== undefined) this.elicitationTimeoutMs = patch.elicitationTimeoutMs
-    if (patch.mode !== undefined) this.permissionTimeoutMode = patch.mode
-    if (patch.questionTimeoutMode !== undefined) this.questionTimeoutMode = patch.questionTimeoutMode
-    // A mode switch can leave a window behind that the new mode cannot run
-    // (不等待 under `abort`): floor it, so the ask waits instead of refusing
-    // on arrival.
-    this.permissionTimeoutMs = normalizeApprovalWindow(this.permissionTimeoutMode, this.permissionTimeoutMs)
+    this.approvals.applyDeadlines(patch)
+  }
+
+  /** Whether a structured answer for this ask is on its way to the agent. */
+  isAnswering(requestId: string): boolean {
+    return this.approvals.isAnswering(requestId)
   }
 
   /**
@@ -340,144 +327,35 @@ export class AgentBridge {
    * take effect until the old one elapsed.
    */
   applyIdleRelease(defaultIdleTimeoutMs: number): void {
-    if (this.defaultIdleTimeoutMs === defaultIdleTimeoutMs) return
-    this.defaultIdleTimeoutMs = defaultIdleTimeoutMs
-    this.clearIdleTimer()
-    this.touch()
+    this.idle.applyDefault(defaultIdleTimeoutMs)
   }
 
-  /**
-   * The idle-release window this agent honors for its CHAT process: its own
-   * field, else the host default. This is the number the panel prefills and
-   * displays (`AgentView.idleTimeoutMs`), so it must keep meaning "the chat
-   * residency the user configured" even while the current child is a probe
-   * spawn that will actually die much sooner.
-   */
+  /** The idle-release window this agent honors for its CHAT process (see `IdleReleaseService.idleTimeoutMs`). */
   private get idleTimeoutMs(): number {
-    return this.def.idleTimeoutMs ?? this.defaultIdleTimeoutMs
-  }
-
-  /**
-   * The window that governs THIS child right now. A bridge that has never
-   * hosted a real session exists only because a probe spawned it, and a probe
-   * process has no stake in how long a CHAT process may wait for its next
-   * message — it gets the short probe window unconditionally (even when
-   * `def.idleTimeoutMs` asks for permanent residency, which is a promise about
-   * the chat process). The first registered session flips the bridge to the
-   * agent's own semantics.
-   */
-  private get currentIdleTimeoutMs(): number {
-    if (!this.everHostedSession) return this.probeIdleTimeoutMs
-    return this.idleTimeoutMs
+    return this.idle.idleTimeoutMs
   }
 
   /**
    * Restart the idle-release clock. Every observable activity calls this, so a
    * bridge is only ever released after a FULL quiet window — never while it is
-   * being used. Rescheduling here keeps the window measured from the LATEST
-   * activity; letting an already-armed timer fire early would not.
+   * being used.
    */
   private touch(): void {
-    this.lastActivityAt = Date.now()
-    this.clearIdleTimer()
-    this.armIdleRelease()
+    this.idle.touch()
   }
 
-  /**
-   * Arm the single idle timer for a full window from the last activity. The
-   * callback re-checks {@link canIdleRelease} anyway, so a late activity that
-   * lands while it runs can only postpone the release.
-   */
-  private armIdleRelease(): void {
-    if (this.currentIdleTimeoutMs <= 0 || this.state !== 'ready' || this.idleTimer !== undefined) return
-    const timer = setTimeout(() => {
-      this.idleTimer = undefined
-      this.releaseIfIdle()
-    }, Math.max(0, this.lastActivityAt + this.currentIdleTimeoutMs - Date.now()))
-    timer.unref?.()
-    this.idleTimer = timer
-  }
-
+  /** Cancel the armed idle window (teardown, or a re-arm about to happen). */
   private clearIdleTimer(): void {
-    if (this.idleTimer === undefined) return
-    clearTimeout(this.idleTimer)
-    this.idleTimer = undefined
+    this.idle.clear()
   }
 
   /**
-   * Release a READY agent that has been quiet for a full window. The window is
-   * {@link currentIdleTimeoutMs}: the short probe window for a child that has
-   * never hosted a session (model-catalog probes and post-save probes spawn
-   * exactly such children, see {@link probeConfigOptions}), the agent's own
-   * residency window once a real session has landed.
-   *
-   * Scoped to bridges with no ACTIVE work, not merely no live session: an idle
-   * conversation should not keep a process resident forever. Releasing parks its
-   * sessions as `released` (not closed), and the next prompt resumes them on a
-   * fresh child through `session/load` — the same path a crash uses.
-   *
-   * `releaseAll` (not `stop`) is the right teardown: `stop` drops resumable
-   * records, which would destroy the context of sessions parked by an earlier
-   * crash just because this bridge went quiet.
-   *
-   * The teardown is SILENT by design: an idle release is the expected lifecycle
-   * of a resting process, not a fault — the panel's status simply falls back to
-   * "configured", and a notice would only train the user to ignore notices.
-   * Abnormal disappearances (crashes) surface through `session/released`
-   * events instead.
-   */
-  private releaseIfIdle(): void {
-    if (this.state !== 'ready') return
-    if (!this.canIdleRelease()) {
-      // Busy after all: the quiet window starts now, not at the last event.
-      this.touch()
-      return
-    }
-    this.releaseAll(`agent "${this.def.id}" was released after ${String(Math.round(this.currentIdleTimeoutMs / 1000))}s idle`, 'idle')
-  }
-
-  /**
-   * Claim this bridge's single prompt slot for one turn, waiting (bounded) for
-   * a predecessor the agent has not finished yet.
-   *
-   * WHY the wait: `onAbort` finishes OUR stream the moment the user hits stop,
-   * but the cancel is a notification the agent may not have processed yet. A
-   * prompt sent into that window is a second concurrent `session/prompt` on the
-   * same session — forbidden by the protocol and rejected (or worse, mishandled)
-   * by the agent. Waiting turns a protocol error into a short delay.
-   *
-   * The gate is {@link LiveSession.turnSlot} — the host prompt slot plus the
-   * settle promise — NOT {@link LiveSession.running}: an ambient turn keeps
-   * `running` true for the whole drain while its prompt slot is already free,
-   * so `running` would refuse every message the user sends during a
-   * background task.
-   *
-   * @param session - the session asking for the slot.
-   * @returns whether the slot was claimed, and why not when it was not.
+   * Claim this bridge's single prompt slot for one turn (see
+   * `claimTurnSlot`): a predecessor the agent has not finished yet is waited
+   * for, bounded by the settle window.
    */
   async claimTurn(session: LiveSession): Promise<{ ok: true } | { ok: false; reason: 'busy' | 'unsettled' }> {
-    if (hasPromptSlot(session)) return { ok: false, reason: 'busy' }
-    const pending = session.turnSlot?.promise
-    if (pending === undefined) return { ok: true }
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      await Promise.race([
-        pending,
-        new Promise<void>(resolve => {
-          timer = setTimeout(resolve, this.turnSettleMs)
-          timer.unref?.()
-        }),
-      ])
-    } finally {
-      if (timer !== undefined) clearTimeout(timer)
-    }
-    // The agent never acknowledged: sending now would start a concurrent turn,
-    // so report it honestly instead of handing the agent two prompts at once.
-    if (isSettling(session)) return { ok: false, reason: 'unsettled' }
-    // Re-checked after the wait: another turn may have claimed the slot while
-    // this one was waiting on the gate.
-    if (hasPromptSlot(session)) return { ok: false, reason: 'busy' }
-    return { ok: true }
+    return claimTurnSlot(session, this.turnSettleMs)
   }
 
   /**
@@ -539,7 +417,7 @@ export class AgentBridge {
         : undefined,
       agentCapabilities: this.initResult?.agentCapabilities,
       liveSessions: [...this.sessions.keys()],
-      idleTimeoutMs: this.idleTimeoutMs,
+      idleTimeoutMs: this.idle.idleTimeoutMs,
     }
   }
 
@@ -552,120 +430,35 @@ export class AgentBridge {
     return this.lastError
   }
 
-  /**
-   * Work a teardown would interrupt: a turn in flight (or one the agent is
-   * still settling after an abort), a permission ask waiting for an answer, a
-   * probe, a resume, or a start. A registered-but-idle session is NOT work.
-   */
-  private hasActiveWork(includeClosedPrompts = true): boolean {
-    const pendingPrompts = includeClosedPrompts
-      ? this.pendingPrompts.size
-      : this.pendingPromptsOnServableSessions()
-    if (this.pendingProbes > 0
-      || pendingPrompts > 0
-      || this.pendingCreates > 0
-      || this.pendingForks > 0
-      || this.pendingCommands.size > 0
-      || this.resuming.size > 0
-      || this.permissions.sessionIds().length > 0
-      || this.elicitations.sessionIds().length > 0
-      || this.starting !== undefined) return true
-    for (const session of this.sessions.values()) {
-      if (session.running || isSettling(session)) return true
-      if (hasPendingBackgroundWork(session, this.ambientStaleMs, this.backgroundDispatchSilenceMs, this.backgroundOpenToolCeilingMs)) return true
-    }
-    return false
-  }
+  /** Work a teardown would interrupt (see `IdleReleaseService.hasActiveWork`). */
 
   /**
-   * Outstanding prompts that belong to a session this bridge can still serve
-   * (live or parked). A request left behind by a CLOSED session is the abort /
-   * rollback case: it must keep the child alive until it settles, so `prune` and
-   * workspace moves use the strict count. But an agent that NEVER answers must
-   * not pin the process forever — constraint 19's idle clock needs an end point,
-   * and the agent will not give one. The idle release therefore ignores
-   * closed-session requests only.
-   */
-  private pendingPromptsOnServableSessions(): number {
-    let total = 0
-    for (const [sessionId, count] of this.pendingPrompts) {
-      if (this.sessions.has(sessionId) || this.released.has(sessionId)) total += count
-    }
-    return total
-  }
-
-  /**
-   * Active work on this bridge EXCEPT `session`'s own — what a restart-carrying
-   * reclaim (the stall watchdog's follow-up) would destroy. Killing this child
-   * restarts every ACP session on the connection, so a live conversation that
-   * is mid-turn, mid-resume, or waiting on a human pins the process: its
-   * context is the one thing a restart cannot give back.
-   *
-   * `session`'s OWN mode/config command is deliberately not counted: an agent
-   * that ignores `session/set_mode` would otherwise make its own stall
-   * unrecoverable — the command's counter is exactly the evidence of the wedge.
+   * Active work on this bridge EXCEPT `session`'s own (see
+   * `IdleReleaseService.hasOtherActiveWork`): what a restart-carrying reclaim
+   * would destroy.
    */
   hasOtherActiveWork(session: LiveSession): boolean {
-    if (this.pendingProbes > 0
-      || this.pendingCreates > 0
-      || this.pendingForks > 0
-      || this.resuming.size > 0
-      || this.starting !== undefined) return true
-    for (const sessionId of this.pendingCommands.keys()) {
-      if (sessionId !== session.sessionId) return true
-    }
-    if (this.permissions.sessionIds().some(entry => entry.sessionId !== session.sessionId)) return true
-    if (this.elicitations.sessionIds().some(entry => entry.sessionId !== session.sessionId)) return true
-    for (const other of this.sessions.values()) {
-      if (other === session) continue
-      if (other.running || isSettling(other)) return true
-      if (hasPendingBackgroundWork(other, this.ambientStaleMs, this.backgroundDispatchSilenceMs, this.backgroundOpenToolCeilingMs)) return true
-    }
-    return false
+    return this.idle.hasOtherActiveWork(session)
   }
 
-  /**
-   * Nothing depends on this child's identity right now: no live session and no
-   * work. This is the WORKSPACE MOVE's predicate. It stays stricter than the
-   * idle release on purpose: an idle live session still pins the process to its
-   * spawn cwd (see `ensureReady`), so moving would trade workspace-aware agent
-   * state for a restart on every cross-workspace turn.
-   */
+  /** Nothing depends on this child's identity right now (see `IdleReleaseService.isQuiet`). */
   private isQuiet(): boolean {
-    return this.sessions.size === 0 && !this.hasActiveWork()
+    return this.idle.isQuiet()
   }
 
-  /**
-   * Nothing is left here that a later turn could resume: no live session, no
-   * parked record, no work. A per-session holder (A1) is then safe to drop; an
-   * agent-wide holder is never dropped because it IS the agent's process slot.
-   */
+  /** Nothing is left here that a later turn could resume (see `IdleReleaseService.isDiscardable`). */
   isDiscardable(): boolean {
-    return this.isQuiet() && this.released.size === 0
+    return this.idle.isDiscardable()
   }
 
-  /**
-   * A turn is in flight (or the agent has not settled its response yet) on any
-   * of this bridge's sessions. `settled` only stays non-undefined while the
-   * agent's answer is outstanding — the settler clears it on completion — so
-   * this is real work, not an idle session.
-   */
+  /** A turn is in flight on any of this bridge's sessions (see `IdleReleaseService.hasActiveTurn`). */
   hasActiveTurn(): boolean {
-    for (const session of this.sessions.values()) {
-      if (session.running || isSettling(session)) return true
-    }
-    return false
-  }
-
-  /** An idle teardown is safe when nothing is WORKING (see `idleReleaseBlocker`). */
-  private canIdleRelease(): boolean {
-    return this.state === 'ready' && this.idleReleaseBlocker() === undefined
+    return this.idle.hasActiveTurn()
   }
 
   /** The idle timer's own eligibility, plus the reason an on-demand release must skip. */
   idleReleaseBlocker(): 'busy' | 'no-resume' | undefined {
-    if (this.hasActiveWork(false)) return 'busy'
-    return this.sessions.size > 0 && !this.supportsSessionLoad() ? 'no-resume' : undefined
+    return this.idle.blocker()
   }
 
   /** Whether the agent advertises `session/load`, i.e. a parked session can come back. */
@@ -676,11 +469,10 @@ export class AgentBridge {
   /**
    * Archive release is the same park as an idle release, but it may fire while
    * the conversation is quiet even if OTHER conversations on this process are
-   * live. It never fires while any work is outstanding, and never for an agent
-   * that cannot reload a parked session.
+   * live (see `IdleReleaseService.canReleaseForArchive`).
    */
   canReleaseForArchive(): boolean {
-    return this.state === 'ready' && this.supportsSessionLoad() && !this.hasActiveWork(false)
+    return this.idle.canReleaseForArchive()
   }
 
   /**
@@ -873,7 +665,7 @@ export class AgentBridge {
       .onRequest(methods.client.elicitation.create, async ctx => {
         return handleBridgeElicitationRequest({
           agentId: this.def.id,
-          elicitationTimeoutMs: this.elicitationTimeoutMs,
+          elicitationTimeoutMs: this.approvals.elicitationWindowMs,
           hub: this.hub,
           elicitations: this.elicitations,
           sessionByAcpId: id => this.acpIndex.get(id),
@@ -1103,7 +895,7 @@ export class AgentBridge {
       // Any armed timer computed its delay from the old window — drop it so the
       // touch below re-arms with the effective one.
       this.clearIdleTimer()
-      this.everHostedSession = true
+      this.idle.noteHostedSession()
       this.hub.broadcast({ type: 'session/created', sessionId: session.sessionId, session: snapshot(session) })
       this.touch()
       return session
@@ -1258,7 +1050,7 @@ export class AgentBridge {
       // Same flip as `createSession`: a registered session makes this a chat
       // process; re-arm the idle clock on the agent's own window.
       this.clearIdleTimer()
-      this.everHostedSession = true
+      this.idle.noteHostedSession()
       this.hub.broadcast({ type: 'session/created', sessionId: session.sessionId, session: snapshot(session) })
       this.touch()
       return session
@@ -1562,7 +1354,7 @@ export class AgentBridge {
       // Same flip as `createSession`: a registered session makes this a chat
       // process; re-arm the idle clock on the agent's own window.
       this.clearIdleTimer()
-      this.everHostedSession = true
+      this.idle.noteHostedSession()
       this.touch()
       // Republish so configOptions/modes observed on load reach the browser.
       this.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
@@ -1934,134 +1726,14 @@ export class AgentBridge {
   }
 
   /**
-   * Answer one ACP permission ask.
+   * Handle one `session/request_permission` (see `PermissionHandler.handle`).
    *
-   * EVERY ask is answered by a human through the plugin's own ledger. The
-   * host's approval chain is deliberately not involved: it could accept an ask
-   * and render nothing, leaving the turn hanging behind something invisible
-   * with no deadline (issue #2). The ledger broadcasts `permission/request`,
-   * the browser renders the answerable card, and `permission/respond` settles
-   * it.
-   *
-   * The host answers on its own only when a deadline expires: `abort` refuses,
-   * `auto` picks the option the agent's own kinds imply, `wait` never expires.
-   * The ACP request's own `signal` (the agent withdrawing the ask, or the
-   * connection dying) settles the same entry cancelled, so a withdrawn ask can
-   * never leave a stale card behind.
+   * The host's approval chain is deliberately not involved: it could accept an
+   * ask and render nothing, leaving the turn hanging behind something invisible
+   * with no deadline (issue #2).
    */
-  private async handlePermissionRequest(acpSessionId: string, toolCall: unknown, options: PermissionOption[], signal?: AbortSignal): Promise<RequestPermissionResponse> {
-    const session = this.acpIndex.get(acpSessionId)
-    if (session === undefined || lifecycleOf(session) === 'closed') return { outcome: { outcome: 'cancelled' } }
-    // An ask is the agent speaking, not silence: the stall watchdog measures
-    // from here, and the pending ask exempts the session anyway.
-    session.lastAgentActivityAt = Date.now()
-    // Read ONCE at ask start: a delegation policy on THIS session outranks the
-    // bridge knobs; the pair then sticks even if settings rewrite mid-flight.
-    const mode = session.permissionPolicy?.mode ?? this.permissionTimeoutMode
-    const timeoutMs = session.permissionPolicy?.windowMs ?? this.permissionTimeoutMs
-    // The view — kind gate, questions, reason, options, deadline — is built in
-    // one pure step (`permission-ask.ts`), from values read ONCE here.
-    const ask = buildPermissionAsk({
-      def: this.def,
-      toolCall,
-      options,
-      mode,
-      timeoutMs,
-      elicitationTimeoutMs: this.elicitationTimeoutMs,
-      questionTimeoutMode: this.questionTimeoutMode,
-      ...(session.dshSessionId === undefined ? {} : { dshSessionId: session.dshSessionId }),
-      now: Date.now(),
-    })
-    const question = ask.expiry.askKind === 'question'
-    // One snapshot for every expiry path below: a hot settings write must never
-    // change what an already-armed deadline does.
-    const expiry = {
-      host: this.expiredAskHost(), session, mode, toolCall, options,
-      timeoutMs: ask.windowMs,
-      ...ask.expiry,
-    }
-    // A delegated session has nobody to ask: settle at once under both
-    // `cancel` and `first` rather than waiting for a human who does not exist.
-    if (question && session.permissionPolicy !== undefined) {
-      return settleExpiredAsk({ ...expiry, timeoutMs: 0 })
-    }
-    // 不等待（0）只属自动推进：请求到达即按那一档收场，不建 ledger 条目、不发卡
-    // ——问都来不及问。超时中止没有这一档（它会立刻拒绝每一问，agent 在每个门口
-    // 都停住），它的窗口最短是真实等待。
-    if (!question && mode === 'auto' && timeoutMs === 0) {
-      return settleExpiredAsk({ ...expiry, timeoutMs: 0 })
-    }
-    const { view, deadlineAt } = ask
-    return new Promise<RequestPermissionResponse>(resolve => {
-      let timer: ExpiryTimer | undefined
-      let detachSignal: (() => void) | undefined
-      const requestId = this.permissions.create(session.sessionId, (outcome: PermissionOutcome) => {
-        timer?.clear()
-        detachSignal?.()
-        this.touch()
-        // The answer releases the agent to continue; the turn's clock restarts
-        // here, not at the ask that may have waited on a human for minutes.
-        session.lastAgentActivityAt = Date.now()
-        this.hub.broadcast({
-          type: 'permission/resolved',
-          requestId,
-          sessionId: session.sessionId,
-          outcome,
-        })
-        // A structured answer already travelled over the private extension, so
-        // this response only unblocks the inbound request. It must never look
-        // like a grant: `allow` here is what made the agent say "the user chose
-        // not to answer" (plan evidence 2).
-        resolve(outcome.outcome === 'selected'
-          ? { outcome: { outcome: 'selected', optionId: outcome.optionId } }
-          : { outcome: { outcome: 'cancelled' } })
-      }, view)
-      // The live frame and the replay frame come from ONE builder, so a
-      // reconnecting client receives exactly what a live one did.
-      this.hub.broadcast(permissionRequestFrame({ requestId, sessionId: session.sessionId, ...view }))
-      if (deadlineAt !== undefined) {
-        // The ledger entry exists by now, so the expiry can be bound to it: that
-        // binding is what makes `isPending` / `inflight` (and therefore the
-        // click-versus-deadline arbitration) real. Without it the host face has
-        // no `requestId`, and every one of those checks silently passes.
-        timer = armExpiry({ ...expiry, host: this.expiredAskHost(requestId), deadlineAt }, outcome => {
-          if (this.permissions.has(requestId)) this.permissions.respond(requestId, outcome)
-        })
-      }      // The agent's own withdrawal settles the entry cancelled; the ledger's
-      // resolve callback broadcasts `permission/resolved`, and drops this
-      // listener, so nothing outlives the ask.
-      if (signal !== undefined) {
-        const onAbort = (): void => {
-          if (!this.permissions.has(requestId)) return
-          this.permissions.respond(requestId, { outcome: 'cancelled' })
-        }
-        if (signal.aborted) {
-          onAbort()
-          return
-        }
-        signal.addEventListener('abort', onAbort, { once: true })
-        detachSignal = () => { signal.removeEventListener('abort', onAbort) }
-      }
-    })
-  }
-
-  /**
-   * The expiry path's host face (see `expired-ask.ts`).
-   *
-   * A `requestId` (the ledger entry, when there is one) makes the expiry consult
-   * the LIVE ledger, so a user click during a delivery `await` wins instead of
-   * being overwritten by a timeout. The sender and the in-flight mutex are
-   * shared with that click: it is the same private extension either way, and two
-   * conflicting answers would leave the agent holding whichever landed first.
-   */
-  private expiredAskHost(requestId?: string): ExpiredAskHost {
-    return {
-      agentId: this.def.id,
-      hub: this.hub,
-      sendAnswer: this.agentRequest(),
-      inflight: this.answersInflight,
-      ...(requestId === undefined ? {} : { requestId, isPending: () => this.permissions.has(requestId) }),
-    }
+  private handlePermissionRequest(acpSessionId: string, toolCall: unknown, options: PermissionOption[], signal?: AbortSignal): Promise<RequestPermissionResponse> {
+    return this.approvals.handle(acpSessionId, toolCall, options, signal)
   }
 
   /**
@@ -2077,29 +1749,11 @@ export class AgentBridge {
   }
 
   /**
-   * Answer one pending structured question from the browser.
-   *
-   * A thin adapter: the send, the validation and the in-flight guard all live in
-   * `codebuddy-ask.ts`, next to the private extension they are about.
+   * Answer one pending structured question from the browser (see
+   * `PermissionHandler.respondQuestion`).
    */
   async respondCodebuddyQuestion(requestId: string, rawAnswers: unknown): Promise<void> {
-    const view = this.permissions.pendingOf(requestId)
-    // The ledger keys asks by the HOST-minted id; the agent only knows the ACP
-    // id (`session.acpSessionId`). Sending the former reaches nothing.
-    const session = view === undefined ? undefined : this.sessions.get(view.sessionId)
-    return answerCodebuddyQuestion({
-      requestId,
-      rawAnswers,
-      ask: view?.questions === undefined || session === undefined
-        ? undefined
-        : { acpSessionId: session.acpSessionId, toolCall: view.toolCall, questions: view.questions },
-      request: this.agentRequest(),
-      inflight: this.answersInflight,
-      // The deadline may have settled the ask while this send was in flight.
-      settle: outcome => {
-        if (this.permissions.has(requestId)) this.permissions.respond(requestId, outcome)
-      },
-    })
+    return this.approvals.respondQuestion(requestId, rawAnswers)
   }
 
   private settlePermissions(session: LiveSession): void {

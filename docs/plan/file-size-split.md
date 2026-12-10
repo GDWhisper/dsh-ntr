@@ -1,6 +1,6 @@
 # 巨型文件拆分计划（第二轮：三件套 / 设置页 / 协议覆盖 / UI 面）
 
-**状态**：**P0 / P1 / P2 / P3a 已完成，P3b 第一至第三批（leaf 服务 / save-banners + agent-admin / chat-choice + chat-sessions）已完成，P3b 的 `connection` 实测触发停止条件、留在门面（见 §6 记录），P4 已完成（组件簇 + 测试镜像），P5 第一批（`turn-stream.ts`）已完成；P5 余下（`agent-bridge.ts` / `tests/mock-agent.mjs`）与 P6 未开始**。承接 [bridge-split.md](./archive/bridge-split.md)（第一轮，已完成）的纪律与模式。
+**状态**：**P0 / P1 / P2 / P3a 已完成，P3b 第一至第三批（leaf 服务 / save-banners + agent-admin / chat-choice + chat-sessions）已完成，P3b 的 `connection` 实测触发停止条件、留在门面（见 §6 记录），P4 已完成（组件簇 + 测试镜像），P5 第一批（`turn-stream.ts`）与第二批（`agent-bridge.ts`，1057 有效行、基线已收紧到实测，见 §8 停止说明）已完成；P5 余下（`tests/mock-agent.mjs`）与 P6 未开始**。承接 [bridge-split.md](./archive/bridge-split.md)（第一轮，已完成）的纪律与模式。
 **一句话**：把行数基线里**仍在增长**的存量文件按领域簇拆到 ≤1000 行并删除基线条目；功能面已封闭的文件继续锁着不动。
 
 > 写作约定：代码位置一律用「文件 + 符号名」，不写行号。**本文不锁定任何文件的当前行数**——正式执行前代码仍会变动，行数与符号清单在每个子步开工时以 HEAD 实测重新核对；本文锁定的只有「领域簇划分、归属、顺序、停止条件」。索引登记进 [docs/README.md](../README.md)，待办登记进 [docs/todo.md](../todo.md)。
@@ -208,6 +208,14 @@ impl 几乎全是纯函数 + 小类 + 一个自由函数分发器，按领域机
 5. `turn-burst.ts`：`TurnBurstMeter`，Host 4 项（`session` / `turnId` / `broadcast` / `noteBurst`），own `TurnTpsTracker` / seq / 推流节流；`observe` / `noteBreak` / `finalize` 逐字沿用原 `trackTps` / `pushLiveTps` / `finalizeTps` 的数值与顺序（`final` 帧仍先于 `turn/end`，约束 36 不变）。
 
 行为等价由三处守卫钉住：`closeTurn` / `settle` / `dispose` / `abortActiveSegment` 的 **clear 顺序**逐字保留（ambient wait → pending 缓冲 → hold）；`AmbientWaitService.begin` 把原 `awaitAmbient` 的「无活段 → 先清缓冲再 settle」拆成返回 `no-segment`、由门面紧接着 `settle`，调用序与帧序不变；`foldInto` / 段重放 / `startSegment` 的谓词全部改调两个服务的只读判定，无一处重算。测试侧只改导入路径（`clearAmbientState` / `hasPendingBackgroundWork` / `dispatchWithinWindows` 改从 `turn-facts.ts` 取），用例体零改动，全量 2767 例通过。
+
+**落地记录（`agent-bridge.ts`，一个提交）**：2214 → 1868 行（有效行 1220 → 1057），落成三个模块，公共导出面不变（`AgentBridge` 类与 `SHUTDOWN_BUDGET_MS` / `TEST_EXIT_GRACE_MS` 再导出）：
+
+1. `idle-release.ts`：`IdleReleaseService`，Host 7 项（`agentId` / `state` / `sessions` / `released` / `supportsLoad` / `work` / `release`）。own 空闲时钟、`hosted` 翻转、`defaultIdleTimeoutMs` 与全部谓词（`hasActiveWork` / `pendingPromptsOnServableSessions` / `hasOtherActiveWork` / `isQuiet` / `isDiscardable` / `hasActiveTurn` / `blocker` / `canReleaseForArchive`）。`AgentBridge` 保留 `touch` / `clearIdleTimer` 两个私有薄包装（调用点零改动）、5 个公开谓词委托（`hasOtherActiveWork` / `isDiscardable` / `hasActiveTurn` / `idleReleaseBlocker` / `canReleaseForArchive`）与 `releaseAll(reason, 'idle')` 接线。
+2. `permission-handler.ts`：`PermissionHandler`，Host 4 项（`sessionForAcp` / `sessionById` / `touch` / `agentRequest`）。own 审批窗口与模式、`answersInflight`、`handle`（原 `handlePermissionRequest` 全文逐字搬移，含 deadline / signal / ledger 结算顺序）、`expiredAskHost`、`respondQuestion`、`applyDeadlines`；`elicitationWindowMs` getter 供 `handleBridgeElicitationRequest` 读活窗口。门面只留 `handlePermissionRequest` / `respondCodebuddyQuestion` / `isAnswering` / `applyApprovalDeadlines` 薄委托与 `settlePermissions`（两个账本同属门面）。
+3. `turn-slot.ts`：`claimTurnSlot(session, turnSettleMs)` 纯函数（原 `claimTurn` 全文，含有界等待与 `busy` / `unsettled` 判定）。
+
+**停止说明（为什么不删条目）**：1057 有效行仍高于 1000，故基线由 1212 **收紧到 1057**（§2.1 的收紧动作），条目不能删。剩余的三个候选簇都越过「纯移动」的边：`handleSessionUpdate` 的事件分发是约束 23 / 29 的收口顺序本体；`releaseAll` / `parkSessions` / released 注册表承载约束 10 的「进程死亡 ≠ 会话销毁」与持久化时序；`armCancelFallback` / `finalizeTurn` 是强制定稿的两条受控路径之一。按 §2.3 的停止条件不强行拆，留待下一轮单独评估。
 
 ## 9. P6：UI 面（顺带拆，不急）
 

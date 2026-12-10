@@ -1,5 +1,5 @@
 {
-  "src/bridge/agent-bridge.ts": 1212,
+  "src/bridge/agent-bridge.ts": 1057,
   "src/bridge/manager.ts": 1282,
   "src/client/store.ts": 1061,
   "tests/acp-view.spec.ts": 1170,

@@ -22,7 +22,7 @@ ACP `session/request_permission` 原样映射：选项列表 / 名称 / 顺序 /
 
 ## 2. 路由：ledger 是唯一管线
 
-`AgentBridge.handlePermissionRequest` 对每一条询问建 `PermissionLedger` 条目（`auto` + `0` 的到达即收场除外，见 §2.1），随即用 `permissionRequestFrame` 广播一次 `permission/request`。条目同时保存 `view`（`PendingPermissionFields`），供重连重放（§2.2）；没有 view 的条目仍可被应答，只是无法重放。
+`PermissionHandler.handle`（`src/bridge/permission-handler.ts`，`AgentBridge.handlePermissionRequest` 薄委托）对每一条询问建 `PermissionLedger` 条目（`auto` + `0` 的到达即收场除外，见 §2.1），随即用 `permissionRequestFrame` 广播一次 `permission/request`。条目同时保存 `view`（`PendingPermissionFields`），供重连重放（§2.2）；没有 view 的条目仍可被应答，只是无法重放。
 
 **帧字段**：
 
@@ -77,7 +77,7 @@ ACP `session/request_permission` 原样映射：选项列表 / 名称 / 顺序 /
 
 `permission/request` **只在询问创建时广播一次**。之后才连上来的客户端（刷新页面、第二个标签页、SSE 断线重连）永远收不到它——而 ledger 条目（对话 dock 或设置页镜像）是它唯一的答案入口。OmniTerm dev 用 `PermissionManager::pending_events()` + 连接时的 `PermissionsSynced` 标记帧堵住同一个洞，本插件照做：
 
-- `AgentBridge.handlePermissionRequest` 建 ledger 条目时把**完整的 `PendingPermissionFields`**（`dshSessionId` / `toolCall` / `toolName` / `reason` / `options` / `timeoutMode` / `deadlineAt`）存进条目（`PermissionLedger.create` 第三参）；没有 view 的条目不参与重放——重放一张渲染不出来的卡比不重放更坏。
+- `PermissionHandler.handle` 建 ledger 条目时把**完整的 `PendingPermissionFields`**（`dshSessionId` / `toolCall` / `toolName` / `reason` / `options` / `timeoutMode` / `deadlineAt`）存进条目（`PermissionLedger.create` 第三参）；没有 view 的条目不参与重放——重放一张渲染不出来的卡比不重放更坏。
 - SSE 路由（`/api/acp/stream`，由 `src/sse-stream.ts` · `createAcpSseStreamController` 持有）在 `stream/open` 之后、**订阅之后**取快照重放（`permissionReplayFrames` → `permissionRequestFrame`）：订阅后取快照，期间广播的询问会同时以实时帧和快照帧到达，客户端按 requestId 幂等折叠；末尾附 `{ type: 'stream/epoch', epoch }` 标识当前宿主实例。插件卸载 / 重载时 `closeAll()` 主动关闭全部活跃 SSE 流（`ctx.connection.fetch.register` 卸载只删路由不关已打开响应，不主动关流会让旧流 `: keepalive` 把未刷新窗口一直钉在假绿灯「事件流已连接」上）。
 - 客户端 `AcpStreamClient`（`src/client/store/stream-client.ts`）在 `EventSource` 进入 `CLOSED`（2）时按退避调度重建；`AcpStore.resync()` 同时经 `/acp` RPC `pending/list` 对账（按 `pendingSyncSeq` 防在途 SSE 竞争覆盖），并在发现 RPC 返回的 `epoch` 领先于当前 SSE `sseEpoch` 时强制重连事件流。
 - **重放帧与实时帧逐字节一致**：`permissionRequestFrame` 是唯一 builder。`dshSessionId` 尤其不能丢——对话 dock 按它过滤，丢了这个字段，重连的客户端会**静默看不到**那张卡；`toolName` / `deadlineAt` 同理。
@@ -89,7 +89,7 @@ ACP `session/request_permission` 原样映射：选项列表 / 名称 / 顺序 /
 ### 2.3 取消、撤回与关闭顺序
 
 - **`session/cancel` 必须答复未决审批**：ACP 规范要求 client 发 `session/cancel` 后以 `cancelled` 答复所有未决 `session/request_permission`。`AgentBridge.cancel` 因此在通知之后 `settlePermissions(session)`——否则 agent 的工具调用会一直阻塞在一个永远不会到来的答复上，ledger 还会留着一张属于已结束回合的卡（人再去点它只会得到 `unknown_request`）。这与 OmniTerm `AcpClient::cancel` → `PermissionManager::cancel_all` 是同一条规则。`releaseAll` / `closeSession` 本来就 settle，`cancel` 是漏的那一条。测试：`tests/bridge.spec.ts` 的 "answers a pending permission with cancelled when the turn is cancelled"。
-- **ACP 请求的 `signal` 撤回**：`handlePermissionRequest` 监听请求自带的 `signal`（agent 撤回询问，或连接断开）。abort 时 `permissions.respond(requestId, { outcome: 'cancelled' })`，走正常的 `permission/resolved` 广播并把 listener 摘掉；答复之后再 abort 是 no-op，不会二次结算。测试：`tests/bridge.spec.ts` 的 "settles a signal-aborted ask as cancelled and drops its card" 与 "removes the abort listener once the ask is answered"。
+- **ACP 请求的 `signal` 撤回**：`PermissionHandler.handle` 监听请求自带的 `signal`（agent 撤回询问，或连接断开）。abort 时 `permissions.respond(requestId, { outcome: 'cancelled' })`，走正常的 `permission/resolved` 广播并把 listener 摘掉；答复之后再 abort 是 no-op，不会二次结算。测试：`tests/bridge.spec.ts` 的 "settles a signal-aborted ask as cancelled and drops its card" 与 "removes the abort listener once the ask is answered"。
 - **关闭先 settle，再等 `session/close`**：`closeSession` 在 await `session/close` **之前**调用 `settlePermissions`——agent 可能正阻塞在一个未答询问上，先答复它，关闭才不会被它无限期拖住。`session/close` 本身也不无限等：请求与 `SESSION_CLOSE_TIMEOUT_MS`（5s）race，输掉就把它留在原地，本地拆除照常完成——卡死的 agent 不能靠拖住关闭让 stop 或看门狗回收挂住。测试：`tests/bridge.spec.ts` 的 "settles outstanding asks before waiting for session/close"。
 
 ### 2.4 设置页热改一个窗口与一档到点行为
@@ -150,7 +150,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 
 `acp_delegate` 经 `acp` external leaf（宿主工具委派，[architecture.md §5](./architecture.md)）起的子会话**没有 `dshSessionId`**，对话审批卡不出现；走 `acp-local`（宿主具备 persistence/query 时的**唯一**形态，`continuableAvailable` 决定）的 local child 则有 DSH child Session id。两者都不能靠服务层代答——bridge 级 `auto` + `0` 到达即收场、根本不广播 `permission/request`，服务层拦不到。所以委派有自己的**会话级**策略，主会话审批一字不改。
 
-- **接缝**：`LiveSession.permissionPolicy?`（`{ mode, windowMs, preferOnce? }`，`src/bridge/live-session.ts`）只写在委派自己的 `sessionId` 上（`BridgeRpcService.setPermissionPolicy`，成功 claim turn 后、prompt 之前；无独立 RPC 面）。`handlePermissionRequest` 的两行读取原地改写为 `session.permissionPolicy?.mode ?? this.permissionTimeoutMode`（窗口同理），询问开始读一次；auto+0 分支、`deadlineAt`、帧、定时器全部复用现有路径。`announceExpiredAsk` 把 `session.permissionPolicy?.preferOnce === true` 传给 `pickAutoOption` 第二参。**bridge 级字段一个字节不碰**（`applyApprovalDeadlines` / `setApprovalDeadlines` 不动），非 A1 共用 bridge 也不串档。
+- **接缝**：`LiveSession.permissionPolicy?`（`{ mode, windowMs, preferOnce? }`，`src/bridge/live-session.ts`）只写在委派自己的 `sessionId` 上（`BridgeRpcService.setPermissionPolicy`，成功 claim turn 后、prompt 之前；无独立 RPC 面）。`PermissionHandler.handle` 的两行读取原地改写为 `session.permissionPolicy?.mode ?? this.permissionTimeoutMode`（窗口同理），询问开始读一次；auto+0 分支、`deadlineAt`、帧、定时器全部复用现有路径。`announceExpiredAsk` 把 `session.permissionPolicy?.preferOnce === true` 传给 `pickAutoOption` 第二参。**bridge 级字段一个字节不碰**（`applyApprovalDeadlines` / `setApprovalDeadlines` 不动），非 A1 共用 bridge 也不串档。
 - **恒 auto**（`delegate-service.ts` · `autoPolicyFor`）：策略恒为 `{auto, 0}`（非 A1 带 `preferOnce`），到达即代答，不建 ledger、不发帧，只留 `agent/notice` + `permission/expired`。权限档轴已退役（见 [retired.md](./retired.md)）：没有 abort / ask 选项，服务也不再自己答复 `permission/request` 帧（auto+0 由 bridge 就地收场）。
 - **计数来源**：服务只数 `permission/expired` 的 outcome（`selected` = 自动代答，其余 = 拒绝——仅当挑不出合法选项降级 abort 时非零）；**不数 `permission/resolved`**——它是每条结算的通用帧，数它会与 expired 双计。legacy 壳 footer 写「拒绝 N 个审批 / 自动代答 M 个」；native 壳无 footer，计数只留在结算事实里（宿主摘要不含）。
 - **`preferOnce` 是委派专属**：`pickAutoOption(options, preferOnce)` 第二参为真时改用 `DELEGATE_AUTO_KIND_PRIORITY`（`allow_once → allow_always → reject_once → reject_always`）；主会话 auto 档的 `AUTO_OPTION_KIND_PRIORITY`（`allow_always` 优先）一字不改。非 A1 委派用 `allow_once` 优先（`preferOnce = !isPerSessionAgent(agentId)`）：共用进程上 agent 对 `allow_always` 的记忆可能活过委派会话、间接放宽主会话后续审批，窄授权不会。**`allow_always` 的记忆作用域宿主无知识**——它属对端 agent 自治（agent 依赖，插件无法核实也无法约束），所以插件侧只保证自己不递出宽授权；A1 ephemeral 进程随 close 死亡、无泄漏，仍 `allow_always` 优先。「不放宽既有审批」只在插件侧成立，这是登记在案的结论。
@@ -201,9 +201,9 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 - **独立窗口** `elicitationTimeoutMs`（`0` = 不设限）；到期**先投递、后播报**，投递失败降级 `cancelled`（notice 绝不宣称一个 agent 没收到过的答案）。
 - **独立到期轴** `questionTimeoutMode: 'cancel' | 'first'`（默认 `cancel`）：`cancel` 结算 `cancelled` 并留一条 notice「cancelled, not answered for you」；`first` 发送第一项并点名。窗口为 `0` 时 `first` 不触发，设置页同屏提示。
 - **委派会话**没有人类可答：`cancel` 时到达即结算 `cancelled`（不猜），`first` 按同一规则代答；审计里 `answered` 与 `selected` 同计 autoAnswered，只有 `cancelled` 计 refused。
-- **答复入口唯一**：`AgentBridge.respondCodebuddyQuestion` → `answerCodebuddyQuestion`。`inflight` Set 是**唯一**互斥，在 `await` 前同步占位（ledger 条目在整个 await 期间都在，`has()` 挡不住双击），到期自动代答走同一个 `deliverStructuredAnswer` 共享它。交付失败**不结算**，条目保留可重试，错误回卡片。
+- **答复入口唯一**：`PermissionHandler.respondQuestion`（`AgentBridge.respondCodebuddyQuestion` 薄委托）→ `answerCodebuddyQuestion`。`inflight` Set 是**唯一**互斥，在 `await` 前同步占位（ledger 条目在整个 await 期间都在，`has()` 挡不住双击），到期自动代答走同一个 `deliverStructuredAnswer` 共享它。交付失败**不结算**，条目保留可重试，错误回卡片。
 - **作答在途时谁都不能改判**：`/acp` RPC 面对带 `questions` 的 ask 传 `optionId` → `bad_payload`（否则会当 `selected` 把 `allow` 发给 agent）；`isAnswering` 期间取消 → `unknown_request`（否则卡片消失说「取消」，agent 却按用户答案继续）。取消本身（无 `optionId`）合法，那是卡片的取消键。到期侧同理：`expireAsk` **入口**就对 `inflight` 判定，`cancel` 档与自动代答档都不覆盖在途作答；那一跳若因在途而空转，`armExpiry` 按 1 s 重挂同档位，避免条目永久停在倒计时。
-- **到期 host 面必须在 ledger 条目建好之后装配**（`AgentBridge.handlePermissionRequest` 里 `host: this.expiredAskHost(requestId)`）：`isPending`、`inflight` 互斥、`armExpiry` 的重挂全部靠它注入的 `requestId`，漏传则三者一起静默失效且没有任何报错——这是本功能最容易被构造顺序吃掉的一处。`settleExpiredAsk` 的两条到达路径没有 ledger 条目，必须保持无参。
+- **到期 host 面必须在 ledger 条目建好之后装配**（`PermissionHandler.handle` 里 `host: this.expiredAskHost(requestId)`）：`isPending`、`inflight` 互斥、`armExpiry` 的重挂全部靠它注入的 `requestId`，漏传则三者一起静默失效且没有任何报错——这是本功能最容易被构造顺序吃掉的一处。`settleExpiredAsk` 的两条到达路径没有 ledger 条目，必须保持无参。
 - `answers` 的键必须是本题的 `q_<i>` 或问题原文，且**每题都要答**（少答一题即 `undefined`）；`__proto__` / `constructor` / `prototype` 一律拒绝——题干来自 agent，同样过这道守卫。这是拦截注入的边界，不只是形状检查。
 - **未标记的值必须是该题自己的标签**；用户自己打的字只能以 `{ custom: "<text>" }` 上送（`PermissionAnswersInput` → 归一化成 `PermissionAnswers` 的纯字符串后才发给 agent），上限 `CODEBUDDY_QUESTION_LIMITS.custom`、去首尾空白后不能为空、**每题最多一段**、单选问不能同时带标签与自定义文本。CodeBuddy 自己的客户端就是 `answers = { q_0: "<typed>" }`，agent 端 `handleResolveInterruption` 只重映射键、值原样进 `askService.doneAsk`，所以这条通路是通的——**别再把「不做自由文本」当结论**（旧方案 §1.8 已作废，见 docs/plan/codebuddy-question-asks.md §10.5）。
 - 帧上新增可选字段 `askKind` / `questionTimeoutMode` / `autoOptionName` / `questions`（`permission/expired` 带 `askKind` / `reason`，后者的值是提问原文，因为 `permissionToolName` 只会说 `DeferExecuteTool`）；审批帧一个字段都不加。
@@ -216,13 +216,13 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 | 主题 | 位置 |
 |---|---|
 | 共享待答账本 | `src/impl/pending-request.ts` · `PendingRequestLedger` / `pendingReplayFrames` |
-| 权限请求处理 | `src/bridge/agent-bridge.ts` · `handlePermissionRequest`；`src/bridge/turn-facts.ts` · `permissionToolName`；`src/bridge/shape.ts` · `permissionAskReason` |
+| 权限请求处理 | `src/bridge/permission-handler.ts` · `PermissionHandler.handle`（`AgentBridge.handlePermissionRequest` 薄委托）；`src/bridge/turn-facts.ts` · `permissionToolName`；`src/bridge/shape.ts` · `permissionAskReason` |
 | 表单提问处理 | `src/bridge/elicitation-bridge.ts` · `handleBridgeElicitationRequest`；`src/impl/elicitation.ts` · `parseElicitationForm` / `validateElicitationOutcome` / `ElicitationLedger` / `elicitationRequestFrame` / `elicitationReplayFrames` |
 | 对话审批与表单卡 | `src/client/pending-dock.tsx` · `PendingDockShell` / `DeadlineBadge` / `useDeadlineClock`；`src/client/permission-dock.tsx` · `PermissionDock`；`src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/index.tsx` · `conversation.input.dock` 注册 |
 | 重连重放 | `src/impl.ts` · `permissionRequestFrame` / `permissionReplayFrames` / `elicitationRequestFrame` / `elicitationReplayFrames`；`src/index.ts` · `/api/acp/stream` |
 | 超时收场 | `src/bridge/expired-ask.ts` · `expireAsk` / `settleExpiredAsk` / `ExpiredAskInput`；`src/bridge/elicitation-bridge.ts` · `elicitationTimeoutMs` 到期逻辑；`src/impl.ts` · `pickAutoOption` / `pickQuestionDefault` |
 | 问题型 permission | `src/impl/permission.ts` · `permissionAskKind` / `AGY_QUESTION_TOOL_CALL_PREFIX`；`src/impl/codebuddy-ask.ts` · `codebuddyQuestionsOf` / `normalizeCodebuddyAnswers` / `pickCodebuddyDefault`；`src/bridge/question-ask.ts` · `questionAskKindOf` / `questionFormOf`；`src/bridge/codebuddy-ask.ts` · `answerCodebuddyQuestion` / `sendResolveInterruption`；`src/bridge/permission-ask.ts` · `buildPermissionAsk`；`src/protocol/ui.ts` · `QuestionTimeoutMode`；`src/client/permission-dock.tsx` · `PermissionAskCard`；`src/client/permission-question-card.tsx` · `PermissionQuestionCard`（结构化提问形态）；`src/bridge/expired-ask.ts` · `permissionChatLine` / `expiredChatLine` |
-| 期限与模式热改 | `src/bridge/settings-service.ts` · `approvalDeadlines` / `applyDeadlineTuning`；`src/bridge/agent-bridge.ts` · `applyApprovalDeadlines`；`src/impl.ts` · `validateApprovalDeadlines` / `validateApprovalDeadlineMs` / `validatePermissionTimeoutMode` / `validateQuestionTimeoutMode` |
+| 期限与模式热改 | `src/bridge/settings-service.ts` · `approvalDeadlines` / `applyDeadlineTuning`；`src/bridge/permission-handler.ts` · `PermissionHandler.applyDeadlines`（`AgentBridge.applyApprovalDeadlines` 薄委托）；`src/impl.ts` · `validateApprovalDeadlines` / `validateApprovalDeadlineMs` / `validatePermissionTimeoutMode` / `validateQuestionTimeoutMode` |
 | 期限 UI | `src/client/panel/approval-deadlines-card.tsx` · `ApprovalDeadlinesCard` / `DeadlineModeBlock` / `DeadlineSliderBlock` / `QuestionExpiryBlock`；`src/client/store.ts` · `setApprovalDeadline` / `setApprovalTimeoutMode` / `setQuestionTimeoutMode` / `resetApprovalDeadlines` |
 | fs 围栏 | `src/bridge/agent-bridge.ts` · `handleFsWrite` / `guardFsPath`；`src/impl.ts` · `resolveFsPath` |
 | 设置页镜像 | `src/client/panel/permission-mirror.tsx` · `permissionLedgerCard` / `PermissionMirrorCard` |

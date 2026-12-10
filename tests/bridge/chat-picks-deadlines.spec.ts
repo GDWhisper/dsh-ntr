@@ -31,7 +31,8 @@ describe('approval deadline persistence (isolated manager)', () => {
     // restarting anything — the whole point over an `agent/save`-style reload,
     // which would cost the user every running session.
     const tuningOf = (b: AgentBridge): { permissionTimeoutMs: number; elicitationTimeoutMs: number } =>
-      b as unknown as { permissionTimeoutMs: number; elicitationTimeoutMs: number }
+      // The windows live on the approval handler now; the bridge only delegates.
+    (b as unknown as { approvals: { permissionTimeoutMs: number; elicitationTimeoutMs: number } }).approvals
     const liveBridge = new AgentBridge({ ...def, id: 'live' }, pickHub, 500, () => { /* no manager behind it */ })
     ;(gm as unknown as { bridges: Map<string, AgentBridge> }).bridges.set('live', liveBridge)
     await gm.setApprovalDeadlines({ permissionTimeoutMs: 30_000, elicitationTimeoutMs: 0, mode: 'auto' })
@@ -45,7 +46,7 @@ describe('approval deadline persistence (isolated manager)', () => {
     expect(tuningOf(liveBridge).permissionTimeoutMs).toBe(30_000)
     expect(tuningOf(liveBridge).elicitationTimeoutMs).toBe(0)
     // The mode reaches the live bridge too — it decides what an expiry DOES.
-    expect((liveBridge as unknown as { permissionTimeoutMode: string }).permissionTimeoutMode).toBe('auto')
+    expect((liveBridge as unknown as { approvals: { permissionTimeoutMode: string } }).approvals.permissionTimeoutMode).toBe('auto')
 
     // Persisted: a host restart comes back on the value the user picked, not the
     // deployment baseline. The host entry re-declares the patch file's baseline
@@ -194,13 +195,13 @@ describe('approval deadline persistence (isolated manager)', () => {
     await gm.setApprovalDeadlines({ questionTimeoutMode: 'first' })
     expect(gm.approvalDeadlines().questionTimeoutMode).toBe('first')
     expect(readDeadlines(storage)).toEqual({ questionTimeoutMode: 'first' })
-    expect((liveBridge as unknown as { questionTimeoutMode: string }).questionTimeoutMode).toBe('first')
+    expect((liveBridge as unknown as { approvals: { questionTimeoutMode: string } }).approvals.questionTimeoutMode).toBe('first')
 
     // Returning to the default `cancel` omits the key from disk instead of writing a phantom override.
     await gm.setApprovalDeadlines({ questionTimeoutMode: 'cancel' })
     expect(gm.approvalDeadlines().questionTimeoutMode).toBe('cancel')
     expect(readDeadlines(storage)).toBeUndefined()
-    expect((liveBridge as unknown as { questionTimeoutMode: string }).questionTimeoutMode).toBe('cancel')
+    expect((liveBridge as unknown as { approvals: { questionTimeoutMode: string } }).approvals.questionTimeoutMode).toBe('cancel')
 
     // `reset` restores `cancel` too.
     await gm.setApprovalDeadlines({ questionTimeoutMode: 'first' })
