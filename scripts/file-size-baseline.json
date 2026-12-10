@@ -3,6 +3,5 @@
   "src/bridge/manager.ts": 1282,
   "src/client/store.ts": 1061,
   "tests/acp-view.spec.ts": 1170,
-  "tests/mock-agent.mjs": 1110,
   "tests/update.spec.ts": 1166
 }

@@ -1,6 +1,6 @@
 # 巨型文件拆分计划（第二轮：三件套 / 设置页 / 协议覆盖 / UI 面）
 
-**状态**：**P0 / P1 / P2 / P3a 已完成，P3b 第一至第三批（leaf 服务 / save-banners + agent-admin / chat-choice + chat-sessions）已完成，P3b 的 `connection` 实测触发停止条件、留在门面（见 §6 记录），P4 已完成（组件簇 + 测试镜像），P5 第一批（`turn-stream.ts`）与第二批（`agent-bridge.ts`，1057 有效行、基线已收紧到实测，见 §8 停止说明）已完成；P5 余下（`tests/mock-agent.mjs`）与 P6 未开始**。承接 [bridge-split.md](./archive/bridge-split.md)（第一轮，已完成）的纪律与模式。
+**状态**：**P0 / P1 / P2 / P3a 已完成，P3b 第一至第三批（leaf 服务 / save-banners + agent-admin / chat-choice + chat-sessions）已完成，P3b 的 `connection` 实测触发停止条件、留在门面（见 §6 记录），P4 已完成（组件簇 + 测试镜像），P5 第一批（`turn-stream.ts`）与第二批（`agent-bridge.ts`，1057 有效行、基线已收紧到实测，见 §8 停止说明）已完成；P5 第三批（`tests/mock-agent.mjs`）已完成（994 有效行，基线条目已删）；P6 未开始**。承接 [bridge-split.md](./archive/bridge-split.md)（第一轮，已完成）的纪律与模式。
 **一句话**：把行数基线里**仍在增长**的存量文件按领域簇拆到 ≤1000 行并删除基线条目；功能面已封闭的文件继续锁着不动。
 
 > 写作约定：代码位置一律用「文件 + 符号名」，不写行号。**本文不锁定任何文件的当前行数**——正式执行前代码仍会变动，行数与符号清单在每个子步开工时以 HEAD 实测重新核对；本文锁定的只有「领域簇划分、归属、顺序、停止条件」。索引登记进 [docs/README.md](../README.md)，待办登记进 [docs/todo.md](../todo.md)。
@@ -216,6 +216,13 @@ impl 几乎全是纯函数 + 小类 + 一个自由函数分发器，按领域机
 3. `turn-slot.ts`：`claimTurnSlot(session, turnSettleMs)` 纯函数（原 `claimTurn` 全文，含有界等待与 `busy` / `unsettled` 判定）。
 
 **停止说明（为什么不删条目）**：1057 有效行仍高于 1000，故基线由 1212 **收紧到 1057**（§2.1 的收紧动作），条目不能删。剩余的三个候选簇都越过「纯移动」的边：`handleSessionUpdate` 的事件分发是约束 23 / 29 的收口顺序本体；`releaseAll` / `parkSessions` / released 注册表承载约束 10 的「进程死亡 ≠ 会话销毁」与持久化时序；`armCancelFallback` / `finalizeTurn` 是强制定稿的两条受控路径之一。按 §2.3 的停止条件不强行拆，留待下一轮单独评估。
+
+**落地记录（`tests/mock-agent.mjs`，一个提交）**：1758 → 1570 行（有效行 1110 → 994，基线条目已删），落成两个叶子模块，脚本行为与全部场景标记不变：
+
+1. `tests/mock-agent/env.mjs`：全部环境开关（`MOCK_SINGLE_SESSION` / `MOCK_LOAD_DELAY_MS` / `MOCK_LOAD_REPLAY_DISPATCH` / `MOCK_CANCEL_ANSWER_DELAY_MS` / `MOCK_MODEL` / `MOCK_QODER_MODEL_CATEGORY` / `MOCK_PLAIN_MODEL_CHOICE` / `MOCK_MODEL_THOUGHT_SETS` / `MOCK_MODE_OPTION` / `MOCK_FIRST_MODE` / `MOCK_LONG_TOOL_TITLE` 及其派生常量）与 `mockConfigOptions`（可发布的模型 / 思考等级 / 布尔开关目录）。每个开关仍 DEFAULT OFF，未设置的测试输出逐字节不变。
+2. `tests/mock-agent/state.mjs`：共享可变容器（`sessions` / `evicted` / `cancelled` / `cancelWaiters` / `cancelCleanupUntil`）与五个小助手（`sleep` / `cancelPromise` / `fireCancel` / `evictForNewSession` / `mockModes`）。`let` 计数器（`quietDrainId` / `counter`）留在入口文件——ES 模块的导入绑定只读，不能跨模块重新赋值。
+
+入口文件保留 `app` 的请求接线与整段 `session/prompt` 场景脚本（约 1000 行）：把它再拆成 `scenarios.mjs` 需要把场景脚本对共享状态与 20+ 局部变量的闭包改成显式参数，风险高而收益只是行数，故本批止步于此（`check:size` 已 ≤1000、条目已删）。验证：`tests/bridge/` 全量真实子进程跑通，44 + 61 例定向复跑；`node --check` 两个新文件通过。
 
 ## 9. P6：UI 面（顺带拆，不急）
 
