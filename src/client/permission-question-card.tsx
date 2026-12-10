@@ -4,7 +4,7 @@
  * WHY it is not just "options as buttons": on this wire the approval options are
  * Allow / Always Allow / Reject and NONE of them is an answer — the choices live
  * in `permission.questions`, and the answer leaves over a private extension
- * method (`docs/plan/codebuddy-question-asks.md` §2.3). Rendering the approval
+ * method (`docs/plan/archive/codebuddy-question-asks.md` §2.3). Rendering the approval
  * options here is exactly the bug this card exists to fix.
  *
  * Interaction rules, and why:
@@ -25,7 +25,7 @@
  * - No Enter / Escape handlers: the composer owns its keyboard.
  */
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { PermissionAnswerCustom, PermissionAnswersInput } from '../protocol.ts'
 import { DeadlineBadge } from './pending-dock.tsx'
 import type { AcpStore, PendingPermission } from './store.ts'
@@ -132,6 +132,13 @@ export function PermissionQuestionCard({ acp, permission, now }: PermissionQuest
   const [step, setStep] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  // Same gesture as the elicitation form card (`ElicitationAskCard`): the toggle
+  // rides in the head row, so folding the card costs the dock no extra row. The
+  // body stays mounted (`hidden`, never unmounted), so the page position and the
+  // typed drafts survive the round trip. Collapsing is view-only and lives in
+  // this mount: a refresh, or a newly arrived ask (its own card), starts open.
+  const [collapsed, setCollapsed] = useState(false)
+  const bodyId = useId()
   const expiry = questionExpiryLabel(acp, permission)
   const paged = questions.length > 1
   const lastStep = Math.max(0, questions.length - 1)
@@ -194,103 +201,117 @@ export function PermissionQuestionCard({ acp, permission, now }: PermissionQuest
           {headLabel}
         </span>
         <DeadlineBadge acp={acp} deadlineAt={permission.deadlineAt} now={now} mode="auto" />
-      </div>
-      {questions.map((question, index) => {
-        if (paged && index !== safeStep) return null
-        const draft = draftOf(drafts, index)
-        return (
-          <div key={`${String(index)}:${question.question}`} className="ntr-question-block">
-            {paged && (
-              <div className="ntr-question-index">
-                {acp.label(`第 ${String(index + 1)} / ${String(questions.length)} 题`, `Question ${String(index + 1)} of ${String(questions.length)}`)}
-              </div>
-            )}
-            <div className="ntr-question-title">
-              {question.header !== undefined && <span className="ntr-question-header">{question.header}</span>}
-              {question.question}
-            </div>
-            <div className="ntr-question-options">
-              {question.options.map((option, optionIndex) => {
-                const picked = draft.labels.includes(option.label)
-                return (
-                  <button
-                    // Index in the key: two options may legitimately share a
-                    // label (or be truncated to one), and a duplicate key would
-                    // make React reuse the wrong button's state.
-                    key={`${String(optionIndex)}:${option.label}`}
-                    type="button"
-                    className={`ntr-question-option${picked ? ' is-picked' : ''}`}
-                    disabled={busy}
-                    aria-pressed={question.multiSelect === true ? picked : undefined}
-                    onClick={() => { choose(index, option.label, question.multiSelect === true) }}
-                  >
-                    <span className="ntr-question-option-label">{option.label}</span>
-                    {option.description !== undefined && (
-                      <span className="ntr-question-option-desc">{option.description}</span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-            <label className="ntr-question-custom">
-              <span className="ntr-question-custom-label">
-                {acp.label('其他（自定义输入）', 'Other (custom answer)')}
-              </span>
-              <input
-                type="text"
-                className="ntr-question-input"
-                value={draft.custom}
-                disabled={busy}
-                placeholder={acp.label('可在此输入自定义回答…', 'Type your own answer…')}
-                onChange={event => { type(index, event.target.value, question.multiSelect === true) }}
-              />
-            </label>
-          </div>
-        )
-      })}
-      <div className="ntr-permission-actions is-question">
-        {paged && (
-          <div className="ntr-question-nav">
-            <button
-              type="button"
-              className="ntr-question-nav-btn"
-              disabled={busy || safeStep === 0}
-              onClick={() => { setStep(safeStep - 1) }}
-            >
-              {acp.label('上一题', 'Previous')}
-            </button>
-            <button
-              type="button"
-              className="ntr-question-nav-btn"
-              disabled={busy || safeStep >= lastStep}
-              onClick={() => { setStep(safeStep + 1) }}
-            >
-              {acp.label('下一题', 'Next')}
-            </button>
-          </div>
-        )}
-        {mustSubmit && (
-          <button
-            type="button"
-            className="ntr-question-submit"
-            disabled={busy || !complete}
-            onClick={() => { submit(questionAnswersOf(questions, drafts)) }}
-          >
-            {busy ? acp.label('提交中…', 'Submitting…') : acp.label('提交', 'Submit')}
-          </button>
-        )}
         <button
           type="button"
-          className="ntr-permission-cancel"
-          disabled={busy}
-          title={acp.label('取消这次提问（不选择任何选项）', 'Cancel this question without choosing an option')}
-          onClick={cancel}
+          className="ntr-question-collapse"
+          aria-expanded={!collapsed}
+          aria-controls={bodyId}
+          title={collapsed
+            ? acp.label('展开提问卡继续作答', 'Expand the question card to answer')
+            : acp.label('收起提问卡，避免遮挡聊天内容', 'Collapse the question card so it stops covering the chat')}
+          onClick={() => { setCollapsed(value => !value) }}
         >
-          {acp.label('取消', 'Cancel')}
+          {collapsed ? acp.label('展开', 'Expand') : acp.label('收起', 'Collapse')}
         </button>
       </div>
-      {expiry !== undefined && <div className="ntr-permission-expiry">{expiry}</div>}
-      {error !== undefined && <div className="ntr-permission-error" role="alert">{error}</div>}
+      <div className="ntr-question-body" id={bodyId} hidden={collapsed}>
+        {questions.map((question, index) => {
+          if (paged && index !== safeStep) return null
+          const draft = draftOf(drafts, index)
+          return (
+            <div key={`${String(index)}:${question.question}`} className="ntr-question-block">
+              {paged && (
+                <div className="ntr-question-index">
+                  {acp.label(`第 ${String(index + 1)} / ${String(questions.length)} 题`, `Question ${String(index + 1)} of ${String(questions.length)}`)}
+                </div>
+              )}
+              <div className="ntr-question-title">
+                {question.header !== undefined && <span className="ntr-question-header">{question.header}</span>}
+                {question.question}
+              </div>
+              <div className="ntr-question-options">
+                {question.options.map((option, optionIndex) => {
+                  const picked = draft.labels.includes(option.label)
+                  return (
+                    <button
+                      // Index in the key: two options may legitimately share a
+                      // label (or be truncated to one), and a duplicate key would
+                      // make React reuse the wrong button's state.
+                      key={`${String(optionIndex)}:${option.label}`}
+                      type="button"
+                      className={`ntr-question-option${picked ? ' is-picked' : ''}`}
+                      disabled={busy}
+                      aria-pressed={question.multiSelect === true ? picked : undefined}
+                      onClick={() => { choose(index, option.label, question.multiSelect === true) }}
+                    >
+                      <span className="ntr-question-option-label">{option.label}</span>
+                      {option.description !== undefined && (
+                        <span className="ntr-question-option-desc">{option.description}</span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+              <label className="ntr-question-custom">
+                <span className="ntr-question-custom-label">
+                  {acp.label('其他（自定义输入）', 'Other (custom answer)')}
+                </span>
+                <input
+                  type="text"
+                  className="ntr-question-input"
+                  value={draft.custom}
+                  disabled={busy}
+                  placeholder={acp.label('可在此输入自定义回答…', 'Type your own answer…')}
+                  onChange={event => { type(index, event.target.value, question.multiSelect === true) }}
+                />
+              </label>
+            </div>
+          )
+        })}
+        <div className="ntr-permission-actions is-question">
+          {paged && (
+            <div className="ntr-question-nav">
+              <button
+                type="button"
+                className="ntr-question-nav-btn"
+                disabled={busy || safeStep === 0}
+                onClick={() => { setStep(safeStep - 1) }}
+              >
+                {acp.label('上一题', 'Previous')}
+              </button>
+              <button
+                type="button"
+                className="ntr-question-nav-btn"
+                disabled={busy || safeStep >= lastStep}
+                onClick={() => { setStep(safeStep + 1) }}
+              >
+                {acp.label('下一题', 'Next')}
+              </button>
+            </div>
+          )}
+          {mustSubmit && (
+            <button
+              type="button"
+              className="ntr-question-submit"
+              disabled={busy || !complete}
+              onClick={() => { submit(questionAnswersOf(questions, drafts)) }}
+            >
+              {busy ? acp.label('提交中…', 'Submitting…') : acp.label('提交', 'Submit')}
+            </button>
+          )}
+          <button
+            type="button"
+            className="ntr-permission-cancel"
+            disabled={busy}
+            title={acp.label('取消这次提问（不选择任何选项）', 'Cancel this question without choosing an option')}
+            onClick={cancel}
+          >
+            {acp.label('取消', 'Cancel')}
+          </button>
+        </div>
+        {expiry !== undefined && <div className="ntr-permission-expiry">{expiry}</div>}
+        {error !== undefined && <div className="ntr-permission-error" role="alert">{error}</div>}
+      </div>
     </div>
   )
 }

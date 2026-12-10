@@ -63,6 +63,8 @@ describe('PermissionDock', () => {
     expect(container.querySelector('.ntr-permission-actions.is-question')).toBeTruthy()
     expect(screen.getByText('On expiry, “Blue/Green” is sent for you')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    // The flat question (no `questions`) is one row of answers: no fold gesture.
+    expect(screen.queryByRole('button', { name: 'Collapse' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Canary' }))
     expect(respond).toHaveBeenCalledWith('req-q1', 'opt-2')
@@ -146,5 +148,8 @@ describe('PermissionDock', () => {
     expect(screen.getByText('src/app.ts')).toBeTruthy()
     expect(container.querySelector('.ntr-permission-card.is-question')).toBeNull()
     expect(container.querySelector('.ntr-permission-actions.is-question')).toBeNull()
+    // Approvals are one row already, and folding one would hide the decision:
+    // the collapse gesture is a question-card affordance only.
+    expect(screen.queryByRole('button', { name: 'Collapse' })).toBeNull()
   })
 })

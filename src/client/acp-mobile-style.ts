@@ -84,6 +84,7 @@ html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-elicit-dock { max
   .ntr-nselect-action { min-height: 36px; }
   .ntr-permission-option,
   .ntr-permission-cancel,
+  .ntr-question-collapse,
   .ntr-elicit-option,
   .ntr-elicit-submit,
   .ntr-elicit-secondary,

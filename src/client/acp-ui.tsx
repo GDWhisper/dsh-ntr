@@ -1026,6 +1026,13 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
    they get their own list: full-width rows, one per label, description under it.
    The dock above already caps the height and scrolls; a card must not scroll on
    its own or the submit button would sit outside the visible area. */
+/* The card folds to its head row (ntr-question-collapse in the head): the body
+   stays mounted and is only hidden, so paging position and drafts survive. */
+.ntr-question-body { display: flex; flex-direction: column; gap: 6px; }
+.ntr-question-body[hidden] { display: none; }
+.ntr-question-collapse { flex: none; white-space: nowrap; margin-left: auto; font: inherit; font-size: 11.5px; line-height: 1.4; padding: 1px 8px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: var(--dsw-alias-label-secondary, #6b7280); cursor: pointer; }
+.ntr-question-collapse:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #0000000d); color: var(--dsw-alias-label-primary, inherit); }
+.ntr-question-collapse:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 2px; }
 .ntr-question-block { display: flex; flex-direction: column; gap: 4px; }
 .ntr-question-index { font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); }
 .ntr-question-title { font-size: 12px; line-height: 1.5; word-break: break-word; }

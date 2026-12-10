@@ -181,6 +181,48 @@ describe('PermissionQuestionCard', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })) })
     expect(acp.respondPermission).toHaveBeenCalledWith('req-q')
   })
+
+  it('folds to its head row on request and comes back with page and drafts intact', async () => {
+    const acp = fakeStore()
+    const permission = ask({
+      deadlineAt: Date.now() + 60_000,
+      questions: [
+        { question: 'First?', options: [{ label: 'A' }, { label: 'B' }] },
+        { question: 'Second?', options: [{ label: 'C' }, { label: 'D' }] },
+      ],
+    })
+    const { container } = render(createElement(PermissionQuestionCard, { acp, permission, now: Date.now() }))
+    // A tall question card covers the transcript; the same quiet gesture agy's
+    // form card offers must fold it to one line.
+    const body = (): HTMLElement => document.querySelector('.ntr-question-body') as HTMLElement
+    const toggle = screen.getByRole('button', { name: 'Collapse' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-controls')).toBe(body().id)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'B' })) })
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText('Type your own answer…'), { target: { value: 'my own' } })
+    })
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    await act(async () => { fireEvent.click(toggle) })
+    // Hidden, never unmounted: folding submits nothing and throws nothing away.
+    expect(body().hidden).toBe(true)
+    expect(acp.respondPermission).not.toHaveBeenCalled()
+    // The countdown sits in the head, outside the folded body: the fact the user
+    // would lose by staying collapsed must stay visible.
+    const deadline = container.querySelector('.ntr-permission-deadline')
+    expect(deadline).toBeTruthy()
+    expect(deadline?.closest('.ntr-question-body')).toBeNull()
+    const expand = screen.getByRole('button', { name: 'Expand' })
+    expect(expand.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => { fireEvent.click(expand) })
+    expect(body().hidden).toBe(false)
+    expect(screen.getByRole('button', { name: 'Collapse' }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    expect((screen.getByPlaceholderText('Type your own answer…') as HTMLInputElement).value).toBe('my own')
+    // The pick on page one survived too, not just the typed draft.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous' })) })
+    expect(screen.getByRole('button', { name: 'B' }).className).toContain('is-picked')
+  })
 })
 
 describe('PermissionDock routes a structured question to the form card', () => {
@@ -197,6 +239,8 @@ describe('PermissionDock routes a structured question to the form card', () => {
     const { container } = render(createElement(PermissionDock, { acp, sessionId: 'chat-1' }))
     expect(container.querySelector('.ntr-question-options')).toBeTruthy()
     expect(screen.queryByText('Always Allow')).toBeNull()
+    // The fold gesture belongs to the structured question card, not the dock.
+    expect(screen.getByRole('button', { name: 'Collapse' })).toBeTruthy()
   })
 })
 
