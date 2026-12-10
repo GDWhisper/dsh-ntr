@@ -1,3 +1,5 @@
+import { normalizePlanEntries } from '../protocol/plan.ts'
+
 /**
  * Pure presentation parser for `dsh_ntr__acp_tool_call` cards rendered inside
  * the host Chat timeline (`tool.call.toolview`).
@@ -125,6 +127,9 @@ const TOOL_CATEGORY_MAP: Readonly<Record<string, AcpToolCategory>> = {
   subagent: 'subagent',
   todowrite: 'plan',
   todo_write: 'plan',
+  write_todos: 'plan',
+  update_plan: 'plan',
+  update_steps: 'plan',
 }
 
 const CATEGORY_TITLES: Readonly<Record<AcpToolCategory, { zh: string; en: string }>> = {
@@ -347,6 +352,27 @@ function deriveInputText(category: AcpToolCategory, env: ParsedEnvelope): string
   return undefined
 }
 
+function derivePlanSummary(rawInput: unknown): string | undefined {
+  if (!isRecord(rawInput)) return undefined
+  const rawList = Array.isArray(rawInput.steps)
+    ? rawInput.steps
+    : Array.isArray(rawInput.todos)
+      ? rawInput.todos
+      : Array.isArray(rawInput.plan)
+        ? rawInput.plan
+        : undefined
+  if (rawList === undefined) return undefined
+  const entries = normalizePlanEntries(rawList)
+  if (entries.length === 0) return undefined
+  const done = entries.filter(e => e.status === 'completed').length
+  const active = entries.find(e => e.status === 'in_progress')
+  return active !== undefined
+    ? `${String(done)}/${String(entries.length)} · ${firstLine(active.content)}`
+    : `${String(done)}/${String(entries.length)}`
+}
+
+const GENERIC_PLAN_DESCRIPTION = /^(?:run\s+)?(?:update[_\s-]?steps|update[_\s-]?plan|todo[_\s-]?write|write[_\s-]?todos)$/i
+
 function deriveSummary(
   category: AcpToolCategory,
   env: ParsedEnvelope,
@@ -355,6 +381,10 @@ function deriveSummary(
   home: string | undefined,
 ): string {
   const isFileOp = FILE_CATEGORIES.has(category)
+  if (category === 'plan' && (env.description === undefined || GENERIC_PLAN_DESCRIPTION.test(env.description.trim()))) {
+    const planSummary = derivePlanSummary(env.rawInput)
+    if (planSummary !== undefined) return planSummary
+  }
   if (env.description !== undefined) {
     const line = firstLine(env.description)
     if (!isFileOp) return line

@@ -492,6 +492,10 @@ export class AgentBridge {
    */
   beginTurn(session: LiveSession): () => void {
     const slot = beginTurnSlot(session)
+    if (session.plan !== undefined && session.plan.every(e => e.status === 'completed')) {
+      session.plan = undefined
+      this.publishMeta(session)
+    }
     this.touch()
     return () => {
       // Identity- and generation-guarded: only THIS turn's settler may release
@@ -1510,6 +1514,8 @@ export class AgentBridge {
       session.orphanPromptTurnSeq = undefined
       session.reclaimedTurnSeq = undefined
       session.activeToolCalls.clear()
+      session.plan = undefined
+      session.planToolCallIds?.clear()
       clearAmbientState(session)
       session.lastAgentActivityAt = Date.now()
       this.openSettleGate(session)

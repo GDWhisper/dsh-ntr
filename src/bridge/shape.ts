@@ -1,6 +1,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
 import { usableConfigOptions } from '../impl.ts'
 import type { AcpReleaseCause, AgentRefusalDetail, ChatSessionForkInfo, SessionView } from '../protocol.ts'
+import { extractPlanFromToolUpdate, normalizePlanEntries } from '../protocol.ts'
 import { mergeUsageSample } from '../usage.ts'
 import type { PersistedChatSession } from './types.ts'
 import { codebuddyMetaOf, permissionToolName } from './turn-stream.ts'
@@ -315,9 +316,24 @@ export function applyDerivedSessionUpdate(
       if (agentId !== undefined) onCommands?.(agentId, commands)
       break
     }
-    case 'plan':
-      session.plan = update.entries
+    case 'plan': {
+      const raw = update as unknown as Record<string, unknown>
+      if (codebuddyMetaOf(raw)?.parentToolCallId !== undefined) break
+      session.plan = normalizePlanEntries(update.entries)
       break
+    }
+    case 'tool_call':
+    case 'tool_call_update': {
+      const raw = update as unknown as Record<string, unknown>
+      if (codebuddyMetaOf(raw)?.parentToolCallId !== undefined) break
+      const callId = typeof raw.toolCallId === 'string' ? raw.toolCallId.trim() : ''
+      const known = callId !== '' && session.planToolCallIds?.has(callId) === true
+      const extracted = extractPlanFromToolUpdate(raw, known)
+      if (extracted === undefined) break
+      if (callId !== '') (session.planToolCallIds ??= new Set()).add(callId)
+      if (extracted.entries !== undefined) session.plan = extracted.entries
+      break
+    }
     case 'usage_update':
       // A cost-only tick (CodeBuddy's team member) must not erase the reading.
       session.usage = mergeUsageSample(session.usage, update)

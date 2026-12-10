@@ -19,6 +19,7 @@ import { LiveToolCallIndex } from "./store/live-tools.ts"
 import { DEFAULT_KNOWN_PRESETS } from "./store/presets.ts"
 import type { Block } from "./store/blocks.ts"
 import { foldUpdate, releaseDetailsFromEvent, sameUsage, usageFromUpdate, usageOfBatch, withSessionModes, withSessionReleased, withSessionUsage, type ReleaseDetails } from "./store/blocks.ts"
+import { planOfBatch, withLiveSessionPlan, withSessionPlan } from "./store/plan.ts"
 import type { ChatForkOutcome } from "./store/fork.ts"
 import { reduceElicitationEvent } from "./store/elicitation.ts"
 import { removePendingRequest, syncPendingRequests, upsertPendingRequest } from "./store/pending.ts"
@@ -320,6 +321,7 @@ export class AcpStore {
     }
     let chatTranscripts = this.state.chatTranscripts
     let chatSessions = this.state.chatSessions
+    let sessions = this.state.sessions
     let subagentDetails = this.state.subagentDetails
     let blocksChanged = false
     let liveToolsChanged = false
@@ -340,6 +342,8 @@ export class AcpStore {
       // refresh when some other RPC re-reads the session.
       const usage = usageOfBatch(items)
       if (usage !== undefined) chatSessions = withSessionUsage(chatSessions, sessionId, usage)
+      const plan = planOfBatch(items, sessionId, this.liveToolIndex)
+      if (plan !== undefined) { chatSessions = withSessionPlan(chatSessions, sessionId, plan); sessions = withLiveSessionPlan(sessions, sessionId, plan) }
       // The observed transcript folds every frame (a watched session's cards
       // and prose); blocks are copied only when something actually changed, so
       // a usage-only tick costs one record object, not a re-render payload.
@@ -376,6 +380,7 @@ export class AcpStore {
     const patch: Partial<UiState> = {}
     if (chatTranscripts !== this.state.chatTranscripts) patch.chatTranscripts = chatTranscripts
     if (chatSessions !== this.state.chatSessions) patch.chatSessions = chatSessions
+    if (sessions !== this.state.sessions) patch.sessions = sessions
     if (subagentDetails !== this.state.subagentDetails) patch.subagentDetails = subagentDetails
     if (blocksChanged) patch.blocks = [...this.state.blocks]
     if (Object.keys(patch).length > 0 || liveToolsChanged) this.mutate(patch)
@@ -1253,6 +1258,7 @@ export class AcpStore {
           : this.state.sessions
         let chatSessions = withSessionUsage(this.state.chatSessions, event.sessionId, event.session.usage)
         chatSessions = withSessionModes(chatSessions, event.sessionId, event.session.modes)
+        chatSessions = withSessionPlan(chatSessions, event.sessionId, event.session.plan)
         this.mutate({
           sessions,
           ...(chatSessions === this.state.chatSessions ? {} : { chatSessions }),
@@ -1370,7 +1376,8 @@ export class AcpStore {
         // and the tag's halo read that row, and nothing else re-reads it until
         // a turn settles — a resume would leave the banner claiming a parked
         // process that is already back.
-        const chatSessions = withSessionReleased(this.state.chatSessions, event.sessionId, false)
+        let chatSessions = withSessionReleased(this.state.chatSessions, event.sessionId, false)
+        chatSessions = withSessionPlan(chatSessions, event.sessionId, undefined)
         this.mutate({
           sessions,
           ...(chatSessions === this.state.chatSessions ? {} : { chatSessions }),
