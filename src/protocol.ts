@@ -199,6 +199,7 @@ export type {
   SessionTitlePrefixSetPayload,
   AcpHostMcpServerSummary,
   AcpSharedMcpSettings,
+  NativeToolsPresetId,
   SharedMcpResult,
   SharedMcpSetPayload,
   SkillsMcpResult,
@@ -208,6 +209,9 @@ export type {
 } from './protocol/ui.ts'
 
 export {
+  ACP_CREATOR_PRESET_ID,
+  ACP_PRESET_ID,
+  ACP_PRESET_NATIVE_TOOLS,
   DEFAULT_DELEGATE_CONTINUABLE,
   DEFAULT_DELEGATE_GUIDANCE,
   DEFAULT_IDLE_TIMEOUT_MS,
@@ -220,7 +224,12 @@ export {
   DELEGATE_TIMEOUT_MAX_MS,
   DELEGATE_TIMEOUT_MIN_MS,
   IDLE_RELEASE_MS,
+  NATIVE_TOOLS_PRESET_IDS,
   SESSION_TITLE_PREFIX,
+  isAcpPreset,
+  isNativeToolsPresetId,
+  nativeToolsForAcpPreset,
+  nativeToolsMcpServerName,
 } from './protocol/ui.ts'
 
 export type {

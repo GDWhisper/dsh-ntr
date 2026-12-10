@@ -28,9 +28,9 @@
  * That interruption is exactly what step 2 exists to avoid.
  */
 import { sessionAgentPreset } from '../impl.ts'
+import { isAcpPreset } from '../protocol.ts'
 import type { InteropCallerAgentLike, InteropInboxMessageLike } from './interop-mcp-access.ts'
 import { localChildRegistry } from './registries.ts'
-import { ACP_PRESET_ID } from './state-paths.ts'
 
 export interface ExtractedSettledContent {
   readonly stopReason: string
@@ -118,7 +118,7 @@ export class SettlementDeferral {
     // first turn (`agent-preset/locked` afterwards), and `SessionLogLike` folds
     // `agent-preset/selected` over the creation header, so that pre-first-turn
     // choice is what this read sees.
-    if (sessionAgentPreset(agent.session) !== ACP_PRESET_ID) return
+    if (!isAcpPreset(sessionAgentPreset(agent.session))) return
     const rootRunning = agent.status === 'running' || this.host.isTurnActive(agent.id)
     if (!rootRunning) return
     if (!agent.inbox.remove(message.id)) return

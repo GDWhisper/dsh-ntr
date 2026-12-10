@@ -232,7 +232,11 @@ export class BridgeRegistryService {
     if (session.dshSessionId !== undefined) {
       const scope: BridgeScope = session.delegatedChild === true || localChildRegistry().has(session.dshSessionId)
         ? { kind: 'child', dshSessionId: session.dshSessionId }
-        : { kind: 'chat', dshSessionId: session.dshSessionId }
+        : {
+          kind: 'chat',
+          dshSessionId: session.dshSessionId,
+          ...(session.nativeToolsPresets?.length ? { nativeTools: session.nativeToolsPresets } : {}),
+        }
       return this.bridgeFor(session.agentId, scope)
     }
     throw new AcpError('unknown_session', `acp: no bridge owns session ${session.sessionId}`)

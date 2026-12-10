@@ -1,6 +1,5 @@
 import { sessionAgentPreset } from '../impl.ts'
-import type { AcpAgentDef } from '../protocol.ts'
-import { ACP_PRESET_ID } from './state-paths.ts'
+import { isAcpPreset, type AcpAgentDef } from '../protocol.ts'
 import type { InteropCallerBinding, InteropTokenStore } from './interop-mcp-tokens.ts'
 
 export interface InteropInboxMessageLike {
@@ -105,7 +104,7 @@ export class InteropMcpAccessGate {
     if (header?.origin === 'subagent') {
       return { ok: false, code: 'not_root', reason: 'interop: subagent sessions are not permitted to call interop tools' }
     }
-    if (sessionAgentPreset(callerAgent.session) !== ACP_PRESET_ID) {
+    if (!isAcpPreset(sessionAgentPreset(callerAgent.session))) {
       return { ok: false, code: 'not_root', reason: 'interop: caller session is not running the ACP preset' }
     }
     if (requireRoot && this.host.isRootAgent !== undefined && !this.host.isRootAgent(callerAgent)) {

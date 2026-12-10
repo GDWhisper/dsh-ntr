@@ -4,7 +4,7 @@
  * keep that file inside the size ratchet; the shape is unchanged.
  */
 import type { Transcript } from '../impl.ts'
-import type { AcpDelegatePolicy, AcpReleaseCause, SessionView } from '../protocol.ts'
+import type { AcpDelegatePolicy, AcpReleaseCause, NativeToolsPresetId, SessionView } from '../protocol.ts'
 import type { DrainLedger } from './drain-record.ts'
 import type { BackgroundDispatch, BackgroundReport } from './types.ts'
 import type { TurnStreamController } from './turn-stream.ts'
@@ -144,6 +144,8 @@ export interface LiveSession {
    * directory" — persisted with the chat record so a restart cannot lose it.
    */
   delegatedChild?: true
+  /** Creator-mode native DSH preset MCP servers injected for this root chat session. */
+  nativeToolsPresets?: NativeToolsPresetId[]
   /**
    * Delegation-only session policy (`acp_delegate` external leaf and
    * `acp-local` child); absent = use the bridge-level approval knobs.

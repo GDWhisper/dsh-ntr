@@ -104,21 +104,38 @@ function closeServerAsync(server: Server): Promise<void> {
 }
 
 /**
- * In-process loopback Streamable HTTP MCP server (`127.0.0.1:0`, `/mcp`).
+ * In-process loopback Streamable HTTP MCP server (`127.0.0.1:0`, one route per
+ * mounted handler).
  *
- * Stateless per request: `POST /mcp` executes JSON-RPC and returns `200` JSON
- * or `202 Accepted` (empty body) for notifications; `GET`/`DELETE /mcp` return
- * `405 Method Not Allowed` with `Allow: POST`; invalid or non-loopback requests
- * return `401`.
+ * Routes are registered by path (`/mcp` is the interop bridge's own route; the
+ * `native-tools-mcp` row mounts `/mcp/<presetId>`), so several MCP servers can
+ * share one listener without sharing credentials: authentication is asked of
+ * the route's OWN handler. Stateless per request: `POST` executes JSON-RPC and
+ * returns `200` JSON or `202 Accepted` (empty body) for notifications;
+ * `GET`/`DELETE` return `405 Method Not Allowed` with `Allow: POST`; invalid or
+ * non-loopback requests return `401`.
  */
 export class InteropMcpHttpServer {
+  private readonly routes = new Map<string, InteropMcpHttpHandler>()
   private server?: Server
   private listeningPort?: number
   private starting?: Promise<{ port: number; url: string }>
   private lifecycleEpoch = 0
   private readonly inflight = new Set<AbortController>()
 
-  constructor(private readonly handler: InteropMcpHttpHandler) {}
+  /**
+   * `handler` (optional) is mounted at `/mcp` — the interop bridge's own
+   * convention. A server that only mounts routes through {@link registerRoute}
+   * passes nothing.
+   */
+  constructor(handler?: InteropMcpHttpHandler) {
+    if (handler !== undefined) this.routes.set('/mcp', handler)
+  }
+
+  /** Mount one MCP handler at an absolute path (before or after start). */
+  registerRoute(path: string, handler: InteropMcpHttpHandler): void {
+    this.routes.set(path, handler)
+  }
 
   get port(): number | undefined {
     return this.listeningPort
@@ -194,12 +211,13 @@ export class InteropMcpHttpServer {
       sendJson(res, 400, { error: 'bad_request' })
       return
     }
-    if (path !== '/mcp') {
+    const routeHandler = this.routes.get(path)
+    if (routeHandler === undefined) {
       sendJson(res, 404, { error: 'not_found' })
       return
     }
     const token = bearerTokenOf(req)
-    if (token === undefined || !this.handler.authenticateToken(token)) {
+    if (token === undefined || !routeHandler.authenticateToken(token)) {
       sendJson(res, 401, { error: 'unauthorized' })
       return
     }
@@ -256,7 +274,7 @@ export class InteropMcpHttpServer {
     }
     res.on('close', onClose)
     try {
-      const result = await this.dispatchRpc(token, record.method, record.params, controller.signal)
+      const result = await this.dispatchRpc(routeHandler, token, record.method, record.params, controller.signal)
       if (!res.writableEnded) sendJson(res, 200, { jsonrpc: '2.0', id: record.id, result })
     } catch (error) {
       if (!res.writableEnded) {
@@ -271,6 +289,7 @@ export class InteropMcpHttpServer {
   }
 
   private async dispatchRpc(
+    handler: InteropMcpHttpHandler,
     token: string,
     method: string,
     params: unknown,
@@ -282,13 +301,13 @@ export class InteropMcpHttpServer {
         return {
           protocolVersion: negotiateProtocolVersion(requested),
           capabilities: { tools: {} },
-          serverInfo: this.handler.serverInfo,
+          serverInfo: handler.serverInfo,
         }
       }
       case 'ping':
         return {}
       case 'tools/list':
-        return { tools: await this.handler.listTools(token, signal) }
+        return { tools: await handler.listTools(token, signal) }
       case 'tools/call': {
         if (params === null || typeof params !== 'object' || Array.isArray(params)) {
           throw new JsonRpcError(INVALID_PARAMS, 'tools/call expects an object params')
@@ -300,7 +319,7 @@ export class InteropMcpHttpServer {
         if (record.arguments !== undefined && (record.arguments === null || typeof record.arguments !== 'object' || Array.isArray(record.arguments))) {
           throw new JsonRpcError(INVALID_PARAMS, 'tools/call "arguments" must be an object')
         }
-        return await this.handler.callTool(
+        return await handler.callTool(
           token,
           { name: record.name, arguments: (record.arguments as Record<string, unknown> | undefined) ?? {} },
           signal,

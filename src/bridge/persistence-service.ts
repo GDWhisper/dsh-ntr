@@ -19,10 +19,11 @@ import {
   validateAgentDef,
 } from '../impl.ts'
 import type { EventHub } from '../impl.ts'
-import type {
-  AcpAgentDef,
-  AcpConversationChoice,
-  SubagentRecord,
+import {
+  isNativeToolsPresetId,
+  type AcpAgentDef,
+  type AcpConversationChoice,
+  type SubagentRecord,
 } from '../protocol.ts'
 import type { PersistedChatSession } from './types.ts'
 import type { LastUsedAgent } from './auto-default-service.ts'
@@ -350,10 +351,13 @@ export class PersistenceService {
       if (typeof dshSessionId !== 'string' || dshSessionId === '') continue
       if (typeof cwd !== 'string') continue
       if (!defs.has(agentId)) continue
-      const { title, modelId, reasoningEffort, modes, usage, burst, hasHistory, releaseCause, releaseReason, releasedAt, delegatedChild } = record as {
+      const { title, modelId, reasoningEffort, modes, usage, burst, hasHistory, releaseCause, releaseReason, releasedAt, delegatedChild, nativeToolsPresets } = record as {
         title?: unknown; modelId?: unknown; reasoningEffort?: unknown; modes?: unknown; usage?: unknown; burst?: unknown; hasHistory?: unknown
-        releaseCause?: unknown; releaseReason?: unknown; releasedAt?: unknown; delegatedChild?: unknown
+        releaseCause?: unknown; releaseReason?: unknown; releasedAt?: unknown; delegatedChild?: unknown; nativeToolsPresets?: unknown
       }
+      const restoredNativeTools = Array.isArray(nativeToolsPresets)
+        ? [...new Set(nativeToolsPresets.filter(isNativeToolsPresetId))]
+        : []
       sessions.push({
         sessionId,
         acpSessionId,
@@ -361,6 +365,7 @@ export class PersistenceService {
         dshSessionId,
         cwd,
         ...(delegatedChild === true ? { delegatedChild: true as const } : {}),
+        ...(restoredNativeTools.length > 0 ? { nativeToolsPresets: restoredNativeTools } : {}),
         ...(typeof title === 'string' && title !== '' ? { title } : {}),
         ...(typeof modelId === 'string' && modelId !== ''
           ? { modelId, ...(splitAdapterModelId(modelId).choice === undefined ? {} : { choice: splitAdapterModelId(modelId).choice }) }

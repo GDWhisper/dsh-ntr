@@ -16,7 +16,7 @@ import {
   localChildRegistry,
   rememberLocalChild,
 } from '../../src/bridge.ts'
-import { prepareRootInteropMcp } from '../../src/bridge/mcp.ts'
+import { prepareRootSessionMcp } from '../../src/bridge/mcp.ts'
 import { handleLine } from '../../mcp/interop-bridge.mjs'
 import { EventHub } from '../../src/impl.ts'
 import { type AcpAgentDef } from '../../src/protocol.ts'
@@ -114,15 +114,25 @@ describe('Stage 2: loopback HTTP MCP, stdio bridge fallback, tokens, and access 
       reason: 'catalog read failed',
     })
 
-    // Scope isolation guard on prepareRootInteropMcp: only `{ kind: 'chat' }` non-child gets credentials.
+    // Scope isolation guard on prepareRootSessionMcp: only `{ kind: 'chat' }` non-child gets credentials.
     const seam = createInteropBridgeSeam(tokens, () => async () => 'http://127.0.0.1:9999/mcp')
     const baseTokens = tokens.activeCount
-    expect(await prepareRootInteropMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'probe' }, undefined, seam, 'dsh-x', false)).toEqual({})
-    expect(await prepareRootInteropMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'child', dshSessionId: 'dsh-x' }, undefined, seam, 'dsh-x', false)).toEqual({})
-    expect(await prepareRootInteropMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'ephemeral', token: 'e1' }, undefined, seam, 'dsh-x', false)).toEqual({})
-    expect(await prepareRootInteropMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'agent' }, undefined, seam, 'dsh-x', false)).toEqual({})
-    expect(await prepareRootInteropMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'chat', dshSessionId: 'dsh-x' }, undefined, seam, 'dsh-x', true)).toEqual({})
+    expect(await prepareRootSessionMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'probe' }, undefined, seam, undefined, 'dsh-x', false)).toEqual({})
+    expect(await prepareRootSessionMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'child', dshSessionId: 'dsh-x' }, undefined, seam, undefined, 'dsh-x', false)).toEqual({})
+    expect(await prepareRootSessionMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'ephemeral', token: 'e1' }, undefined, seam, undefined, 'dsh-x', false)).toEqual({})
+    expect(await prepareRootSessionMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'agent' }, undefined, seam, undefined, 'dsh-x', false)).toEqual({})
+    expect(await prepareRootSessionMcp({ id: 'opencode', allowChatDelegate: true }, { kind: 'chat', dshSessionId: 'dsh-x' }, undefined, seam, undefined, 'dsh-x', true)).toEqual({})
     expect(tokens.activeCount).toBe(baseTokens)
+    // A chat scope without `allowChatDelegate` gets no subagent token…
+    expect(await prepareRootSessionMcp({ id: 'opencode' }, { kind: 'chat', dshSessionId: 'dsh-x' }, undefined, seam, undefined, 'dsh-x', false)).toEqual({})
+    expect(tokens.activeCount).toBe(baseTokens)
+    // …while an isolated creator chat gets exactly one, with HTTP transport when the agent advertises it.
+    const granted = await prepareRootSessionMcp(
+      { id: 'opencode', allowChatDelegate: true }, { kind: 'chat', dshSessionId: 'dsh-x' }, undefined, seam, undefined, 'dsh-x', false,
+    )
+    expect(granted.interop).toMatchObject({ url: 'http://127.0.0.1:9999/mcp', httpSupported: false })
+    expect(tokens.activeCount).toBe(baseTokens + 1)
+    tokens.revokeSession('dsh-x')
 
     // Config disabled rejection & agent revocation.
     allowFlag = false

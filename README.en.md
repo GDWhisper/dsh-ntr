@@ -95,6 +95,14 @@ After saving, the agent shows up in the NTR base at the end of the composer.
 
 The agent's replies and thinking appear in the main chat. Tool activity is interleaved in order: a line of `🛠️ **tool** · args`, with the output in a code block below. As soon as the agent discloses the arguments, the command appears in that line — even while the tool is still running. When the agent dispatches a background subagent it acknowledges with "已派…" and you can keep talking; the worker's report lands in the **NTR** view. For full tool outputs, plans, and diffs, switch to the **NTR** tab in the conversation header.
 
+### NTR creator mode (let the agent manage DSH itself)
+
+The mode selector also offers **NTR creator mode**. It is equal to NTR mode in every respect except one: the plugin injects **DSH's own creator tools** (`cordis_inspect_list` / `cordis_inspect_query` / `plugin_manager` / `plugin_market`) into that conversation as MCP servers, so the remote agent can read the host's plugin inventory, inspect live services and tools, and install or toggle plugins. Just say "list the installed plugins" or "disable dsh-pocket" — no need to hunt through settings.
+
+- The injection is **per conversation**: only conversations started in NTR creator mode receive it. Other NTR conversations, ordinary conversations, model probes and delegated child sessions never do.
+- Such a conversation owns its own agent process (forking is not offered in this mode), while ordinary NTR conversations of the same agent keep sharing one process, untouched.
+- The tools come from the separate plugin row `dsh-ntr/native-tools-mcp` shipped with the package. Disable it in the plugins panel and creator mode degrades to plain NTR — nothing injected, no error.
+
 ---
 
 ## The UI you'll use
@@ -305,11 +313,12 @@ dsh plugin --profile web add ./   # mount into the Web profile
 
 Each item below corresponds to a real past failure; read the linked doc before changing code. The browser half talks to the host half via `/acp` RPC and `/api/acp/stream` SSE; the host half runs one `AgentBridge` per conversation, driving the agent child process over stdio JSON-RPC.
 
-Code map: `src/index.ts` (plugin entry) · `src/protocol.ts` (shared types) · `src/impl.ts` (pure host logic) · `src/bridge/` (host modules for the child-process bridge, turns, bindings and state; `src/bridge.ts` only re-exports) · `src/client/` (React extension) · `presets/acp/` (NTR mode declaration) · `~/.dsh/dsh-ntr/` (runtime state).
+Code map: `src/index.ts` (plugin entry) · `src/protocol.ts` (shared types) · `src/impl.ts` (pure host logic) · `src/bridge/` (host modules for the child-process bridge, turns, bindings and state; `src/bridge.ts` only re-exports) · `src/client/` (React extension) · `src/native-tools-mcp.ts` + `src/native-tools-mcp/` (the preset-tools MCP plugin row) · `presets/acp/` (both NTR mode declarations) · `~/.dsh/dsh-ntr/` (runtime state).
 
 - **DSH renders, nothing more**: the plugin doesn't write DSH's model routing, doesn't take over the host's model catalog, and never lets ACP models appear in DSH's native selector.
 - **Workspace = the side-panel path**: the directory opened in the side panel must become both the `session/new` cwd **and** the agent child's own cwd. One agent (codebuddy) pins its workspace at process startup.
 - **NTR mode = an agent preset**: declared by `presets/acp/acp.patch.yml` shipped with the package — no tools, no injected project instructions, no compaction, so everything the model sees belongs to the remote agent.
+- **Preset-tool MCP is a plugin row of its own**: `dsh-ntr/native-tools-mcp` owns the loopback MCP listener, the per-conversation credentials and the tool exposure (acquiring a preset scope lazily); `dsh-ntr` only decides which conversation receives which preset's tools and turns the grant into injected entries. Without that row, creator mode degrades to plain NTR and nothing else changes.
 - **Forwarding is strictly the user's text**: messages are picked by `source.kind === 'user'`; title generation, compaction, and other auxiliary calls aren't forwarded, and no boundary narration is ever spliced in.
 - **Stepwise splitting = native interleaved tool cards**: an ACP turn is split into multiple host steps by tool activity — a segment that ends with a `tool-call` card closes its stream, the host settles the message and executes the card (real output answered through a guard virtual tool), then continues with the next step; continuation segments resume reading the same still-in-flight `session/prompt` and never send a new one. Cards thus sit between two assistant nodes, matching native multi-step conversations.
 - **Binding must be wired into the request path**: the guard's `agent/request` waterfall (`prepend: true`) rewrites requests to the bound `acp/<agent>`, and the adapter double-checks.

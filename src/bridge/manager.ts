@@ -28,9 +28,11 @@ import type {
   BridgeTuning,
   DisplayedChatDefaults,
   DshAgentLike,
+  SessionPresetResolver,
   SessionWorkspaceResolver,
   SubagentCatalogReporter,
 } from './types.ts'
+import type { NativeToolsMcpSeam } from './mcp.ts'
 
 import {
   chatWorkspaceRoot,
@@ -106,9 +108,16 @@ export class BridgeManager {
     return this.bridgeRegistry.bridgeScopes
   }
   private readonly defsMap = new Map<string, AcpAgentDef>()
-  /** In-memory root-session bearer tokens for built-in `dsh-acp-subagents`. */
+  /** In-memory root-session bearer tokens for the built-in `dsh-acp-subagents` server. */
   readonly interopTokens = new InteropTokenStore()
   private interopUrlEnsurer?: () => Promise<string | undefined>
+  /** The entry-wired `nativeToolsMcp` service (a separate Loader row), or `undefined` when this profile does not mount it. */
+  private nativeToolsService?: NativeToolsMcpSeam
+  /** Stable pass-through handed to EVERY bridge: each call reads the service, so a late (or reloaded) row is picked up without rebuilding slots. */
+  private readonly nativeToolsMcp: NativeToolsMcpSeam = {
+    grant: request => this.nativeToolsService?.grant(request) ?? Promise.resolve([]),
+    revoke: dshSessionId => { this.nativeToolsService?.revoke(dshSessionId) },
+  }
   /** Model catalog + probe cluster; owns the catalog file and fork capability cache. */
   private readonly catalog: ModelCatalogService
   /** Official `agy usage --json` reads; account quota is agent-scoped, never session usage. */ private readonly usage: AgyUsageService
@@ -511,6 +520,7 @@ export class BridgeManager {
       workspaceResolver: () => this.sessionWorkspaceResolver,
       workspaceOverride: dshSessionId => dshSessionId === undefined ? undefined : localChildRegistry().get(dshSessionId)?.workspaceRoot,
       initLateOutputState: session => this.initLateOutputState(session),
+      resolveSessionPreset: dshSessionId => this.sessionPresetResolver?.(dshSessionId),
       autoDefault: this.autoDefault,
     })
     // The agent-administration cluster (see `AgentAdminService`) needs the
@@ -554,14 +564,7 @@ export class BridgeManager {
           const def = this.defsMap.get(agentId)
           if (def !== undefined) {
             const view = this.bridgeRegistry.aggregateView(def)
-            // The aggregate is the agent's state; the view rides along only
-            // when a holder exists, exactly as this frame always did.
-            this.hub.broadcast({
-              type: 'agent/status',
-              agentId,
-              state: view.state,
-              ...(this.bridgesOf(agentId).length === 0 ? {} : { agent: view }),
-            })
+            this.hub.broadcast({ type: 'agent/status', agentId, state: view.state, ...(this.bridgesOf(agentId).length === 0 ? {} : { agent: view }) })
           }
         }
         this.catalog.broadcastExposure(agentId)
@@ -596,7 +599,7 @@ export class BridgeManager {
           if (dshSessionId === undefined) continue
           const scope: BridgeScope = session.delegatedChild === true || localChildRegistry().has(dshSessionId)
             ? { kind: 'child', dshSessionId }
-            : { kind: 'chat', dshSessionId }
+            : { kind: 'chat', dshSessionId, ...(session.nativeToolsPresets?.length ? { nativeTools: session.nativeToolsPresets } : {}) }
           this.bridgeFor(session.agentId, scope).parkReleased(session)
         }
       },
@@ -650,13 +653,19 @@ export class BridgeManager {
       this.subagents.terminalizeSessionDispatches(session, status)
     }, (session, update) => {
       this.subagents.trackFactDispatch(session, this.defsMap.get(session.agentId), update)
-    }, () => this.settings.sessionMcpContext(), scope, createInteropBridgeSeam(this.interopTokens, () => this.interopUrlEnsurer))
+    }, () => this.settings.sessionMcpContext(), scope, createInteropBridgeSeam(this.interopTokens, () => this.interopUrlEnsurer), this.nativeToolsMcp)
   }
 
   /** Configured agent definition by id (used by `InteropMcpAccessGate`). */
   defOf(agentId: string): AcpAgentDef | undefined { return this.defsMap.get(agentId) }
   /** Register the host loopback HTTP MCP endpoint url ensurer for `dsh-acp-subagents`. */
   setInteropMcpUrl(ensurer?: () => Promise<string | undefined>): void { this.interopUrlEnsurer = ensurer }
+  /**
+   * Wire the preset-native-tool MCP service (`nativeToolsMcp`, provided by the
+   * separate `native-tools-mcp` Loader row). Absent = every chat runs as plain
+   * NTR with no `dsh-preset-*` servers; the entry re-wires it on late arrival.
+   */
+  setNativeToolsMcp(service?: NativeToolsMcpSeam): void { this.nativeToolsService = service }
 
   /**
    * Let the host resolve a chat session's workspace root — the sidebar's
@@ -665,6 +674,7 @@ export class BridgeManager {
   setSessionWorkspaceResolver(resolver?: SessionWorkspaceResolver): void { this.sessionWorkspaceResolver = resolver }
   setAttachmentResolver(resolver?: unknown): void { this.attachmentResolver = resolver }
   setAcpModeResolver(resolver?: AcpModeResolver): void { this.choices.setAcpModeResolver(resolver) }
+  setSessionPresetResolver(resolver?: SessionPresetResolver): void { this.sessionPresetResolver = resolver }
 
   /**
    * Optional host integration: report a detached ACP worker as an EXTERNAL
@@ -1282,6 +1292,7 @@ export class BridgeManager {
   private readonly lateOutput: AgyLateOutputService
   private readonly openCodeLateOutput: OpenCodeLateOutputService
   private sessionWorkspaceResolver?: SessionWorkspaceResolver
+  private sessionPresetResolver?: SessionPresetResolver
   private attachmentResolver?: unknown
 
   // ---- Session boot & resume (owned by `SessionBootService`) ----

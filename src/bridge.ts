@@ -18,7 +18,7 @@ export {
   perSessionLaunchEnv,
 } from './bridge/identity.ts'
 export type { BridgeScope } from './bridge/identity.ts'
-export type { AcpModeResolver, BridgeTuning, DshAgentLike, SessionWorkspaceResolver, StartAttempt, SubagentCatalogReporter, BridgeReleaseReport, BridgeReleasedEntry, BridgeReleaseSkipReason, BridgeSkippedEntry } from './bridge/types.ts'
+export type { AcpModeResolver, BridgeTuning, DshAgentLike, SessionPresetResolver, SessionWorkspaceResolver, StartAttempt, SubagentCatalogReporter, BridgeReleaseReport, BridgeReleasedEntry, BridgeReleaseSkipReason, BridgeSkippedEntry } from './bridge/types.ts'
 export { ACP_PRESET_ID, AGENT_PRESETS, defaultAgentWorkspace, ensureDefaultWorkspace, pluginStateDir, rewriteLegacyWorkspaceRoots } from './bridge/state-paths.ts'
 export type { AgentPreset } from './bridge/state-paths.ts'
 export { detectHostAgents, ensureAgentExecutable, findExecutable, killProcessTree, npmInstallGlobal, windowsShimLaunch } from './bridge/process.ts'

@@ -42,6 +42,25 @@
     - id: dsh-ntr-agent-default-model
       name: dsh-ntr/agent-default-model
 
+# ---- The preset-native-tools MCP row ----
+#
+# WHY A ROW OF ITS OWN: "serve a DSH agent preset's native tools over MCP" is a
+# generic capability, while dsh-ntr's job is "drive an external ACP agent".
+# They therefore live on opposite sides of a Cordis service: this row owns the
+# loopback MCP listener, the per-conversation bearer tokens and the preset tool
+# exposure; the `dsh-ntr` row below only decides WHICH conversation receives
+# which preset (`NTR 创造模式` → the `cordis` preset's tools) and injects the
+# granted `dsh-preset-*` servers into that chat's `session/new` / `session/load`.
+#
+# The row starts its listener lazily, on the first grant — mounting it costs a
+# plugin object, not a port. Disabling it in the Plugins panel is safe and
+# complete: dsh-ntr probes the `nativeToolsMcp` service instead of requiring
+# it, so `NTR 创造模式` degrades to plain `NTR 模式` (no native-tool MCP
+# servers, everything else unchanged).
+- insert:
+    - id: dsh-ntr-native-tools-mcp
+      name: dsh-ntr/native-tools-mcp
+
 - insert:
     - id: dsh-ntr
       name: dsh-ntr

@@ -28,6 +28,7 @@
  */
 
 import type { CSSProperties, ReactNode } from 'react'
+import { ACP_PRESET_ID, isAcpPreset } from '../protocol.ts'
 import { MOBILE_STYLE } from './acp-mobile-style.ts'
 import { CONTEXT_METER_STYLE } from './context-meter-style.ts'
 import { TAG_AFFORDANCE_STYLE } from './agent-tag-affordance.ts'
@@ -260,7 +261,7 @@ export function useUi(acp: AcpStore): UiState {
  * session list reports for an ACP-mode session and the same string the host's
  * own `sessionAgentPreset` resolver reads back from the session log.
  */
-export const ACP_PRESET_ID = 'acp'
+export { ACP_PRESET_ID }
 
 /**
  * The bits of the client session list this plugin reads.
@@ -400,7 +401,7 @@ export function stagedIsAcpMode(
   const staged = stagedSessionOf(snapshot, currentSessionId)
   if (staged === undefined || staged.subagent) return false
   const listed = rowAgentPreset(staged.row)
-  if (listed !== undefined) return listed === ACP_PRESET_ID
+  if (listed !== undefined) return isAcpPreset(listed)
   return acpMode?.(staged.sessionId) === true
 }
 
@@ -413,7 +414,7 @@ export function stagedSessionVerdict(
   const staged = stagedSessionOf(snapshot, currentSessionId)
   if (staged === undefined || staged.subagent) return undefined
   const listed = rowAgentPreset(staged.row)
-  const isAcp = listed !== undefined ? listed === ACP_PRESET_ID : acpMode?.(staged.sessionId) === true
+  const isAcp = listed !== undefined ? isAcpPreset(listed) : acpMode?.(staged.sessionId) === true
   return { sessionId: staged.sessionId, isAcp }
 }
 
@@ -427,7 +428,7 @@ export function stagedSessionVerdict(
  * only seeds a session this tab has never seen a frame for.
  */
 export function acpModeFromPresetEvent(agentPreset: unknown): boolean {
-  return agentPreset === ACP_PRESET_ID
+  return isAcpPreset(agentPreset)
 }
 
 /** The session list store as this bundle reads it (structural, see {@link AcpSessionsSnapshot}). */
