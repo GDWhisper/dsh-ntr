@@ -17,6 +17,7 @@ import type { EventHub } from '../impl.ts'
 import {
   boundSubagentDetailEntry,
   capSubagentRecords,
+  isChildSessionUpdate,
   normalizeSubagentRecordMap,
   randomUUID,
   subagentToolCallId,
@@ -51,6 +52,8 @@ export interface SubagentHost {
   persistAgents(): void
   /** The ambient quiet / ceiling windows (see `BridgeTuning.ambientQuietMs`). */
   ambientTuning(): { quietMs: number; maxMs: number }
+  /** Whether a dedicated external store watch (`agy` transcript / `opencode.db`) owns `session`. */
+  isExternalLateOutputWatching?(session: LiveSession): boolean
 }
 
 export class SubagentService {
@@ -138,11 +141,8 @@ export class SubagentService {
     // History replay is not a live drain: collecting its prose would arm a
     // quiet timer and wake the chat with a ghost report after the resume.
     if (meta?.historyReplay === true || session.loadingHistory === true) return
-    // A worker's own frame names its parent call: it is the worker's report,
-    // not the parent's drained answer (the real wire gives it another
-    // requestId, but an agent that tags both must not leak into this report).
-    // Its tool calls are the worker's own and never block the quiet close.
-    if (meta?.parentToolCallId !== undefined) return
+    // A worker's / child session's own frame is never the parent's drained answer.
+    if (isChildSessionUpdate(raw)) return
     const kind = String(raw.sessionUpdate ?? '')
     const requestId = meta?.requestId
     // This run already delivered its answer (a closed wait, a hold, or an
@@ -150,7 +150,10 @@ export class SubagentService {
     // must not answer the same drain twice.
     if (requestId !== undefined && isConsumedDrain(session.drains, requestId)) return
     const ambient = activeDrain(session.drains)
-    if (ambient === undefined) return
+    if (ambient === undefined) {
+      this.trackGenericIdleUpdate(session, raw, meta)
+      return
+    }
     const toolCallId = typeof raw.toolCallId === 'string' && raw.toolCallId !== '' ? raw.toolCallId : undefined
     // A BARE completion of a call THIS run opened is the run's frame even with
     // no `_meta` (see the doc above).
@@ -206,6 +209,80 @@ export class SubagentService {
         }
       }
     }
+    report.lastAt = Date.now()
+    this.armReportTimer(session, report)
+  }
+
+  /**
+   * Fallback idle collector for standard ACP agents that emit unsolicited
+   * `session/update` frames after `end_turn` WITHOUT CodeBuddy's `_meta`
+   * drain envelope (e.g. OpenCode when `opencode.db` is unavailable, or generic
+   * ACP agents). Skipped whenever a dedicated external watch owns `session`.
+   */
+  private trackGenericIdleUpdate(
+    session: LiveSession,
+    raw: Record<string, unknown>,
+    meta: ReturnType<typeof codebuddyMetaOf>,
+  ): void {
+    if (lifecycleOf(session) !== 'live' || session.dshSessionId === undefined) return
+    if (session.turnController !== undefined || session.running || hasPromptSlot(session)) return
+    // Any CodeBuddy `_meta` belongs exclusively to §6.2/§6.3 `DrainLedger`.
+    if (meta !== undefined) return
+    if (this.host.isExternalLateOutputWatching?.(session) === true) return
+
+    const kind = String(raw.sessionUpdate ?? '')
+    const toolCallId = typeof raw.toolCallId === 'string' && raw.toolCallId !== '' ? raw.toolCallId : undefined
+    // CodeBuddy's bare dispatch completion frame omits `_meta`; never open a generic report for it.
+    if (toolCallId !== undefined && session.backgroundDispatches?.has(toolCallId) === true) return
+
+    const isProse = kind === 'agent_message_chunk'
+    const isThought = kind === 'agent_thought_chunk'
+    const isTool = kind === 'tool_call' || kind === 'tool_call_update'
+    if (!isProse && !isThought && !isTool) return
+
+    let report = session.backgroundReport
+    if (report !== undefined && report.requestId !== undefined) return
+
+    const text = isProse || isThought ? chunkTextOf((raw as { content?: unknown }).content) : ''
+    if (report === undefined) {
+      const meaningfulStart = (isProse && text !== '') || (isThought && text !== '') || kind === 'tool_call'
+      if (!meaningfulStart) return
+      const now = Date.now()
+      report = {
+        text: '',
+        lastAt: now,
+        firstAt: now,
+        delivered: false,
+        openToolCalls: new Set<string>(),
+      }
+      session.backgroundReport = report
+    }
+
+    if (isTool && toolCallId !== undefined) {
+      const status = typeof raw.status === 'string' ? raw.status : ''
+      if (status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'error') {
+        report.openToolCalls.delete(toolCallId)
+      } else {
+        report.openToolCalls.add(toolCallId)
+      }
+    }
+
+    if (isProse && text !== '') {
+      const msgId = typeof raw.messageId === 'string' && raw.messageId !== '' ? raw.messageId : undefined
+      if (msgId !== undefined
+        && report.lastMessageId !== undefined
+        && report.lastMessageId !== msgId
+        && report.text !== ''
+        && !report.text.endsWith('\n')) {
+        report.text += '\n\n'
+      }
+      if (msgId !== undefined) report.lastMessageId = msgId
+      report.text += text
+      if (report.text.length > BACKGROUND_REPORT_MAX) {
+        report.text = `${report.text.slice(0, BACKGROUND_REPORT_MAX)}\n[truncated by dsh-ntr: background report exceeded ${String(BACKGROUND_REPORT_MAX)} characters]`
+      }
+    }
+
     report.lastAt = Date.now()
     this.armReportTimer(session, report)
   }
@@ -598,6 +675,13 @@ export class SubagentService {
       this.dropBackgroundReport(session, report)
       return
     }
+    if (report.requestId === undefined && session.lastTurnAnswerText !== undefined) {
+      const fold = (value: string) => value.replace(/\s+/g, ' ').trim()
+      if (fold(report.text) === fold(session.lastTurnAnswerText)) {
+        this.dropBackgroundReport(session, report)
+        return
+      }
+    }
     const busy = session.turnController !== undefined || session.running || hasPromptSlot(session)
     const waitingOnTool = !settleNow && report.openToolCalls.size > 0
     let cut = false
@@ -674,7 +758,12 @@ export class SubagentService {
    * (`/acp`, headless, an unmounted resolver), or an empty answer — and the
    * answer is still in the transcript file.
    */
-  deliverLateReport(session: LiveSession, text: string, thought?: string): boolean {
+  deliverLateReport(
+    session: LiveSession,
+    text: string,
+    thought?: string,
+    options?: { echoGuard?: boolean; sourceLabel?: string },
+  ): boolean {
     if (lifecycleOf(session) !== 'live') return false
     if (session.running || hasPromptSlot(session)) return false
     const agent = this.wakeAgentFor(session)
@@ -691,14 +780,16 @@ export class SubagentService {
     const report = truncated
       ? `${guard}\n[truncated by dsh-ntr: late output exceeded ${String(BACKGROUND_REPORT_MAX)} characters]`
       : text
-    const record = { guard, report, at: Date.now(), thought }
-    session.pendingLateEcho = record
+    const useEchoGuard = options?.echoGuard !== false
+    const record = useEchoGuard ? { guard, report, at: Date.now(), thought } : undefined
+    if (record !== undefined) session.pendingLateEcho = record
     this.wakeChatWithBackgroundReport(session, agent, report, {
       lateOutput: true,
+      ...(options?.sourceLabel === undefined ? {} : { sourceLabel: options.sourceLabel }),
       onFailure: () => {
         // Object identity, not the slot: a late failure must not clear the
         // NEXT late answer's record.
-        if (session.pendingLateEcho === record) session.pendingLateEcho = undefined
+        if (record !== undefined && session.pendingLateEcho === record) session.pendingLateEcho = undefined
       },
     })
     return true
@@ -712,7 +803,7 @@ export class SubagentService {
    * agy never replays a failure it did not write as a planner step, so arming
    * the echo guard would only leave a dead key for the next turn.
    */
-  deliverLateFailure(session: LiveSession, text: string): boolean {
+  deliverLateFailure(session: LiveSession, text: string, options?: { sourceLabel?: string }): boolean {
     if (lifecycleOf(session) !== 'live') return false
     if (session.running || hasPromptSlot(session)) return false
     const agent = this.wakeAgentFor(session)
@@ -723,6 +814,7 @@ export class SubagentService {
       : text
     this.wakeChatWithBackgroundReport(session, agent, report, {
       lateOutput: true,
+      ...(options?.sourceLabel === undefined ? {} : { sourceLabel: options.sourceLabel }),
       wakeText: BACKGROUND_FAILURE_WAKE_TEXT,
     })
     return true
@@ -768,15 +860,15 @@ export class SubagentService {
     session: LiveSession,
     agent: DshAgentLike,
     report: string,
-    options?: { lateOutput?: boolean; onFailure?: () => void; wakeText?: string },
+    options?: { lateOutput?: boolean; onFailure?: () => void; wakeText?: string; sourceLabel?: string },
   ): void {
     const wakeText = options?.wakeText ?? BACKGROUND_WAKE_TEXT
     const wakeNotice = (error: unknown): void => {
-      // "late output" names the Antigravity transcript path, so a failure is
-      // never mistaken for a CodeBuddy drain report (constraint 29: the failure
-      // is logged; the full text still sits in the transcript file).
+      // "late output" names the source path, so a failure is never mistaken
+      // for a CodeBuddy drain report (constraint 29: the failure is logged;
+      // the full text still sits in the transcript / DB).
       const what = options?.lateOutput === true
-        ? "the agent's late output (read from the Antigravity transcript)"
+        ? (options.sourceLabel ?? "the agent's late output (read from the Antigravity transcript)")
         : 'a background report'
       this.host.hub.broadcast({
         type: 'agent/notice',

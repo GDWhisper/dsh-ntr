@@ -14,7 +14,8 @@ import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.
 import type { SessionActivityLike } from './archive-release.ts'
 import { AcpSaveGate } from './save-gate.ts'
 import { installHmrReconcileGuard } from './hmr-guard.ts'
-import { isAcpPreset, type AcpEvent, type ApprovalDeadlineKey } from './protocol.ts'
+import { createAcpSseStreamController } from './sse-stream.ts'
+import { isAcpPreset, type ApprovalDeadlineKey } from './protocol.ts'
 import type { NativeToolsMcpService } from './native-tools-mcp.ts'
 import type { RosterPresetRow, SessionCatalogLike, SessionLogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
@@ -98,13 +99,6 @@ interface SessionHandleLike {
 
 /** How many stored events the cold-read folds before giving up on scanning. */
 const COLD_READ_MAX_EVENTS = 4096
-
-
-
-/** Browser-safe encoder of `AcpEvent` frames; one SSE `data:` line per event. */
-function formatSse(event: AcpEvent): string {
-  return `data: ${JSON.stringify(event)}\n\n`
-}
 
 export function apply(ctx: Context, config?: unknown): void {
   const resolved = validateConfig(config)
@@ -874,11 +868,18 @@ export function apply(ctx: Context, config?: unknown): void {
     })
   }
 
+  const sseStreams = createAcpSseStreamController({
+    hub,
+    pendingPermissionViews: () => manager.pendingPermissionViews(),
+    pendingElicitationViews: () => manager.pendingElicitationViews(),
+    isHmrDeferred: () => hmrDeferred,
+  })
+
   ctx.effect(
     () => {
       const handler: ConnectionRpcHandler = (endpoint, payload, signal) => {
         if (signal.aborted) return Promise.resolve({ ok: false, error: { code: 'aborted', message: 'acp: request aborted', details: {} } })
-        return dispatchRpc(manager, endpoint, payload)
+        return dispatchRpc(manager, endpoint, payload, { streamEpoch: sseStreams.epoch })
       }
       const connection = ctx.connection as ChannelRegisteringConnection
       // `rpc.handle` binds the route owner through Connection's traceable shadow,
@@ -907,79 +908,18 @@ export function apply(ctx: Context, config?: unknown): void {
   )
 
   ctx.effect(
-    () => ctx.connection.fetch.register({
-      path: '/api/acp/stream',
-      methods: ['GET'],
-      requestBody: 'buffered',
-      fetch: request => {
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const encoder = new TextEncoder()
-            let closed = false
-            const send = (event: AcpEvent): void => {
-              if (closed) return
-              try {
-                controller.enqueue(encoder.encode(formatSse(event)))
-              } catch {
-                closed = true
-              }
-            }
-            const unsubscribe = hub.subscribe(send)
-            const keepalive = setInterval(() => {
-              if (closed) return
-              try {
-                controller.enqueue(encoder.encode(': keepalive\n\n'))
-              } catch {
-                closed = true
-              }
-            }, 25_000)
-            keepalive.unref?.()
-            const finish = (): void => {
-              if (closed) return
-              closed = true
-              clearInterval(keepalive)
-              unsubscribe()
-              try {
-                controller.close()
-              } catch { /* already closed */ }
-            }
-            request.signal.addEventListener('abort', finish, { once: true })
-            // First frame: tell the client the stream is live.
-            try {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'stream/open' })}\n\n`))
-            } catch {
-              closed = true
-            }
-            // Then re-establish the client's view of the pending permission
-            // asks. Taken AFTER the subscription, so an ask broadcast in the
-            // meantime arrives both live and in the snapshot — the client folds
-            // both by request id — and the terminator's live set prunes anything
-            // this client still holds from before a disconnect.
-            for (const frame of [
-              ...permissionReplayFrames(manager.pendingPermissionViews()),
-              ...elicitationReplayFrames(manager.pendingElicitationViews()),
-              ...(hmrDeferred ? [] : [{ type: 'hmr/settled' } as const]),
-            ]) {
-              try {
-                controller.enqueue(encoder.encode(formatSse(frame)))
-              } catch {
-                closed = true
-                break
-              }
-            }
-          },
-        })
-        return Promise.resolve(new Response(stream, {
-          status: 200,
-          headers: {
-            'content-type': 'text/event-stream; charset=utf-8',
-            'cache-control': 'no-cache, no-transform',
-            'connection': 'keep-alive',
-            'x-accel-buffering': 'no',
-          },
-        }))
-      },
-    }),
+    () => {
+      const unregister = ctx.connection.fetch.register({
+        path: '/api/acp/stream',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: request => sseStreams.fetch(request),
+      })
+      return () => {
+        if (typeof unregister === 'function') unregister()
+        sseStreams.closeAll()
+      }
+    },
     'dsh-ntr: /api/acp/stream SSE route',
   )
 

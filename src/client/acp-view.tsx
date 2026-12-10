@@ -292,7 +292,7 @@ function PlanCard({ entries, t }: { entries: Extract<Block, { kind: 'plan' }>['e
       <div className="ntr-acp-plan-head">{t(`计划 ${done}/${entries.length}`, `Plan ${done}/${entries.length}`)}</div>
       {entries.map((entry, index) => (
         <div key={index} className={`ntr-acp-plan-row is-${entry.status}`}>
-          <span className="ntr-acp-plan-glyph" aria-hidden>{entry.status === 'completed' ? '✓' : entry.status === 'in_progress' ? '▸' : '○'}</span>
+          <span className="ntr-acp-plan-glyph" aria-hidden>{entry.rawStatus === 'failed' ? '✕' : entry.rawStatus === 'skipped' ? '⊘' : entry.status === 'completed' ? '✓' : entry.status === 'in_progress' ? '▸' : '○'}</span>
           <span>{entry.content}</span>
           {entry.priority !== undefined && <span className="ntr-acp-plan-prio">{entry.priority}</span>}
         </div>

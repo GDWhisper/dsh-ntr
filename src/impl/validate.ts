@@ -266,13 +266,26 @@ export function validateDelegateMs(raw: unknown, code: 'bad_config' | 'bad_paylo
   return raw
 }
 
-/** Validate the delegate default continuable toggle (`boolean`). */
+/**
+ * Validate the RETIRED delegation-mode toggle (`boolean`) — accepted and then
+ * DROPPED by both doors below.
+ *
+ * The value is still type-checked so a malformed one keeps failing loudly
+ * (`bad_config` / `bad_payload`) instead of being waved through by an unknown
+ * key; what changed is that a legal value no longer reaches anything. The
+ * delegation mode is a host capability fact now (`continuableAvailable`), so a
+ * persisted preference would only invite the two-UI-shape split back. See
+ * AGENTS.md constraint 40.
+ */
 export function validateDelegateContinuable(raw: unknown, code: 'bad_config' | 'bad_payload'): boolean {
   if (typeof raw !== 'boolean') {
     throw new AcpError(code, 'acp: delegate.defaultContinuable must be a boolean')
   }
   return raw
 }
+
+/** The retired delegation-mode key: legal in a config / write payload, never emitted. */
+const RETIRED_DELEGATE_KEY = 'defaultContinuable'
 
 /**
  * Validate the delegation default-agent override: a legal agent id, nothing
@@ -389,7 +402,9 @@ export function validateDelegateConfig(raw: unknown): AcpDelegateConfig {
   const out: AcpDelegateConfig = {}
   if (row.guidance !== undefined) out.guidance = validateDelegateGuidance(row.guidance, 'bad_config')
   if (row.timeoutMs !== undefined) out.timeoutMs = validateDelegateMs(row.timeoutMs, 'bad_config')
-  if (row.defaultContinuable !== undefined) out.defaultContinuable = validateDelegateContinuable(row.defaultContinuable, 'bad_config')
+  // `defaultContinuable` is RETIRED: type-checked above so a malformed value
+  // still fails loudly, then dropped — no deployment names the delegation mode.
+  if (row.defaultContinuable !== undefined) validateDelegateContinuable(row.defaultContinuable, 'bad_config')
   if (row.defaultAgent !== undefined) out.defaultAgent = validateDelegateDefaultAgent(row.defaultAgent, 'bad_config', 'delegate.defaultAgent')
   if (row.agentDefaults !== undefined) out.agentDefaults = validateDelegateDefaultsMap(row.agentDefaults, 'bad_config', 'delegate.agentDefaults', false)
   return out
@@ -410,15 +425,22 @@ export function validateDelegateSettings(raw: unknown): DelegateSetPayload {
   const out: DelegateSetPayload = {}
   if (row.guidance !== undefined) out.guidance = validateDelegateGuidance(row.guidance, 'bad_payload')
   if (row.timeoutMs !== undefined) out.timeoutMs = validateDelegateMs(row.timeoutMs, 'bad_payload')
-  if (row.defaultContinuable !== undefined) out.defaultContinuable = validateDelegateContinuable(row.defaultContinuable, 'bad_payload')
+  // RETIRED key: a legal boolean is accepted and dropped (a browser built before
+  // the retirement still sends it), a malformed one still fails loudly.
+  if (row.defaultContinuable !== undefined) validateDelegateContinuable(row.defaultContinuable, 'bad_payload')
   if (row.defaultAgent !== undefined) out.defaultAgent = validateDelegateDefaultAgent(row.defaultAgent, 'bad_payload', 'delegate.defaultAgent')
   if (row.agentDefaults !== undefined) out.agentDefaults = validateDelegateDefaultsMap(row.agentDefaults, 'bad_payload', 'delegate.agentDefaults', true)
   if (row.reset !== undefined) {
     if (!Array.isArray(row.reset)) throw new AcpError('bad_payload', 'acp: delegate reset must be an array of setting keys')
     const reset: DelegateSettingKey[] = []
     for (const key of row.reset as unknown[]) {
-      if (key !== 'guidance' && key !== 'timeoutMs' && key !== 'defaultContinuable' && key !== 'defaultAgent' && key !== 'agentDefaults') {
-        throw new AcpError('bad_payload', 'acp: delegate reset entries must be one of "guidance", "timeoutMs", "defaultContinuable", "defaultAgent", "agentDefaults"')
+      // A retired key is legal to NAME in `reset` (an older browser's reset
+      // button) and means nothing: nothing reads it, so there is no override to
+      // drop. Silently skipped rather than rejected, so the rest of the array
+      // still resets.
+      if (key === RETIRED_DELEGATE_KEY) continue
+      if (key !== 'guidance' && key !== 'timeoutMs' && key !== 'defaultAgent' && key !== 'agentDefaults') {
+        throw new AcpError('bad_payload', 'acp: delegate reset entries must be one of "guidance", "timeoutMs", "defaultAgent", "agentDefaults"')
       }
       if (reset.includes(key)) continue
       if (out[key] !== undefined) {

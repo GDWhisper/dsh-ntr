@@ -13,7 +13,7 @@
 
 两者与观测家族不对称：统一接口**不得**把 CodeBuddy 的回合语义拖进观察型适配器。行为契约见 [protocol.md §6.3 / §6.4](./protocol.md)、落盘见 [state.md §1](./state.md)、明细 UI 见 [ui.md §4.3](./ui.md)。
 
-**边界：`acp_delegate` 与 `dsh-acp-subagents` 不属本家族**。宿主工具 / MCP 委派走原生子代理链：省略 `continuable` 时按 `delegateConfig().defaultContinuable`（缺省 `true`，在宿主具备持久化与查询服务时走 `acp-local` local child，否则明示回落 `acp` external leaf；关闭或显式传 `continuable: false` 时走 `acp` external leaf）（`src/bridge/acp-local-provider.ts` / `subagent-route-binder.ts` / `delegate-policy.ts` / `acp-child-lifecycle.ts` / `agent-message-forward.ts` / `acp-child-watchdog.ts`，[architecture.md §5](./architecture.md)）。两者都不写 `subagents/record`、不进下方接缝表；local 的目录/Team/结算归宿主，NTR 只写 conversation binding、会话级 policy、prompt 预算与运行期 child 验证视图（workspace/admission/audit），不建第二 catalog。其中「该会话是委派子会话」这一位会随 chat 记录落盘成 `chatSessions.delegatedChild`（冷恢复要按它选进程目录；目录不另存，`cwd` 即是），其余仍只在运行期。原生子代理在混用会话中由 `OwnSubagentCatalog` 与 `external` 行同屏展示，但仍走宿主 `openChild` / `openChildAside` / `useSessionStatus`。
+**边界：`acp_delegate` 与 `dsh-acp-subagents` 不属本家族**。宿主工具 / MCP 委派走原生子代理链：provider 只由**宿主能力**决定——`continuableAvailable`（`sessionPersistence` + `sessionQuery` 在场）为真时走 `acp-local` local child，为假才回落 `acp` external leaf；`continuable` 参数与 `defaultContinuable` 设置均已退役，调用方无法切换形态（[architecture.md §5](./architecture.md)）（`src/bridge/acp-local-provider.ts` / `subagent-route-binder.ts` / `delegate-policy.ts` / `acp-child-lifecycle.ts` / `agent-message-forward.ts` / `acp-child-watchdog.ts`，[architecture.md §5](./architecture.md)）。两者都不写 `subagents/record`、不进下方接缝表；local 的目录/Team/结算归宿主，NTR 只写 conversation binding、会话级 policy、prompt 预算与运行期 child 验证视图（workspace/admission/audit），不建第二 catalog。其中「该会话是委派子会话」这一位会随 chat 记录落盘成 `chatSessions.delegatedChild`（冷恢复要按它选进程目录；目录不另存，`cwd` 即是），其余仍只在运行期。原生子代理在混用会话中由 `OwnSubagentCatalog` 与 `external` 行同屏展示，但仍走宿主 `openChild` / `openChildAside` / `useSessionStatus`。
 
 ## 2. 现行纪律（保持）
 
@@ -36,5 +36,7 @@
 ## 4. 抽取结果（五动词接口）
 
 `src/bridge/subagent-adapter.ts` · `SubagentFactAdapter` 收敛为五个动词：`label`（身份）、`recognize`（wire→记录）、`observe`（生命周期→状态 / 活动 / 后台轮询）、`activeWork`（空闲释放贡献）、`detail`（按需读），外加共享 `terminalize` / `prune` / `disarm` 清理接缝。
+
+- **OpenCode 父会话后段输出、后台 shell 与子会话隔离**：① `parseOpenCodeShellId` 把后台 `bash`/`shell` 返回的 `sh_...` 记入 `LiveSession.backgroundShells` 钉住空闲释放，直到 `opencode.db` 合成消息或 `clearAmbientState` 清除；② `src/impl/content.ts` · `isChildSessionUpdate` 统一识别 `_meta["opencode/child-session"]` 与 `<ses_...>:` 前缀帧（以及 CodeBuddy `parentToolCallId`），由主对话流、`LiveToolCallIndex` 及通用空闲 collect 共同排除，避免子代理内部调用混入主气泡/卡片；③ `OpenCodeLateOutputService`（`src/bridge/opencode-late-output.ts`）通过 `readOpenCodeParentBaseline` / `readOpenCodeParentUpdates` 只读跟踪父会话后续唤醒，逐轮即时投递并保持 armed、`echoGuard: false`、`time_busy > time_idle` 时由 `LiveSession.backgroundBusyAt` 保活；DB 缺失时 `SubagentHost.isExternalLateOutputWatching` 放行，回落 `SubagentService.trackGenericIdleUpdate` 通用空闲 wire 兜底。
 
 相关：[docs/plan/implicit-state-machines.md](../docs/plan/implicit-state-machines.md) 系统治理隐式状态积累；[docs/plan/antigravity-subagent-panel.md](../docs/plan/antigravity-subagent-panel.md) 是 agy 事实源的设计与证据；[docs/plan/backlog/acp-subagent-native-visibility.md](../docs/plan/backlog/acp-subagent-native-visibility.md) 记录 OpenCode 适配与混合目录同屏。

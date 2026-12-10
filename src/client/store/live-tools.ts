@@ -6,6 +6,7 @@
  * early `block-end` snapshot.
  */
 
+import { isChildSessionUpdate } from '../../impl/content.ts'
 import type { AcpLiveToolCall, AcpToolDiff, AcpToolLocation } from '../acp-tool-presentation.ts'
 import { parseLocations } from '../acp-tool-presentation.ts'
 import { parseToolContent } from './blocks.ts'
@@ -95,12 +96,8 @@ export class LiveToolCallIndex {
       if (update === undefined || typeof update !== 'object' || update === null) continue
       const kind = update.sessionUpdate
       if (kind !== 'tool_call' && kind !== 'tool_call_update') continue
-      // Detached worker tool calls live in SubagentDetailService, never chat AcpToolRow cards.
-      const meta = update._meta
-      if (typeof meta === 'object' && meta !== null && !Array.isArray(meta)) {
-        const parentId = (meta as Record<string, unknown>)['codebuddy.ai/parentToolCallId']
-        if (typeof parentId === 'string' && parentId.trim() !== '') continue
-      }
+      // Detached worker / child-session tool calls live in SubagentDetailService, never chat AcpToolRow cards.
+      if (isChildSessionUpdate(update)) continue
       const callId = typeof update.toolCallId === 'string' ? update.toolCallId.trim() : ''
       if (callId === '') continue
 
@@ -172,5 +169,11 @@ export class LiveToolCallIndex {
       if (candidate !== undefined) matched = candidate
     }
     return matched
+  }
+
+  /** Look up one buffered live tool call directly by ACP session id and tool call id. */
+  byAcpSession(sessionId: string, callId: string): AcpLiveToolCall | undefined {
+    if (sessionId === '' || callId === '') return undefined
+    return this.bySession.get(sessionId)?.get(callId)
   }
 }

@@ -242,15 +242,9 @@ describe('AcpStore agent management', () => {
     await resetWindow
     expect(store.getSnapshot().delegate).toMatchObject(answer)
 
-    // defaultContinuable flips optimistically and resets back to DELEGATE_DEFAULTS (true).
-    const writeMode = store.setDelegateSettings({ defaultContinuable: false })
-    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(false)
-    expect(sent[2]).toEqual({ defaultContinuable: false })
-    await writeMode
-    const resetMode = store.resetDelegateSetting('defaultContinuable')
-    expect(store.getSnapshot().delegate?.defaultContinuable).toBe(true)
-    expect(sent[3]).toEqual({ reset: ['defaultContinuable'] })
-    await resetMode
+    // The delegation mode is a host capability fact now: the write surface has
+    // no key for it, so the store can neither send nor invent one.
+    expect(store.getSnapshot().delegate).not.toHaveProperty('defaultContinuable')
   })
 
   it('reverts a refused delegate write and keeps the card hidden on an older host', async () => {
@@ -320,7 +314,15 @@ describe('AcpStore delegate defaults writes', () => {
       next.agentDefaults = merged
     }
     for (const key of payload.reset ?? []) {
-      if (key === 'defaultAgent') next.defaultAgent = seed.configured?.defaultAgent
+      // Host view parity: a reset with NO baseline DELETES the key — the real
+      // `delegateSettings` builds its view from `{ ...overrides }` and simply
+      // never names an absent override, so assigning `undefined` here would
+      // fabricate a `defaultAgent: undefined` the host would never report.
+      if (key === 'defaultAgent') {
+        const baseline = seed.configured?.defaultAgent
+        if (baseline === undefined) delete next.defaultAgent
+        else next.defaultAgent = baseline
+      }
       if (key === 'agentDefaults') next.agentDefaults = seed.configured?.agentDefaults ?? {}
     }
     // Host view hygiene (delegateSettingsView): an empty map is NO key.
@@ -372,6 +374,11 @@ describe('AcpStore delegate defaults writes', () => {
     await bare.store.resetDelegateSetting('defaultAgent')
     expect(bare.store.getSnapshot().delegate?.defaultAgent).toBeUndefined()
     expect(bare.store.getSnapshot().delegate?.resolvedDefaultAgent).toBe('pi')
+    // The KEY must be gone, not present-with-undefined: the settings view is
+    // spread into `{ ...previous, … }` and compared against the host answer, so
+    // a lingering `defaultAgent: undefined` would survive `in` checks while
+    // reading as absent everywhere else.
+    expect(Object.hasOwn(bare.store.getSnapshot().delegate ?? {}, 'defaultAgent')).toBe(false)
   })
 
   it('reset agentDefaults returns to the configured map, else no map key', async () => {

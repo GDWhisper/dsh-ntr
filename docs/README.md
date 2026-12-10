@@ -27,6 +27,10 @@
   - 为什么：6 处生命周期靠布尔、可选值、计数器与集合成员性组合表达，存在真实非法组合（`closed && released`、`retired && consumed`）与重置缺口；全量扫描已完成并分级
   - 怎么做：按 ACP 模式 → 保存暂存 → HMR → SaveGate → 会话生命周期 → 背景 drain 六个阶段，每个阶段先双写再迁读取方后删旧字段；含行数门禁对策、验证命令、验收测试与回滚纪律
   - 状态：已完成；六个阶段的提交号见文内 §9 进度表
+- [方案：提问卡前端表现统一（逻辑各走各的，仅分析与需求，未实施）](./plan/ask-card-unification.md)
+  - 为什么：各 agent 的提问走三条不同通道（agy / OpenCode / claude-agent-acp 的 `elicitation/create`、CodeBuddy 的 `session/request_permission` + 私有扩展 `_codebuddy.ai/resolveInterruption`、旧 `interaction_` 扁平提问），于是有三套卡片外观；而权限审批与提问是两类，agy 的扁平提问还寄生在审批组件里
+  - 怎么做：只统一**表现层**（容器 / 头部 / 选项行 / 自定义输入 / 动作条 / 附属行 / dock 限高，设置页镜像复用同一组件），提问逻辑、回包通道与三条到期轴各自保留；审批卡不改
+  - 状态：仅分析与需求落盘、未实施；已核实的 agy 证据（本机 v1.5.23 + 抓帧）与五个未决问题（agy 多题是「一帧多题」还是「逐 step 多帧」、agy 多选 schema 编码是否被 `src/impl/elicitation.ts` 认得、`interaction_` 是否还有真实流量等）见文内 §3 / §7，接手须知见 §8
 - [DSH 技能只读 MCP 实施计划（已实施，待真机验收）](./plan/dsh-skills-mcp.md)
   - 范围：内置零依赖、只读、stdio MCP server `dsh-skills`，只提供 `skills_list` 与 `skill_read`
   - 状态：已实施，待真机验收；两级开关（总开关 + per-agent 行）都在「技能」页，见文内 §13

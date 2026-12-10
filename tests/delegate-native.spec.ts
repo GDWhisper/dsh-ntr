@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { AcpSubagentProvider, acpDelegateActivationExecute, type DelegateSubagentsLike } from '../src/bridge/delegate-provider.ts'
 import { AcpDelegateRegistration, type DelegateRegistrationCtx } from '../src/bridge/delegate-registration.ts'
-import { AcpDelegateService, acpDelegateToolDefinition, CONTINUABLE_GUIDANCE_PREFIX, DELEGATE_NOT_POLLABLE_NOTE, GUIDANCE_PREFIX, NATIVE_BASE_DESCRIPTION, NATIVE_CONTINUABLE_BASE_DESCRIPTION } from '../src/bridge/delegate-service.ts'
+import { AcpDelegateService, acpDelegateToolDefinition, CONTINUABLE_GUIDANCE_PREFIX, DELEGATE_NOT_POLLABLE_NOTE, GUIDANCE_PREFIX, NATIVE_CONTINUABLE_BASE_DESCRIPTION, NATIVE_EXTERNAL_BASE_DESCRIPTION } from '../src/bridge/delegate-service.ts'
 import { delegateLabel } from '../src/impl.ts'
 import type { AcpDelegateAsyncOutput, DelegateGuidance } from '../src/protocol.ts'
 import { configOptionsOf, fakeMask, fakeSubagentsService, fakeToolsCtx, happyPrompt, makeHost, modesOf, tick } from './delegate-harness.ts'
@@ -22,9 +22,13 @@ describe('acp_delegate native activation shell', () => {
   it('returns the name IMMEDIATELY — the receipt result is never awaited', async () => {
     const f = makeHost()
     const { service, specs } = fakeSubagentsService({ hangResult: true })
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     const value = await execute({ task: 'do it', agent: 'alpha' }, execWithAgent)
-    expect(value).toEqual({ kind: 'activation', name: 'agent-1', agent: 'alpha' })
+    // An external-only host also reports WHY the child has no session, so the
+    // loaded value carries that note alongside the name.
+    expect(value).toMatchObject({ kind: 'activation', name: 'agent-1', agent: 'alpha' })
+    expect(value).not.toHaveProperty('continuable')
+    expect((value as { note?: string }).note).toContain('cannot persist session-backed children')
     expect(specs).toHaveLength(1)
     const spec = specs[0]
     expect(spec.provider).toBe('acp')
@@ -46,7 +50,7 @@ describe('acp_delegate native activation shell', () => {
   it('cwd: explicit wins, omitted inherits the session workspace, absent header omits cwd', async () => {
     const f = makeHost()
     const { service, specs } = fakeSubagentsService({ hangResult: true })
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     await execute({ task: 'x', agent: 'alpha', cwd: 'M:/Coding/main-project/sub' }, execWithAgent)
     expect(specs[0].cwd).toBe('M:/Coding/main-project/sub')
     // A live agent without a usable header cwd: the spec omits cwd and the
@@ -58,7 +62,7 @@ describe('acp_delegate native activation shell', () => {
   it('the label carries only the task first line', async () => {
     const f = makeHost()
     const { service, specs } = fakeSubagentsService({ hangResult: true })
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     await execute({ task: 'first line\nsecond line', agent: 'beta' }, execWithAgent)
     expect(specs[0].label).toBe('beta: first line')
     expect(specs[0].prompt).toEqual([{ type: 'text', text: 'first line\nsecond line' }])
@@ -67,7 +71,7 @@ describe('acp_delegate native activation shell', () => {
   it('pre-validation refuses BEFORE any activation: bad task, unknown agent, no default', async () => {
     const f = makeHost()
     const { service, specs } = fakeSubagentsService()
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     expect(await execute({ task: '' }, {})).toMatchObject({ kind: 'error', error: 'acp_delegate: task must be a non-empty string' })
     expect(await execute({ task: 'x', agent: 'nope' }, {})).toMatchObject({ kind: 'error', error: 'acp_delegate: unknown agent "nope" (configured: alpha, beta, codebuddy)' })
     f.setDefault(undefined)
@@ -84,7 +88,7 @@ describe('acp_delegate native activation shell', () => {
   it('a missing exec.agent is an explicit error, never a thrown execute', async () => {
     const f = makeHost()
     const { service, specs } = fakeSubagentsService()
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     const value = await execute({ task: 'x', agent: 'alpha' }, {})
     expect(value.kind).toBe('error')
     expect((value as { error: string }).error).toContain('requires the calling agent')
@@ -100,7 +104,7 @@ describe('acp_delegate native activation shell', () => {
     ]
     for (const refusal of cases) {
       const { service } = fakeSubagentsService({ failWith: Object.assign(new Error(refusal.message), { code: refusal.code }) })
-      const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+      const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
       const value = await execute({ task: 'x', agent: 'alpha' }, execWithAgent) as { kind: string; error: string; agent?: string }
       expect(value.kind).toBe('error')
       expect(value.error).toContain(refusal.code)
@@ -121,7 +125,7 @@ describe('acp_delegate native activation shell', () => {
     })
     const { service, receipts } = fakeSubagentsService()
     service.registerProvider(new AcpSubagentProvider({ service: new AcpDelegateService(f.host) }))
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     const value = await execute({ task: 'do it', agent: 'alpha' }, execWithAgent)
     expect(value).toMatchObject({ kind: 'activation', name: 'agent-1' })
     await tick()
@@ -143,7 +147,7 @@ describe('acp_delegate native activation shell', () => {
     const f = makeHost()
     const { service } = fakeSubagentsService({ hangResult: true, capacity: 2 })
     service.registerProvider(new AcpSubagentProvider({ service: new AcpDelegateService(f.host) }))
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     expect(await execute({ task: 'one', agent: 'alpha' }, execWithAgent)).toMatchObject({ kind: 'activation' })
     expect(await execute({ task: 'two', agent: 'alpha' }, execWithAgent)).toMatchObject({ kind: 'activation' })
     const third = await execute({ task: 'three', agent: 'alpha' }, execWithAgent) as { kind: string; error: string }
@@ -156,7 +160,7 @@ describe('acp_delegate native activation shell', () => {
 
 function makeRegistration(ctx: DelegateRegistrationCtx, subagents?: () => DelegateSubagentsLike | undefined, continuableAvailable?: () => boolean) {
   const f = makeHost()
-  const config = { guidance: 'off' as DelegateGuidance, timeoutMs: 600_000, defaultContinuable: false }
+  const config = { guidance: 'off' as DelegateGuidance, timeoutMs: 600_000 }
   const mask = fakeMask()
   const notices: string[] = []
   const registration = new AcpDelegateRegistration({
@@ -198,36 +202,95 @@ describe('acp_delegate registration shell selection', () => {
     config.guidance = 'on'
     registration.sync()
     const definition = tools.registered[0].definition
-    expect(definition.description).toBe(NATIVE_BASE_DESCRIPTION)
+    // No `continuableAvailable` probe in this fake → the host reads as capable,
+    // which is the shape a modern host has: a real child Session, no mode
+    // parameter, no not-pollable note.
+    expect(definition.description).toBe(NATIVE_CONTINUABLE_BASE_DESCRIPTION)
     expect(definition.description).toContain("returns the subagent's name immediately")
     expect(definition.description).toContain('settlement notice')
     // The end-turn duty is now the host's own soft rule ("continue useful work,
     // end the turn only when waiting is all that is left"), not a plugin ban.
     expect(definition.description).toContain('when nothing is left but waiting, end this turn')
-    // ...and the corollary the caller cannot guess: an external leaf is absent
-    // from `list_agents` and has no pollable status. Pinned as the SHARED
-    // sentence (not two loose words): a description that merely mentions the
-    // tool names — "you can watch it with `wait_agent`" — would pass a
-    // substring test and be exactly the wrong advice.
-    expect(definition.description).toContain(DELEGATE_NOT_POLLABLE_NOTE)
+    // A capable host creates a real child Session, so the not-pollable note must
+    // NOT be advertised: it describes only the external-leaf degradation.
+    expect(definition.description).not.toContain(DELEGATE_NOT_POLLABLE_NOTE)
+    expect(definition.description).not.toContain('continuable=')
     // Nothing else kept the old ban from creeping back; this does.
     expect(definition.description).not.toMatch(/(must|have to) end (this )?turn (immediately |right )?after dispatch/)
     expect(definition.description).not.toContain('outranks any native subagent/delegation tool')
-    // The continuable sentence states the IMPLEMENTED behaviour (cancel and
+    // The follow-up sentence states the IMPLEMENTED behaviour (cancel and
     // reopen with the partial output); the old "busy follow-ups are refused,
     // never queued" made callers skip a follow-up that actually works.
     expect(definition.description).toContain('interrupts the running turn and reopens it')
     expect(definition.description).toContain('turn_in_flight')
     expect(definition.description).not.toContain('never queued')
     expect(definition.output?.schema.required).toEqual(['kind'])
+    // No mode parameter exists any more: the host capability decides the shape.
+    const properties = (definition.parameters as { properties: Record<string, unknown> }).properties
+    expect(properties).not.toHaveProperty('continuable')
     const value = await definition.execute({ task: 'x', agent: 'alpha' }, execWithAgent) as unknown as AcpDelegateAsyncOutput
-    expect(value).toEqual({ kind: 'activation', name: 'agent-1', agent: 'alpha' })
+    expect(value).toEqual({ kind: 'activation', name: 'agent-1', agent: 'alpha', continuable: true })
     // enhanced/force PREPEND the native MUST sentence; the end-turn rule stays in the base.
     for (const guidance of ['enhanced', 'force'] as const) {
       config.guidance = guidance
       registration.sync()
-      expect(tools.registered[0].definition.description).toBe(GUIDANCE_PREFIX + NATIVE_BASE_DESCRIPTION)
+      expect(tools.registered[0].definition.description).toBe(CONTINUABLE_GUIDANCE_PREFIX + NATIVE_CONTINUABLE_BASE_DESCRIPTION)
     }
+  })
+
+  it('a host without persistence/query advertises the external-leaf shape instead', async () => {
+    const tools = fakeToolsCtx()
+    tools.install()
+    const { service } = fakeSubagentsService({ hangResult: true })
+    const { registration, config, f } = makeRegistration(tools.ctx, () => service, () => false)
+    service.registerProvider(new AcpSubagentProvider({ service: new AcpDelegateService(f.host) }))
+    config.guidance = 'on'
+    registration.sync()
+    const definition = tools.registered[0].definition
+    // `guidance: 'on'` is not a steering rung, so the base text stands alone.
+    expect(definition.description).toBe(NATIVE_EXTERNAL_BASE_DESCRIPTION)
+    expect(definition.description).toContain('cannot persist subagent sessions')
+    // Still no parameter, and no false promise of a pollable child.
+    expect((definition.parameters as { properties: Record<string, unknown> }).properties).not.toHaveProperty('continuable')
+    const value = await definition.execute({ task: 'x', agent: 'alpha' }, execWithAgent) as unknown as AcpDelegateAsyncOutput
+    expect(value).not.toHaveProperty('continuable')
+    expect((value as { note?: string }).note).toContain('cannot persist session-backed children')
+  })
+
+  it('the legacy shell keeps its own wording whatever the capability probe says', () => {
+    // `legacy × localChildren` are BOTH unreachable through the registration
+    // path (no `ctx.subagents` ⇒ the probe reads false), but the builder must
+    // still not leak the native follow-up promise into the synchronous shell:
+    // that shell never creates a child session, so every combination answers
+    // with the same synchronous text.
+    for (const localChildren of [true, false]) {
+      for (const guidance of ['on', 'force'] as const) {
+        const definition = acpDelegateToolDefinition({
+          guidance,
+          mode: 'legacy',
+          localChildren,
+          execute: async () => ({ text: '', agent: 'a' }),
+        })
+        const base = guidance === 'on' ? '' : GUIDANCE_PREFIX
+        expect(definition.description.startsWith(base)).toBe(true)
+        expect(definition.description).not.toContain('interrupts the running turn and reopens it')
+        expect(definition.description).not.toContain('cannot persist subagent sessions')
+      }
+    }
+  })
+
+  it('an ABSENT capability probe reads as capable (fail-open), matching the registration getter', async () => {
+    // Production always passes the probe; a third-party wiring that omits it
+    // must not silently fall back to the inert external row — that is exactly
+    // the shape this change removed. Fail-open keeps the decision honest for a
+    // host that never told us it lacks persistence.
+    const f = makeHost()
+    const { service, specs } = fakeSubagentsService({ hangResult: true })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const value = await execute({ task: 'no probe', agent: 'alpha' }, execWithAgent)
+    expect(value).toMatchObject({ kind: 'activation', continuable: true })
+    expect(specs[0].provider).toBe('acp-local')
+    expect(specs[0]).toHaveProperty('agentPreset', 'acp')
   })
 
   it('the native render speaks the delegation receipt and the refusal', () => {
@@ -309,7 +372,7 @@ describe('acp_delegate registration shell selection', () => {
     expect(when!({})).toBe(true)
   })
 
-  it('re-registers with continuable wording when defaultContinuable flips on a continuable-capable host', () => {
+  it('re-registers with the host-capability wording when the persistence seams appear', () => {
     const tools = fakeToolsCtx()
     tools.install()
     const { service } = fakeSubagentsService({ hangResult: true })
@@ -317,70 +380,69 @@ describe('acp_delegate registration shell selection', () => {
     const { registration, config } = makeRegistration(tools.ctx, () => service, () => canContinuable)
     config.guidance = 'on'
     registration.sync()
-    expect(tools.registered[0].definition.description).toBe(NATIVE_BASE_DESCRIPTION)
-    expect(registration.continuableAvailable).toBe(true)
-
-    config.defaultContinuable = true
-    registration.sync()
-    expect(tools.disposerCalls()).toBe(1)
     expect(tools.registered[0].definition.description).toBe(NATIVE_CONTINUABLE_BASE_DESCRIPTION)
-    const props = (tools.registered[0].definition as unknown as { parameters: { properties: Record<string, { description: string }> } }).parameters.properties
-    expect(props.continuable.description).toContain('defaults to true')
+    expect(registration.continuableAvailable).toBe(true)
+    // There is no mode parameter to advertise: the host capability decided it.
+    const props = (tools.registered[0].definition as unknown as { parameters: { properties: Record<string, unknown> } }).parameters.properties
+    expect(props).not.toHaveProperty('continuable')
 
     config.guidance = 'enhanced'
     registration.sync()
     expect(tools.registered[0].definition.description).toBe(CONTINUABLE_GUIDANCE_PREFIX + NATIVE_CONTINUABLE_BASE_DESCRIPTION)
 
-    // Without persistence/query support, registration stays external-default and arms late inject.
+    // Without persistence/query support the wording flips to the external shape
+    // and the late inject arms.
     canContinuable = false
     registration.sync()
     expect(registration.continuableAvailable).toBe(false)
-    expect(tools.registered[0].definition.description).toBe(GUIDANCE_PREFIX + NATIVE_BASE_DESCRIPTION)
+    expect(tools.registered[0].definition.description).toBe(GUIDANCE_PREFIX + NATIVE_EXTERNAL_BASE_DESCRIPTION)
     expect(tools.namedInjectArmed('sessionPersistence')).toBe(true)
     expect(tools.namedInjectArmed('sessionQuery')).toBe(true)
 
-    // Firing the late inject once persistence/query load re-syncs to continuable wording.
+    // Firing the late inject once persistence/query load re-syncs to the local wording.
     canContinuable = true
     tools.fireNamedInject('sessionPersistence')
     expect(registration.continuableAvailable).toBe(true)
     expect(tools.registered[0].definition.description).toBe(CONTINUABLE_GUIDANCE_PREFIX + NATIVE_CONTINUABLE_BASE_DESCRIPTION)
-
-    // Omitting defaultContinuable from registration config defaults to true (DEFAULT_DELEGATE_CONTINUABLE).
-    const defaultTools = fakeToolsCtx()
-    defaultTools.install()
-    const defaultReg = new AcpDelegateRegistration({
-      ctx: defaultTools.ctx,
-      service: new AcpDelegateService(makeHost().host),
-      config: () => ({ guidance: 'on', timeoutMs: 600_000 }),
-      forceMask: fakeMask(),
-      subagents: () => service,
-      continuableAvailable: () => true,
-    })
-    defaultReg.sync()
-    expect(defaultTools.registered[0].definition.description).toBe(NATIVE_CONTINUABLE_BASE_DESCRIPTION)
   })
 
-  it('execute honors delegateConfig().defaultContinuable (and built-in true default) when omitted and allows explicit false override', async () => {
+  it('routes by HOST CAPABILITY only: a caller-sent continuable=false is ignored and cannot produce the external leaf', async () => {
     const f = makeHost()
     const { service, specs } = fakeSubagentsService({ hangResult: true })
-    // Built-in default when delegateConfig omits defaultContinuable is true.
-    const omittedHost = { ...f.host, delegateConfig: () => ({ guidance: 'on' as const, timeoutMs: 600_000, agentDefaults: {} }) }
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(omittedHost), subagents: service, continuableAvailable: () => true })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => true })
 
-    const defaulted = await execute({ task: 'do local', agent: 'alpha' }, execWithAgent)
-    expect(defaulted).toEqual({ kind: 'activation', name: 'agent-1', agent: 'alpha', continuable: true })
+    // Omitted: the capable host gets a real child Session.
+    const omitted = await execute({ task: 'do local', agent: 'alpha' }, execWithAgent)
+    expect(omitted).toEqual({ kind: 'activation', name: 'agent-1', agent: 'alpha', continuable: true })
     expect(specs[0].provider).toBe('acp-local')
 
-    const explicitFalse = await execute({ task: 'do external', agent: 'alpha', continuable: false }, execWithAgent)
-    expect(explicitFalse).toEqual({ kind: 'activation', name: 'agent-2', agent: 'alpha' })
-    expect(specs[1].provider).toBe('acp')
+    // Explicit false from an older caller: still the local child — the retired
+    // flag never reaches the provider choice, and the activation carries no note.
+    const explicitFalse = await execute({ task: 'do local anyway', agent: 'alpha', continuable: false }, execWithAgent)
+    expect(explicitFalse).toEqual({ kind: 'activation', name: 'agent-2', agent: 'alpha', continuable: true })
+    expect(specs[1].provider).toBe('acp-local')
 
-    // Host without persistence/query falls back to external with note even when defaultContinuable is true.
-    const fallbackExec = acpDelegateActivationExecute({ service: new AcpDelegateService(omittedHost), subagents: service, continuableAvailable: () => false })
-    const fallback = await fallbackExec({ task: 'fallback', agent: 'alpha' }, execWithAgent)
-    expect(fallback).toMatchObject({ kind: 'activation', name: 'agent-3', agent: 'alpha' })
+    // Explicit true behaves identically (the flag is simply gone).
+    const explicitTrue = await execute({ task: 'do local too', agent: 'alpha', continuable: true }, execWithAgent)
+    expect(explicitTrue).toEqual({ kind: 'activation', name: 'agent-3', agent: 'alpha', continuable: true })
+    expect(specs[2].provider).toBe('acp-local')
+  })
+
+  it('falls back to the external leaf only on a host without persistence/query, and says so', async () => {
+    const f = makeHost()
+    const { service, specs } = fakeSubagentsService({ hangResult: true })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
+    const fallback = await execute({ task: 'fallback', agent: 'alpha' }, execWithAgent)
+    expect(fallback).toMatchObject({ kind: 'activation', name: 'agent-1', agent: 'alpha' })
     expect(fallback).not.toHaveProperty('continuable')
-    expect((fallback as { note?: string }).note).toContain('fell back to external one-shot')
+    expect((fallback as { note?: string }).note).toContain('cannot persist session-backed children')
+    expect(specs[0].provider).toBe('acp')
+
+    // The retired flag cannot rescue the shape on such a host either: no child
+    // Session can be created there, so `continuable:true` is equally ignored.
+    const legacyTrue = await execute({ task: 'wants a child', agent: 'alpha', continuable: true }, execWithAgent)
+    expect(legacyTrue).not.toHaveProperty('continuable')
+    expect(specs[1].provider).toBe('acp')
   })
 })
 
@@ -390,7 +452,7 @@ describe('acp_delegate native choice carrier (execute → start → begin)', () 
   it('execute encodes the explicit choices into the activation label; the prompt stays the task', async () => {
     const f = makeHost()
     const { service, specs } = fakeSubagentsService({ hangResult: true })
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     const choices = { model: 'm2', effort: 'high', mode: 'strict' }
     const value = await execute({ task: 'do it', agent: 'alpha', ...choices }, execWithAgent)
     expect(value).toMatchObject({ kind: 'activation', agent: 'alpha' })
@@ -415,7 +477,7 @@ describe('acp_delegate native choice carrier (execute → start → begin)', () 
     })
     const { service, receipts } = fakeSubagentsService()
     service.registerProvider(new AcpSubagentProvider({ service: new AcpDelegateService(f.host) }))
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     const value = await execute({ task: 'do it', agent: 'alpha', model: 'm2', effort: 'low', mode: 'strict' }, execWithAgent)
     expect(value).toMatchObject({ kind: 'activation', name: 'agent-1' })
     await tick()
@@ -438,7 +500,7 @@ describe('acp_delegate native choice carrier (execute → start → begin)', () 
     f.liveOptions.set('session-1', { configOptions: configOptionsOf(['m1']), modes: modesOf('default') })
     const { service, receipts } = fakeSubagentsService()
     service.registerProvider(new AcpSubagentProvider({ service: new AcpDelegateService(f.host) }))
-    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service })
+    const execute = acpDelegateActivationExecute({ service: new AcpDelegateService(f.host), subagents: service, continuableAvailable: () => false })
     // Pre-validation passes (the shape is legal); the LIVE check at run time
     // is what refuses — the activation exists, its result carries the error.
     const value = await execute({ task: 'do it', agent: 'alpha', model: 'ghost' }, execWithAgent)

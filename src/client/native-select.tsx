@@ -34,6 +34,7 @@ import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { placePopup } from './popup-placement.ts'
+import type { PopupAlign } from './popup-placement.ts'
 
 type IconComponent = ComponentType<{ className?: string; size?: number }> | undefined
 
@@ -148,8 +149,16 @@ export interface AnchoredPopup {
  * resize/scroll listeners keep it attached to the trigger. The popup stays
  * hidden for the one frame before the first measurement rather than flashing
  * at the viewport origin.
+ *
+ * `align` picks which trigger edge the popup follows: the composer's trailing
+ * pickers hang their right edge off the trigger (`end`, the default), while the
+ * context meter's card hangs its left edge off the ring (`start`).
  */
-export function useAnchoredPopup(open: boolean, anchor: HTMLElement | undefined): AnchoredPopup {
+export function useAnchoredPopup(
+  open: boolean,
+  anchor: HTMLElement | undefined,
+  align: PopupAlign = 'end',
+): AnchoredPopup {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [position, setPosition] = useState<{ left: number; top: number }>()
 
@@ -162,11 +171,11 @@ export function useAnchoredPopup(open: boolean, anchor: HTMLElement | undefined)
     const next = placePopup(trigger, { width: rect.width, height: rect.height }, {
       width: window.innerWidth,
       height: window.innerHeight,
-    })
+    }, { align })
     setPosition(current => current !== undefined && current.left === next.x && current.top === next.y
       ? current
       : { left: next.x, top: next.y })
-  }, [anchor])
+  }, [align, anchor])
 
   useLayoutEffect(() => {
     if (!open) {

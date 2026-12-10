@@ -83,7 +83,10 @@ export type {
 
 export type {
   AcpEvent,
+  PermissionAnswerCustom,
+  PermissionAnswerInput,
   PermissionAnswers,
+  PermissionAnswersInput,
   PermissionAskKind,
   PermissionOptionView,
   PermissionOutcome,
@@ -172,6 +175,7 @@ export type {
 
 export type {
   AcpApprovalDeadlines,
+  AcpAutoDefaultAnswer,
   AcpDelegateAgentDefaults,
   AcpDelegatePolicy,
   AcpDelegateSettings,
@@ -182,6 +186,7 @@ export type {
   ApprovalDeadlinePatch,
   ApprovalDeadlinesResult,
   ApprovalDeadlinesSetPayload,
+  AutoDefaultResult,
   DelegateGuidance,
   DelegateResult,
   DelegateSetPayload,
@@ -247,6 +252,31 @@ export type {
 } from './protocol/usage.ts'
 
 export type {
+  AcpAgentDiagnostics,
+  AcpDiagnosticsSnapshot,
+  AcpDiagnosticsTrigger,
+  AcpDiagnosticsTriggerKind,
+  AcpPendingAskDiagnostics,
+  AcpSessionDiagnostics,
+  AcpTranscriptFrameSummary,
+  DiagnosticsListResult,
+  DiagnosticsReadPayload,
+  DiagnosticsReadResult,
+  DiagnosticsReportFile,
+  DiagnosticsSnapshotPayload,
+  DiagnosticsSnapshotResult,
+} from './protocol/diagnostics.ts'
+
+export {
+  DIAGNOSTICS_FRAME_PREVIEW_CHARS,
+  DIAGNOSTICS_KEPT_FILES,
+  DIAGNOSTICS_MAX_SESSIONS,
+  DIAGNOSTICS_MAX_STORED,
+  DIAGNOSTICS_STDERR_LINES,
+  DIAGNOSTICS_TRANSCRIPT_FRAMES,
+} from './protocol/diagnostics.ts'
+
+export type {
   GenerateMessage,
   GenerateMessageSource,
   GenerateOptions,
@@ -259,3 +289,16 @@ export type {
   PreparedAdapterCall,
   StreamChunk,
 } from './protocol/llm.ts'
+
+export type {
+  AcpPlanEntry,
+  AcpPlanRawStatus,
+  AcpPlanStatus,
+} from './protocol/plan.ts'
+export {
+  extractPlanFromToolUpdate,
+  isPlanToolName,
+  normalizePlanEntries,
+  normalizePlanStatus,
+  planToolNameOf,
+} from './protocol/plan.ts'

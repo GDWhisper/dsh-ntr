@@ -1,7 +1,7 @@
 # 对话内 dock：权限卡、表单提问卡与横幅
 
-本文是 [AGENTS.md](../AGENTS.md) 的展开层，覆盖 `conversation.input.dock` 的四个事务条目（权限卡 / 表单提问卡 / 释放横幅 / 限流横幅），自 [ui.md](./ui.md) §10 家族拆出，节号沿用全仓连续编号。座位、芯片、视图、消息动作仍在 [ui.md](./ui.md)；设置页与保存横幅见 [ui-panel.md](./ui-panel.md)。
-四条都是纯附加条目：帧集合 / 行集本身就是闸门，本会话没有该事务就不渲染，普通会话不会凭空多一张卡；非 NTR 会话里该槽位由 DSH 原生的队列 / Todo dock 持有，本插件所有条目严格按会话自门禁、绝不遮蔽宿主条目；注册与隔离检查的总规矩见 [ui.md §7](./ui.md)。
+本文是 [AGENTS.md](../AGENTS.md) 的展开层，覆盖 `conversation.input.dock` 的五个事务条目（任务计划面板 / 权限卡 / 表单提问卡 / 释放横幅 / 限流横幅），自 [ui.md](./ui.md) §10 家族拆出，节号沿用全仓连续编号。座位、芯片、视图、消息动作仍在 [ui.md](./ui.md)；设置页与保存横幅见 [ui-panel.md](./ui-panel.md)。
+五条都是纯附加条目：帧集合 / 行集本身就是闸门，本会话没有该事务就不渲染，普通会话不会凭空多一张卡；非 NTR 会话里该槽位由 DSH 原生的队列 / Todo dock 持有，本插件所有条目严格按会话自门禁、绝不遮蔽宿主条目；注册与隔离检查的总规矩见 [ui.md §7](./ui.md)。
 
 ## 10. 对话内权限卡（`conversation.input.dock`）
 
@@ -21,17 +21,19 @@
 `ElicitationDock`（`src/client/elicitation-dock.tsx`，样式拆分在 `src/client/elicitation-style.ts`）在 `conversation.input.dock`（`id: 'acp-elicitations'`, `order: 11`）渲染 ACP `elicitation/create` 表单提问，并与 `PermissionDock` 共用 `PendingDockShell`、`useDeadlineClock`、`DeadlineBadge`（`src/client/pending-dock.tsx`）与 `.ntr-pending-dock` 宽度/限高公式（底部留出空隙避开上浮的 `.ntr-acp-tag` 挂牌）。
 
 - **非 NTR 会话不渲染**：按 `elicitationsForSession(ui.elicitations, dshSessionId)` 自门禁（共用 `pendingForSession`）；无 `dshSessionId` 的 `/acp` 提问仅进设置页「待处理权限与提问」镜像。
-- **字段与动作**：按 schema 渲染 `single-select` / `multi-select` / `boolean` / `string` / `number` / `integer`（支持默认值与可选/必填校验，客户端 `buildElicitationContent` 与服务端 `validateElicitationOutcome` 均校验枚举成员与字段范围）；多字段按「问题 N / M」分步显示（胶囊徽标置于标题行右侧，与倒计时并列；泛化 `The agent has ... questions.` 标题收敛为本地化「智能体提问」；选择字段紧随可选的 `${name}_other` 文本字段时通过 `groupElicitationFields` 归入同一页，并在渲染层弱化成附属「其他补充（可选）」输入、抑制 `Optional free-form answer to:` 题干复读；选项带 `(Recommended)` 前后缀时拆成「推荐」徽标并配单选/多选视觉指示器），逐步校验并在最后一页一次性提交完整 `content`，翻页不清草稿，底部左侧 **Back / Next·Submit**、右侧 **Decline / Cancel**（单页保持 Submit），不截获全局 Enter / Esc；`omittedFields` / `omittedOptions` 非空时在最后一页显示一行省略提示；携带 `deadlineAt` 时显示同款倒计时（`elicitationTimeoutMs`，默认不设限、不渲染倒计时；设了正数才带 `deadlineAt`，到期宿主按 `cancel` 收场）。
+- **字段与动作**：按 schema 渲染 `single-select` / `multi-select` / `boolean` / `string` / `number` / `integer`（支持默认值与可选/必填校验，客户端 `buildElicitationContent` 与服务端 `validateElicitationOutcome` 均校验枚举成员与字段范围）；多字段按「问题 N / M」分步显示（胶囊徽标置于标题行右侧，与倒计时并列；泛化 `The agent has ... questions.` 标题收敛为本地化「智能体提问」；选项带 `(Recommended)` 前后缀时拆成「推荐」徽标并配单选/多选视觉指示器），逐步校验并在最后一页一次性提交完整 `content`，翻页不清草稿，底部左侧 **Back / Next·Submit**、右侧 **Decline / Cancel**（单页保持 Submit），不截获全局 Enter / Esc；`omittedFields` / `omittedOptions` 非空时在最后一页显示一行省略提示；携带 `deadlineAt` 时显示同款倒计时（`elicitationTimeoutMs`，默认不设限、不渲染倒计时；设了正数才带 `deadlineAt`，到期宿主按 `cancel` 收场）。
+- **伴随输入框（custom answer）按「形状 + 回指本问题的标记」配对，不按键名后缀**：多家 agent 都给选择题配一个可选自由文本「自定义答案」框，但键名与文案各不相同——agy 是 `<name>_other`，OpenCode 是 `<name>_custom`、标题 `<question> (other)`、描述 `Type your own answer` / `Add your own answer`。`isElicitationCompanion`（`src/client/store/elicitation.ts`）要求两件事同时成立：形状是「紧跟一个**有选项**的选择字段之后的**可选** `string` 字段」（无选项的 `single-select` 会降级成文本框、必填框是独立问题，二者都不算），且标记**明确指出是这一问**——键名必须是 `<select.name>` 前缀（`keyCompanionOf`）、标题 `(other)` 的前缀必须等于 `select.title`（`companionTitleEchoes`），或标题/描述是纯占位语（`isCompanionEchoCopy`，描述形式**两端锚定**：`Type your own answer in JSON` 是真实指令、不是占位语）。只认键名后缀就是本次缺陷的根因：OpenCode 的 `_custom` 不被识别，一个「选择题 + 自定义框」被拆成两页，用户在第一页选完点「Next」才看到自定义框。**反向同样要防**：无回指的 `*_other` / `*_custom` 键、`Fallback endpoint (other)` 这类自身有语义的标题、以及带指令的描述，都不得被吞进上一问（否则那一问永远不会作为独立步骤出现）。同一组标记由渲染层复用：纯占位标题换成「其他补充（可选）」，纯占位描述直接抑制，带内容的描述与标题原样保留。`groupElicitationFields` 与 `ElicitationAskCard` 用同一个 `elicitationCompanionOf`，翻页与渲染不会各判一套。
 - **清理**：`session/closed` / `session/released` 仅清理对应会话的条目；SSE `elicitation/synced` 收敛活集合。
 - **可收纳**：提问卡最高占 `min(48vh, 460px)`，会挡住聊天内容。「收起」**不做成 dock 自己的一行**——它骑在每张卡的头部行右侧（`ntr-elicit-head-meta`，与步骤徽标 / 倒计时并列），dock 不为它多占任何高度。收起后只留一行 `ntr-elicit-collapsed`：待答数量 + **最早到期**那条的倒计时 + 「展开」。四个约束：① **卡片只 `hidden`、不卸载**（`.ntr-elicit-cards`），翻页位置与已填草稿在往返后必须原样；② **折叠态只活在本组件这次挂载的内存里**，不落 `agents.json`、不写 localStorage，刷新即恢复展开；③ **新提问到达不自动弹开**——用户正在读聊天，收起是明确手势，只更新那一行的数量与倒计时；④ 收起手势由 `ElicitationAskCard` 的**可选** `onCollapse` 承载，**设置页镜像不传**，那里没有聊天内容可让位，按钮必须不出现。提示条数量带 `aria-live="polite"`，两个按钮用 `aria-expanded` + `aria-controls` 指向卡片容器（`useId`）。权限卡不参与（选项只有一行、且审批到期有强语义）。
-- **代码位置**：`src/client/store/elicitation.ts` · `groupElicitationFields`；`src/client/elicitation-dock.tsx` · `ElicitationAskCard`；`src/client/elicitation-style.ts` · `ELICITATION_STYLE`。
+- **代码位置**：`src/client/store/elicitation.ts` · `isElicitationCompanion` / `elicitationCompanionOf` / `keyCompanionOf` / `companionTitleEchoes` / `isCompanionEchoCopy` / `groupElicitationFields`；`src/client/elicitation-dock.tsx` · `ElicitationAskCard`；`src/client/elicitation-style.ts` · `ELICITATION_STYLE`。
 
 ### 10.0.2 问题型权限卡（同座，`askKind: 'question'`）
 
 问题与审批同一方法下发，`PermissionDock` 按帧里有没有 `questions` 分两种形态——两者都**不显示工具名、不出现「Always / 永久允许」措辞**，倒计时都取 `elicitationTimeoutMs`（与审批模式无关，所以审批处于 `wait` 档时问题卡仍显示倒计时），底部都有一行说明到期行为（`cancel` → 取消、不代答；`first` → 自动选「X」，X 用宿主给的 `autoOptionName`，浏览器不自己推）。
 
 - **agy 形态**（无 `questions`）：`PermissionAskCard`。标题用提问原文（`reason`，缺失回 `toolName`），选项**单列**、点击即答——它的选项本身就是答案。
-- **结构化形态**（有 `questions`，CodeBuddy）：`PermissionQuestionCard`（`src/client/permission-question-card.tsx`）。**它的 approval 选项 Always Allow / Allow / Reject 一个都不渲染**，因为其中没有一个是答案；卡上按问题逐个渲染 `header` + 题干 + 标签（`description` 作次行），多问时每题前有「第 N / M 题」。**单击即答只在「恰好一个问题且单选」时成立**：多问或多选先攒草稿、必须显式 **Submit**，且所有问题都答完才解禁——替用户答第 1 题会让 agent 一直等剩下的；多选标签以数组提交。提交中按钮 `disabled`，失败就地显示在卡片里（`role="alert"`）且**条目保持待答**（可重试），与审批卡的 `catch` 契约相同。
+- **结构化形态**（有 `questions`，CodeBuddy）：`PermissionQuestionCard`（`src/client/permission-question-card.tsx`）。**它的 approval 选项 Always Allow / Allow / Reject 一个都不渲染**，因为其中没有一个是答案；卡上渲染 `header` + 题干 + 标签（`description` 作次行）。**多问分页**：一次只画一题（页内「第 N / M 题」），底部 **上一题 / 下一题** 翻页且翻页不清草稿；单选页点完标签**自动翻到下一页**（三题是三次点击，不是三次点击加两次「下一题」），多选与打字不自动翻。**单击即答只在「恰好一个问题且单选、且没打自定义字」时成立**：多问、多选或有任何自定义文本时先攒草稿、必须显式 **Submit**，且所有问题都答完才解禁——替用户答第 1 题会让 agent 一直等剩下的；多选标签以数组提交。提交中按钮 `disabled`，失败就地显示在卡片里（`role="alert"`）且**条目保持待答**（可重试），与审批卡的 `catch` 契约相同。
+- **每题都有自定义输入**（`其他（自定义输入）` / `Other (custom answer)`）：CodeBuddy 自己的客户端每题都带一个自由文本框，`answers` 的值原样透传给 agent（`handleResolveInterruption` 只重映射键、不校验值是否在选项里），所以线格式**支持**自由文本——插件侧必须自己提供这个框。规则：单选问里**打字与点标签互斥**（点标签清掉已打的字，反之亦然，一题只有一个答案）；多选问里打字**追加**为数组里的一项；文本以 `{ custom }` 显式标记上送（见 permissions.md §5.1），打字**绝不触发单击即答**，必须按 Submit。设置页镜像 `MirrorQuestionForm` 用同一组纯函数（`draftOf` / `pickDraftLabel` / `typeDraftCustom` / `questionAnswersOf` / `questionNeedsExplicitSubmit`），只有 JSX 内联样式不同。有结构化提问在等答案时 dock 限高从 `min(38vh, 320px)` 放宽到 `min(48vh, 460px)`（`.ntr-permission-dock.is-question`），否则选项描述 + 自定义框 + 翻页 + 提交会把 Submit 挤进滚动区。
 - **头部只放可扫读的标签**（单问「提问」/ 多问「N 个问题」）与倒计时：题干已在卡体里完整显示，再把 `permission.reason`（它就是第一题的原文）印一遍等于同一句话在卡里写两遍。
 - 设置页镜像（`MirrorQuestionForm`）用同一套规则与同一段头部标签——它是没有对话的那条询问**唯一**的答案面；它内联样式而非复用 dock 的 `.ntr-*` 类，因为设置页不加载那份 CSS。
 
@@ -58,10 +60,17 @@ agent 因配额拒绝本轮时，`conversation.input.dock` 的第三条目 `Quot
 - **瞬态**：宿主在下一条非限流响应与每个生命周期边界（close / release / resume / forceReset）清掉它并广播 `session/meta`，横幅随之消失；它**绝不**落进 `agents.json` 的 `chatSessions`。注册 `order: 30`（权限卡 10、释放横幅 20 之后），**无条件注册 + 组件自门禁**，与权限卡同 pattern——**不要**改挂 `syncAcpMode` 的 `holdAuxEntries`（那是 `list` 投影槽的规矩，见 [ui.md §7](./ui.md)）。
 - 宽度复用 InputBar 公式（`.ntr-quota-banner`），配色走仓库既有的 `state-error-tertiary` 底 / `state-error-primary` 前景（与 `panel.tsx` 的日志错误行同一对，`var()` 里带 fallback）。`src/` 与 `node_modules/@deepseek-ai/` 里都 grep 不到 `state-danger-*`，宿主 bundle 本身也只引用 `state-error-primary`——所以「宿主有 danger 档」这一条我核实不了，写成约定而非事实；宿主真新增 danger 档 token 时再改（约束 34）。
 
+### 10.3 任务计划面板（`acp-plan`，同座）
+
+会话的 ACP agent 上报任务清单时（标准 ACP `sessionUpdate: 'plan'`，或 Antigravity `update_steps` / `todowrite` / `todo_write` / `write_todos` / `update_plan` 工具调用经 `src/protocol/plan.ts` 归一化进 `session.plan` 与 `ChatSessionView.plan`），`AcpPlanDock`（`src/client/plan-dock.tsx` / `src/client/plan-dock-style.ts`）以 `id: 'acp-plan'`、`order: 0` 在输入框上方渲染与宿主 `TodoPanel` 风格一致的可折叠任务进度条（默认收起，显示已完成/进行中/待处理/失败计数；点击展开清单并用 `StateDot` 或回退圆点标示状态）。
+
+- **闸门是纯函数** `acpPlanEntries`（无 DOM 可测）：显式 `acpMode === false` 或 `chatSessionsFor !== dshSessionId` 或计划为空一律不渲染；优先读活行 `SessionView.plan` / `ChatSessionView.plan`，再回落 parked 行。脱离父回合的后台子智能体更新（`codebuddy.ai/parentToolCallId`）不得覆盖父会话计划；会话 `session/reset` 或新回合开始时若上一轮计划已全部完成则清零。
+
 ## 代码索引
 
 | 主题 | 位置 |
 |---|---|
+| 任务计划面板 | `src/client/plan-dock.tsx` · `AcpPlanDock` / `acpPlanEntries` / `installAcpPlanDock`；`src/client/plan-dock-style.ts` · `PLAN_DOCK_STYLE`；`src/client/store/plan.ts` · `planOfBatch` / `withSessionPlan` / `withLiveSessionPlan`；`src/protocol/plan.ts` · `normalizePlanEntries` / `extractPlanFromToolUpdate` |
 | 共享 dock 壳体 | `src/client/pending-dock.tsx` · `PendingDockShell` / `DeadlineBadge` / `useDeadlineClock`；`src/client/store/pending.ts` · `pendingForSession` / `upsertPendingRequest` / `removePendingRequest` / `syncPendingRequests` |
 | 权限卡 | `src/client/permission-dock.tsx` · `PermissionDock` / `PermissionAskCard` / `questionExpiryLabel`；`src/client/permission-question-card.tsx` · `PermissionQuestionCard` / `questionNeedsSubmit` / `questionAnswersOf`；`src/client/store/permission.ts` · `permissionsForSession` / `deadlineRemainingLabel` / `pendingPermissionFrom`；`src/client/index.tsx` · `acp-permissions` 注册处 |
 | 表单提问卡 | `src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/elicitation-style.ts` · `ELICITATION_STYLE`；`src/client/store/elicitation.ts` · `elicitationsForSession` / `reduceElicitationEvent` / `buildElicitationContent`；`src/client/index.tsx` · `acp-elicitations` 注册处 |

@@ -37,6 +37,8 @@ import type { BackgroundDispatch } from './types.ts'
 const SES_PREFIX_PATTERN = /^(ses_[A-Za-z0-9_-]+):(.+)$/
 const SES_ID_TEXT_PATTERN = /(?:sessionID|sessionId|task_id)\s*:\s*(ses_[A-Za-z0-9_-]+)/
 const SES_ID_EXACT_PATTERN = /^ses_[A-Za-z0-9_-]+$/
+const SHELL_ID_TEXT_PATTERN = /Command moved to the background\s*\(shell ID:\s*(sh_[A-Za-z0-9_-]+)\)/i
+const SHELL_ID_EXACT_PATTERN = /^sh_[A-Za-z0-9_-]+$/
 const BACKGROUND_LAUNCH_HINT = /working in the background/i
 
 function rawToolNameOf(update: Record<string, unknown>): string | undefined {
@@ -94,6 +96,34 @@ function hasBackgroundLaunchText(raw: Record<string, unknown>): boolean {
   return typeof raw.rawOutput === 'string' && BACKGROUND_LAUNCH_HINT.test(raw.rawOutput)
 }
 
+/** Extract `sh_...` when an OpenCode `shell` tool call moves into the background. */
+export function parseOpenCodeShellId(raw: Record<string, unknown>): string | undefined {
+  const rawOut = raw.rawOutput
+  const nestedMeta = rawOut !== null && typeof rawOut === 'object' && !Array.isArray(rawOut)
+    ? (rawOut as Record<string, unknown>).metadata
+    : undefined
+  for (const container of [rawOut, nestedMeta, raw.metadata, raw._meta]) {
+    if (container !== null && typeof container === 'object' && !Array.isArray(container)) {
+      const obj = container as Record<string, unknown>
+      for (const key of ['shellID', 'shellId']) {
+        const val = nonEmptyStringOf(obj[key])
+        if (val !== undefined && SHELL_ID_EXACT_PATTERN.test(val)) return val
+      }
+    }
+  }
+  const texts: string[] = []
+  if (raw.content !== undefined) {
+    const contentText = typeof raw.content === 'string' ? raw.content : updateContentToText(raw.content)
+    if (contentText !== '') texts.push(contentText)
+  }
+  if (typeof raw.rawOutput === 'string' && raw.rawOutput !== '') texts.push(raw.rawOutput)
+  for (const text of texts) {
+    const m = SHELL_ID_TEXT_PATTERN.exec(text)
+    if (m?.[1] !== undefined) return m[1]
+  }
+  return undefined
+}
+
 /** Label + identity extraction for an OpenCode `subagent` / `task` frame. */
 export function openCodeDispatchLabel(
   update: Record<string, unknown>,
@@ -143,10 +173,12 @@ export class OpenCodeSubagentTracker {
     const toolCallId = typeof raw.toolCallId === 'string' ? raw.toolCallId.trim() : ''
     if (toolCallId === '') return
 
-    const dispatches = factDispatchesOf(session, OPENCODE_ADAPTER_ID, true)!
     const now = Date.now()
+    const dispatches = factDispatchesOf(session, OPENCODE_ADAPTER_ID, true)!
 
     // Child tool calls emitted into the parent ACP stream carry `<ses_id>:<callId>`.
+    // Route them before background-shell detection so a child's shell call updates
+    // child metrics without polluting the parent's `backgroundShells`.
     const childPrefix = SES_PREFIX_PATTERN.exec(toolCallId)
     if (childPrefix?.[1] !== undefined && childPrefix[2] !== undefined) {
       const childSessionId = childPrefix[1]
@@ -166,6 +198,13 @@ export class OpenCodeSubagentTracker {
         this.sync(session, dispatch)
         return
       }
+      return
+    }
+
+    const shellId = parseOpenCodeShellId(raw)
+    if (shellId !== undefined) {
+      const shells = session.backgroundShells ??= new Map<string, number>()
+      if (!shells.has(shellId)) shells.set(shellId, now)
       return
     }
 

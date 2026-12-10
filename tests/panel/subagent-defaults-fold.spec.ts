@@ -76,11 +76,11 @@ describe('SubagentDefaults — the card head', () => {
   it('hides missing-field warning pills once both identity and description are filled', async () => {
     await mountDefaults({
       ...DELEGATE_BASE,
-      agentDefaults: { codebuddy: { identity: 'code-reviewer', description: '只改单文件' } },
+      agentDefaults: { codebuddy: { identity: 'reviewer', description: '只改单文件' } },
     }, { keepFolded: true })
     await category('子智能体')
     const pills = pillsOf('codebuddy')
-    expect(within(pills).getByText('身份 code-reviewer').className).toContain('is-value')
+    expect(within(pills).getByText('身份 reviewer').className).toContain('is-value')
     expect(within(pills).queryByText('未填身份')).toBeNull()
     expect(within(pills).queryByText('未填描述')).toBeNull()
   })

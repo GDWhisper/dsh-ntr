@@ -40,7 +40,9 @@ import {
   menuFor,
   OPEN_SETTINGS_ITEM,
   REFRESH_CATALOG_ITEM,
+  selectorView,
 } from '../src/client/session-controls.tsx'
+import { autoChoice, displayedChoice, effectiveDefault } from '../src/client/route-reasoning.ts'
 import { AcpStore } from '../src/client/store.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip } from '../src/client/thought-card.ts'
 import type { AcpConversationChoice, AgentCatalogResult, AgentView, ChatSessionView } from '../src/protocol.ts'
@@ -77,8 +79,178 @@ describe('the agent base chip names only an agent that serves the conversation',
     expect(chip.title).toBe('这条会话当前没有 NTR agent 服务；点开可选择 agent')
   })
 
-  it('names the agent when a binding, a live session or the plugin default serves it', () => {
-    // All three are names the request path uses: the host reports the binding,
+  it('falls back to the host-derived default while no explicit one is set', () => {
+    // Clearing the default must NOT leave the composer showing「选择 Agent」while
+    // the host still routes the turn somewhere: `effectiveDefault` is the one
+    // answer both the chip and the guard use.
+    expect(effectiveDefault({ autoDefault: { agentId: 'omp', source: 'last-used' } })).toBe('omp')
+    // The explicit pick always wins over the derived answer.
+    expect(effectiveDefault({ defaultAgent: 'pi', autoDefault: { agentId: 'omp', source: 'last-used' } })).toBe('pi')
+    // An older host half reports no derived answer → previous behaviour.
+    expect(effectiveDefault({ defaultAgent: 'pi' })).toBe('pi')
+    expect(effectiveDefault({})).toBeUndefined()
+    expect(effectiveDefault({ autoDefault: { source: 'none' } })).toBeUndefined()
+  })
+
+  it('shows the remembered model and level for a conversation nobody picked for', () => {
+    // The host seeds exactly these into the first turn, so the chip must name
+    // them instead of the catalog's own current model.
+    const auto = { agentId: 'pi', source: 'last-used', modelId: 'pi@sonnet', effort: 'high' }
+    expect(autoChoice({ autoDefault: auto })).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'high' })
+    // An EXPLICIT default naming the SAME agent keeps them: it chooses which
+    // agent new conversations use, not which model within it, and the host
+    // seeds the remembered level regardless. Suppressing them here made the chip
+    // read the catalog's default while the turn ran the remembered level.
+    expect(autoChoice({ defaultAgent: 'pi', autoDefault: auto }))
+      .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'high' })
+    // A default naming ANOTHER agent is that route's vocabulary, so the
+    // remembered model / level say nothing about it.
+    expect(autoChoice({ defaultAgent: 'codebuddy', autoDefault: auto })).toBeUndefined()
+    // Nothing remembered (first-available fallback): the catalog speaks.
+    expect(autoChoice({ autoDefault: { agentId: 'pi', source: 'first-available' } })).toBeUndefined()
+    expect(autoChoice({})).toBeUndefined()
+  })
+
+  it('gives the trigger and its popup the SAME displayed pick', () => {
+    // The trigger (`conversation.input.model`) and the popup
+    // (`conversation.input.overlay`) are separate mounts; they used to read the
+    // conversation's record alone in one place and the derived default in the
+    // other. On a conversation that had not picked yet the trigger named the
+    // remembered level (`Extra`) while the open card named the catalog's own
+    // default (`High`) and checked the wrong row.
+    const auto = { agentId: 'pi', source: 'last-used' as const, modelId: 'pi@sonnet', effort: 'xhigh' }
+    const ui = { chatChoice: {}, autoDefault: auto }
+    // Nobody picked: the derived route is the answer, not `undefined`.
+    expect(displayedChoice(ui, 's1')).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    // A full recorded pick outranks it — the host seeds the derived values INTO
+    // the pick, so once a turn has run they are the same fact.
+    expect(displayedChoice({ ...ui, chatChoice: { s1: { agentId: 'pi', effort: 'low' } } }, 's1'))
+      .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'low' })
+    // Nothing recorded and nothing derived: the caller keeps the catalog values.
+    expect(displayedChoice({ chatChoice: {} }, 's1')).toBeUndefined()
+    // An explicit default naming the SAME agent still shows the remembered
+    // route: the host seeds it, so hiding it would restore the very mismatch
+    // this reader exists to prevent.
+    expect(displayedChoice({ chatChoice: {}, defaultAgent: 'pi', autoDefault: auto }, 's1'))
+      .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    // A default naming another agent belongs to that route's vocabulary.
+    expect(displayedChoice({ chatChoice: {}, defaultAgent: 'omp', autoDefault: auto }, 's1')).toBeUndefined()
+  })
+
+  it('fills a PARTIAL record field by field, exactly like the host does', () => {
+    // A record is born the moment any ONE axis is written: picking a mode,
+    // toggling an advanced option, or re-binding the same agent all persist
+    // `{ agentId, mode }` before a model or level was ever named. The host's
+    // `seedChatChoiceFromCatalog` then fills each EMPTY field separately, so
+    // the first turn still runs the remembered model and level. A wholesale
+    // `record ?? derived` would blank them on screen while running them.
+    const auto = { agentId: 'pi', source: 'last-used' as const, modelId: 'pi@sonnet', effort: 'xhigh' }
+    const partial = { agentId: 'pi', mode: 'plan' }
+    expect(displayedChoice({ chatChoice: { s1: partial }, autoDefault: auto }, 's1')).toEqual({
+      agentId: 'pi', mode: 'plan', modelId: 'pi@sonnet', effort: 'xhigh',
+    })
+    // A record that names a model and a mode keeps the derived MODEL but not the
+    // derived level: a level belongs to the model it was recorded on, so the
+    // previous model's level must not ride the new model (the host's
+    // `effortAppliesToDisplayedModel`).
+    expect(displayedChoice({
+      chatChoice: { s1: { agentId: 'pi', modelId: 'pi@other', mode: 'plan' } },
+      autoDefault: auto,
+    }, 's1')).toEqual({ agentId: 'pi', modelId: 'pi@other', mode: 'plan' })
+    // A record for another agent is that agent's vocabulary; the derived route
+    // is not mixed into it.
+    expect(displayedChoice({
+      chatChoice: { s1: { agentId: 'omp', effort: 'low' } },
+      autoDefault: auto,
+    }, 's1')).toEqual({ agentId: 'omp', effort: 'low' })
+    // A record naming a model the derived route has NO model to compare against:
+    // the host cannot prove they agree, so it does not seed the level. Showing
+    // it would name a level the turn never runs.
+    expect(displayedChoice({
+      chatChoice: { s1: { agentId: 'pi', modelId: 'pi@opus' } },
+      autoDefault: { agentId: 'pi', source: 'last-used' as const, effort: 'low' },
+    }, 's1')).toEqual({ agentId: 'pi', modelId: 'pi@opus' })
+  })
+
+  it('stops filling empty fields once the conversation has its own session', () => {
+    // The host seeds only while CREATING the first session. After that the turn
+    // applies the record as it stands, so a cleared level means "the agent's
+    // default" — history must not refill it on screen.
+    const auto = { agentId: 'pi', source: 'last-used' as const, modelId: 'pi@sonnet', effort: 'xhigh' }
+    const before = { chatChoice: { s1: { agentId: 'pi' } }, autoDefault: auto }
+    expect(displayedChoice(before, 's1')).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    // Same record, but this conversation now has a session row (live or parked).
+    const after = { ...before, chatSessionsFor: 's1', chatSessions: [{ agentId: 'pi', released: false }] }
+    expect(displayedChoice(after, 's1')).toEqual({ agentId: 'pi' })
+    // A row belonging to ANOTHER conversation must not suppress it here.
+    expect(displayedChoice({ ...before, chatSessionsFor: 's2', chatSessions: [{ agentId: 'pi' }] }, 's1'))
+      .toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+  })
+
+  it('applies the remembered route to the agent serving THIS conversation', () => {
+    // The host seeds `autoDisplayedDefaults(agentId)` for whichever agent creates
+    // the session, so a conversation switched to the remembered agent carries its
+    // values even while the page default names someone else. The caller passes the
+    // agent it already resolved (lock / binding / row / default) — this reader
+    // must not work that precedence out a second time.
+    const auto = { agentId: 'pi', source: 'last-used' as const, modelId: 'pi@sonnet', effort: 'xhigh' }
+    const ui = { chatChoice: {}, defaultAgent: 'codebuddy', autoDefault: auto }
+    // No conversation identity, so the page default is the route: another agent.
+    expect(displayedChoice(ui, 's1')).toBeUndefined()
+    // This conversation is served by `pi` — the agent the values belong to.
+    expect(displayedChoice(ui, 's1', 'pi')).toEqual({ agentId: 'pi', modelId: 'pi@sonnet', effort: 'xhigh' })
+    // A serving agent the record names nothing about still gets nothing.
+    expect(displayedChoice(ui, 's1', 'omp')).toBeUndefined()
+  })
+
+  it('names the remembered level in BOTH the trigger and the opened card', () => {
+    // The reported defect, end to end at the model layer: an agy conversation
+    // with no pick yet, `lastUsedAgent` at `xhigh`/`Extra`, catalog default
+    // `high`. Both surfaces must say `Extra`, and the card must check that row.
+    const agy: AgentCatalogResult = {
+      agentId: 'agy',
+      title: 'Antigravity CLI',
+      base: { id: 'agy', name: 'Antigravity CLI · Gemini 4 Hydrogen' },
+      variants: [{ id: 'agy@gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+      currentModel: { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+      reasoning: {
+        efforts: [
+          { id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' },
+          { id: 'high', name: 'High' }, { id: 'xhigh', name: 'Extra' },
+        ],
+        defaultEffort: 'high',
+      },
+      probed: true,
+      updatedAt: 1,
+    }
+    const agyAgent: AgentView = {
+      id: 'agy', title: 'Antigravity CLI', command: 'agy', args: [],
+      allowedCwdRoots: [], state: 'ready', liveSessions: [],
+    }
+    const ui = {
+      chatChoice: {},
+      autoDefault: { agentId: 'agy', source: 'last-used' as const, modelId: 'agy@gemini-4-hydrogen', effort: 'xhigh' },
+    }
+    const pick = displayedChoice(ui, 's1')
+    // The trigger's caption: `selectorView` feeds it into `effortValue`, which
+    // is what the screenshot showed as "… Extra".
+    const triggerRoute = describeRoute([agyAgent], undefined, 'agy', agy, undefined, pick)
+    const selector = selectorView({
+      acp, route: triggerRoute, agents: [agyAgent], agentListed: true, rosterLoaded: true, extras: [],
+    })
+    expect(selector.caption).toBe('Extra')
+    // The card: same route, and the thought pane checks the SAME row.
+    const cardRoute = describeRoute([agyAgent], undefined, 'agy', agy, undefined, pick)
+    const pane = menuFor('thought', { acp, agents: [agyAgent], route: cardRoute })
+    const checked = pane.sections[0]?.items.filter(item => item.active === true).map(item => item.id)
+    expect(checked).toEqual(['xhigh'])
+    // And the card's root cell names it — the value the user reads at the top
+    // of the popup, which the defect showed as "High".
+    const rootCell = selector.cells.find(cell => cell.kind === 'thought')
+    expect(rootCell?.value).toBe('Extra')
+  })
+
+  it('names the agent when a binding, a live session or the plugin default serves it', () => {    // All three are names the request path uses: the host reports the binding,
     // the live session is the agent already running, and the guard falls back to
     // the plugin's default agent.
     expect(describeRoute(roster, bound, undefined, catalog).agentId).toBe('pi')

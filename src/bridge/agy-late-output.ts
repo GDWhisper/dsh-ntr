@@ -105,6 +105,11 @@ export class AgyLateOutputService {
     return this.watches.size
   }
 
+  /** Whether this session currently has an active transcript watch. */
+  isWatching(session: LiveSession): boolean {
+    return this.watches.has(session.sessionId)
+  }
+
   /** Whether this agent id runs Antigravity (the caller gates session state on it). */
   isAgentFor(agentId: string): boolean {
     const def = this.deps.host.defOf(agentId)

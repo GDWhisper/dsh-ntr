@@ -16,6 +16,33 @@ export interface AcpTagHalo {
   mode: 'breath' | 'steady'
   speed: 'slow' | 'normal' | 'fast'
 }
+/**
+ * `default/agent-auto`: what a conversation with NO explicit default runs on.
+ *
+ * `agentId` is absent only for an empty roster. `source` says WHY, so the panel
+ * can present it as「自动选择」instead of implying the user chose that agent —
+ * `last-used` carries the model / effort the conversation will start on,
+ * `first-available` is the fresh-install floor (roster order) and carries
+ * neither (that agent has no history to continue from).
+ */
+export interface AcpAutoDefaultAnswer {
+  agentId?: string
+  source: 'last-used' | 'first-available' | 'none'
+  /**
+   * The adapter model id (`agentId` or `agentId@choice`), `last-used` only.
+   *
+   * This is the SEEDED value, not the raw remembered field: it has already been
+   * validated against the agent's live catalog by `autoDisplayedDefaults`, so it
+   * is exactly what the first turn runs. A reader must display it as-is and must
+   * NOT re-derive a route of its own — a second computation of the same truth is
+   * how the composer chip and the turn came to disagree.
+   */
+  modelId?: string
+  /** The thought level, `last-used` only, seeded for `modelId` just like above. */
+  effort?: string
+}
+/** `default/agent-auto`: the derived fallback route (absent on an older host half). */
+export type AutoDefaultResult = { auto?: AcpAutoDefaultAnswer }
 /** Default when nothing was ever saved: the breathing halo at normal speed. */
 export const DEFAULT_TAG_HALO: AcpTagHalo = { mode: 'breath', speed: 'normal' }
 /** `ui/tag-halo`: read the halo preference. */
@@ -321,7 +348,16 @@ export interface AcpStartSessionOpts {
 /** Built-in default: off — no deployment's request header changes by default. */
 export const DEFAULT_DELEGATE_GUIDANCE: DelegateGuidance = 'off'
 
-/** Built-in default: true — omitted `continuable` defaults to a local continuable child. */
+/**
+ * RETIRED — there is no delegation-mode preference any more, and nothing reads
+ * this constant. Whether a delegation gets a real child Session is a HOST
+ * capability fact (`continuableAvailable`: session persistence + query), never
+ * a user or model choice: the two forms rendered as two different UI shapes
+ * (an inspectable child row vs. an inert "external task" row), which read as
+ * flakiness rather than as a setting. Kept one release as a tombstone so an
+ * older browser half importing it still links; delete with the next breaking
+ * change. AGENTS.md constraint 40 carries the ruling.
+ */
 export const DEFAULT_DELEGATE_CONTINUABLE = true
 
 /**
@@ -385,7 +421,7 @@ export interface AcpDelegateAgentDefaults {
 }
 
 /** The delegate setting a write may name, by field name. */
-export type DelegateSettingKey = 'guidance' | 'timeoutMs' | 'defaultContinuable' | 'defaultAgent' | 'agentDefaults'
+export type DelegateSettingKey = 'guidance' | 'timeoutMs' | 'defaultAgent' | 'agentDefaults'
 
 /**
  * What the settings page's delegation card shows: the values in force, plus
@@ -401,11 +437,6 @@ export type DelegateSettingKey = 'guidance' | 'timeoutMs' | 'defaultContinuable'
 export interface AcpDelegateSettings {
   guidance: DelegateGuidance
   timeoutMs: number
-  /**
-   * Default mode when `continuable` is omitted (`true` = local continuable
-   * child, `false` = external one-shot leaf). Optional on older host halves.
-   */
-  defaultContinuable?: boolean
   /**
    * The delegation default-agent override in force; `undefined` = follow the
    * global default agent. Optional so pre-existing fakes keep validating.
@@ -437,7 +468,18 @@ export interface AcpDelegateSettings {
   configured?: Partial<Pick<AcpDelegateSettings, DelegateSettingKey>>
   toolAvailable: boolean
   restrictAvailable: boolean
-  /** Whether local continuable children are supported (persistence + query). Optional on older host halves. */
+  /**
+   * Whether THIS host can back a delegation with a real child Session
+   * (`sessionPersistence` + `sessionQuery` present). It selects the provider —
+   * `true` → `acp-local` (the catalog row carries live state, an elapsed clock
+   * and an openable detail view), `false` → the external leaf (no child
+   * Session, so the row is inert). A capability fact, never a switch.
+   *
+   * ABSENT means the host half never reported it (older runtime), which is NOT
+   * the same as `false`: the card renders no related line at all rather than
+   * claiming a degradation it cannot prove. Only an explicit `false` shows the
+   * external-only warning.
+   */
   continuableAvailable?: boolean
 }
 /**
@@ -458,8 +500,6 @@ export type DelegateResult = { delegate?: AcpDelegateSettings }
 export interface DelegateSetPayload {
   guidance?: DelegateGuidance
   timeoutMs?: number
-  /** Default mode when `continuable` is omitted (`true` = local continuable child). */
-  defaultContinuable?: boolean
   /** Set the explicit delegation default-agent override (a legal agent id). */
   defaultAgent?: string
   /**

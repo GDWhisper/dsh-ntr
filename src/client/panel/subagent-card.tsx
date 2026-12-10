@@ -45,11 +45,17 @@ function guidanceText(guidance: DelegateGuidance, acp: AcpStore): string {
   return acp.label('强制模式', 'Force')
 }
 
-/** The default delegation mode's label — one formatter across buttons and override notes. */
-function continuableText(defaultContinuable: boolean, acp: AcpStore): string {
-  return defaultContinuable
-    ? acp.label('可续接委派', 'Continuable')
-    : acp.label('单次委派', 'One-shot')
+/**
+ * The delegation-mode readout for a host that canNOT back a delegation with a
+ * real child Session. This is the REMAINING use of the wording: the mode is a
+ * host capability fact now (there is no switch to flip), so the only place a
+ * user meets it is this degradation notice.
+ */
+function externalOnlyText(acp: AcpStore): string {
+  return acp.label(
+    '当前运行环境不支持子会话，委派将以单次任务执行：不显示状态，也无法查看过程。',
+    'This environment cannot persist child sessions, so delegations run as one-shot tasks: no status is shown and their progress cannot be opened.',
+  )
 }
 
 /**
@@ -164,10 +170,6 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
   // Older host half: no card rather than a number this browser invented.
   if (delegate === undefined) return null
   const guidanceNote = delegateOverrideNote(delegate, 'guidance', value => guidanceText(value, acp), acp)
-  const defaultContinuable = delegate.defaultContinuable
-  const continuableNote = defaultContinuable === undefined
-    ? undefined
-    : delegateOverrideNote(delegate, 'defaultContinuable', value => continuableText(value === true, acp), acp)
   const timeoutNote = delegateOverrideNote(delegate, 'timeoutMs', value => delegateTimeoutText(value, acp), acp)
   const hint = guidanceHint(delegate.guidance, acp)
   // A reset is only honest when something is actually being overridden — the
@@ -241,47 +243,17 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
             <div className="dwa-deadline-flag">⚠ {acp.label('宿主未提供工具遮蔽服务，强制模式暂按引导增强生效', 'The host offers no tool masking; force mode acts as enhanced for now.')}</div>
           )}
           {guidanceNote !== undefined && <div className="dwa-deadline-flag">⚠ {guidanceNote}</div>}
+          {/*
+            The delegation MODE is not a setting: it is decided by host
+            capability (session persistence + query), so the card never offers
+            a choice here. All that remains visible is the degradation fact —
+            on a host without those seams every delegation is the inert
+            one-shot shape, and saying so is the only honest thing to print.
+          */}
+          {delegate.continuableAvailable === false && (
+            <div className="dwa-deadline-flag">⚠ {externalOnlyText(acp)}</div>
+          )}
         </div>
-        {defaultContinuable !== undefined && (
-          <div className="dwa-preference-block">
-            <div className="dwa-preference-label">{acp.label('默认委派模式', 'Default delegation mode')}</div>
-            <div className="dwa-seg dwa-seg-wide" role="group" aria-label={acp.label('默认委派模式', 'Default delegation mode')}>
-              {([true, false] as const).map(option => (
-                <button
-                  key={String(option)}
-                  type="button"
-                  className={defaultContinuable === option ? 'is-on' : ''}
-                  aria-pressed={defaultContinuable === option}
-                  onClick={() => {
-                    if (option !== defaultContinuable) void acp.setDelegateSettings({ defaultContinuable: option })
-                  }}
-                >
-                  {continuableText(option, acp)}
-                </button>
-              ))}
-            </div>
-            <div className="dwa-preference-copy">
-              {defaultContinuable
-                ? acp.label(
-                  '默认创建可继续对话的子智能体，完成后仍可追问或中途调整；主智能体也可按需改为单次执行。',
-                  'Creates a continuable subagent you can follow up with or steer by default; the assistant can still run one-shot when needed.',
-                )
-                : acp.label(
-                  '默认只执行单次任务并直接返回结果，不可继续追问；主智能体也可按需发起可续接会话。',
-                  'Runs a single one-shot task without follow-up chat by default; the assistant can still start a continuable session when needed.',
-                )}
-            </div>
-            {delegate.continuableAvailable === false && defaultContinuable && (
-              <div className="dwa-deadline-flag">
-                ⚠ {acp.label(
-                  '当前运行环境暂不支持可续接会话，将自动改用单次委派。',
-                  'Continuable subagents are unavailable in this environment; delegations fall back to one-shot for now.',
-                )}
-              </div>
-            )}
-            {continuableNote !== undefined && <div className="dwa-deadline-flag">⚠ {continuableNote}</div>}
-          </div>
-        )}
         <div className="dwa-preference-block">
           {/* Label and value on one line, the hand-filled box opposite it: the
               row reads as "this setting = this value" before the sentence that

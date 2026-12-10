@@ -10,7 +10,7 @@ import { realpathSync } from 'node:fs'
 import type { ContentBlock } from '@agentclientprotocol/sdk'
 import type { EventHub } from '../impl.ts'
 import { AcpError, randomUUID, resolveSessionCwd } from '../impl.ts'
-import type { AcpDelegatePolicy, AcpStartSessionOpts, ElicitationOutcome, PermissionAnswers } from '../protocol.ts'
+import type { AcpDelegatePolicy, AcpStartSessionOpts, ElicitationOutcome, PermissionAnswersInput } from '../protocol.ts'
 import type { BridgeRegistryService } from './bridge-registry-service.ts'
 import { describeError } from './errors.ts'
 import { isSingleSessionProtocolAgent, type BridgeScope } from './identity.ts'
@@ -287,7 +287,7 @@ export class BridgeRpcService {
    * bridge owns both the connection and the ledger, so it does the send; this
    * method only routes to the bridge holding the ask.
    */
-  async respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswers): Promise<void> {
+  async respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswersInput): Promise<void> {
     if (answers !== undefined) {
       // A structured answer needs the bridge's CONNECTION, so it cannot go
       // through `respondInBridges` (which reports "done" synchronously).

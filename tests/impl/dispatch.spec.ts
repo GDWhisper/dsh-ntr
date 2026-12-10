@@ -282,6 +282,14 @@ describe('dispatchRpc', () => {
     // Clearing the default is legal and is the only way to remove a star.
     await expect(dispatchRpc(manager, 'default/agent-set', {})).resolves.toEqual({ ok: true, value: { done: true } })
     expect(manager.calls).toContainEqual(['setDefaultAgent', undefined])
+    // The DERIVED route, for the panel to say「自动选择」rather than imply the
+    // user picked it. Absent on an older host half → no block renders.
+    await expect(dispatchRpc(manager, 'default/agent-auto', {})).resolves.toEqual({
+      ok: true, value: { auto: { agentId: 'sim', source: 'last-used', modelId: 'sim@fast', effort: 'high' } },
+    })
+    await expect(dispatchRpc({ ...manager, autoDefaultAgent: undefined }, 'default/agent-auto', {})).resolves.toEqual({
+      ok: true, value: { auto: undefined },
+    })
     // The tag halo preference: read falls back to the default on an older host
     // half; writes are validated (only the settings card's enums pass).
     await expect(dispatchRpc(manager, 'ui/tag-halo', {})).resolves.toEqual({ ok: true, value: { halo: { mode: 'breath', speed: 'slow' } } })
@@ -550,8 +558,10 @@ describe('dispatchRpc', () => {
       await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { defaultContinuable: bad }))
         .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     }
+    // The RETIRED mode key: a legal boolean is accepted and dropped before the
+    // manager sees it (the mode is a host capability fact now).
     await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { defaultContinuable: true })).resolves.toMatchObject({ ok: true })
-    expect(manager.calls).toContainEqual(['setDelegateSettings', { defaultContinuable: true }])
+    expect(manager.calls).toContainEqual(['setDelegateSettings', {}])
     // The retired permission key is no longer part of the reset vocabulary.
     const retired = ['permission', 'Mode'].join('')
     await expect(dispatchRpc(withDelegate, 'ui/delegate-set', { reset: [retired] }))
@@ -586,5 +596,76 @@ describe('dispatchRpc', () => {
       await expect(dispatchRpc(manager, 'agent/set-chat-delegate', bad))
         .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     }
+  })
+
+  describe('failure diagnostics on a host half that predates the feature', () => {
+    // `fakeManager` has no `diagnosticsFacade`, which is exactly the old-host
+    // shape. All three endpoints must say `unsupported` — an empty LIST would be
+    // the dangerous answer, because the settings card would then render "no
+    // saved reports yet" and promise retention this host cannot deliver.
+    it('reports every diagnostics endpoint as unsupported, never as an empty result', async () => {
+      const manager = fakeManager()
+      for (const endpoint of ['diagnostics/snapshot', 'diagnostics/list', 'diagnostics/read']) {
+        await expect(dispatchRpc(manager, endpoint, { name: 'x.txt' }))
+          .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+      }
+    })
+
+    it('validates the payload before reaching the facade', async () => {
+      const seen: string[] = []
+      const manager = fakeManager()
+      const withFacade = Object.assign(manager, {
+        diagnosticsFacade: {
+          snapshot: (options: unknown) => { seen.push(`snapshot:${JSON.stringify(options)}`); return { at: 0 } },
+          list: () => ({ reports: [] }),
+          read: (name: string) => { seen.push(`read:${name}`); return name === 'gone.txt' ? undefined : 'text' },
+        },
+      })
+      // An over-long name is rejected without the facade ever being asked.
+      await expect(dispatchRpc(withFacade, 'diagnostics/read', { name: 'a'.repeat(201) }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      expect(seen).toEqual([])
+      // A missing report is `not_found` — the code the settings card needs in
+      // order to say "pruned" instead of "update the plugin".
+      await expect(dispatchRpc(withFacade, 'diagnostics/read', { name: 'gone.txt' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'not_found' } })
+      // A present one comes back with its name and text.
+      await expect(dispatchRpc(withFacade, 'diagnostics/read', { name: 'here.txt' }))
+        .resolves.toEqual({ ok: true, value: { name: 'here.txt', text: 'text' } })
+    })
+  })
+
+  describe('pending/list', () => {
+    it('answers unsupported on a host half without pending view getters', async () => {
+      await expect(dispatchRpc(fakeManager(), 'pending/list', {}))
+        .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    })
+
+    it('returns pending permissions, pending elicitations, and streamEpoch', async () => {
+      const manager = Object.assign(fakeManager(), {
+        pendingPermissionViews: () => [{
+          requestId: 'p1',
+          sessionId: 's1',
+          toolCall: {},
+          toolName: 'bash',
+          options: [],
+          timeoutMode: 'wait' as const,
+        }],
+        pendingElicitationViews: () => [{
+          requestId: 'e1',
+          sessionId: 's1',
+          message: 'Question?',
+          fields: [],
+        }],
+      })
+      await expect(dispatchRpc(manager, 'pending/list', {}, { streamEpoch: 'epoch-123' })).resolves.toEqual({
+        ok: true,
+        value: {
+          permissions: [expect.objectContaining({ requestId: 'p1', toolName: 'bash' })],
+          elicitations: [expect.objectContaining({ requestId: 'e1', message: 'Question?' })],
+          epoch: 'epoch-123',
+        },
+      })
+    })
   })
 })

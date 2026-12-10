@@ -488,23 +488,27 @@ describe('delegate config validation', () => {
 
   it('extends reset to the new keys, with the same write/reset exclusivity', () => {
     expect(validateDelegateSettings({ reset: ['defaultAgent', 'agentDefaults'] })).toEqual({ reset: ['defaultAgent', 'agentDefaults'] })
-    expect(validateDelegateSettings({ reset: ['guidance', 'timeoutMs', 'defaultContinuable', 'defaultAgent', 'agentDefaults', 'defaultAgent'] }))
-      .toEqual({ reset: ['guidance', 'timeoutMs', 'defaultContinuable', 'defaultAgent', 'agentDefaults'] })
+    expect(validateDelegateSettings({ reset: ['guidance', 'timeoutMs', 'defaultAgent', 'agentDefaults', 'defaultAgent'] }))
+      .toEqual({ reset: ['guidance', 'timeoutMs', 'defaultAgent', 'agentDefaults'] })
     // A reset alongside a DIFFERENT key's write is legal.
     expect(validateDelegateSettings({ defaultAgent: 'pi', reset: ['agentDefaults'] })).toEqual({ defaultAgent: 'pi', reset: ['agentDefaults'] })
     expect(validateDelegateSettings({ agentDefaults: { pi: null }, reset: ['defaultAgent'] })).toEqual({ agentDefaults: { pi: null }, reset: ['defaultAgent'] })
-    expect(validateDelegateSettings({ defaultContinuable: true, reset: ['guidance'] })).toEqual({ defaultContinuable: true, reset: ['guidance'] })
     // The same key cannot be both written and reset in one call.
     expectCode(() => validateDelegateSettings({ defaultAgent: 'pi', reset: ['defaultAgent'] }), 'bad_payload')
     expectCode(() => validateDelegateSettings({ agentDefaults: { pi: {} }, reset: ['agentDefaults'] }), 'bad_payload')
-    expectCode(() => validateDelegateSettings({ defaultContinuable: true, reset: ['defaultContinuable'] }), 'bad_payload')
   })
 
-  it('validates defaultContinuable strictly as boolean on config and settings writes', () => {
-    expect(validateDelegateContinuable(true, 'bad_config')).toBe(true)
-    expect(validateDelegateContinuable(false, 'bad_payload')).toBe(false)
-    expect(validateDelegateConfig({ defaultContinuable: true })).toEqual({ defaultContinuable: true })
-    expect(validateDelegateSettings({ defaultContinuable: false })).toEqual({ defaultContinuable: false })
+  it('accepts the RETIRED mode key without emitting it, and drops it from reset', () => {
+    // A legal boolean from an older browser is accepted (so the rest of the
+    // call still applies) but never reaches the payload: there is no mode to set.
+    expect(validateDelegateConfig({ defaultContinuable: true })).toEqual({})
+    expect(validateDelegateSettings({ defaultContinuable: false })).toEqual({})
+    // It cannot be both written and reset: the write no longer exists, so a
+    // reset entry for it is simply inert rather than an exclusivity error.
+    expect(validateDelegateSettings({ reset: ['defaultContinuable'] })).toEqual({ reset: [] })
+    expect(validateDelegateSettings({ defaultContinuable: true, reset: ['guidance'] }))
+      .toEqual({ reset: ['guidance'] })
+    // A malformed value still fails loudly — the shape gate never relaxes.
     for (const bad of ['true', 1, 0, null, {}]) {
       expectCode(() => validateDelegateContinuable(bad, 'bad_config'), 'bad_config')
       expectCode(() => validateDelegateConfig({ defaultContinuable: bad }), 'bad_config')

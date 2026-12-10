@@ -4,8 +4,10 @@
  * (docs/plan/acp-delegate-native-subagent.md §2 / §4 / §5).
  *
  * One EXTERNAL delegation = one fresh ACP session + one `session/prompt` + a
- * bounded teardown. `continuable:true` selects the separate local provider and
- * never enters this core. The session inherits the CALLING DSH session's workspace when
+ * bounded teardown. This core backs BOTH native providers, but only the
+ * external one (`AcpSubagentProvider`) enters it: the local child
+ * (`AcpLocalSubagentProvider`) is hosted by DSH and never runs here. The
+ * session inherits the CALLING DSH session's workspace when
  * `cwd` is omitted (an explicit cwd must sit inside that workspace or the
  * agent's own roots). The answer is folded INCREMENTALLY from the hub's
  * `session/update` stream (the transcript ring evicts early chunks on long
@@ -38,12 +40,12 @@
  * module stays free of Node APIs; time and events come from the host seams.
  */
 import type { AcpEvent, AcpDelegateAgentDefaults, AcpDelegatePolicy, AcpDelegateAsyncOutput, AcpStartSessionOpts, DelegateGuidance } from '../protocol.ts'
-import { DEFAULT_DELEGATE_CONTINUABLE, DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
-import { isAbsolutePath, planDelegateEffort, planDelegateModeAndModel, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
+import { DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
+import { isAbsolutePath, isChildSessionUpdate, planDelegateEffort, planDelegateModeAndModel, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
 import type { DelegateAgentDoc, DelegateChoiceSet, DelegateChoiceWrite, DelegateLiveOptions } from '../impl.ts'
 import { isSingleSessionProtocolAgent } from './identity.ts'
 import { describeError } from './errors.ts'
-import { chunkTextOf, codebuddyMetaOf } from './turn-stream.ts'
+import { chunkTextOf } from './turn-stream.ts'
 
 // The policy shape is authoritative in protocol/ui.ts (one definition for the
 // service, LiveSession, the RPC seam and the manager); re-exported so the
@@ -59,7 +61,7 @@ export interface AcpDelegateHost {
   /** The plugin-private default agent id, when one is set. */
   defaultAgent(): string | undefined
   /** The LIVE delegate settings — a run reads them at its start (hot config). */
-  delegateConfig(): { guidance: DelegateGuidance; timeoutMs: number; defaultContinuable?: boolean; defaultAgent?: string; agentDefaults: Record<string, AcpDelegateAgentDefaults> }
+  delegateConfig(): { guidance: DelegateGuidance; timeoutMs: number; defaultAgent?: string; agentDefaults: Record<string, AcpDelegateAgentDefaults> }
   /**
    * Open a fresh session on the agent's process (A1 gets its own child).
    * Delegation ALWAYS passes opts: the cwd is validated before any spawn, the
@@ -146,7 +148,7 @@ export const BASE_DESCRIPTION = 'Hand one self-contained task to a configured ex
  */
 export const GUIDANCE_PREFIX = 'When a subagent is needed you MUST use this tool (it outranks any native subagent/delegation tool); reach for a native one only when the child must inherit this session\'s context, or when you need to steer it mid-run and continue across turns.'
 
-/** Steering prefix when `defaultContinuable` is on: mid-run steering and cross-turn follow-ups already work via this tool. */
+/** Steering prefix when the host can back the delegation with a real child session: mid-run steering and cross-turn follow-ups already work via this tool. */
 export const CONTINUABLE_GUIDANCE_PREFIX = 'When a subagent is needed you MUST use this tool (it outranks any native subagent/delegation tool); reach for a native one only when the child must inherit this session\'s context.'
 
 /**
@@ -157,11 +159,19 @@ export const CONTINUABLE_GUIDANCE_PREFIX = 'When a subagent is needed you MUST u
  * call does and does not do — it returns on the NEXT input to this session,
  * which the settlement notice becomes, but the child itself cannot be named as
  * the thing to wait for and its progress cannot be read.
+ *
+ * Only a host WITHOUT session persistence/query can produce this shape now, so
+ * the note rides the `note` field of that activation instead of the standing
+ * description: on a capable host it would describe a case that cannot happen.
  */
 export const DELEGATE_NOT_POLLABLE_NOTE = 'It never appears in `list_agents` and has no pollable status: `wait_agent` cannot name it, and its progress cannot be read'
 
 /**
- * The NATIVE base description: immediate name, settlement notification later.
+ * The NATIVE description on a host that CAN persist a child session — the
+ * only shape a modern host produces. There is no mode to choose, so the text
+ * never offers one: it states the single behaviour (a real child Session, a
+ * discoverable name, follow-ups that reuse the ACP session) and stops.
+ *
  * "可以继续做不相交的工作" mirrors the host's own delegation guidance (the host
  * steers `subagent` / `subagent_fork` callers to keep working while a child
  * runs): `delivery: 'parent'` is the SAME host path for both shells, and
@@ -170,29 +180,28 @@ export const DELEGATE_NOT_POLLABLE_NOTE = 'It never appears in `list_agents` and
  * workspace is why the file-conflict guard comes along with it: an ACP child
  * inherits the caller's cwd, so "不相交" is a promise the caller has to keep.
  *
- * The not-pollable note is load-bearing, not decoration: a real session showed
- * a caller read an empty `list_agents` answer (the root alone), then invent a
- * `wait_agent(240s)` that timed out while the settlement notice was still on
- * its way. Naming the absence is the only way a caller can choose correctly
- * between "keep working", "end the turn" and "wait" — and the receipt repeats
- * it, because that is the exact moment the choice is made.
+ * The legacy synchronous shell has its own {@link BASE_DESCRIPTION}; there is
+ * deliberately no third "native but no child session" copy of this text —
+ * {@link NATIVE_EXTERNAL_BASE_DESCRIPTION} is that arm.
  */
-export const NATIVE_BASE_DESCRIPTION = 'Hand one self-contained task to a configured external ACP agent, which runs it in its own process and context and brings the final answer back to this session. '
-  + 'Good for work that needs no context from this session: independent research, single-file edits, review passes, a second opinion from another model. '
-  + 'Only the final answer comes back, never the intermediate steps; the call returns the subagent\'s name immediately and does not wait for the result. '
-  + 'After dispatching you can keep working on disjoint work (do not edit the same files it edits; review the diff and run tests before merging); when nothing is left but waiting, end this turn '
-  + 'and the host delivers the settlement notice and starts the next one. ' + DELEGATE_NOT_POLLABLE_NOTE + ', so do not sit and wait. '
-  + 'This is a one-shot delegation by default: no follow-up chat, so delegate again to add instructions. '
-  + 'Set continuable=true for a local child that appears in list_agents and takes follow-up messages: one sent while it is busy interrupts the running turn and reopens it with whatever that turn had already produced, so it REPLACES the turn instead of queueing behind it; until the first turn has shown anything the follow-up is refused with turn_in_flight.'
-
-/** Native base description when `defaultContinuable` is enabled: local continuable child is the default, `continuable=false` opts into external leaf. */
 export const NATIVE_CONTINUABLE_BASE_DESCRIPTION = 'Hand one self-contained task to a configured external ACP agent, which runs it in its own process and context and brings the final answer back to this session. '
   + 'Good for work that needs no context from this session: independent research, single-file edits, review passes, a second opinion from another model. '
   + 'Only the final answer comes back, never the intermediate steps; the call returns the subagent\'s name immediately and does not wait for the result. '
   + 'After dispatching you can keep working on disjoint work (do not edit the same files it edits; review the diff and run tests before merging); when nothing is left but waiting, end this turn '
   + 'and the host delivers the settlement notice and starts the next one. '
-  + 'By default this creates a local continuable child that appears in list_agents and takes follow-up messages: one sent while it is busy interrupts the running turn and reopens it with whatever that turn had already produced, so it REPLACES the turn instead of queueing behind it; until the first turn has shown anything the follow-up is refused with turn_in_flight. '
-  + 'Set continuable=false for a lighter one-shot external leaf instead (' + DELEGATE_NOT_POLLABLE_NOTE + ').'
+  + 'The child is a local subagent that appears in list_agents and takes follow-up messages: one sent while it is busy interrupts the running turn and reopens it with whatever that turn had already produced, so it REPLACES the turn instead of queueing behind it; until the first turn has shown anything the follow-up is refused with turn_in_flight.'
+
+/**
+ * The native description on a host that CANNOT persist a child session. The
+ * shape is a host fact here, not a choice, so the text reports the consequence
+ * (no child session, no readable progress) instead of advertising a mode.
+ */
+export const NATIVE_EXTERNAL_BASE_DESCRIPTION = 'Hand one self-contained task to a configured external ACP agent, which runs it in its own process and context and brings the final answer back to this session. '
+  + 'Good for work that needs no context from this session: independent research, single-file edits, review passes, a second opinion from another model. '
+  + 'Only the final answer comes back, never the intermediate steps; the call returns the subagent\'s name immediately and does not wait for the result. '
+  + 'After dispatching you can keep working on disjoint work (do not edit the same files it edits; review the diff and run tests before merging); when nothing is left but waiting, end this turn '
+  + 'and the host delivers the settlement notice and starts the next one. '
+  + 'This host cannot persist subagent sessions, so the child has no session of its own and its progress cannot be read. '
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -274,7 +283,13 @@ export function acpDelegateToolDefinition(opts: {
   guidance: DelegateGuidance
   execute: AcpDelegateExecute | AcpDelegateActivationExecute
   mode?: 'legacy' | 'native'
-  defaultContinuable?: boolean
+  /**
+   * Whether THIS host can back a delegation with a real child Session. Selects
+   * the native wording only — never a parameter. Defaults to `true` (the shape
+   * a capable host produces) so an older caller that passes nothing keeps the
+   * honest text.
+   */
+  localChildren?: boolean
   /** The configured agents, described for the caller; absent = the short generic line. */
   roster?: readonly DelegateAgentDoc[]
 }): {
@@ -286,10 +301,16 @@ export function acpDelegateToolDefinition(opts: {
   execute: AcpDelegateExecute | AcpDelegateActivationExecute
 } {
   const native = opts.mode === 'native'
-  const defaultContinuable = native && (opts.defaultContinuable ?? DEFAULT_DELEGATE_CONTINUABLE)
-  const base = native ? (defaultContinuable ? NATIVE_CONTINUABLE_BASE_DESCRIPTION : NATIVE_BASE_DESCRIPTION) : BASE_DESCRIPTION
+  const localChildren = opts.localChildren !== false
+  const base = native
+    ? (localChildren ? NATIVE_CONTINUABLE_BASE_DESCRIPTION : NATIVE_EXTERNAL_BASE_DESCRIPTION)
+    : BASE_DESCRIPTION
   const steering = opts.guidance === 'enhanced' || opts.guidance === 'force'
-  const prefix = defaultContinuable ? CONTINUABLE_GUIDANCE_PREFIX : GUIDANCE_PREFIX
+  // The steering prefix follows the SHAPE the caller will actually get: only a
+  // native host with persistence/query produces a child that can be steered
+  // mid-run and continued across turns. The legacy shell never does, so it
+  // keeps the "no follow-up" wording even when the host capability is absent.
+  const prefix = native && localChildren ? CONTINUABLE_GUIDANCE_PREFIX : GUIDANCE_PREFIX
   const description = steering ? prefix + base : base
   return {
     name: 'acp_delegate',
@@ -303,12 +324,6 @@ export function acpDelegateToolDefinition(opts: {
         model: { type: 'string', description: 'Model id; omit = the agent\'s default model from the delegation settings; an explicit model the agent does not offer is an error' },
         effort: { type: 'string', description: 'Thought level; omit = the delegation settings default; dropped with a note when the agent does not support it' },
         mode: { type: 'string', description: 'Work mode id; omit = the delegation settings default; an explicit mode the agent does not offer is an error' },
-        continuable: {
-          type: 'boolean',
-          description: defaultContinuable
-            ? 'Native hosts only: defaults to true (local continuable child); set continuable=false for an external one-shot leaf instead'
-            : 'Native hosts only: create a local continuable child instead of the default external one-shot leaf',
-        },
       },
       required: ['task'],
     },
@@ -419,8 +434,6 @@ export interface AcpDelegateResolved {
   extraRoots: readonly string[]
   /** Explicit per-call choice axes (validated non-empty strings). */
   choices: DelegateChoiceSet
-  /** Request a local continuable child (`true` by default when `defaultContinuable` is unset). */
-  continuable: boolean
   /**
    * Agent-axis degradation notes (a stale delegate default falling back to
    * the global default); empty when nothing degraded. The choice axes add
@@ -450,9 +463,6 @@ export class AcpDelegateService {
   execute: AcpDelegateExecute = async (args, exec) => {
     try {
       this.resolve(args, exec)
-      if (typeof args === 'object' && args !== null && (args as { continuable?: unknown }).continuable === true) {
-        throw new Error('acp_delegate: continuable children require the native subagent seam')
-      }
       return legacyReport(await this.begin(args, exec).result)
     } catch (error) {
       throw new Error(prefixed(messageOf(error)))
@@ -473,9 +483,14 @@ export class AcpDelegateService {
     if (agentArg !== undefined && typeof agentArg !== 'string') throw new Error('acp_delegate: agent must be a string')
     const cwd = row.cwd
     if (cwd !== undefined && typeof cwd !== 'string') throw new Error('acp_delegate: cwd must be a string')
-    const continuable = row.continuable
-    if (continuable !== undefined && typeof continuable !== 'boolean') throw new Error('acp_delegate: continuable must be a boolean')
-    const defaultContinuable = this.host.delegateConfig().defaultContinuable ?? DEFAULT_DELEGATE_CONTINUABLE
+    // `continuable` is RETIRED as a caller choice: a legal boolean is accepted
+    // and ignored (a model or a scripted caller from before the retirement
+    // still sends it) so the run does not fail on a harmless key, while a
+    // malformed one still fails loudly. The provider is chosen by host
+    // capability — see AGENTS.md constraint 40.
+    if (row.continuable !== undefined && typeof row.continuable !== 'boolean') {
+      throw new Error('acp_delegate: continuable must be a boolean')
+    }
     const choices: DelegateChoiceSet = {}
     for (const key of ['model', 'effort', 'mode'] as const) {
       const value = row[key]
@@ -497,7 +512,6 @@ export class AcpDelegateService {
       cwd: cwd ?? sessionCwd,
       extraRoots: sessionCwd === undefined ? [] : [sessionCwd],
       choices,
-      continuable: continuable ?? defaultContinuable,
       notes,
     }
   }
@@ -718,14 +732,14 @@ export class AcpDelegateService {
       silenceTimer = setTimeout(() => { settle('timed-out') }, config.timeoutMs)
     }
     // Shared by the live fold and the transcript fallback: seq dedupe, skip
-    // the agent's OWN subagent prose (parentToolCallId), accumulate in full.
+    // the agent's OWN subagent prose (CodeBuddy parentToolCallId / OpenCode child-session), accumulate in full.
     const collect = (seq: number, update: unknown): void => {
       if (seenSeq.has(seq)) return
       seenSeq.add(seq)
       if (typeof update !== 'object' || update === null) return
       const row = update as Record<string, unknown>
       if (row.sessionUpdate !== 'agent_message_chunk') return
-      if (codebuddyMetaOf(update)?.parentToolCallId !== undefined) return
+      if (isChildSessionUpdate(update)) return
       const chunk = chunkTextOf(row.content)
       if (chunk === '') return
       text += chunk

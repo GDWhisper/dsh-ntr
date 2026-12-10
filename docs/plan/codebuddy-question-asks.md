@@ -17,7 +17,7 @@
 5. **复用 `autoOptionName`，不加并行字段**：卡片与对话留痕读的都是 `autoOptionName`（`PermissionAskCard` 的 `questionExpiryLabel`、`permissionChatLine`）。给它写正确答案即可，再开一个 `autoAnswerLabel` 会造成双轨——一边显示正确答案、另一边仍承诺「Always Allow」。**唯一硬规则：任何路径都不许把 `allow_always` / `Always Allow` 写进 `autoOptionName`。**
 6. **要声明能力**：在 `initialize` 的 `clientCapabilities._meta["codebuddy.ai"].question` 写 `true`，CodeBuddy 才以 `AskUserQuestion` 名义直发（形状 B）；不声明则套一层 `DeferExecuteTool`（形状 A）。两种形状都要认，声明只为让工具卡与留痕显示真名。
 7. **协议加可选字段，不动既有字段**：新增 `questions?: PermissionQuestionView[]`，塞进 `PermissionOptionView[]` 是错的——审批与 agy 提问的 `options` 被多个 spec 逐字钉死。
-8. **不做自由文本**：与 agy 方案一致（`_codebuddy.ai/resolveInterruption` 只吃给定项的 `answers`）。CodeBuddy 原生 CLI 允许「其它」输入，本方案明确不支持。
+8. ~~**不做自由文本**~~ **（已作废，见 §10.5）**：原文写「与 agy 方案一致（`_codebuddy.ai/resolveInterruption` 只吃给定项的 `answers`）」。真机复核推翻：CodeBuddy 自己的客户端每题都带自由文本框，agent 端对 `answers` 的值**不校验是否在选项里**。
 
 ### 非目标
 
@@ -524,6 +524,27 @@ CodeBuddy 提问在既有 `question && session.permissionPolicy !== undefined` �
 
 6. **到期定时器绑到了错误的 host 面**（真，已修，最严重）。`expiry.host` 在 `permissions.create` **之前**构造，因此 `armExpiry({ ...expiry, ... })` 展开的是一个没有 `requestId` 的 host——`isPending`、`inflight` 互斥、`armExpiry` 自身的重挂**三者在生产路径上全部静默失效**。这与第 1、3 条修的是同一处，但被构造顺序吃掉了。现改为 `host: this.expiredAskHost(requestId)`。回归守卫：`binds the armed deadline to the ledger entry, so a click wins the race`（变异验证：换回无参写法即失败）。
 7. **重挂后的定时器脱离外层清理**（真，已修）。外层 `clearTimeout(timer)` 拿的是初始句柄，重挂产生的新句柄清不掉。`armExpiry` 改为返回 `ExpiryTimer`（`clear()` 关掉当前那一个），`agent-bridge` 的 `timer` 类型随之改变、结算回调调 `timer?.clear()`。
+
+### 10.5 后续修订：多题分页 + 每题自定义输入（CodeBuddy 2.190.0 复核）
+
+用户反馈两件事：多题一次全画在一页（三题把 dock 撑满、提交键被挤出可视区），以及**每一问都没有自定义输入**。两条都已落地。
+
+**为什么原先没有自定义输入**（三层，逐层确认）：
+
+1. **线格式没有这个字段**：agent 侧 `callAskUserQuestion` 构造的 schema 只有 `id / question / header / options / multiSelect`，没有任何「允许自定义」的标记——所以这不是「我们漏读了某个字段」。
+2. **插件按当时的结论主动禁掉了**：本文 §1.8 把自由文本列为非目标，`normalizeCodebuddyAnswers` 要求每个值都是该题 `options[].label`（否则 `bad_payload`），`parseCodebuddyAnswers` 还把值长卡在 `label` 上限（200）。
+3. **agent 端其实完全支持**：`handleResolveInterruption` 在 `decision === 'allow'` 且工具是 `AskUserQuestion` 时，只把 `answers` 的**键**重映射（`q_<i>` / `id` / 题干，认不出的键原样保留），**值原样**交给 `askService.doneAsk`——不校验是否在选项里。CodeBuddy 自己的 Web UI 也确实每题带 `customText`，最终 `answers` 只用 `q_<i>` 键、值就是那段文本（多选时把文本追加进数组）。
+
+**结论：必须由插件提供这个输入框**（线格式支持、我们自己的校验曾经拦掉）。
+
+**落地**：
+
+- **分页**：多问一次只画一题，页内保留「第 N / M 题」，底部 `上一题 / 下一题`，翻页不清草稿；单选页点完标签自动翻到下一页，多选与打字不翻。
+- **自定义输入**：每题一个文本框；单选问里打字与点标签互斥（只有一个答案），多选问里打字追加为数组一项；打字永不触发「单击即答」，必须显式 Submit。
+- **安全边界仍在**：浏览器 → 宿主这一跳用 `PermissionAnswersInput`，自定义文本必须以 `{ custom }` 显式标记（`parseCodebuddyAnswers` 要求对象**恰好**只有 `custom` 键、长度 ≤ `CODEBUDDY_QUESTION_LIMITS.custom`）；**未标记的字符串仍然必须是该题自己的标签**，注入边界没有放宽。归一化后发给 agent 的是纯字符串（`codebuddyAnswersFor` 不变）。
+- 设置页镜像 `MirrorQuestionForm` 与对话卡共用同一组纯函数，只有 JSX / 内联样式不同。
+
+**未复核**：`askService.doneAsk` 之后模型侧如何呈现这段文本（只确认了值原样送达，没有逐版本核对提示词拼装）；2.189.0 之外的版本行为同 §10.4 的免责。
 
 ### 10.4 仍需真机确认的事项
 

@@ -135,10 +135,24 @@ describe('clickable composer tag affordance', () => {
     expect(TAG_AFFORDANCE_STYLE).toContain('@media (prefers-reduced-motion: reduce)')
   })
 
-  it('never puts motion on the hit area: every transform rule ends at the plate', () => {
+  it('never puts motion on the hit area: every transform rule ends at the face', () => {
     const rules = motionRules(TAG_AFFORDANCE_STYLE)
     expect(rules.length).toBeGreaterThan(0)
-    expect(rules.filter(rule => !rule.selector.includes('.ntr-acp-tag-plate')).map(rule => rule.selector)).toEqual([])
+    expect(rules.filter(rule => !rule.selector.includes('.ntr-acp-tag-face')).map(rule => rule.selector)).toEqual([])
+  })
+
+  it('pivots the swing and the hover scale on one unconditional origin', () => {
+    // The swing's class is removed by its timer while the pointer is still
+    // hovering: a `transform-origin` declared on `.is-swing` alone would snap
+    // back to the centre under a live `scale: 1.05` and shift the whole plate.
+    const origins = TAG_AFFORDANCE_STYLE
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('}')
+      .filter(chunk => /transform-origin\s*:/.test(chunk))
+      .map(chunk => chunk.slice(0, chunk.indexOf('{')).trim())
+    expect(origins.length).toBe(1)
+    expect(origins[0]).not.toContain('.is-swing')
+    expect(origins[0]).toContain('.ntr-acp-tag-face')
   })
 
   it('keeps the tag span and its chip free of motion in the shared stylesheet too', () => {
@@ -146,7 +160,7 @@ describe('clickable composer tag affordance', () => {
     // only motion-ish declaration the hit area may carry.
     const offenders: string[] = []
     for (const rule of motionRules(acpUiStyle())) {
-      if (!rule.selector.includes('.ntr-acp-tag') || rule.selector.includes('.ntr-acp-tag-plate')) continue
+      if (!rule.selector.includes('.ntr-acp-tag') || rule.selector.includes('.ntr-acp-tag-face')) continue
       const bad = rule.body
         .split(';')
         .map(declaration => declaration.trim())
@@ -167,9 +181,9 @@ describe('clickable composer tag affordance', () => {
     // The plate is a pointer-transparent motion layer; its face does the painting.
     expect(source).toMatch(/\.ntr-acp-tag-plate \{[^}]*pointer-events: none/)
     expect(source).toMatch(/\.ntr-acp-tag-plate::before \{[^}]*background:/)
-    // Halo and forming animation moved onto the plate / face with the plate.
-    expect(source).toContain('.ntr-acp-tag.is-alive > .ntr-acp-chip > .ntr-acp-tag-plate::before')
-    expect(source).toContain('.ntr-acp-tag.is-forming > .ntr-acp-chip > .ntr-acp-tag-plate')
+    // Halo and forming animation moved onto the face carrier with the plate.
+    expect(source).toContain('.ntr-acp-tag.is-alive > .ntr-acp-chip > .ntr-acp-tag-face > .ntr-acp-tag-plate::before')
+    expect(source).toContain('.ntr-acp-tag.is-forming > .ntr-acp-chip > .ntr-acp-tag-face')
     expect(source).toContain('${TAG_AFFORDANCE_STYLE}')
   })
 
@@ -250,6 +264,11 @@ describe('clickable composer tag affordance', () => {
     const chip = container.querySelector('.ntr-acp-chip') as HTMLElement
     expect(chip.tagName).toBe('BUTTON')
     expect(chip.querySelector('.ntr-acp-tag-plate')).not.toBeNull()
+    // Plate and label share one motion carrier: a plate that moved on its own
+    // would leave the name behind.
+    const face = chip.querySelector('.ntr-acp-tag-face') as HTMLElement
+    expect(face.querySelector(':scope > .ntr-acp-tag-plate')).not.toBeNull()
+    expect(face.querySelector(':scope > .ntr-acp-chip-label')?.textContent).toContain('NTR · agy')
 
     fireEvent.pointerOver(tag as HTMLElement)
     expect(tag?.classList.contains('is-swing')).toBe(true)

@@ -10,9 +10,9 @@ import { join } from 'node:path'
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openCodeDbPath, readOpenCodeChildDetail, readOpenCodeChildSnapshot } from '../src/bridge/opencode-db.ts'
-import { createOpenCodeSubagentAdapter } from '../src/bridge/opencode-subagents.ts'
+import { createOpenCodeSubagentAdapter, parseOpenCodeShellId } from '../src/bridge/opencode-subagents.ts'
 import { SubagentService } from '../src/bridge/subagent-service.ts'
-import { hasPendingBackgroundWork } from '../src/bridge/turn-stream.ts'
+import { clearAmbientState, hasPendingBackgroundWork } from '../src/bridge/turn-stream.ts'
 import type { LiveSession } from '../src/bridge/live-session.ts'
 import type { BridgeTuning } from '../src/bridge/types.ts'
 import { EventHub, Transcript } from '../src/impl.ts'
@@ -432,5 +432,84 @@ describe('OpenCode subagent adapter', () => {
     expect((detail.entries[1]?.update as Record<string, unknown>)._meta).toEqual({
       'codebuddy.ai/parentToolCallId': 'cb_dispatch',
     })
+  })
+
+  it('tracks OpenCode background shell IDs, pins hasPendingBackgroundWork, and clears them on ambient teardown', () => {
+    expect(parseOpenCodeShellId({
+      content: [{ type: 'text', text: 'Command moved to the background (shell ID: sh_abc123)' }],
+    })).toBe('sh_abc123')
+    expect(parseOpenCodeShellId({
+      _meta: { shellID: 'sh_meta_456' },
+    })).toBe('sh_meta_456')
+    expect(parseOpenCodeShellId({
+      rawOutput: { metadata: { shellId: 'sh_raw_789' } },
+    })).toBe('sh_raw_789')
+    expect(parseOpenCodeShellId({
+      content: [{ type: 'text', text: 'unrelated prose quoting shell ID: sh_prose_only' }],
+    })).toBeUndefined()
+    expect(parseOpenCodeShellId({ title: 'ordinary bash', status: 'completed' })).toBeUndefined()
+
+    const def: AcpAgentDef = {
+      id: 'opencode',
+      title: 'OpenCode',
+      command: 'opencode',
+      args: ['acp'],
+      env: {},
+      cwd: tmpdir(),
+      allowedCwdRoots: [tmpdir()],
+    }
+    const session = makeLiveSession()
+    const hub = new EventHub()
+    const service = new SubagentService({
+      hub,
+      sessions: () => [session],
+      persistAgents: () => {},
+      ambientTuning: () => ({ quietMs: 1_000, maxMs: 5_000 }),
+    })
+    service.registerAdapter(ctx => createOpenCodeSubagentAdapter({ ctx }))
+
+    service.trackFactDispatch(session, def, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_shell_bg',
+      title: 'bash',
+      status: 'completed',
+      content: [{ type: 'text', text: 'Command moved to the background (shell ID: sh_live_1)' }],
+    } as unknown as SessionUpdate)
+
+    expect(service.subagentsFor('chat-1')).toHaveLength(0)
+    expect(session.backgroundShells?.has('sh_live_1')).toBe(true)
+    expect(hasPendingBackgroundWork(session, 5_000, 5_000, 10_000)).toBe(true)
+
+    clearAmbientState(session)
+    expect(session.backgroundShells?.size ?? 0).toBe(0)
+    expect(hasPendingBackgroundWork(session, 5_000, 5_000, 10_000)).toBe(false)
+
+    // Child `<ses_...>:` shell tool call updates child counts and must NOT populate parent backgroundShells.
+    service.trackFactDispatch(session, def, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_sub_parent',
+      title: 'subagent',
+      kind: 'think',
+      name: 'subagent',
+      rawInput: { agent: 'general', description: 'Run child shell' },
+    } as unknown as SessionUpdate)
+    service.trackFactDispatch(session, def, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_sub_parent',
+      title: 'subagent',
+      status: 'completed',
+      rawInput: { agent: 'general', description: 'Run child shell' },
+      content: [{ type: 'text', text: 'working in the background (sessionID: ses_child_sh)' }],
+    } as unknown as SessionUpdate)
+    service.trackFactDispatch(session, def, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'ses_child_sh:call_child_bash',
+      title: 'bash',
+      status: 'completed',
+      _meta: { shellID: 'sh_child_only' },
+      content: [{ type: 'text', text: 'Command moved to the background (shell ID: sh_child_only)' }],
+    } as unknown as SessionUpdate)
+    expect(session.backgroundShells?.has('sh_child_only') ?? false).toBe(false)
+    expect(service.subagentsFor('chat-1')[0]?.counts.toolCalls).toBe(1)
   })
 })

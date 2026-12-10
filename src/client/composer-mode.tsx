@@ -27,6 +27,7 @@ import {
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { AcpSessionHook } from './acp-ui.tsx'
 import { AcpMenu } from './acp-menu.tsx'
+import { effectiveDefault } from './route-reasoning.ts'
 import { NativeSelectTrigger } from './native-select.tsx'
 import type { AcpStore } from './store.ts'
 
@@ -184,7 +185,7 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
     ?? ui.chatLockedAgent[dshSessionId]
     ?? ui.chatBoundAgent[dshSessionId]
     ?? ui.chatChoice[dshSessionId]?.agentId
-    ?? (isAcp ? ui.defaultAgent : undefined)
+    ?? (isAcp ? effectiveDefault(ui) : undefined)
   const catalog = agentId === undefined ? undefined : ui.seatCatalogs[agentId]
   useEffect(() => {
     // Nothing to read for a conversation that is not served by an agent, and

@@ -12,9 +12,11 @@
 
 import type {
   AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
-  AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswers, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
+  AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
+  AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
 } from '../protocol.ts'
+import type { PendingPermissionView } from './permission.ts'
 import { DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl } from '../protocol.ts'
 import { subagentToolCallId } from '../subagent-records.ts'
 import { parseCodebuddyAnswers } from './codebuddy-ask.ts'
@@ -39,8 +41,10 @@ export interface AcpManager {
   closeSession(sessionId: string): Promise<void>
   setMode(sessionId: string, modeId: string): Promise<void>
   setConfigOption(sessionId: string, configId: string, value: string | boolean): Promise<void>
-  respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswers): Promise<void>
+  respondPermission(requestId: string, optionId: string | undefined, answers?: PermissionAnswersInput): Promise<void>
   respondElicitation(requestId: string, outcome: ElicitationOutcome): void
+  pendingPermissionViews?(): PendingPermissionView[]
+  pendingElicitationViews?(): PendingElicitationView[]
   transcript(sessionId: string, afterSeq: number | undefined): { session: unknown; entries: Array<{ seq: number; update: unknown }> }
   sessions(): unknown[]
   stopAgent(agentId: string): Promise<void>
@@ -51,6 +55,12 @@ export interface AcpManager {
    * docs/acp-convergence.md §2.2).
    */
   defaultAgent?(): string | undefined
+  /**
+   * The derived route for a conversation with no explicit default: the
+   * last-used agent (+ the model / effort the host will actually SEED for it,
+   * already catalog-validated), else the first configured agent.
+   */
+  autoDefaultAgent?(): { agentId?: string; source: 'last-used' | 'first-available' | 'none'; modelId?: string; effort?: string }
   /** Set (or clear, with `undefined`) the default ACP agent. */
   setDefaultAgent?(agentId: string | undefined): Promise<void>
   /** The agent tag's halo preference (composer display, plugin-private). */
@@ -289,6 +299,20 @@ export interface AcpManager {
    */
   pluginVersion?(): string | undefined
   /**
+   * Failure diagnostics: the bounded, copy-pasteable report a user hands a
+   * maintainer when a turn ends without a cause on screen.
+   *
+   * ONE accessor instead of four methods: the facade owns its own RPC face, and
+   * the manager stays inside its line-count ratchet (which only shrinks). Absent
+   * on a host half from before the report existed, which the panel shows as
+   * unavailable rather than assembling a partial one from browser state.
+   */
+  diagnosticsFacade?: {
+    snapshot(options: { agentId?: string; sessionId?: string }): AcpDiagnosticsSnapshot
+    list(): DiagnosticsListResult
+    read(name: string): string | undefined
+  }
+  /**
    * Ask the host's plugin manager what is published for this package. Read-only
    * toward the installation: never downloads, never swaps files, never restarts
    * the host. Absent on a host half from before the updater existed.
@@ -377,7 +401,12 @@ function optionalStr(payload: Record<string, unknown>, key: string, maxLen: numb
 }
 
 /** Dispatch one decoded `/acp` channel call. Never rejects; protocol errors come back as `ok:false`. */
-export async function dispatchRpc(manager: AcpManager, endpoint: string, payload: unknown): Promise<RpcResult<unknown>> {
+export async function dispatchRpc(
+  manager: AcpManager,
+  endpoint: string,
+  payload: unknown,
+  options?: { streamEpoch?: string },
+): Promise<RpcResult<unknown>> {
   const body = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
   try {
     switch (endpoint) {
@@ -486,6 +515,16 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
         const outcome = validateElicitationOutcome(body.action, body.content)
         manager.respondElicitation(requestId, outcome)
         return ok({ done: true })
+      }
+      case 'pending/list': {
+        if (manager.pendingPermissionViews === undefined || manager.pendingElicitationViews === undefined) {
+          return fail('unsupported', 'acp: pending/list is not available')
+        }
+        return ok({
+          permissions: manager.pendingPermissionViews(),
+          elicitations: manager.pendingElicitationViews(),
+          ...(options?.streamEpoch === undefined ? {} : { epoch: options.streamEpoch }),
+        })
       }
       case 'transcript/get': {
         const after = body.afterSeq
@@ -626,6 +665,38 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
         // Absent on a host half from before the badge existed: the browser
         // hides it instead of naming a version it cannot know.
         return ok({ version: manager.pluginVersion?.() })
+      case 'diagnostics/snapshot': {
+        const diagnostics = manager.diagnosticsFacade
+        if (diagnostics === undefined) {
+          return fail('unsupported', 'acp: diagnostics/snapshot is not available')
+        }
+        const agentId = optionalStr(body, 'agentId', 64)
+        const sessionId = optionalStr(body, 'sessionId', 128)
+        return ok(diagnostics.snapshot({
+          ...(agentId === undefined ? {} : { agentId }),
+          ...(sessionId === undefined ? {} : { sessionId }),
+        }))
+      }
+      case 'diagnostics/list': {
+        // `unsupported` rather than an empty list: an older host must not look
+        // like a host with nothing to show, or the card's empty state would
+        // promise retention this host does not have.
+        const diagnostics = manager.diagnosticsFacade
+        if (diagnostics === undefined) {
+          return fail('unsupported', 'acp: diagnostics/list is not available')
+        }
+        return ok(diagnostics.list())
+      }
+      case 'diagnostics/read': {
+        const diagnostics = manager.diagnosticsFacade
+        if (diagnostics === undefined) {
+          return fail('unsupported', 'acp: diagnostics/read is not available')
+        }
+        const name = str(body, 'name', 200)
+        const text = diagnostics.read(name)
+        if (text === undefined) return fail('not_found', 'acp: no such diagnostics report')
+        return ok({ name, text })
+      }
       case 'save/status':
         // A host half without the gate answers the idle state, so the browser
         // never renders a pending toast it cannot resolve. `gateAvailable`
@@ -699,6 +770,12 @@ export async function dispatchRpc(manager: AcpManager, endpoint: string, payload
         // retired (see docs/acp-convergence.md §3 batch 1). The endpoint is
         // named for what it actually is.
         return ok({ agentId: manager.defaultAgent?.() })
+      case 'default/agent-auto':
+        // What a conversation with NO explicit default runs on, and where that
+        // answer came from — the panel says "自动选择：X" from this instead of
+        // implying the user picked X. Absent on an older host half: no auto
+        // block renders, and the composer keeps its previous behaviour.
+        return ok({ auto: manager.autoDefaultAgent?.() })
       case 'default/agent-set': {
         const agentId = optionalStr(body, 'agentId', 64)
         await manager.setDefaultAgent?.(agentId)

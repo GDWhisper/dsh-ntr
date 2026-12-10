@@ -26,6 +26,8 @@ export interface BackgroundReport {
   requestId?: string
   /** Concatenated `agent_message_chunk` text of the drain, verbatim. */
   text: string
+  /** Last `messageId` seen when folding generic idle wire chunks (paragraph break). */
+  lastMessageId?: string
   /**
    * When the run last showed any frame (the quiet clock measures the run's
    * silence from here — see `armReportTimer`).

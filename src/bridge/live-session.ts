@@ -31,7 +31,9 @@ export interface LiveSession {
   modes?: SessionView['modes']
   configOptions?: unknown[]
   availableCommands?: SessionView['availableCommands']
-  plan?: unknown[]
+  plan?: SessionView['plan']
+  /** Tool call ids recognized as plan/step updates (e.g. `update_steps`) so title-less updates keep folding. */
+  planToolCallIds?: Set<string>
   usage?: SessionView['usage']
   /**
    * The plugin's own measurable burst aggregate over this ACP session's turns
@@ -318,6 +320,20 @@ export interface LiveSession {
    * {@link hasPendingBackgroundWork}; teardown covers all maps alike.
    */
   subagentFacts?: Map<string, Map<string, BackgroundDispatch>>
+  /**
+   * Active OpenCode background shells (`sh_...` -> startedAt) launched on this
+   * session whose completion `<background-result kind="shell">` has not landed
+   * yet. Bounded by `dispatchSilenceMs` in `hasPendingBackgroundWork` and
+   * cleared on lifecycle teardown.
+   */
+  backgroundShells?: Map<string, number>
+  /**
+   * Timestamp while OpenCode's parent session is actively executing an
+   * off-turn background wakeup (`session_v2.time_busy > time_idle`). Bounded by
+   * `ambientStaleMs` in `hasPendingBackgroundWork` and cleared when idle lands
+   * or on lifecycle teardown.
+   */
+  backgroundBusyAt?: number
   /**
    * Prose an IDLE background drain streamed while no turn controller observed
    * it. With the default "settle at the prompt response" (docs/acp-convergence

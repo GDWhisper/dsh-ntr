@@ -230,6 +230,12 @@ export type AcpEvent =
    * idle). Clears any lingering `hmr-delay` banner in the browser.
    */
   | { type: 'hmr/settled' }
+  /**
+   * Authoritative host plugin instance token for the `/api/acp/stream` session.
+   * Compared against `/acp` `pending/list` so an unrefreshed client can still
+   * detect a zombie SSE connection left behind by a hot-reloaded host instance.
+   */
+  | { type: 'stream/epoch'; epoch: string }
   | { type: 'save/status'; status: SaveGateStatus }
   /**
    * One external worker's plugin-owned lifecycle record changed state.
@@ -293,6 +299,31 @@ export interface PermissionQuestionView {
  * CodeBuddy accepts either (measured, see the plan's evidence 4).
  */
 export type PermissionAnswers = Record<string, string | string[]>
+
+/**
+ * Free text the USER typed for one question, marked so the host can tell it
+ * apart from a label the agent offered.
+ *
+ * WHY the marker: an unmarked value must still be one of that question's own
+ * labels, or any text at all could reach the agent's private answer channel
+ * under the guise of an answer. CodeBuddy's own clients send typed text as a
+ * plain value (`answers = { q_0: "<typed>" }`) and its agent forwards values
+ * verbatim, so the marker exists only on OUR browser → host hop and is dropped
+ * before anything reaches the agent.
+ */
+export interface PermissionAnswerCustom {
+  custom: string
+}
+
+/** One answer as it arrives from the browser: a label, typed text, or a list of either. */
+export type PermissionAnswerInput = string | PermissionAnswerCustom | (string | PermissionAnswerCustom)[]
+
+/**
+ * The browser → host `answers` payload. Canonicalised into
+ * {@link PermissionAnswers} (plain strings) before the first byte leaves for
+ * the agent.
+ */
+export type PermissionAnswersInput = Record<string, PermissionAnswerInput>
 
 /**
  * How one ask was settled.

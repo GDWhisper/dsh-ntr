@@ -7,6 +7,8 @@
  * runtime values (type-only SDK imports are erased at build time).
  */
 
+import type { AcpPlanEntry } from './plan.ts'
+
 export type AgentProcessState = 'stopped' | 'starting' | 'ready' | 'error'
 
 /** Agent facts the browser may render (never includes env/argv secrets beyond argv itself, which is config-visible). */
@@ -109,7 +111,7 @@ export interface SessionView {
   configOptions?: unknown[]
   /** The agent's slash commands, every field it declared — not just the two the picker draws. */
   availableCommands?: Array<{ name: string; description?: string; [key: string]: unknown }>
-  plan?: unknown[]
+  plan?: AcpPlanEntry[]
   usage?: { used: number; size: number; cost?: { amount: number; currency: string } }
   /** Measurable burst aggregate over this session's turns; absent until measured. */
   burst?: SessionBurst

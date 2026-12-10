@@ -74,7 +74,7 @@ import type {
   AcpChatInjected, AcpMenuKind, AcpMenuItem, AcpMenuSection, AcpSessionHook,
 } from './acp-ui.tsx'
 import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView } from '../protocol.ts'
-import { reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
+import { displayedChoice, effectiveDefault, reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
 import { AgentIcon } from './agent-icon.tsx'
@@ -677,7 +677,6 @@ export function AcpSessionControls(props: AcpClusterProps) {
   }, [acp, sessionId, running])
   const bound = boundSession(ui, sessionId)
   const agents = ui.agents
-  const choice = ui.chatChoice[sessionId]
   // The lock is resolved BEFORE the agent route: a locked conversation belongs
   // to its agent even when no session is live, so it must never fall back to
   // the plugin default (that would put another agent's models and thought
@@ -690,7 +689,15 @@ export function AcpSessionControls(props: AcpClusterProps) {
   useEffect(() => {
     if (reveal !== undefined) playAgentLockAnim(sessionId, reveal)
   }, [reveal, sessionId])
-  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, ui.defaultAgent)
+  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, effectiveDefault(ui))
+  // The pick BOTH this trigger and its popup display: the conversation's own
+  // record, else the host's derived first-turn route. Reading it here (rather
+  // than the record alone) is what keeps the trigger, the root cells and the
+  // drilled panes naming one value. `agentId` is passed in rather than derived
+  // again: the host seeds the remembered route for the agent that SERVES this
+  // conversation, so a second, hand-copied precedence here would be one more
+  // computation free to drift.
+  const choice = displayedChoice(ui, sessionId, agentId)
   // The popup can be open when the first turn starts (the send button sits in
   // the composer card, which the picker treats as its own furniture, so pointer
   // dismissal does not fire). A lock retires the agent cell and makes an agent
@@ -720,9 +727,16 @@ export function AcpSessionControls(props: AcpClusterProps) {
     agents,
     bound,
     // A locked conversation has no default fallback: the lock is the answer.
-    lockedTo === undefined ? ui.defaultAgent : undefined,
+    lockedTo === undefined ? effectiveDefault(ui) : undefined,
     catalog,
     lockedTo ?? ui.chatBoundAgent[sessionId],
+    // Before the first message, a conversation with no pick shows what the HOST
+    // will actually run: `default/agent-auto` already carries the catalog-checked
+    // model / effort the host seeds into the first turn's pick. Without this the
+    // chip would name the catalog's current model while the turn ran the
+    // remembered one. An existing pick wins, and so does any record field the
+    // user wrote; `choice` is `displayedChoice(ui, sessionId)`, the popup's own
+    // reader — the two must never name different levels.
     choice,
   )
   usePendingSendLock({ acp, sessionId, useSession, acpMode: ui.acpMode[sessionId], lockedTo, agentId: route.agentId, hasPendingLock: ui.chatPendingLock?.[sessionId] !== undefined })

@@ -14,16 +14,18 @@ import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import { DeadlineBadge, PendingDockShell, useDeadlineClock } from './pending-dock.tsx'
 import {
   buildElicitationContent,
+  companionTitleEchoes,
+  elicitationCompanionOf,
   elicitationsForSession,
   groupElicitationFields,
   initialElicitationDraft,
+  isCompanionEchoCopy,
   type AcpStore,
   type ElicitationDraft,
   type PendingElicitation,
 } from './store.ts'
 
 const BOILERPLATE_AGENT_QUESTIONS_RE = /^The agent has (?:(?:a|\d+)\s+)?questions?\.?$/i
-const OTHER_DESC_RE = /^Optional free-form answer to:\s*(.*)$/i
 
 export interface ElicitationDockProps {
   acp: AcpStore
@@ -138,13 +140,20 @@ function companionFieldCopy(
       ...(field.description === undefined ? {} : { description: field.description }),
     }
   }
-  const label = field.title.trim().toLowerCase() === 'other'
+  // Agents title this box "Other" (Antigravity) or "<question> (other)"
+  // (OpenCode, and claude-agent-acp's "Other"). Both only restate the pairing
+  // and repeat the question printed one line above, so the card supplies the
+  // label; a title carrying its own meaning — including a distinct
+  // "<something else> (other)" — is kept verbatim.
+  const titleEchoes = isCompanionEchoCopy(field.title) || companionTitleEchoes(companionTo, field)
+  const label = titleEchoes
     ? acp.label('其他补充（可选）', 'Other')
     : field.title
   const placeholder = acp.label('可在此输入补充说明或自定义回答…', 'Optional custom answer…')
-  // Agents often repeat the whole question as "Optional free-form answer to: <question>";
-  // drop that redundant echo when paired directly under the select question.
-  const suppressDesc = field.description === undefined || OTHER_DESC_RE.test(field.description.trim())
+  // Agents often repeat the whole question as "Optional free-form answer to: <question>",
+  // or say nothing but "Type your own answer" — both are already covered by the
+  // label above. A description carrying an instruction is kept.
+  const suppressDesc = field.description === undefined || isCompanionEchoCopy(field.description)
   return {
     label,
     placeholder,
@@ -247,15 +256,11 @@ export function ElicitationAskCard(props: {
       {visibleFields.length > 0 && (
         <div className="ntr-elicit-fields">
           {visibleFields.map((field, index) => {
-            const prev = index > 0 ? visibleFields[index - 1] : undefined
-            const companionTo = prev !== undefined
-              && (prev.kind === 'single-select' || prev.kind === 'multi-select')
-              && (prev.options?.length ?? 0) > 0
-              && field.kind === 'string'
-              && !field.required
-              && field.name === `${prev.name}_other`
-              ? prev
-              : undefined
+            // The companion relation is read from the SCHEMA SHAPE, never from a
+            // `<key>_other` suffix: agents name the key differently
+            // (Antigravity `_other`, OpenCode `_custom`) while meaning the same
+            // thing.
+            const companionTo = elicitationCompanionOf(visibleFields, index)
             return (
               <ElicitationFieldRow
                 key={field.name}

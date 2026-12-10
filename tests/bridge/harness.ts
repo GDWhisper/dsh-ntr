@@ -7,6 +7,8 @@ import type { AcpAgentDef, AcpEvent, StreamChunk } from '../../src/protocol.ts'
 
 export const MOCK = fileURLToPath(new URL('../mock-agent.mjs', import.meta.url))
 
+export { isolateStateDir } from '../state-dir.ts'
+
 /** Separator-blind comparison: realpath answers `\` on Windows, the session cwd is folded to `/`. */
 export function normPath(p: string): string {
   return p.replaceAll('\\', '/')

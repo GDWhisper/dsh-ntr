@@ -34,15 +34,46 @@ function noticeLabel(title: string | undefined, message: string): string {
   return raw.length > 80 ? `${raw.slice(0, 79)}…` : raw
 }
 
+/**
+ * An ask this client cannot show never gets a card, so the ONLY trace it can
+ * leave is a log line (constraint 38: notices live in the settings log, not the
+ * transcript) — and without it the whole round trip is silent: the agent's
+ * question is answered `cancel`, the model is told the user dismissed it, and
+ * nobody was ever asked. Constraint 29's "no silent drops" applies to every
+ * ACP payload, questions included.
+ *
+ * The reason is said in the notice text itself, because each one needs a
+ * different fix: an unreadable schema is an agent/protocol mismatch, while a
+ * missing session means the ask outlived the process it arrived on (a released
+ * or re-keyed ACP session) — the same class of loss the permission path
+ * reports through `agent/notice`.
+ */
+function droppedAskNotice(host: ElicitationBridgeHost, text: string): void {
+  host.hub.broadcast({ type: 'agent/notice', agentId: host.agentId, level: 'error', text })
+}
+
 export async function handleBridgeElicitationRequest(
   host: ElicitationBridgeHost,
   params: CreateElicitationRequest,
   signal?: AbortSignal,
 ): Promise<CreateElicitationResponse> {
   const form = parseElicitationForm(params)
-  if (form === undefined) return { action: 'cancel' }
+  if (form === undefined) {
+    // URL mode is not advertised by this client; a malformed form cannot be
+    // rendered. Either way the agent waits on an answer nobody will give.
+    const mode = typeof params?.mode === 'string' ? params.mode : 'unknown'
+    droppedAskNotice(host, `acp: ${host.agentId} asked "${noticeLabel(undefined, params?.message ?? '')}" but this client cannot render a "${mode}" elicitation; answered cancel`)
+    return { action: 'cancel' }
+  }
   const session = host.sessionByAcpId(form.acpSessionId)
-  if (session === undefined || lifecycleOf(session) === 'closed') return { action: 'cancel' }
+  if (session === undefined || lifecycleOf(session) === 'closed') {
+    // The ask arrived for an ACP session this bridge no longer serves — a
+    // released session, or one that was re-keyed onto another process. There is
+    // no conversation to attach the card to, and no ledger entry to answer it
+    // later, so say so instead of dropping it.
+    droppedAskNotice(host, `acp: ${host.agentId} asked "${noticeLabel(form.title, form.message)}" on ACP session "${form.acpSessionId}" which is no longer live; answered cancel`)
+    return { action: 'cancel' }
+  }
 
   // An elicitation ask is the agent speaking, not silence.
   session.lastAgentActivityAt = Date.now()

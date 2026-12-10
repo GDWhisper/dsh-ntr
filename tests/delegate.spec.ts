@@ -531,7 +531,7 @@ describe('acp_delegate tool definition (register-ready)', () => {
     const definition = acpDelegateToolDefinition({ guidance: 'on', execute })
     expect(definition.name).toBe('acp_delegate')
     expect(definition.parameters.required).toEqual(['task'])
-    expect(Object.keys(definition.parameters.properties as Record<string, unknown>)).toEqual(['task', 'agent', 'cwd', 'model', 'effort', 'mode', 'continuable'])
+    expect(Object.keys(definition.parameters.properties as Record<string, unknown>)).toEqual(['task', 'agent', 'cwd', 'model', 'effort', 'mode'])
     expect(typeof definition.output.render).toBe('function')
     expect(definition.output.render({}, { text: 'hi' })).toEqual([{ type: 'text', text: 'hi' }])
     expect(definition.output.render({}, undefined)).toEqual([{ type: 'text', text: '' }])
@@ -584,17 +584,22 @@ describe('acp_delegate tool definition (register-ready)', () => {
     expect(definition.output.render({}, value)).toEqual([{ type: 'text', text: value.text }])
   })
 
-  it('legacy execute runs normally when defaultContinuable is true and continuable is omitted, only refusing explicit true', async () => {
+  it('legacy execute ignores the RETIRED continuable flag and always runs the external core', async () => {
     const f = makeHost()
     happyPrompt(f, 'legacy ok')
-    const host = { ...f.host, delegateConfig: () => ({ ...f.host.delegateConfig(), defaultContinuable: true }) }
-    const service = new AcpDelegateService(host)
-    expect(service.resolve({ task: 'x', agent: 'alpha' }, {}).continuable).toBe(true)
-    expect(service.resolve({ task: 'x', agent: 'alpha', continuable: false }, {}).continuable).toBe(false)
+    const service = new AcpDelegateService(f.host)
+    // The mode is a host capability fact now: `resolve` reports no mode at all.
+    const resolved = service.resolve({ task: 'x', agent: 'alpha' }, {})
+    expect(resolved).not.toHaveProperty('continuable')
     const value = await service.execute({ task: 'x', agent: 'alpha' }, {})
     expect(value.text).toContain('legacy ok')
-    await expect(service.execute({ task: 'x', agent: 'alpha', continuable: true }, {}))
-      .rejects.toThrow('acp_delegate: continuable children require the native subagent seam')
+    // A pre-retirement caller still sends the flag; it is accepted and ignored
+    // rather than turned into a shell error, so the run is unchanged.
+    const withFlag = await service.execute({ task: 'x', agent: 'alpha', continuable: true }, {})
+    expect(withFlag.text).toContain('legacy ok')
+    // A malformed value is still a loud error (shape, not policy).
+    await expect(service.execute({ task: 'x', agent: 'alpha', continuable: 'yes' }, {}))
+      .rejects.toThrow('acp_delegate: continuable must be a boolean')
   })
 })
 

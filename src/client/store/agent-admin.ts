@@ -19,7 +19,7 @@
  * only through the host's `retryAgentSave`).
  */
 
-import type { AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, DetectedAgentInfo } from '../../protocol.ts'
+import type { AcpAutoDefaultAnswer, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, DetectedAgentInfo } from '../../protocol.ts'
 import { DEFAULT_KNOWN_PRESETS } from './presets.ts'
 import type { UiState } from './state.ts'
 import type { SaveBannersService } from './save-banners.ts'
@@ -227,9 +227,31 @@ export class AgentAdminService {
     try {
       await this.host.call('default/agent-set', { ...(agentId === undefined ? {} : { agentId }) })
       this.host.mutate({ defaultAgent: agentId })
+      // Clearing the default makes the DERIVED answer the route, so re-read it —
+      // otherwise the panel keeps showing whatever was last used at boot and the
+      // composer chip disagrees with the turn.
+      await this.refreshAutoDefault()
     } catch (error) {
       this.host.flashError(error)
     }
+  }
+
+  /**
+   * Re-read the derived default (`default/agent-auto`).
+   *
+   * Needed after any change to the explicit default AND whenever the settings
+   * page opens: a turn updates `lastUsedAgent` on the host with no frame of its
+   * own, so a browser that never re-reads would keep naming the agent that ran
+   * last week.
+   */
+  async refreshAutoDefault(): Promise<void> {
+    // `null` on failure, never `{}`: an RPC that failed tells us NOTHING, and
+    // mutating on it would wipe a valid answer and drop the composer back to
+    // 「选择 Agent」until the next read.
+    const answer = await this.host.call<{ auto?: AcpAutoDefaultAnswer }>('default/agent-auto')
+      .catch(() => null)
+    if (answer === null) return
+    this.host.mutate({ autoDefault: answer.auto })
   }
 
   /**

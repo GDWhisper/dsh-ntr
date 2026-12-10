@@ -26,7 +26,8 @@
  */
 
 import type {
-  PermissionAnswers, PermissionAskKind, PermissionQuestionOptionView, PermissionQuestionView,
+  PermissionAnswerCustom, PermissionAnswers, PermissionAnswersInput,
+  PermissionAskKind, PermissionQuestionOptionView, PermissionQuestionView,
 } from '../protocol.ts'
 
 /** The tool name CodeBuddy uses for its own question tool. */
@@ -57,6 +58,8 @@ export const CODEBUDDY_QUESTION_LIMITS = {
   header: 64,
   label: 200,
   description: 500,
+  /** Free text the USER typed for one question. */
+  custom: 500,
 } as const
 
 /** Clip to `max` code units, marking the cut with an ellipsis. */
@@ -207,10 +210,11 @@ export function pickCodebuddyDefault(
 }
 
 /**
- * The `answers` payload for the chosen labels.
+ * The `answers` payload for the chosen values.
  *
- * `picks[i]` are the labels chosen for question `i`; an empty entry means the
- * question was left unanswered and is omitted from the payload.
+ * `picks[i]` are the values chosen for question `i` — an offered label, or the
+ * user's own typed text (which CodeBuddy's agent forwards verbatim); an empty
+ * entry means the question was left unanswered and is omitted from the payload.
  *
  * Each answered question is keyed TWICE — `q_<i>` and its own text — because
  * that is exactly what was measured to be accepted (evidence 4); the
@@ -250,11 +254,17 @@ function isSafeKey(key: string): boolean {
 /**
  * Validate and canonicalise an `answers` payload arriving from the browser.
  *
- * WHY this is a security boundary and not a nicety: these labels travel over a
+ * WHY this is a security boundary and not a nicety: these values travel over a
  * PRIVATE extension channel straight into the agent, so without this check any
  * text at all could be injected there under the guise of an answer. Every key
- * must name a question of THIS ask and every value must be one of that
- * question's offered labels.
+ * must name a question of THIS ask, and every UNMARKED value must be one of
+ * that question's offered labels.
+ *
+ * The one exception is the user's OWN typed answer, which must arrive explicitly
+ * marked (`{ custom: "<text>" }`): CodeBuddy's own clients offer a free-text box
+ * per question and its agent forwards answer values verbatim, so this path is
+ * what makes that box work — while keeping "an unmarked string the agent never
+ * offered" rejected as an injection attempt.
  *
  * EVERY question must be answered. The card already refuses to submit a partial
  * form, but this is the boundary that actually goes on the wire: a request built
@@ -263,7 +273,8 @@ function isSafeKey(key: string): boolean {
  *
  * Returns `undefined` for anything invalid; the caller answers `bad_payload`
  * and sends nothing to the agent.
- */export function normalizeCodebuddyAnswers(
+ */
+export function normalizeCodebuddyAnswers(
   questions: readonly PermissionQuestionView[],
   raw: unknown,
 ): PermissionAnswers | undefined {
@@ -277,20 +288,11 @@ function isSafeKey(key: string): boolean {
     const index = questions.findIndex((question, i) => key === `q_${String(i)}` || key === question.question)
     if (index < 0) return undefined
     const question = questions[index] as PermissionQuestionView
-    const value = row[key]
-    const labels = typeof value === 'string' ? [value] : value
-    if (!Array.isArray(labels) || labels.length === 0) return undefined
-    if (question.multiSelect !== true && labels.length > 1) return undefined
-    const previous = chosen.get(index)
-    if (previous !== undefined) return undefined
-    const resolved: string[] = []
-    for (const label of labels) {
-      if (typeof label !== 'string') return undefined
-      if (!question.options.some(option => option.label === label)) return undefined
-      if (!resolved.includes(label)) resolved.push(label)
-    }
-    if (resolved.length === 0) return undefined
-    chosen.set(index, resolved)
+    // The same question named twice is ambiguous, not additive.
+    if (chosen.has(index)) return undefined
+    const values = answerValuesOf(question, row[key])
+    if (values === undefined) return undefined
+    chosen.set(index, values)
   }
   const picks: string[][] = questions.map(() => [])
   for (const [index, labels] of chosen) picks[index] = labels
@@ -300,42 +302,84 @@ function isSafeKey(key: string): boolean {
 }
 
 /**
+ * One question's answer as canonical strings (labels and/or typed text), or
+ * `undefined` when the value is not a usable answer for THIS question.
+ */
+function answerValuesOf(question: PermissionQuestionView, value: unknown): string[] | undefined {
+  const items = Array.isArray(value) ? value : [value]
+  // A single-select question has ONE answer; several values is not a smaller
+  // answer, it is a wrong one.
+  if (items.length === 0 || (question.multiSelect !== true && items.length > 1)) return undefined
+  // Options plus at most one typed answer (see `customAnswers` below).
+  if (items.length > CODEBUDDY_QUESTION_LIMITS.options + 1) return undefined
+  const values: string[] = []
+  let typed = 0
+  for (const item of items) {
+    const custom = objectOf(item)
+    if (custom !== undefined) {
+      const text = typeof custom.custom === 'string' ? custom.custom.trim() : ''
+      if (text === '' || text.length > CODEBUDDY_QUESTION_LIMITS.custom) return undefined
+      // ONE typed answer per question: a second box would be a second answer
+      // the agent never asked for.
+      if (++typed > 1) return undefined
+      if (!values.includes(text)) values.push(text)
+      continue
+    }
+    if (typeof item !== 'string') return undefined
+    if (!question.options.some(option => option.label === item)) return undefined
+    if (!values.includes(item)) values.push(item)
+  }
+  return values.length === 0 ? undefined : values
+}
+
+/**
  * Shape-only read of an `answers` payload, for the RPC boundary.
  *
  * The RPC layer does not know which ask a `requestId` belongs to (that lives in
  * the bridge's ledger), so it can only bound the payload: an object of a sane
- * size, with string keys and string-or-string[] values. WHICH keys and WHICH
+ * size, with string keys and label / `{ custom }` values. WHICH keys and WHICH
  * labels are legal is checked later, against the ask itself
  * ({@link normalizeCodebuddyAnswers}) — a check that must happen before the
  * first byte reaches the agent, not after.
  *
  * `undefined` means "not a payload"; the caller answers `bad_payload`.
  */
-export function parseCodebuddyAnswers(raw: unknown): PermissionAnswers | undefined {
+export function parseCodebuddyAnswers(raw: unknown): PermissionAnswersInput | undefined {
   const row = objectOf(raw)
   if (row === undefined) return undefined
   const keys = Object.keys(row)
   if (keys.length === 0 || keys.length > CODEBUDDY_QUESTION_LIMITS.questions) return undefined
-  const answers: PermissionAnswers = {}
+  const answers: PermissionAnswersInput = {}
   for (const key of keys) {
     // A key is either `q_<i>` or the question's own text, which is capped at
     // the question limit; anything longer cannot name a question of this ask.
     if (key === '' || key.length > CODEBUDDY_QUESTION_LIMITS.question) return undefined
     if (!isSafeKey(key)) return undefined
     const value = row[key]
-    if (typeof value === 'string') {
-      if (value === '' || value.length > CODEBUDDY_QUESTION_LIMITS.label) return undefined
-      answers[key] = value
-      continue
-    }
+    const single = parseAnswerInput(value)
+    if (single !== undefined) { answers[key] = single; continue }
     if (!Array.isArray(value) || value.length === 0) return undefined
-    if (value.length > CODEBUDDY_QUESTION_LIMITS.options) return undefined
-    const labels: string[] = []
-    for (const label of value) {
-      if (typeof label !== 'string' || label === '' || label.length > CODEBUDDY_QUESTION_LIMITS.label) return undefined
-      labels.push(label)
+    if (value.length > CODEBUDDY_QUESTION_LIMITS.options + 1) return undefined
+    const list: (string | PermissionAnswerCustom)[] = []
+    for (const item of value) {
+      const parsed = parseAnswerInput(item)
+      if (parsed === undefined) return undefined
+      list.push(parsed)
     }
-    answers[key] = labels
+    answers[key] = list
   }
   return answers
+}
+
+/** One bounded answer value: a label, or the user's own text marked as such. */
+function parseAnswerInput(value: unknown): string | PermissionAnswerCustom | undefined {
+  if (typeof value === 'string') {
+    return value === '' || value.length > CODEBUDDY_QUESTION_LIMITS.label ? undefined : value
+  }
+  const row = objectOf(value)
+  // Exactly `{ custom }`: any other shape is a payload we do not understand.
+  if (row === undefined || Object.keys(row).length !== 1) return undefined
+  const text = typeof row.custom === 'string' ? row.custom.trim() : ''
+  if (text === '' || text.length > CODEBUDDY_QUESTION_LIMITS.custom) return undefined
+  return { custom: text }
 }

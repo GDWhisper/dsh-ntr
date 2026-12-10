@@ -355,3 +355,292 @@ export function readOpenCodeChildDetail(dbPath: string | undefined, childSession
   })
   return result ?? { entries: [openCodeNotice('unreadable')], refreshable: true }
 }
+
+/** Baseline position of one OpenCode parent session in `opencode.db` at turn close. */
+export interface OpenCodeParentBaseline {
+  baselineSeq: number
+  sessionUpdatedAt: number
+  partCount: number
+  partMaxUpdatedAt: number
+  completedShellIds: string[]
+}
+
+/** One completed off-turn wakeup cycle observed in OpenCode's parent session. */
+export interface OpenCodeParentCycle {
+  endSeq: number
+  hasUserPrompt: boolean
+  text: string
+  toolCount: number
+  emptyBody?: boolean
+  error?: string
+  outcome?: string
+}
+
+/** Incremental poll result for one OpenCode parent session after `afterSeq`. */
+export interface OpenCodeParentUpdates {
+  sessionUpdatedAt: number
+  partCount: number
+  partMaxUpdatedAt: number
+  isBusy: boolean
+  completedShellIds: string[]
+  completedCycle?: OpenCodeParentCycle
+  hasMoreAfterCycle: boolean
+  fallbackCandidate?: OpenCodeParentCycle
+}
+
+const BACKGROUND_SHELL_TAG_PATTERN = /<background-result\b[^>]*\bkind=["']shell["'][^>]*>[\s\S]*?(?:shell\s*ID|shellID|shellId)\s*[:=]\s*["']?(sh_[A-Za-z0-9_-]+)/gi
+const SHELL_ID_GLOBAL_PATTERN = /\b(sh_[A-Za-z0-9_-]+)\b/g
+
+function pushUniqueShellId(out: string[], id: string | undefined): void {
+  if (id !== undefined && !out.includes(id)) out.push(id)
+}
+
+function collectShellIdsFromText(out: string[], text: string | undefined): void {
+  if (text === undefined || text === '') return
+  BACKGROUND_SHELL_TAG_PATTERN.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = BACKGROUND_SHELL_TAG_PATTERN.exec(text)) !== null) {
+    pushUniqueShellId(out, m[1])
+  }
+}
+
+function collectShellIdsFromMessage(
+  db: SqliteDatabase,
+  sessionId: string,
+  msg: { id: string; type: string | undefined; data: Record<string, unknown> | undefined },
+  out: string[],
+): void {
+  if (msg.type !== 'synthetic') return
+  const data = msg.data
+  if (data !== undefined) {
+    const meta = data.metadata
+    if (meta !== null && typeof meta === 'object' && !Array.isArray(meta)) {
+      const rec = meta as Record<string, unknown>
+      if (rec.source === 'shell') {
+        pushUniqueShellId(out, nonEmpty(rec.shellID) ?? nonEmpty(rec.shellId))
+      }
+    }
+    if (typeof data.text === 'string') {
+      collectShellIdsFromText(out, data.text)
+    }
+  }
+  const partRows = db.prepare(
+    'SELECT data FROM session_part WHERE session_id = ? AND message_id = ?',
+  ).all(sessionId, msg.id)
+  for (const part of partRows) {
+    const parsed = safeJsonParse(part.data)
+    if (typeof parsed?.text === 'string') {
+      collectShellIdsFromText(out, parsed.text)
+      if (parsed.text.includes('<background-result')) {
+        SHELL_ID_GLOBAL_PATTERN.lastIndex = 0
+        let sm: RegExpExecArray | null
+        while ((sm = SHELL_ID_GLOBAL_PATTERN.exec(parsed.text)) !== null) {
+          pushUniqueShellId(out, sm[1])
+        }
+      }
+    }
+  }
+}
+
+function messageErrorText(data: Record<string, unknown> | undefined): string | undefined {
+  if (data === undefined || data.error === undefined) return undefined
+  const err = data.error
+  if (err !== null && typeof err === 'object' && !Array.isArray(err)) {
+    if ((err as Record<string, unknown>).type === 'aborted') return undefined
+  }
+  return formatErrorValue(err)
+}
+
+function summarizeCycleMessages(
+  db: SqliteDatabase,
+  sessionId: string,
+  cycleRows: Array<{ id: string; seq: number; type: string | undefined; data: Record<string, unknown> | undefined }>,
+  endSeq: number,
+  outcome: string | undefined,
+): OpenCodeParentCycle {
+  const hasUserPrompt = cycleRows.some(row => row.type === 'user')
+  const assistantRows = cycleRows.filter(row => row.type === 'assistant')
+  const partsByMessage = new Map<string, Array<{ type: string | undefined; data: Record<string, unknown> | undefined }>>()
+  if (assistantRows.length > 0) {
+    const placeholders = assistantRows.map(() => '?').join(', ')
+    const partRows = db.prepare(
+      `SELECT message_id, type, data FROM session_part WHERE session_id = ? AND message_id IN (${placeholders}) ORDER BY time_created ASC, ordinal ASC`,
+    ).all(sessionId, ...assistantRows.map(row => row.id))
+    for (const part of partRows) {
+      const msgId = nonEmpty(part.message_id)
+      if (msgId === undefined) continue
+      const list = partsByMessage.get(msgId) ?? []
+      list.push({ type: nonEmpty(part.type), data: safeJsonParse(part.data) })
+      partsByMessage.set(msgId, list)
+    }
+  }
+
+  const msgTexts: string[] = []
+  let toolCount = 0
+  let error: string | undefined
+  for (const msg of assistantRows) {
+    if (error === undefined) error = messageErrorText(msg.data)
+    const parts = partsByMessage.get(msg.id) ?? []
+    let combined = ''
+    for (const part of parts) {
+      if (part.type === 'text' && typeof part.data?.text === 'string') {
+        combined += part.data.text
+      } else if (part.type === 'tool') {
+        toolCount += 1
+      }
+    }
+    if (combined.trim() !== '') msgTexts.push(combined)
+  }
+
+  if (error === undefined && (outcome === 'failed' || outcome === 'error')) {
+    error = 'OpenCode background turn failed.'
+  }
+
+  return {
+    endSeq,
+    hasUserPrompt,
+    text: msgTexts.join('\n\n'),
+    toolCount,
+    ...(cycleRows.length === 0 ? { emptyBody: true } : {}),
+    ...(error === undefined ? {} : { error }),
+    ...(outcome === undefined ? {} : { outcome }),
+  }
+}
+
+/**
+ * Capture the parent session's message baseline in `opencode.db` when a chat
+ * turn closes. Returns `undefined` when the DB or session row is absent.
+ */
+export function readOpenCodeParentBaseline(dbPath: string, sessionId: string): OpenCodeParentBaseline | undefined {
+  if (sessionId === '') return undefined
+  return withReadOnlyDb(dbPath, db => {
+    const sessionRow = db.prepare(
+      'SELECT time_updated FROM session_v2 WHERE id = ?',
+    ).get(sessionId)
+    if (sessionRow === undefined) return undefined
+
+    const recentMsgs = db.prepare(
+      'SELECT id, seq, type, data FROM session_message WHERE session_id = ? ORDER BY seq DESC LIMIT 100',
+    ).all(sessionId)
+
+    let maxSeq = 0
+    let lastUserSeq = -1
+    let earliestIdleAfterUser: number | undefined
+    const completedShellIds: string[] = []
+
+    for (const row of recentMsgs) {
+      const seq = finiteNumber(row.seq) ?? 0
+      if (seq > maxSeq) maxSeq = seq
+      const id = nonEmpty(row.id)
+      const type = nonEmpty(row.type)
+      if (type === 'user' && seq > lastUserSeq) lastUserSeq = seq
+      if (id !== undefined) {
+        collectShellIdsFromMessage(db, sessionId, { id, type, data: safeJsonParse(row.data) }, completedShellIds)
+      }
+    }
+    if (lastUserSeq >= 0) {
+      for (const row of recentMsgs) {
+        const seq = finiteNumber(row.seq) ?? 0
+        if (nonEmpty(row.type) === 'idle' && seq > lastUserSeq) {
+          if (earliestIdleAfterUser === undefined || seq < earliestIdleAfterUser) earliestIdleAfterUser = seq
+        }
+      }
+    }
+
+    const partStats = db.prepare(
+      'SELECT COUNT(*) AS cnt, COALESCE(MAX(time_updated), 0) AS maxTu FROM session_part WHERE session_id = ?',
+    ).get(sessionId)
+
+    return {
+      baselineSeq: earliestIdleAfterUser ?? maxSeq,
+      sessionUpdatedAt: finiteNumber(sessionRow.time_updated) ?? 0,
+      partCount: finiteNumber(partStats?.cnt) ?? 0,
+      partMaxUpdatedAt: finiteNumber(partStats?.maxTu) ?? 0,
+      completedShellIds,
+    }
+  })
+}
+
+/**
+ * Read parent session updates after `afterSeq` from `opencode.db`, isolating
+ * the next completed `idle` cycle (if any) without skipping subsequent cycles.
+ */
+export function readOpenCodeParentUpdates(
+  dbPath: string,
+  sessionId: string,
+  afterSeq: number,
+): OpenCodeParentUpdates | undefined {
+  if (sessionId === '') return undefined
+  return withReadOnlyDb(dbPath, db => {
+    const sessionRow = db.prepare(
+      'SELECT time_updated, time_busy, time_idle, idle_outcome FROM session_v2 WHERE id = ?',
+    ).get(sessionId)
+    if (sessionRow === undefined) return undefined
+
+    const timeBusy = finiteNumber(sessionRow.time_busy)
+    const timeIdle = finiteNumber(sessionRow.time_idle)
+    const isBusy = timeBusy !== undefined && (timeIdle === undefined || timeBusy > timeIdle)
+    const sessionIdleOutcome = nonEmpty(sessionRow.idle_outcome)
+
+    const partStats = db.prepare(
+      'SELECT COUNT(*) AS cnt, COALESCE(MAX(time_updated), 0) AS maxTu FROM session_part WHERE session_id = ?',
+    ).get(sessionId)
+
+    const rawMsgs = db.prepare(
+      'SELECT id, seq, type, time_created, data FROM session_message WHERE session_id = ? AND seq > ? ORDER BY seq ASC',
+    ).all(sessionId, afterSeq)
+
+    const parsedMsgs: Array<{ id: string; seq: number; type: string | undefined; timeCreated: number; data: Record<string, unknown> | undefined }> = []
+    const completedShellIds: string[] = []
+    let firstIdleIdx = -1
+
+    for (let i = 0; i < rawMsgs.length; i += 1) {
+      const row = rawMsgs[i]!
+      const id = nonEmpty(row.id)
+      const seq = finiteNumber(row.seq)
+      if (id === undefined || seq === undefined) continue
+      const type = nonEmpty(row.type)
+      const data = safeJsonParse(row.data)
+      collectShellIdsFromMessage(db, sessionId, { id, type, data }, completedShellIds)
+      if (firstIdleIdx < 0 && type === 'idle') firstIdleIdx = parsedMsgs.length
+      parsedMsgs.push({ id, seq, type, timeCreated: finiteNumber(row.time_created) ?? 0, data })
+    }
+
+    let completedCycle: OpenCodeParentCycle | undefined
+    let fallbackCandidate: OpenCodeParentCycle | undefined
+    let hasMoreAfterCycle = false
+
+    if (firstIdleIdx >= 0) {
+      const idleRow = parsedMsgs[firstIdleIdx]!
+      const outcome = nonEmpty(idleRow.data?.outcome) ?? sessionIdleOutcome
+      completedCycle = summarizeCycleMessages(db, sessionId, parsedMsgs.slice(0, firstIdleIdx), idleRow.seq, outcome)
+      hasMoreAfterCycle = parsedMsgs.length > firstIdleIdx + 1
+    } else if (!isBusy && sessionIdleOutcome !== undefined && parsedMsgs.length > 0) {
+      const assistants = parsedMsgs.filter(row => row.type === 'assistant')
+      const lastAssistant = assistants.at(-1)
+      const lastMsgTime = parsedMsgs.at(-1)!.timeCreated
+      const settledAtIdle = timeIdle !== undefined && timeIdle >= lastMsgTime
+      const isFailureOutcome = (sessionIdleOutcome === 'failed' || sessionIdleOutcome === 'error') && settledAtIdle
+      const finished = (lastAssistant !== undefined
+        && (nonEmpty(lastAssistant.data?.finish) === 'stop'
+          || messageErrorText(lastAssistant.data) !== undefined
+          || settledAtIdle))
+        || isFailureOutcome
+      if (finished) {
+        const endSeq = parsedMsgs.at(-1)!.seq
+        fallbackCandidate = summarizeCycleMessages(db, sessionId, parsedMsgs, endSeq, sessionIdleOutcome)
+      }
+    }
+
+    return {
+      sessionUpdatedAt: finiteNumber(sessionRow.time_updated) ?? 0,
+      partCount: finiteNumber(partStats?.cnt) ?? 0,
+      partMaxUpdatedAt: finiteNumber(partStats?.maxTu) ?? 0,
+      isBusy,
+      completedShellIds,
+      ...(completedCycle === undefined ? {} : { completedCycle }),
+      hasMoreAfterCycle,
+      ...(fallbackCandidate === undefined ? {} : { fallbackCandidate }),
+    }
+  })
+}

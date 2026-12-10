@@ -19,6 +19,7 @@ import {
   OPEN_SETTINGS_ITEM, REFRESH_CATALOG_ITEM, advancedOptions, boundSession, describeRoute,
   lockedAgentOf, menuFor, routeAgentId, selectorView,
 } from './session-controls.tsx'
+import { displayedChoice, effectiveDefault } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM } from './thought-card.ts'
 
 /**
@@ -40,12 +41,16 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   const [busy, setBusy] = useState(false)
   const bound = boundSession(ui, sessionId)
   const agents = ui.agents
-  const choice = ui.chatChoice[sessionId]
   // Same lock rule as the selector: a locked conversation belongs to its agent
   // even when the host's bound-agent mirror or the plugin default says
   // otherwise — the menu must list ITS extras, not a stranger's.
   const lockedTo = lockedAgentOf(ui.chatLockedAgent[sessionId], bound, ui.chatPendingLock?.[sessionId])
-  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, ui.defaultAgent)
+  const agentId = lockedTo ?? routeAgentId(ui.chatBoundAgent[sessionId], bound, agents, effectiveDefault(ui))
+  // The SAME displayed pick the trigger read (`session-controls.tsx`): one
+  // reader for both mounts, and the SAME `agentId` it resolved. `describeRoute`
+  // and the advanced base below must agree with the control that opened this
+  // card, or the two name different levels (`displayedChoice`).
+  const choice = displayedChoice(ui, sessionId, agentId)
   const catalog = agentId === undefined ? undefined : ui.seatCatalogs[agentId]
   const served = agentId !== undefined
   useEffect(() => {
@@ -64,9 +69,14 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   const route = describeRoute(
     agents,
     bound,
-    lockedTo === undefined ? ui.defaultAgent : undefined,
+    lockedTo === undefined ? effectiveDefault(ui) : undefined,
     catalog,
     lockedTo ?? ui.chatBoundAgent[sessionId],
+    // `choice` is `displayedChoice(ui, sessionId)` — the trigger's own reader,
+    // and the advanced base's input below. The popup used to pass the
+    // conversation's record alone, so a card opened before the first pick named
+    // the catalog's default level while the trigger that opened it named the
+    // remembered one.
     choice,
   )
   const agentListed = agentId !== undefined && agents.some(agent => agent.id === agentId)

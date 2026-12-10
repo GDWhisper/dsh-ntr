@@ -6,8 +6,9 @@
  * projection, folded from DSH provider-usage samples plus a route capacity. An
  * ACP conversation produces neither — the agent owns the request and the host
  * never sees its prompt — so the native meter renders nothing there. This ring
- * reports the agent's OWN `usage_update` used/size instead: occupancy only. ACP
- * declares no system/tools/messages split, so no breakdown is invented.
+ * reports the agent's OWN `usage_update` used/size instead. Its trigger and
+ * click-open occupancy card mirror the native control, but ACP declares no
+ * system/tools/messages split, so the card has no invented breakdown rows.
  *
  * Registered for every conversation and gating itself: it renders only for an
  * ACP conversation whose session row carries usage. The row comes from
@@ -15,11 +16,13 @@
  * `usage_update` frames (see `AcpStore.flushUpdates`).
  */
 
-import { useEffect } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 // Type-only: pulls the ui-conversation SlotMap merge into this program.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import type { AcpSessionHook } from './acp-ui.tsx'
+import { popupStyle, useAnchoredPopup } from './native-select.tsx'
 import type { AcpStore, UiState } from './store.ts'
 import type { SessionView } from '../protocol.ts'
 
@@ -89,11 +92,21 @@ export function compactTokenCount(value: number): string {
 /** Ring geometry matches the host ContextMeter: 14px viewBox, 2px stroke. */
 const RADIUS = 5.5
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
+/** Split marker for the localized panel headline, matching the native meter. */
+const READING_SLOT = '\u0000'
 
 export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterProps) {
   ensureAcpStyle()
   const ui = useUi(acp)
   const dshSessionId = String(sessionId)
+  const [open, setOpen] = useState(false)
+  const [anchor, setAnchor] = useState<HTMLElement>()
+  const rootRef = useRef<HTMLSpanElement>(null)
+  const panelId = `ntr-context-${useId().replaceAll(':', '')}`
+  // The native meter's card hangs its LEFT edge off the ring (`left: anchor(left)`
+  // in ContextMeter.module.css) and grows rightward, unlike the composer's
+  // trailing pickers, which hang their right edge off the trigger.
+  const { menuRef: panelRef, position } = useAnchoredPopup(open, anchor, 'start')
   // A fresh conversation gets its ACP session binding during its first turn,
   // and no SSE frame announces that; the running flip is the re-read trigger
   // every composer entry shares.
@@ -103,26 +116,98 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
   }, [acp, dshSessionId, running])
 
   const context = contextOccupancy(acpMeterUsage(ui, dshSessionId))
+  const available = context !== undefined
+  useEffect(() => {
+    if (!available) setOpen(false)
+  }, [available])
+  useEffect(() => { setOpen(false) }, [dshSessionId])
+
+  useEffect(() => {
+    if (!open || !available) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!(event.target instanceof Node)) return
+      if (rootRef.current?.contains(event.target) === true || panelRef.current?.contains(event.target) === true) return
+      setOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [available, open, panelRef])
+
   if (context === undefined) return null
 
+  const reading = `${String(context.percent)}%`
+  const figures = `${compactTokenCount(context.used)} / ${compactTokenCount(context.size)}`
   const title = acp.label(
-    `上下文已用 ${String(context.percent)}% · ${compactTokenCount(context.used)} / ${compactTokenCount(context.size)}`,
-    `${String(context.percent)}% of context used · ${compactTokenCount(context.used)} / ${compactTokenCount(context.size)}`,
+    `上下文已用 ${reading} · ${figures}`,
+    `${reading} of context used · ${figures}`,
   )
+  const [headBefore = '', headAfter = ''] = acp.label(
+    `上下文已用 ${READING_SLOT}`,
+    `${READING_SLOT} of context used`,
+  ).split(READING_SLOT).map(part => part.trim())
   return (
-    <span className="ntr-acp-meter" role="img" aria-label={title} title={title}>
-      <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
-        <circle className="ntr-acp-meter-track" cx="7" cy="7" r={RADIUS} />
-        <circle
-          className="ntr-acp-meter-fill"
-          cx="7"
-          cy="7"
-          r={RADIUS}
-          strokeDasharray={`${String(CIRCUMFERENCE * context.percent / 100)} ${String(CIRCUMFERENCE)}`}
-          transform="rotate(-90 7 7)"
-        />
-      </svg>
-      <span className="ntr-acp-meter-percent">{context.percent}%</span>
+    <span ref={rootRef} className="ntr-acp-meter">
+      <button
+        type="button"
+        className="ntr-acp-meter-trigger"
+        aria-label={title}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        title={open ? undefined : title}
+        data-dsh-adapt="off"
+        onClick={() => {
+          setAnchor(rootRef.current ?? undefined)
+          setOpen(value => !value)
+        }}
+      >
+        <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+          <circle className="ntr-acp-meter-track" cx="7" cy="7" r={RADIUS} />
+          <circle
+            className="ntr-acp-meter-fill"
+            cx="7"
+            cy="7"
+            r={RADIUS}
+            strokeDasharray={`${String(CIRCUMFERENCE * context.percent / 100)} ${String(CIRCUMFERENCE)}`}
+            transform="rotate(-90 7 7)"
+          />
+        </svg>
+        <span>{reading}</span>
+      </button>
+      {open && createPortal(
+        <div
+          ref={panelRef}
+          id={panelId}
+          className="ntr-acp-meter-panel"
+          style={popupStyle(position)}
+          role="dialog"
+          aria-label={acp.label('上下文占用', 'Context usage')}
+          data-dsh-adapt="off"
+        >
+          <div className="ntr-acp-meter-header">
+            <span className="ntr-acp-meter-headline">{headBefore}</span>
+            <span className="ntr-acp-meter-reading">{reading}</span>
+            <span className="ntr-acp-meter-headline">{headAfter}</span>
+            <span className="ntr-acp-meter-figures">{figures}</span>
+          </div>
+          <div className="ntr-acp-meter-bar" aria-hidden="true">
+            {context.percent > 0 && (
+              <div className="ntr-acp-meter-segment" style={{ width: `${String(context.percent)}%` }} />
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
     </span>
   )
 }

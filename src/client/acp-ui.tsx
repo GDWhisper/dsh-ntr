@@ -30,8 +30,10 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { ACP_PRESET_ID, isAcpPreset } from '../protocol.ts'
 import { MOBILE_STYLE } from './acp-mobile-style.ts'
+import { CONTEXT_METER_STYLE } from './context-meter-style.ts'
 import { TAG_AFFORDANCE_STYLE } from './agent-tag-affordance.ts'
 import { ELICITATION_STYLE } from './elicitation-style.ts'
+import { PLAN_DOCK_STYLE } from './plan-dock-style.ts'
 import { NATIVE_SELECT_STYLE } from './native-select-style.ts'
 import { useSyncExternalStore } from 'react'
 import type { AcpStore, UiState } from './store.ts'
@@ -659,6 +661,10 @@ export { AcpMenu, placeMenu } from './acp-menu.tsx'
  * `className` exists for the lock hand-off: the base needs the shatter
  * keyframes (`ntr-acp-shatter`) while it is still mounted, and that class must
  * ride the chip itself to keep the cluster's `:last-child` layout rule intact.
+ *
+ * Children and label are wrapped in ONE `.ntr-acp-tag-face` span, so a moving
+ * plate can never leave its label behind: the chip stays the fixed hit area
+ * while everything that paints or moves lives inside that face.
  */
 export function AcpChip(props: {
   label: string
@@ -673,11 +679,16 @@ export function AcpChip(props: {
 }) {
   const onClick = props.onClick
   const className = `ntr-acp-chip${onClick === undefined ? ' is-static' : ''}${props.active === true ? ' is-active' : ''}${props.className === undefined ? '' : ` ${props.className}`}`
+  const face = (
+    <span className="ntr-acp-tag-face">
+      {props.children}
+      <span className="ntr-acp-chip-label">{props.label}</span>
+    </span>
+  )
   if (onClick === undefined) {
     return (
       <span className={className} title={props.title} style={props.style}>
-        {props.children}
-        <span className="ntr-acp-chip-label">{props.label}</span>
+        {face}
       </span>
     )
   }
@@ -690,8 +701,7 @@ export function AcpChip(props: {
       onClick={(event) => { onClick(event.currentTarget) }}
       style={props.style}
     >
-      {props.children}
-      <span className="ntr-acp-chip-label">{props.label}</span>
+      {face}
     </button>
   )
 }
@@ -776,37 +786,34 @@ const STYLE = `
    hanging on the box. Above the menu's siblings but below the picker (z 100). */
 .ntr-acp-tag { position: absolute; top: 0; left: 24px; z-index: 90; transform: translateY(-50%); display: inline-flex; max-width: calc(100% - 48px); }
 /* The chip is the FIXED hit area: it keeps the resting plate's box and paints
-   nothing. The plate below is the only thing that ever moves — otherwise a swing
-   or a press drags the click target (and the :hover driving it) around with it.
-   isolation keeps the plate's negative z-index inside the chip, so the label
-   still paints above it whatever stacking context the slot lands in. */
-.ntr-acp-tag > .ntr-acp-chip { font-size: 11px; line-height: 1.35; padding: 1px 8px; background: none; border-color: transparent; box-shadow: none; isolation: isolate; }
+   nothing, and it is the ONLY thing that can be hit — the face below is
+   pointer-transparent, so no motion can drag the click target (or the :hover
+   driving it) around. Its padding and border are gone because the face now
+   carries them; isolation keeps the plate's negative z-index inside the face. */
+.ntr-acp-tag > .ntr-acp-chip { font-size: 11px; line-height: 1.35; padding: 0; border: 0; background: none; box-shadow: none; isolation: isolate; }
 /* A tag chip never takes the shared hover wash: a static plate must stay inert and a clickable one says "pressable" with motion instead (agent-tag-affordance.ts). */
 .ntr-acp-tag > .ntr-acp-chip:hover, .ntr-acp-tag > .ntr-acp-chip.is-static:hover { background: none; }
-.ntr-acp-tag > .ntr-acp-chip.is-active { background: none; border-color: transparent; color: var(--dsw-alias-state-business-primary, #2563eb); }
-/* The plate is a motion wrapper with no paint of its own; its ::before is the
-   face (background / border / shadow / halo), so the halo and the forming
-   animation own the face's animation while the affordance owns the plate's.
-   inset: -1px reaches back over the chip's transparent 1px border, so the face
-   is exactly the box the chip used to paint. */
-.ntr-acp-tag-plate { position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; }
+.ntr-acp-tag > .ntr-acp-chip.is-active { background: none; color: var(--dsw-alias-state-business-primary, #2563eb); }
+/* The face is the ONE motion carrier: plate and label are both inside it, so a
+   swing, a press or the forming animation moves the nameplate as one rigid
+   body — a plate that moved while its label stayed put read as two objects.
+   padding 2px 9px is the tag chip's old 1px border + 1px/8px padding, so the
+   painted plate is exactly the box the chip used to paint. min-height: inherit
+   keeps the plate as tall as the chip wherever a host rule enlarges the hit
+   area (coarse pointers). */
+.ntr-acp-tag-face { position: relative; display: inline-flex; align-items: center; min-width: 0; min-height: inherit; padding: 2px 9px; border-radius: inherit; isolation: isolate; pointer-events: none; }
+/* The plate paints and nothing else: its ::before is the face (background /
+   border / shadow / halo), so the halo owns the face's animation while the
+   affordance owns the carrier's. */
+.ntr-acp-tag-plate { position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; }
 .ntr-acp-tag-plate::before { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1, #fff)); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); }
-.ntr-acp-tag > .ntr-acp-chip.is-active > .ntr-acp-tag-plate::before { border-color: var(--dsw-alias-state-business-primary, #2563eb); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent); }
+.ntr-acp-tag > .ntr-acp-chip.is-active > .ntr-acp-tag-face > .ntr-acp-tag-plate::before { border-color: var(--dsw-alias-state-business-primary, #2563eb); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent); }
 .ntr-acp-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 220px; font: inherit; font-size: 12px; line-height: 1.4; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; }
 .ntr-acp-chip:hover { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
 .ntr-acp-chip.is-static { cursor: default; }
 .ntr-acp-chip.is-static:hover { background: var(--dsw-alias-bg-layer-2, #f3f4f6); }
 .ntr-acp-chip.is-active { border-color: var(--dsw-alias-state-business-primary, #2563eb); color: var(--dsw-alias-state-business-primary, #2563eb); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent); }
 .ntr-acp-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Composer context-occupancy ring (conversation.composer.dock,
-   context-meter.tsx): the agent's own prompt-side used/size in the host
-   ContextMeter's ring geometry, pill and tokens, so it reads as that meter's
-   sibling in the bottom info row. Gated inside the component; absent until the
-   agent reports a sample. */
-.ntr-acp-meter { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 24px; color: var(--dsw-alias-label-tertiary, #9ca3af); font-family: inherit; font-size: var(--dsh-content-font-size-secondary, 13px); font-variant-numeric: tabular-nums; line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); white-space: nowrap; flex: none; }
-.ntr-acp-meter-track { fill: none; stroke: var(--dsw-alias-border-l3, #e5e7eb); stroke-width: 2px; }
-.ntr-acp-meter-fill { fill: none; stroke: var(--dsw-alias-label-tertiary, #9ca3af); stroke-width: 2px; stroke-linecap: round; }
-.ntr-acp-meter-percent { color: inherit; }
 /* In NTR mode, AcpContextMeter owns the composer dock's context ring; hide the
    host's native ContextMeter (which now sees request/context.contextWindow
    needed by non-NTR compaction-basic) without affecting ActivityPill or AcpContextMeter. */
@@ -820,18 +827,18 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 .ntr-acp-shards.is-out .ntr-acp-shard { animation: ntr-acp-shard-out 460ms cubic-bezier(0.2, 0.7, 0.3, 1) both; }
 .ntr-acp-shards.is-in .ntr-acp-shard { animation: ntr-acp-shard-in 540ms cubic-bezier(0.16, 0.84, 0.28, 1) both; }
 .ntr-acp-chip.ntr-acp-shatter { animation: ntr-acp-shatter-chip 460ms cubic-bezier(0.4, 0, 0.8, 0.4) both; pointer-events: none; }
-.ntr-acp-tag.is-forming > .ntr-acp-chip > .ntr-acp-tag-plate { animation: ntr-acp-form-chip 540ms cubic-bezier(0.16, 0.84, 0.28, 1) both; }
+.ntr-acp-tag.is-forming > .ntr-acp-chip > .ntr-acp-tag-face { animation: ntr-acp-form-chip 540ms cubic-bezier(0.16, 0.84, 0.28, 1) both; }
 /* A live agent's nameplate breathes: a soft blue halo pulses while the ACP
    session serving this conversation is up and not released (agentTagAlive in
    session-controls.tsx). The period comes from the settings card through the
    --ntr-halo-period variable on the tag span; the halo lives on the plate's
    face, and the base shadow rides inside every keyframe so it never flickers. */
-.ntr-acp-tag.is-alive > .ntr-acp-chip > .ntr-acp-tag-plate::before {
+.ntr-acp-tag.is-alive > .ntr-acp-chip > .ntr-acp-tag-face > .ntr-acp-tag-plate::before {
   border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 40%, transparent);
   animation: ntr-acp-tag-breath var(--ntr-halo-period, 3.2s) ease-in-out infinite;
 }
 /* Steady mode: the same halo, constant. Same rule as reduced-motion below. */
-.ntr-acp-tag.is-alive.is-steady > .ntr-acp-chip > .ntr-acp-tag-plate::before {
+.ntr-acp-tag.is-alive.is-steady > .ntr-acp-chip > .ntr-acp-tag-face > .ntr-acp-tag-plate::before {
   animation: none;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12), 0 0 6px color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 35%, transparent), 0 0 14px color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 20%, transparent);
 }
@@ -863,9 +870,9 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 }
 @media (prefers-reduced-motion: reduce) {
   .ntr-acp-shards { display: none; }
-  .ntr-acp-chip.ntr-acp-shatter, .ntr-acp-tag.is-forming > .ntr-acp-chip > .ntr-acp-tag-plate { animation: none; }
+  .ntr-acp-chip.ntr-acp-shatter, .ntr-acp-tag.is-forming > .ntr-acp-chip > .ntr-acp-tag-face { animation: none; }
   /* No pulsing, but the alive state stays visible as a static halo. */
-  .ntr-acp-tag.is-alive > .ntr-acp-chip > .ntr-acp-tag-plate::before {
+  .ntr-acp-tag.is-alive > .ntr-acp-chip > .ntr-acp-tag-face > .ntr-acp-tag-plate::before {
     animation: none;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12), 0 0 6px color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 35%, transparent);
   }}
@@ -994,6 +1001,7 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
   font-size: 12px; line-height: 1.5;
 }
 .ntr-permission-dock { gap: 6px; max-height: min(38vh, 320px); }
+.ntr-permission-dock.is-question { max-height: min(48vh, 460px); }
 .ntr-permission-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-left: 3px solid var(--dsw-alias-state-warn-primary, #d97706); border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #fff); }
 .ntr-permission-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .ntr-permission-tool { flex: none; font-weight: 600; }
@@ -1032,6 +1040,19 @@ html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[ar
 .ntr-question-option-label { word-break: break-word; }
 .ntr-question-option-desc { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; font-weight: 400; word-break: break-word; }
 .ntr-question-submit { align-items: center; border-color: var(--dsw-alias-state-business-primary, #2563eb); color: var(--dsw-alias-state-business-primary, #2563eb); font-weight: 600; }
+/* Paging: a multi-question ask shows ONE question per page, so the card stays
+   the size of one decision and the Submit button never leaves the dock. */
+.ntr-question-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.ntr-question-nav-btn { font: inherit; font-size: 12px; line-height: 1.4; padding: 4px 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: inherit; cursor: pointer; }
+.ntr-question-nav-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
+.ntr-question-nav-btn:disabled { opacity: 0.5; cursor: default; }
+.ntr-question-nav-btn:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 2px; }
+/* The user's own answer, which CodeBuddy's own clients offer per question. */
+.ntr-question-custom { display: flex; flex-direction: column; gap: 3px; }
+.ntr-question-custom-label { font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); }
+.ntr-question-input { box-sizing: border-box; width: 100%; font: inherit; font-size: 12px; line-height: 1.4; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; }
+.ntr-question-input::placeholder { color: var(--dsw-alias-label-tertiary, #9ca3af); }
+.ntr-question-input:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb); outline-offset: 1px; }
 /* ---- Elicitation form dock (conversation.input.dock, elicitation-dock.tsx) ---- */
 ${ELICITATION_STYLE}
 /* ---- Released-session banner (conversation.input.dock, released-banner.tsx) ---- */
@@ -1279,7 +1300,7 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remove rating"] {
 .ntr-tool-diff-text { overflow-x: auto; }
 .ntr-tool-inspect { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; margin: 4px 0 2px 4px; padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; cursor: pointer; }
 .ntr-tool-inspect:hover { background: var(--dsw-alias-interactive-bg-hover-solid); color: var(--dsw-alias-label-primary); }
-${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}
+${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}${CONTEXT_METER_STYLE}${PLAN_DOCK_STYLE}
 `
 
 let styleMounted = false

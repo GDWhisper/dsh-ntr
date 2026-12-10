@@ -571,3 +571,34 @@ export function describeUnhandledUpdate(kind: string, update: Record<string, unk
   }
   return `${label}\n${dumpJson(update)}`
 }
+
+const OPENCODE_CHILD_TOOL_PREFIX = /^ses_[A-Za-z0-9_-]+:.+$/
+
+/**
+ * Whether an ACP `session/update` payload is attributed to an internal
+ * subagent/worker rather than the parent conversation's own assistant turn:
+ * - CodeBuddy worker: `_meta["codebuddy.ai/parentToolCallId"]`
+ * - OpenCode child session: `_meta["opencode/child-session"]` (object with id)
+ *   or a child-prefixed `toolCallId` (`<ses_...>:<innerCallId>`).
+ */
+export function isChildSessionUpdate(update: unknown): boolean {
+  if (typeof update !== 'object' || update === null) return false
+  const row = update as Record<string, unknown>
+  const meta = row._meta
+  if (typeof meta === 'object' && meta !== null && !Array.isArray(meta)) {
+    const rec = meta as Record<string, unknown>
+    const parentId = rec['codebuddy.ai/parentToolCallId']
+    if (typeof parentId === 'string' && parentId.trim() !== '') return true
+    const ocChild = rec['opencode/child-session']
+    if (typeof ocChild === 'object' && ocChild !== null && !Array.isArray(ocChild)) {
+      const id = (ocChild as Record<string, unknown>).id
+      if (typeof id === 'string' && id.trim() !== '') return true
+    }
+  }
+  const kind = String(row.sessionUpdate ?? '')
+  if (kind === 'tool_call' || kind === 'tool_call_update') {
+    const toolCallId = typeof row.toolCallId === 'string' ? row.toolCallId.trim() : ''
+    if (OPENCODE_CHILD_TOOL_PREFIX.test(toolCallId)) return true
+  }
+  return false
+}

@@ -494,6 +494,10 @@ export class AgentBridge {
    */
   beginTurn(session: LiveSession): () => void {
     const slot = beginTurnSlot(session)
+    if (session.plan !== undefined && session.plan.every(e => e.status === 'completed')) {
+      session.plan = undefined
+      this.publishMeta(session)
+    }
     this.touch()
     return () => {
       // Identity- and generation-guarded: only THIS turn's settler may release
@@ -827,7 +831,12 @@ export class AgentBridge {
       // already started and would otherwise kill the fresh process).
       if (this.child !== child) return
       this.noteStderr(`spawn error: ${error.message}`)
-      if (this.state !== 'stopped') this.onConnectionLost(this, `spawn error: ${error.message}`)
+      // A spawn error while STARTING is a failed START, not a crash: the process
+      // never ran a turn. `ensureReady`'s catch publishes that failure (and its
+      // `agent_unreachable` error) itself, so routing it through
+      // `connectionLost` here would both mislabel it and make a retried start
+      // write one report per attempt.
+      if (this.state === 'ready') this.onConnectionLost(this, `spawn error: ${error.message}`)
     })
     child.on('exit', (code, signal) => {
       // Before the guard, for the same reason as the spawn error above: a child
@@ -1513,6 +1522,8 @@ export class AgentBridge {
       session.orphanPromptTurnSeq = undefined
       session.reclaimedTurnSeq = undefined
       session.activeToolCalls.clear()
+      session.plan = undefined
+      session.planToolCallIds?.clear()
       clearAmbientState(session)
       session.lastAgentActivityAt = Date.now()
       this.openSettleGate(session)

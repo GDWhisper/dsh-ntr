@@ -19,6 +19,7 @@ import { LiveToolCallIndex } from "./store/live-tools.ts"
 import { DEFAULT_KNOWN_PRESETS } from "./store/presets.ts"
 import type { Block } from "./store/blocks.ts"
 import { foldUpdate, releaseDetailsFromEvent, sameUsage, usageFromUpdate, usageOfBatch, withSessionModes, withSessionReleased, withSessionUsage, type ReleaseDetails } from "./store/blocks.ts"
+import { planOfBatch, withLiveSessionPlan, withSessionPlan } from "./store/plan.ts"
 import type { ChatForkOutcome } from "./store/fork.ts"
 import { reduceElicitationEvent } from "./store/elicitation.ts"
 import { removePendingRequest, syncPendingRequests, upsertPendingRequest } from "./store/pending.ts"
@@ -31,6 +32,7 @@ import type { SubagentDetailState } from "./store/subagent.ts"
 import { isSubagentDowngrade, subagentKey } from "./store/subagent.ts"
 import { AgentAdminService } from "./store/agent-admin.ts"
 import { CatalogService } from "./store/catalog.ts"
+import { DiagnosticsClientService } from "./store/diagnostics.ts"
 import { ChatChoiceService } from "./store/chat-choice.ts"
 import { ChatSessionsService } from "./store/chat-sessions.ts"
 import { LogService } from "./store/log.ts"
@@ -40,9 +42,11 @@ import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
-import type { AcpApprovalDeadlines, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswers, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
+import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
+import type { AcpApprovalDeadlines, AcpAutoDefaultAnswer, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
 import { DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
+import { effectiveDefault } from './route-reasoning.ts'
 
 interface Listener { (): void }
 
@@ -101,7 +105,12 @@ export class AcpStore {
   }
 
   private readonly listeners = new Set<Listener>()
-  private source?: EventSource
+  private readonly streamClient: AcpStreamClient
+  private sseEpoch?: string
+  /** Monotonic guard preventing an in-flight `pending/list` from clobbering newer SSE frames. */
+  private pendingSyncSeq = 0
+  /** Monotonic guard preventing an older in-flight `resync` from overwriting newer state or tearing down a fresh SSE stream. */
+  private resyncSeq = 0
   /** Terminal (the plugin bundle was torn down): no reconnect, no further frames. */
   private disposed = false
   private readonly lastSeq = new Map<string, number>()
@@ -117,10 +126,10 @@ export class AcpStore {
    */
   private readonly acpVerdicts = new Map<string, AcpVerdict>()
   /**
-   * ACP session id → owning DSH chat session id, learned from chat-list rows
-   * and `turn/metrics` frames. Live `session/update` frames carry only the ACP
-   * session, and a detail entry must land under the conversation that owns it
-   * (`toolCallId`s can repeat across conversations).
+   * ACP session id → owning DSH chat session id, learned from chat-list rows and
+   * `turn/metrics` frames. Live `session/update` frames carry only the ACP session,
+   * so a detail entry must land under the conversation that owns it (`toolCallId`s
+   * can repeat across conversations).
    */
   private readonly acpSessionOwners = new Map<string, string>()
   private readonly liveToolIndex = new LiveToolCallIndex()
@@ -145,7 +154,7 @@ export class AcpStore {
   private readonly saveBannersService: SaveBannersService
   private readonly agentAdminService: AgentAdminService
   private readonly chatChoiceService: ChatChoiceService
-  private readonly chatSessionsService: ChatSessionsService
+  private readonly chatSessionsService: ChatSessionsService; private readonly diagnosticsService: DiagnosticsClientService
 
   constructor(private readonly rpc: RpcCall, private readonly locale: (zh: string, en: string) => string) {
     const call = <T>(endpoint: string, payload: unknown = {}): Promise<T> => this.call<T>(endpoint, payload)
@@ -220,6 +229,20 @@ export class AcpStore {
       // The conversation's picks have a single writer; the mode switch records
       // through the same one.
       writeChoice: (dshSessionId, update, agentId) => this.chatChoiceService.writeChoice(dshSessionId, update, agentId),
+    })
+    this.diagnosticsService = new DiagnosticsClientService({ call, label, flashError })
+    this.streamClient = new AcpStreamClient({
+      onOpen: () => {
+        this.sseEpoch = undefined
+        void this.resync()
+        this.mutate({ stream: 'live' })
+      },
+      onDown: () => {
+        this.mutate({ stream: 'down' })
+      },
+      onEvent: event => {
+        void this.applyEvent(event)
+      },
     })
   }
 
@@ -298,6 +321,7 @@ export class AcpStore {
     }
     let chatTranscripts = this.state.chatTranscripts
     let chatSessions = this.state.chatSessions
+    let sessions = this.state.sessions
     let subagentDetails = this.state.subagentDetails
     let blocksChanged = false
     let liveToolsChanged = false
@@ -318,6 +342,8 @@ export class AcpStore {
       // refresh when some other RPC re-reads the session.
       const usage = usageOfBatch(items)
       if (usage !== undefined) chatSessions = withSessionUsage(chatSessions, sessionId, usage)
+      const plan = planOfBatch(items, sessionId, this.liveToolIndex)
+      if (plan !== undefined) { chatSessions = withSessionPlan(chatSessions, sessionId, plan); sessions = withLiveSessionPlan(sessions, sessionId, plan) }
       // The observed transcript folds every frame (a watched session's cards
       // and prose); blocks are copied only when something actually changed, so
       // a usage-only tick costs one record object, not a re-render payload.
@@ -354,6 +380,7 @@ export class AcpStore {
     const patch: Partial<UiState> = {}
     if (chatTranscripts !== this.state.chatTranscripts) patch.chatTranscripts = chatTranscripts
     if (chatSessions !== this.state.chatSessions) patch.chatSessions = chatSessions
+    if (sessions !== this.state.sessions) patch.sessions = sessions
     if (subagentDetails !== this.state.subagentDetails) patch.subagentDetails = subagentDetails
     if (blocksChanged) patch.blocks = [...this.state.blocks]
     if (Object.keys(patch).length > 0 || liveToolsChanged) this.mutate(patch)
@@ -390,8 +417,8 @@ export class AcpStore {
 
   /** Open the shared event stream once; schedule first snapshot fetch. */
   start(): void {
-    if (this.disposed || this.source !== undefined) return
-    this.connectStream()
+    if (this.disposed) return
+    this.streamClient.start()
   }
 
   /**
@@ -399,28 +426,7 @@ export class AcpStore {
    * reload installs a new store; the old one must not keep consuming frames.
    */
   dispose(): void {
-    this.disposed = true; this.source?.close(); this.source = undefined; this.usageService.dispose()
-  }
-
-  private connectStream(): void {
-    const source = new EventSource('/api/acp/stream')
-    source.onopen = () => {
-      void this.resync()
-      this.mutate({ stream: 'live' })
-    }
-    source.onerror = () => {
-      this.mutate({ stream: 'down' })
-    }
-    source.onmessage = raw => {
-      let event: AcpEvent
-      try {
-        event = JSON.parse(String(raw.data)) as AcpEvent
-      } catch {
-        return
-      }
-      void this.applyEvent(event)
-    }
-    this.source = source
+    this.disposed = true; this.streamClient.dispose(); this.usageService.dispose()
   }
 
   private async call<T>(endpoint: string, payload: unknown = {}): Promise<T> {
@@ -437,13 +443,19 @@ export class AcpStore {
 
   /** Snapshot refresh used on panel open and after a stream outage. */
   async resync(): Promise<void> {
+    if (this.disposed) return
+    if (this.streamClient.isClosed()) this.streamClient.reconnect()
+    const resyncId = ++this.resyncSeq
+    const pendingBefore = this.pendingSyncSeq
     try {
-      const [{ agents }, { sessions }, defaultAgentInfo, detectResult, presetResult, tagHaloResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult] = await Promise.all([
+      const [{ agents }, { sessions }, defaultAgentInfo, autoDefaultInfo, detectResult, presetResult, tagHaloResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult, pendingResult] = await Promise.all([
         this.call<{ agents: AgentView[] }>('agents/list'),
         this.call<{ sessions: SessionView[] }>('sessions/list'),
         // The plugin's OWN default ACP agent — a plugin-private id, not a DSH
         // model route (see `defaultAgent` on the host half).
         this.call<{ agentId?: string }>('default/agent').catch(() => ({} as { agentId?: string })),
+        // The derived route when no explicit default is set (older halves: absent).
+        this.call<{ auto?: AcpAutoDefaultAnswer }>('default/agent-auto').catch(() => ({} as { auto?: AcpAutoDefaultAnswer })),
         this.call<{ agents: DetectedAgentInfo[] }>('agents/detect').catch(() => null),
         // `null` (host without a preset roster) hides the panel block.
         this.call<{ preset: AcpPresetStatus | null }>('preset/status').catch(() => null),
@@ -466,7 +478,10 @@ export class AcpStore {
         // The settings badge's data source; older halves answer `unknown
         // endpoint`, which hides the badge.
         this.call<PluginVersionResult>('plugin/version').catch(() => null),
+        this.call<PendingListPayload>('pending/list').catch(() => null),
       ])
+      if (this.disposed || this.resyncSeq !== resyncId) return
+      const pendingPatch = pendingPatchFromResync(pendingResult, this.pendingSyncSeq === pendingBefore)
       const detectedAgents = (detectResult && detectResult.agents.length > 0)
         ? detectResult.agents
         : (this.state.detectedAgents.length > 0 ? this.state.detectedAgents : [...DEFAULT_KNOWN_PRESETS])
@@ -481,6 +496,7 @@ export class AcpStore {
         agentsLoaded: true,
         sessions,
         defaultAgent: defaultAgentInfo?.agentId,
+        autoDefault: autoDefaultInfo?.auto,
         detectedAgents,
         preset: presetResult?.preset ?? undefined,
         tagHalo: tagHaloResult?.halo ?? { ...DEFAULT_TAG_HALO },
@@ -497,7 +513,12 @@ export class AcpStore {
           ? {}
           : this.saveBannersService.saveGatePatch(this.state.saveGate, nextSaveGate, false, true)),
         pluginVersion: versionResult?.version !== undefined && versionResult.version !== '' ? versionResult.version : undefined,
+        ...pendingPatch,
       })
+      if (hasStaleStreamEpoch(pendingResult?.epoch, this.sseEpoch)) {
+        this.sseEpoch = undefined
+        this.streamClient.reconnect()
+      }
       // `sessions/list` is the `/acp` RPC face; the composer's chat rows
       // (agent modes, occupancy) are a separate list. A reconnect must refresh
       // that list too or the ring keeps a pre-outage sample until a turn ends.
@@ -510,6 +531,7 @@ export class AcpStore {
       const active = this.state.activeSessionId ?? sessions[0]?.sessionId
       if (active !== undefined) await this.loadTranscript(active)
     } catch (error) {
+      if (this.disposed || this.resyncSeq !== resyncId) return
       this.mutate({ notice: String(error instanceof Error ? error.message : error) })
     }
   }
@@ -758,12 +780,12 @@ export class AcpStore {
       const live = this.state.chatSessions[0]
       if (live !== undefined) return live.agentId
     }
-    // The lock outlives the session: after the first turn it is the durable
-    // answer even when the ACP session is gone.
+    // The lock outlives the session; `effectiveDefault` covers "no explicit
+    // default", which is what gates the `/` menu's commands and skills.
     return this.state.chatLockedAgent[dshSessionId]
       ?? this.state.chatBoundAgent[dshSessionId]
       ?? this.state.chatChoice[dshSessionId]?.agentId
-      ?? this.state.defaultAgent
+      ?? effectiveDefault(this.state)
   }
 
   // ---- The `/` menu's ACP rows (implementation: store/skills.ts) ----
@@ -953,7 +975,7 @@ export class AcpStore {
     }
   }
 
-  async respondPermission(requestId: string, optionId?: string, answers?: PermissionAnswers): Promise<void> {
+  async respondPermission(requestId: string, optionId?: string, answers?: PermissionAnswersInput): Promise<void> {
     try {
       await this.call('permission/respond', {
         requestId,
@@ -1015,15 +1037,14 @@ export class AcpStore {
   }
 
   /**
-   * Set the plugin's OWN default ACP agent (the panel's ★ gesture): which agent
-   * an ACP-mode conversation starts on. Plugin-private state — the host keeps it
-   * in its own agent registry file, and nothing here touches DSH's model
-   * selection (see docs/acp-convergence.md §2.2).
+   * Set the plugin's OWN default ACP agent. Plugin-private state in the agent
+   * registry file; DSH's model selection is untouched (§2.2 of the convergence doc).
    */
   async setDefaultAgent(agentId: string | undefined): Promise<void> {
     return this.agentAdminService.setDefaultAgent(agentId)
   }
 
+  async refreshAutoDefault(): Promise<void> { return this.agentAdminService.refreshAutoDefault() }
   // ---- Settings writes (implementation: store/settings.ts) ----
 
   /** Write the agent tag's halo preference (optimistic; the host answer is the authority). */
@@ -1144,6 +1165,11 @@ export class AcpStore {
     this.mutate({ logUnread: 0 })
   }
 
+  /** Failure diagnostics (see `DiagnosticsClientService`). ONE accessor, because this facade is under the line-count ratchet. */
+  get diagnostics(): DiagnosticsClientService {
+    return this.diagnosticsService
+  }
+
   private flashError(error: unknown): void {
     this.mutate({ notice: error instanceof Error ? error.message : String(error) })
   }
@@ -1232,6 +1258,7 @@ export class AcpStore {
           : this.state.sessions
         let chatSessions = withSessionUsage(this.state.chatSessions, event.sessionId, event.session.usage)
         chatSessions = withSessionModes(chatSessions, event.sessionId, event.session.modes)
+        chatSessions = withSessionPlan(chatSessions, event.sessionId, event.session.plan)
         this.mutate({
           sessions,
           ...(chatSessions === this.state.chatSessions ? {} : { chatSessions }),
@@ -1260,6 +1287,7 @@ export class AcpStore {
           burstStats = { ...burstStats }
           delete burstStats[event.sessionId]
         }
+        this.pendingSyncSeq += 1
         this.mutate({
           sessions,
           activeSessionId: active,
@@ -1315,6 +1343,7 @@ export class AcpStore {
             'agent process died; the session is paused and will resume on your next message.',
           ), event.session.agentId)
         }
+        this.pendingSyncSeq += 1
         this.mutate({
           sessions,
           ...(chatSessions !== this.state.chatSessions ? { chatSessions } : {}),
@@ -1347,7 +1376,8 @@ export class AcpStore {
         // and the tag's halo read that row, and nothing else re-reads it until
         // a turn settles — a resume would leave the banner claiming a parked
         // process that is already back.
-        const chatSessions = withSessionReleased(this.state.chatSessions, event.sessionId, false)
+        let chatSessions = withSessionReleased(this.state.chatSessions, event.sessionId, false)
+        chatSessions = withSessionPlan(chatSessions, event.sessionId, undefined)
         this.mutate({
           sessions,
           ...(chatSessions === this.state.chatSessions ? {} : { chatSessions }),
@@ -1378,6 +1408,12 @@ export class AcpStore {
         // 「已下架」 against the selection auto-discovery is appending right now.
         this.invalidateSeatCatalog(event.agentId)
         void this.refreshCachedModels(event.agentId)
+        // The derived default carries the SEEDED model / effort, which the host
+        // validates against this very catalog (`autoDisplayedDefaults`). A
+        // catalog that just dropped a level therefore invalidates the cached
+        // answer too: without this the chip would keep naming a level the next
+        // turn can no longer run, while the host seeds the catalog's own.
+        void this.refreshAutoDefault()
         return this.loadAgentCatalog(event.agentId)
       }
       case 'agent/exposure': {
@@ -1409,6 +1445,7 @@ export class AcpStore {
         return this.loadAgentCatalog(event.agentId)
       }
       case 'permission/request': {
+        this.pendingSyncSeq += 1
         // Verbatim copy of the host's frame — see `pendingPermissionFrom`.
         const permission = pendingPermissionFrom(event)
         this.mutate({
@@ -1417,16 +1454,19 @@ export class AcpStore {
         return Promise.resolve()
       }
       case 'permission/resolved': {
+        this.pendingSyncSeq += 1
         this.mutate({ permissions: removePendingRequest(this.state.permissions, event.requestId) })
         return Promise.resolve()
       }
       case 'permission/synced': {
+        this.pendingSyncSeq += 1
         this.mutate({ permissions: syncPendingRequests(this.state.permissions, event.requestIds) })
         return Promise.resolve()
       }
       case 'elicitation/request':
       case 'elicitation/resolved':
       case 'elicitation/synced': {
+        this.pendingSyncSeq += 1
         const elicitations = reduceElicitationEvent(this.state.elicitations, event)
         if (elicitations !== undefined) this.mutate({ elicitations })
         return Promise.resolve()
@@ -1528,6 +1568,7 @@ export class AcpStore {
         return Promise.resolve()
       }
       case 'hmr/settled': this.saveBannersService.clearHmrDelayBanner(); return Promise.resolve()
+      case 'stream/epoch': if (event.epoch !== '') this.sseEpoch = event.epoch; return Promise.resolve()
       case 'save/status': {
         const status = normalizeSaveGateStatus(event.status)
         this.mutate({
@@ -1575,7 +1616,7 @@ export { forkStateOf } from "./store/fork.ts"
 export type { PendingPermission } from "./store/permission.ts"
 export { PERMISSION_DEADLINE_EXPIRED, deadlineRemainingLabel, permissionsForSession } from "./store/permission.ts"
 export type { ElicitationBuildResult, ElicitationDraft, PendingElicitation } from "./store/elicitation.ts"
-export { buildElicitationContent, elicitationsForSession, groupElicitationFields, initialElicitationDraft, reduceElicitationEvent } from "./store/elicitation.ts"
+export { buildElicitationContent, companionTitleEchoes, elicitationCompanionOf, elicitationsForSession, groupElicitationFields, initialElicitationDraft, isCompanionEchoCopy, isElicitationCompanion, reduceElicitationEvent } from "./store/elicitation.ts"
 export { DEFAULT_KNOWN_PRESETS } from "./store/presets.ts"
 export type { SaveBanner, SaveBannerAction, SaveBannerSource, SaveGateInterruptTarget, SaveGateOutcomeTransition } from "./store/save-gate.ts"
 export { composeSaveBanners, saveGateAgentId, saveGateInterruptTargets, saveGateIsAvailable, saveGateOutcomeForLabel, saveGateOutcomeSuperseded, saveGateTransitions } from "./store/save-gate.ts"

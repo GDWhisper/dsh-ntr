@@ -19,6 +19,7 @@ import {
 } from '../store.ts'
 import type { AcpStore } from '../store.ts'
 import type { ActiveTurnView, AgentSaveMode, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
+import { effectiveExposedModels } from '../../protocol.ts'
 import { AgentDetails } from './agent-details.tsx'
 import type { AgentForm } from './form.ts'
 import { buildPayload, idleValid, initialForm, mcpTextValid, payloadEquals } from './form.ts'
@@ -29,6 +30,51 @@ import { exposureKey, persistedDef, stateVisual, useUi } from './shared.ts'
 
 /** Preset ids (drives the「自定义」badge); mirrors AGENT_PRESETS via store copies. */
 const PRESET_IDS = new Set(DEFAULT_KNOWN_PRESETS.map(preset => preset.id))
+
+/**
+ * The「默认」badge, doubling as the un-set gesture.
+ *
+ * The badge already said which agent serves new NTR conversations; clicking it
+ * now gives that up instead of forcing a second button beside it. Hovering (or
+ * focusing) swaps the label to「取消默认」so the badge never lies about what a
+ * press does — the resting state names the STATE, the engaged state names the
+ * ACTION.
+ *
+ * A real `<button>` on purpose: a hover-only affordance is unreachable by
+ * keyboard and invisible to a screen reader, and this control changes which
+ * agent the next conversation runs. Its accessible name is the action (the
+ * promise a button makes), while the visible resting label states the fact.
+ * Clearing is not destructive — nothing is deleted and any agent card can take
+ * the default back — so it asks for no confirmation.
+ */
+function DefaultBadge({ acp, name }: { acp: AcpStore; name: string }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <button
+      type="button"
+      className="dwa-badge dwa-badge-info dwa-default-badge"
+      // `aria-busy` instead of `disabled`: a disabled button stops matching
+      // `:hover`, so the label would snap back to「默认」while the request is in
+      // flight. The guard below makes a double press a no-op instead.
+      aria-busy={busy || undefined}
+      // The label states the state and the tooltip spells out the consequence:
+      // a bare「取消默认」does not say what happens afterwards.
+      aria-label={acp.label(`取消 ${name} 的默认智能体身份`, `Clear ${name}'s default-agent status`)}
+      title={acp.label(
+        `取消后，新的 NTR 会话自动沿用上一次使用的智能体；从未用过时取名册里的第一个。`,
+        'After clearing, new NTR sessions reuse the agent you used last; with none used yet, the first in the roster.',
+      )}
+      onClick={() => {
+        if (busy) return
+        setBusy(true)
+        void acp.setDefaultAgent(undefined).finally(() => setBusy(false))
+      }}
+    >
+      <span className="dwa-default-badge-rest">{acp.label('默认', 'Default')}</span>
+      <span className="dwa-default-badge-hover">{acp.label('取消默认', 'Clear default')}</span>
+    </button>
+  )
+}
 
 /**
  * One agent row's save gesture. `held` is the only staged stage: the queue lists
@@ -391,7 +437,20 @@ export function AgentRow({
     : (activeAgent?.title ?? detected.currentConfig?.title ?? detected.name)
   const stderr = activeAgent?.state === 'error' ? (activeAgent.stderrTail ?? []) : []
   const errorSummary = stderr.length > 0 ? stderr[stderr.length - 1] : undefined
-  const selectedModelCount = form.exposed?.length ?? 0
+  const catalogChoices = ui.modelCatalogs[detected.id]?.catalog.model?.choices ?? []
+  const selectedModelCount = effectiveExposedModels(
+    form.exposed,
+    catalogChoices.map(choice => choice.value),
+  ).length
+  // Unset (`undefined`) is default-open ("all models"), not 0 selected; until
+  // the catalog cache is read (collapsed rows stay silent), say so instead of
+  // reporting `0`. Matches `ModelCatalogBlock.selectionBadge`.
+  const modelSummary = form.exposed === undefined && catalogChoices.length === 0
+    ? acp.label('默认全部模型', 'All models by default')
+    : acp.label(
+      `${String(selectedModelCount)} 个已选模型`,
+      selectedModelCount === 1 ? '1 selected model' : `${String(selectedModelCount)} selected models`,
+    )
   const isPreset = PRESET_IDS.has(detected.id)
   // An error row opens itself so the stderr tail is never behind a click.
   const open = expanded || (activeAgent?.state === 'error' && configured)
@@ -403,7 +462,7 @@ export function AgentRow({
         <div className="dwa-agent-summary">
           <div className="dwa-agent-titleline">
             <span className="dwa-agent-name" title={detected.executablePath ?? detected.description}>{displayName}</span>
-            {isDefault && <span className="dwa-badge dwa-badge-info">{acp.label('默认', 'Default')}</span>}
+            {isDefault && <DefaultBadge acp={acp} name={displayName} />}
             {!isPreset && !newCustom && <span className="dwa-badge">{acp.label('自定义', 'Custom')}</span>}
           </div>
           <div className="dwa-agent-meta">
@@ -416,7 +475,7 @@ export function AgentRow({
             {configured && (
               <>
                 {state !== undefined && <span className="dwa-agent-meta-separator">·</span>}
-                <span>{acp.label(`${String(selectedModelCount)} 个已选模型`, `${String(selectedModelCount)} selected models`)}</span>
+                <span>{modelSummary}</span>
               </>
             )}
             {!synthesized && !newCustom && !detected.detected && (

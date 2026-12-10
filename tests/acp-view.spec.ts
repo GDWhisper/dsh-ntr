@@ -865,6 +865,18 @@ describe('placeMenu (the picker docks to the control that opened it)', () => {
     expect(placeMenu({ left: 800, right: 900, top: 10, bottom: 40 }, menu, { width: 1200, height: 250 }))
       .toEqual({ x: 540, y: 42 })
   })
+
+  it('hangs the left edge off the trigger for surfaces that grow rightward', () => {
+    // The native context meter's card reads `left: anchor(left)`, so its left
+    // edge follows the control and the card extends rightward — the opposite
+    // edge from the composer's trailing pickers above.
+    expect(placeMenu({ left: 300, right: 380, top: 500, bottom: 530 }, menu, viewport, { align: 'start' }))
+      .toEqual({ x: 300, y: 292 })
+    expect(placeMenu({ left: 1000, right: 1080, top: 500, bottom: 530 }, menu, viewport, { align: 'start' }).x)
+      .toBe(832)
+    expect(placeMenu({ left: 0, right: 60, top: 500, bottom: 530 }, menu, viewport, { align: 'start' }).x)
+      .toBe(8)
+  })
 })
 
 describe('the agent-lock hand-off clock', () => {

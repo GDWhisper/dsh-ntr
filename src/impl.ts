@@ -105,6 +105,7 @@ export {
   dumpJson,
   formatAcpDiff,
   isAcpToolContinuation,
+  isChildSessionUpdate,
   isFinalToolCallStatus,
   updateContentToText,
 } from './impl/content.ts'

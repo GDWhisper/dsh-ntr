@@ -78,7 +78,8 @@ ACP `session/request_permission` 原样映射：选项列表 / 名称 / 顺序 /
 `permission/request` **只在询问创建时广播一次**。之后才连上来的客户端（刷新页面、第二个标签页、SSE 断线重连）永远收不到它——而 ledger 条目（对话 dock 或设置页镜像）是它唯一的答案入口。OmniTerm dev 用 `PermissionManager::pending_events()` + 连接时的 `PermissionsSynced` 标记帧堵住同一个洞，本插件照做：
 
 - `AgentBridge.handlePermissionRequest` 建 ledger 条目时把**完整的 `PendingPermissionFields`**（`dshSessionId` / `toolCall` / `toolName` / `reason` / `options` / `timeoutMode` / `deadlineAt`）存进条目（`PermissionLedger.create` 第三参）；没有 view 的条目不参与重放——重放一张渲染不出来的卡比不重放更坏。
-- SSE 路由（`/api/acp/stream`）在 `stream/open` 之后、**订阅之后**取快照重放（`permissionReplayFrames` → `permissionRequestFrame`）：订阅后取快照，期间广播的询问会同时以实时帧和快照帧到达，客户端按 requestId 幂等折叠。
+- SSE 路由（`/api/acp/stream`，由 `src/sse-stream.ts` · `createAcpSseStreamController` 持有）在 `stream/open` 之后、**订阅之后**取快照重放（`permissionReplayFrames` → `permissionRequestFrame`）：订阅后取快照，期间广播的询问会同时以实时帧和快照帧到达，客户端按 requestId 幂等折叠；末尾附 `{ type: 'stream/epoch', epoch }` 标识当前宿主实例。插件卸载 / 重载时 `closeAll()` 主动关闭全部活跃 SSE 流（`ctx.connection.fetch.register` 卸载只删路由不关已打开响应，不主动关流会让旧流 `: keepalive` 把未刷新窗口一直钉在假绿灯「事件流已连接」上）。
+- 客户端 `AcpStreamClient`（`src/client/store/stream-client.ts`）在 `EventSource` 进入 `CLOSED`（2）时按退避调度重建；`AcpStore.resync()` 同时经 `/acp` RPC `pending/list` 对账（按 `pendingSyncSeq` 防在途 SSE 竞争覆盖），并在发现 RPC 返回的 `epoch` 领先于当前 SSE `sseEpoch` 时强制重连事件流。
 - **重放帧与实时帧逐字节一致**：`permissionRequestFrame` 是唯一 builder。`dshSessionId` 尤其不能丢——对话 dock 按它过滤，丢了这个字段，重连的客户端会**静默看不到**那张卡；`toolName` / `deadlineAt` 同理。
 - 终帧 `permission/synced` 带**活集合**：断线期间已被解决的询问不在其中，客户端据此丢掉自己还挂着的陈旧卡片（否则 `respond` 只会换来 `unknown_request`）。
 - 所有携带 view 的未决询问都走同一条重放路径（不再有「原生路由不广播、不重放」的例外）。
@@ -147,7 +148,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 
 ### 2.5 委派会话的权限策略（`acp_delegate`）
 
-`acp_delegate` 经 `acp` external leaf（宿主工具委派，[architecture.md §5](./architecture.md)）起的子会话**没有 `dshSessionId`**，对话审批卡不出现；走 `acp-local`（`defaultContinuable` 默认开启或显式 `continuable:true`）的 local child 则有 DSH child Session id。两者都不能靠服务层代答——bridge 级 `auto` + `0` 到达即收场、根本不广播 `permission/request`，服务层拦不到。所以委派有自己的**会话级**策略，主会话审批一字不改。
+`acp_delegate` 经 `acp` external leaf（宿主工具委派，[architecture.md §5](./architecture.md)）起的子会话**没有 `dshSessionId`**，对话审批卡不出现；走 `acp-local`（宿主具备 persistence/query 时的**唯一**形态，`continuableAvailable` 决定）的 local child 则有 DSH child Session id。两者都不能靠服务层代答——bridge 级 `auto` + `0` 到达即收场、根本不广播 `permission/request`，服务层拦不到。所以委派有自己的**会话级**策略，主会话审批一字不改。
 
 - **接缝**：`LiveSession.permissionPolicy?`（`{ mode, windowMs, preferOnce? }`，`src/bridge/live-session.ts`）只写在委派自己的 `sessionId` 上（`BridgeRpcService.setPermissionPolicy`，成功 claim turn 后、prompt 之前；无独立 RPC 面）。`handlePermissionRequest` 的两行读取原地改写为 `session.permissionPolicy?.mode ?? this.permissionTimeoutMode`（窗口同理），询问开始读一次；auto+0 分支、`deadlineAt`、帧、定时器全部复用现有路径。`announceExpiredAsk` 把 `session.permissionPolicy?.preferOnce === true` 传给 `pickAutoOption` 第二参。**bridge 级字段一个字节不碰**（`applyApprovalDeadlines` / `setApprovalDeadlines` 不动），非 A1 共用 bridge 也不串档。
 - **恒 auto**（`delegate-service.ts` · `autoPolicyFor`）：策略恒为 `{auto, 0}`（非 A1 带 `preferOnce`），到达即代答，不建 ledger、不发帧，只留 `agent/notice` + `permission/expired`。权限档轴已退役（见 [retired.md](./retired.md)）：没有 abort / ask 选项，服务也不再自己答复 `permission/request` 帧（auto+0 由 bridge 就地收场）。
@@ -188,6 +189,8 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 
 `AgentBridge` 在 ACP `initialize` 声明 `clientCapabilities.elicitation.form = {}`，由 `handleBridgeElicitationRequest`（`src/bridge/elicitation-bridge.ts`）接住 `elicitation/create`（非 `form` 模式回 `cancel`）；与审批共享纯账本 `PendingRequestLedger` / `pendingReplayFrames`（`src/impl/pending-request.ts` → `ElicitationLedger` / `elicitationReplayFrames`）。入口处按协议上限（`MAX_ELICITATION_*`：`message` 2000、`title` 200、`description` 500、20 字段、50 选项）截断或限制，被裁掉的字段 / 选项数随请求上报（`omittedFields` / `omittedOptions`），对话卡在最后一页显示一行省略提示；响应经 `validateElicitationOutcome`（服务端 `ElicitationLedger.respond` 复核）拒绝未声明字段与枚举外选项，校验失败保留 pending。多字段表单在客户端分步展示，但协议与账本仍是一问一答：最后一页提交完整 `content`。期限 `elicitationTimeoutMs` 是**独立**窗口（默认 `0` = 不设限；正数才到点结算；不跟随 `permissionTimeoutMs`），可在设置页「审批时限」的「表单提问时限」子栏目经 `ui/approval-deadlines` 热改，覆盖落 `agents.json` 的 `approvalDeadlines.elicitationTimeoutMs` 并压过 `cordis.patch.yml`；新值只作用于下一次询问，已启动的倒计时不重排，到期结算 `cancel` 并广播 `agent/notice` + `elicitation/resolved`；`signal` 撤回、`session/cancel`、`closeSession`、`releaseAll` 同走 `settlePermissions` 清理。
 
+**答不了的提问必须留痕（`droppedAskNotice`）。** 两条早退路径都以 `{ action: 'cancel' }` 收场且**不建 ledger 条目、不广播卡片**：① `parseElicitationForm` 返回 `undefined`——本客户端只声明了 `form`，`url` 模式或读不懂的 form 都渲染不出来；② `sessionByAcpId` 找不到该 ACP 会话——提问到达时它已 `released`、或已被重新挂到别的进程（`releaseAll` / `parkSessions` 会清空 `acpIndex`）。两条都必须广播一条 `level: 'error'` 的 `agent/notice`，文本点名提问标题与原因（`url` 模式、`<acpSessionId> no longer live`）。**严禁**静默返回 `cancel`：那会让 agent 对模型说「用户取消了」，而用户既没看到卡、也没有任何日志证据（约束 29 的不静默丢弃对提问同样成立；约束 38 决定它进设置页日志而不是 transcript）。真机现象：OpenCode 的 `question` 工具在 ACP 上走 `elicitation/create`（不是 `request_permission`），被这样吞掉时对话里只留一条工具卡、模型接着说「你取消了」——`tests/bridge/elicitation.spec.ts` 的 `never drops an unrenderable ask silently` 钉住这两条通知。
+
 ### 5.1 问题型 permission（`askKind: 'question'`）
 
 两个 agent 都把自己的选择题放在 `session/request_permission` 里发，但**答案通道不同**。插件把它与工具审批区分开：门禁只有 `src/bridge/question-ask.ts` · `questionAskKindOf` / `questionFormOf` 一处，按 agent 分派、互不影响，读不出结构一律 fail-open 回审批（`tests/impl/codebuddy-ask.spec.ts` + `tests/bridge/expired-ask.spec.ts` 钉住）。
@@ -202,6 +205,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 - **作答在途时谁都不能改判**：`/acp` RPC 面对带 `questions` 的 ask 传 `optionId` → `bad_payload`（否则会当 `selected` 把 `allow` 发给 agent）；`isAnswering` 期间取消 → `unknown_request`（否则卡片消失说「取消」，agent 却按用户答案继续）。取消本身（无 `optionId`）合法，那是卡片的取消键。到期侧同理：`expireAsk` **入口**就对 `inflight` 判定，`cancel` 档与自动代答档都不覆盖在途作答；那一跳若因在途而空转，`armExpiry` 按 1 s 重挂同档位，避免条目永久停在倒计时。
 - **到期 host 面必须在 ledger 条目建好之后装配**（`AgentBridge.handlePermissionRequest` 里 `host: this.expiredAskHost(requestId)`）：`isPending`、`inflight` 互斥、`armExpiry` 的重挂全部靠它注入的 `requestId`，漏传则三者一起静默失效且没有任何报错——这是本功能最容易被构造顺序吃掉的一处。`settleExpiredAsk` 的两条到达路径没有 ledger 条目，必须保持无参。
 - `answers` 的键必须是本题的 `q_<i>` 或问题原文，且**每题都要答**（少答一题即 `undefined`）；`__proto__` / `constructor` / `prototype` 一律拒绝——题干来自 agent，同样过这道守卫。这是拦截注入的边界，不只是形状检查。
+- **未标记的值必须是该题自己的标签**；用户自己打的字只能以 `{ custom: "<text>" }` 上送（`PermissionAnswersInput` → 归一化成 `PermissionAnswers` 的纯字符串后才发给 agent），上限 `CODEBUDDY_QUESTION_LIMITS.custom`、去首尾空白后不能为空、**每题最多一段**、单选问不能同时带标签与自定义文本。CodeBuddy 自己的客户端就是 `answers = { q_0: "<typed>" }`，agent 端 `handleResolveInterruption` 只重映射键、值原样进 `askService.doneAsk`，所以这条通路是通的——**别再把「不做自由文本」当结论**（旧方案 §1.8 已作废，见 docs/plan/codebuddy-question-asks.md §10.5）。
 - 帧上新增可选字段 `askKind` / `questionTimeoutMode` / `autoOptionName` / `questions`（`permission/expired` 带 `askKind` / `reason`，后者的值是提问原文，因为 `permissionToolName` 只会说 `DeferExecuteTool`）；审批帧一个字段都不加。
 - 策略与窗口在询问开始时读一次，热改只影响下一次询问。
 

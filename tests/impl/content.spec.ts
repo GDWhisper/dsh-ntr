@@ -12,6 +12,7 @@ import {
   acpToolCallFromUpdate,
   ACP_TOOL_CALL_NAME,
   describeUnhandledUpdate,
+  isChildSessionUpdate,
   updateContentToText,
   isAcpToolContinuation,
   isFinalToolCallStatus,
@@ -329,5 +330,34 @@ describe('ACP tool-call notifications → tool-call stream chunks', () => {
     expect(describeUnhandledUpdate('current_mode_update', { currentModeId: 'plan' })).toBe('current_mode_update: plan')
     expect(describeUnhandledUpdate('brand_new_kind', { sessionUpdate: 'brand_new_kind', extra: [1, 2] }))
       .toContain('"extra": [')
+  })
+
+  it('recognizes CodeBuddy and OpenCode child-session updates via isChildSessionUpdate', () => {
+    expect(isChildSessionUpdate({
+      sessionUpdate: 'agent_message_chunk',
+      _meta: { 'codebuddy.ai/parentToolCallId': 'cb_dispatch' },
+    })).toBe(true)
+    expect(isChildSessionUpdate({
+      sessionUpdate: 'agent_message_chunk',
+      _meta: { 'opencode/child-session': { id: 'ses_child_1' } },
+    })).toBe(true)
+    expect(isChildSessionUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'ses_child_1:call_9',
+    })).toBe(true)
+    expect(isChildSessionUpdate({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'ses_abc123:call_10',
+    })).toBe(true)
+
+    expect(isChildSessionUpdate(null)).toBe(false)
+    expect(isChildSessionUpdate({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'ses_literal: in prose is not a child tool call' },
+    })).toBe(false)
+    expect(isChildSessionUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'normal_call_1',
+    })).toBe(false)
   })
 })

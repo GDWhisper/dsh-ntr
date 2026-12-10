@@ -44,7 +44,7 @@
  * DI discipline: no manager import; the ctx face is a minimal probe-friendly
  * interface (the `reserveVirtualTool` precedent in presets/acp/acp-guard.mjs).
  */
-import { DEFAULT_DELEGATE_CONTINUABLE, isAcpPreset, type DelegateGuidance } from '../protocol.ts'
+import { isAcpPreset, type DelegateGuidance } from '../protocol.ts'
 import { delegateRosterDigest, sessionAgentPreset, type SessionLogLike } from '../impl.ts'
 import type { DelegateAgentDoc } from '../impl.ts'
 import { acpDelegateToolDefinition, type AcpDelegateActivationExecute, type AcpDelegateExecute, type AcpDelegateService } from './delegate-service.ts'
@@ -107,7 +107,7 @@ export class AcpDelegateRegistration {
   constructor(private readonly deps: {
     ctx: DelegateRegistrationCtx
     service: AcpDelegateService
-    config: () => { guidance: DelegateGuidance; timeoutMs: number; defaultContinuable?: boolean }
+    config: () => { guidance: DelegateGuidance; timeoutMs: number }
     forceMask: AcpDelegateForceMask
     notify?: (text: string) => void
     /** The optional native-seam probe; absent (or undefined) selects the legacy shell. */
@@ -145,7 +145,7 @@ export class AcpDelegateRegistration {
 
   /** Idempotent reconciliation against the live config, roster and seam presence. */
   sync(): void {
-    const { guidance, timeoutMs, defaultContinuable = DEFAULT_DELEGATE_CONTINUABLE } = this.deps.config()
+    const { guidance, timeoutMs } = this.deps.config()
     if (this.state === 'degraded') {
       // Permanent registration: only the mask reconciles; the execute wrapper
       // reads the live guidance and answers `off` with the disabled receipt.
@@ -159,11 +159,16 @@ export class AcpDelegateRegistration {
     }
     const subagents = this.deps.subagents?.()
     const roster = this.deps.roster?.() ?? []
-    const effectiveDefaultContinuable = subagents !== undefined && this.deps.continuableAvailable?.() !== false && defaultContinuable
-    const signature = `${guidance}:${String(timeoutMs)}:${subagents === undefined ? 'legacy' : 'native'}:${this.deps.continuableAvailable?.() === false ? 'external-only' : 'continuable'}:${effectiveDefaultContinuable ? 'default-continuable' : 'default-external'}:${delegateRosterDigest(roster)}`
+    // The delegation MODE is a host capability fact, not a setting, so it is
+    // part of the registration signature: a host that gains (or loses)
+    // persistence/query must re-register so the model reads the wording of the
+    // shape it will actually get. `defaultContinuable` no longer exists — see
+    // AGENTS.md constraint 40.
+    const localChildren = subagents !== undefined && this.deps.continuableAvailable?.() !== false
+    const signature = `${guidance}:${String(timeoutMs)}:${subagents === undefined ? 'legacy' : 'native'}:${localChildren ? 'local-children' : 'external-only'}:${delegateRosterDigest(roster)}`
     if (this.state === 'off' || this.state === 'failed' || this.signature !== signature) {
       this.unRegister()
-      this.register(guidance, timeoutMs, effectiveDefaultContinuable, subagents, roster, signature)
+      this.register(guidance, timeoutMs, localChildren, subagents, roster, signature)
     }
     this.reconcileMask(guidance)
   }
@@ -182,7 +187,7 @@ export class AcpDelegateRegistration {
   private register(
     guidance: DelegateGuidance,
     timeoutMs: number,
-    defaultContinuable: boolean,
+    localChildren: boolean,
     subagents: DelegateSubagentsLike | undefined,
     roster: readonly DelegateAgentDoc[],
     signature: string,
@@ -216,7 +221,7 @@ export class AcpDelegateRegistration {
         return this.deps.service.execute(args, exec)
       }
     const definitions: Array<{ name: string; execute: unknown }> = [
-      acpDelegateToolDefinition({ guidance, execute, mode: this.native ? 'native' : 'legacy', defaultContinuable, roster }),
+      acpDelegateToolDefinition({ guidance, execute, mode: this.native ? 'native' : 'legacy', localChildren, roster }),
     ]
     const release = this.deps.release
     if (release !== undefined) {

@@ -12,7 +12,12 @@ import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PermissionDock } from '../src/client/permission-dock.tsx'
-import { PermissionQuestionCard, questionAnswersOf, questionNeedsSubmit } from '../src/client/permission-question-card.tsx'
+import {
+  PermissionQuestionCard,
+  questionAnswersOf,
+  questionNeedsSubmit,
+  type QuestionDrafts,
+} from '../src/client/permission-question-card.tsx'
 import type { AcpStore, PendingPermission, UiState } from '../src/client/store.ts'
 
 afterEach(() => { cleanup() })
@@ -121,6 +126,55 @@ describe('PermissionQuestionCard', () => {
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toContain('did not accept the answer') })
   })
 
+  it('pages a multi-question ask, one question per page', async () => {
+    const acp = fakeStore()
+    const permission = ask({
+      questions: [
+        { question: 'First?', options: [{ label: 'A' }, { label: 'B' }] },
+        { question: 'Second?', options: [{ label: 'C' }, { label: 'D' }] },
+        { question: 'Third?', options: [{ label: 'E' }] },
+      ],
+    })
+    render(createElement(PermissionQuestionCard, { acp, permission, now: Date.now() }))
+    // Three questions used to fill the whole dock; one page is one decision.
+    expect(screen.getByText('Question 1 of 3')).toBeTruthy()
+    expect(screen.getByText('First?')).toBeTruthy()
+    expect(screen.queryByText('Second?')).toBeNull()
+    expect(screen.queryByText('Third?')).toBeNull()
+    // Paging is explicit both ways, and a decided single-select page moves on.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    expect(screen.getByText('Question 2 of 3')).toBeTruthy()
+    expect(screen.queryByText('First?')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous' })) })
+    expect(screen.getByText('Question 1 of 3')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'B' })) })
+    expect(screen.getByText('Question 2 of 3')).toBeTruthy()
+    expect(acp.respondPermission).not.toHaveBeenCalled()
+  })
+
+  it('sends the user`s own typed answer, and never on a click', async () => {
+    const acp = fakeStore()
+    render(createElement(PermissionQuestionCard, { acp, permission: ask(), now: Date.now() }))
+    const input = screen.getByPlaceholderText('Type your own answer…') as HTMLInputElement
+    // Nothing is sent while typing: a half-typed answer must not reach the agent.
+    await act(async () => { fireEvent.change(input, { target: { value: 'neither — fix the crash first' } }) })
+    expect(acp.respondPermission).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Submit' })) })
+    expect(acp.respondPermission).toHaveBeenCalledWith('req-q', undefined, { q_0: { custom: 'neither — fix the crash first' } })
+  })
+
+  it('drops typed text when a label is picked for a single-select question', async () => {
+    const acp = fakeStore()
+    render(createElement(PermissionQuestionCard, { acp, permission: ask(), now: Date.now() }))
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText('Type your own answer…'), { target: { value: 'mine' } })
+    })
+    // One question, one answer: picking a label replaces the typed text, and a
+    // lone single-select question answers on click again.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Slow list/ })) })
+    expect(acp.respondPermission).toHaveBeenCalledWith('req-q', undefined, { q_0: 'Slow list' })
+  })
+
   it('cancels with no answers at all', async () => {
     const acp = fakeStore()
     render(createElement(PermissionQuestionCard, { acp, permission: ask(), now: Date.now() }))
@@ -162,7 +216,22 @@ describe('questionNeedsSubmit / questionAnswersOf', () => {
       { question: 'One?', options: [{ label: 'A' }, { label: 'B' }] },
       { question: 'Two?', multiSelect: true, options: [{ label: 'C' }, { label: 'D' }] },
     ]
-    expect(questionAnswersOf(questions, { 0: ['B'], 1: ['C', 'D'] })).toEqual({ q_0: 'B', q_1: ['C', 'D'] })
-    expect(questionAnswersOf(questions, { 0: ['B'] })).toEqual({ q_0: 'B' })
+    const drafts: QuestionDrafts = {
+      0: { labels: ['B'], custom: '' },
+      1: { labels: ['C', 'D'], custom: '' },
+    }
+    expect(questionAnswersOf(questions, drafts)).toEqual({ q_0: 'B', q_1: ['C', 'D'] })
+    expect(questionAnswersOf(questions, { 0: { labels: ['B'], custom: '' } })).toEqual({ q_0: 'B' })
+  })
+
+  it('marks typed text as the user`s own answer and keeps it beside multi-select labels', () => {
+    const questions = [
+      { question: 'One?', options: [{ label: 'A' }] },
+      { question: 'Two?', multiSelect: true, options: [{ label: 'C' }] },
+    ]
+    expect(questionAnswersOf(questions, { 0: { labels: [], custom: '  mine  ' } })).toEqual({ q_0: { custom: 'mine' } })
+    expect(questionAnswersOf(questions, { 1: { labels: ['C'], custom: 'mine' } })).toEqual({ q_1: ['C', { custom: 'mine' }] })
+    // Typed text alone answers nothing when it is only whitespace.
+    expect(questionAnswersOf(questions, { 0: { labels: [], custom: '   ' } })).toEqual({})
   })
 })

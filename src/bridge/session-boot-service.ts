@@ -19,7 +19,7 @@ import { chatWorkspaceRoot } from './state-paths.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import type { LiveSession, TurnStreamController } from './turn-stream.ts'
 import type { TurnWatchdogService } from './turn-watchdog-service.ts'
-import type { SessionWorkspaceResolver } from './types.ts'
+import type { DisplayedChatDefaults, SessionWorkspaceResolver } from './types.ts'
 
 /**
  * The manager capabilities this service leans on. Every member is a value or
@@ -47,8 +47,14 @@ export interface SessionBootHost {
   initLateOutputState(session: LiveSession): void
   /** Effective DSH agent preset id (`'acp'`, `'acp-cordis'`, etc.) for a chat session. */
   resolveSessionPreset?(dshSessionId: string): string | undefined | Promise<string | undefined>
+  /**
+   * The auto-default record: the composer defaults to show for a conversation
+   * with no pick (see `AutoDefaultService`).
+   */
+  autoDefault: {
+    autoDisplayedDefaults(agentId: string): DisplayedChatDefaults | undefined
+  }
 }
-
 export class SessionBootService {
   constructor(private readonly host: SessionBootHost) {}
 
@@ -223,7 +229,13 @@ export class SessionBootService {
     // creating the session absorbs its defaults into the catalog, which would
     // overwrite exactly the values the user saw and bring back "displayed one
     // model, ran another". See `displayedChatDefaults`.
-    const displayed = dshSessionId === undefined ? undefined : this.host.choices.displayedChatDefaults(agentId)
+    //
+    // The auto-default record overlays the catalog's own current values when
+    // this agent is the one the newest ACP turn ran on, so "carry on where I
+    // left off" reaches the MODEL and thought level, not just the agent. It is
+    // an overlay on DISPLAY only: the pick is still seeded from what was shown,
+    // and `seedChatChoiceFromCatalog` only ever fills an EMPTY pick.
+    const displayed = dshSessionId === undefined ? undefined : this.host.autoDefault.autoDisplayedDefaults(agentId)
     const isDelegatedChild = dshSessionId !== undefined && (workspaceOverride !== undefined || localChildRegistry().has(dshSessionId))
     const nativeTools = dshSessionId !== undefined && !isDelegatedChild ? await this.resolveChatNativeTools(dshSessionId) : []
     // Each delegated child gets its own `{ kind: 'child' }` process; root chats

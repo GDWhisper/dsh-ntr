@@ -42,7 +42,6 @@ describe('delegate settings (settings layer)', () => {
     expect(settings.delegateSettings()).toEqual({
       guidance: 'on',
       timeoutMs: 120_000,
-      defaultContinuable: true,
       defaultTimeoutMs: 120_000,
       configured: { guidance: 'on', timeoutMs: 120_000 },
     })
@@ -50,7 +49,6 @@ describe('delegate settings (settings layer)', () => {
     expect(settings.delegateSettings()).toEqual({
       guidance: 'force',
       timeoutMs: 900_000,
-      defaultContinuable: true,
       defaultTimeoutMs: 120_000,
       configured: { guidance: 'on', timeoutMs: 120_000 },
     })
@@ -181,43 +179,38 @@ describe('delegate settings (settings layer)', () => {
     expect(settings.delegateSettings()).toEqual({
       guidance: DEFAULT_DELEGATE_GUIDANCE,
       timeoutMs: 2_400_000,
-      defaultContinuable: true,
       defaultTimeoutMs: 2_400_000,
     })
   })
 
-  it('persists, overrides, resets, and re-validates defaultContinuable across restarts', async () => {
+  it('keeps defaultContinuable out of the reported settings and out of persistence (retired key)', async () => {
     const { host, calls } = fakeHost()
     const settings = new SettingsService(host)
-    expect(settings.delegateSettings().defaultContinuable).toBe(true)
+    // The mode is a host capability fact now, so the settings view never
+    // reports one — neither as a value nor as a `configured` baseline.
+    expect(settings.delegateSettings()).not.toHaveProperty('defaultContinuable')
     settings.setConfiguredDelegate({ defaultContinuable: false })
-    expect(settings.delegateSettings().defaultContinuable).toBe(false)
-    expect(settings.delegateSettings().configured).toEqual({ defaultContinuable: false })
+    expect(settings.delegateSettings()).not.toHaveProperty('defaultContinuable')
+    expect(settings.delegateSettings().configured).toBeUndefined()
 
+    // A legal value written by an older browser is accepted and DROPPED: no
+    // persisted override appears, and the registration sync still runs.
     await settings.setDelegateSettings({ defaultContinuable: true })
-    expect(settings.delegateSettings().defaultContinuable).toBe(true)
-    expect(settings.persistedSettings().delegate).toEqual({ defaultContinuable: true })
+    expect(settings.delegateSettings()).not.toHaveProperty('defaultContinuable')
+    expect(settings.persistedSettings().delegate).toBeUndefined()
     expect(calls.sync).toBe(1)
 
+    // A stale persisted row from an older release is dropped on restart rather
+    // than restored, so it can never fight the host capability.
     const restarted = new SettingsService(fakeHost().host)
     restarted.setConfiguredDelegate({ defaultContinuable: false })
-    restarted.loadPersistedSettings(JSON.parse(JSON.stringify(settings.persistedSettings())))
-    expect(restarted.delegateSettings().defaultContinuable).toBe(true)
+    restarted.loadPersistedSettings({ delegate: { defaultContinuable: true, timeoutMs: 900_000 } })
+    expect(restarted.delegateSettings()).not.toHaveProperty('defaultContinuable')
+    expect(restarted.delegateSettings().timeoutMs).toBe(900_000)
 
-    // Hand-edited non-boolean is dropped on restart, returning to configured baseline.
-    restarted.loadPersistedSettings({ delegate: { defaultContinuable: 'yes' } })
-    expect(restarted.delegateSettings().defaultContinuable).toBe(false)
-
+    // Naming the retired key in `reset` is legal and means nothing: there is no
+    // override to drop, and the rest of the array still applies.
     await settings.setDelegateSettings({ reset: ['defaultContinuable'] })
-    expect(settings.delegateSettings().defaultContinuable).toBe(false)
-    expect(settings.persistedSettings().delegate).toBeUndefined()
-
-    // With no baseline override, resetting returns to the built-in default (true).
-    settings.setConfiguredDelegate(undefined)
-    await settings.setDelegateSettings({ defaultContinuable: false })
-    expect(settings.delegateSettings().defaultContinuable).toBe(false)
-    await settings.setDelegateSettings({ reset: ['defaultContinuable'] })
-    expect(settings.delegateSettings().defaultContinuable).toBe(true)
     expect(settings.persistedSettings().delegate).toBeUndefined()
   })
 
