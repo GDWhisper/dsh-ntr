@@ -18,7 +18,7 @@ import {
   findOpenCodeChildrenByParent,
   readOpenCodeChildSnapshot,
 } from './opencode-db.ts'
-import { dispatchWithinWindows } from './turn-stream.ts'
+import { dispatchWithinWindows } from './turn-facts.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 import type { LiveSession } from './turn-stream.ts'
 import type { BackgroundDispatch, BridgeTuning } from './types.ts'

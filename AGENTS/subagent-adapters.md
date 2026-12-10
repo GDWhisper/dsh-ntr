@@ -7,7 +7,7 @@
 
 面板契约共享：`SubagentRecord` 六态（`childId = acp:<toolCallId>`）、catalog external 行、明细条目、`agents.json` 的 `subagents` 键。事实源按 agent 分：
 
-- **CodeBuddy**：wire `_meta`（`codebuddy.ai/toolName` / `isBackground` / `parentToolCallId`）驱动识别 / hold / 收口——**回合耦合**（约束 23 的 dispatches / ambient 家族就在 `turn-stream.ts`）。
+- **CodeBuddy**：wire `_meta`（`codebuddy.ai/toolName` / `isBackground` / `parentToolCallId`）驱动识别 / hold / 收口——**回合耦合**（约束 23 的 dispatches / ambient 家族：`turn-stream.ts` 的门面 + `background-hold.ts` / `ambient-wait.ts` 的状态机）。
 - **agy**：wire 无任何生命周期帧（1.5.5 的创建结果帧甚至不带 content），私有 brain transcript 是事实源——**纯观察**（detached，永不 hold 回合）。`conversationId` 由父 transcript 的 GENERIC 创建步恢复（`parseAgyCreation`，时间窗认领）；完成认 `sender=<childId>` 报告，失败认 `sender=system` 的 `encountered an error` 报告（`agySystemFailureText`）→ `failed` + 一条 error notice；late-output watch 无答案时把失败投递成对话 wake（`deliverLateFailure`，不挂回声守卫）。
 - **OpenCode**：wire 的 `subagent` 工具在启动子会话后立即返回 `"working in the background (sessionID: ses_...)"` 并随后在流里带出 `ses_<id>:<callId>` 工具帧；父回合完成后子代理仍可在后台跑，真实生命周期与步骤存储在本地只读 SQLite 库 `~/.local/share/opencode/opencode.db`（`session_v2` / `session_message` / `session_part`）——**纯观察**（detached，永不 hold 回合）。同步 `task` 工具无 `ses_` 时直接按 wire `completed`/`failed` 收口；后台 `subagent` 缺 `sessionID` 时由 `OpenCodeSubagentPollService` 按 `parent_id` + 时间窗从 `session_v2` 认领。
 
@@ -26,7 +26,7 @@
 | # | 共享文件 · 符号 | 收敛后形状 |
 |---|---|---|
 | 1 | `live-session.ts` · `LiveSession.subagentFacts` / `stopFactPolls` | 单一 `Map<adapterId, Map<toolCallId, BackgroundDispatch>>` 与 `Map<adapterId, () => void>` |
-| 2 | `turn-stream.ts` · `hasPendingBackgroundWork` / `clearAmbientState` | 遍历 `session.subagentFacts?.values()`（复用 `dispatchWithinWindows`）与 `session.stopFactPolls` |
+| 2 | `turn-facts.ts` · `hasPendingBackgroundWork` / `clearAmbientState` | 遍历 `session.subagentFacts?.values()`（复用 `dispatchWithinWindows`）与 `session.stopFactPolls` |
 | 3 | `subagent-service.ts` · `registerAdapter` / `trackFactDispatch` / `subagentsDetail` / `terminalizeSessionDispatches` / `disarmFactPolls` | 统一遍历 `SubagentFactAdapter[]`（`recognize` / `observe` / `detail` / `terminalize` / `prune` / `disarm`）；`manager.ts` 注册 agy + opencode |
 | 4 | `shape.ts` · `subagentDispatchLabel` / `clipSubagentLabel` | 各适配器通过 `label` 动词自持识别与命名；`shape.ts` 仅留 CodeBuddy 路径与共用截断工具 |
 | 5 | 浏览器：`protocol-subagent.ts` · `SubagentDetailResult.refreshable`、`store/subagent-detail.ts` · `loadSubagentDetail`、`subagent-detail.tsx` · `SubagentDetailDialog` | 通用 `refreshable`（+ `source` / `childConversationId`）控制重拉；步骤视图按 `source` 分流（`AgyStepStream` / `OpenCodeStepStream`） |

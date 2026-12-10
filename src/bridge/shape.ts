@@ -4,7 +4,7 @@ import type { AcpReleaseCause, AgentRefusalDetail, ChatSessionForkInfo, SessionV
 import { extractPlanFromToolUpdate, normalizePlanEntries } from '../protocol.ts'
 import { mergeUsageSample } from '../usage.ts'
 import type { PersistedChatSession } from './types.ts'
-import { codebuddyMetaOf, permissionToolName } from './turn-stream.ts'
+import { codebuddyMetaOf, permissionToolName } from './turn-facts.ts'
 import type { LiveSession } from './turn-stream.ts'
 import { isSettling, lifecycleOf } from './session-lifecycle.ts'
 

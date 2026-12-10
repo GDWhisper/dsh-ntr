@@ -45,7 +45,7 @@ import { isAbsolutePath, isChildSessionUpdate, planDelegateEffort, planDelegateM
 import type { DelegateAgentDoc, DelegateChoiceSet, DelegateChoiceWrite, DelegateLiveOptions } from '../impl.ts'
 import { isSingleSessionProtocolAgent } from './identity.ts'
 import { describeError } from './errors.ts'
-import { chunkTextOf } from './turn-stream.ts'
+import { chunkTextOf } from './turn-facts.ts'
 
 // The policy shape is authoritative in protocol/ui.ts (one definition for the
 // service, LiveSession, the RPC seam and the manager); re-exported so the

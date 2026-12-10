@@ -1,7 +1,6 @@
 {
   "src/bridge/agent-bridge.ts": 1212,
   "src/bridge/manager.ts": 1282,
-  "src/bridge/turn-stream.ts": 1342,
   "src/client/store.ts": 1061,
   "tests/acp-view.spec.ts": 1170,
   "tests/mock-agent.mjs": 1110,

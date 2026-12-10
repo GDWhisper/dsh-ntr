@@ -7,7 +7,7 @@ import { AcpLlmAdapter, BridgeManager } from '../../src/bridge.ts'
 import { createDrainLedger, retireDrain } from '../../src/bridge/drain-record.ts'
 import type { LiveSession } from '../../src/bridge/live-session.ts'
 import { SubagentService } from '../../src/bridge/subagent-service.ts'
-import { clearAmbientState, hasPendingBackgroundWork } from '../../src/bridge/turn-stream.ts'
+import { clearAmbientState, hasPendingBackgroundWork } from '../../src/bridge/turn-facts.ts'
 import { EventHub, Transcript } from '../../src/impl.ts'
 import type { AcpAgentDef, AcpEvent, GenerateMessage, StreamChunk } from '../../src/protocol.ts'
 

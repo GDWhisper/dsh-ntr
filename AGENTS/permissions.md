@@ -216,7 +216,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 | 主题 | 位置 |
 |---|---|
 | 共享待答账本 | `src/impl/pending-request.ts` · `PendingRequestLedger` / `pendingReplayFrames` |
-| 权限请求处理 | `src/bridge/agent-bridge.ts` · `handlePermissionRequest`；`src/bridge/turn-stream.ts` · `permissionToolName`；`src/bridge/shape.ts` · `permissionAskReason` |
+| 权限请求处理 | `src/bridge/agent-bridge.ts` · `handlePermissionRequest`；`src/bridge/turn-facts.ts` · `permissionToolName`；`src/bridge/shape.ts` · `permissionAskReason` |
 | 表单提问处理 | `src/bridge/elicitation-bridge.ts` · `handleBridgeElicitationRequest`；`src/impl/elicitation.ts` · `parseElicitationForm` / `validateElicitationOutcome` / `ElicitationLedger` / `elicitationRequestFrame` / `elicitationReplayFrames` |
 | 对话审批与表单卡 | `src/client/pending-dock.tsx` · `PendingDockShell` / `DeadlineBadge` / `useDeadlineClock`；`src/client/permission-dock.tsx` · `PermissionDock`；`src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/index.tsx` · `conversation.input.dock` 注册 |
 | 重连重放 | `src/impl.ts` · `permissionRequestFrame` / `permissionReplayFrames` / `elicitationRequestFrame` / `elicitationReplayFrames`；`src/index.ts` · `/api/acp/stream` |

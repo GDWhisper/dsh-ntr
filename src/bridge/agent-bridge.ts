@@ -29,21 +29,23 @@ import { answerCodebuddyQuestion, codebuddyClientCapabilities, type AgentRequest
 import { buildPermissionAsk } from './permission-ask.ts'
 import {
   activeDrain,
-  chunkTextOf,
-  clearAmbientState,
-  codebuddyMetaOf,
   drainOf,
-  hasPendingBackgroundWork,
-  isRetiredAmbientId,
   markNotice,
   openDrainGeneration,
-  permissionToolName,
-  reviveAmbientId,
-  silenceWindowsOf,
   startDrain,
   touchDrain,
 } from './turn-stream.ts'
 import type { LiveSession } from './turn-stream.ts'
+import {
+  chunkTextOf,
+  clearAmbientState,
+  codebuddyMetaOf,
+  hasPendingBackgroundWork,
+  isRetiredAmbientId,
+  permissionToolName,
+  reviveAmbientId,
+  silenceWindowsOf,
+} from './turn-facts.ts'
 import { assertLifecycle, beginTurnSlot, freshSessionFacts, hasPromptSlot, isSettling, lifecycleOf, markClosed, markLive, markParked, openTurnSlot, releasePromptSlot, settleTurnSlot } from './session-lifecycle.ts'
 import { applyDerivedSessionUpdate, permissionAskReason, snapshot } from './shape.ts'
 import { mergeSessionMcpContext, prepareRootInteropMcp, resolveSessionMcp, toAcpMcpServers, type InteropMcpLiveTarget, type SessionMcpLiveContext } from './mcp.ts'

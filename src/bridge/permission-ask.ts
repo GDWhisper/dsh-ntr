@@ -25,7 +25,7 @@ import type {
   AcpAgentDef, PermissionOptionView, PermissionQuestionView, PermissionTimeoutMode, QuestionTimeoutMode,
 } from '../protocol.ts'
 import type { ExpiredAskInput } from './expired-ask.ts'
-import { permissionToolName } from './turn-stream.ts'
+import { permissionToolName } from './turn-facts.ts'
 import { permissionAskReason } from './shape.ts'
 import { questionAskKindOf, questionFormOf } from './question-ask.ts'
 

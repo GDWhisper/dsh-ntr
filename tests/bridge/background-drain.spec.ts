@@ -21,7 +21,7 @@ import {
   stopDrain,
 } from '../../src/bridge/drain-record.ts'
 import { persistedChatSession, snapshot } from '../../src/bridge/shape.ts'
-import { clearAmbientState } from '../../src/bridge/turn-stream.ts'
+import { clearAmbientState } from '../../src/bridge/turn-facts.ts'
 import { def, hostLoopTurn, settleTranscript } from './harness.ts'
 
 /**

@@ -31,7 +31,8 @@ import {
   BACKGROUND_REPORT_SOURCE,
   BACKGROUND_WAKE_TEXT,
 } from './registries.ts'
-import { activeDrain, chunkTextOf, codebuddyMetaOf, isConsumedDrain, retireAmbientId, stopDrain } from './turn-stream.ts'
+import { activeDrain, isConsumedDrain, stopDrain } from './turn-stream.ts'
+import { chunkTextOf, codebuddyMetaOf, retireAmbientId } from './turn-facts.ts'
 import type { LiveSession } from './turn-stream.ts'
 import type { BackgroundDispatch, BackgroundReport, DshAgentLike, SubagentCatalogReporter } from './types.ts'
 import { subagentDispatchDeclaresIdentity, subagentDispatchLabel } from './shape.ts'

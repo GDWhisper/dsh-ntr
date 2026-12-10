@@ -12,7 +12,7 @@ import {
 import { OpenCodeLateOutputService } from '../src/bridge/opencode-late-output.ts'
 import { createDrainLedger } from '../src/bridge/drain-record.ts'
 import { DEFAULT_BRIDGE_TUNING } from '../src/bridge/tuning.ts'
-import { clearAmbientState, hasPendingBackgroundWork } from '../src/bridge/turn-stream.ts'
+import { clearAmbientState, hasPendingBackgroundWork } from '../src/bridge/turn-facts.ts'
 import type { BridgeTuning } from '../src/bridge/types.ts'
 import { Transcript } from '../src/impl.ts'
 import type { AcpAgentDef } from '../src/protocol.ts'

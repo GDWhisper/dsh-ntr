@@ -29,7 +29,7 @@ import type {
 import { APPROVAL_ANSWER_RETRY_MS } from './agent-bridge-limits.ts'
 import type { AgentRequest } from './codebuddy-ask.ts'
 import { deliverStructuredAnswer, toolCallIdOf } from './codebuddy-ask.ts'
-import { permissionToolName } from './turn-stream.ts'
+import { permissionToolName } from './turn-facts.ts'
 import type { LiveSession } from './turn-stream.ts'
 
 /** What an expiry announcement needs from the bridge that owns the ask. */

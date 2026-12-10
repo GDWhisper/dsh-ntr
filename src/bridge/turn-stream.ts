@@ -11,527 +11,54 @@ import {
   isFinalToolCallStatus,
   updateContentToText,
   type AcpToolCallSnapshot,
-  type AcpTurnUsage,
   type Transcript,
 } from '../impl.ts'
-import type { AcpEvent, PermissionOutcome, StreamChunk } from '../protocol.ts'
-import { MIN_BURST_MS, TurnTpsTracker } from '../tps.ts'
+import type { AcpEvent, StreamChunk } from '../protocol.ts'
 import { TurnUsageLedger } from './turn-usage-ledger.ts'
 import { BACKGROUND_REPORT_MAX, recordAcpToolOutput, releaseAllToolOutputWaiters } from './registries.ts'
-import type { BackgroundDispatch, BackgroundReport, BridgeTuning } from './types.ts'
 import { AsyncQueue } from './async-queue.ts'
 // Type-only edge into the manager; erased completely at runtime, so the
 // manager → controller value import stays acyclic.
 import type { BridgeManager } from './manager.ts'
 import type { LiveSession } from './live-session.ts'
 import { releasePromptSlot } from './session-lifecycle.ts'
-import { activeDrain, clearNotices, drainOf, hasRecentRetiredDrain, isConsumedDrain, isRetiredDrain, markNotice, openDrainGeneration, retireDrain, reviveDrain, startDrain, stopDrain, touchDrain, type DrainDelivery } from './drain-record.ts'
+import { activeDrain, drainOf, isConsumedDrain, markNotice, openDrainGeneration, startDrain, stopDrain, touchDrain } from './drain-record.ts'
 import { ReplayEchoGuard, isTextualContent } from './agy-echo-guard.ts'
 import { expiredChatLine, permissionChatLine } from './expired-ask.ts'
+import {
+  KNOWN_TOOL_CALL_MAX,
+  chunkTextOf,
+  codebuddyMetaOf,
+  isAmbientOwned,
+  isRetiredAmbientId,
+  retireAmbientId,
+  reviveAmbientId,
+} from './turn-facts.ts'
+import type { SegmentFinishReason, SegmentState, TurnSettle } from './turn-segment.ts'
+import { AmbientWaitService } from './ambient-wait.ts'
+import { BackgroundHoldService } from './background-hold.ts'
+import { TurnBurstMeter } from './turn-burst.ts'
+export {
+  KNOWN_TOOL_CALL_MAX,
+  RETIRED_AMBIENT_RECENT_MIN_MS,
+  chunkTextOf,
+  clearAmbientState,
+  codebuddyMetaOf,
+  dispatchWithinWindows,
+  expireAmbientDrain,
+  hasPendingBackgroundWork,
+  hasRecentRetiredAmbient,
+  isRetiredAmbientId,
+  permissionToolName,
+  retireAmbientId,
+  reviveAmbientId,
+  silenceWindowsOf,
+} from './turn-facts.ts'
 export { activeDrain, drainOf, isConsumedDrain, markNotice, openDrainGeneration, startDrain, stopDrain, touchDrain }
 
 export type { LiveSession } from './live-session.ts'
 
-/**
- * The CodeBuddy `_meta` facts this bridge reads, when the object carries them.
- *
- * CodeBuddy runs "background drains": a sub-agent completion notice starts a
- * turn the client never prompted, announced by a `session_info_update` whose
- * `_meta["codebuddy.ai/unsolicitedTurn"]` names the run. Every update of that
- * run then carries `_meta["codebuddy.ai/requestId"]`, and a `session/prompt`
- * answered instantly (with no `codebuddy.ai/conversationRequestId` on the
- * RESPONSE) had its message folded into the drain — the real answer streams
- * afterwards, under the drain's request id.
- *
- * The same run also explains a DETACHED WORKER: `_meta["codebuddy.ai/toolName"]`
- * names the `Agent` call that dispatched it, the call is re-sent with
- * `_meta["codebuddy.ai/isBackground"] = true` once the worker runs off-turn, and
- * every update the worker emits carries
- * `_meta["codebuddy.ai/parentToolCallId"]` naming that call. Those updates are
- * the worker's own turn — they belong in the transcript, not in the session's
- * assistant message. The completion of the dispatch call itself carries NO
- * `_meta` at all, so a known call's status is read from its id.
- *
- * No other agent sends these keys: an object without them yields `undefined`,
- * so every existing path is untouched. Values are only read when they have the
- * declared shape (never guessed from a message body).
- */
-interface CodebuddyMeta {
-  /** The run this update belongs to. */
-  requestId?: string
-  /** Set on the `session_info_update` that STARTS a background turn. */
-  unsolicitedTurn?: { requestId: string; reason?: string }
-  /** The agent's own phase heartbeat (`{ phase }`), a liveness tick. */
-  agentPhase?: { phase: string }
-  /** Set on a `session/prompt` RESPONSE that really queued a conversation turn. */
-  conversationRequestId?: string
-  /**
-   * The tool a `tool_call` names, when the agent omits `title`. `Agent` (or
-   * `Task`) means the call DISPATCHED a detached worker: the call stays in
-   * progress while the worker runs on its own.
-   */
-  toolName?: string
-  /**
-   * Set on every update a DETACHED WORKER emits (prose, tools, its report):
-   * it names the `Agent` tool call that dispatched the worker. Such an update
-   * belongs to the worker's own turn, never to this session's answer.
-   */
-  parentToolCallId?: string
-  /**
-   * Set on the dispatch call RE-SENT after the worker started
-   * (`codebuddy.ai/isBackground: true`): the call handed its work to a worker
-   * that keeps running off-turn, which is the structural "detached" signal.
-   * The first send of the same call does not carry it.
-   */
-  isBackground?: boolean
-  /** `codebuddy.ai/isSubagent` — the same re-send declares the worker a sub-agent. */
-  isSubagent?: boolean
-  /**
-   * `codebuddy.ai/subagentType` / `codebuddy.ai/description` /
-   * `codebuddy.ai/memberName` — the worker's identity. CodeBuddy omits the
-   * dispatch call's `rawInput` on its first send (repl display), so these meta
-   * keys are the ONLY place the assigned role and task line can be read.
-   */
-  subagentType?: string
-  subagentDescription?: string
-  subagentName?: string
-  /**
-   * `_meta["codebuddy.ai"] = { mode: "history", offset }` — the agent's own
-   * marker on every update it REPLAYS during `session/load` (captured on the
-   * wire). A replayed dispatch is history, not live work: it must not create
-   * or move a lifecycle record.
-   */
-  historyReplay?: boolean
-}
-
-/** Read the CodeBuddy `_meta` keys off an update or a `{ _meta }` wrapper. */
-export function codebuddyMetaOf(source: unknown): CodebuddyMeta | undefined {
-  if (typeof source !== 'object' || source === null) return undefined
-  const row = source as Record<string, unknown>
-  const rawMeta = row._meta
-  if (typeof rawMeta !== 'object' || rawMeta === null) return undefined
-  const meta = rawMeta as Record<string, unknown>
-  const out: CodebuddyMeta = {}
-  const requestId = meta['codebuddy.ai/requestId']
-  if (typeof requestId === 'string' && requestId !== '') out.requestId = requestId
-  const conversationRequestId = meta['codebuddy.ai/conversationRequestId']
-  if (typeof conversationRequestId === 'string' && conversationRequestId !== '') {
-    out.conversationRequestId = conversationRequestId
-  }
-  const toolName = meta['codebuddy.ai/toolName']
-  if (typeof toolName === 'string' && toolName !== '') out.toolName = toolName
-  const parentToolCallId = meta['codebuddy.ai/parentToolCallId']
-  if (typeof parentToolCallId === 'string' && parentToolCallId !== '') out.parentToolCallId = parentToolCallId
-  // Booleans, read as booleans only: a string "true" is not the declared shape
-  // and guessing from it would make another agent's unrelated key look detached.
-  if (meta['codebuddy.ai/isBackground'] === true) out.isBackground = true
-  if (meta['codebuddy.ai/isSubagent'] === true) out.isSubagent = true
-  const subagentType = meta['codebuddy.ai/subagentType']
-  if (typeof subagentType === 'string' && subagentType !== '') out.subagentType = subagentType
-  const subagentDescription = meta['codebuddy.ai/description']
-  if (typeof subagentDescription === 'string' && subagentDescription !== '') {
-    out.subagentDescription = subagentDescription
-  }
-  const subagentName = meta['codebuddy.ai/memberName']
-  if (typeof subagentName === 'string' && subagentName !== '') out.subagentName = subagentName
-  const unsolicited = meta['codebuddy.ai/unsolicitedTurn']
-  if (typeof unsolicited === 'object' && unsolicited !== null) {
-    const run = unsolicited as Record<string, unknown>
-    if (typeof run.requestId === 'string' && run.requestId !== '') {
-      out.unsolicitedTurn = {
-        requestId: run.requestId,
-        ...(typeof run.reason === 'string' && run.reason !== '' ? { reason: run.reason } : {}),
-      }
-    }
-  }
-  const phase = meta['codebuddy.ai/agentPhase']
-  if (typeof phase === 'object' && phase !== null) {
-    const tick = phase as Record<string, unknown>
-    if (typeof tick.phase === 'string' && tick.phase !== '') out.agentPhase = { phase: tick.phase }
-  }
-  const history = meta['codebuddy.ai']
-  if (typeof history === 'object' && history !== null && (history as Record<string, unknown>).mode === 'history') {
-    out.historyReplay = true
-  }
-  return Object.keys(out).length === 0 ? undefined : out
-}
-
-/**
- * Remember a background drain this session stopped waiting on. A quiet close
- * drops the drain record (so an ordinary next turn is not held open for it),
- * but the run may revive afterwards; keeping its id lets every later update be
- * recognized as the drain's (`isRetiredAmbientId`) instead of being adopted as
- * the next turn's own. Bounded, oldest first — an id this far back names a run
- * no late update can plausibly still carry. Re-retiring an id refreshes its
- * timestamp and moves it to the end.
- *
- * `delivery` says WHO delivered the answer (see `DrainDelivery`): `'none'` =
- * nothing was delivered, `'turn'` = a user turn folded it, `'wake'` = an idle
- * wake handed it to the chat plane. Required, not defaulted: an omitted
- * argument must never silently consume, and TypeScript rejects an explicit
- * `undefined` only when there is no default to swallow it.
- */
-export function retireAmbientId(session: LiveSession, requestId: string, delivery: DrainDelivery): void {
-  session.drains = retireDrain(session.drains, requestId, Date.now(), delivery)
-}
-
-/** Whether this request id names a drain the session already stopped waiting on. */
-export function isRetiredAmbientId(session: LiveSession, requestId: string | undefined): boolean {
-  return isRetiredDrain(session.drains, requestId)
-}
-
-/**
- * Whether the session retired a drain recently enough that a prompt answered
- * with no ambient record and no conversation id may have been folded into it.
- * A quiet close is only evidence WE stopped waiting, so the next instant
- * answer is ambiguous; past this horizon the drain is treated as gone and the
- * ordinary zero-output warning applies.
- */
-export function hasRecentRetiredAmbient(session: LiveSession, withinMs: number): boolean {
-  return hasRecentRetiredDrain(session.drains, withinMs)
-}
-
-/**
- * Work that OUTLIVES a closed turn: a detached worker that is alive (inside an
- * open tool call, or recently active), or a background drain that spoke within
- * the staleness window. Both must pin the process — an idle release would kill
- * the agent out from under them. The two-tier dispatch rule is
- * {@link dispatchWithinWindows}, shared verbatim with the agy subagent poll.
- */
-export function hasPendingBackgroundWork(
-  session: LiveSession,
-  ambientStaleMs: number,
-  dispatchSilenceMs: number,
-  openToolCeilingMs: number,
-): boolean {
-  const dispatches = session.backgroundDispatches
-  if (dispatches !== undefined) {
-    for (const dispatch of dispatches.values()) {
-      if (dispatch.terminal !== undefined) continue
-      if (dispatchWithinWindows(dispatch, dispatchSilenceMs, openToolCeilingMs, Date.now())) return true
-    }
-  }
-  // Observational subagent adapters (agy, OpenCode, …): pin within silence windows.
-  const now = Date.now()
-  const facts = session.subagentFacts
-  if (facts !== undefined) {
-    for (const map of facts.values()) {
-      for (const d of map.values()) {
-        if (d.terminal === undefined && dispatchWithinWindows(d, dispatchSilenceMs, openToolCeilingMs, now)) return true
-      }
-    }
-  }
-  const shells = session.backgroundShells
-  if (shells !== undefined) {
-    for (const startedAt of shells.values()) {
-      if (now - startedAt <= dispatchSilenceMs) return true
-    }
-  }
-  if (session.backgroundBusyAt !== undefined && now - session.backgroundBusyAt <= ambientStaleMs) return true
-  const report = session.backgroundReport
-  if (report !== undefined && report.requestId === undefined && !report.delivered) {
-    if (report.openToolCalls.size > 0
-      ? (openToolCeilingMs <= 0 || now - report.firstAt <= openToolCeilingMs)
-      : (now - report.lastAt <= ambientStaleMs)) {
-      return true
-    }
-  }
-  return (activeDrain(session.drains)?.lastActivityAt ?? Number.NEGATIVE_INFINITY) >= now - ambientStaleMs
-}
-
-/**
- * When the LATEST still-open worker tool call opened, if any. The newest one
- * decides: one call may have outlived the ceiling while a sibling started
- * later and is still perfectly alive. Internal to {@link dispatchWithinWindows}
- * — the agy subagent poll's open TOOL STEPS use the same table shape through
- * that shared rule, never this helper directly.
- */
-function latestOpenWorkerTool(dispatch: BackgroundDispatch): number | undefined {
-  const open = dispatch.openWorkerToolCalls
-  if (open === undefined || open.size === 0) return undefined
-  let latest = Number.NEGATIVE_INFINITY
-  for (const at of open.values()) {
-    if (at > latest) latest = at
-  }
-  return latest
-}
-
-/**
- * The two-tier silence rule for ONE non-terminal dispatch, shared by the idle
- * clock (`hasPendingBackgroundWork`, CodeBuddy and agy maps) and the agy
- * subagent poll so the two can never drift. An OPEN worker tool call outranks
- * silence (a long build reports nothing for tens of minutes): any open call
- * inside `ceilingMs` proves life (`0` = no ceiling); past it plain recency
- * decides — without some bound a never-reporting worker pins the process forever.
- */
-export function dispatchWithinWindows(dispatch: BackgroundDispatch, silenceMs: number, ceilingMs: number, now: number): boolean {
-  const openSince = latestOpenWorkerTool(dispatch)
-  if (openSince !== undefined && (ceilingMs <= 0 || now - openSince <= ceilingMs)) return true
-  return now - dispatch.lastActivityAt <= silenceMs
-}
-
-/**
- * The idle clock's two-tier silence windows derived from ONE tuning object:
- * the tool tier when set (`0` falls back to the plain tier) plus the open-tool
- * ceiling. `AgentBridge` and the agy poll wiring both read this so the key
- * selection can never drift between the idle clock and the poll.
- */
-export function silenceWindowsOf(tuning: Required<BridgeTuning>): { silenceMs: number; openToolCeilingMs: number } {
-  return {
-    silenceMs: tuning.backgroundTaskToolMs > 0 ? tuning.backgroundTaskToolMs : tuning.backgroundTaskMaxMs,
-    openToolCeilingMs: tuning.backgroundOpenToolCeilingMs,
-  }
-}
-
-/**
- * The retired drain spoke again (an update or a re-announcement carried its
- * id): it is alive, not retired, so the next prompt folded into it is
- * recognised as steered and its text can reach the user's turn. Only while the
- * id stays retired does its text remain transcript-only.
- */
-export function reviveAmbientId(session: LiveSession, requestId: string): void {
-  reviveDrain(session.drains, requestId)
-}
-
-/** Retire a stale drain, then forget its record and notice de-dupe. */
-export function expireAmbientDrain(session: LiveSession): void {
-  const stale = activeDrain(session.drains)
-  if (stale === undefined) return
-  retireAmbientId(session, stale.requestId, 'none')
-  stopDrain(session.drains, stale.requestId)
-  if (session.drains !== undefined) session.drains = clearNotices(session.drains)
-}
-
-/**
- * Forget every background-drain trace a session carried. Called at each
- * lifecycle boundary (close / release / resume / force reset): a fresh
- * agent-side state neither inherits a stale drain nor the ids of drains that
- * belonged to the old one.
- *
- * The transient rate-limit refusal goes the same way: the next process either
- * answers normally (clearing it on its own) or refuses again with its own
- * detail, and a quota recorded against the OLD process must not outlive it.
- */
-export function clearAmbientState(session: LiveSession): void {
-  if (session.backgroundReport?.timer !== undefined) clearTimeout(session.backgroundReport.timer)
-  session.backgroundReport = undefined
-  session.backgroundShells?.clear()
-  session.backgroundBusyAt = undefined
-  session.drains = undefined
-  session.quotaRefusal = undefined
-  // The Antigravity late-output state is transient too: a replay record only
-  // speaks for the prompt that delivered it, and a watch must not outlive the
-  // session it observes (the transcript writer is the agent process). The
-  // subagent transcript poll stops on the same boundary for the same reason.
-  session.lateEcho = undefined
-  session.pendingLateEcho = undefined
-  session.turnToolCalls?.clear()
-  session.knownToolCalls?.clear()
-  const stopLateWatch = session.stopLateWatch
-  session.stopLateWatch = undefined
-  stopLateWatch?.()
-  const stops = [...(session.stopFactPolls?.values() ?? [])]
-  session.stopFactPolls?.clear()
-  for (const stop of stops) stop()
-}
-
-/**
- * The closing line of a turn the agent deferred to its OWN background run: the
- * answer exists, but in the ACP transcript view rather than in this bubble.
- * Shared by the ambient wait and the detached-worker hold, so both say the
- * same thing in the same words.
- */
-function backgroundDeferralLine(agentId: string): string {
-  return `\n[dsh-ntr] agent "${agentId}" deferred this turn to a background task run; its output is in the ACP transcript view. Send again after the background run finishes.\n`
-}
-
-/** Human-facing identity of an ACP tool call (the approval headline). */
-/**
- * Human-facing name of the tool an ask is about, for the chat line and the
- * timeout notice.
- *
- * The ACP `toolCall.title` is the declared field, but it is OPTIONAL and real
- * agents omit it: codebuddy puts the name in `_meta["codebuddy.ai/toolName"]`
- * (observed live — without the fallback the notice reads `for "tool call"`,
- * which tells the human nothing about what they missed). So read `title` first,
- * then any `_meta` key whose last segment is `toolName`, then the standard
- * `kind`, and only then give up with the generic phrase. Nothing is invented:
- * every step reads a key the agent itself declared.
- */
-export function permissionToolName(toolCall: unknown): string {
-  const row = (typeof toolCall === 'object' && toolCall !== null ? toolCall : {}) as Record<string, unknown>
-  if (typeof row.title === 'string' && row.title !== '') return row.title
-  const meta = (typeof row._meta === 'object' && row._meta !== null ? row._meta : {}) as Record<string, unknown>
-  for (const [key, value] of Object.entries(meta)) {
-    const segment = key.split('/').at(-1) ?? key
-    if (segment.toLowerCase() === 'toolname' && typeof value === 'string' && value !== '') return value
-  }
-  if (typeof row.kind === 'string' && row.kind !== '') return row.kind
-  return 'tool call'
-}
-
 // ---- Segmented turn streaming ----
-
-/**
- * One driver step's stream: its own chunk queue and block state. A turn is
- * MANY segments when it carries tool calls — each segment ends where a tool
- * card should sit as the LAST block of the settled assistant message, so the
- * host loop executes the card between two assistant messages exactly like a
- * native multi-step turn (see docs/acp-convergence.md §1.7).
- */
-interface SegmentState {
-  queue: AsyncQueue<StreamChunk>
-  /** Block index within THIS segment (the host accumulator is per-stream-call). */
-  index: number
-  activeType: 'reasoning' | 'text' | 'tool-call' | null
-  activeText: string
-  /** Streaming stripper for CodeBuddy's compaction envelope (message chunks only). */
-  envelope?: CompactionEnvelopeFilter
-  /** UTF-16 units of this segment's text and reasoning chunks (the usage estimate). */
-  outputChars: number
-  /** The open tool-call block's snapshot, while `activeType === 'tool-call'`. */
-  activeToolCall: AcpToolCallSnapshot | undefined
-  /** Whether this segment opened at least one tool-call block. */
-  hasCard: boolean
-  /**
-   * The segment belongs to an ambient wait: the agent folded our prompt into a
-   * background drain it started itself. Tool traffic is recorded (so the
-   * transcript and any parked tool-output waiter get it) but opens NO card —
-   * a card would make the host loop execute a tool for a turn whose answer has
-   * not even started streaming yet.
-   */
-  ambient: boolean
-  /**
-   * Whether this segment's open card was settled early (see
-   * `settleOpenCard`), and the `argsRaw` snapshot last sent in `block-end`.
-   * Later restatements refresh `block-end` on a throttled window so the host's
-   * preparing row stays current without emitting post-seal deltas.
-   */
-  cardSettled: boolean
-  settledArgsRaw: string
-  finished: boolean
-}
-
-/** How one segment's stream ends, in `StreamChunk.finish` terms. */
-type SegmentFinishReason =
-  | { kind: 'stop' }
-  | { kind: 'aborted'; failure?: { message: string; code: string } }
-  | { kind: 'error'; failure?: { message: string; code: string } }
-
-/** Why a turn ended, as seen by {@link TurnStreamController.settle}. */
-type TurnSettle =
-  | { kind: 'stop'; stopReason: string; refusal?: string; usage?: AcpTurnUsage }
-  | { kind: 'cancelled'; usage?: AcpTurnUsage }
-  | { kind: 'error'; message: string; code?: string; errorKind?: 'quota' }
-
-/** How often a running turn's live burst aggregate is pushed to the browser. */
-const TPS_PUSH_INTERVAL_MS = 1000
-
-/**
- * Bounds on the updates withheld while a turn's own request id is still
- * unknown (see `TurnStreamController.bufferAmbientUpdate`). The buffer exists
- * only for the response window of one prompt, but a chatty drain could stream
- * for a while inside it; over the bound the OLDEST entries are dropped — the
- * transcript still has every one of them.
- */
-const PENDING_AMBIENT_MAX_ENTRIES = 200
-const PENDING_AMBIENT_MAX_CHARS = 64 * 1024
-
-/**
- * Bound on {@link LiveSession.knownToolCalls}: the ids only exist to recognise
- * a replayed card, and an id older than this many completed turns is no longer
- * plausible. Oldest evicted first.
- */
-export const KNOWN_TOOL_CALL_MAX = 512
-
-/**
- * Floor for the "recently retired" lookback the zero-output fallback uses
- * (twice `ambientQuietMs`). Only test-sized quiet windows fall below it; a
- * production window (10s) always wins. Without the floor a 250ms quiet window
- * would leave a 500ms lookback, too tight to survive a loaded CI scheduler
- * between one turn ending and the next prompt's response.
- */
-export const RETIRED_AMBIENT_RECENT_MIN_MS = 1_000
-
-/** One ambient wait's clocks and the stop reason it will close the turn with. */
-interface AmbientWait {
-  /** The drain's request id: the turn is waiting on this run, not on its own. */
-  requestId: string
-  quietTimer: ReturnType<typeof setTimeout>
-  hardTimer: ReturnType<typeof setTimeout>
-  /** The stop reason the agent's `session/prompt` response carried. */
-  stopReason: string
-  /**
-   * Whether the CEILING closed this wait (the drain was still ticking) rather
-   * than silence. A hard ending must keep the session's drain record: the next
-   * prompt may be folded into the same run, and it is still alive.
-   */
-  hard?: boolean
-}
-
-/** An update withheld from the segment until the turn's own request id is known. */
-interface PendingAmbientUpdate {
-  seq: number
-  update: Record<string, unknown>
-  /** `JSON.stringify(update).length`, kept so eviction need not re-serialize. */
-  chars: number
-}
-
-/**
- * A turn held open for the detached worker its `Agent` call dispatched.
- *
- * Two phases, because their liveness signals differ:
- * - `worker`: at least one worker runs off-turn and may be silent for tens of
- *   seconds between model calls — its clock is a SILENCE window
- *   ({@link BridgeTuning.backgroundTaskMaxMs}) pushed out by every dispatch /
- *   worker update, plus an optional whole-hold ceiling
- *   ({@link BridgeTuning.backgroundTaskCeilingMs}). It ends when EVERY known
- *   dispatch reported (completed / failed); a drain announcement is recorded
- *   meanwhile but arms no clock.
- * - `drain`: every dispatch reported and the background turn that carries
- *   their report is (or is about to start) — the existing ambient windows
- *   apply (`ambientQuietMs` quiet, reset by every update; `ambientMaxMs`
- *   ceiling from the switch).
- */
-interface BackgroundHold {
-  /** The stop reason the prompt RESPONSE carried (what the turn closes with). */
-  stopReason: string
-  /** The run this hold currently waits on: the response's id or the last announcement. */
-  requestId?: string
-  /**
-   * Every drain id this hold may fold text from: the response's
-   * `conversationRequestId` / `requestId` plus every announced id. A run
-   * announced before the response may name a different id than the response —
-   * both are this turn's answer, and anything else stays background noise.
-   */
-  acceptedIds: Set<string>
-  phase: 'worker' | 'drain'
-  /**
-   * Agent MESSAGE text folded into this hold. The parent's interim
-   * acknowledgement ("已派…") landed before the hold and is not the drained
-   * run's answer: a hold that never received that answer must still say where
-   * it will appear.
-   */
-  answerChars: number
-  /**
-   * The transcript head when the hold began. Text at or below it arrived
-   * before the hold — a parked hold replays the parent's ack from there — so
-   * it is not counted in {@link answerChars}; the drain updates withheld for
-   * the response are the exception and are counted explicitly when flushed.
-   */
-  floorSeq: number
-  quietTimer?: ReturnType<typeof setTimeout>
-  hardTimer?: ReturnType<typeof setTimeout>
-  /** Absolute whole-hold ceiling; absent when the tuning disables it (0). */
-  ceilingTimer?: ReturnType<typeof setTimeout>  /**
-   * The bounded wait for a driver step to speak into. Only while the hold is
-   * PARKED (`pendingBackgroundHold`): the response landed between steps, and
-   * the host is expected to open the continuation step for the Agent card.
-   */
-  graceTimer?: ReturnType<typeof setTimeout>
-  /** Whether the run's ids were already released (a close, cancel or teardown). */
-  retired: boolean
-}
 
 /**
  * How long a card-bearing segment waits for the agent to stop disclosing the
@@ -629,25 +156,6 @@ export class TurnStreamController {
    */
   private turnRequestId?: string
   /**
-   * Updates the session's background drain already streamed while this turn's
-   * OWN request id was still unknown. They are NOT folded on arrival: a drain
-   * tick could otherwise teach the turn the drain's id (`noteTurnRequestId`)
-   * and mix the drain's text into the user's answer. Withheld here until the
-   * response decides: a normal turn (response carries a conversation id)
-   * discards them — they were never this turn's answer; a steered turn flushes
-   * them into the segment, in order, once `awaitAmbient` marks it ambient.
-   */
-  private readonly pendingAmbientUpdates: PendingAmbientUpdate[] = []
-  private pendingAmbientChars = 0
-  /**
-   * Whether the bounded buffer dropped at least one update. The flush then
-   * says so in the conversation instead of silently losing the front of the
-   * drain's output (constraint 29: ACP payloads are never dropped silently).
-   */
-  private pendingAmbientTruncated = false
-  /** The ambient wait in progress, if the agent folded this prompt into a drain. */
-  private awaitingAmbient?: AmbientWait
-  /**
    * The prompt response named no conversation turn while a drain this session
    * retired RECENTLY may still be running without re-announcing. The turn still
    * settles at once (a drain record that no update revived is not waited on),
@@ -665,67 +173,17 @@ export class TurnStreamController {
    */
   private cardSettleTimer?: ReturnType<typeof setTimeout>
   private cursorSeq: number
-  /**
-   * Burst tracker for this turn, fed from the LIVE hub frames only. Segment
-   * replay must not touch it: every event is already counted once when it
-   * arrived, and replay would double the numerator and the gaps.
-   */
-  private readonly tps = new TurnTpsTracker()
   private readonly usageLedger = new TurnUsageLedger()
-  private tpsSeq: number
-  private lastTpsPushAt = 0
+  /** The turn's burst metric (live frames only; finalized before `turn/end`). */
+  private readonly burst: TurnBurstMeter
   /**
-   * The ambient quiet/ceiling windows, read once from the manager: they are
-   * deployment tuning, not per-tick facts, and small test values must be stable
-   * for the whole turn (see {@link BridgeTuning.ambientQuietMs} for the
-   * measured CodeBuddy tick cadence these defaults come from).
+   * The ambient wait (a prompt the agent folded into a drain it was already
+   * running) and the detached-worker hold (a turn kept open for the workers its
+   * `Agent` call dispatched). Both own their clocks and records; the controller
+   * keeps the segment, the fold and the single closing path.
    */
-  private readonly ambientTuning: { quietMs: number; maxMs: number }
-  /**
-   * Detached-worker records live on the SESSION, not on this turn: a worker
-   * that outlives the turn still reports, and the record has to move with it
-   * (see {@link LiveSession.backgroundDispatches}). The hold still waits for
-   * ALL of a turn's dispatches, but the map survives its controller.
-   */
-  private get dispatches(): Map<string, BackgroundDispatch> {
-    return this.session.backgroundDispatches ??= new Map()
-  }
-  /**
-   * The ids of dispatches THIS turn created. A hold may only wait for work the
-   * turn itself handed out: a completed worker of an EARLIER turn still sits
-   * in the session map, and waiting on it would hold an unrelated successor
-   * turn against a drain it does not own.
-   */
-  private readonly turnDispatchIds = new Set<string>()
-  /** The detached-worker hold in progress, once a segment carries it. */
-  private backgroundHold?: BackgroundHold
-  /**
-   * A hold parked because the prompt response landed while NO driver segment
-   * was open (the host is between steps, about to execute the Agent card). It
-   * begins when the next `startSegment` opens — or closes after a bounded
-   * grace so a host that never opens one does not hang the turn.
-   */
-  private pendingBackgroundHold?: BackgroundHold
-  /**
-   * The hold's own windows, read once at construction like the ambient pair:
-   * `taskMaxMs` is the worker phase's SHORT silence window, `toolMaxMs` its
-   * long tier while the worker's last known state is an open tool call,
-   * `ceilingMs` the optional whole-hold absolute bound (0 = none), `graceMs`
-   * the parked hold's bounded wait for a driver step (see
-   * {@link BridgeTuning.backgroundTaskMaxMs} /
-   * {@link BridgeTuning.backgroundTaskToolMs} /
-   * {@link BridgeTuning.backgroundTaskCeilingMs} /
-   * {@link BridgeTuning.backgroundParkedGraceMs}).
-   */
-  private readonly backgroundTuning: { taskMaxMs: number; toolMaxMs: number; ceilingMs: number; graceMs: number }
-  /**
-   * Tool calls FROM the worker's own turn (updates carrying
-   * `parentToolCallId`) that have not reported completed / failed. They are
-   * the long-tier evidence for the worker phase's silence window: a worker
-   * blocked inside one command is alive, not gone (see
-   * {@link BridgeTuning.backgroundTaskToolMs}).
-   */
-  private readonly workerToolCalls = new Set<string>()
+  private readonly ambient: AmbientWaitService
+  private readonly background: BackgroundHoldService
   /**
    * When this controller was built. Only a drain announced AFTER this moment
    * may be adopted by the hold: an `ambient` record that predates the turn is
@@ -747,11 +205,35 @@ export class TurnStreamController {
   ) {
     this.turnSeqAtStart = session.turnSeq
     this.cursorSeq = session.transcript.head
-    this.tpsSeq = session.transcript.head
     this.constructedAt = Date.now()
     this.echoGuard = new ReplayEchoGuard(session, this.constructedAt)
-    this.ambientTuning = manager.ambientTuning
-    this.backgroundTuning = manager.backgroundTuning
+    this.ambient = new AmbientWaitService({
+      session,
+      segment: () => this.segment,
+      canStartWait: () => !this.settled && !this.disposed,
+      endTurn: () => this.endTurn(),
+      sawVisibleText: () => this.sawVisibleText,
+      closeTurn: (outcome, options) => this.closeTurn(outcome, options),
+      fold: (seg, update, seq) => this.foldInto(seg, update, seq),
+      emitProse: (seg, type, text) => this.emitProse(seg, type, text),
+    }, manager.ambientTuning)
+    this.background = new BackgroundHoldService({
+      session,
+      segment: () => this.segment,
+      canOpenHold: () => !this.settled && !this.disposed && !this.closedTurn && !this.stale,
+      endTurn: () => this.endTurn(),
+      closeTurn: (outcome, options) => this.closeTurn(outcome, options),
+      terminalizeDispatches: ids => this.manager.terminalizeSessionDispatches(session, 'unknown', ids),
+      notice: line => this.hub.broadcast({ type: 'agent/notice', agentId: session.agentId, level: 'info', text: line.trim() }),
+      fold: (seg, update, seq) => this.foldInto(seg, update, seq),
+      emitProse: (seg, type, text) => this.emitProse(seg, type, text),
+    }, this.ambient, manager.backgroundTuning, manager.ambientTuning, this.constructedAt)
+    this.burst = new TurnBurstMeter({
+      session,
+      turnId,
+      broadcast: frame => this.hub.broadcast(frame),
+      noteBurst: (outputTokens, burstMs) => this.manager.noteSessionBurst(session, outputTokens, burstMs),
+    }, session.transcript.head)
     this.unsubscribe = hub.subscribe(event => this.onEvent(event))
   }
 
@@ -814,9 +296,7 @@ export class TurnStreamController {
       // suppresses its cards for the same reason, and a PARKED hold must
       // suppress from the first replayed update on — the drain's TaskOutput
       // arrives in exactly that step.
-      ambient: this.awaitingAmbient !== undefined
-        || this.backgroundHold !== undefined
-        || this.pendingBackgroundHold !== undefined,
+      ambient: this.ambient.waiting || this.background.hasHold(),
       cardSettled: false,
       settledArgsRaw: '',
       finished: false,
@@ -833,7 +313,7 @@ export class TurnStreamController {
         this.cursorSeq = entry.seq
         continue
       }
-      if (!seg.ambient && this.turnRequestId === undefined && this.isAmbientOwned(update)) {
+      if (!seg.ambient && this.turnRequestId === undefined && isAmbientOwned(this.session, update)) {
         this.recordWithoutSegment(update)
         this.cursorSeq = entry.seq
         continue
@@ -847,11 +327,10 @@ export class TurnStreamController {
       const lines = this.pendingProse.splice(0, this.pendingProse.length).join('')
       this.emitProse(seg, 'reasoning', lines)
     }
-    const parkedHold = this.pendingBackgroundHold
-    if (parkedHold !== undefined && !seg.finished) {
+    if (!seg.finished) {
       // The host opened the continuation step for the Agent card: the hold
       // finally has a driver step to speak the drain's answer into.
-      this.adoptBackgroundHold(seg, parkedHold)
+      this.background.adoptParked(seg)
     }
     if (this.settled) this.finishAfterSettle(seg)
     return seg
@@ -873,58 +352,6 @@ export class TurnStreamController {
   }
 
   /**
-   * Keep the turn open for a background drain the agent folded our prompt into.
-   *
-   * THE SHAPE: the agent answered `session/prompt` at once (CodeBuddy returns
-   * `end_turn` in ~14ms when it merges the message into a drain it is already
-   * running) and the real answer streams afterwards under the DRAIN's request
-   * id. Closing on the response would cut the turn before its text exists —
-   * which is exactly the bug this state exists for. So:
-   *
-   * - the agent-side prompt slot is released (`endTurn`: the response HAS
-   *   landed) but the turn is NOT settled: `settled` means "the turn is over",
-   *   and it is not — no `turn/end`, no `running = false`, no segment close;
-   * - the segment keeps folding the session's updates, with cards suppressed
-   *   (see `SegmentState.ambient`): the host must not execute a background
-   *   tool for a turn whose answer has not begun;
-   * - any update on the session resets the quiet clock, and the drain's end is
-   *   its silence (a `session_end` is rejected by the SDK's schema and never
-   *   reaches us — never wait for one); a hard ceiling closes what never ends.
-   */
-  awaitAmbient(requestId: string, stopReason: string): void {
-    if (this.settled || this.disposed || this.awaitingAmbient !== undefined) return
-    const seg = this.segment
-    if (seg === undefined || seg.finished) {
-      // No live driver step to speak into: nothing can be folded, so close the
-      // turn the ordinary way rather than holding state that renders nothing.
-      this.clearPendingAmbient()
-      this.settle({ kind: 'stop', stopReason })
-      return
-    }
-    seg.ambient = true
-    // The response landed: the agent no longer holds a prompt for this turn.
-    this.endTurn()
-    // The drain may have spoken BEFORE the response was judged. Those updates
-    // were withheld while this turn's own request id was unknowable (see
-    // `pendingAmbientUpdates`); the turn IS the drain, so they are its answer —
-    // folded in arrival order, now that `seg.ambient` suppresses their cards.
-    this.flushPendingAmbient(seg)
-    if (seg.finished) {
-      this.settle({ kind: 'stop', stopReason })
-      return
-    }
-    const wait: AmbientWait = {
-      requestId,
-      quietTimer: setTimeout(() => { this.onAmbientQuiet(wait) }, this.ambientTuning.quietMs),
-      hardTimer: setTimeout(() => { this.onAmbientHard(wait) }, this.ambientTuning.maxMs),
-      stopReason,
-    }
-    wait.quietTimer.unref?.()
-    wait.hardTimer.unref?.()
-    this.awaitingAmbient = wait
-  }
-
-  /**
    * The prompt response named no conversation turn while a drain the session
    * retired recently may still be running (and did not re-announce): the turn
    * cannot be held open, but a zero-output report must not blame the agent.
@@ -934,583 +361,52 @@ export class TurnStreamController {
     this.recentRetiredDrain = true
   }
 
-  /**
-   * Whether the prompt response should keep this turn open for a detached
-   * worker.
-   *
-   * With `backgroundHoldWorkerPhase` (a deployment tuning key) the answer is
-   * whenever any dispatch is still running OR a detached one already reported
-   * and left its drain pending. Without it, a RUNNING worker does not hold the
-   * turn: the user keeps talking while it runs, and its report lands in the
-   * transcript / NTR view. Only the short last window — every dispatch reported
-   * and a detached one emitted worker updates, so the drain carrying the report
-   * is imminent — is held.
-   *
-   * A synchronous `Agent` / `Task` call (completed, never declared
-   * `isBackground`) matches neither and closes normally.
-   */
-  detachedHoldWanted(holdWorkerPhase: boolean): boolean {
-    let drainPending = false
-    for (const toolCallId of this.turnDispatchIds) {
-      const dispatch = this.dispatches.get(toolCallId)
-      if (dispatch === undefined) continue
-      if (!dispatch.completed) {
-        if (!holdWorkerPhase) return false
-        return true
-      }
-      if (dispatch.detached && dispatch.sawWorkerUpdate) drainPending = true
-    }
-    return drainPending
-  }
-
   /** A dispatch created while this turn was on air: the only work a hold waits for. */
   noteTurnDispatch(toolCallId: string): void {
-    this.turnDispatchIds.add(toolCallId)
+    this.background.noteTurnDispatch(toolCallId)
   }
 
-  /** The hold this turn is inside — adopted, or parked waiting for a step. */
-  private activeBackgroundHold(): BackgroundHold | undefined {
-    return this.backgroundHold ?? this.pendingBackgroundHold
+  /** Whether the prompt response should keep this turn open for a detached worker. */
+  detachedHoldWanted(holdWorkerPhase: boolean): boolean {
+    return this.background.detachedHoldWanted(holdWorkerPhase)
   }
 
-  /** Every dispatch THIS TURN knows about reported (no dispatch counts as done). */
-  private allDispatchesCompleted(): boolean {
-    for (const toolCallId of this.turnDispatchIds) {
-      const dispatch = this.dispatches.get(toolCallId)
-      if (dispatch !== undefined && !dispatch.completed) return false
-    }
-    return true
+  /**
+   * Keep the turn open for a background drain the agent folded our prompt into
+   * (see `AmbientWaitService.begin`): the response released the prompt slot but
+   * the real answer streams under the drain's request id. A turn with no live
+   * driver step cannot fold anything, so it closes the ordinary way.
+   */
+  awaitAmbient(requestId: string, stopReason: string): void {
+    if (this.ambient.begin(requestId, stopReason) === 'no-segment') this.settle({ kind: 'stop', stopReason })
   }
 
   /**
    * Hold the turn open for the detached worker(s) its `Agent` tool calls
-   * dispatched — the second controlled ambient-family exception (constraint
-   * 23), not a new idle watchdog.
-   *
-   * THE SHAPE (measured against CodeBuddy 2.179.0, multitask on): the
-   * coordinator opens an `Agent` call that hands work to a background worker,
-   * says "已派…", and the `session/prompt` RESPONSE arrives normally while the
-   * worker keeps running. The worker's own updates (requestId B +
-   * `parentToolCallId`) never touch this session's message; when it finishes,
-   * the agent starts a background DRAIN (requestId A — the response's own
-   * `conversationRequestId`) whose steps carry the report and the final answer.
-   * Nothing tells the client the worker is running: no `session_end` (the SDK's
-   * schema rejects it) and an `agentPhase` idle tick even fires BETWEEN the
-   * worker and the drain. So the response cannot close the turn.
-   *
-   * The hold:
-   * - releases the agent-side prompt slot (`endTurn`: the response landed)
-   *   while keeping `running` and the driver step open;
-   * - marks the segment background, so EVERY tool call for the rest of the
-   *   hold — the workers', the drain's TaskOutput — stays transcript-only and
-   *   the final message carries text with no card in front of it;
-   * - waits in two phases: the worker phase's clock is a SILENCE window
-   *   ({@link BridgeTuning.backgroundTaskMaxMs}) that every dispatch / worker
-   *   update pushes out, so a long task that keeps reporting is never cut at a
-   *   fixed total runtime. It ends when ALL known dispatches reported, after
-   *   which the drain phase uses the ambient windows. An optional absolute
-   *   ceiling ({@link BridgeTuning.backgroundTaskCeilingMs}, default none)
-   *   bounds a zombie that keeps talking forever.
+   * dispatched (see `BackgroundHoldService.holdForBackgroundDispatch`).
    */
   holdForBackgroundDispatch(stopReason: string, requestId?: string): void {
-    if (this.settled || this.disposed || this.closedTurn || this.stale) return
-    if (this.activeBackgroundHold() !== undefined) return
-    const hold: BackgroundHold = {
-      stopReason,
-      requestId,
-      acceptedIds: new Set<string>(),
-      phase: 'worker',
-      answerChars: 0,
-      floorSeq: this.session.transcript.head,
-      retired: false,
-    }
-    if (requestId !== undefined) hold.acceptedIds.add(requestId)
-    // A drain announced while this turn was ALREADY on air belongs to it (the
-    // announcement may have named a different id than the response). One that
-    // predates the turn is some earlier run's, and folding its text would mix
-    // two answers.
-    const announced = activeDrain(this.session.drains)
-    if (announced !== undefined && announced.startedAt >= this.constructedAt) {
-      hold.acceptedIds.add(announced.requestId)
-      if (hold.requestId === undefined) hold.requestId = announced.requestId
-    }
-    // The response landed: the agent no longer holds a prompt for this turn.
-    this.endTurn()
-    hold.hardTimer = setTimeout(() => { this.onBackgroundHard(hold) }, this.backgroundSilenceMs())
-    hold.hardTimer.unref?.()
-    this.armBackgroundCeiling(hold)
-    const seg = this.segment
-    if (seg !== undefined && !seg.finished) {
-      this.adoptBackgroundHold(seg, hold)
-    } else {
-      // The response landed BETWEEN driver steps: the host is about to execute
-      // the Agent card and open its continuation step. Park the hold for that
-      // step, with a bounded wait — a host that never opens one must not hang
-      // the turn forever.
-      hold.graceTimer = setTimeout(() => { this.onBackgroundGraceExpired(hold) }, this.backgroundTuning.graceMs)
-      hold.graceTimer.unref?.()
-      this.pendingBackgroundHold = hold
-    }
-    // A FAST detached worker may already have reported (even before the
-    // response): with every known dispatch complete there is no worker phase
-    // left to wait out, so the drain phase starts now.
-    if (this.allDispatchesCompleted()) this.startBackgroundDrain(hold)
+    this.background.holdForBackgroundDispatch(stopReason, requestId)
   }
 
-  /** Give a (possibly parked) hold a driver segment: cards off for the rest of it. */
-  private adoptBackgroundHold(seg: SegmentState, hold: BackgroundHold): void {
-    if (hold.graceTimer !== undefined) {
-      clearTimeout(hold.graceTimer)
-      hold.graceTimer = undefined
-    }
-    if (this.pendingBackgroundHold === hold) this.pendingBackgroundHold = undefined
-    seg.ambient = true
-    this.backgroundHold = hold
-    // The drain may have spoken BEFORE the response was judged. Those updates
-    // were withheld while this turn's own id was unknown
-    // (`pendingAmbientUpdates`); only the runs THIS hold owns are its answer —
-    // another run's withheld text is dropped (the transcript keeps it).
-    this.flushBackgroundHoldUpdates(seg, hold)
-    // The parked grace owns the wait while no step is on air; now that one is,
-    // a hold whose drain phase already began arms its quiet clock.
-    if (hold.phase === 'drain') this.armBackgroundQuiet(hold)
-  }
-
-  /**
-   * The worker phase is over once EVERY known dispatch reported: the drain
-   * that carries their reports is (about to be) running, so the existing
-   * ambient windows take over, measured from HERE.
-   *
-   * An announced run is accepted immediately, but while any dispatch is still
-   * incomplete it only records the id and switches the hold's primary run —
-   * arming the quiet clock there would let a drain that spoke early cut the
-   * turn off before its other worker ever reports.
-   */
-  private startBackgroundDrain(hold: BackgroundHold, requestId?: string): void {
-    if (hold !== this.backgroundHold && hold !== this.pendingBackgroundHold) return
-    if (requestId !== undefined) {
-      hold.acceptedIds.add(requestId)
-      hold.requestId = requestId
-    }
-    if (!this.allDispatchesCompleted()) return
-    if (hold.phase === 'drain') {
-      if (this.backgroundHold === hold) this.armBackgroundQuiet(hold)
-      return
-    }
-    hold.phase = 'drain'
-    if (hold.hardTimer !== undefined) clearTimeout(hold.hardTimer)
-    hold.hardTimer = setTimeout(() => { this.onBackgroundHard(hold) }, this.ambientTuning.maxMs)
-    hold.hardTimer.unref?.()
-    // A parked hold belongs to the grace until a driver step opens; a hold
-    // with a step arms its quiet clock now.
-    if (this.backgroundHold === hold) this.armBackgroundQuiet(hold)
-  }
-
-  /**
-   * A dispatch that lands while the drain phase already began means the
-   * coordinator handed out NEW work: the worker phase is back, and with it the
-   * absence of a quiet window.
-   */
-  private enterBackgroundWorkerPhase(hold: BackgroundHold): void {
-    if (hold.phase === 'worker') return
-    hold.phase = 'worker'
-    if (hold.quietTimer !== undefined) {
-      clearTimeout(hold.quietTimer)
-      hold.quietTimer = undefined
-    }
-    if (hold.hardTimer !== undefined) clearTimeout(hold.hardTimer)
-    hold.hardTimer = setTimeout(() => { this.onBackgroundHard(hold) }, this.backgroundSilenceMs())
-    hold.hardTimer.unref?.()
-  }
-
-  /** Push the drain phase's quiet clock out: every update is evidence of work. */
-  private armBackgroundQuiet(hold: BackgroundHold): void {
-    if (hold.quietTimer !== undefined) clearTimeout(hold.quietTimer)
-    hold.quietTimer = setTimeout(() => { this.onBackgroundQuiet(hold) }, this.ambientTuning.quietMs)
-    hold.quietTimer.unref?.()
-  }
-
-  /**
-   * Evidence from a live dispatch / worker: the worker phase is SILENCE-based,
-   * so each update pushes its deadline out. A long task that keeps reporting is
-   * never cut at a fixed total runtime; only a genuinely quiet worker is.
-   */
-  private noteBackgroundWorkerActivity(): void {
-    const hold = this.activeBackgroundHold()
-    if (hold === undefined || hold.phase !== 'worker' || hold.retired) return
-    if (hold.hardTimer !== undefined) clearTimeout(hold.hardTimer)
-    hold.hardTimer = setTimeout(() => { this.onBackgroundHard(hold) }, this.backgroundSilenceMs())
-    hold.hardTimer.unref?.()
-  }
-
-  /**
-   * The worker phase's silence window, by the worker's LAST KNOWN state: an
-   * open worker tool call gets the long tier (`toolMaxMs`), an idle one the
-   * short tier (`taskMaxMs`). Same shape as the main turn's
-   * `turnStallMs` / `turnStallToolMs` pair.
-   */
-  private backgroundSilenceMs(): number {
-    return this.workerToolCalls.size > 0 ? this.backgroundTuning.toolMaxMs : this.backgroundTuning.taskMaxMs
-  }
-
-  /** Arm the hold's optional absolute ceiling (0 = unlimited). */
-  private armBackgroundCeiling(hold: BackgroundHold): void {
-    if (this.backgroundTuning.ceilingMs <= 0) return
-    hold.ceilingTimer = setTimeout(() => { this.onBackgroundHard(hold) }, this.backgroundTuning.ceilingMs)
-    hold.ceilingTimer.unref?.()
-  }
-
-  /**
-   * Any session update restarts the drain phase's quiet clock. Only an
-   * ADOPTED hold has a quiet clock: a parked hold's wait belongs to its grace
-   * timer, and the worker phase is pushed forward only by dispatch / worker
-   * evidence (see `noteBackgroundWorkerActivity`).
-   */
-  private noteBackgroundHoldActivity(): void {
-    const hold = this.backgroundHold
-    if (hold === undefined || hold.phase !== 'drain') return
-    this.armBackgroundQuiet(hold)
-  }
-
-  /** The drained run went quiet: the turn ends with the stop reason the response gave. */
-  private onBackgroundQuiet(hold: BackgroundHold): void {
-    if (this.backgroundHold !== hold || hold.phase !== 'drain') return
-    this.closeBackgroundHold(hold, { hard: false })
-  }
-
-  /** The hold went silent past its window, or outlived the absolute ceiling. */
-  private onBackgroundHard(hold: BackgroundHold): void {
-    if (hold !== this.backgroundHold && hold !== this.pendingBackgroundHold) return
-    // The ceiling is the evidence the worker (or its drain) never finished:
-    // a row that keeps `running` here would pin the idle clock forever.
-    this.manager.terminalizeSessionDispatches(this.session, 'unknown')
-    this.closeBackgroundHold(hold, { hard: true })
-  }
-
-  /**
-   * No driver step opened inside the grace: the host is not coming back for
-   * this turn's Agent card. Close it the way a quiet ambient ending does — the
-   * deferral line, never the zero-output blame — and keep ONE drain record:
-   * the worker may still report into a run no turn is waiting on.
-   *
-   * A parked hold has NO segment by definition, so the chat plane has nowhere
-   * to put the deferral line: it goes to the settings log (`agent/notice`)
-   * instead of being parked on prose nobody will read.
-   */
-  private onBackgroundGraceExpired(hold: BackgroundHold): void {
-    if (this.pendingBackgroundHold !== hold) return
-    this.pendingBackgroundHold = undefined
-    // No step came back for this turn: nobody is left to read a report, so the
-    // unfinished rows must not stay `running` (they would pin the idle clock).
-    this.manager.terminalizeSessionDispatches(this.session, 'unknown')
-    this.clearBackgroundHoldTimers(hold)
-    const line = hold.answerChars > 0 ? undefined : backgroundDeferralLine(this.session.agentId)
-    this.releaseBackgroundHoldIds(hold, { hard: true })
-    if (line !== undefined) this.broadcastBackgroundDeferral(line)
-    this.closeTurn({ kind: 'stop', stopReason: hold.stopReason }, { line, keepAmbient: true, requestId: hold.requestId })
-  }
-
-  /**
-   * Close a detached-worker hold exactly once. A turn that folded NO answer
-   * text from its held runs says where the rest of the output will land (the
-   * deferral wording, never the silent-failure blame); the parent's interim
-   * acknowledgement does not count as that answer.
-   *
-   * Ownership of the drain ids at close (`releaseBackgroundHoldIds`): a quiet
-   * close retires every accepted id and drops the session record; a hard or
-   * grace close keeps exactly ONE record, because the run is provably still
-   * going and a later update or re-announcement must revive it normally.
-   */
-  private closeBackgroundHold(hold: BackgroundHold, options: { hard: boolean }): void {
-    if (this.pendingBackgroundHold === hold) this.pendingBackgroundHold = undefined
-    else if (this.backgroundHold === hold) this.backgroundHold = undefined
-    else return
-    this.clearBackgroundHoldTimers(hold)
-    const line = hold.answerChars > 0 ? undefined : backgroundDeferralLine(this.session.agentId)
-    this.releaseBackgroundHoldIds(hold, { hard: options.hard })
-    const onAir = this.segment !== undefined && !this.segment.finished
-    // With no segment on air the closing line has no chat bubble to land in:
-    // log it, so the fact is recorded rather than silently dropped.
-    if (line !== undefined && !onAir) this.broadcastBackgroundDeferral(line)
-    this.closeTurn(
-      { kind: 'stop', stopReason: hold.stopReason },
-      { line, keepAmbient: options.hard, requestId: hold.requestId },
-    )
-  }
-
-  /** Write a hold's deferral line into the settings log (`agent/notice`). */
-  private broadcastBackgroundDeferral(line: string): void {
-    this.hub.broadcast({
-      type: 'agent/notice',
-      agentId: this.session.agentId,
-      level: 'info',
-      text: line.trim(),
-    })
-  }
-
-  /** Drop a hold's clocks. The hold object itself stays for its `retired` mark. */
-  private clearBackgroundHoldTimers(hold: BackgroundHold): void {
-    if (hold.quietTimer !== undefined) clearTimeout(hold.quietTimer)
-    if (hold.hardTimer !== undefined) clearTimeout(hold.hardTimer)
-    if (hold.ceilingTimer !== undefined) clearTimeout(hold.ceilingTimer)
-    if (hold.graceTimer !== undefined) clearTimeout(hold.graceTimer)
-    hold.quietTimer = undefined
-    hold.hardTimer = undefined
-    hold.ceilingTimer = undefined
-    hold.graceTimer = undefined
-  }
-
-  /**
-   * Drop every hold clock (teardown / a forced ending). `retire` also gives up
-   * every accepted run id — a SUCCESSOR turn must never fold the abandoned
-   * hold's drain or worker text into its own answer.
-   */
-  private clearBackgroundHold(options?: { retire?: boolean }): void {
-    const pending = this.pendingBackgroundHold
-    if (pending !== undefined) {
-      this.pendingBackgroundHold = undefined
-      this.clearBackgroundHoldTimers(pending)
-      if (options?.retire === true) this.releaseBackgroundHoldIds(pending, { hard: false })
-    }
-    const hold = this.backgroundHold
-    if (hold === undefined) return
-    this.backgroundHold = undefined
-    this.clearBackgroundHoldTimers(hold)
-    if (options?.retire === true) this.releaseBackgroundHoldIds(hold, { hard: false })
-  }
-
-  /**
-   * Settle what happens to the session's drain records when a hold closes.
-   *
-   * `hard: false` (quiet close, cancel, teardown): the run is no longer waited
-   * on, so EVERY accepted id is retired — its late text stays transcript-only
-   * for whatever turn runs next — and the session record is dropped if it
-   * names one of them.
-   *
-   * `hard: true` (ceiling / parked grace): the run is provably still going.
-   * Exactly ONE record survives — the session's current drain if it has one,
-   * else the hold's primary run — with its activity clock refreshed; the other
-   * accepted ids are retired. A hold whose primary id had no session record
-   * CREATES one, so a successor's `noteTurnRequestId` cannot adopt that id.
-   * Every accepted id therefore ends up either retired or owned by the
-   * session's single active drain record; never both unowned and unretired.
-   */
-  private releaseBackgroundHoldIds(hold: BackgroundHold, options: { hard: boolean }): void {
-    if (hold.retired) return
-    hold.retired = true
-    if (!options.hard) {
-      // `delivery` mirrors the quiet-close rule in `closeTurn`: an id is marked
-      // consumed only when the hold actually SHOWED the run's answer text. A
-      // zero-answer close printed just the deferral line — the answer was never
-      // delivered, so a revived run must still be able to wake the chat.
-      const active = activeDrain(this.session.drains)?.requestId
-      for (const id of hold.acceptedIds) retireAmbientId(this.session, id, hold.answerChars > 0 ? 'turn' : 'none')
-      if (active !== undefined && hold.acceptedIds.has(active)) stopDrain(this.session.drains, active)
-      return
-    }
-    const survivor = activeDrain(this.session.drains)?.requestId ?? hold.requestId
-    for (const id of hold.acceptedIds) {
-      if (id === survivor) continue
-      retireAmbientId(this.session, id, 'turn')
-    }
-    if (survivor === undefined) return
-    const now = Date.now()
-    if (activeDrain(this.session.drains)?.requestId === survivor) {
-      touchDrain(this.session.drains, survivor, now)
-    } else {
-      this.session.drains = startDrain(this.session.drains, survivor, now, now, hold.answerChars > 0)
-    }
-    // The surviving run is alive, not retired (an earlier wait of this turn
-    // may have retired it before it spoke again).
-    reviveAmbientId(this.session, survivor)
-  }
-
-  /**
-   * Fold the withheld drain updates that belong to this hold into its segment.
-   * The rest of the buffer was some OTHER run's text: it is dropped here (the
-   * transcript keeps it), never leaked into this turn's answer.
-   */
-  private flushBackgroundHoldUpdates(seg: SegmentState, hold: BackgroundHold): void {
-    if (this.pendingAmbientUpdates.length === 0) {
-      this.pendingAmbientTruncated = false
-      return
-    }
-    const pending = this.pendingAmbientUpdates.splice(0, this.pendingAmbientUpdates.length)
-    this.pendingAmbientChars = 0
-    const truncated = this.pendingAmbientTruncated
-    this.pendingAmbientTruncated = false
-    const accepted = pending.filter(entry => {
-      const requestId = codebuddyMetaOf(entry.update)?.requestId
-      return requestId !== undefined && hold.acceptedIds.has(requestId)
-    })
-    if (accepted.length === 0) return
-    if (truncated && !seg.finished) {
-      // The front of the drain's output was evicted from the bounded buffer:
-      // say so rather than letting the turn quietly start mid-story.
-      this.emitProse(seg, 'text', '\n[dsh-ntr] background output was truncated; the ACP transcript view still has every update.\n')
-    }
-    for (const entry of accepted) {
-      if (seg.finished) break
-      this.foldInto(seg, entry.update, entry.seq)
-      // The buffered drain text arrived BEFORE the hold, but it IS the held
-      // run's answer: below the hold's floor it was not counted by `foldInto`,
-      // so count it here (the floor exists to skip the parent's earlier ack,
-      // not the drain's own words).
-      if (entry.seq <= hold.floorSeq
-        && String(entry.update.sessionUpdate ?? '') === 'agent_message_chunk') {
-        hold.answerChars += chunkTextOf(entry.update.content).length
-      }
-    }
-  }
-
-  /**
-   * A session-level dispatch frame landed. A live hold pushes its worker
-   * silence clock; once every known dispatch reported, the hold moves to its
-   * drain phase.
-   */
+  /** A session-level dispatch frame landed (see `BackgroundHoldService.onDispatchFrame`). */
   onBackgroundDispatchFrame(): void {
-    this.noteBackgroundWorkerActivity()
-    const held = this.activeBackgroundHold()
-    if (held === undefined) return
-    if (!this.allDispatchesCompleted()) {
-      // New work handed out after the drain phase began: the worker phase (and
-      // its silence window) is back, so no drain quiet clock may cut the turn.
-      this.enterBackgroundWorkerPhase(held)
-      return
-    }
-    this.startBackgroundDrain(held)
+    this.background.onDispatchFrame()
   }
 
   /** The agent announced the drain that carries a detached worker's report. */
   onBackgroundDrainAnnounced(requestId: string): void {
-    const held = this.activeBackgroundHold()
-    if (held === undefined) return
-    this.noteBackgroundWorkerActivity()
-    this.startBackgroundDrain(held, requestId)
+    this.background.onDrainAnnounced(requestId)
   }
 
   /** Every known dispatch reported: a live hold moves to its drain phase. */
   onAllDispatchesCompleted(): void {
-    if (!this.allDispatchesCompleted()) return
-    const held = this.activeBackgroundHold()
-    if (held !== undefined) this.startBackgroundDrain(held)
+    this.background.onAllDispatchesCompleted()
   }
 
-  /**
-   * A worker's own tool call moved: the long-tier silence evidence for a
-   * worker-phase hold (see `backgroundSilenceMs`). No-op for a turn that is
-   * already closed (the worker now reports through the session record).
-   */
+  /** A worker's own tool call moved: the long-tier silence evidence (see `onWorkerToolCall`). */
   onWorkerToolCall(kind: string, toolCallId: string, status: string): void {
-    if (toolCallId === '' || (kind !== 'tool_call' && kind !== 'tool_call_update')) return
-    if (status === 'completed' || status === 'failed') this.workerToolCalls.delete(toolCallId)
-    else if (status === 'pending' || status === 'in_progress') this.workerToolCalls.add(toolCallId)
-    else if (kind === 'tool_call' && status === '') this.workerToolCalls.add(toolCallId)
-    // The set decides the NEXT window's tier, so the silence clock has to be
-    // re-armed with the new tier now (a worker entering a long tool switches
-    // the hold from the short tier to the long one).
-    this.noteBackgroundWorkerActivity()
-  }
-
-  /** Any session update is evidence the drain still works: push the quiet clock out. */
-  private noteAmbientActivity(): void {
-    const wait = this.awaitingAmbient
-    if (wait === undefined) return
-    clearTimeout(wait.quietTimer)
-    wait.quietTimer = setTimeout(() => { this.onAmbientQuiet(wait) }, this.ambientTuning.quietMs)
-    wait.quietTimer.unref?.()
-  }
-
-  /** The drain went quiet: the turn ends with the stop reason the response gave. */
-  private onAmbientQuiet(wait: AmbientWait): void {
-    if (this.awaitingAmbient !== wait) return
-    this.finishAmbient(wait)
-  }
-
-  /** The drain outlived the ceiling: say where the rest will land, then close. */
-  private onAmbientHard(wait: AmbientWait): void {
-    if (this.awaitingAmbient !== wait) return
-    const seg = this.segment
-    if (seg !== undefined && !seg.finished) {
-      this.emitProse(seg, 'text', `\n[dsh-ntr] agent "${this.session.agentId}" is still running a background task; the rest of its output will appear in the ACP transcript view.\n`)
-    }
-    // The ceiling is evidence the drain is STILL RUNNING (unlike a quiet close),
-    // so the ending keeps the session's drain record; see `closeTurn`.
-    wait.hard = true
-    // The hard explanation already says the turn was cut short; the deferred
-    // line would only repeat it in different words.
-    this.finishAmbient(wait, { announceDeferral: false })
-  }
-
-  /**
-   * Close an ambient wait exactly once. A turn that produced no answer TEXT
-   * says so: the drain's output is in the ACP transcript view, and this
-   * bubble must not be empty (the zero-output report, reworded for a turn that
-   * was deferred rather than failed).
-   */
-  private finishAmbient(wait: AmbientWait, options?: { announceDeferral?: boolean }): void {
-    if (this.awaitingAmbient !== wait) return
-    const line = options?.announceDeferral === false || this.sawVisibleText
-      ? undefined
-      : backgroundDeferralLine(this.session.agentId)
-    this.closeTurn(
-      { kind: 'stop', stopReason: wait.stopReason },
-      { line, keepAmbient: wait.hard === true, requestId: wait.requestId },
-    )
-  }
-
-  /** Drop the ambient wait's clocks (the turn is being closed by someone else). */
-  private clearAmbientWait(): void {
-    const wait = this.awaitingAmbient
-    if (wait === undefined) return
-    this.awaitingAmbient = undefined
-    clearTimeout(wait.quietTimer)
-    clearTimeout(wait.hardTimer)
-  }
-
-  /**
-   * Withhold one drain update until the prompt response says what this turn is.
-   * Bounded (`PENDING_AMBIENT_MAX_*`); the transcript keeps every dropped entry.
-   */
-  private bufferAmbientUpdate(seq: number, update: Record<string, unknown>): void {
-    const chars = JSON.stringify(update).length
-    this.pendingAmbientUpdates.push({ seq, update, chars })
-    this.pendingAmbientChars += chars
-    while (this.pendingAmbientUpdates.length > PENDING_AMBIENT_MAX_ENTRIES
-      || (this.pendingAmbientChars > PENDING_AMBIENT_MAX_CHARS && this.pendingAmbientUpdates.length > 1)) {
-      const dropped = this.pendingAmbientUpdates.shift()
-      if (dropped === undefined) break
-      this.pendingAmbientChars -= dropped.chars
-      this.pendingAmbientTruncated = true
-    }
-  }
-
-  /** Fold the withheld drain updates into the now-ambient segment, once, in order. */
-  private flushPendingAmbient(seg: SegmentState): void {
-    if (this.pendingAmbientUpdates.length === 0) {
-      this.pendingAmbientTruncated = false
-      return
-    }
-    const truncated = this.pendingAmbientTruncated
-    this.pendingAmbientTruncated = false
-    const pending = this.pendingAmbientUpdates.splice(0, this.pendingAmbientUpdates.length)
-    this.pendingAmbientChars = 0
-    if (truncated && !seg.finished) {
-      // The front of the drain's output was evicted from the bounded buffer:
-      // say so rather than letting the turn quietly start mid-story.
-      this.emitProse(seg, 'text', '\n[dsh-ntr] background output was truncated; the ACP transcript view still has every update.\n')
-    }
-    for (const entry of pending) {
-      if (seg.finished) break
-      this.foldInto(seg, entry.update, entry.seq)
-    }
-  }
-
-  /** Drop withheld drain updates: this turn is not the drain, or it is closing. */
-  private clearPendingAmbient(): void {
-    this.pendingAmbientUpdates.length = 0
-    this.pendingAmbientChars = 0
-    this.pendingAmbientTruncated = false
+    this.background.onWorkerToolCall(kind, toolCallId, status)
   }
 
   /** The agent settled its `session/prompt`. Ends the turn's streaming face. */
@@ -1525,11 +421,11 @@ export class TurnStreamController {
     // `settleTranscript`). Only what already reached the transcript is read —
     // one macrotask, never an open-ended wait.
     this.settled = true
-    this.clearAmbientWait()
-    this.clearPendingAmbient()
+    this.ambient.clear()
+    this.ambient.dropPending()
     // An outside ending (watchdog, cancel) abandons a detached-worker hold: its
     // run is no longer this turn's, so its id is retired before the close.
-    this.clearBackgroundHold({ retire: true })
+    this.background.clear({ retire: true })
     this.pendingOutcome = outcome
     this.closeScheduled = true
     setImmediate(() => { this.flushScheduledClose() })
@@ -1545,10 +441,10 @@ export class TurnStreamController {
    */
   forceFinalize(outcome: TurnSettle): void {
     if (this.stale || this.closedTurn) return
-    this.clearAmbientWait()
+    this.ambient.clear()
     // A forced ending abandons a detached-worker hold: retire its run's id so
     // its late words stay transcript-only for the next turn.
-    this.clearBackgroundHold({ retire: true })
+    this.background.clear({ retire: true })
     // A settle's deferred tail read is moot once this close runs: the turn is
     // over now, and the pending macrotask must not drain anything into it.
     this.pendingOutcome = undefined
@@ -1600,7 +496,7 @@ export class TurnStreamController {
         this.cursorSeq = entry.seq
         continue
       }
-      if (!seg.ambient && this.turnRequestId === undefined && this.isAmbientOwned(update)) {
+      if (!seg.ambient && this.turnRequestId === undefined && isAmbientOwned(this.session, update)) {
         this.recordWithoutSegment(update)
         this.cursorSeq = entry.seq
         continue
@@ -1626,12 +522,12 @@ export class TurnStreamController {
     // A closed turn is a settled turn, whichever path got here first (an
     // ambient ending does not go through `settle`).
     this.settled = true
-    this.clearAmbientWait()
-    this.clearPendingAmbient()
+    this.ambient.clear()
+    this.ambient.dropPending()
     // Whoever closed this turn already decided what happens to the held
-    // run's record (`closeBackgroundHold` retired or kept it); only the clocks
-    // are still ours to drop.
-    this.clearBackgroundHold()
+    // run's record (`BackgroundHoldService.close` retired or kept it); only
+    // the clocks are still ours to drop.
+    this.background.clear()
     // A worker that is still running is NOT terminalized here: it outlives
     // this turn (see `LiveSession.backgroundDispatches`), and only a session
     // teardown writes `unknown` for it. The turn closing is not evidence the
@@ -1646,8 +542,8 @@ export class TurnStreamController {
       // ERROR / watchdog ending means the agent stopped responding: neither
       // leaves a worker that can still report. Only this turn's own dispatches
       // are touched — a worker left over from an EARLIER turn may still run.
-      if (outcome.kind === 'cancelled') this.manager.terminalizeSessionDispatches(this.session, 'cancelled', this.turnDispatchIds)
-      else if (outcome.kind === 'error') this.manager.terminalizeSessionDispatches(this.session, 'unknown', this.turnDispatchIds)
+      if (outcome.kind === 'cancelled') this.manager.terminalizeSessionDispatches(this.session, 'cancelled', this.background.dispatchIds)
+      else if (outcome.kind === 'error') this.manager.terminalizeSessionDispatches(this.session, 'unknown', this.background.dispatchIds)
     }
     const reason: SegmentFinishReason = outcome.kind === 'cancelled'
       ? { kind: 'aborted', failure: { message: 'Turn was cancelled', code: 'CANCELLED' } }
@@ -1700,7 +596,7 @@ export class TurnStreamController {
       // The turn's burst aggregate must be visible before the turn is marked
       // over: the final `turn/metrics` lands first, then `turn/end` flips the
       // session/pill state. Persisting and broadcasting share one value.
-      this.finalizeTps()
+      this.burst.finalize()
       if (outcome.kind === 'cancelled') {
         this.hub.broadcast({ type: 'turn/end', sessionId: this.session.sessionId, turnId: this.turnId, stopReason: 'cancelled' })
       } else if (outcome.kind === 'error') {
@@ -1819,7 +715,7 @@ export class TurnStreamController {
    */
   abortActiveSegment(): void {
     if (this.stale) return
-    this.clearPendingAmbient()
+    this.ambient.dropPending()
     if (this.closeScheduled) {
       // `settle` claimed the turn but queued its closing work for the next
       // macrotask. An abort landing inside that window must not let the
@@ -1831,16 +727,16 @@ export class TurnStreamController {
       this.closeTurn({ kind: 'cancelled' })
       return
     }
-    if (this.awaitingAmbient !== undefined) {
+    if (this.ambient.waiting) {
       this.settle({ kind: 'cancelled' })
       return
     }
-    if (this.backgroundHold !== undefined || this.pendingBackgroundHold !== undefined) {
+    if (this.background.hasHold()) {
       // A detached-worker hold is a turn whose prompt response already landed
       // (the slot is free) and whose segment is still open on purpose: the
       // cancel ends OUR face of it now, once, and the held run's id is retired
       // so its late text cannot join the next turn.
-      this.clearBackgroundHold({ retire: true })
+      this.background.clear({ retire: true })
       this.settle({ kind: 'cancelled' })
       return
     }
@@ -1879,11 +775,11 @@ export class TurnStreamController {
     this.closeScheduled = false
     this.pendingOutcome = undefined
     this.finishActive({ kind: 'aborted', failure: { message: 'turn stream retired', code: 'RETIRED' } })
-    this.clearAmbientWait()
-    this.clearPendingAmbient()
+    this.ambient.clear()
+    this.ambient.dropPending()
     // A successor turn must never fold this hold's drain or worker text: the
     // abandoned run's id is retired before the subscription goes away.
-    this.clearBackgroundHold({ retire: true })
+    this.background.clear({ retire: true })
     // A still-running worker is NOT terminalized here: retiring a turn is not
     // evidence its worker stopped. Only a session teardown writes `unknown`
     // (see `AgentBridge.onSessionBackgroundTeardown`).
@@ -2058,8 +954,8 @@ export class TurnStreamController {
     if (row.type === 'session/update') {
       const typed = event as { sessionId: string; seq: number; update: unknown }
       // Any update restarts ambient quiet; worker phases renew on worker evidence.
-      this.noteAmbientActivity()
-      this.noteBackgroundHoldActivity()
+      this.ambient.noteActivity()
+      this.background.noteActivity()
       const update = typed.update as Record<string, unknown>
       // Detached-worker / drain bookkeeping now lives on the SESSION (see
       // `BridgeManager.trackSessionBackgroundDispatch`): it has to outlive this
@@ -2082,9 +978,9 @@ export class TurnStreamController {
       // decides (see `pendingAmbientUpdates`); advance past it only when nothing
       // is left unconsumed behind it — jumping a parked frame loses its text for good.
       if (this.turnRequestId === undefined
-        && this.awaitingAmbient === undefined
-        && this.isAmbientOwned(update)) {
-        this.bufferAmbientUpdate(typed.seq, update)
+        && !this.ambient.waiting
+        && isAmbientOwned(this.session, update)) {
+        this.ambient.bufferUpdate(typed.seq, update)
         if (typed.seq === this.cursorSeq + 1) this.cursorSeq = typed.seq
         return
       }
@@ -2092,7 +988,7 @@ export class TurnStreamController {
       // Live-only burst accounting runs BEFORE the segment cursor: prose that
       // arrives between segments still belongs to this turn's output, and its
       // gaps are real. Replay never reaches this path.
-      this.trackTps(typed)
+      this.burst.observe(typed)
       if (String(update.sessionUpdate ?? '') === 'usage_update') this.usageLedger.observeUsageUpdate(update, typed.seq)
       const seg = this.segment
       if (seg === undefined || seg.finished) {
@@ -2108,11 +1004,11 @@ export class TurnStreamController {
       // segment; the event that CUTS the segment belongs to the next one.
       if (this.foldInto(seg, update, typed.seq)) this.cursorSeq = typed.seq
     } else if (row.type === 'permission/request') {
-      this.tps.onBreak()
+      this.burst.noteBreak()
       const typed = event as Extract<AcpEvent, { type: 'permission/request' }>
       this.pushProse(permissionChatLine(typed))
     } else if (row.type === 'permission/expired') {
-      this.tps.onBreak()
+      this.burst.noteBreak()
       const typed = event as Extract<AcpEvent, { type: 'permission/expired' }>
       this.pushProse(expiredChatLine(typed))
     }
@@ -2120,69 +1016,12 @@ export class TurnStreamController {
 
   /** Capture live answer text even when a card boundary parks it for replay. */
   private noteLiveAnswer(update: Record<string, unknown>): void {
-    if (update.sessionUpdate !== 'agent_message_chunk' || isChildSessionUpdate(update) || this.isAmbientOwned(update)) return
+    if (update.sessionUpdate !== 'agent_message_chunk' || isChildSessionUpdate(update) || isAmbientOwned(this.session, update)) return
     const text = chunkTextOf(update.content)
     if (text === '') return
     const answer = this.turnAnswerText + text
     this.turnAnswerOverflow ||= answer.length > BACKGROUND_REPORT_MAX
     this.turnAnswerText = answer.slice(-BACKGROUND_REPORT_MAX)
-  }
-
-  /** Feed one live update into the turn's burst tracker. Never called by replay. */
-  private trackTps(typed: { seq: number; update: unknown }): void {
-    if (typed.seq <= this.tpsSeq) return
-    this.tpsSeq = typed.seq
-    const update = typed.update as Record<string, unknown>
-    const kind = String(update.sessionUpdate ?? '')
-    if (kind === 'agent_thought_chunk' || kind === 'agent_message_chunk') {
-      const text = chunkTextOf(update.content)
-      if (text === '') return
-      this.tps.onProse(text, Date.now())
-      this.pushLiveTps()
-    } else if (kind === 'tool_call' || kind === 'tool_call_update') {
-      this.tps.onBreak()
-    }
-  }
-
-  /** Throttled live aggregate so the dock's speed moves during a long turn. */
-  private pushLiveTps(): void {
-    const dshSessionId = this.session.dshSessionId
-    if (dshSessionId === undefined) return
-    const now = Date.now()
-    if (now - this.lastTpsPushAt < TPS_PUSH_INTERVAL_MS) return
-    const snap = this.tps.snapshot()
-    if (snap.outputTokens <= 0 || snap.burstMs < MIN_BURST_MS) return
-    this.lastTpsPushAt = now
-    const base = this.session.burst ?? { outputTokens: 0, burstMs: 0 }
-    this.hub.broadcast({
-      type: 'turn/metrics',
-      sessionId: this.session.sessionId,
-      dshSessionId,
-      turnId: this.turnId,
-      outputTokens: base.outputTokens + snap.outputTokens,
-      burstMs: base.burstMs + snap.burstMs,
-      final: false,
-    })
-  }
-
-  /** Close the turn's metrics: persist the measurable part, then broadcast it. */
-  private finalizeTps(): void {
-    const dshSessionId = this.session.dshSessionId
-    if (dshSessionId === undefined) return
-    const snap = this.tps.snapshot()
-    if (snap.outputTokens > 0 && snap.burstMs >= MIN_BURST_MS) {
-      this.manager.noteSessionBurst(this.session, snap.outputTokens, snap.burstMs)
-    }
-    const aggregate = this.session.burst ?? { outputTokens: 0, burstMs: 0 }
-    this.hub.broadcast({
-      type: 'turn/metrics',
-      sessionId: this.session.sessionId,
-      dshSessionId,
-      turnId: this.turnId,
-      outputTokens: aggregate.outputTokens,
-      burstMs: aggregate.burstMs,
-      final: true,
-    })
   }
 
   /**
@@ -2222,18 +1061,6 @@ export class TurnStreamController {
   }
 
   /**
-   * Whether this update belongs to a background drain — the one the session is
-   * waiting on, or one whose wait already closed (retired) but whose run can
-   * still speak.
-   */
-  private isAmbientOwned(update: Record<string, unknown>): boolean {
-    const requestId = codebuddyMetaOf(update)?.requestId
-    if (requestId === undefined) return false
-    return requestId === activeDrain(this.session.drains)?.requestId
-      || isRetiredAmbientId(this.session, requestId)
-  }
-
-  /**
    * Whether this update is the drained run's ANSWER text — the text a quiet
    * close must count as delivered (`foldedDrainIds`, one entry per run): the
    * wait's own run, a hold's accepted run, or a run the session still owns as
@@ -2242,10 +1069,10 @@ export class TurnStreamController {
   private isDrainAnswerText(update: Record<string, unknown>): boolean {
     const requestId = codebuddyMetaOf(update)?.requestId
     if (requestId === undefined) return false
-    if (this.awaitingAmbient?.requestId === requestId) return true
-    const hold = this.activeBackgroundHold()
+    if (this.ambient.requestId() === requestId) return true
+    const hold = this.background.activeHold()
     if (hold !== undefined) return hold.acceptedIds.has(requestId)
-    return this.isAmbientOwned(update)
+    return isAmbientOwned(this.session, update)
   }
 
   /** Learn this turn's own CodeBuddy request id from the first update naming one. */
@@ -2257,7 +1084,7 @@ export class TurnStreamController {
     // accepted (see `BackgroundHold.acceptedIds`) — and those belong to the
     // background run, never to a second "own turn id" that would outlive the
     // hold. Nothing else may be adopted.
-    if (this.activeBackgroundHold() !== undefined) return
+    if (this.background.activeHold() !== undefined) return
     const requestId = meta?.requestId
     // A background drain's update names THE DRAIN, never this turn: adopting it
     // would make `isForeignAmbientText` pass the drain's own text through. A
@@ -2278,7 +1105,7 @@ export class TurnStreamController {
     // A normal turn: whatever the drain streamed while the id was unknown was
     // never this turn's answer. Drop it (the transcript keeps it) — it must not
     // surface when a later segment replays or when the turn flushes anything.
-    this.clearPendingAmbient()
+    this.ambient.dropPending()
   }
 
   /**
@@ -2298,7 +1125,7 @@ export class TurnStreamController {
     // response's id, an announcement that named a different one) is this
     // turn's answer, and every OTHER id is background noise — whatever the
     // turn's own id says. Parked holds count: the response already owns them.
-    const hold = this.activeBackgroundHold()
+    const hold = this.background.activeHold()
     if (hold !== undefined) {
       if (requestId === undefined) return false
       return !hold.acceptedIds.has(requestId)
@@ -2307,7 +1134,7 @@ export class TurnStreamController {
     // wait was opened for this id (a revived drain may still carry a retired
     // mark if the update raced the revival), so the whole steered answer must
     // reach the user instead of being filtered as background noise.
-    if (requestId !== undefined && this.awaitingAmbient?.requestId === requestId) return false
+    if (requestId !== undefined && this.ambient.requestId() === requestId) return false
     // A RETIRED drain is foreign even though its record is gone: the quiet
     // close only means WE stopped waiting, not that the run ended. Its late
     // text must never join the turn now on air — even before that turn has
@@ -2366,7 +1193,7 @@ export class TurnStreamController {
       seg.outputChars += text.length
       // "The turn's own answer", as opposed to a background drain's prose that
       // happens to stream through the same session (see `isForeignAmbientText`).
-      if (!this.isAmbientOwned(update)) this.sawAgentProse = true
+      if (!isAmbientOwned(this.session, update)) this.sawAgentProse = true
       if (kind === 'agent_message_chunk') {
         this.sawVisibleText = true
         // The fold treatment set (see `foldedDrainIds`): text that belongs to
@@ -2381,7 +1208,7 @@ export class TurnStreamController {
         // already set `sawVisibleText`, so the hold keeps its own counter —
         // and only text that arrived after the hold began counts (a parked
         // hold replays that earlier ack from the transcript).
-        const hold = this.activeBackgroundHold()
+        const hold = this.background.activeHold()
         if (hold !== undefined && (seq === undefined || seq > hold.floorSeq)) {
           hold.answerChars += text.length
         }
@@ -2397,7 +1224,7 @@ export class TurnStreamController {
         // continuation step. The output still reaches the shared registry.
         return true
       }
-      if (seg.ambient || this.isAmbientOwned(update)) {
+      if (seg.ambient || isAmbientOwned(this.session, update)) {
         // A background drain's tools stay in the transcript: opening a card
         // would make the host execute a tool and propose a continuation step
         // for a turn whose answer has not started yet. The ownership check
@@ -2527,27 +1354,4 @@ export class TurnStreamController {
       argumentsDelta: snapshot.argsRaw,
     })
   }
-}
-
-/** Chunk text shared by the controller's fold (string / object / array forms). */
-export function chunkTextOf(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    const parts: string[] = []
-    for (const item of content) {
-      if (typeof item === 'string') parts.push(item)
-      else if (typeof item === 'object' && item !== null) {
-        const row = item as Record<string, unknown>
-        if (typeof row.text === 'string') parts.push(row.text)
-        else parts.push(JSON.stringify(item))
-      }
-    }
-    return parts.join('')
-  }
-  if (typeof content === 'object' && content !== null) {
-    const row = content as Record<string, unknown>
-    if (typeof row.text === 'string') return row.text
-    if (row.type === 'text' || row.type === undefined) return JSON.stringify(content)
-  }
-  return ''
 }
