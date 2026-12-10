@@ -182,6 +182,29 @@ describe('AcpStore agent management', () => {
         defaultArgs: p.defaultArgs,
       })),
     )
+    // Every entry must be spawnable exactly as written: unique id, a command,
+    // and argv entries the panel can paste without rewriting them.
+    const presetIds = AGENT_PRESETS.map(p => p.id)
+    expect(new Set(presetIds).size).toBe(presetIds.length)
+    for (const preset of AGENT_PRESETS) {
+      expect(preset.defaultCommand).not.toBe('')
+      expect(preset.defaultCommand.trim()).toBe(preset.defaultCommand)
+      expect(preset.executables.length).toBeGreaterThan(0)
+      for (const arg of preset.defaultArgs) {
+        expect(arg.trim()).toBe(arg)
+        expect(arg).not.toBe('')
+      }
+    }
+    // Non-typical argument shapes are pinned literally: `--acp=true` is one
+    // argv entry (not two), and `vibe-acp` takes no argument at all.
+    expect(AGENT_PRESETS.find(p => p.id === 'junie')).toMatchObject({
+      defaultCommand: 'junie',
+      defaultArgs: ['--acp=true'],
+    })
+    expect(AGENT_PRESETS.find(p => p.id === 'vibe')).toMatchObject({
+      defaultCommand: 'vibe-acp',
+      defaultArgs: [],
+    })
     expect(AGENT_PRESETS.find(p => p.id === 'qwen')).toMatchObject({
       defaultCommand: 'qwen',
       defaultArgs: ['--acp'],
@@ -191,8 +214,24 @@ describe('AcpStore agent management', () => {
       name: 'Grok Build',
       executables: ['grok'],
       defaultCommand: 'grok',
-      defaultArgs: ['acp'],
-      description: 'Grok Build — run as `grok acp` over stdio',
+      defaultArgs: ['agent', 'stdio'],
+      description: 'Grok Build — run as `grok agent stdio` over stdio',
+    })
+    // Registry-aligned additions: one vendor CLI entry and one adapter entry,
+    // enough to pin the shape both files must agree on.
+    expect(AGENT_PRESETS.find(p => p.id === 'gemini')).toMatchObject({
+      name: 'Gemini CLI',
+      executables: ['gemini'],
+      defaultCommand: 'gemini',
+      defaultArgs: ['--acp'],
+      description: 'Gemini CLI — run as `gemini --acp` over stdio',
+    })
+    expect(AGENT_PRESETS.find(p => p.id === 'glm')).toMatchObject({
+      name: 'GLM Agent',
+      executables: ['npx'],
+      defaultCommand: 'npx',
+      defaultArgs: ['-y', 'glm-acp-agent'],
+      description: 'GLM Agent ACP bridge — run as `npx -y glm-acp-agent` over stdio',
     })
   })
 })

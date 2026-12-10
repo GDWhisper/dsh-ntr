@@ -1,11 +1,12 @@
 /**
  * The agent marks used by the composer selector.
  *
- * WHAT THIS IS: a small, currentColor artwork set for the ACP agents the
- * settings presets know about, so the composer can show WHO serves the
- * conversation as a glyph instead of spending trigger width on its name. The
- * paths are inlined (no network, no image assets, no new dependency) and the
- * generic robot is the fallback for a custom roster entry with no known mark.
+ * WHAT THIS IS: a small, currentColor artwork set for the agent families the
+ * presets and the composer commonly show, so the composer can show WHO serves
+ * the conversation as a glyph instead of spending trigger width on its name.
+ * The paths are inlined (no network, no image assets, no new dependency). The
+ * generic robot is the fallback for any roster entry with no mark of its own —
+ * including a preset added without artwork (most of the registry-aligned ones).
  *
  * WHY currentColor: the composer trigger owns the tone (`label-secondary`,
  * `label-dimmed` while disabled), and brand colours would decode the host's

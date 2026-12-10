@@ -249,6 +249,18 @@ export interface AgentPreset {
   defaultArgs: string[]
 }
 
+/**
+ * Preset roster the settings page offers.
+ *
+ * Commands mirror the official ACP Registry
+ * (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`) and
+ * are confirmed against each CLI's own help or a live `initialize` handshake
+ * where the binary is installable. `executables` drives PATH detection only;
+ * `defaultCommand` / `defaultArgs` are what is actually spawned.
+ *
+ * Keep in sync with the browser fallback in `src/client/store/presets.ts`
+ * (constraint 7) — same ids, names, descriptions and commands, same order.
+ */
 export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'pi',
@@ -350,9 +362,102 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'grok',
     name: 'Grok Build',
-    description: 'Grok Build — run as `grok acp` over stdio',
+    description: 'Grok Build — run as `grok agent stdio` over stdio',
     executables: ['grok'],
     defaultCommand: 'grok',
+    // `grok` has no `acp` subcommand: the ACP server is `grok agent stdio`.
+    defaultArgs: ['agent', 'stdio'],
+  },
+  // Vendor CLIs whose own binary speaks ACP: one preset per agent, command
+  // equal to the executable the vendor installs.
+  {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    description: 'Gemini CLI — run as `gemini --acp` over stdio',
+    executables: ['gemini'],
+    defaultCommand: 'gemini',
+    defaultArgs: ['--acp'],
+  },
+  {
+    id: 'copilot',
+    name: 'GitHub Copilot',
+    description: 'GitHub Copilot CLI — run as `copilot --acp` over stdio',
+    executables: ['copilot'],
+    defaultCommand: 'copilot',
+    defaultArgs: ['--acp'],
+  },
+  {
+    id: 'cline',
+    name: 'Cline',
+    description: 'Cline CLI — run as `cline --acp` over stdio',
+    executables: ['cline'],
+    defaultCommand: 'cline',
+    defaultArgs: ['--acp'],
+  },
+  {
+    id: 'kilo',
+    name: 'Kilo Code',
+    description: 'Kilo Code CLI — run as `kilo acp` over stdio',
+    executables: ['kilo', 'kilocode'],
+    defaultCommand: 'kilo',
     defaultArgs: ['acp'],
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi Code',
+    description: 'Kimi Code CLI — run as `kimi acp` over stdio',
+    executables: ['kimi'],
+    defaultCommand: 'kimi',
+    defaultArgs: ['acp'],
+  },
+  {
+    id: 'auggie',
+    name: 'Auggie CLI',
+    description: 'Augment Auggie — run as `auggie --acp` over stdio',
+    executables: ['auggie'],
+    defaultCommand: 'auggie',
+    defaultArgs: ['--acp'],
+  },
+  {
+    id: 'goose',
+    name: 'Goose',
+    description: 'Block Goose — run as `goose acp` over stdio',
+    executables: ['goose'],
+    defaultCommand: 'goose',
+    defaultArgs: ['acp'],
+  },
+  {
+    id: 'junie',
+    name: 'JetBrains Junie',
+    description: 'JetBrains Junie — run as `junie --acp=true` over stdio',
+    executables: ['junie'],
+    defaultCommand: 'junie',
+    defaultArgs: ['--acp=true'],
+  },
+  {
+    id: 'devin',
+    name: 'Devin',
+    description: 'Devin CLI — run as `devin acp` over stdio',
+    executables: ['devin'],
+    defaultCommand: 'devin',
+    defaultArgs: ['acp'],
+  },
+  {
+    id: 'vibe',
+    name: 'Mistral Vibe',
+    description: 'Mistral Vibe — run as `vibe-acp` over stdio',
+    executables: ['vibe-acp'],
+    defaultCommand: 'vibe-acp',
+    defaultArgs: [],
+  },
+  // ACP bridge packages: the npm package itself is the ACP server (same shape
+  // as `claude` / `codex` above), so nothing is expected on PATH.
+  {
+    id: 'glm',
+    name: 'GLM Agent',
+    description: 'GLM Agent ACP bridge — run as `npx -y glm-acp-agent` over stdio',
+    executables: ['npx'],
+    defaultCommand: 'npx',
+    defaultArgs: ['-y', 'glm-acp-agent'],
   },
 ]

@@ -2,8 +2,10 @@
  * The fallback agent roster the settings page renders before the first
  * `agents/detect` round-trip. Hand copy of the host presets
  * (`src/bridge/state-paths.ts` `AGENT_PRESETS`): the two lists must stay in
- * sync (hard constraint 7). Split out of `src/client/store.ts` (split plan
- * P3a), which re-exports it unchanged.
+ * sync (hard constraint 7) — same ids, names, descriptions and commands, in
+ * the same order. The host copy additionally carries `executables`, which only
+ * drives PATH detection. Split out of `src/client/store.ts` (split plan P3a),
+ * which re-exports it unchanged.
  */
 
 import type { DetectedAgentInfo } from "../../protocol.ts"
@@ -25,8 +27,6 @@ export const DEFAULT_KNOWN_PRESETS: DetectedAgentInfo[] = [
     defaultCommand: 'omp',
     defaultArgs: ['acp'],
   },
-  // Hand copy of the host's `AGENT_PRESETS` entry (src/bridge.ts): the panel
-  // falls back to this list before the first `agents/detect` round-trip.
   {
     id: 'codebuddy',
     name: 'CodeBuddy Code',
@@ -110,9 +110,101 @@ export const DEFAULT_KNOWN_PRESETS: DetectedAgentInfo[] = [
   {
     id: 'grok',
     name: 'Grok Build',
-    description: 'Grok Build — run as `grok acp` over stdio',
+    description: 'Grok Build — run as `grok agent stdio` over stdio',
     detected: false,
     defaultCommand: 'grok',
+    defaultArgs: ['agent', 'stdio'],
+  },
+  // Vendor CLIs whose own binary speaks ACP: one preset per agent, command
+  // equal to the executable the vendor installs.
+  {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    description: 'Gemini CLI — run as `gemini --acp` over stdio',
+    detected: false,
+    defaultCommand: 'gemini',
+    defaultArgs: ['--acp'],
+  },
+  {
+    id: 'copilot',
+    name: 'GitHub Copilot',
+    description: 'GitHub Copilot CLI — run as `copilot --acp` over stdio',
+    detected: false,
+    defaultCommand: 'copilot',
+    defaultArgs: ['--acp'],
+  },
+  {
+    id: 'cline',
+    name: 'Cline',
+    description: 'Cline CLI — run as `cline --acp` over stdio',
+    detected: false,
+    defaultCommand: 'cline',
+    defaultArgs: ['--acp'],
+  },
+  {
+    id: 'kilo',
+    name: 'Kilo Code',
+    description: 'Kilo Code CLI — run as `kilo acp` over stdio',
+    detected: false,
+    defaultCommand: 'kilo',
     defaultArgs: ['acp'],
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi Code',
+    description: 'Kimi Code CLI — run as `kimi acp` over stdio',
+    detected: false,
+    defaultCommand: 'kimi',
+    defaultArgs: ['acp'],
+  },
+  {
+    id: 'auggie',
+    name: 'Auggie CLI',
+    description: 'Augment Auggie — run as `auggie --acp` over stdio',
+    detected: false,
+    defaultCommand: 'auggie',
+    defaultArgs: ['--acp'],
+  },
+  {
+    id: 'goose',
+    name: 'Goose',
+    description: 'Block Goose — run as `goose acp` over stdio',
+    detected: false,
+    defaultCommand: 'goose',
+    defaultArgs: ['acp'],
+  },
+  {
+    id: 'junie',
+    name: 'JetBrains Junie',
+    description: 'JetBrains Junie — run as `junie --acp=true` over stdio',
+    detected: false,
+    defaultCommand: 'junie',
+    defaultArgs: ['--acp=true'],
+  },
+  {
+    id: 'devin',
+    name: 'Devin',
+    description: 'Devin CLI — run as `devin acp` over stdio',
+    detected: false,
+    defaultCommand: 'devin',
+    defaultArgs: ['acp'],
+  },
+  {
+    id: 'vibe',
+    name: 'Mistral Vibe',
+    description: 'Mistral Vibe — run as `vibe-acp` over stdio',
+    detected: false,
+    defaultCommand: 'vibe-acp',
+    defaultArgs: [],
+  },
+  // ACP bridge packages: the npm package itself is the ACP server (same shape
+  // as `claude` / `codex` above), so nothing is expected on PATH.
+  {
+    id: 'glm',
+    name: 'GLM Agent',
+    description: 'GLM Agent ACP bridge — run as `npx -y glm-acp-agent` over stdio',
+    detected: false,
+    defaultCommand: 'npx',
+    defaultArgs: ['-y', 'glm-acp-agent'],
   },
 ]

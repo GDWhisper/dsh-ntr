@@ -77,7 +77,7 @@ dsh plugin --profile web add ./
 ### 你需要什么
 
 1. 一个已经装好的 DSH（Web 或桌面版）。
-2. 至少一个支持 ACP 协议的 agent，用它的终端版本（CLI / TUI）即可。例如 Qoder CLI（`qodercli`）、CodeBuddy Code（`codebuddy`）、Claude Code、OpenCode——插件内置了这些常见预设；其他 agent 只要能以类似 `xxx --acp` 的方式从命令行启动，也可以直接填。
+2. 至少一个支持 ACP 协议的 agent，用它的终端版本（CLI / TUI）即可。内置预设覆盖了 Qoder CLI（`qodercli`）、CodeBuddy Code（`codebuddy`）、Claude Code、Codex、Gemini CLI、GitHub Copilot、Cursor、OpenCode、Kilo、Kimi Code、Goose、Devin 等常见 agent（预设表对齐官方 ACP Registry）；其他 agent 只要能以类似 `xxx --acp` 的方式从命令行启动，也可以直接填。
 
 ### 三步接入
 
