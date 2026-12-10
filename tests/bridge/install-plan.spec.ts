@@ -6,6 +6,7 @@
  * host from `AGENT_PRESETS`; nothing here spawns an agent, and the runner is
  * always injected so a test can never reach npm or a vendor script.
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AgentAdminService, type AgentAdminHost } from '../../src/bridge/agent-admin-service.ts'
 import { detectHostAgents, installPlanForAgent, resolveInstallPlan } from '../../src/bridge/process.ts'
@@ -158,5 +159,31 @@ describe('preset install recipes', () => {
 
   it('keeps recipes host-only: the browser fallback table carries none', () => {
     expect(DEFAULT_KNOWN_PRESETS.every(entry => entry.install === undefined)).toBe(true)
+  })
+
+  it('keeps docs/agent-presets.md in step with the table, cell by cell', () => {
+    // The doc is where a reader checks us: every row must name the preset's
+    // official page and BOTH platform commands. Cells are compared exactly (not
+    // as substrings), and the row set must match, so a stray row or a suffix
+    // appended to a command cannot slip through.
+    const doc = readFileSync(new URL('../../docs/agent-presets.md', import.meta.url), 'utf8')
+    const rows = doc.split('\n')
+      .filter(line => line.startsWith('|') && !line.startsWith('| Agent') && !line.startsWith('|---'))
+      // A command contains `\|` inside its cell; only unescaped pipes split.
+      .map(line => line.split(/(?<!\\)\|/).map(cell => cell.trim().replaceAll('\\|', '|')))
+      .filter(cells => cells.length === 8 && /^`[a-z0-9-]+`$/u.test(cells[2] ?? ''))
+    const byId = new Map(rows.map(cells => [cells[2]!.replaceAll('`', ''), cells]))
+    // Neither missing nor extra rows. The count catches a DUPLICATE id, which
+    // the map alone would collapse silently.
+    expect(rows).toHaveLength(AGENT_PRESETS.length)
+    expect([...byId.keys()].sort()).toEqual(AGENT_PRESETS.map(preset => preset.id).sort())
+    for (const preset of AGENT_PRESETS) {
+      const cells = byId.get(preset.id)
+      expect(cells?.[3], preset.id).toBe(preset.homepage)
+      const posix = resolveInstallPlan(preset.install, 'linux')
+      const win = resolveInstallPlan(preset.install, 'win32')
+      expect(cells?.[4], `${preset.id} (macOS/Linux)`).toBe(posix === undefined ? '—' : `\`${posix.command}\``)
+      expect(cells?.[5], `${preset.id} (Windows)`).toBe(win === undefined ? '—' : `\`${win.command}\``)
+    }
   })
 })

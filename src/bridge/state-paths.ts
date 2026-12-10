@@ -264,6 +264,13 @@ export interface AgentPreset {
   id: string
   name: string
   description: string
+  /**
+   * The vendor's own page for this agent (taken from the ACP Registry entry
+   * where that link is still live). It is what makes an install command
+   * checkable: [docs/agent-presets.md](../../docs/agent-presets.md) records it
+   * beside the command, so a reader can go to the source instead of trusting us.
+   */
+  homepage: string
   executables: string[]
   defaultCommand: string
   defaultArgs: string[]
@@ -293,6 +300,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'pi',
     name: 'Pi Coding Agent',
+    homepage: 'https://pi.dev',
     description: 'Automata / Pi Coding Agent with native ACP bridge support',
     executables: ['pi-acp', 'pi'],
     defaultCommand: 'pi-acp',
@@ -301,6 +309,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'omp',
     name: 'Oh My Pi',
+    homepage: 'https://github.com/can1357/oh-my-pi',
     description: 'Oh My Pi (pi-based coding agent) — run as `omp acp` over stdio',
     executables: ['omp'],
     defaultCommand: 'omp',
@@ -310,6 +319,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'codebuddy',
     name: 'CodeBuddy Code',
+    homepage: 'https://copilot.tencent.com/',
     description: 'Tencent CodeBuddy Code — run as `codebuddy --acp` over stdio',
     executables: ['codebuddy', 'cbc'],
     defaultCommand: 'codebuddy',
@@ -319,6 +329,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'claude',
     name: 'Claude Code',
+    homepage: 'https://github.com/agentclientprotocol/claude-agent-acp',
     description: 'Claude Agent SDK adapter — run as `npx -y @agentclientprotocol/claude-agent-acp` over stdio',
     executables: ['npx'],
     defaultCommand: 'npx',
@@ -327,6 +338,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'codex',
     name: 'Codex',
+    homepage: 'https://github.com/agentclientprotocol/codex-acp',
     description: 'OpenAI Codex adapter — run as `npx -y @agentclientprotocol/codex-acp` over stdio',
     executables: ['npx'],
     defaultCommand: 'npx',
@@ -335,15 +347,25 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'opencode',
     name: 'OpenCode',
+    homepage: 'https://opencode.ai',
     description: 'OpenCode — run as `opencode acp` over stdio',
     executables: ['opencode'],
     defaultCommand: 'opencode',
     defaultArgs: ['acp'],
-    install: { kind: 'npm', package: 'opencode-ai' },
+    // opencode's docs lead with this installer; the ACP Registry entry ships
+    // binaries only. Its npm package (`@opencode/cli`, the v1-era
+    // `opencode-ai`) is a secondary tab we deliberately do NOT offer, and
+    // Windows has no installer at all — the vendor's own page says package
+    // managers are unsupported there, so Windows gets the binary download.
+    install: {
+      kind: 'script',
+      posix: 'curl -fsSL https://opencode.ai/v2/install | bash',
+    },
   },
   {
     id: 'cursor',
     name: 'Cursor CLI',
+    homepage: 'https://cursor.com/docs/cli/acp',
     description: 'Cursor CLI — run as `agent acp` over stdio (legacy alias `cursor-agent acp`)',
     executables: ['agent', 'cursor-agent'],
     defaultCommand: 'agent',
@@ -351,12 +373,16 @@ export const AGENT_PRESETS: AgentPreset[] = [
     install: {
       kind: 'script',
       posix: 'curl https://cursor.com/install -fsS | bash',
-      windows: 'irm https://cursor.com/install.ps1 | iex',
+      // NOT `install.ps1`: that path serves the marketing HTML page. Cursor's
+      // documented PowerShell form is the same installer endpoint with the
+      // Windows flag, which really returns the script.
+      windows: "irm 'https://cursor.com/install?win32=true' | iex",
     },
   },
   {
     id: 'qwen',
     name: 'Qwen Code',
+    homepage: 'https://qwenlm.github.io/qwen-code-docs/en/users/overview',
     description: 'Qwen Code — run as `qwen --acp` over stdio',
     executables: ['qwen'],
     defaultCommand: 'qwen',
@@ -366,6 +392,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'kiro',
     name: 'Kiro',
+    homepage: 'https://kiro.dev/docs/cli/acp/',
     description: 'Kiro CLI — run as `kiro-cli acp` over stdio',
     executables: ['kiro-cli'],
     defaultCommand: 'kiro-cli',
@@ -379,6 +406,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'qoder',
     name: 'Qoder',
+    homepage: 'https://qoder.com',
     description: 'Qoder CLI — run as `qodercli --acp` over stdio',
     executables: ['qodercli'],
     defaultCommand: 'qodercli',
@@ -388,6 +416,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'qoder-cn',
     name: 'Qoder CN',
+    homepage: 'https://qoder.com.cn',
     description: 'Qoder CLI (China) — run as `qoderclicn --acp` over stdio',
     executables: ['qoderclicn'],
     defaultCommand: 'qoderclicn',
@@ -396,6 +425,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'agy',
     name: 'Antigravity CLI',
+    homepage: 'https://antigravity.google/docs/ide/extensions',
     description: 'Antigravity — run as `agy acp --dangerously-skip-permissions` over stdio',
     executables: ['agy'],
     defaultCommand: 'agy',
@@ -410,6 +440,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'grok',
     name: 'Grok Build',
+    homepage: 'https://x.ai/cli',
     description: 'Grok Build — run as `grok agent stdio` over stdio',
     executables: ['grok'],
     defaultCommand: 'grok',
@@ -424,6 +455,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'gemini',
     name: 'Gemini CLI',
+    homepage: 'https://geminicli.com',
     description: 'Gemini CLI — run as `gemini --acp` over stdio',
     executables: ['gemini'],
     defaultCommand: 'gemini',
@@ -433,6 +465,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'copilot',
     name: 'GitHub Copilot',
+    homepage: 'https://github.com/features/copilot/cli/',
     description: 'GitHub Copilot CLI — run as `copilot --acp` over stdio',
     executables: ['copilot'],
     defaultCommand: 'copilot',
@@ -442,6 +475,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'cline',
     name: 'Cline',
+    homepage: 'https://cline.bot/cli',
     description: 'Cline CLI — run as `cline --acp` over stdio',
     executables: ['cline'],
     defaultCommand: 'cline',
@@ -452,6 +486,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'kilo',
     name: 'Kilo Code',
+    homepage: 'https://kilo.ai/',
     description: 'Kilo Code CLI — run as `kilo acp` over stdio',
     executables: ['kilo', 'kilocode'],
     defaultCommand: 'kilo',
@@ -461,6 +496,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'kimi',
     name: 'Kimi Code',
+    homepage: 'https://moonshotai.github.io/kimi-code/',
     description: 'Kimi Code CLI — run as `kimi acp` over stdio',
     executables: ['kimi'],
     defaultCommand: 'kimi',
@@ -471,6 +507,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'auggie',
     name: 'Auggie CLI',
+    homepage: 'https://www.augmentcode.com/',
     description: 'Augment Auggie — run as `auggie --acp` over stdio',
     executables: ['auggie'],
     defaultCommand: 'auggie',
@@ -480,6 +517,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'goose',
     name: 'Goose',
+    homepage: 'https://block.github.io/goose/',
     description: 'Block Goose — run as `goose acp` over stdio',
     executables: ['goose'],
     defaultCommand: 'goose',
@@ -494,6 +532,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'junie',
     name: 'JetBrains Junie',
+    homepage: 'https://junie.jetbrains.com',
     description: 'JetBrains Junie — run as `junie --acp=true` over stdio',
     executables: ['junie'],
     defaultCommand: 'junie',
@@ -507,6 +546,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'devin',
     name: 'Devin',
+    homepage: 'https://docs.devin.ai/cli',
     description: 'Devin CLI — run as `devin acp` over stdio',
     executables: ['devin'],
     defaultCommand: 'devin',
@@ -514,12 +554,15 @@ export const AGENT_PRESETS: AgentPreset[] = [
     install: {
       kind: 'script',
       posix: 'curl -fsSL https://cli.devin.ai/install.sh | bash',
-      windows: 'irm https://cli.devin.ai/install.ps1 | iex',
+      // The CLI docs spell this one out; it is byte-identical to the
+      // `cli.devin.ai/install.ps1` alias.
+      windows: 'irm https://static.devin.ai/cli/setup.ps1 | iex',
     },
   },
   {
     id: 'vibe',
     name: 'Mistral Vibe',
+    homepage: 'https://mistral.ai/products/vibe',
     description: 'Mistral Vibe — run as `vibe-acp` over stdio',
     executables: ['vibe-acp'],
     defaultCommand: 'vibe-acp',
@@ -530,6 +573,7 @@ export const AGENT_PRESETS: AgentPreset[] = [
   {
     id: 'glm',
     name: 'GLM Agent',
+    homepage: 'https://github.com/stefandevo/glm-acp-agent',
     description: 'GLM Agent ACP bridge — run as `npx -y glm-acp-agent` over stdio',
     executables: ['npx'],
     defaultCommand: 'npx',
