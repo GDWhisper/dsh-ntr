@@ -78,6 +78,35 @@ describe('settings-row login strip', () => {
     expect(screen.getByRole('button', { name: /复制变量名/ })).toBeTruthy()
   })
 
+  it('shows no state line before any login evidence (and no flow narration)', async () => {
+    await mount()
+    // No login has completed and no prompt has answered: the strip states
+    // nothing — above all not the old "会先给你看登录方式" narration.
+    expect(screen.queryByText(/会先给你看登录方式/)).toBeNull()
+    expect(screen.queryByText(/已登录/)).toBeNull()
+    expect(screen.queryByText(/未登录/)).toBeNull()
+  })
+
+  it('a failed login flips the strip to 未登录', async () => {
+    const fixture = createPanelFixture({
+      agents: [{
+        id: 'gemini', title: 'Gemini CLI', command: 'gemini', args: ['--acp'],
+        cwd: '/workspace', allowedCwdRoots: ['/workspace'], env: {},
+      }],
+      agentAuthenticate: { ok: false, methodId: 'oauth', error: 'acp: login refused' },
+    })
+    await fixture.ready
+    render(createElement(AgentRow, {
+      detected: CONFIGURED, acp: fixture.store, isDefault: false, synthesized: false, active: true,
+    }))
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
+    await click(screen.getByRole('button', { name: /使用OAuth登录|Log in with OAuth/ }))
+    await waitFor(() => expect(screen.getByText(/login refused/)).toBeTruthy())
+    await click(screen.getByRole('button', { name: /收起/ }))
+    await waitFor(() => expect(screen.getByText('未登录')).toBeTruthy())
+  })
+
   it('is absent for an unconfigured preset (nothing to probe)', async () => {
     const unconfigured: DetectedAgentInfo = { ...CONFIGURED, currentConfig: undefined, detected: false }
     await mount(unconfigured)
@@ -107,9 +136,10 @@ describe('settings-row login strip', () => {
       const info = fixture.store.getSnapshot().detectedAgents.find(entry => entry.id === 'gemini')
       expect(info?.currentConfig?.lastAuthAt).toBeTypeOf('number')
     })
-    // Collapse the strip: the date line lives on the closed strip.
+    // Collapse the strip: the state line lives on the closed strip — the
+    // login just completed, so it reads 已登录 with the date beside it.
     await click(screen.getByRole('button', { name: /收起/ }))
-    await waitFor(() => expect(screen.getByText(/上次登录/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/已登录 · 上次登录/)).toBeTruthy())
     // Still clean: no save warning, no dirty save button enabled by the login.
     expect(screen.queryByText(/与当前会话相关的保存会中断/)).toBeNull()
     // An unrelated edit (title) + save must carry the date through.

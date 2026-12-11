@@ -106,6 +106,12 @@ export interface CatalogHost {
   releaseProbe(agentId: string): void
   /** A live `initialize`'s fork verdict, or `undefined` when no process is up. */
   liveForkCapability(agentId: string): boolean | undefined
+  /**
+   * The login surface's observed state for one agent (memory-only; see
+   * `AuthService`). Optional seam: a catalog built without it simply never
+   * carries `authState` on the exposure frame.
+   */
+  authStateOf?(agentId: string): 'authenticated' | 'unauthenticated' | undefined
   /** Mutate the SHARED definition object in place (live bridges hold the same one). */
   patchDef(agentId: string, patch: { exposedModels: string[] }): void
   /** Write the agent registry back to `agents.json`. */
@@ -401,6 +407,7 @@ export class ModelCatalogService {
   broadcastExposure(agentId: string): void {
     const def = this.host.defOf(agentId)
     if (def === undefined) return
+    const authState = this.host.authStateOf?.(agentId)
     this.host.hub.broadcast({
       type: 'agent/exposure',
       agentId,
@@ -429,6 +436,9 @@ export class ModelCatalogService {
       // stale (absent) value back over a login that just landed.
       ...(def.lastAuthAt === undefined ? {} : { lastAuthAt: def.lastAuthAt }),
       ...(def.lastAuthMethodId === undefined ? {} : { lastAuthMethodId: def.lastAuthMethodId }),
+      // The observed login state rides the same frame so an open card flips
+      // 已登录/未登录 the moment the evidence lands, not after a reload.
+      ...(authState === undefined ? {} : { authState }),
     })
   }
 

@@ -15,7 +15,7 @@ import type { BridgeRegistryService } from './bridge-registry-service.ts'
 import { describeError } from './errors.ts'
 import { isSingleSessionProtocolAgent, type BridgeScope } from './identity.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
-import { agentRefusalDetail, snapshot } from './shape.ts'
+import { agentRefusalDetail, clearSessionRefusals, snapshot } from './shape.ts'
 import {
   applyRefusalFailure,
   plainErrorOf,
@@ -52,6 +52,13 @@ export interface BridgeRpcHost {
   agyStoreContext?(agentId: string): AgyStoreContext
   /** Clear the agent's last-login record after an auth-classified failure. */
   clearLastAuth?(agentId: string): void
+  /**
+   * Record that a prompt answered without an auth refusal (the login
+   * surface's strongest evidence — see `AuthService.noteAuthState`).
+   * Optional like `clearLastAuth`: a host without the auth service simply
+   * never observes the state on this plane.
+   */
+  noteAuthenticated?(agentId: string): void
 }
 
 /** The `/acp` RPC surface of the bridge (routed by `dispatchRpc` in `impl.ts`). */
@@ -183,11 +190,13 @@ export class BridgeRpcService {
           this.host.hub,
         )
         const refusal = applyRefusalFailure(resolved, session, this.host.hub, id => this.host.clearLastAuth?.(id))
-        if (refusal === undefined && (session.quotaRefusal !== undefined || session.authRefusal !== undefined)) {
-          session.quotaRefusal = undefined
-          session.authRefusal = undefined
-          this.host.hub.broadcast({ type: 'session/meta', sessionId, session: snapshot(session) })
-        }
+        if (refusal === undefined) clearSessionRefusals(this.host.hub, session)
+        // The chat plane's twin: an answered `/acp` prompt is login
+        // evidence too (the manager's `streamPrompt` branch notes it the
+        // same way). A generic error settles below without noting — it
+        // says nothing about credentials either way — and neither does a
+        // cancelled turn (the user stopped it; no credential was proven).
+        if (refusal === undefined && resolved?.kind !== 'error' && result.stopReason !== 'cancelled') this.host.noteAuthenticated?.(session.agentId)
         endTurn()
         session.running = false
         if (refusal !== undefined) {

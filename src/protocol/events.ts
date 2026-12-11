@@ -108,6 +108,17 @@ export type AcpEvent =
     lastAuthAt?: number
     /** The auth method id the last login used; absent when `lastAuthAt` is. */
     lastAuthMethodId?: string
+    /**
+     * What the host has actually OBSERVED about this agent's login state in
+     * THIS run: `'authenticated'` once a login completed through the panel or
+     * a prompt answered without an auth refusal; `'unauthenticated'` when the
+     * agent refused a prompt for lack of login (or a login attempt failed).
+     * Absent = no evidence either way (the ACP protocol has no login-state
+     * query — `initialize.authMethods` is identical logged-in or not, measured
+     * against five real agents with a clean home). Memory-only: resets on
+     * host restart, never persisted; `lastAuthAt` is the durable half.
+     */
+    authState?: 'authenticated' | 'unauthenticated'
   }
   /**
    * One outstanding ask, broadcast ONCE when it is created and replayed as-is

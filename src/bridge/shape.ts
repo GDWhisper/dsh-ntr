@@ -72,6 +72,19 @@ export function noteSessionRefusal(
   hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
 }
 
+/**
+ * Drop both refusal records and publish the fresh view — the mirror of
+ * {@link noteSessionRefusal} both prompt paths repeat when a later answer
+ * disproves the earlier classification. Silent when nothing was recorded
+ * (the common case: no frame, no drift).
+ */
+export function clearSessionRefusals(hub: EventHub, session: LiveSession): void {
+  if (session.quotaRefusal === undefined && session.authRefusal === undefined) return
+  session.quotaRefusal = undefined
+  session.authRefusal = undefined
+  hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
+}
+
 /** Longest reason line the approval card headline carries. */
 const APPROVAL_REASON_MAX = 240
 

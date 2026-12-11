@@ -76,7 +76,7 @@ export class AcpStore {
     probingModels: {},
     probeErrors: {},
     agentUsage: {}, loadingAgentUsage: {},
-    authMethods: {}, loadingAuthMethods: {}, authErrors: {},
+    authMethods: {}, loadingAuthMethods: {}, authErrors: {}, authStates: {},
     chatSessions: [],
     burstStats: {},
     tagHalo: { ...DEFAULT_TAG_HALO },
@@ -495,6 +495,7 @@ export class AcpStore {
       const detectedAgents = (detectResult && detectResult.agents.length > 0)
         ? detectResult.agents
         : (this.state.detectedAgents.length > 0 ? this.state.detectedAgents : [...DEFAULT_KNOWN_PRESETS])
+      this.catalogService.noteRosterViews(agents)
       // A snapshot without `gateAvailable` is an older/non-wired host, not an
       // idle authority. Normalising here keeps every surface honest.
       const nextSaveGate = saveGateResult?.status === undefined

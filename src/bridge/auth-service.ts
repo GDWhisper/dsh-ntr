@@ -17,6 +17,14 @@
  *   (strictly persisted, rolled back on failure). It never claims the agent
  *   is logged in — the protocol cannot prove that — and an auth-classified
  *   prompt failure clears the record again.
+ * - The panel's login STATE is a separate, memory-only observation
+ *   (`authState`, announced on `agent/exposure`): `authenticated` after a
+ *   completed login or a prompt that answered without an auth refusal,
+ *   `unauthenticated` after an auth refusal or a failed login attempt.
+ *   The protocol has no login-state query (`initialize.authMethods` is
+ *   byte-identical logged-in vs clean-home — measured), so the state is
+ *   exactly as strong as the observation behind it and resets on restart;
+ *   only `lastAuthAt` persists.
  */
 
 import { AcpError } from '../impl.ts'
@@ -113,7 +121,37 @@ export class AuthService {
    */
   noteMethods: (agentId: string, methods: unknown[]) => void = () => { /* cache-less service */ }
 
+  /** Observed login states, memory-only (see the module header). Owned here
+   *  for the same reason the method cache is: `broadcastExposure` reads it
+   *  through the host seam, and a bare service (tests) starts empty. */
+  private readonly authStates = new Map<string, 'authenticated' | 'unauthenticated'>()
+
   constructor(private readonly host: AuthServiceHost) {}
+
+  /** The observed login state (`undefined` = no evidence in this run yet).
+   *  Read by the catalog's exposure broadcast through the manager seam. */
+  authStateOf(agentId: string): 'authenticated' | 'unauthenticated' | undefined {
+    return this.authStates.get(agentId)
+  }
+
+  /** Every observed state, for the `agents/list` snapshot a fresh page (or a
+   *  reconnect) restores from: change-only broadcasts never reach a client
+   *  that connects after the flip, so the roster read must carry the map. */
+  authStatesSnapshot(): Record<string, 'authenticated' | 'unauthenticated'> {
+    return Object.fromEntries(this.authStates)
+  }
+
+  /**
+   * Record one observation and announce it when it CHANGES the state. A
+   * repeat of the current state is silent — a chatting agent answers a
+   * prompt every turn, and an exposure frame per turn would spam the
+   * settings card (and reset its seat catalog) for nothing.
+   */
+  noteAuthState(agentId: string, state: 'authenticated' | 'unauthenticated'): void {
+    if (this.authStates.get(agentId) === state) return
+    this.authStates.set(agentId, state)
+    this.host.publishCatalog(agentId, false)
+  }
 
   /** The cached methods from any live bridge, or `undefined` when none answered yet. */
   private liveMethods(agentId: string): AgentAuthMethodView[] | undefined {
@@ -203,8 +241,10 @@ export class AuthService {
         const result = await runLoginInWindow({ program: parts.program, args: parts.args, env: parts.env })
         if (result.exitCode === 0) {
           this.recordLogin(agentId, methodId)
+          this.noteAuthState(agentId, 'authenticated')
           return { ok: true, methodId, command }
         }
+        this.noteAuthState(agentId, 'unauthenticated')
         return { ok: false, methodId, command, error: `acp: the login command exited with code ${String(result.exitCode)}` }
       } finally {
         releaseResolved()
@@ -228,11 +268,13 @@ export class AuthService {
     try {
       await bridge.authenticate(methodId)
     } catch (error) {
+      this.noteAuthState(agentId, 'unauthenticated')
       return { ok: false, methodId, error: describeError(error) }
     } finally {
       releaseResolved()
     }
     this.recordLogin(agentId, methodId)
+    this.noteAuthState(agentId, 'authenticated')
     return { ok: true, methodId }
   }
 
@@ -244,6 +286,14 @@ export class AuthService {
    * successful login/persist — retries the clear.
    */
   clearLastAuth(agentId: string): void {
+    // The state observation and the persisted record are twins: an auth
+    // refusal clears BOTH, so the panel cannot keep showing 已登录 on the
+    // strength of an earlier login the agent has just disowned. The state
+    // flip announces even when there is no record to clear (a refusal after
+    // a prompt-earned `authenticated`); a persist failure below restores
+    // BOTH halves, and the next refusal re-clears both.
+    const previousState = this.authStates.get(agentId)
+    this.noteAuthState(agentId, 'unauthenticated')
     const def = this.host.defOf(agentId)
     if (def === undefined || def.lastAuthAt === undefined) return
     const previousAt = def.lastAuthAt
@@ -254,9 +304,15 @@ export class AuthService {
       this.host.persistAgents(true)
     } catch {
       // The write did not land: disk still carries the old fact. Restore it
-      // so memory and disk agree; the next auth failure (or login) retries.
+      // AND the state half — otherwise the next broadcast would pair the
+      // restored (disowned) date back with `authenticated` and resurrect
+      // 已登录 for a login the agent just refused. Memory and disk agree;
+      // the next auth failure (or login) retries the clear.
       def.lastAuthAt = previousAt
       if (previousMethod !== undefined) def.lastAuthMethodId = previousMethod
+      if (previousState !== undefined) this.noteAuthState(agentId, previousState)
+      else this.authStates.delete(agentId)
+      this.host.publishCatalog(agentId, false)
       return
     }
     this.host.publishCatalog(agentId, false)
@@ -276,7 +332,13 @@ export class AuthService {
       else def.lastAuthAt = previousAt
       if (previousMethod === undefined) delete def.lastAuthMethodId
       else def.lastAuthMethodId = previousMethod
-      throw error
+      // The login itself SUCCEEDED — only the bookkeeping write failed.
+      // Reporting the login as failed would tell the user to retry a login
+      // that already worked; the next prompt's evidence (or refusal) will
+      // re-derive the state anyway, and the next successful persist retries
+      // the date. Log it and keep going: the caller still notes the state.
+      console.error(`[dsh-ntr] acp: login for "${agentId}" succeeded but recording lastAuthAt failed: ${describeError(error)}`)
+      return
     }
     this.host.publishCatalog(agentId, false)
   }

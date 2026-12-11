@@ -393,6 +393,19 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             def.lastAuthAt = Date.now()
             def.lastAuthMethodId = methodId
           }
+          // The real host announces the observed state on the exposure frame
+          // it broadcasts after a login attempt; mirror that here so the
+          // strip's 已登录/未登录 line is exercised end-to-end (the client
+          // store's own resync alone never carries authState).
+          await applyEvent({
+            type: 'agent/exposure',
+            agentId,
+            autoDiscoverModels: def.autoDiscoverModels !== false,
+            skillsMcpEnabled: def.skillsMcpEnabled !== false,
+            ...(def.lastAuthAt === undefined ? {} : { lastAuthAt: def.lastAuthAt }),
+            ...(def.lastAuthMethodId === undefined ? {} : { lastAuthMethodId: def.lastAuthMethodId }),
+            authState: answer.ok ? 'authenticated' : 'unauthenticated',
+          })
           return ok(answer)
         }
         case 'agent/cached-models':

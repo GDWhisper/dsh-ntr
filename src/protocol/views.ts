@@ -53,6 +53,17 @@ export interface AgentView {
    * released. Absent on an older host half.
    */
   idleTimeoutMs?: number
+  /**
+   * The host's OBSERVED login state this run (see
+   * `AuthService.noteAuthState`): `'authenticated'` after a completed login
+   * or a prompt that answered, `'unauthenticated'` after an auth refusal or
+   * a failed login attempt. Rides `agents/list` so a fresh page (or a
+   * reconnect) restores the strip's state from the snapshot instead of
+   * waiting for the next state CHANGE broadcast. Absent = no evidence yet,
+   * or an older host half that does not carry it — never read absence as
+   * `unauthenticated`.
+   */
+  authState?: 'authenticated' | 'unauthenticated'
 }
 
 /**

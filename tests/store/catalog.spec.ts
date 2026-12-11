@@ -219,6 +219,76 @@ describe('AcpStore agent management', () => {
     expect(reads).toBe(2)
   })
 
+  it('keeps an observed authState across frames that omit it, and folds explicit values', async () => {
+    // `authState` rides only the frames where the host observed a flip; an
+    // older host sends none at all. Absence must NOT read as
+    // `unauthenticated` — only an explicit value overwrites (the strip
+    // would otherwise flip to 未登录 on every unrelated exposure frame).
+    const store = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [{ id: 'pi', title: 'Pi', command: 'pi-acp', args: [], allowedCwdRoots: [], state: 'stopped', liveSessions: [] }] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') {
+          return {
+            ok: true,
+            value: {
+              agents: [{
+                id: 'pi', name: 'Pi', detected: true, defaultCommand: 'pi-acp', defaultArgs: [],
+                currentConfig: { id: 'pi', command: 'pi-acp' },
+              }],
+            },
+          }
+        }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await store.resync()
+    expect(store.getSnapshot().authStates).toEqual({})
+
+    const apply = (event: unknown): Promise<void> =>
+      (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent(event)
+
+    await apply({ type: 'agent/exposure', agentId: 'pi', autoDiscoverModels: true, authState: 'authenticated' })
+    expect(store.getSnapshot().authStates.pi).toBe('authenticated')
+
+    // An older-host frame (no authState field): the observation survives.
+    await apply({ type: 'agent/exposure', agentId: 'pi', autoDiscoverModels: true })
+    expect(store.getSnapshot().authStates.pi).toBe('authenticated')
+
+    // An explicit flip overwrites.
+    await apply({ type: 'agent/exposure', agentId: 'pi', autoDiscoverModels: true, authState: 'unauthenticated' })
+    expect(store.getSnapshot().authStates.pi).toBe('unauthenticated')
+  })
+
+  it('resync restores authState from the roster snapshot (fresh page / reconnect)', async () => {
+    // The host broadcasts only on CHANGE; a page that loads after the flip
+    // restores the state from its `agents/list` snapshot instead.
+    const store = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') {
+          return {
+            ok: true,
+            value: {
+              agents: [
+                { id: 'pi', title: 'Pi', command: 'pi-acp', args: [], allowedCwdRoots: [], state: 'stopped', liveSessions: [], authState: 'authenticated' },
+                { id: 'agy', title: 'AGY', command: 'agy', args: ['acp'], allowedCwdRoots: [], state: 'stopped', liveSessions: [] },
+              ],
+            },
+          }
+        }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await store.resync()
+    // pi carries the snapshot value; agy (no field) stays unobserved, and
+    // the pre-existing map is not wiped by a snapshot that omits an agent.
+    expect(store.getSnapshot().authStates).toEqual({ pi: 'authenticated' })
+  })
+
   it('loadAgentCatalog stays quiet when the host has no catalog surface', async () => {
     const store = new AcpStore(
       async () => ({ ok: false, error: { code: 'unknown_endpoint', message: 'nope' } }),

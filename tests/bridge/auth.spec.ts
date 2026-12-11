@@ -84,6 +84,12 @@ describe('agent/authenticate', () => {
         expect(typeof exposure.lastAuthAt).toBe('number')
         expect(exposure.lastAuthMethodId).toBe('oauth')
       }
+      // The observed state flips with the login: `authState` rides an
+      // exposure frame so the strip can say 已登录 instead of a bare date.
+      // (Two frames land here — `recordLogin`'s date broadcast, then the
+      // state's — so the assertion scans the stream, not the first frame.)
+      const stated = events.slice(before).find(e => e.type === 'agent/exposure' && e.agentId === 'auth-agent' && e.authState === 'authenticated')
+      expect(stated).toBeTruthy()
       // Persisted: a fresh manager on the same file reads the date back.
       const persisted = JSON.parse(readFileSync(join(root, 'agents.json'), 'utf8')) as { agents?: Array<{ lastAuthAt?: number; lastAuthMethodId?: string }> }
       const row = persisted.agents?.find(a => a.lastAuthMethodId === 'oauth')
@@ -139,7 +145,7 @@ describe('agent/authenticate', () => {
   })
 
   it('surfaces an agent refusal as ok:false without recording a login', async () => {
-    const { manager } = makeBoot('auth-fail', { MOCK_AUTH_FAIL: '1' })
+    const { manager, events } = makeBoot('auth-fail', { MOCK_AUTH_FAIL: '1' })
     try {
       const result = await rpc<{ ok: boolean; error?: string }>(manager, 'agent/authenticate', { agentId: 'auth-fail', methodId: 'oauth' })
       expect(result.ok).toBe(false)
@@ -149,6 +155,108 @@ describe('agent/authenticate', () => {
       expect(result.error).toBeTruthy()
       const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-fail')
       expect(def?.lastAuthAt).toBeUndefined()
+      // A failed login is evidence too: the strip now says 未登录， not nothing.
+      const failed = events.find(e => e.type === 'agent/exposure' && e.agentId === 'auth-fail' && e.authState === 'unauthenticated')
+      expect(failed).toBeTruthy()
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+})
+
+describe('observed login state (authState)', () => {
+  it('a normal prompt answer marks the agent authenticated, once', async () => {
+    const { manager, events } = makeBoot('auth-answered')
+    try {
+      const session = await rpc<{ sessionId: string }>(manager, 'session/start', { agentId: 'auth-answered' })
+      const before = events.length
+      const { turnId } = await rpc<{ turnId: string }>(manager, 'session/prompt', { sessionId: session.sessionId, text: 'hello there' })
+      await untilEvent(events, before, e => e.type === 'turn/end' && e.turnId === turnId)
+      // The answered prompt is the evidence; the flip announces exactly once.
+      const flips = events.slice(before).filter(e => e.type === 'agent/exposure' && e.agentId === 'auth-answered' && e.authState === 'authenticated')
+      expect(flips).toHaveLength(1)
+      // A second answered prompt repeats the state — no new frame.
+      const before2 = events.length
+      const second = await rpc<{ turnId: string }>(manager, 'session/prompt', { sessionId: session.sessionId, text: 'and again' })
+      await untilEvent(events, before2, e => e.type === 'turn/end' && e.turnId === second.turnId)
+      const repeats = events.slice(before2).filter(e => e.type === 'agent/exposure' && e.agentId === 'auth-answered' && e.authState === 'authenticated')
+      expect(repeats).toHaveLength(0)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('an auth refusal after an answered prompt flips the state back to unauthenticated', async () => {
+    const { manager, events } = makeBoot('auth-flip')
+    try {
+      const session = await rpc<{ sessionId: string }>(manager, 'session/start', { agentId: 'auth-flip' })
+      await rpc(manager, 'session/prompt', { sessionId: session.sessionId, text: 'hello there' })
+      await untilEvent(events, 0, e => e.type === 'turn/end')
+      const before = events.length
+      await rpc(manager, 'session/prompt', { sessionId: session.sessionId, text: 'AUTHREFUSE please' })
+      await untilEvent(events, before, e => e.type === 'turn/end')
+      const flipped = events.slice(before).some(e => e.type === 'agent/exposure' && e.agentId === 'auth-flip' && e.authState === 'unauthenticated')
+      expect(flipped).toBe(true)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('the CHAT plane notes the same evidence (`streamPrompt`, not just `/acp`)', async () => {
+    // The two sides above exercise BridgeRpcService.prompt; the chat plane's
+    // `streamPrompt` branch is the main user path and carried its own
+    // noteAuthState call — pin it so a refactor cannot drop it silently.
+    const { manager, events } = makeBoot('auth-chat')
+    try {
+      const drain = async (text: string) => {
+        const chunks: unknown[] = []
+        for await (const chunk of manager.streamPrompt({
+          model: 'auth-chat',
+          sessionId: 'dsh-auth-chat',
+          messages: [{ role: 'user', content: text, source: { kind: 'user' } }],
+        })) chunks.push(chunk)
+        return chunks
+      }
+      const before = events.length
+      await drain('hello there')
+      // The exposure broadcast lands on the same settle path, but under full-
+      // suite parallelism the hub delivery can trail the stream's finish by a
+      // tick — wait for the frame itself instead of sampling at drain end.
+      await untilEvent(events, before, e => e.type === 'agent/exposure' && e.agentId === 'auth-chat' && e.authState === 'authenticated')
+      const answered = events.slice(before).filter(e => e.type === 'agent/exposure' && e.agentId === 'auth-chat' && e.authState === 'authenticated')
+      expect(answered).toHaveLength(1)
+      const before2 = events.length
+      await drain('AUTHREFUSE please')
+      await untilEvent(events, before2, e => e.type === 'agent/exposure' && e.agentId === 'auth-chat' && e.authState === 'unauthenticated')
+      const flipped = events.slice(before2).some(e => e.type === 'agent/exposure' && e.agentId === 'auth-chat' && e.authState === 'unauthenticated')
+      expect(flipped).toBe(true)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('AUTHREJECT (-32000) also flips the state to unauthenticated', async () => {
+    const { manager, events } = makeBoot('auth-reject-state')
+    try {
+      const session = await rpc<{ sessionId: string }>(manager, 'session/start', { agentId: 'auth-reject-state' })
+      const before = events.length
+      await rpc(manager, 'session/prompt', { sessionId: session.sessionId, text: 'AUTHREJECT please' })
+      await untilEvent(events, before, e => e.type === 'turn/end')
+      const flipped = events.slice(before).some(e => e.type === 'agent/exposure' && e.agentId === 'auth-reject-state' && e.authState === 'unauthenticated')
+      expect(flipped).toBe(true)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('the roster snapshot carries the state (`agents/list` view stamp)', async () => {
+    // A fresh page restores the strip from the snapshot — the view must
+    // carry authState, or a reload loses a steady 已登录 until the next flip.
+    const { manager } = makeBoot('auth-view')
+    try {
+      await rpc(manager, 'agent/authenticate', { agentId: 'auth-view', methodId: 'oauth' })
+      const listed = await rpc<{ agents: Array<{ id: string; authState?: string }> }>(manager, 'agents/list', {})
+      expect(listed.agents.find(a => a.id === 'auth-view')?.authState).toBe('authenticated')
     } finally {
       await manager.shutdownAll()
     }
@@ -175,8 +283,10 @@ describe('auth-classified prompt failures', () => {
       if (meta?.type === 'session/meta') expect(meta.session.authRefusal?.message).toContain('401 not authenticated')
       const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-refuse')
       expect(def?.lastAuthAt).toBeUndefined()
-      // The exposure frame announced the clear.
-      const cleared = events.slice(before).some(e => e.type === 'agent/exposure' && e.agentId === 'auth-refuse' && e.lastAuthAt === undefined)
+      // The exposure frame announced the clear — and the state flip with it:
+      // the agent has just told us, in its own refusal, that it is not
+      // logged in, so the strip must say 未登录 rather than nothing.
+      const cleared = events.slice(before).some(e => e.type === 'agent/exposure' && e.agentId === 'auth-refuse' && e.lastAuthAt === undefined && e.authState === 'unauthenticated')
       expect(cleared).toBe(true)
     } finally {
       await manager.shutdownAll()

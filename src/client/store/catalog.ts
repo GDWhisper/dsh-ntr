@@ -14,7 +14,7 @@
  * {@link CatalogHost}.
  */
 
-import type { AcpEvent, AgentCatalogResult, AgentProbeModelsResult } from '../../protocol.ts'
+import type { AcpEvent, AgentCatalogResult, AgentProbeModelsResult, AgentView } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
 /** What the catalog service needs from the store, injected. */
@@ -197,7 +197,36 @@ export class CatalogService {
       return { ...info, currentConfig }
     })
     this.invalidateSeatCatalog(event.agentId)
-    this.host.mutate({ detectedAgents })
+    // The observed login state is memory-only and rides the same frame; an
+    // older host sends none, and absence must not READ as `unauthenticated`
+    // — only an explicit value overwrites (an absent `authState` keeps
+    // whatever this page had already observed).
+    const authStatesPatch: Partial<UiState> = { detectedAgents }
+    if (event.authState !== undefined) {
+      authStatesPatch.authStates = { ...this.host.state().authStates, [event.agentId]: event.authState }
+    }
+    this.host.mutate(authStatesPatch)
+  }
+
+  /**
+   * Restore observed login states from a roster snapshot (`agents/list`).
+   *
+   * The host broadcasts `authState` only on CHANGE, so a page that opens (or
+   * reconnects) after the flip would otherwise never learn it. Each view's
+   * explicit `authState` overwrites this page's copy; a view without one
+   * (older host, or agent never observed) leaves the existing entry alone —
+   * absence is never read as `unauthenticated`. A no-op read (no view carries
+   * a state) keeps the current map object so memoized rows stay put.
+   */
+  noteRosterViews(views: readonly AgentView[]): void {
+    const current = this.host.state().authStates
+    let next: UiState['authStates'] | undefined
+    for (const view of views) {
+      if (view.authState === undefined || view.authState === current[view.id]) continue
+      next ??= { ...current }
+      next[view.id] = view.authState
+    }
+    if (next !== undefined) this.host.mutate({ authStates: next })
   }
 
   /** Drop one agent's cached seat catalog (its model surface just changed). */

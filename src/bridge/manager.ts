@@ -54,6 +54,7 @@ import {
 import type { LiveSession } from './turn-stream.ts'
 import {
   agentRefusalDetail,
+  clearSessionRefusals,
   snapshot,
 } from './shape.ts'
 import {
@@ -279,6 +280,9 @@ export class BridgeManager {
         }
         return undefined
       },
+      // Lazy closure like the auth service's own seams: the catalog is built
+      // first, `this.auth` right after; exposure broadcasts only run later.
+      authStateOf: agentId => this.auth.authStateOf(agentId),
       patchDef: (agentId, patch) => {
         const def = this.defsMap.get(agentId)
         if (def === undefined) return
@@ -366,6 +370,9 @@ export class BridgeManager {
       revokeAllInterop: () => { this.interopTokens.revokeAll() },
       recordFailure: input => this.diagnostics.recordFailure(input), // crash / failed-start reports
       noteAuthMethods: (agentId, methods) => { this.auth.noteMethods(agentId, methods) },
+      // Same lazy-closure pattern as the catalog's seam above (the registry
+      // is built before `this.auth`; views only stamp state after that).
+      authStateOf: agentId => this.auth.authStateOf(agentId),
     })
     // The `/acp` RPC face (see `BridgeRpcService`) needs the process table,
     // the turn-stream index, the session records and the stalled-turn reclaim
@@ -378,9 +385,10 @@ export class BridgeManager {
       registry: this.registry,
       prepareStalledSession: session => this.prepareStalledSession(session),
       agyStoreContext: agentId => resolveAgyStoreContext(this.defsMap.get(agentId), this.lateOutputProbe),
-      // Lazy closure: the auth service is built later in this constructor,
-      // but this callback only runs on a prompt path, long after.
+      // Lazy closures: the auth service is built later in this constructor,
+      // but these callbacks only run on prompt paths, long after.
       clearLastAuth: agentId => { this.auth.clearLastAuth(agentId) },
+      noteAuthenticated: agentId => { this.auth.noteAuthState(agentId, 'authenticated') },
     })
     // The archive-release cluster (see `ArchiveReleaseService`) needs the
     // session lookup, the turn stream, the session owner and the teardown.
@@ -1832,11 +1840,14 @@ export class BridgeManager {
             settleClassifiedRefusal(outcome => controller.settle(outcome), classified)
             return
           }
-          if (session.quotaRefusal !== undefined || session.authRefusal !== undefined) {
-            session.quotaRefusal = undefined
-            session.authRefusal = undefined
-            this.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
-          }
+          clearSessionRefusals(this.hub, session)
+          // An answered prompt is the strongest login evidence there is
+          // (it proves the credential the agent holds right now); the
+          // note announces only on a CHANGE, so steady chatting is silent.
+          // A CANCELLED turn is no evidence either way — the user stopped
+          // it, possibly before the agent touched a credential — mirroring
+          // the `shouldInspectDb` exclusion just above.
+          if (resolvedFailure?.kind !== 'error' && result.stopReason !== 'cancelled') this.auth.noteAuthState(session.agentId, 'authenticated')
           if (resolvedFailure?.kind === 'error') {
             controller.settle({ kind: 'error', message: resolvedFailure.message, ...(resolvedFailure.code === undefined ? {} : { code: resolvedFailure.code }) })
             return

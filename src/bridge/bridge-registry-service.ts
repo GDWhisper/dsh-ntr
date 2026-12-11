@@ -54,6 +54,13 @@ export interface BridgeRegistryHost {
   readonly catalog: ModelCatalogService
   /** Absorb one agent's advertised login methods into the login cache. */
   noteAuthMethods?(agentId: string, methods: unknown[]): void
+  /**
+   * The login surface's observed state for one agent (memory-only; see
+   * `AuthService`). Stamped onto every `AgentView` so the `agents/list`
+   * snapshot restores a fresh page's strip without waiting for a flip.
+   * Optional seam like `noteAuthMethods`: absent = views carry no state.
+   */
+  authStateOf?(agentId: string): 'authenticated' | 'unauthenticated' | undefined
   /** Rewrite `agents.json` after the session records changed. */
   persistAgents(): void
   /** The chat-session registry whose records a stop drops. */
@@ -369,10 +376,16 @@ export class BridgeRegistryService {
    */
   aggregateView(def: AcpAgentDef): AgentView {
     const bridges = this.bridgesOf(def.id)
+    // The observed login state is per-AGENT (the login surface's map), not
+    // per-process, so it stamps every aggregate shape here — including the
+    // zero-holder pre-spawn view below, which otherwise reports no state
+    // for an agent that WAS observed before its process was released.
+    const authState = this.host.authStateOf?.(def.id)
     if (bridges.length === 0) {
       // Field-for-field the pre-spawn shape a non-A1 agent has always
       // reported: "not started yet" must not become a different shape.
-      return this.host.makeBridge(def, () => { /* pre-spawn */ }).view()
+      const view = this.host.makeBridge(def, () => { /* pre-spawn */ }).view()
+      return authState === undefined ? view : { ...view, authState }
     }
     const views = bridges.map(bridge => bridge.view())
     const state: AgentView['state'] =
@@ -388,7 +401,12 @@ export class BridgeRegistryService {
     // `stderrTail` rides along only when the AGGREGATE is `error`, and then
     // `base` is an error view — its tail is the right diagnostic. A ready
     // aggregate must never inherit a stale tail from a failed sibling.
-    return { ...base, state, liveSessions: [...liveSessions] }
+    return {
+      ...base,
+      state,
+      liveSessions: [...liveSessions],
+      ...(authState === undefined ? {} : { authState }),
+    }
   }
 
   /**

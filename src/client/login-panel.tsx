@@ -17,8 +17,12 @@
  *   expects, with a copy button for the NAME. The key itself never passes
  *   through this plugin; it lives where the agent reads it.
  *
- * The last-login date is shown as a date, never as "已登录": the protocol
- * cannot prove a live credential, so the panel states the fact it has.
+ * The strip's state line shows only what the host OBSERVED (`authStates`):
+ * 已登录 (with the last-login date when one exists) after a completed login
+ * or a prompt that answered, 未登录 after an auth refusal or a failed
+ * login — and NOTHING when there is no evidence either way. The protocol
+ * has no login-state query, so an unobserved agent gets no claim at all
+ * rather than a guessed one.
  */
 
 import { useState } from 'react'
@@ -97,6 +101,7 @@ export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusal
   const defArgs = activeDef?.args ?? def?.defaultArgs ?? []
   const name = agentName ?? def?.name ?? agentId
   const lastAuthAt = activeDef?.lastAuthAt
+  const authState = ui.authStates[agentId]
 
   const run = async (method: AgentAuthMethodView): Promise<void> => {
     if (busyMethod !== undefined) return
@@ -129,11 +134,16 @@ export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusal
           >
             {loading ? acp.label('正在读取登录方式…', 'Reading login methods…') : acp.label('登录', 'Log in')}
           </button>
-          <span className="dwa-hint">
-            {lastAuthAt !== undefined
-              ? acp.label(`上次登录：${formatLoginDate(lastAuthAt, acp.label('zh', 'en') === 'zh')}`, `Last login: ${formatLoginDate(lastAuthAt, false)}`)
-              : acp.label('会先给你看登录方式', 'You see the login methods first')}
-          </span>
+          {authState === 'authenticated' && (
+            <span className="dwa-hint">
+              {lastAuthAt !== undefined
+                ? acp.label(`已登录 · 上次登录：${formatLoginDate(lastAuthAt, acp.label('zh', 'en') === 'zh')}`, `Logged in · last login: ${formatLoginDate(lastAuthAt, false)}`)
+                : acp.label('已登录', 'Logged in')}
+            </span>
+          )}
+          {authState === 'unauthenticated' && (
+            <span className="dwa-hint">{acp.label('未登录', 'Not logged in')}</span>
+          )}
         </div>
         {error !== undefined && methods === undefined && <div className="dwa-error" style={{ marginTop: 6 }}>{error}</div>}
       </div>
@@ -148,6 +158,14 @@ export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusal
           {acp.label('收起', 'Collapse')}
         </button>
         <span className="dwa-hint">{acp.label('登录凭据只保存在 agent 自己的配置中', 'Credentials stay in the agent’s own config')}</span>
+        {authState === 'authenticated' && (
+          <span className="dwa-hint">
+            {acp.label('已登录', 'Logged in')}
+          </span>
+        )}
+        {authState === 'unauthenticated' && (
+          <span className="dwa-hint">{acp.label('未登录', 'Not logged in')}</span>
+        )}
       </div>
       {loading && <div className="dwa-hint">{acp.label('正在读取登录方式…', 'Reading login methods…')}</div>}
       {error !== undefined && <div className="dwa-error" style={{ marginBottom: 6 }}>{error}</div>}
