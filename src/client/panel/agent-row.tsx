@@ -27,7 +27,7 @@ import { ModelCatalogBlock } from './model-catalog-block.tsx'
 import type { AgentTestOutcome } from './permission-mirror.tsx'
 import { buildAgentTestOutcome } from './permission-mirror.tsx'
 import { exposureKey, persistedDef, stateVisual, useUi } from './shared.ts'
-import { LoginPanel } from '../login-panel.tsx'
+import { LoginHeaderEntry, LoginMethods } from '../login-panel.tsx'
 
 /** Preset ids (drives the「自定义」badge); mirrors AGENT_PRESETS via store copies. */
 const PRESET_IDS = new Set(DEFAULT_KNOWN_PRESETS.map(preset => preset.id))
@@ -143,10 +143,16 @@ export function AgentRow({
    */
   const [installPhase, setInstallPhase] = useState<'idle' | 'confirm' | 'running' | 'done'>('idle')
   const [installResult, setInstallResult] = useState<AgentInstallResult | undefined>(undefined)
-  // Whether the header-inline login panel is showing its methods below the
-  // header. The header owns the closed entry; this row owns the strip mount,
-  // and the strip exists only while the methods branch is open.
+  // The ONE login open state for this row: the header entry (LoginHeaderEntry)
+  // and the methods branch below the header (LoginMethods) both read it, so
+  // they can never render at once (or neither) — the entry hides while the
+  // branch shows. Two stateful panel copies here opened independently and
+  // squeezed the name column to one character per line.
   const [loginOpen, setLoginOpen] = useState(false)
+  const openLogin = (): void => {
+    setLoginOpen(true)
+    void acp.loadAuthMethods(detected.id)
+  }
   const runInstall = async (): Promise<void> => {
     // The line the user is looking at, echoed back so the host can refuse to
     // run a different one (an edited definition between detect and click).
@@ -546,13 +552,12 @@ export function AgentRow({
         </div>
         <div className="dwa-row-actions">
           {configured && !newCustom && (
-            <LoginPanel
+            <LoginHeaderEntry
               acp={acp}
               agentId={detected.id}
               agentName={displayName}
-              variant="strip"
-              inlineHeader
-              onOpenChange={setLoginOpen}
+              open={loginOpen}
+              onOpen={openLogin}
             />
           )}
           {configured && (
@@ -648,16 +653,15 @@ export function AgentRow({
           closed strip row of its own would spend a whole line on one button.
           Only the OPEN methods branch mounts here, below the header and
           still OUTSIDE the collapsible body (a login is a first-run gesture,
-          not an edit), for CONFIGURED agents only. The panel itself owns the
-          probe-behind-click rule: methods are read only after 登录 is pressed. */}
+          not an edit), for CONFIGURED agents only. The probe-behind-click
+          rule lives in openLogin above: methods are read only after 登录. */}
       {configured && !newCustom && loginOpen && (
-        <LoginPanel
+        <LoginMethods
           acp={acp}
           agentId={detected.id}
           agentName={displayName}
           variant="strip"
-          inlineHeader
-          onOpenChange={setLoginOpen}
+          onClose={() => setLoginOpen(false)}
         />
       )}
 

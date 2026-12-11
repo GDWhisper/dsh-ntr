@@ -198,8 +198,6 @@ const STYLE = `
    placement (outside the collapsible body, aligned with the text column).
    The card variant sits inside the dock banner, full width. */
 .dwa-login-strip { padding: 0 16px 12px 68px; }
-.dwa-login-inline { display: contents; }
-.dwa-login-inline .dwa-hint { white-space: nowrap; }
 .dwa-login-strip-card { padding: 0; }
 .dwa-install-log { max-height: 120px; overflow: auto; font-family: monospace; font-size: var(--ntr-font-xs); white-space: pre-wrap; color: var(--ntr-muted); margin: 8px 0 0; }
 .dwa-subsection { min-width: 0; }

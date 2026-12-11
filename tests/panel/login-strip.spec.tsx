@@ -55,14 +55,20 @@ describe('settings-row login strip', () => {
     const button = loginButton()
     expect(button.closest('.dwa-agent-body')).toBeNull()
     expect(button.closest('.dwa-login-strip')).toBeNull()
-    expect(button.parentElement?.classList.contains('dwa-login-inline')).toBe(true)
     expect(button.closest('.dwa-row-actions')).toBeTruthy()
+    // The header entry is the row's own grid cell content, NOT inside the
+    // name column: a regression that stuffed the open branch into the
+    // header squeezed the agent name to one character per line.
+    expect(button.closest('.dwa-agent-summary')).toBeNull()
     expect(screen.getByRole('button', { name: /管理 Gemini CLI/ })).toBeTruthy()
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(false)
     await click(button)
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    // The open branch hangs below the header in its own strip row.
+    // The open branch hangs below the header in its own strip row, and the
+    // header entry is gone while it shows (one open state, two renderings:
+    // never both — never neither).
     expect(screen.getByText(/--login/).closest('.dwa-login-strip')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /登录 Gemini CLI/ })).toBeNull()
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(true)
   })
 
