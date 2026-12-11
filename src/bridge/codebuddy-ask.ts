@@ -6,7 +6,7 @@
  * this feature that depend on an undocumented API. Keeping them together means a
  * rename lands in one file, and the answer path has exactly one sender — the
  * user's answer and an expired deadline's answer must never grow two
- * implementations that can drift (docs/plan/codebuddy-question-asks.md §4.4).
+ * implementations that can drift (docs/plan/archive/codebuddy-question-asks.md §4.4).
  *
  * Measured on CodeBuddy 2.189.0: `{ sessionId, toolCallId, decision, answers }`
  * returns `{ resolved: true, queued: false }`, and the agent echoes the chosen

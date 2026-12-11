@@ -1,6 +1,6 @@
 /**
  * Antigravity dispatch recognition + lifecycle records (task 1 of
- * docs/plan/antigravity-subagent-panel.md). agy sends NO CodeBuddy `_meta`:
+ * docs/plan/archive/antigravity-subagent-panel.md). agy sends NO CodeBuddy `_meta`:
  * the dispatch is an ordinary `invoke_subagent` tool call whose COMPLETED
  * result only says the child was CREATED. The record therefore stops at
  * `running` (never `completed` from the wire), teardown writes the terminal

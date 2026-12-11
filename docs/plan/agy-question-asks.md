@@ -24,7 +24,7 @@
 - 不改工具审批的既有行为（`abort` / `auto` / `wait`、`pickAutoOption`、委派 `preferOnce` 全部原样）。
 - 不把 agy 的问题改造成 `elicitation/create`：wire 上必须回 `RequestPermissionResponse{ optionId }`，不是 elicitation 的 `content`。
 - 不解决「自由文本回答」：permission 通道只能回 `optionId`，若 agy 的提问需要用户自由输入，本方案只能取消或选一个给定选项（见 §9）。真正的解法要 agy 改发 `elicitation/create`。
-- 不读 agy 私有 store 来推断问题文本（本方案只吃 wire；transcript 那条路是 `docs/plan/antigravity-subagent-panel.md` 的范围）。
+- 不读 agy 私有 store 来推断问题文本（本方案只吃 wire；transcript 那条路是 `docs/plan/archive/antigravity-subagent-panel.md` 的范围）。
 - 不新增运行时落盘文件（约束 28）：新配置项落 `agents.json` 的 `approvalDeadlines`。
 
 ---

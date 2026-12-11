@@ -8,21 +8,26 @@
   - 不替 agent 裁决（permission 原样映射给用户，宿主不再有 `decidePermission` / `authorizeWrite` 这一层）、转发内容严格等于用户文本、fs 写只剩 `guardFsPath` 的 workspace containment；做不到的边界（宿主侧无 per-session 目录过滤缝、Access mode 控件）
   - 对话内的 NTR 面：三块芯片（agent / 模型 / 思考等级）的权威来源各自是什么、模型面为什么另走 `agent/catalog`、权限档整格占空，以及 NTR 视图 tab 如何用 `session/chat-transcript` 渲染计划、完整工具输出与 unified diff
   - 双向模型隔离：宿主侧"什么都不广告"（ACP 模型不进 DSH 目录，`/model` 弹窗也不例外）+ 浏览器侧由 `createModelSeatClaim` 接管原生座位（occupant 是 NTR 底座本体，按当前会话 preset 动态注册；注册后用 `entriesOfSlot` 核实 cell 的 head 是不是自己，被抢走就再注册一次，上限 `MAX_SEAT_CLAIMS`，到顶如实报「被谁占着」；放弃时回到原生座位）
-- [方案：自制子智能体展示（彻底替换宿主 trigger，已实现待验收）](./plan/subagent-panel.md)
+- [方案：自制子智能体展示（彻底替换宿主 trigger，已实施 / 已归档）](./plan/archive/subagent-panel.md)
   - 为什么：宿主把 `mode: 'external'` 行写死为「外部任务」——`completed = !external && …`、无 activity 文案、不可点进详情；插件原先只塞一个 `running` 布尔圆点，成功 / 失败 / 耗时 / 明细全不可达。实测宿主持久的只有目录成员（日志事件 + `subagentCatalog` 检查点），运行态不持久，external 行连 `subagentTiming` 数据源都没有
   - 怎么做：claim 的 occupant 在 ACP 会话分流到自绘面板（非 ACP 原样渲染宿主组件）；列表复用宿主 `subagentCatalog` projection，终态落 `agents.json` 新增的 `subagents` 键，明细按 worker 单独限 200 条且只在内存；六态 = 排队 / 运行 / 成功 / 失败 / 已取消 / 未知，详情挂 `shell.overlay`
-  - 状态：已实现待验收（彻底替换 / 宿主持久性已调查 / 同意单独上限）；证据、契约、变更清单与验收口径见文内
-- [方案：Antigravity 子代理进入子智能体面板（transcript 方案，已实现待真机验收）](./plan/antigravity-subagent-panel.md)
+  - 状态：已实施 / 已归档（实现已进 main；证据、契约、变更清单与验收口径见文内，最终人工验收未做）
+- [方案：Antigravity 子代理进入子智能体面板（transcript 方案，已实施 / 已归档）](./plan/archive/antigravity-subagent-panel.md)
   - 为什么：agy 的 ACP wire 不带任何子代理生命周期 `_meta`（CodeBuddy 那套键全缺），既有面板对 agy 永远空；但 agy 私有 brain transcript 留有完整证据——派发结果含子代理 `conversationId`、子代理自己的步骤流、报告以 `SYSTEM_MESSAGE` 写回父 transcript
   - 怎么做：wire 认 `invoke_subagent` 派发 → 复用 `SubagentRecord` 六态（`childId = acp:<toolCallId>`，新增可选 `childConversationId`）；状态由子代理 transcript 轮询驱动（父 `SYSTEM_MESSAGE` 权威 + 子最后 `PLANNER_RESPONSE` DONE 兜底，「最新步 + 静默窗」双门控去重），未终态 dispatch 算活跃工作阻止空闲释放（两档静默上限复用，不是第三种强制定稿）；明细按需读子 brain transcript，浏览器只读步骤视图（详情浮层搬出 `subagent-panel.tsx`，1038→468 行数锁退役）
-  - 状态：已实现待真机验收（P1–P3 落地，任务审核 + 整枝终审 + 修复波复审通过，prepack 1388 测试全绿）；§12 未决项与 §13 验收需已认证 agy 会话，真机清单与 DEFER 后续见 [docs/todo.md](./todo.md)
-- [方案：Antigravity 适配对齐实施（已实施，待真机验收）](./plan/antigravity-acp-parity-impl.md)
+  - 状态：已实施 / 已归档（P1–P3 落地，任务审核 + 整枝终审 + 修复波复审通过，prepack 1388 测试全绿）；§12 仅剩 `_meta` 键形与 `session/load` 回放形状两项 wire 侧待抓帧，§13 真机验收仍需已认证 agy 会话，清单与 DEFER 后续见归档文内
+- [方案：Antigravity 适配对齐实施（已实施 / 已归档）](./plan/archive/antigravity-acp-parity-impl.md)
   - 范围：补齐 `session.compaction` 能力与 `/compact` 零输出收口修复（§1.6）、`agy.security.warning` 权限警告透传（§1.5）、`isAntigravityAgent` 默认关闭 `fs.writeTextFile` 与显式覆盖（§1.4）、只读 `agy-session-db.ts`（§1.2）以及聊天面/`/acp` 面结构化配额与失败提示（§1.3，首轮配额拒绝不回滚以展示 `QuotaBanner`）
   - 约束：不修改 `agy` 原生能力与 store（严格只读、fail-open）；受行数基线锁定的大文件只做微创接线，新能力与测试拆进独立模块
+  - 状态：已实施 / 已归档（`npm run verify` 全绿；仅余一次已认证 agy 真机抓帧复核，见归档文内 §4）
 - [方案：Antigravity 固定选择题的识别与到期策略（已实施 / 待抓帧）](./plan/agy-question-asks.md)
   - 为什么：agy 的固定选择题走 `session/request_permission`（`toolCallId` 前缀 `interaction_`），今天被当工具审批——`auto` 档按 kind 优先级代答（先挑 `allow_always`），卡片也读成「允许 / 拒绝」
   - 怎么做：给询问加显式 `askKind`（`approval` / `question`），问题不再走 `pickAutoOption`、改用独立窗口 `elicitationTimeoutMs` 与独立到期轴 `questionTimeoutMode`（默认取消，用户可显式开启「到期自动选第一项」）；卡片改问题形态，配置落 `agents.json` 的 `approvalDeadlines`
   - 状态：已实现（宿主 + 设置卡 + 问题卡，全量审查修复与定向测试补全）；`interaction_` 前缀与选项形状待一次已认证 agy 提问抓帧确认，见方案 §2.3 / §13
+- [方案：CodeBuddy 提问的识别与作答回传（已实施 / 已归档）](./plan/archive/codebuddy-question-asks.md)
+  - 为什么：CodeBuddy 的 `AskUserQuestion` 也走 `session/request_permission`，但答案**不在**审批选项里——帧里只有 `allow_always` / `allow` / `reject`，问题正文在 `toolCall.rawInput.questions`，答案必须经私有扩展方法 `_codebuddy.ai/resolveInterruption` 回传；今天只认 agy 的 `interaction_` 形状，于是卡片退化成三个审批按钮，点哪个都答不了题（agent 收到「用户选择了不回答」），且 `first` 到期档会误发 `allow_always`（长期授权）
+  - 怎么做：识别按 agent 收窄（新增 `isCodeBuddyCommand`）并兼容两种套壳形状，结构不完整一律 fail-open 回审批；协议加可选 `questions`（不动被 spec 钉死的扁平 `options`）与 `answered` 应答支；用户作答后**先** await `resolveInterruption` 再结算账本，失败保留条目并报错、绝不回 `allow` 冒充答案；卡片与设置页镜像按问题形态渲染；仅对 CodeBuddy 在 `initialize` 声明 `_meta["codebuddy.ai"].question`
+  - 状态：已实施 / 已归档（`7bf33ff` 问题形态、`d13c768` 分页与显式自定义作答）；用户自己的 CodeBuddy 会话真机复核仍未做（见归档文内 §10.4）；八条真机证据（含延迟作答、多题、多选两种序列化、`initialize` 能力声明对其它四家 agent 无副作用）与三轮独立审查（`agy` 方案级 / `opencode` 文档级 / `agy` 落地级）的逐条裁决见文内 §2 / §6 / §10
 - [方案：隐式状态机显式化（分阶段执行手册）](./plan/implicit-state-machines.md)
   - 为什么：6 处生命周期靠布尔、可选值、计数器与集合成员性组合表达，存在真实非法组合（`closed && released`、`retired && consumed`）与重置缺口；全量扫描已完成并分级
   - 怎么做：按 ACP 模式 → 保存暂存 → HMR → SaveGate → 会话生命周期 → 背景 drain 六个阶段，每个阶段先双写再迁读取方后删旧字段；含行数门禁对策、验证命令、验收测试与回滚纪律
@@ -74,9 +79,13 @@
   - 状态：已实施，待真机验收
 - [方案：Antigravity 后台结果补发（transcript 方案）（已完成 / 已归档）](./plan/archive/antigravity-late-output.md)
   - 状态：已完成 / 已归档；细节见文内
+- [方案：顾问模式（Advisor Mode，已定方向 / 未开始实施）](./plan/advisor-mode.md)
+  - 为什么：工具模式（主模型自觉调用顾问）等于现有 `delegate_task` 已能做到的事；让这个功能有价值的只有 **Runtime 强制节奏**——用户已明确「没有每 N 次工具调用强制审阅的机制就没意义」
+  - 怎么做：触发点是第 N 次工具调用**完成之后**（不是发起时）；**没问题就静默通过**、发现才介入；回注只给最终结论；顾问模型与被审者双通道（原生模型 `/` ACP agent × 原生会话 `/` NTR 会话），起点为原生会话 × 原生模型
+  - 状态：已拍板方向、未开始实施；已核实机制（原生 `agent/pre-step` 可零浪费拦截、`ctx.get('llm')` 是完整 `LlmRuntime`、NTR 侧只能 `reclaimChatPrompt` 取消重开）、明确排除的路径与未决问题见文内
 - [待办清单](./todo.md)
   - 本仓唯一的待办清单：只留尚未落地的项，用户确认完结即删（结论并入 AGENTS.md 对应约束，不留「已落地」历史）
-  - 当前三项：Antigravity 子代理面板真机验收（方案见 [docs/plan/antigravity-subagent-panel.md](./plan/antigravity-subagent-panel.md)）；巨型文件拆分第二轮（方案见 [docs/plan/file-size-split.md](./plan/file-size-split.md)）；自制子智能体展示（方案见 [docs/plan/subagent-panel.md](./plan/subagent-panel.md)）。另有暂缓方案在 [backlog](./plan/backlog/README.md)，不进待办清单
+  - 当前两项：顾问模式（方案见 [docs/plan/advisor-mode.md](./plan/advisor-mode.md)）；巨型文件拆分第二轮（方案见 [docs/plan/file-size-split.md](./plan/file-size-split.md)）。另有暂缓方案在 [backlog](./plan/backlog/README.md)，不进待办清单
 - [发版手册](../AGENTS/release.md)
   - agent 操作文档（由根 AGENTS.md 索引）：版本与 tag 规则、发布前检查，从提交到 npm 发布与 GitHub Release 的完整命令
   - release note 与 [`CHANGELOG.md`](../CHANGELOG.md) 的写法：面向用户、只写能感知到的变化与确定性净改动，不写根因与内部机制

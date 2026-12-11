@@ -75,7 +75,7 @@
 
 ## 7. 关联
 
-- [docs/plan/subagent-panel.md](../subagent-panel.md)：自绘面板的数据归属与 fail-open 设计。
+- [docs/plan/archive/subagent-panel.md](../archive/subagent-panel.md)：自绘面板的数据归属与 fail-open 设计。
 - [AGENTS/subagent-adapters.md](../../../AGENTS/subagent-adapters.md)：N=2 事实源、接缝登记与第三家抽取触发器。
 - [AGENTS/protocol.md](../../../AGENTS/protocol.md) §6.3：CodeBuddy worker 生命周期。
 - [docs/plan/acp-chat-subagent-delegation.md](../acp-chat-subagent-delegation.md)：`dsh-acp-subagents` 与 `acp-local` 委派设计。

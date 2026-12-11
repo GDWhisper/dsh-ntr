@@ -1,6 +1,6 @@
 /**
  * Antigravity subagent transcript polling (task 2 of
- * docs/plan/antigravity-subagent-panel.md). The wire never reports a child's
+ * docs/plan/archive/antigravity-subagent-panel.md). The wire never reports a child's
  * completion: the poll service reads the child's brain transcript (activity,
  * the DONE fallback) and the parent transcript (the authoritative
  * SYSTEM_MESSAGE report), drives running → completed / unknown, and keeps a

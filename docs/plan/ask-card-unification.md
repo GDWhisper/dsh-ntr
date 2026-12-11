@@ -48,7 +48,7 @@
 
 ### 3.1 CodeBuddy（已在仓库内留档）
 
-见 `docs/plan/codebuddy-question-asks.md` §10.5（上一轮新增）与 §1.8（已标作废）。要点：线格式**没有**「允许自定义」标记；agent 端 `handleResolveInterruption` 只重映射 `answers` 的键、**值原样**交给 `askService.doneAsk`；插件原先按 §1.8 主动拒绝非选项文本，现已改为「显式 `{ custom }` 标记放行、未标记字符串仍必须是该题标签」。该改动已提交（`d13c768 feat(acp): page CodeBuddy question asks and accept typed answers`）。
+见 `docs/plan/archive/codebuddy-question-asks.md` §10.5（上一轮新增）与 §1.8（已标作废）。要点：线格式**没有**「允许自定义」标记；agent 端 `handleResolveInterruption` 只重映射 `answers` 的键、**值原样**交给 `askService.doneAsk`；插件原先按 §1.8 主动拒绝非选项文本，现已改为「显式 `{ custom }` 标记放行、未标记字符串仍必须是该题标签」。该改动已提交（`d13c768 feat(acp): page CodeBuddy question asks and accept typed answers`）。
 
 ### 3.2 agy（本机 v1.5.23 实测，2026-12-10）
 

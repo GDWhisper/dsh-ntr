@@ -7,7 +7,7 @@
  * the answer arriving over the private `_codebuddy.ai/resolveInterruption`
  * extension rather than in the permission response.
  *
- * Measured on CodeBuddy 2.189.0 (docs/plan/codebuddy-question-asks.md): a host
+ * Measured on CodeBuddy 2.189.0 (docs/plan/archive/codebuddy-question-asks.md): a host
  * that only replies to the permission request makes the agent report "the user
  * chose not to answer", so the mock PARKS the turn until the extension lands and
  * echoes the answer that actually ARRIVED. `cbanswer=timeout` is therefore the

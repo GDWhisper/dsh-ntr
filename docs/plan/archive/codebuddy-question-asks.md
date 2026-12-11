@@ -1,6 +1,6 @@
 # 方案：CodeBuddy 提问的识别与作答回传
 
-**状态**：**方案已定稿，未开始实施**（真机证据全部到位，经两轮独立审查修订；宿主代码一行未动）。
+**状态**：**已实施 / 已归档**（`7bf33ff` 落地问题形态卡片、`d13c768` 落地多题分页与显式自定义作答；用户自己的 CodeBuddy 会话真机复核仍未做，清单见 §10.4）。
 **适用范围**：`codebuddy --acp`（实测 2.189.0）在 `session/request_permission` 里发起的 `AskUserQuestion` 提问；对其它 agent 一律不生效。
 **一句话**：CodeBuddy 的提问也走审批方法，但它的答案**不在**审批选项里——审批帧只带「允许 / 永久允许 / 拒绝」，真正的问题正文在 `toolCall.rawInput`，而答案必须经私有扩展方法 `_codebuddy.ai/resolveInterruption` 回传。今天的实现只认 agy 的提问形状，CodeBuddy 落到普通审批卡，于是用户只看到三个审批按钮、点哪个都答不了题。
 

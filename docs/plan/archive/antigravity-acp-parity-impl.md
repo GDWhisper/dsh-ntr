@@ -1,7 +1,7 @@
 # 方案：Antigravity ACP 适配补齐实施（compaction / 安全警告 / diff 能力 / session DB / 配额失败）
 
-**状态**：**已实施（`npm run verify` 全绿，待已认证 `agy` 真机抓帧验收）**（从 [backlog/antigravity-acp-parity.md](./backlog/antigravity-acp-parity.md) 转正；已拍板全部设计边界）
-**来源对照**：[backlog/antigravity-acp-parity.md](./backlog/antigravity-acp-parity.md)（其中 §1.1 `interaction_` 固定选择题已通过 [agy-question-asks.md](./agy-question-asks.md) 落地，本文覆盖其余五项：§1.6、§1.5、§1.4、§1.2、§1.3）
+**状态**：**已实施 / 已归档**（`npm run verify` 全绿；从 [backlog/antigravity-acp-parity.md](../backlog/antigravity-acp-parity.md) 转正，已拍板全部设计边界）。仅余一次已认证 `agy` 真机抓帧复核，清单见 §4 第 2 条。
+**来源对照**：[backlog/antigravity-acp-parity.md](../backlog/antigravity-acp-parity.md)（其中 §1.1 `interaction_` 固定选择题已通过 [agy-question-asks.md](../agy-question-asks.md) 落地，本文覆盖其余五项：§1.6、§1.5、§1.4、§1.2、§1.3）
 **非侵入红线**：全程不修改 `agy` 原生二进制、store 结构与客户端代码；全部能力增强仅在插件宿主桥接与浏览器呈现层完成，失败 fail-open。
 
 > 写作约定：代码位置一律用「文件 + 符号名」，不写行号。改动须严格遵守 `scripts/file-size-baseline.json` 行数棘轮——`src/bridge/agent-bridge.ts`、`src/bridge/manager.ts`、`src/bridge/turn-stream.ts`、`src/client/store.ts`、`tests/bridge.spec.ts` 等锁定文件不净增超基线，新逻辑与新测试拆进独立小模块与独立测试文件。

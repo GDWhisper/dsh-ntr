@@ -7,7 +7,7 @@
  * an answer. The real choices sit in `toolCall.rawInput`, and the chosen labels
  * go back over the private `_codebuddy.ai/resolveInterruption` extension. An
  * `optionId` therefore cannot carry an answer, which is why the pipeline needs
- * a structured outcome at all (docs/plan/codebuddy-question-asks.md §2.3).
+ * a structured outcome at all (docs/plan/archive/codebuddy-question-asks.md §2.3).
  *
  * TWO WRAPPER SHAPES were measured on CodeBuddy 2.189.0 and both are accepted
  * here (evidence 1):
@@ -193,7 +193,7 @@ export function codebuddyAskKindOf(toolCall: unknown): PermissionAskKind {
  * Only ONE question with ONE single-select choice list qualifies: with several
  * questions, "the first option" would answer question 1 and leave the rest
  * blank, which is not the answer the agent waits for. The caller then cancels
- * instead — see `docs/plan/codebuddy-question-asks.md` §4.5.
+ * instead — see `docs/plan/archive/codebuddy-question-asks.md` §4.5.
  *
  * WHY the first option and not `pickAutoOption`: that one ranks by permission
  * KIND (`allow_always` first) and would send the broadest GRANT as if it were

@@ -1,8 +1,8 @@
 # 方案：Antigravity 子代理进入子智能体面板（transcript 方案）
 
-**状态**：**已实现，待真机验收**（P1–P3 已落地，任务级审核 + 整枝终审 + 修复波复审全部通过，`npm run prepack` 全绿；§12 未决项与 §13 真机验收需一个已认证的 agy 会话，由用户执行；docs/todo.md 与 docs/README.md 登记随合并进行）。
+**状态**：**已实施 / 已归档**（P1–P3 已落地，任务级审核 + 整枝终审 + 修复波复审全部通过，`npm run prepack` 全绿；§12 仅剩两项 wire 侧待抓帧——`_meta` 键形与 `session/load` 回放形状，§13 真机验收仍需一个已认证的 agy 会话，由用户执行）。
 **适用范围**：ACP preset 会话里由 `agy acp` 服务的会话；桥接层新增 agy 专属识别与读取，浏览器面板尽量复用既有 `OwnSubagentCatalog`。
-**一句话**：agy 的 ACP wire 不上报任何子代理生命周期（没有 CodeBuddy 那套 `_meta`），但它的私有 transcript 留了完整证据——派发结果里有子代理 `conversationId`，子代理自己的 brain transcript 有完整步骤流，报告以 `SYSTEM_MESSAGE` 写回父 transcript。照 [antigravity-late-output.md](./archive/antigravity-late-output.md) 的「只读 transcript」路子，把 agy 子代理喂进既有 `SubagentRecord` / 面板，做到六态可辨、可点进详情。
+**一句话**：agy 的 ACP wire 不上报任何子代理生命周期（没有 CodeBuddy 那套 `_meta`），但它的私有 transcript 留了完整证据——派发结果里有子代理 `conversationId`，子代理自己的 brain transcript 有完整步骤流，报告以 `SYSTEM_MESSAGE` 写回父 transcript。照 [antigravity-late-output.md](./antigravity-late-output.md) 的「只读 transcript」路子，把 agy 子代理喂进既有 `SubagentRecord` / 面板，做到六态可辨、可点进详情。
 
 > 写作约定：代码位置一律用「文件 + 符号名」，不写行号。本文不是 `AGENTS/` 文档。本文是**可独立接手**的方案：§2 是改动前不必重查的证据，§4–§7 是设计，§12 是接手先答的未决项，§13 是验收口径。
 
@@ -112,7 +112,7 @@ interface SubagentRecord {
 
 - **运行中**：子代理 transcript 有新步 → `lastActivityAt = now`、`counts` 累加、状态保持 `running`。
 - **成功**：子代理最后一条 `PLANNER_RESPONSE` 且 `status === 'DONE'`、`content` 非空 → `completed`、`endedAt`；或父 transcript 出现 `sender === childConversationId` 的 `SYSTEM_MESSAGE`（更早的完成信号，二者取先到）。
-- **失败**：子代理 transcript 的失败信号**形状未实测**（§12.3）——候选：`status !== 'DONE'` 的终态步、含错误的 `SYSTEM_MESSAGE`。接手先抓一个失败子代理确认；确认前失败一律归 `unknown`，不猜。
+- **失败**：**父 transcript 的 `sender=system` 失败报告是权威信号**（§2.2 已实测，`agySystemFailureText`）→ `failed` + error 载荷 + 一条 error notice；子 transcript 以 `ERROR_MESSAGE` 收尾本身不推导终态（`ERROR` 步只是运行中工具错误），父报告缺席时由静默上限归 `unknown`，不猜。
 - **静默上限**：子代理 transcript 静默超过 `backgroundTaskToolMs`（默认 40 分钟，复用既有键）不再阻止释放；有未闭合工具步时按 `backgroundOpenToolCeilingMs` 宽限（复用 `hasPendingBackgroundWork` 的两档逻辑）。
 - 轮询停止：dispatch 终态 / 会话 closed / released / 进程死亡。子代理 transcript 文件不存在时不轮询（同 late-output：绝不拿不存在的文件建 tail）。
 
@@ -134,9 +134,9 @@ interface SubagentRecord {
 | 排队中 `pending` | 派发 `tool_call` 已到、结果（`conversationId`）未到 |
 | 运行中 `running` | 拿到 `conversationId`，子代理 transcript 在长步 / 父 transcript 还没收到该 child 的 `SYSTEM_MESSAGE` |
 | 成功 `completed` | 子代理最后 `PLANNER_RESPONSE` DONE，或父 transcript 收到 `sender=childId` 的 `SYSTEM_MESSAGE` |
-| 失败 `failed` | 子代理 transcript 的失败信号（§12.3 确认前归 `unknown`） |
+| 失败 `failed` | 父 `sender=system` 失败报告（`agySystemFailureText`）；子 `ERROR_MESSAGE` 收尾单独不推导 |
 | 已取消 `cancelled` | 用户 cancel 回合（agy 子代理可能仍在跑，插件无法控制；记录标 cancelled，面板只读） |
-| 未知 `unknown` | 进程拆除 / 空闲释放 / 升级前历史行 / 失败信号未确认 |
+| 未知 `unknown` | 进程拆除 / 空闲释放 / 升级前历史行 / 父失败报告缺席且静默上限到点 |
 
 不变量（同 subagent-panel.md §4）：任何拆除路径写一条终态，**绝不永久「运行中」**；已终态不被迟到帧覆盖；`unknown` 不画成成功。拆除路径 → 终态表沿用 subagent-panel.md §4（`releaseAll` / `closeSession` / `forceReset` / `dispose` → `unknown`；cancel → `cancelled`）。
 
@@ -172,15 +172,15 @@ interface SubagentRecord {
 | `src/bridge/agent-bridge.ts` | `handleSessionUpdate` 把 agy 派发帧路由给 `trackAgyDispatch`（与 CodeBuddy 分支并列，互不影响） |
 | `src/bridge/types.ts` | agy dispatch 记录形状（若不复用 `BackgroundDispatch`）；轮询 tuning 键（复用 `backgroundTaskToolMs` / `backgroundOpenToolCeilingMs`，必要时加 agy 专属 poll 键） |
 | `src/client/subagent-panel.tsx` / `store.ts` | 明细 `source: 'agy-transcript'` 的只读步骤视图；其余尽量不动 |
-| `locale/*.json` | agy 明细标题、步骤视图文案、「失败信号未确认→未知」 |
+| `locale/*.json` | agy 明细标题、步骤视图文案、「失败报告缺席→未知」 |
 
-**文档同步（同一提交内）**：[AGENTS/protocol.md](../../AGENTS/protocol.md) §6.3 补 agy 识别段、§6.4 补与子代理轮询的关系；[AGENTS/state.md](../../AGENTS/state.md) §1 的 `subagents` 键补 `childConversationId`；[AGENTS/ui.md](../../AGENTS/ui.md) 面板段补 agy 明细来源；根 AGENTS.md 在 150 行硬上限，不净增。发版补 [CHANGELOG.md](../../CHANGELOG.md)（约束 35）。
+**文档同步（同一提交内）**：[AGENTS/protocol.md](../../../AGENTS/protocol.md) §6.3 补 agy 识别段、§6.4 补与子代理轮询的关系；[AGENTS/state.md](../../../AGENTS/state.md) §1 的 `subagents` 键补 `childConversationId`；[AGENTS/ui.md](../../../AGENTS/ui.md) 面板段补 agy 明细来源；根 AGENTS.md 在 150 行硬上限，不净增。发版补 [CHANGELOG.md](../../../CHANGELOG.md)（约束 35）。
 
 ---
 
 ## 9. 测试计划
 
-- `tests/agy-transcript.spec.ts`：派发结果 `conversationId` 解析、子代理终态判定、失败信号（确认后）、坏行 fail-open。
+- `tests/agy-transcript.spec.ts`：派发结果 `conversationId` 解析、子代理终态判定、失败报告判定（`agySystemFailureText`）、坏行 fail-open。
 - `tests/mock-agent-agy.mjs`：新增「派发子代理」剧本——派发工具调用 + 结果（含 `conversationId`）+ 子代理 brain transcript 步骤流 + 父 transcript `SYSTEM_MESSAGE` 报告；覆盖运行中→成功、失败、静默超时、历史回放。
 - `tests/bridge.spec.ts`（或 `tests/bridge/` 就近）：agy 派发即发 record 帧（不受 catalog 门禁）；六态迁移；每条拆除路径不留 `running`；`agents.json` 只在状态迁移落盘；空闲释放把未终态 agy dispatch 算活跃（静默上限内不释放、超限释放标 unknown）；明细读子代理 transcript。
 - `tests/store.spec.ts` / `tests/acp-view.spec.ts`：agy 明细步骤视图纯函数、`source` 标记渲染、上限截断。
@@ -218,7 +218,7 @@ transcript 侧已用本机 brain transcript 坐实（§2.2）；wire 侧两项�
 
 1. **派发识别主键** — 部分坐实：`title = "Run invoke_subagent"`、`rawInput = { Model, Prompt, Role, TypeName }` 已由 DSH 日志确认；`_meta` 是否带任何键**待抓帧**。识别用 `title` / `rawInput`，不依赖 `_meta`，不阻塞设计。
 2. **agy `session/load` 回放形状** — **待抓帧**（`loadSession = true` 已确认）。是否重发历史派发、带什么标记未实测；历史回放跳过记账照 CodeBuddy 双信号（`loadingHistory` + agent 标记）设计，抓到后定标记。
-3. **子代理失败信号** — 已坐实区分：`ERROR` 步是**运行中工具错误**（带 `error` 字段），非终态失败（`ecfb4b3b` 6 个 ERROR 仍 DONE 收尾）；终态看**最后一条 `PLANNER_RESPONSE`**。真正的终态失败案例尚未抓到，确认前失败归 `unknown`。
+3. **子代理失败信号** — **已坐实并落地**：`ERROR` 步是运行中工具错误（带 `error` 字段），非终态失败（`ecfb4b3b` 6 个 ERROR 仍 DONE 收尾）；子代理终态看**最后一条 `PLANNER_RESPONSE`**，DONE = 成功；终态失败取**父 `sender=system` 失败报告**为权威信号（`agySystemFailureText` → `failed` + error 载荷），已在 `session-a12ff72b` 实测（Fixer 死于网络 EOF），子 `ERROR_MESSAGE` 收尾单独不推导。
 4. **完成信号取舍** — 已坐实：取父 transcript `SYSTEM_MESSAGE(sender=childId)` 为**权威完成信号**，子代理最后 `PLANNER_RESPONSE` DONE 作兜底；二者同秒到达，按 childId 去重，不重复计完成。
 5. **明细步骤视图** — 已坐实形状：步骤流（`tool_calls[{name,args}]` / `thinking` / `content` / `source` / `status`）与 `session/update` 差异大，**另开只读步骤视图**（`source: 'agy-transcript'`），不复用 `SubagentDetailEntry` 的帧渲染。
 6. **是否首期就做空闲释放联动** — 决策项：建议首期必做（§1.4）；若产品接受「静默子代理可能被释放」，可降级为后续，但面板状态会不可信。
@@ -227,7 +227,9 @@ transcript 侧已用本机 brain transcript 坐实（§2.2）；wire 侧两项�
 
 ## 13. 验收标准
 
-- [ ] agy 会话派发子代理后，面板出现该行：派发即 `pending` → 拿到 `conversationId` 转 `running` → 子代理完成转 `completed`；失败可辨（信号确认后）；拆除 / 释放标 `unknown`，**没有永久「运行中」**。
+> 归档说明：以下是原始验收口径，未随实现回填勾选。已由单测 / 桥接测试覆盖或随实现落地的条目，以 §2–§11 的实施记录与 §9 测试计划为准；未勾选项是仍需已认证 agy 会话的真机验收与发版动作（CHANGELOG）。
+
+- [ ] agy 会话派发子代理后，面板出现该行：派发即 `pending` → 拿到 `conversationId` 转 `running` → 子代理完成转 `completed`；失败可辨（父 `sender=system` 报告 → `failed`）；拆除 / 释放标 `unknown`，**没有永久「运行中」**。
 - [ ] trigger「累计 N · M 运行中」正确；长会话累积行不越刷越少。
 - [ ] 点行进详情：能看到子代理自己的文本 / 思考 / 工具步 / 报告（读子代理 transcript），不与父回合正文串。
 - [ ] 静默子代理在静默上限内不被空闲释放；超限释放标 `unknown`；late-output 仍能补发最终答案。

@@ -1,6 +1,6 @@
 /**
  * Antigravity subagent transcript polling (task 2 of
- * docs/plan/antigravity-subagent-panel.md).
+ * docs/plan/archive/antigravity-subagent-panel.md).
  *
  * agy's wire reports NO subagent lifecycle after the creation result: the
  * child works in its OWN brain transcript while the parent transcript stays

@@ -11,7 +11,7 @@
  * bounded, every parse failure returns `undefined`, and no function throws to
  * its caller. The late-output watch consumes `PLANNER_RESPONSE` answers and
  * surfaces the measured background-failure report; the subagent poll (task 2
- * of docs/plan/antigravity-subagent-panel.md) also reads `SYSTEM_MESSAGE`
+ * of docs/plan/archive/antigravity-subagent-panel.md) also reads `SYSTEM_MESSAGE`
  * reports, `GENERIC` creation steps and the measured failure shape — every
  * derivation stays fail-open. A child `ERROR` tool step is a runtime tool
  * failure, never a terminal failure on its own.

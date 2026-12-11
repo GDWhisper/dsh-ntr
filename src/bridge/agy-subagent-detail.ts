@@ -1,6 +1,6 @@
 /**
  * On-demand DETAIL read for one Antigravity subagent (task 3 of
- * docs/plan/antigravity-subagent-panel.md).
+ * docs/plan/archive/antigravity-subagent-panel.md).
  *
  * A record with a `childConversationId` names the child's OWN brain transcript
  * (`<storeRoot>/brain/<childId>/.system_generated/logs/transcript*.jsonl`);

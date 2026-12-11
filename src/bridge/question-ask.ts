@@ -12,7 +12,7 @@
  *
  * This module is the ONLY place that decides whether one ask is a question and
  * whether it carries a structured form, so the per-agent gates live in one spot
- * (docs/plan/agy-question-asks.md §2.3, docs/plan/codebuddy-question-asks.md §4.1).
+ * (docs/plan/agy-question-asks.md §2.3, docs/plan/archive/codebuddy-question-asks.md §4.1).
  *
  * The gates are deliberately narrow and independent: another agent that happens
  * to use the `interaction_` prefix, or to name a tool `AskUserQuestion`, keeps

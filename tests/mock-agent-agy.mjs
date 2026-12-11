@@ -18,7 +18,7 @@
  * text (agy sends one on every prompt); the answer mirror must not repeat it.
  *
  * "AGY_DISPATCH" prompts script the `invoke_subagent` wire shape (task 1 of
- * docs/plan/antigravity-subagent-panel.md): an ordinary tool call titled
+ * docs/plan/archive/antigravity-subagent-panel.md): an ordinary tool call titled
  * "Run invoke_subagent" whose COMPLETED result only says the child was
  * CREATED — no CodeBuddy `_meta` anywhere, and no completion frame ever.
  * Variants: AGY_DISPATCHLATE (result lands after the turn response),

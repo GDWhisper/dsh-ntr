@@ -16,7 +16,7 @@
  * goes back over the private `_codebuddy.ai/resolveInterruption` extension, so
  * the delivery has to finish before anything is announced. Announcing first and
  * sending second would let the conversation claim "answered X" while the agent
- * received nothing (docs/plan/codebuddy-question-asks.md §4.5).
+ * received nothing (docs/plan/archive/codebuddy-question-asks.md §4.5).
  */
 
 import type { PermissionOption, RequestPermissionResponse } from '@agentclientprotocol/sdk'

@@ -302,7 +302,7 @@ export interface PermissionQuestionOptionView {
  * `options` — the approval options are just Allow / Always Allow / Reject — so
  * the real choices have to travel beside them, and the answer goes back over a
  * private extension method instead of an `optionId`
- * (docs/plan/codebuddy-question-asks.md §2.3).
+ * (docs/plan/archive/codebuddy-question-asks.md §2.3).
  */
 export interface PermissionQuestionView {
   question: string

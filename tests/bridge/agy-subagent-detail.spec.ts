@@ -1,6 +1,6 @@
 /**
  * Antigravity subagent DETAIL reads (task 3 of
- * docs/plan/antigravity-subagent-panel.md): `subagents/detail` for a record
+ * docs/plan/archive/antigravity-subagent-panel.md): `subagents/detail` for a record
  * with a `childConversationId` reads the child's OWN brain transcript as a
  * bounded, marked step stream — never the parent's dispatch frames. The unit
  * half drives `SubagentService` against real temp transcript files (no

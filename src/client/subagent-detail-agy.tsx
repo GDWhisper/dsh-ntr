@@ -1,6 +1,6 @@
 /**
  * The READ-ONLY step view for one Antigravity subagent's brain transcript
- * (task 3 of docs/plan/antigravity-subagent-panel.md).
+ * (task 3 of docs/plan/archive/antigravity-subagent-panel.md).
  *
  * agy's child transcript is a STEP stream (`step_index` / `source` / `type` /
  * `status` / `created_at` / `content` / `thinking` / `tool_calls` / `error`),

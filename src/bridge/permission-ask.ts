@@ -9,7 +9,7 @@
  * clock, so "what does the card say" has an answer that does not depend on
  * wall time.
  *
- * The three modes it must not confuse (docs/plan/codebuddy-question-asks.md §4.2):
+ * The three modes it must not confuse (docs/plan/archive/codebuddy-question-asks.md §4.2):
  * - an APPROVAL waits under the approval window and its expiry follows `mode`;
  * - a question with no structured form (Antigravity) waits under the
  *   form-question window and its expiry follows `questionTimeoutMode`;

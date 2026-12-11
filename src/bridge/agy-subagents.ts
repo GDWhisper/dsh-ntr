@@ -1,6 +1,6 @@
 /**
  * Antigravity dispatch recognition and lifecycle tracking (tasks 1–2 of
- * docs/plan/antigravity-subagent-panel.md).
+ * docs/plan/archive/antigravity-subagent-panel.md).
  *
  * agy's ACP wire reports NO subagent lifecycle: the dispatch is an ordinary
  * `invoke_subagent` tool call (title / rawInput are the only evidence — no

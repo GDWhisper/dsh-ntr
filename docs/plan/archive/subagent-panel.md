@@ -1,15 +1,15 @@
 # 方案：自制子智能体展示（彻底替换宿主 trigger）
 
-**状态**：**已决策，待实现**（三条拍板见 §1；代码未动）。**适用范围**：ACP preset 会话的浏览器半区 + 宿主桥接层；只影响 `mode: 'external'` 的目录行。
+**状态**：**已实施 / 已归档**（三条拍板见 §1；初版随 `a4a3bcf` 进入 main，验收口径见 §12，最终人工验收未做）。**适用范围**：ACP preset 会话的浏览器半区 + 宿主桥接层；只影响 `mode: 'external'` 的目录行。
 **一句话**：把 `conversation.session.header.actions` 里 `subagent-catalog` 这个 cell 在 ACP 会话中换成插件自绘面板，列表复用宿主**持久**的 `subagentCatalog` projection，终态 / 失败原因 / 明细由插件自持，做到排队 / 运行 / 成功 / 失败 / 已取消 / 未知六态可辨、可点进详情。
 
-> 写作约定：代码位置一律用「文件 + 符号名」，不写行号。本文不是 `AGENTS/` 文档，但索引登记进 [docs/README.md](../README.md)，待办登记进 [docs/todo.md](../todo.md)。本文是**可独立接手**的方案：§1 是决策，§2 是改动前不必重查的证据，§3–§7 可直接照着改，§12 是验收口径。
+> 写作约定：代码位置一律用「文件 + 符号名」，不写行号。本文不是 `AGENTS/` 文档，索引登记在 [docs/README.md](../../README.md)。本文是**可独立接手**的方案：§1 是决策，§2 是改动前不必重查的证据，§3–§7 可直接照着改，§12 是验收口径。
 
 ---
 
 ## 1. 结论与三条拍板
 
-1. **彻底替换**：ACP 会话里不再渲染宿主 `SubagentCatalogAction`，改渲染插件自绘面板；非 ACP 会话必须原样渲染宿主组件（[AGENTS/ui.md §7](../../AGENTS/ui.md) 的隔离铁律，约束 18）。claim 已在手，改 occupant 即可，不新增第二个头部条目。
+1. **彻底替换**：ACP 会话里不再渲染宿主 `SubagentCatalogAction`，改渲染插件自绘面板；非 ACP 会话必须原样渲染宿主组件（[AGENTS/ui.md §7](../../../AGENTS/ui.md) 的隔离铁律，约束 18）。claim 已在手，改 occupant 即可，不新增第二个头部条目。
 2. **调查结论改变了数据方案**：宿主持久的是**目录成员**，不是状态。列表不必自己重建；终态自己落 `agents.json`，不新增第四个落盘文件。
 3. **单独上限**：详情缓冲按 **worker** 计，不按整会话计，避免长会话把早期 worker 挤光。
 
@@ -20,7 +20,7 @@
 - 不做 per-worker 的取消 / 重试 / 发消息。ACP 没有 per-worker 控制面，面板**只读**，不许画假按钮。
 - 不改宿主任何 JSX / 组件 / 源码，不改 `subagent/catalog` 事件格式（`version: 2` 已被宿主读取器接受）。
 - 不改 `session/prompt` 的收口时机，不新增第三种按空闲计时的强制定稿（约束 23）。
-- 不新增第四个运行时落盘文件（[AGENTS/state.md §1](../../AGENTS/state.md)、约束 28）。
+- 不新增第四个运行时落盘文件（[AGENTS/state.md §1](../../../AGENTS/state.md)、约束 28）。
 - 不为非 CodeBuddy agent 伪造子智能体：`codebuddyMetaOf` 返回 `undefined` 时面板写「该 agent 未上报子智能体」，不写「没有子智能体」。
 - 不删宿主已有的 catalog 事实：宿主日志 append-only，无删除接口，也删不掉。
 
@@ -37,7 +37,7 @@
 | 事实 | 位置 |
 |---|---|
 | 宿主目录事实：一条 `subagent/catalog` 事件 = `{ version: 2, childId: 'acp:<toolCallId>', childCreatedAt: Date.now(), mode: 'external', label }`，按 childId 去重、append-only | `src/impl.ts` · `appendExternalSubagentCatalog`；`src/index.ts` · `wireSubagentCatalog` |
-| 活跃态只有布尔：`subagents/update { dshSessionId, childId, running }`，`running:false` 后行回到灰点，与「成功 / 失败 / 从未上报」同形 | `src/protocol.ts` · `AcpEvent`；已退役（见 [AGENTS/retired.md](../../AGENTS/retired.md)）：`broadcastDispatchActivity` / `openDispatchActivity` / `closeDispatchActivity` / `closeAllDispatchActivity` / `activeCatalogChildIds`；`src/client/store.ts` · `UiState.activeSubagents` / `subagentFrames` |
+| 活跃态只有布尔：`subagents/update { dshSessionId, childId, running }`，`running:false` 后行回到灰点，与「成功 / 失败 / 从未上报」同形 | `src/protocol.ts` · `AcpEvent`；已退役（见 [AGENTS/retired.md](../../../AGENTS/retired.md)）：`broadcastDispatchActivity` / `openDispatchActivity` / `closeDispatchActivity` / `closeAllDispatchActivity` / `activeCatalogChildIds`；`src/client/store.ts` · `UiState.activeSubagents` / `subagentFrames` |
 | 浏览器只把活跃 id 塞进宿主 status map，再渲染**宿主自己的组件** | `src/client/subagent-activity.tsx` · `mergeSubagentStatuses` / `SubagentCatalogOccupant` / `createSubagentCatalogClaim`；`src/client/index.tsx` · `syncAcpMode` 的 claim 注册处 |
 | 重连快照 = `session/chat-list` 行上的 `activeSubagents` | `src/bridge/session-registry-service.ts` · `chatSessions`；`src/protocol.ts` · `ChatSessionView.activeSubagents` |
 | 成功/失败在桥里被主动折叠：`BackgroundDispatch.completed` 把 `completed` 与 `failed` 两种 status 合成一个布尔 | `src/bridge/types.ts` · `BackgroundDispatch.completed`；`trackBackgroundDispatch`（已不存在） |
@@ -78,7 +78,7 @@ const open = () => { if (external) return; openChild({ ... }); };    // 不可�
 
 所以成功态不可达**不是缺实现，是宿主设计**：ACP 子级「在父级会话语料中没有本地子会话」（`dsh-subagent/README.zh.md` 已知限制）。我们要做六态是**另立事实源**，不是补齐宿主缺的功能。
 
-**客户端投影形状**（同一文件，Implement 前按 [AGENTS/host.md §5.3](../../AGENTS/host.md) 复核）：
+**客户端投影形状**（同一文件，Implement 前按 [AGENTS/host.md §5.3](../../../AGENTS/host.md) 复核）：
 
 ```js
 const projections = useSessions(s => s.projectionsBySession);
@@ -156,7 +156,7 @@ interface SubagentRecord {
 | 已取消 | 用户 cancel / hold `cancelled` | `abortActiveSegment` / `settle` |
 | 未知 | 无终态就收口 / 拆除，或插件升级前的历史行 | `closeAllDispatchActivity` / `releaseDispatchActivity` / `closeTurn` / `dispose` / `parkSessions` / `closeSession` / `forceReset` |
 
-**顺序与不变量**（[AGENTS/protocol.md §6.3](../../AGENTS/protocol.md)）：
+**顺序与不变量**（[AGENTS/protocol.md §6.3](../../../AGENTS/protocol.md)）：
 
 - `justCompleted` 判定必须**早于** `noteDispatchProgress`；同一帧既是 detached 信号又是 completed 时**从不点亮**，只关闭已亮的行。
 - 拆 `completed = completed || failed` 为两个终态时，不得改变 `allDispatchesCompleted()` / `dispatchedDetachedWorker` / hold 进入条件 —— 那三个仍只关心「报完没有」，不关心「报得好不好」。
@@ -189,7 +189,7 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 非 ACP   → <Host />                 （原样渲染宿主组件，props 不改）
 ```
 
-- **两个分支必须是不同组件类型**：React 会卸载旧组件、挂载新组件，hook 数量各自固定。严禁在同一组件里按 `acpMode` 条件调用 `useSessions`（hook 数量翻转会让槽位错误边界 abdicate，见 [AGENTS/ui.md §4.3](../../AGENTS/ui.md) 对 `useSessionStatus` 的同类踩坑）。
+- **两个分支必须是不同组件类型**：React 会卸载旧组件、挂载新组件，hook 数量各自固定。严禁在同一组件里按 `acpMode` 条件调用 `useSessions`（hook 数量翻转会让槽位错误边界 abdicate，见 [AGENTS/ui.md §4.3](../../../AGENTS/ui.md) 对 `useSessionStatus` 的同类踩坑）。
 - 现有 `useUi(props.acp)` 在父 occupant 里无条件调用，保持不变。
 - 闸门仍是 `ui.acpMode[dshSessionId] === true`；`standDown` / 卸载仍 `claim.release()`，非 ACP 会话里这条 entry 不存在（约束 18/20）。
 - claim 是**页面级**的：多视图里只有舞台会话拿到 `acpMode === true`，同屏其它 ACP 面板直通宿主组件 —— 与座位 claim 的全局性是同一取舍，已知且接受。
@@ -209,7 +209,7 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 - **trigger**：`累计 N 个 · M 运行中` 分开写（修掉截图里「11 个子智能体」的歧义）；运行中才点亮图标。
 - **每行**：状态徽标（六态）+ `type · 描述` + `耗时 / 最后活动 / 工具调用数`；耗时用 `endedAt ?? now - startedAt`，运行中的行按秒推进，结束后冻结。`unknown` 行明确写「历史记录，状态未知」。
 - **点击整行**打开详情浮层：挂 `shell.overlay`，照 `settings-dialog.tsx` 的模块级 open state 做跨槽位开合（`AcpSettingsDialog` / `useAcpSettingsDialogOpen`）。详情内容：dispatch 的原始入参（`prompt` / `description` / `subagent_type`）、终态与失败原因原文、该 worker 的文本 / 思考 / 工具卡 / 结果流。过滤条件必须**同时**包含两类帧：`toolCallId === <dispatch id>`（dispatch 自己的 `tool_call` / 完成帧；完成帧没有 `_meta`，原始入参也在这里）与 `_meta['codebuddy.ai/parentToolCallId'] === <dispatch id>`（worker 自己的更新）。只按后者会丢掉原始入参与终态原因。
-- **只读**：不做 prompt / cancel / spawn / 重试 / 停止（[AGENTS/ui.md §5](../../AGENTS/ui.md) 的 NTR 视图只读纪律同样适用于此面板）。
+- **只读**：不做 prompt / cancel / spawn / 重试 / 停止（[AGENTS/ui.md §5](../../../AGENTS/ui.md) 的 NTR 视图只读纪律同样适用于此面板）。
 - 样式只走宿主 alias token（约束 34），状态色按 `state-*-tertiary` / `state-*-primary` 配对；不写 `color-scheme`，不维护 JS 主题状态。文案中英双版进 `locale/`。
 
 ### 5.4 明细的归属问题（必须单独解决）
@@ -251,7 +251,7 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 | `src/client/acp-ui.tsx` | `ensureAcpStyle` 增面板样式（alias token）；模块级详情 open state（照 `useAcpSettingsDialogOpen`） |
 | `locale/*.json` | 六态文案、详情标题、截断标记、「该 agent 未上报子智能体」、「历史记录，状态未知」 |
 
-**文档同步（同一提交内）**：[AGENTS/ui.md §4.3](../../AGENTS/ui.md) 整节改写；[AGENTS/protocol.md §6.3](../../AGENTS/protocol.md) 改「目录行的活跃态」段；[AGENTS/host.md §5.1](../../AGENTS/host.md) 把 `projection subagentCatalog` / `useSessions` 加进植入点表，§5.2 补一行症状；[AGENTS/state.md §1](../../AGENTS/state.md) 在 `agents.json` 那行补 `subagents` 键；[AGENTS/retired.md](../../AGENTS/retired.md) 追 `mergeSubagentStatuses` / `activeSubagents` / `subagents/update`；发版时补 [CHANGELOG.md](../../CHANGELOG.md)。根 AGENTS.md 已在 150 行硬上限 —— 如需新增硬约束，先等量外置，不净增行。
+**文档同步（同一提交内）**：[AGENTS/ui.md §4.3](../../../AGENTS/ui.md) 整节改写；[AGENTS/protocol.md §6.3](../../../AGENTS/protocol.md) 改「目录行的活跃态」段；[AGENTS/host.md §5.1](../../../AGENTS/host.md) 把 `projection subagentCatalog` / `useSessions` 加进植入点表，§5.2 补一行症状；[AGENTS/state.md §1](../../../AGENTS/state.md) 在 `agents.json` 那行补 `subagents` 键；[AGENTS/retired.md](../../../AGENTS/retired.md) 追 `mergeSubagentStatuses` / `activeSubagents` / `subagents/update`；发版时补 [CHANGELOG.md](../../../CHANGELOG.md)。根 AGENTS.md 已在 150 行硬上限 —— 如需新增硬约束，先等量外置，不净增行。
 
 ---
 
@@ -275,7 +275,7 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 4. **失败放开**：宿主形状不匹配就退回宿主组件；诊断如实报告每次失败；组件里 `return null` 不算隔离。
 5. **落盘位置**：只经 `pluginStateDir()`，不新增第四个文件，不往 `~/.dsh` 根丢东西（约束 28）。
 6. **非 CodeBuddy agent**：`codebuddyMetaOf` 返回 `undefined` 时面板写「该 agent 未上报子智能体」，不假装空清单。
-7. **宿主升级**：`subagentCatalog` 的 `wire.view` 数组形状、`stateVersion`、检查点 `ver` 都可能变；按 [AGENTS/host.md §5](../../AGENTS/host.md) 冒烟并补 §5.2 症状行。检查点 `ver` 不匹配时宿主会从日志重折叠，**目录成员本身不会丢**。
+7. **宿主升级**：`subagentCatalog` 的 `wire.view` 数组形状、`stateVersion`、检查点 `ver` 都可能变；按 [AGENTS/host.md §5](../../../AGENTS/host.md) 冒烟并补 §5.2 症状行。检查点 `ver` 不匹配时宿主会从日志重折叠，**目录成员本身不会丢**。
 8. **多视图**：claim 页面级，只有舞台会话替换；同屏其它 ACP 面板仍显示宿主 trigger，视觉不一致是已知取舍，不新增 per-session 钩子去修。
 9. **历史一致性**：插件升级前的 catalog 行没有插件记录 → `unknown`，不许回填成 `completed`。
 10. **写放大**：`agents.json` 是同步全量重写；record 只在状态迁移落盘，`lastActivityAt` 只留内存。任何「每条更新都 persist」的实现都是错的。
@@ -291,7 +291,7 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 1. **数据层**：`SubagentRecord` 契约 + 帧 + 桥的终态写入（§4 的路径表）+ `agents.json` 状态迁移落盘 + `chat-list` 快照 / 在途帧重放。此时**不动 UI**，仍走宿主 trigger；用 `tests/bridge.spec.ts` / `tests/store.spec.ts` 验证四种终态与重放。
 2. **在 NTR 视图页签里验证状态机**：`src/client/acp-view.tsx` 增一个只读分区显示六态与耗时，零槽位风险；真机（CodeBuddy multitask）跑一轮确认 completed / failed 判据，以及详情过滤能否同时命中 dispatch 帧与 worker 帧。
 3. **替换头部 trigger**：§5 的 occupant 分流 + 详情浮层；最后才退役 `mergeSubagentStatuses` / `activeSubagents` / `subagents/update` 并同步 `AGENTS/retired.md`。
-4. 按 [AGENTS/host.md §5](../../AGENTS/host.md) 跑宿主升级冒烟，`npm run verify`，挂本地 DSH 真机验收 §12。
+4. 按 [AGENTS/host.md §5](../../../AGENTS/host.md) 跑宿主升级冒烟，`npm run verify`，挂本地 DSH 真机验收 §12。
 
 ---
 
@@ -305,6 +305,8 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 
 ## 12. 验收标准
 
+> 归档说明：以下是原始验收口径，未随实现回填勾选。已由单测 / 桥接测试覆盖或随实现落地的条目，以文内变更清单与实施顺序为准。
+
 - [ ] ACP 会话头部只有**一个**子智能体入口，是插件自绘的；非 ACP 会话是宿主原生 trigger，视觉与升级前一致。
 - [ ] trigger 把「累计派出 N」与「当前 M 运行中」分开写；同一会话跨多轮累积的行不会越刷越少。
 - [ ] 六态可辨：派发即 `pending`（含首帧无 status 的空串）→ worker 更新即 `running` → `completed` / `failed` 分别显示；失败行展示 agent 原文原因（没有就写「agent 未给原因」）；用户取消显示 `cancelled`；进程拆除 / 升级前历史行显示 `unknown`，**没有任何行永久停在「运行中」**。
@@ -313,6 +315,6 @@ ACP 会话  → <OwnSubagentCatalog />   （插件自绘）
 - [ ] 详情超 200 条 / worker 时丢最旧并留截断标记；终态超 200 条 / 会话时逐出最旧已终态记录，列表仍全量、被逐出行标「未知」；浏览器明细索引不超过 64 个 worker（LRU）。
 - [ ] `agents.json` 只在状态迁移时写；worker 活动更新不触发落盘；孤儿 `subagents` 键在加载 / 会话关闭时被 prune。
 - [ ] 刷新页面 / 重连：列表、终态、耗时从 `chat-list` 快照恢复，在途帧按 seq 去重不覆盖新终态；DSH 重启后标签 / 派出时间 / 终态仍在，明细明说不可读。
-- [ ] 宿主 entry 缺失 / 投影形状不认识 / 出现原生行时，自动退回宿主组件并在诊断里如实说明；普通会话根本看不到插件面板。
+- [ ] 宿主 entry 缺失 / 投影形状不认识时退回宿主组件并如实诊断；原生行按 §11 的现状与 `external` 行同屏渲染（不再因出现原生行整块退回）；普通会话根本看不到插件面板。
 - [ ] `npm run verify` 全绿；bridge 集成用例覆盖四种终态与所有拆除路径；§6 的三处 hold 语义一字未变。
 - [ ] `AGENTS/ui.md §4.3` / `AGENTS/protocol.md §6.3` / `AGENTS/host.md §5.1` / `AGENTS/state.md §1` / `AGENTS/retired.md` / `docs/README.md` 同步更新；发版补 `CHANGELOG.md`。

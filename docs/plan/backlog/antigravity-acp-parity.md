@@ -1,6 +1,6 @@
 # Antigravity ACP 协议适配评估与现状对照
 
-**状态**：已转入实施（主执行方案见 [antigravity-acp-parity-impl.md](../antigravity-acp-parity-impl.md)；§1.1 已通过 [agy-question-asks.md](../agy-question-asks.md) 落地，§1.2–§1.6 按首轮不回滚挂 `QuotaBanner`、`isAntigravityAgent` 默认关闭 `writeTextFile` + 显式覆盖推进）
+**状态**：已转入实施（主执行方案见 [antigravity-acp-parity-impl.md](../archive/antigravity-acp-parity-impl.md)；§1.1 已通过 [agy-question-asks.md](../agy-question-asks.md) 落地，§1.2–§1.6 按首轮不回滚挂 `QuotaBanner`、`isAntigravityAgent` 默认关闭 `writeTextFile` + 显式覆盖推进）
 **本仓现状**：通用 ACP 客户端 + 7 个 agy 专属补丁文件（`src/bridge/agy-*.ts`）
 
 **一句话**：Antigravity ACP 在部分行为上不上报 wire 细节或复用现有方法承载额外语义；可落地的六项里，一项（`interaction_` 提问区分）已独立落地待抓帧，其余五项（`/compact` 能力与误报、`agy.security.warning`、`fs.writeTextFile` 开关、只读 session DB、结构化配额与失败提示）已转入主实施文档落地。
