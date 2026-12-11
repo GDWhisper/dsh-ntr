@@ -48,9 +48,12 @@ export interface BridgeRegistryHost {
     onSessionsDirty?: () => void,
     onForkCapability?: (agentId: string, supported: boolean) => void,
     scope?: BridgeScope,
+    onAuthMethods?: (agentId: string, methods: unknown[]) => void,
   ): AgentBridge
   /** The catalog cluster a new holder's observations are absorbed into. */
   readonly catalog: ModelCatalogService
+  /** Absorb one agent's advertised login methods into the login cache. */
+  noteAuthMethods?(agentId: string, methods: unknown[]): void
   /** Rewrite `agents.json` after the session records changed. */
   persistAgents(): void
   /** The chat-session registry whose records a stop drops. */
@@ -133,7 +136,9 @@ export class BridgeRegistryService {
         this.host.persistAgents()
       }, (observedAgentId, supported) => {
         this.host.catalog.noteForkCapability(observedAgentId, supported)
-      }, effectiveScope)
+      }, effectiveScope, (observedAgentId, methods) => {
+        this.host.noteAuthMethods?.(observedAgentId, methods)
+      })
       this.bridges.set(key, bridge)
       this.bridgeScopes.set(key, effectiveScope)
     }

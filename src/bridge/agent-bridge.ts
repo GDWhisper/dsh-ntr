@@ -49,6 +49,7 @@ import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { DEFAULT_TUNING } from './tuning.ts'
 import { IdleReleaseService } from './idle-release.ts'
 import { claimTurnSlot } from './turn-slot.ts'
+import { authMethodViewsOf } from './auth-facts.ts'
 import { PermissionHandler } from './permission-handler.ts'
 import {
   KILL_ESCALATION_DELAY_MS,
@@ -207,6 +208,13 @@ export class AgentBridge {
      * `initResult` dies with the process; the manager's copy survives it).
      */
     private readonly onForkCapability?: (agentId: string, supported: boolean) => void,
+    /**
+     * Told whenever a fresh `initialize` reports the agent's advertised
+     * `authMethods` — the login surface's cache source. Like the fork bit,
+     * the bridge's own `initResult` copy dies with the process, so the
+     * manager keeps the last seen list and serves it to the login panel.
+     */
+    private readonly onAuthMethods?: (agentId: string, methods: unknown[]) => void,
     /**
      * When present, a status transition is broadcast by the MANAGER from the
      * AGGREGATE of every process serving the agent (A1 has several) instead of
@@ -694,6 +702,15 @@ export class AgentBridge {
         clientCapabilities: {
           fs: { readTextFile: true, writeTextFile },
           terminal: false,
+          // Terminal LOGIN is a different axis from the agent→client
+          // terminal above (which stays false: no terminal surface exists
+          // for the agent to drive). Advertising `auth.terminal` is what
+          // makes agents include their terminal auth methods at all —
+          // measured: opencode drops the method's `args`, omp drops the
+          // method entirely, when it is absent. The login itself runs in
+          // the user's own terminal window (see `login-terminal.ts`);
+          // nothing here claims a terminal surface for the agent.
+          auth: { terminal: true },
           elicitation: { form: {} },
           session: { configOptions: { boolean: {} }, compaction: {} },
           // CodeBuddy asks its question tool through the APPROVAL method, and
@@ -732,6 +749,35 @@ export class AgentBridge {
     // report it so the manager can persist a LAST KNOWN copy and serve the
     // browser's branch button after a release (`initResult` itself dies here).
     this.onForkCapability?.(this.def.id, this.initResult?.agentCapabilities?.sessionCapabilities?.fork != null)
+    // Same rule for the advertised login methods: report the raw list so the
+    // manager's cache survives this process and the panel can offer the login
+    // gesture without spawning anything.
+    const advertised = (this.initResult as { authMethods?: unknown } | undefined)?.authMethods
+    if (Array.isArray(advertised)) this.onAuthMethods?.(this.def.id, advertised)
+  }
+
+  /**
+   * This bridge's advertised login methods from its live `initialize`, or
+   * `undefined` when the process has not answered yet. The login surface
+   * reads the cache; a cold read spawns through the probe scope instead.
+   */
+  authMethods(): import('../protocol.ts').AgentAuthMethodView[] | undefined {
+    const advertised = (this.initResult as { authMethods?: unknown } | undefined)?.authMethods
+    if (!Array.isArray(advertised)) return undefined
+    return authMethodViewsOf(advertised)
+  }
+
+  /**
+   * Call the agent's `authenticate` for one agent-kind method. The login
+   * service owns the classification rules (terminal methods never reach
+   * here, api-key-class methods never get a button); this is the wire call
+   * only — method id, nothing else. Credentials never pass through here.
+   */
+  async authenticate(methodId: string): Promise<void> {
+    await this.ensureReady()
+    const conn = this.conn
+    if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
+    await conn.agent.request(methods.agent.authenticate, { methodId })
   }
 
   /**

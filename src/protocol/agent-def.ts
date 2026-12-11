@@ -175,6 +175,17 @@ export interface AcpAgentDef {
    * disabled.
    */
   allowChatDelegate?: boolean
+  /**
+   * The last login the user completed through this plugin's login panel
+   * (`agent/authenticate` or the terminal command it shows), epoch ms.
+   * Deliberately NOT a "logged in" claim: the ACP protocol has no login-state
+   * query and `authenticate` answers an empty body, so nothing can prove the
+   * agent's own credential store is still valid — the timestamp is the only
+   * honest fact, and an auth-classified prompt failure clears it.
+   */
+  lastAuthAt?: number
+  /** The auth method id the last login used (the agent's own identifier). */
+  lastAuthMethodId?: string
 }
 
 /** Whether a command+args tuple launches Antigravity's ACP server (`agy acp`). */

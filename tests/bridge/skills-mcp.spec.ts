@@ -251,7 +251,10 @@ describe('dsh-skills MCP on the four session-creating entries', () => {
     // regardless of tuning — the seam is the only truth, never a copied field.
     const bare = new AgentBridge(def, new EventHub(), 500, () => {}, undefined, undefined, tuningOn)
     expect(names(bare)).toEqual(['local', 'remote'])
-    const wired = new AgentBridge(def, new EventHub(), 500, () => {}, undefined, undefined, tuningOn, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => true)
+    // Positional chain (see `AgentBridge.constructor`): the `()=> true` seam
+    // must land on `skillsMcpEnabled` (22nd), past the `onAuthMethods` slot
+    // (16th) the login surface added — counting them here pins the alignment.
+    const wired = new AgentBridge(def, new EventHub(), 500, () => {}, undefined, undefined, tuningOn, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => true)
     expect(names(wired)).toEqual(['local', 'remote', 'dsh-skills'])
   })
 })

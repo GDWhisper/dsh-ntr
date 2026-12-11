@@ -32,6 +32,7 @@ import { ElicitationDock } from './elicitation-dock.tsx'
 import { installAcpPlanDock } from './plan-dock.tsx'
 import { ReleasedBanner } from './released-banner.tsx'
 import { QuotaBanner } from './quota-banner.tsx'
+import { AuthBanner } from './auth-banner.tsx'
 import { AcpBranchAction, resolveHostFork } from './branch-action.tsx'
 import { createActivityPillClaim, DOCK_SLOT } from './activity-pill.tsx'
 import { createSubagentCatalogClaim, subagentCatalogDiagIsWorthWarn, SUBAGENT_CATALOG_SLOT } from './subagent-activity.tsx'
@@ -414,6 +415,21 @@ export function apply(ctx: Context): void {
     order: 30,
     inject: (sessionId: unknown) => chatFace(sessionId),
   }, QuotaBanner as unknown as SlotComponent<any>)), 'dsh-ntr: rate-limit banner')
+
+  // The unauthenticated card in the same dock seat: an agent that refuses a
+  // prompt for auth reasons (the `-32000` rejection, or an auth detail on a
+  // refusal) leaves the turn dead with nothing actionable. One row names the
+  // cause in the agent's own words and embeds the shared login panel — the
+  // settings row's panel, with the terminal command / copy / window-run
+  // gestures. Gated inside the component on the live SessionView's
+  // `authRefusal`, which only a conversation the agent actually refused
+  // carries; no auto-resend (the failed message stays put).
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: 'acp-auth-banner',
+    order: 31,
+    inject: (sessionId: unknown) => chatFace(sessionId),
+  }, AuthBanner as unknown as SlotComponent<any>)), 'dsh-ntr: auth banner')
 
   // The NTR branch entry riding the host's own assistant-actions row
   // (`conversation.chat.assistant-actions` — list, session scope; the

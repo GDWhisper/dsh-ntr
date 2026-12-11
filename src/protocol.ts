@@ -116,6 +116,9 @@ export {
 } from './protocol/elicitation.ts'
 
 export type {
+  AgentAuthenticateResult,
+  AgentAuthMethodsResult,
+  AgentAuthMethodView,
   AgentDetectResult,
   AgentExposedModelsPayload,
   AgentIdPayload,

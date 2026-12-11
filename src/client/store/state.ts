@@ -4,7 +4,7 @@
  * (split plan P3a), which re-exports it unchanged.
  */
 
-import type { AcpAutoDefaultAnswer, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
+import type { AcpAutoDefaultAnswer, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
 import type { PendingPermission } from "./permission.ts"
@@ -153,6 +153,16 @@ export interface UiState {
   agentUsage: Record<string, AgentUsageResult>
   /** Per-agent in-flight `agent/usage` reads, for the card's loading state. */
   loadingAgentUsage: Record<string, boolean>
+  /**
+   * The last probed login methods per agent id (from `agent/auth-methods`).
+   * Absent means "not probed yet" — the panel shows no login entry until the
+   * user's Login click probes, because a probe can start the agent process.
+   */
+  authMethods: Record<string, AgentAuthMethodView[]>
+  /** Per-agent in-flight `agent/auth-methods` reads (the login strip's spinner). */
+  loadingAuthMethods: Record<string, boolean>
+  /** Last login-panel failure per agent id, rendered beside the login entry. */
+  authErrors: Record<string, string>
   /**
    * ACP agent sessions backing the chat session the composer control sits in.
    * Only meaningful together with {@link chatSessionsFor}: the control reads it

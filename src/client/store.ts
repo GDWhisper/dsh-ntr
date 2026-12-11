@@ -32,6 +32,7 @@ import type { SubagentDetailState } from "./store/subagent.ts"
 import { isSubagentDowngrade, subagentKey } from "./store/subagent.ts"
 import { AgentAdminService } from "./store/agent-admin.ts"
 import { CatalogService } from "./store/catalog.ts"
+import { AuthService } from "./store/auth.ts"
 import { DiagnosticsClientService } from "./store/diagnostics.ts"
 import { ChatChoiceService } from "./store/chat-choice.ts"
 import { ChatSessionsService } from "./store/chat-sessions.ts"
@@ -43,7 +44,7 @@ import { SkillsService } from "./store/skills.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
 import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
-import type { AcpApprovalDeadlines, AcpAutoDefaultAnswer, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
+import type { AcpApprovalDeadlines, AcpAutoDefaultAnswer, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
 import { DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
 import { effectiveDefault } from './route-reasoning.ts'
@@ -75,6 +76,7 @@ export class AcpStore {
     probingModels: {},
     probeErrors: {},
     agentUsage: {}, loadingAgentUsage: {},
+    authMethods: {}, loadingAuthMethods: {}, authErrors: {},
     chatSessions: [],
     burstStats: {},
     tagHalo: { ...DEFAULT_TAG_HALO },
@@ -149,6 +151,7 @@ export class AcpStore {
   private readonly settingsService: SettingsService
   private readonly updateService: UpdateService; private readonly usageService: UsageService
   private readonly catalogService: CatalogService
+  private readonly authService: AuthService
   private readonly skillsService: SkillsService
   private readonly subagentDetailService: SubagentDetailService
   private readonly saveBannersService: SaveBannersService
@@ -177,6 +180,13 @@ export class AcpStore {
       state,
       label,
       flashError,
+      resync: () => this.resync(),
+    })
+    this.authService = new AuthService({
+      call,
+      mutate,
+      state,
+      label,
       resync: () => this.resync(),
     })
     this.skillsService = new SkillsService({
@@ -632,6 +642,11 @@ export class AcpStore {
   }
 
   async setNativeVisible(agentId: string, nativeVisible: boolean): Promise<void> { return this.catalogService.setNativeVisible(agentId, nativeVisible) }
+
+  /** Probe login methods (`agent/auth-methods`); a Login-click gesture only (see `store/auth.ts`). */
+  async loadAuthMethods(agentId: string): Promise<AgentAuthMethodView[]> { return this.authService.loadAuthMethods(agentId) }
+  /** Run one login method (`agent/authenticate`); terminal lines are re-verified host-side. */
+  async authenticateAgent(agentId: string, methodId: string, expectedCommand?: string): Promise<AgentAuthenticateResult> { return this.authService.authenticate(agentId, methodId, expectedCommand) }
   async setAgentChatDelegate(agentId: string, allowChatDelegate: boolean): Promise<void> { return this.agentAdminService.setAgentChatDelegate(agentId, allowChatDelegate) }
   async setAgentSkillsMcp(agentId: string, skillsMcpEnabled: boolean): Promise<void> { return this.agentAdminService.setAgentSkillsMcp(agentId, skillsMcpEnabled) }
   async setAgentSharedMcp(agentId: string, sharedMcpEnabled: boolean): Promise<void> { return this.agentAdminService.setAgentSharedMcp(agentId, sharedMcpEnabled) }
@@ -1422,30 +1437,12 @@ export class AcpStore {
         return this.loadAgentCatalog(event.agentId)
       }
       case 'agent/exposure': {
-        // The host changed an agent's model visibility outside `agent/save`.
-        // Patch the settings card's copy AND drop the seat cache — the variants
-        // `agent/catalog` answers are a projection of this filter. Absent means
-        // the unset default-open state (every published model is offered),
-        // which is NOT the same as an explicit `[]` (nothing listed); the
-        // settings card needs that difference to show the right empty copy.
-        const exposedModels = event.exposedModels === undefined ? undefined : [...event.exposedModels]
-        // The opt-out is carried RESOLVED on the same frame; an older host half
-        // omits it, and a missing field means "not opted out" (the field is
-        // only ever persisted as `false`).
-        const skillsMcpOff = event.skillsMcpEnabled === false
-        const sharedMcpOff = event.sharedMcpEnabled === false
-        const detectedAgents = this.state.detectedAgents.map(info => {
-          if (info.id !== event.agentId || info.currentConfig === undefined) return info
-          const currentConfig = { ...info.currentConfig, exposedModels, autoDiscoverModels: event.autoDiscoverModels, skillsMcpEnabled: skillsMcpOff ? false : undefined, sharedMcpEnabled: sharedMcpOff ? false : undefined, nativeVisible: event.nativeVisible, allowChatDelegate: event.allowChatDelegate === true ? true : undefined }
-          if (event.defaultMode === undefined) delete currentConfig.defaultMode
-          else currentConfig.defaultMode = event.defaultMode
-          return { ...info, currentConfig }
-        })
-        this.invalidateSeatCatalog(event.agentId)
-        this.mutate({ detectedAgents })
-        // Same projection, same staleness: a host-side auto-discovery append
-        // lands in `exposedModels` on this frame, so the card must re-read the
-        // snapshot it compares against or the appended models read as withdrawn.
+        // The host changed an agent's model visibility outside `agent/save`
+        // (see `CatalogService.applyExposure`). Same projection, same
+        // staleness: a host-side auto-discovery append lands in
+        // `exposedModels` on this frame, so the card must re-read the snapshot
+        // it compares against or the appended models read as withdrawn.
+        this.catalogService.applyExposure(event)
         void this.refreshCachedModels(event.agentId)
         return this.loadAgentCatalog(event.agentId)
       }

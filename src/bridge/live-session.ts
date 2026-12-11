@@ -239,6 +239,14 @@ export interface LiveSession {
    */
   quotaRefusal?: { message: string; at: number }
   /**
+   * The agent's last authentication refusal on this session (the `-32000`
+   * auth-required rejection, or an auth detail on a refusal). TRANSIENT like
+   * `quotaRefusal`: cleared by the next prompt that is not refused and at
+   * every lifecycle boundary (`clearAmbientState`). Never persisted — a login
+   * state from a previous host run says nothing about this one.
+   */
+  authRefusal?: { message: string; at: number }
+  /**
    * The late step Antigravity's own transcript reported after the turn closed
    * (see `docs/plan/archive/antigravity-late-output.md`): `text` is its content,
    * `thought` its thinking, `at` the wake replay that committed the record.

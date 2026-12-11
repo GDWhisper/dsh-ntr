@@ -11,7 +11,7 @@
  */
 
 import type {
-  AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
+  AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
@@ -134,6 +134,20 @@ export interface AcpManager {
    * Never spawns the agent itself and never persists anything.
    */
   installAgent?(agentId: string, expectedCommand?: string): Promise<AgentInstallResult>
+  /**
+   * The agent's advertised login methods (`agent/auth-methods`). Cached from
+   * any live `initialize`; a cold probe runs only behind this call. Optional
+   * so an older host half answers `unsupported` and the panel hides the login
+   * entry instead of guessing.
+   */
+  authMethods?(agentId: string): Promise<AgentAuthMethodsResult>
+  /**
+   * Run one login method (`agent/authenticate`): agent-kind methods ride the
+   * agent's own `authenticate` (method id only — credentials never pass
+   * through here); terminal methods open a visible window running the exact
+   * command the user confirmed (`expectedCommand` is verified host-side).
+   */
+  authenticateAgent?(agentId: string, methodId: string, expectedCommand?: string): Promise<AgentAuthenticateResult>
   saveAgent?(def: AcpAgentDef, mode?: AgentSaveMode): Promise<AgentSaveResult>
   deleteAgent?(agentId: string): Promise<void>
   /**
@@ -430,6 +444,25 @@ export async function dispatchRpc(
         // optional `command` is the line the user confirmed — the host refuses
         // to run a different one.
         return ok(await manager.installAgent(str(body, 'agentId', 64), optionalStr(body, 'command', 4096)))
+      }
+      case 'agent/auth-methods': {
+        if (manager.authMethods === undefined) {
+          return fail('unsupported', 'acp: agent/auth-methods is not available')
+        }
+        return ok(await manager.authMethods(str(body, 'agentId', 64)))
+      }
+      case 'agent/authenticate': {
+        if (manager.authenticateAgent === undefined) {
+          return fail('unsupported', 'acp: agent/authenticate is not available')
+        }
+        // `command` is the exact login line the user confirmed for terminal
+        // methods (absent for agent-kind). The host re-resolves and refuses
+        // a different line — an edited definition cannot login silently.
+        return ok(await manager.authenticateAgent(
+          str(body, 'agentId', 64),
+          str(body, 'methodId', 128),
+          optionalStr(body, 'command', 4096),
+        ))
       }
       case 'agent/save': {
         const mode = body.saveMode

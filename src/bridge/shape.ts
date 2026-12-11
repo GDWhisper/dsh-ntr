@@ -1,5 +1,5 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
-import { usableConfigOptions } from '../impl.ts'
+import { usableConfigOptions, type EventHub } from '../impl.ts'
 import type { AcpReleaseCause, AgentRefusalDetail, ChatSessionForkInfo, SessionView } from '../protocol.ts'
 import { extractPlanFromToolUpdate, normalizePlanEntries } from '../protocol.ts'
 import { mergeUsageSample } from '../usage.ts'
@@ -53,6 +53,23 @@ export function agentRefusalDetail(meta: unknown): AgentRefusalDetail | undefine
  */
 function rateLimitedTurnError(agentId: string, detail: AgentRefusalDetail): string {
   return `[dsh-ntr] agent "${agentId}" is rate limited: ${detail.message}`
+}
+
+/**
+ * Record a quota/auth refusal on the session and publish the fresh view —
+ * the one write+broadcast pair both prompt paths repeat verbatim. The
+ * `session/meta` frame is what the dock banners read, so the field write and
+ * the broadcast must never drift apart.
+ */
+export function noteSessionRefusal(
+  hub: EventHub,
+  session: LiveSession,
+  kind: 'quota' | 'auth',
+  message: string,
+): void {
+  if (kind === 'quota') session.quotaRefusal = { message, at: Date.now() }
+  else session.authRefusal = { message, at: Date.now() }
+  hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
 }
 
 /** Longest reason line the approval card headline carries. */
@@ -210,6 +227,7 @@ function snapshot(session: LiveSession): SessionView {
     // The agent's own words only: the `at` timestamp is host-side bookkeeping
     // and no browser surface has a use for it.
     ...(session.quotaRefusal !== undefined ? { quotaRefusal: { message: session.quotaRefusal.message } } : {}),
+    ...(session.authRefusal !== undefined ? { authRefusal: { message: session.authRefusal.message } } : {}),
     seq: session.transcript.head,
   }
 }

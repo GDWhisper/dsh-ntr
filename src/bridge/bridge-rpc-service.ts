@@ -17,6 +17,8 @@ import { isSingleSessionProtocolAgent, type BridgeScope } from './identity.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
 import { agentRefusalDetail, snapshot } from './shape.ts'
 import {
+  applyRefusalFailure,
+  plainErrorOf,
   resolveAgyTurnFailureFromRejection,
   resolveAgyTurnFailureFromResponse,
   sampleAgyDbBaseline,
@@ -48,6 +50,8 @@ export interface BridgeRpcHost {
   prepareStalledSession(session: LiveSession): Promise<{ ok: true; reset?: boolean } | { ok: false; message: string }>
   /** Resolve Antigravity store identity/root for DB-backed failure recovery. */
   agyStoreContext?(agentId: string): AgyStoreContext
+  /** Clear the agent's last-login record after an auth-classified failure. */
+  clearLastAuth?(agentId: string): void
 }
 
 /** The `/acp` RPC surface of the bridge (routed by `dispatchRpc` in `impl.ts`). */
@@ -178,17 +182,16 @@ export class BridgeRpcService {
           result.stopReason !== 'cancelled' && !hadVisibleReply,
           this.host.hub,
         )
-        if (resolved?.kind === 'quota') {
-          session.quotaRefusal = { message: resolved.refusal.message, at: Date.now() }
-          this.host.hub.broadcast({ type: 'session/meta', sessionId, session: snapshot(session) })
-        } else if (session.quotaRefusal !== undefined) {
+        const refusal = applyRefusalFailure(resolved, session, this.host.hub, id => this.host.clearLastAuth?.(id))
+        if (refusal === undefined && (session.quotaRefusal !== undefined || session.authRefusal !== undefined)) {
           session.quotaRefusal = undefined
+          session.authRefusal = undefined
           this.host.hub.broadcast({ type: 'session/meta', sessionId, session: snapshot(session) })
         }
         endTurn()
         session.running = false
-        if (resolved?.kind === 'quota') {
-          this.host.hub.broadcast({ type: 'turn/end', sessionId, turnId, error: resolved.turnError, errorKind: 'quota' })
+        if (refusal !== undefined) {
+          this.host.hub.broadcast({ type: 'turn/end', sessionId, turnId, error: refusal.turnError, errorKind: refusal.errorKind })
         } else if (resolved?.kind === 'error') {
           this.host.hub.broadcast({ type: 'turn/end', sessionId, turnId, error: resolved.message })
         } else {
@@ -207,18 +210,15 @@ export class BridgeRpcService {
         }
         this.clearOrphanPrompt(session, turnGen)
         const failure = resolveAgyTurnFailureFromRejection(session.agentId, agyBaseline, error, this.host.hub)
-        if (failure.kind === 'quota') {
-          session.quotaRefusal = { message: failure.refusal.message, at: Date.now() }
-          this.host.hub.broadcast({ type: 'session/meta', sessionId, session: snapshot(session) })
-        }
+        const refusalFailure = applyRefusalFailure(failure, session, this.host.hub, id => this.host.clearLastAuth?.(id))
         endTurn()
         session.running = false
         this.host.hub.broadcast({
           type: 'turn/end',
           sessionId,
           turnId,
-          error: failure.kind === 'quota' ? failure.turnError : failure.message,
-          ...(failure.kind === 'quota' ? { errorKind: 'quota' as const } : {}),
+          error: refusalFailure !== undefined ? refusalFailure.turnError : plainErrorOf(failure).message,
+          ...(refusalFailure !== undefined ? { errorKind: refusalFailure.errorKind } : {}),
         })
       })
       // Every outcome — normal answer, failure, reclaim early-return, or a

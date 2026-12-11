@@ -99,6 +99,15 @@ export type AcpEvent =
     allowChatDelegate?: boolean
     /** New-chat default mode; absent = follow the agent's own initial mode. */
     defaultMode?: string
+    /**
+     * Epoch ms of the last login completed through the panel (`lastAuthAt`).
+     * Absent = never logged in via this plugin, or the record was cleared by
+     * an auth-classified failure. Carried so an open settings card shows the
+     * fact immediately instead of after a reload.
+     */
+    lastAuthAt?: number
+    /** The auth method id the last login used; absent when `lastAuthAt` is. */
+    lastAuthMethodId?: string
   }
   /**
    * One outstanding ask, broadcast ONCE when it is created and replayed as-is
@@ -218,7 +227,7 @@ export type AcpEvent =
       burstMs: number
       final: boolean
     }
-  | { type: 'turn/end'; sessionId: string; turnId: string; stopReason?: string; error?: string; errorKind?: 'quota' }
+  | { type: 'turn/end'; sessionId: string; turnId: string; stopReason?: string; error?: string; errorKind?: 'quota' | 'auth' }
   /**
    * The save gate's state changed: an ACP turn started/ended, a profile write
    * was queued, flushed, expired or failed. The browser renders the pending

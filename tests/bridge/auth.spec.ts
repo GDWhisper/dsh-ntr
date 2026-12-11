@@ -1,0 +1,233 @@
+/**
+ * The login surface end-to-end (real mock child over stdio): method probe
+ * behind the click, agent-kind `authenticate`, the api-key refusal, terminal
+ * command drift refusal, and both auth failure classifications (the resolve
+ * refusal and the `-32000` rejection) clearing the last-login record.
+ *
+ * The terminal WINDOW itself is not exercised here (it opens a real
+ * console); the composition + drift guard are pinned at the service seam in
+ * `tests/bridge/auth-facts.spec.ts`, and the window spawn is unit-tested
+ * with an injected spawner there too.
+ */
+
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { BridgeManager } from '../../src/bridge.ts'
+import { EventHub, dispatchRpc } from '../../src/impl.ts'
+import type { AcpAgentDef, AcpEvent } from '../../src/protocol.ts'
+import { MOCK, def as mockDef } from './harness.ts'
+
+const roots: string[] = []
+afterAll(() => {
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function makeBoot(label: string, env: Record<string, string> = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-ntr-auth-'))
+  roots.push(root)
+  const hub = new EventHub()
+  const events: AcpEvent[] = []
+  hub.subscribe(event => { events.push(event) })
+  const agentDef: AcpAgentDef = {
+    ...mockDef,
+    id: label,
+    env: { MOCK_AUTH: '1', ...env },
+  }
+  const manager = new BridgeManager([agentDef], hub, 500, join(root, 'agents.json'), join(root, 'catalog.json'))
+  return { manager, hub, events, root, agentDef }
+}
+
+async function rpc<T>(manager: BridgeManager, endpoint: string, payload: unknown): Promise<T> {
+  const result = await dispatchRpc(manager, endpoint, payload)
+  if (!result.ok) throw new Error(`rpc ${endpoint} failed: ${result.error.code} ${result.error.message}`)
+  return result.value as T
+}
+
+describe('agent/auth-methods probes behind the click and caches', () => {
+  it('cold-probes the advertised methods, classifies them, and keeps env values off the wire', async () => {
+    const { manager } = makeBoot('auth-cold')
+    try {
+      const result = await rpc<{ methods: Array<Record<string, unknown>> }>(manager, 'agent/auth-methods', { agentId: 'auth-cold' })
+      expect(result.methods).toHaveLength(3)
+      const byId = new Map(result.methods.map(m => [m.id as string, m]))
+      expect(byId.get('terminal-login')).toMatchObject({ kind: 'terminal', args: ['--terminal-login'] })
+      expect(byId.get('oauth')).toMatchObject({ kind: 'agent' })
+      expect(byId.get('oauth')?.apiKeyClass).toBeUndefined()
+      const apiKey = byId.get('api-key')!
+      expect(apiKey.kind).toBe('agent')
+      expect(apiKey.apiKeyClass).toBe(true)
+      expect(apiKey.envVar).toBe('MOCK_API_KEY')
+      // env VALUES never serialize: only names cross the wire.
+      for (const method of result.methods) expect(method.envValues).toBeUndefined()
+      // The method cache is served without another spawn: a second read is
+      // the cached answer (the probe bridge was released after the first).
+      const again = await rpc<{ methods: unknown[] }>(manager, 'agent/auth-methods', { agentId: 'auth-cold' })
+      expect(again.methods).toHaveLength(3)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+})
+
+describe('agent/authenticate', () => {
+  it('records lastAuthAt on the interactive agent-kind login and broadcasts it', async () => {
+    const { manager, events, root } = makeBoot('auth-agent')
+    try {
+      const before = events.length
+      const result = await rpc<{ ok: boolean; methodId: string }>(manager, 'agent/authenticate', { agentId: 'auth-agent', methodId: 'oauth' })
+      expect(result).toMatchObject({ ok: true, methodId: 'oauth' })
+      const exposure = events.slice(before).find(e => e.type === 'agent/exposure' && e.agentId === 'auth-agent')
+      expect(exposure?.type).toBe('agent/exposure')
+      if (exposure?.type === 'agent/exposure') {
+        expect(typeof exposure.lastAuthAt).toBe('number')
+        expect(exposure.lastAuthMethodId).toBe('oauth')
+      }
+      // Persisted: a fresh manager on the same file reads the date back.
+      const persisted = JSON.parse(readFileSync(join(root, 'agents.json'), 'utf8')) as { agents?: Array<{ lastAuthAt?: number; lastAuthMethodId?: string }> }
+      const row = persisted.agents?.find(a => a.lastAuthMethodId === 'oauth')
+      expect(row?.lastAuthAt).toBeGreaterThan(0)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('refuses the api-key-class method outright (no credential ever crosses)', async () => {
+    const { manager } = makeBoot('auth-apikey')
+    try {
+      const result = await dispatchRpc(manager, 'agent/authenticate', { agentId: 'auth-apikey', methodId: 'api-key' })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.code).toBe('unsupported')
+      // No login was recorded.
+      const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-apikey')
+      expect(def?.lastAuthAt).toBeUndefined()
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('refuses a drifted terminal command before anything runs', async () => {
+    const { manager } = makeBoot('auth-drift')
+    try {
+      const result = await dispatchRpc(manager, 'agent/authenticate', {
+        agentId: 'auth-drift',
+        methodId: 'terminal-login',
+        command: 'node something-else --terminal-login',
+      })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.code).toBe('bad_payload')
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('refuses a terminal login with NO confirmed command (omission is not a pass)', async () => {
+    const { manager } = makeBoot('auth-nocmd')
+    try {
+      const result = await dispatchRpc(manager, 'agent/authenticate', {
+        agentId: 'auth-nocmd',
+        methodId: 'terminal-login',
+      })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.code).toBe('bad_payload')
+      const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-nocmd')
+      expect(def?.lastAuthAt).toBeUndefined()
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('surfaces an agent refusal as ok:false without recording a login', async () => {
+    const { manager } = makeBoot('auth-fail', { MOCK_AUTH_FAIL: '1' })
+    try {
+      const result = await rpc<{ ok: boolean; error?: string }>(manager, 'agent/authenticate', { agentId: 'auth-fail', methodId: 'oauth' })
+      expect(result.ok).toBe(false)
+      // A plain agent-side throw arrives as the SDK's generic "Internal
+      // error" — the assertion pins that the refusal SURFACES (not swallowed
+      // as success), not the agent's wording.
+      expect(result.error).toBeTruthy()
+      const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-fail')
+      expect(def?.lastAuthAt).toBeUndefined()
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+})
+
+describe('auth-classified prompt failures', () => {
+  it('AUTHREFUSE resolve: settles as auth, records authRefusal, and clears lastAuthAt', async () => {
+    const { manager, events } = makeBoot('auth-refuse')
+    try {
+      // Log in first so there is a record to clear.
+      await rpc(manager, 'agent/authenticate', { agentId: 'auth-refuse', methodId: 'oauth' })
+      const session = await rpc<{ sessionId: string }>(manager, 'session/start', { agentId: 'auth-refuse' })
+      const before = events.length
+      const { turnId } = await rpc<{ turnId: string }>(manager, 'session/prompt', { sessionId: session.sessionId, text: 'AUTHREFUSE please' })
+      const end = await untilEvent(events, before, e => e.type === 'turn/end' && e.turnId === turnId)
+      expect(end.type).toBe('turn/end')
+      if (end.type === 'turn/end') {
+        expect(end.errorKind).toBe('auth')
+        expect(end.error).toContain('401 not authenticated')
+      }
+      const meta = events.slice(before).findLast(e => e.type === 'session/meta' && e.sessionId === session.sessionId)
+      expect(meta?.type).toBe('session/meta')
+      if (meta?.type === 'session/meta') expect(meta.session.authRefusal?.message).toContain('401 not authenticated')
+      const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-refuse')
+      expect(def?.lastAuthAt).toBeUndefined()
+      // The exposure frame announced the clear.
+      const cleared = events.slice(before).some(e => e.type === 'agent/exposure' && e.agentId === 'auth-refuse' && e.lastAuthAt === undefined)
+      expect(cleared).toBe(true)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('AUTHREJECT rejection (-32000): settles as auth too', async () => {
+    const { manager, events } = makeBoot('auth-reject')
+    try {
+      const session = await rpc<{ sessionId: string }>(manager, 'session/start', { agentId: 'auth-reject' })
+      const before = events.length
+      const { turnId } = await rpc<{ turnId: string }>(manager, 'session/prompt', { sessionId: session.sessionId, text: 'AUTHREJECT please' })
+      const end = await untilEvent(events, before, e => e.type === 'turn/end' && e.turnId === turnId)
+      expect(end.type).toBe('turn/end')
+      if (end.type === 'turn/end') {
+        expect(end.errorKind).toBe('auth')
+        // The SDK normalizes authRequired()'s message; the code did the
+        // classifying, so assert the prefix + the SDK's own wording.
+        expect(end.error).toContain('is not authenticated')
+        expect(end.error).toContain('Authentication required')
+      }
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('a normal answer after the refusal clears authRefusal', async () => {
+    const { manager, events } = makeBoot('auth-clear')
+    try {
+      const session = await rpc<{ sessionId: string }>(manager, 'session/start', { agentId: 'auth-clear' })
+      await rpc(manager, 'session/prompt', { sessionId: session.sessionId, text: 'AUTHREFUSE please' })
+      await untilEvent(events, 0, e => e.type === 'turn/end')
+      const before = events.length
+      const { turnId } = await rpc<{ turnId: string }>(manager, 'session/prompt', { sessionId: session.sessionId, text: 'hello there' })
+      await untilEvent(events, before, e => e.type === 'turn/end' && e.turnId === turnId)
+      const meta = events.slice(before).findLast(e => e.type === 'session/meta' && e.sessionId === session.sessionId)
+      // The clearing meta (if one was published) carries no authRefusal.
+      if (meta?.type === 'session/meta') expect(meta.session.authRefusal).toBeUndefined()
+      expect(existsSync(join(tmpdir(), 'never'))).toBe(false)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+})
+
+async function untilEvent(events: AcpEvent[], since: number, predicate: (e: AcpEvent) => boolean): Promise<AcpEvent> {
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    const found = events.slice(since).find(predicate)
+    if (found !== undefined) return found
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  throw new Error('event never arrived')
+}

@@ -75,6 +75,14 @@ export interface AgentForm {
   skillsMcpEnabled: boolean
   sharedMcpEnabled: boolean
   writeTextFileMode: 'default' | 'enabled' | 'disabled'
+  /**
+   * The last panel-driven login (epoch ms + method id). NOT edited in the
+   * form: the login panel writes it through `agent/authenticate` /
+   * `agent/auth-methods`; carried here so a full save cannot wipe the date
+   * (see `buildPayload`).
+   */
+  lastAuthAt?: number
+  lastAuthMethodId?: string
 }
 
 function idleText(value: number | undefined): string {
@@ -183,6 +191,8 @@ export function initialForm(detected: DetectedAgentInfo, activeAgent: AgentView 
       : config?.writeTextFileEnabled === false
         ? 'disabled'
         : 'default',
+    ...(config?.lastAuthAt === undefined ? {} : { lastAuthAt: config.lastAuthAt }),
+    ...(config?.lastAuthMethodId === undefined ? {} : { lastAuthMethodId: config.lastAuthMethodId }),
   }
 }
 
@@ -219,6 +229,10 @@ export function payloadEquals(payload: AgentSavePayload, current: AcpAgentDef): 
   // side only means the user is adding or dropping an override.
   if (payload.idleTimeoutMs !== current.idleTimeoutMs) return false
   if (payload.writeTextFileEnabled !== current.writeTextFileEnabled) return false
+  // Carried, never edited: compared as stored so a login landing mid-edit
+  // does not read as a dirty form (and a save never rewrites the date).
+  if (payload.lastAuthAt !== current.lastAuthAt) return false
+  if ((payload.lastAuthMethodId ?? '') !== (current.lastAuthMethodId ?? '')) return false
   return true
 }
 
@@ -280,6 +294,9 @@ export function buildPayload(form: AgentForm, detected: DetectedAgentInfo, newCu
       : form.writeTextFileMode === 'disabled'
         ? { writeTextFileEnabled: false }
         : {}),
+    // Carried so a full save cannot wipe the last-login date the RPC wrote.
+    ...(typeof form.lastAuthAt === 'number' ? { lastAuthAt: form.lastAuthAt } : {}),
+    ...(form.lastAuthMethodId === undefined || form.lastAuthMethodId === '' ? {} : { lastAuthMethodId: form.lastAuthMethodId }),
   }
   if (form.rootsOpen) {
     if (cwd !== '') payload.cwd = cwd

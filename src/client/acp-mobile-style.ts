@@ -30,7 +30,8 @@ html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-nselect-menu {
 }
 html[data-dsh-go-island] .ntr-pending-dock,
 html[data-dsh-go-island] .ntr-released-banner,
-html[data-dsh-go-island] .ntr-quota-banner {
+html[data-dsh-go-island] .ntr-quota-banner,
+html[data-dsh-go-island] .ntr-auth-banner {
   width: 100%; margin-inline: 0;
 }
 html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-permission-dock { max-height: 240px; }

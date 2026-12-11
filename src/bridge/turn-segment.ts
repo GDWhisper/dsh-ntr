@@ -62,4 +62,4 @@ export type SegmentFinishReason =
 export type TurnSettle =
   | { kind: 'stop'; stopReason: string; refusal?: string; usage?: AcpTurnUsage }
   | { kind: 'cancelled'; usage?: AcpTurnUsage }
-  | { kind: 'error'; message: string; code?: string; errorKind?: 'quota' }
+  | { kind: 'error'; message: string; code?: string; errorKind?: 'quota' | 'auth' }

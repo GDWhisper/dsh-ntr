@@ -10,8 +10,10 @@ import type { EventHub } from '../impl.ts'
 import type { AcpAgentDef, AgentRefusalDetail } from '../protocol.ts'
 import { readAgyDbErrorAfter, readAgyDbLastStepIndex, type AgyDbStepFailure } from './agy-session-db.ts'
 import { agyStoreRoot, isAntigravityAgent } from './agy-transcript.ts'
+import { authRefusalDetailOf, authRefusedTurnError, isAuthRequiredError } from './auth-facts.ts'
 import { describeError } from './errors.ts'
-import { agentRefusalDetail, rateLimitedTurnError } from './shape.ts'
+import { agentRefusalDetail, noteSessionRefusal, rateLimitedTurnError } from './shape.ts'
+import type { LiveSession } from './turn-stream.ts'
 
 export interface AgyStoreContext {
   isAntigravity: boolean
@@ -26,7 +28,60 @@ export interface AgyTurnBaseline {
 
 export type ResolvedPromptFailure =
   | { kind: 'quota'; refusal: AgentRefusalDetail; turnError: string }
+  | { kind: 'auth'; message: string; turnError: string }
   | { kind: 'error'; message: string; code?: string }
+
+/** The plain-error arm of a resolved failure (what a caller settles with). */
+export function plainErrorOf(failure: ResolvedPromptFailure): { message: string; code?: string } {
+  return failure.kind === 'error' ? failure : { message: failure.turnError }
+}
+
+export interface ClassifiedRefusal {
+  turnError: string
+  code: string
+  errorKind: 'quota' | 'auth'
+}
+
+/**
+ * Settle a classified refusal on the chat plane — the one settle shape both
+ * prompt paths share (`turnError` wording, `rate_limited` / `auth_required`
+ * code, `errorKind` for the dock banner). Duck-typed so this module never
+ * imports the turn controller; the `/acp` plane frames the same facts as a
+ * `turn/end` instead.
+ */
+export function settleClassifiedRefusal(
+  settle: (outcome: { kind: 'error'; message: string; code: string; errorKind: 'quota' | 'auth' }) => void,
+  classified: ClassifiedRefusal,
+): void {
+  settle({ kind: 'error', message: classified.turnError, code: classified.code, errorKind: classified.errorKind })
+}
+
+/**
+ * Apply the classified quota/auth refusal to the live session: record it,
+ * publish the meta frame, and (for auth) clear the agent's last-login record
+ * it just contradicted. Returns `true` when the failure was one of those two
+ * kinds and the caller must settle the turn with `turnError` itself — the two
+ * prompt paths settle differently (chat `controller.settle` vs `/acp`
+ * `turn/end` frame), so the classification side-effect lives here and the
+ * settle wording stays with each caller.
+ */
+export function applyRefusalFailure(
+  failure: ResolvedPromptFailure | undefined,
+  session: LiveSession,
+  hub: EventHub,
+  clearLastAuth: (agentId: string) => void,
+): { turnError: string; code: string; errorKind: 'quota' | 'auth' } | undefined {
+  if (failure?.kind === 'quota') {
+    noteSessionRefusal(hub, session, 'quota', failure.refusal.message)
+    return { turnError: failure.turnError, code: 'rate_limited', errorKind: 'quota' }
+  }
+  if (failure?.kind === 'auth') {
+    noteSessionRefusal(hub, session, 'auth', failure.message)
+    clearLastAuth(session.agentId)
+    return { turnError: failure.turnError, code: 'auth_required', errorKind: 'auth' }
+  }
+  return undefined
+}
 
 /** Compute Antigravity store identity + root using optional test probe override. */
 export function resolveAgyStoreContext(
@@ -103,6 +158,14 @@ export function resolveAgyTurnFailureFromResponse(
       turnError: rateLimitedTurnError(agentId, wireRefusal),
     }
   }
+  // The auth twin of the quota branch: a refusal whose detail classifies as
+  // authentication (category/kind mentions auth, or a 401) gets the login
+  // card, not the zero-output line. Runs for every agent, not just agy —
+  // this resolver is the one place both prompt paths already consult.
+  const authDetail = result.stopReason === 'refusal' ? authRefusalDetailOf(result.meta) : undefined
+  if (authDetail !== undefined) {
+    return { kind: 'auth', message: authDetail, turnError: authRefusedTurnError(agentId, authDetail) }
+  }
   if (!shouldInspectDb && result.stopReason !== 'refusal') return undefined
   if (baseline === undefined) return undefined
   const dbFailure = readAgyDbErrorAfter(baseline.storeRoot, baseline.acpSessionId, baseline.stepIndex)
@@ -120,6 +183,14 @@ export function resolveAgyTurnFailureFromRejection(
   error: unknown,
   hub: EventHub,
 ): ResolvedPromptFailure {
+  // The ACP auth-required code is the one unambiguous rejection: classify it
+  // before the DB fallback so a `-32000` can never be read as a generic error
+  // (the agy DB may carry its own step text for the same turn; the wire code
+  // is the stronger evidence).
+  if (isAuthRequiredError(error)) {
+    const detail = describeError(error)
+    return { kind: 'auth', message: detail, turnError: authRefusedTurnError(agentId, detail) }
+  }
   if (baseline !== undefined) {
     const dbFailure = readAgyDbErrorAfter(baseline.storeRoot, baseline.acpSessionId, baseline.stepIndex)
     if (dbFailure !== undefined) return failureFromDbStep(agentId, dbFailure, hub)

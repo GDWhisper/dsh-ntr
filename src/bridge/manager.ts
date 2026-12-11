@@ -8,7 +8,7 @@ import type {
   RosterPresetRow,
 } from '../impl.ts'
 import type {
-  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
+  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
@@ -57,6 +57,9 @@ import {
   snapshot,
 } from './shape.ts'
 import {
+  applyRefusalFailure,
+  plainErrorOf,
+  settleClassifiedRefusal,
   resolveAgyStoreContext,
   resolveAgyTurnFailureFromRejection,
   resolveAgyTurnFailureFromResponse,
@@ -75,10 +78,11 @@ import { ModelCatalogService } from './catalog-service.ts'
 import { createAgySubagentAdapter } from './agy-subagents.ts'
 import { openCodeDbPath } from './opencode-db.ts'
 import { createOpenCodeSubagentAdapter } from './opencode-subagents.ts'
-import { SubagentService } from './subagent-service.ts'
+import { SubagentService, createSubagentPollWirings } from './subagent-service.ts'
 import { SettingsService } from './settings-service.ts'
 import { ChatChoiceService } from './chat-choice-service.ts'
 import { AgentAdminService } from './agent-admin-service.ts'
+import { createAuthService, type AuthService } from './auth-service.ts'
 import { SessionRegistryService } from './session-registry-service.ts'
 import { PersistenceService } from './persistence-service.ts'
 import { AutoDefaultService, type AutoDefaultAnswer } from './auto-default-service.ts'
@@ -121,6 +125,8 @@ export class BridgeManager {
   private readonly registry: SessionRegistryService
   /** Agent-definition administration + the save gate (see `AgentAdminService`): the delete tombstones, the delete / save generations and the `save/*` gate state machine; the registry (`defsMap`) and the bridge table stay here and reach the service as host callbacks. */
   private readonly admin: AgentAdminService
+  /** The login surface (see `AuthService`): `agent/auth-methods` / `agent/authenticate`, its method cache and the `lastAuthAt` record. */
+  private readonly auth: AuthService
   /** Archive-release cluster (see `ArchiveReleaseService`); its entry points stay on the manager. */
   private readonly archive: ArchiveReleaseService
   /**
@@ -261,15 +267,10 @@ export class BridgeManager {
       migrateLegacyState()
     }
     this.catalog = new ModelCatalogService({
-      defOf: agentId => this.defsMap.get(agentId),
+      defOf: agentId => this.defOf(agentId),
       isAgentDeleted: agentId => this.admin.isAgentDeleted(agentId),
       bridgeForProbe: agentId => this.bridgeFor(agentId, { kind: 'probe' }),
-      releaseProbe: agentId => {
-        const def = this.defsMap.get(agentId)
-        this.pruneBridge(bridgeKey(def ?? agentId, { kind: 'probe' }))
-        // Also sweep `${agentId}\u0000probe` in case `allowChatDelegate` was disabled mid-probe.
-        this.pruneBridge(`${agentId}\u0000probe`)
-      },
+      releaseProbe: agentId => this.pruneProbeBridge(agentId),
       liveForkCapability: agentId => {
         for (const bridge of this.bridgesOf(agentId)) {
           if (bridge.initResult !== undefined) {
@@ -293,7 +294,7 @@ export class BridgeManager {
     // chat-choice service below (that service owns the single write path).
     this.registry = new SessionRegistryService({
       hub: this.hub,
-      defOf: agentId => this.defsMap.get(agentId),
+      defOf: agentId => this.defOf(agentId),
       subagents: {
         recordsFor: dshSessionId => this.subagents.recordsFor(dshSessionId),
         forget: dshSessionId => { this.subagents.forget(dshSessionId) },
@@ -352,10 +353,10 @@ export class BridgeManager {
     // the manager's `bridges` / `bridgeScopes` getters for test introspection.
     this.bridgeRegistry = new BridgeRegistryService({
       hub: this.hub,
-      defOf: agentId => this.defsMap.get(agentId),
+      defOf: agentId => this.defOf(agentId),
       defs: () => this.defsMap.values(),
-      makeBridge: (def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope) =>
-        this.makeBridge(def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope),
+      makeBridge: (def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope, onAuthMethods) =>
+        this.makeBridge(def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope, onAuthMethods),
       catalog: this.catalog,
       persistAgents: () => this.persistence.persistAgents(),
       registry: this.registry,
@@ -364,6 +365,7 @@ export class BridgeManager {
       revokeInteropAgent: agentId => { this.interopTokens.revokeAgent(agentId) },
       revokeAllInterop: () => { this.interopTokens.revokeAll() },
       recordFailure: input => this.diagnostics.recordFailure(input), // crash / failed-start reports
+      noteAuthMethods: (agentId, methods) => { this.auth.noteMethods(agentId, methods) },
     })
     // The `/acp` RPC face (see `BridgeRpcService`) needs the process table,
     // the turn-stream index, the session records and the stalled-turn reclaim
@@ -376,6 +378,9 @@ export class BridgeManager {
       registry: this.registry,
       prepareStalledSession: session => this.prepareStalledSession(session),
       agyStoreContext: agentId => resolveAgyStoreContext(this.defsMap.get(agentId), this.lateOutputProbe),
+      // Lazy closure: the auth service is built later in this constructor,
+      // but this callback only runs on a prompt path, long after.
+      clearLastAuth: agentId => { this.auth.clearLastAuth(agentId) },
     })
     // The archive-release cluster (see `ArchiveReleaseService`) needs the
     // session lookup, the turn stream, the session owner and the teardown.
@@ -388,7 +393,7 @@ export class BridgeManager {
     // The `/` menu's skill rows (see `SkillsService`) need the agent definition
     // and the conversation's workspace root; both arrive as closures.
     this.skills = new SkillsService({
-      defOf: agentId => this.defsMap.get(agentId),
+      defOf: agentId => this.defOf(agentId),
       workspaceRoot: dshSessionId => chatWorkspaceRoot(this.sessionWorkspaceResolver, dshSessionId),
     })
     // One Antigravity store-root resolution for BOTH transcript features (the
@@ -396,6 +401,13 @@ export class BridgeManager {
     // command line, tests inject the probe seam.
     const agyStoreRootOf = (def: AcpAgentDef): string | undefined =>
       lateOutputProbe === undefined ? agyStoreRoot(def) ?? undefined : lateOutputProbe.storeRoot()
+    const polls = createSubagentPollWirings({
+      storeRootOf: session => this.storePathOfSession(session, agyStoreRootOf),
+      dbPathOf: session => this.storePathOfSession(session, def => openCodeDbPath(def)),
+      tuning: () => this.tuning,
+      silenceWindows: () => silenceWindowsOf(this.tuning),
+    })
+    polls.agyPoll.isAgent = def => (lateOutputProbe === undefined ? isAntigravityAgent(def) : lateOutputProbe.isAgent(def))
     // The subagent / background-report cluster (see `SubagentService`) needs
     // the manager's hub, live sessions, state write and ambient windows; every
     // one is passed as a closure so the service never imports this module.
@@ -407,30 +419,7 @@ export class BridgeManager {
       persistAgents: () => this.persistence.persistAgents(),
       ambientTuning: () => this.ambientTuning,
       isExternalLateOutputWatching: session => this.lateOutput.isWatching(session) || this.openCodeLateOutput.isWatching(session),
-    })
-    this.subagents.registerAdapter(ctx => createAgySubagentAdapter({
-      isAgent: def => (lateOutputProbe === undefined ? isAntigravityAgent(def) : lateOutputProbe.isAgent(def)),
-      poll: {
-        storeRoot: session => {
-          const def = this.defsMap.get(session.agentId)
-          return def === undefined ? undefined : agyStoreRootOf(def)
-        },
-        tuning: () => this.tuning,
-        silenceWindows: () => silenceWindowsOf(this.tuning),
-      },
-      ctx,
-    }))
-    this.subagents.registerAdapter(ctx => createOpenCodeSubagentAdapter({
-      poll: {
-        dbPath: session => {
-          const def = this.defsMap.get(session.agentId)
-          return def === undefined ? undefined : openCodeDbPath(def)
-        },
-        tuning: () => this.tuning,
-        silenceWindows: () => silenceWindowsOf(this.tuning),
-      },
-      ctx,
-    }))
+    }, polls.agyPoll, polls.openCodePoll)
     // The late-output watch reads Antigravity's private transcript (see the
     // plan). Every manager capability arrives as a closure; the probe pair is
     // the test seam, defaults read the launch command line.
@@ -439,7 +428,7 @@ export class BridgeManager {
       storeRoot: agyStoreRootOf,
       tuning: () => this.tuning,
       host: {
-        defOf: agentId => this.defsMap.get(agentId),
+        defOf: agentId => this.defOf(agentId),
         isBusy: session => session.running || hasPromptSlot(session),
         deliver: (session, text, thought, failure) => failure === true ? this.subagents.deliverLateFailure(session, text) : this.subagents.deliverLateReport(session, text, thought),
       },
@@ -448,7 +437,7 @@ export class BridgeManager {
       dbPath: def => openCodeDbPath(def),
       tuning: () => this.tuning,
       host: {
-        defOf: agentId => this.defsMap.get(agentId),
+        defOf: agentId => this.defOf(agentId),
         isBusy: session => session.running || hasPromptSlot(session),
         deliver: (session, text, failure) => failure === true
           ? this.subagents.deliverLateFailure(session, text, { sourceLabel: "the agent's late output (read from opencode.db)" })
@@ -480,7 +469,7 @@ export class BridgeManager {
     // payload read and write it there.
     this.choices = new ChatChoiceService({
       hub: this.hub,
-      defOf: agentId => this.defsMap.get(agentId),
+      defOf: agentId => this.defOf(agentId),
       catalogFor: agentId => this.catalog.catalogFor(agentId),
       reasoningMeta: agentId => this.catalog.reasoningMeta(agentId),
       modelReasoning: (agentId, modelValue) => this.catalog.modelReasoning(agentId, modelValue),
@@ -518,7 +507,7 @@ export class BridgeManager {
     // imports this module. The tombstone / generation maps and the save gate
     // move WITH the service.
     this.admin = new AgentAdminService({
-      defOf: agentId => this.defsMap.get(agentId),
+      defOf: agentId => this.defOf(agentId),
       defs: () => [...this.defsMap.values()],
       replaceDef: def => { this.defsMap.set(def.id, def); this.syncDefaultRoute() },
       removeDef: agentId => {
@@ -547,6 +536,7 @@ export class BridgeManager {
       },
       persistAgents: (strict = false, staged) => { this.persistence.persistAgents(strict, staged) },
       activeTurnViews: () => this.activeTurnViews(),
+      // (auth service constructed below, after the admin it does not depend on)
       preSpawnView: def => new AgentBridge(def, this.hub, this.transcriptMax, () => {}).view(),
       publishCatalog: (agentId, withStatus) => {
         if (withStatus) {
@@ -568,6 +558,20 @@ export class BridgeManager {
       probeAgentModels: agentId => this.probeAgentModels(agentId),
       revokeInteropAgent: agentId => { this.interopTokens.revokeAgent(agentId) },
       hub: this.hub,
+    })
+    // The login surface (see `AuthService`): method probes and the
+    // `authenticate` call ride the probe scope like catalog probes do, and
+    // the last-login record is a strict-persist lightweight write. The def
+    // objects are the registry's OWN instances, so the in-place edit is what
+    // every live bridge's next request reads. All assembly lives in
+    // `createAuthService` — this file only wires.
+    this.auth = createAuthService({
+      defOf: agentId => this.defOf(agentId),
+      bridges: agentId => this.bridgesOf(agentId),
+      probeBridge: agentId => this.bridgeFor(agentId, { kind: 'probe' }),
+      releaseProbe: agentId => this.pruneProbeBridge(agentId),
+      persistAgents: (strict = false) => { this.persistence.persistAgents(strict) },
+      publishCatalog: agentId => { this.catalog.broadcastExposure(agentId) },
     })
     // The `agents.json` persistence cluster (see `PersistenceService`) owns the
     // state file itself; each cluster's persisted shape crosses as a reader +
@@ -635,8 +639,9 @@ export class BridgeManager {
     onSessionsDirty?: () => void,
     onForkCapability?: (agentId: string, supported: boolean) => void,
     scope: BridgeScope = { kind: 'agent' },
+    onAuthMethods?: (agentId: string, methods: unknown[]) => void,
   ): AgentBridge {
-    return new AgentBridge(def, this.hub, this.transcriptMax, onConnectionLost, onCatalog, onCommands, this.tuning, () => this.sessionWorkspaceResolver, onSessionsDirty, onForkCapability, bridge => {
+    return new AgentBridge(def, this.hub, this.transcriptMax, onConnectionLost, onCatalog, onCommands, this.tuning, () => this.sessionWorkspaceResolver, onSessionsDirty, onForkCapability, onAuthMethods, bridge => {
       this.bridgeRegistry.publishAgentStatus(bridge.def.id)
       this.bridgeRegistry.noticeBridgeFailure(bridge)
     }, (session, update) => this.subagents.trackSessionBackgroundDispatch(session, update), (session, update) => this.subagents.trackBackgroundDrainText(session, update), (session, status) => {
@@ -654,6 +659,12 @@ export class BridgeManager {
 
   /** Configured agent definition by id (used by `InteropMcpAccessGate`). */
   defOf(agentId: string): AcpAgentDef | undefined { return this.defsMap.get(agentId) }
+
+  /** Resolve a per-agent store path for a session, or `undefined` for an unknown agent. */
+  private storePathOfSession(session: LiveSession, resolve: (def: AcpAgentDef) => string | undefined): string | undefined {
+    const def = this.defsMap.get(session.agentId)
+    return def === undefined ? undefined : resolve(def)
+  }
   /** Register the host loopback HTTP MCP endpoint url ensurer for `dsh-acp-subagents`. */
   setInteropMcpUrl(ensurer?: () => Promise<string | undefined>): void { this.interopUrlEnsurer = ensurer }
 
@@ -1078,6 +1089,18 @@ export class BridgeManager {
   private bridgeOwning(agentId: string, sessionId: string): AgentBridge | undefined { return this.bridgeRegistry.bridgeOwning(agentId, sessionId) }
   private bridgeForSession(session: LiveSession): AgentBridge { return this.bridgeRegistry.bridgeForSession(session) }
   private pruneBridge(key: string): void { this.bridgeRegistry.pruneBridge(key) }
+
+  /**
+   * Release one agent's probe-scope bridge (the catalog probe and the login
+   * probe share this shape): prune the scoped key, then sweep the bare
+   * `${agentId}\u0000probe` key in case `allowChatDelegate` was toggled
+   * mid-probe and the holder was registered under the other keying.
+   */
+  private pruneProbeBridge(agentId: string): void {
+    const def = this.defsMap.get(agentId)
+    this.pruneBridge(bridgeKey(def ?? agentId, { kind: 'probe' }))
+    this.pruneBridge(`${agentId}\u0000probe`)
+  }
   private async locateOrResume(sessionId: string): Promise<{ bridge: AgentBridge; session: LiveSession }> { return this.bridgeRegistry.locateOrResume(sessionId) }
 
   agentViews(): AgentView[] {
@@ -1144,6 +1167,16 @@ export class BridgeManager {
   /** Probe a throwaway process built from raw form values. */
   async testAgent(def: AcpAgentDef): Promise<AgentTestResult> {
     return this.admin.testAgent(def)
+  }
+
+  /** The agent's advertised login methods (`agent/auth-methods`). */
+  async authMethods(agentId: string): Promise<AgentAuthMethodsResult> {
+    return this.auth.authMethods(agentId)
+  }
+
+  /** Run one login method (`agent/authenticate`): agent-kind call or terminal window. */
+  async authenticateAgent(agentId: string, methodId: string, expectedCommand?: string): Promise<AgentAuthenticateResult> {
+    return this.auth.authenticate(agentId, methodId, expectedCommand)
   }
 
   // ---- /acp RPC face (owned by `BridgeRpcService`) ----
@@ -1794,14 +1827,14 @@ export class BridgeManager {
             result.stopReason !== 'cancelled' && !controller.hasAgentProse,
             this.hub,
           )
-          if (resolvedFailure?.kind === 'quota') {
-            session.quotaRefusal = { message: resolvedFailure.refusal.message, at: Date.now() }
-            this.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
-            controller.settle({ kind: 'error', message: resolvedFailure.turnError, code: 'rate_limited', errorKind: 'quota' })
+          const classified = applyRefusalFailure(resolvedFailure, session, this.hub, id => this.auth.clearLastAuth(id))
+          if (classified !== undefined) {
+            settleClassifiedRefusal(outcome => controller.settle(outcome), classified)
             return
           }
-          if (session.quotaRefusal !== undefined) {
+          if (session.quotaRefusal !== undefined || session.authRefusal !== undefined) {
             session.quotaRefusal = undefined
+            session.authRefusal = undefined
             this.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
           }
           if (resolvedFailure?.kind === 'error') {
@@ -1891,13 +1924,13 @@ export class BridgeManager {
             return
           }
           const failure = resolveAgyTurnFailureFromRejection(agentId, agyBaseline, err, this.hub)
-          if (failure.kind === 'quota') {
-            session.quotaRefusal = { message: failure.refusal.message, at: Date.now() }
-            this.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
-            controller.settle({ kind: 'error', message: failure.turnError, code: 'rate_limited', errorKind: 'quota' })
+          const classified = applyRefusalFailure(failure, session, this.hub, id => this.auth.clearLastAuth(id))
+          if (classified !== undefined) {
+            settleClassifiedRefusal(outcome => controller.settle(outcome), classified)
             return
           }
-          controller.settle({ kind: 'error', message: failure.message, ...(failure.code === undefined ? {} : { code: failure.code }) })
+          const plain = plainErrorOf(failure)
+          controller.settle({ kind: 'error', message: plain.message, ...(plain.code === undefined ? {} : { code: plain.code }) })
         })
         // The agent's own answer closed the turn: whatever the watchdog marked
         // orphaned has just reported back and no longer needs a reclaim.

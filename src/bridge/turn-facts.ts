@@ -327,6 +327,9 @@ export function clearAmbientState(session: LiveSession): void {
   session.backgroundBusyAt = undefined
   session.drains = undefined
   session.quotaRefusal = undefined
+  // Same for the auth refusal: it described the OLD process's credential
+  // state, and the resumed process starts from a clean record.
+  session.authRefusal = undefined
   // The Antigravity late-output state is transient too: a replay record only
   // speaks for the prompt that delivered it, and a watch must not outlive the
   // session it observes (the transcript writer is the agent process). The

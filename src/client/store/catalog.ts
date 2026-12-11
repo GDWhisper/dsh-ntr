@@ -14,7 +14,7 @@
  * {@link CatalogHost}.
  */
 
-import type { AgentCatalogResult, AgentProbeModelsResult } from '../../protocol.ts'
+import type { AcpEvent, AgentCatalogResult, AgentProbeModelsResult } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
 /** What the catalog service needs from the store, injected. */
@@ -174,6 +174,30 @@ export class CatalogService {
     } finally {
       this.seatCatalogReads.delete(agentId)
     }
+  }
+
+  /**
+   * Fold one `agent/exposure` frame: patch the settings card's copy of the
+   * definition (exposure filter, resolved opt-outs, last login date) and drop
+   * the seat cache, whose variants are a projection of that same filter.
+   * Absent `exposedModels` is the unset default-open state, NOT an explicit
+   * `[]` — the card needs the difference to show the right empty copy. The
+   * opt-outs ride RESOLVED on the frame; an older host omits them, and a
+   * missing field means "not opted out" (only ever persisted as `false`).
+   */
+  applyExposure(event: Extract<AcpEvent, { type: 'agent/exposure' }>): void {
+    const exposedModels = event.exposedModels === undefined ? undefined : [...event.exposedModels]
+    const skillsMcpOff = event.skillsMcpEnabled === false
+    const sharedMcpOff = event.sharedMcpEnabled === false
+    const detectedAgents = this.host.state().detectedAgents.map(info => {
+      if (info.id !== event.agentId || info.currentConfig === undefined) return info
+      const currentConfig = { ...info.currentConfig, exposedModels, autoDiscoverModels: event.autoDiscoverModels, skillsMcpEnabled: skillsMcpOff ? false : undefined, sharedMcpEnabled: sharedMcpOff ? false : undefined, nativeVisible: event.nativeVisible, allowChatDelegate: event.allowChatDelegate === true ? true : undefined, lastAuthAt: event.lastAuthAt, lastAuthMethodId: event.lastAuthMethodId }
+      if (event.defaultMode === undefined) delete currentConfig.defaultMode
+      else currentConfig.defaultMode = event.defaultMode
+      return { ...info, currentConfig }
+    })
+    this.invalidateSeatCatalog(event.agentId)
+    this.host.mutate({ detectedAgents })
   }
 
   /** Drop one agent's cached seat catalog (its model surface just changed). */

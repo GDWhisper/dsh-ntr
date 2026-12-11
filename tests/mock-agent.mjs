@@ -236,6 +236,7 @@ import { agyLateAnswer, agyLoadReplay, agyPrompt, sendOpeningToolCard } from './
 import { askQuestion, cbTag, registerResolveHandler } from './mock-codebuddy-ask.mjs'
 import { cancelCleanupUntil, cancelPromise, cancelled, evictForNewSession, evicted, fireCancel, mockModes, sessions, sleep } from './mock-agent/state.mjs'
 import { CANCEL_ANSWER_DELAY_MS, DEFAULT_MODEL, FIRST_MODE, LOAD_DELAY_MS, LOAD_REPLAY_DISPATCH, LONG_TITLE_CALL_ID, LONG_TITLE_COMMAND, LONG_TOOL_TITLE, MAIN_CALL_ID, MAIN_TITLE, MODE_OPTION, SINGLE_SESSION, mockConfigOptions } from './mock-agent/env.mjs'
+import { mockAuthMethods, mockAuthenticate, mockAuthPromptRefusal } from './mock-agent/auth.mjs'
 
 let quietDrainId = null
 let counter = 0
@@ -253,8 +254,10 @@ const app = agent({ name: 'mock-acp-agent' })
       ...(process.env.MOCK_MCP_HTTP === '1' ? { mcpCapabilities: { http: true } } : {}),
     },
     agentInfo: { name: 'mock-acp-agent', title: 'Mock ACP Agent', version: '0.0.1' },
-    authMethods: [],
+    // Opt-in login surface (MOCK_AUTH=1, see tests/mock-agent/auth.mjs).
+    authMethods: mockAuthMethods(process.env.MOCK_AUTH === '1'),
   }))
+  .onRequest(methods.agent.authenticate, () => mockAuthenticate(process.env.MOCK_AUTH_FAIL === '1'))
   .onRequest(methods.agent.session.new, ctx => {
     // The PID prefix makes ids unique ACROSS PROCESSES too: a restart creates a
     // new counter, and a test that proves "the host opened a NEW agent session"
@@ -1331,6 +1334,11 @@ const app = agent({ name: 'mock-acp-agent' })
         },
       }
     }
+
+    // The auth refusal shapes (see tests/mock-agent/auth.mjs): a resolve
+    // whose detail classifies as auth, or a -32000 rejection.
+    const authRefusal = mockAuthPromptRefusal(text)
+    if (authRefusal !== undefined) return authRefusal
 
     if (text.includes('REFUSED')) {
       // The same resolve-with-`refusal` shape, but the agent declined for a

@@ -38,7 +38,9 @@ import type { BackgroundDispatch, BackgroundReport, DshAgentLike, SubagentCatalo
 import { subagentDispatchDeclaresIdentity, subagentDispatchLabel } from './shape.ts'
 import { dispatchRecord, dispatchStatus, pruneSessionDispatches, refreshSubagentDispatchLabel } from './dispatch-shape.ts'
 import { createAgySubagentAdapter } from './agy-subagents.ts'
+import { createOpenCodeSubagentAdapter } from './opencode-subagents.ts'
 import { AGY_ADAPTER_ID, type AgySubagentPollWiring } from './agy-subagent-poll.ts'
+import type { OpenCodeSubagentPollWiring } from './opencode-subagent-poll.ts'
 import type { SubagentAdapterContext, SubagentFactAdapter } from './subagent-adapter.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import { describeError } from './errors.ts'
@@ -57,6 +59,33 @@ export interface SubagentHost {
   isExternalLateOutputWatching?(session: LiveSession): boolean
 }
 
+/**
+ * Build the two poll wirings (agy transcript + opencode.db) from the
+ * manager's store-path resolvers and the LIVE tuning object. Both polls
+ * share the idle clock's silence-window derivation — the same derivation
+ * `AgentBridge` reads — so the manager passes two narrow resolvers and this
+ * factory owns the shared reads in one place.
+ */
+export function createSubagentPollWirings(deps: {
+  storeRootOf(session: LiveSession): string | undefined
+  dbPathOf(session: LiveSession): string | undefined
+  tuning(): Required<import('./types.ts').BridgeTuning>
+  silenceWindows(): { silenceMs: number; openToolCeilingMs: number }
+}): { agyPoll: AgySubagentPollWiring & { isAgent?: (def: AcpAgentDef) => boolean }; openCodePoll: OpenCodeSubagentPollWiring } {
+  return {
+    agyPoll: {
+      storeRoot: deps.storeRootOf,
+      tuning: deps.tuning,
+      silenceWindows: deps.silenceWindows,
+    },
+    openCodePoll: {
+      dbPath: deps.dbPathOf,
+      tuning: deps.tuning,
+      silenceWindows: deps.silenceWindows,
+    },
+  }
+}
+
 export class SubagentService {
   /**
    * The plugin's OWN lifecycle records for external (ACP-dispatched) workers,
@@ -73,7 +102,11 @@ export class SubagentService {
   private readonly adapters: SubagentFactAdapter[] = []
   private readonly adapterCtx: SubagentAdapterContext
 
-  constructor(private readonly host: SubagentHost, agyPoll?: AgySubagentPollWiring) {
+  constructor(
+    private readonly host: SubagentHost,
+    agyPoll?: AgySubagentPollWiring & { isAgent?: (def: AcpAgentDef) => boolean },
+    openCodePoll?: OpenCodeSubagentPollWiring,
+  ) {
     this.adapterCtx = {
       noteRecords: (records, options) => { this.noteSubagentRecords(records, options) },
       reportCatalog: (session, childId, label) => this.reportSubagentCatalog(session, childId, label),
@@ -81,11 +114,18 @@ export class SubagentService {
         this.host.hub.broadcast({ type: 'agent/notice', agentId: session.agentId, level, text })
       },
     }
-    if (agyPoll !== undefined) {
-      this.registerAdapter(ctx => createAgySubagentAdapter({ poll: agyPoll, ctx }))
-    } else {
-      this.registerAdapter(ctx => createAgySubagentAdapter({ ctx }))
-    }
+    // Both fact-source adapters register HERE (not in the manager): each
+    // poll wiring arrives as a constructor seam so the manager only passes
+    // closures, and `isAgent` stays available for the test probe override.
+    this.registerAdapter(ctx => createAgySubagentAdapter({
+      ...(agyPoll?.isAgent === undefined ? {} : { isAgent: agyPoll.isAgent }),
+      ...(agyPoll === undefined ? {} : { poll: agyPoll }),
+      ctx,
+    }))
+    this.registerAdapter(ctx => createOpenCodeSubagentAdapter({
+      ...(openCodePoll === undefined ? {} : { poll: openCodePoll }),
+      ctx,
+    }))
   }
 
   /** Replace or append an observational subagent fact-source adapter. */

@@ -27,6 +27,7 @@ import { ModelCatalogBlock } from './model-catalog-block.tsx'
 import type { AgentTestOutcome } from './permission-mirror.tsx'
 import { buildAgentTestOutcome } from './permission-mirror.tsx'
 import { exposureKey, persistedDef, stateVisual, useUi } from './shared.ts'
+import { LoginPanel } from '../login-panel.tsx'
 
 /** Preset ids (drives the「自定义」badge); mirrors AGENT_PRESETS via store copies. */
 const PRESET_IDS = new Set(DEFAULT_KNOWN_PRESETS.map(preset => preset.id))
@@ -206,6 +207,18 @@ export function AgentRow({
     // in the form so a later full save preserves it rather than clearing it.
     setForm(prev => (prev.defaultMode === serverDefaultMode ? prev : { ...prev, defaultMode: serverDefaultMode }))
   }, [serverDefaultMode])
+
+  // The last-login date rides the same pattern: a login landing while this row
+  // is open updates `currentConfig` via `agent/exposure`, and without this
+  // sync the form's stale copy would both read phantom-dirty against the host
+  // AND wipe the just-recorded date on the next full save.
+  const serverLastAuthAt = detected.currentConfig?.lastAuthAt
+  const serverLastAuthMethodId = detected.currentConfig?.lastAuthMethodId
+  useEffect(() => {
+    setForm(prev => (prev.lastAuthAt === serverLastAuthAt && prev.lastAuthMethodId === serverLastAuthMethodId
+      ? prev
+      : { ...prev, lastAuthAt: serverLastAuthAt, lastAuthMethodId: serverLastAuthMethodId }))
+  }, [serverLastAuthAt, serverLastAuthMethodId])
 
   const trimmedId = form.agentId.trim()
   const idValid = !newCustom || AGENT_ID_PATTERN.test(trimmedId)
@@ -615,6 +628,15 @@ export function AgentRow({
             </>
           )}
         </div>
+      )}
+
+      {/* The login strip mirrors the install strip's placement: OUTSIDE the
+          collapsible body (a login is a first-run gesture, not an edit), for
+          CONFIGURED agents only — a preset that is not even installed has
+          nothing to probe. The panel itself owns the probe-behind-click rule:
+          methods are read only after the user presses 登录. */}
+      {configured && !newCustom && (
+        <LoginPanel acp={acp} agentId={detected.id} agentName={displayName} />
       )}
 
       {/* display-toggled (not conditionally mounted) so an in-progress edit

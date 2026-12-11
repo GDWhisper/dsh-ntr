@@ -153,6 +153,16 @@ export interface SessionView {
    * host side. Absent for every session that was never refused.
    */
   quotaRefusal?: { message: string }
+  /**
+   * The agent's last authentication refusal on this session, as the agent
+   * worded it. Set when a `session/prompt` was rejected with the ACP
+   * auth-required code (`-32000`) or answered `stopReason: 'refusal'` with an
+   * auth detail, cleared by the next prompt that is not refused and at every
+   * lifecycle boundary. TRANSIENT like {@link quotaRefusal}: it never rides
+   * along in the persisted chat-session record. Absent for every session that
+   * was never refused for auth reasons.
+   */
+  authRefusal?: { message: string }
   /** Highest transcript seq included in this snapshot (for gap detection). */
   seq: number
 }

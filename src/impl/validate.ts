@@ -597,6 +597,24 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
   if (allowChatDelegate !== undefined && typeof allowChatDelegate !== 'boolean') {
     throw new AcpError('bad_config', `acp: agent "${id}" allowChatDelegate must be a boolean`)
   }
+  // Last panel-driven login (see `AcpAgentDef.lastAuthAt`): a persisted FACT
+  // the host writes, carried through validation so a save cannot wipe it.
+  // Strict like every other field: a hand-edited corrupt value fails loudly
+  // at boot instead of silently discarding the login record.
+  const lastAuthAt = row.lastAuthAt
+  if (lastAuthAt !== undefined && (typeof lastAuthAt !== 'number' || !Number.isFinite(lastAuthAt) || lastAuthAt < 0)) {
+    throw new AcpError('bad_config', `acp: agent "${id}" lastAuthAt must be a non-negative number`)
+  }
+  const lastAuthMethodIdRaw = row.lastAuthMethodId
+  if (lastAuthMethodIdRaw !== undefined && typeof lastAuthMethodIdRaw !== 'string') {
+    throw new AcpError('bad_config', `acp: agent "${id}" lastAuthMethodId must be a string`)
+  }
+  const lastAuthMethodId = typeof lastAuthMethodIdRaw === 'string' && lastAuthMethodIdRaw.trim() !== ''
+    ? lastAuthMethodIdRaw.trim()
+    : undefined
+  if (lastAuthMethodId !== undefined && lastAuthMethodId.length > 128) {
+    throw new AcpError('bad_config', `acp: agent "${id}" lastAuthMethodId must be at most 128 chars`)
+  }
   return {
     id,
     title,
@@ -618,6 +636,8 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
     ...(sharedMcpEnabled === false ? { sharedMcpEnabled: false } : {}),
     ...(typeof writeTextFileEnabled === 'boolean' ? { writeTextFileEnabled } : {}),
     ...(allowChatDelegate === true ? { allowChatDelegate: true } : {}),
+    ...(typeof lastAuthAt === 'number' ? { lastAuthAt } : {}),
+    ...(lastAuthMethodId === undefined ? {} : { lastAuthMethodId }),
   }
 }
 

@@ -91,6 +91,59 @@ export interface AgentInstallResult {
 
 export type AgentDetectResult = { agents: DetectedAgentInfo[] }
 
+/**
+ * One login method the agent advertised in `initialize.authMethods`, normalized
+ * for the panel. `terminal` methods carry the args/env to APPEND to the
+ * configured invocation (the ACP terminal-auth contract — the client runs the
+ * configured program plus these); `agent` methods are handed to `authenticate`.
+ * `envVar` names the environment variable an API-key-class method expects —
+ * extracted host-side from the agent's own description so the panel can tell
+ * the user where to put the key WITHOUT the key ever passing through this
+ * plugin (credentials live in the agent's own config dir / env, never here).
+ */
+export interface AgentAuthMethodView {
+  id: string
+  name: string
+  description?: string
+  kind: 'terminal' | 'agent'
+  /** Terminal methods only: arguments appended to the configured invocation. */
+  args?: string[]
+  /** Terminal methods only: variable NAMES defined for the login process (never values). */
+  envKeys?: string[]
+  /**
+   * Terminal methods only, HOST MEMORY ONLY: the env values the login process
+   * spawns with. Never serialized to the browser (`agent/auth-methods`
+   * answers carry `envKeys` instead) — the panel shows names, the host keeps
+   * values. Present only on views built host-side from `initialize`.
+   */
+  envValues?: Record<string, string>
+  /** API-key-class agent methods: the env var the agent expects the key in. */
+  envVar?: string
+  /** True when the method resolves to an API key the user supplies (no login button). */
+  apiKeyClass?: boolean
+}
+
+/** `agent/auth-methods`: the agent's login methods, probed on demand behind the user's Login click. */
+export interface AgentAuthMethodsResult {
+  methods: AgentAuthMethodView[]
+}
+
+/**
+ * Outcome of `agent/authenticate`. Only `agent`-kind methods ride this RPC
+ * (terminal methods are run by the user in their own terminal — the host
+ * never spawns a login TUI). `ok` records `lastAuthAt` on the definition;
+ * the agent may still turn out to be unauthenticated, which the next
+ * auth-classified failure surfaces.
+ */
+export interface AgentAuthenticateResult {
+  ok: boolean
+  methodId: string
+  /** The exact command line the user confirmed (echoed back for the panel). */
+  command?: string
+  /** Human-readable failure reason, present only when `ok` is false. */
+  error?: string
+}
+
 export interface AgentSavePayload {
   id: string
   title?: string
@@ -139,6 +192,14 @@ export interface AgentSavePayload {
   sharedMcpEnabled?: boolean
   /** Explicit override for advertising `fs.writeTextFile`; omitted uses the agent default. */
   writeTextFileEnabled?: boolean
+  /**
+   * The last panel-driven login, carried ONLY so a full save cannot wipe it:
+   * the settings form never edits it (`agent/authenticate` writes it), but
+   * `validateAgentDef` rebuilds the definition from this payload.
+   */
+  lastAuthAt?: number
+  /** The auth method id of the last login; carried with {@link lastAuthAt}. */
+  lastAuthMethodId?: string
   /**
    * How `agent/save` treats live turns. The host is the authority: a caller
    * that omits this gets `confirmationRequired` when the target agent is busy,

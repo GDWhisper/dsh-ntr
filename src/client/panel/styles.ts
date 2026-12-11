@@ -192,6 +192,11 @@ const STYLE = `
 /* The install strip sits between the row and the body: visible in "Add agent"
    too, where the agent row is hidden and the preset is first picked. */
 .dwa-install-strip { padding: 0 16px 12px 68px; }
+/* The login strip mirrors the install strip's placement (outside the
+   collapsible body, aligned with the row's text column). The card variant
+   sits inside the dock banner, full width. */
+.dwa-login-strip { padding: 0 16px 12px 68px; }
+.dwa-login-strip-card { padding: 0; }
 .dwa-install-log { max-height: 120px; overflow: auto; font-family: monospace; font-size: var(--ntr-font-xs); white-space: pre-wrap; color: var(--ntr-muted); margin: 8px 0 0; }
 .dwa-subsection { min-width: 0; }
 .dwa-form-row { display: flex; gap: var(--ntr-gap-3); margin-bottom: 14px; align-items: stretch; }
@@ -232,6 +237,7 @@ const STYLE = `
 .dwa-add-panel .dwa-agent-row { display: none; }
 .dwa-add-panel .dwa-agent-body { padding: 0 0 24px; }
 .dwa-add-panel .dwa-install-strip { padding: 0 0 12px; }
+.dwa-add-panel .dwa-login-strip { padding: 0 0 12px; }
 .dwa-add-panel .dwa-agent-card { border: 0; }
 .dwa-add-content { padding-top: 10px; }
 .dwa-chip { min-height: 30px; font: inherit; font-size: var(--ntr-font-sm); border: var(--ntr-line); border-radius: 999px; padding: 4px 12px; background: var(--dsw-alias-bg-layer-1, #fff); cursor: pointer; color: inherit; }
@@ -485,6 +491,7 @@ const STYLE = `
      card's inset instead of running to the edge. */
   .dwa-agent-body { padding-left: 16px; }
   .dwa-install-strip { padding-left: 16px; }
+  .dwa-login-strip { padding-left: 16px; }
   .dwa-agent-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; }
   .dwa-agent-avatar { width: 32px; height: 32px; }
   .dwa-section-heading { flex-wrap: wrap; }

@@ -79,6 +79,10 @@ export interface PanelFixtureOptions {
   agentTest?: AgentTestResult
   /** `agent/install`'s answer; absent = a fake success echoing the confirmed line. */
   agentInstall?: AgentInstallResult
+  /** What `agent/auth-methods` answers; absent = one method of each kind. */
+  authMethods?: import('../src/protocol.ts').AgentAuthMethodView[]
+  /** What `agent/authenticate` answers; absent = a fake success. */
+  agentAuthenticate?: import('../src/protocol.ts').AgentAuthenticateResult
   locale?: (zh: string, en: string) => string
 }
 
@@ -373,6 +377,24 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             command: (payload as { command?: string }).command ?? 'npm install -g fake',
             log: ['fake install finished'],
           })
+        case 'agent/auth-methods':
+          return ok({
+            methods: options.authMethods ?? [
+              { id: 'terminal-login', name: 'Terminal login', kind: 'terminal' as const, args: ['--login'] },
+              { id: 'oauth', name: 'OAuth', kind: 'agent' as const },
+              { id: 'api-key', name: 'API key', kind: 'agent' as const, apiKeyClass: true, envVar: 'FAKE_API_KEY' },
+            ],
+          })
+        case 'agent/authenticate': {
+          const { agentId, methodId } = payload as { agentId: string; methodId: string }
+          const def = definition(agentId)
+          const answer = options.agentAuthenticate ?? { ok: true, methodId }
+          if (answer.ok) {
+            def.lastAuthAt = Date.now()
+            def.lastAuthMethodId = methodId
+          }
+          return ok(answer)
+        }
         case 'agent/cached-models':
           return ok(catalogs[(payload as { agentId: string }).agentId] ?? null)
         case 'agent/probe-models': {

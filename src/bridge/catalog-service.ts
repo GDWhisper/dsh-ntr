@@ -424,6 +424,11 @@ export class ModelCatalogService {
       // copy from this frame, and the composer's pre-first-message mode
       // fallback reads the same field.
       ...(def.defaultMode === undefined ? {} : { defaultMode: def.defaultMode }),
+      // The last panel-driven login: an open card shows the date immediately
+      // instead of after a reload, and a later full save must not write the
+      // stale (absent) value back over a login that just landed.
+      ...(def.lastAuthAt === undefined ? {} : { lastAuthAt: def.lastAuthAt }),
+      ...(def.lastAuthMethodId === undefined ? {} : { lastAuthMethodId: def.lastAuthMethodId }),
     })
   }
 

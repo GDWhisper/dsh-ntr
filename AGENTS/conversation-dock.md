@@ -61,6 +61,10 @@ agent 因配额拒绝本轮时，`conversation.input.dock` 的第三条目 `Quot
 - **瞬态**：宿主在下一条非限流响应与每个生命周期边界（close / release / resume / forceReset）清掉它并广播 `session/meta`，横幅随之消失；它**绝不**落进 `agents.json` 的 `chatSessions`。注册 `order: 30`（权限卡 10、释放横幅 20 之后），**无条件注册 + 组件自门禁**，与权限卡同 pattern——**不要**改挂 `syncAcpMode` 的 `holdAuxEntries`（那是 `list` 投影槽的规矩，见 [ui.md §7](./ui.md)）。
 - 宽度复用 InputBar 公式（`.ntr-quota-banner`），配色走仓库既有的 `state-error-tertiary` 底 / `state-error-primary` 前景（与 `panel.tsx` 的日志错误行同一对，`var()` 里带 fallback）。`src/` 与 `node_modules/@deepseek-ai/` 里都 grep 不到 `state-danger-*`，宿主 bundle 本身也只引用 `state-error-primary`——所以「宿主有 danger 档」这一条我核实不了，写成约定而非事实；宿主真新增 danger 档 token 时再改（约束 34）。
 
+### 10.2.1 未登录卡（`acp-auth-banner`，同座）
+
+agent 因未登录拒绝本轮时（auth 分类见 [protocol.md §1](./protocol.md)），`conversation.input.dock` 的第四条目 `AuthBanner`（`src/client/auth-banner.tsx`）在输入框上方显示「agent 未登录」+ agent 原文 + **共享登录面板**（`src/client/login-panel.tsx` · `LoginPanel`，与设置页 agent 行的登录条同一组件）。闸门是纯函数 `authRefusalOf`（与限流横幅同规矩：`acpMode === false` 压过残留行、`chatSessionsFor` 必须等于本会话、逐条扫活行读 `authRefusal.message`、字段缺失不渲染）。面板分工：terminal 方法显示宿主拼好的确切命令 + 复制 + 「在终端中运行登录」；交互型 agent 方法一个按钮；api-key 类方法**没有按钮**，只显示 env var 名 + 复制变量名。**不自动重发**失败消息——登录成功后是否重发由用户决定。瞬态与限流横幅同生命周期（下一条非拒绝响应 / 生命周期边界清除，绝不落盘）。注册 `order: 31`（限流横幅 30 之后），无条件注册 + 组件自门禁。
+
 ### 10.3 任务计划面板（`acp-plan`，同座）
 
 会话的 ACP agent 上报任务清单时（标准 ACP `sessionUpdate: 'plan'`，或 Antigravity `update_steps` / `todowrite` / `todo_write` / `write_todos` / `update_plan` 工具调用经 `src/protocol/plan.ts` 归一化进 `session.plan` 与 `ChatSessionView.plan`），`AcpPlanDock`（`src/client/plan-dock.tsx` / `src/client/plan-dock-style.ts`）以 `id: 'acp-plan'`、`order: 0` 在输入框上方渲染与宿主 `TodoPanel` 风格一致的可折叠任务进度条（默认收起，显示已完成/进行中/待处理/失败计数；点击展开清单并用 `StateDot` 或回退圆点标示状态）。
@@ -77,3 +81,4 @@ agent 因配额拒绝本轮时，`conversation.input.dock` 的第三条目 `Quot
 | 表单提问卡 | `src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/elicitation-style.ts` · `ELICITATION_STYLE`；`src/client/store/elicitation.ts` · `elicitationsForSession` / `reduceElicitationEvent` / `buildElicitationContent`；`src/client/index.tsx` · `acp-elicitations` 注册处 |
 | 释放横幅 | `src/client/released-banner.tsx` · `ReleasedBanner` / `releasedBannerVisible`；`src/client/store/chat-sessions.ts` · `resumeChatSession`；`src/client/store/blocks.ts` · `withSessionReleased`；`src/client/index.tsx` · `acp-released-banner` 注册处 |
 | 限流横幅 | `src/client/quota-banner.tsx` · `QuotaBanner` / `quotaRefusalMessage`；`src/client/index.tsx` · `acp-quota-banner` 注册处；`src/bridge/shape.ts` · `agentRefusalDetail` / `snapshot` 的 `quotaRefusal` |
+| 未登录卡 + 登录面板 | `src/client/auth-banner.tsx` · `AuthBanner`；`src/client/login-panel.tsx` · `LoginPanel` / `authRefusalOf` / `loginCommandLine`；`src/client/index.tsx` · `acp-auth-banner` 注册处；设置页行挂载在 `src/client/panel/agent-row.tsx`（登录条）；宿主侧见 [protocol.md §1](./protocol.md) 登录面 |

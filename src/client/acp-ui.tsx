@@ -1115,6 +1115,26 @@ ${ELICITATION_STYLE}
 /* The agent's message is a full sentence with a reset time in it, so it wraps
    rather than ellipsizing (an ellipsis here would hide the reset time). */
 .ntr-quota-banner-body { word-break: break-word; }
+/* The unauthenticated card: the same error pairing as the quota banner (the
+   agent refused this conversation), but it carries the shared login panel
+   instead of a bare message — the fix is one click from the failure. */
+.ntr-auth-banner {
+  box-sizing: border-box;
+  width: calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px));
+  max-width: var(--dsh-composer-card-max-width, 920px);
+  margin: 0 auto;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
+  border-left: 3px solid var(--dsw-alias-state-error-primary, #dc2626);
+  border-radius: 10px;
+  background: var(--dsw-alias-state-error-tertiary, #fef2f2);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+  font-size: 12px; line-height: 1.5;
+}
+.ntr-auth-banner-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ntr-auth-banner-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.ntr-auth-banner-title { font-weight: 600; }
 /* ---- Save gate toast (shell.overlay, save-guard-toast.tsx) ---- */
 /* A profile write is held while an ACP turn runs. The host settings page keeps
    its own save promise pending; this toast is the visible reason and the
