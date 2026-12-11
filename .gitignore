@@ -15,5 +15,6 @@ thinking-effort-loaded.json
 # Local tool state dirs (agent tooling scratch, never shipped)
 .dsh-swarm/
 .qoder/
+.box-agent-scratch/
 # Private research notes (never shipped)
 docs/research/
