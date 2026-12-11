@@ -38,6 +38,18 @@ export interface LoginPanelProps {
   variant?: 'strip' | 'card'
   /** Shown above the methods on the conversation card (the agent's refusal). */
   refusalMessage?: string
+  /**
+   * Settings-row placement: the closed-state entry (登录 button + observed
+   * state) renders INLINE in the row header next to 管理 instead of owning
+   * a strip row of its own. Only the open (methods) branch keeps the strip
+   * below the header. The conversation card never takes this flag.
+   */
+  inlineHeader?: boolean
+  /** Open-state reporter for the inline-header host: when the settings row
+   *  renders the collapsed entry inline, it needs to know whether the
+   *  methods branch is showing below so it can drop the strip row entirely
+   *  while closed. */
+  onOpenChange?: (open: boolean) => void
 }
 
 function formatLoginDate(at: number, zh: boolean): string {
@@ -86,10 +98,14 @@ function copyText(text: string): void {
   } catch { /* clipboard unavailable: the text is on screen to copy by hand */ }
 }
 
-export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusalMessage }: LoginPanelProps) {
+export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusalMessage, inlineHeader = false, onOpenChange }: LoginPanelProps) {
   ensureAcpStyle()
   const ui = useUi(acp)
   const [open, setOpen] = useState(false)
+  const setLoginOpen = (value: boolean): void => {
+    setOpen(value)
+    onOpenChange?.(value)
+  }
   const [busyMethod, setBusyMethod] = useState<string | undefined>(undefined)
   const [copied, setCopied] = useState<string | undefined>(undefined)
   const methods = ui.authMethods[agentId]
@@ -119,31 +135,49 @@ export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusal
     setCopied(key)
   }
 
+  const loginButton = (
+    <button
+      type="button"
+      className="dwa-btn"
+      aria-expanded={false}
+      aria-label={acp.label(`登录 ${name}`, `Log in to ${name}`)}
+      disabled={loading}
+      onClick={() => { setLoginOpen(true); void acp.loadAuthMethods(agentId) }}
+    >
+      {loading ? acp.label('正在读取登录方式…', 'Reading login methods…') : acp.label('登录', 'Log in')}
+    </button>
+  )
+  const stateHint = authState === 'authenticated' ? (
+    <span className="dwa-hint">
+      {lastAuthAt !== undefined
+        ? acp.label(`上次登录：${formatLoginDate(lastAuthAt, acp.label('zh', 'en') === 'zh')}`, `Last login: ${formatLoginDate(lastAuthAt, false)}`)
+        : acp.label('已登录', 'Logged in')}
+    </span>
+  ) : authState === 'unauthenticated' ? (
+    <span className="dwa-hint">{acp.label('未登录', 'Not logged in')}</span>
+  ) : null
+
   if (!open) {
+    // Inline-header placement (settings row): the entry lives in the header
+    // actions next to 管理， so no strip row is spent on it. The strip's own
+    // error line still renders below the header when a probe already failed.
+    if (inlineHeader) {
+      return (
+        <span className="dwa-login-inline">
+          {loginButton}
+          {stateHint}
+          {error !== undefined && methods === undefined && (
+            <span className="dwa-error" role="alert" style={{ flexBasis: '100%' }}>{error}</span>
+          )}
+        </span>
+      )
+    }
     return (
       <div className={`dwa-login-strip dwa-login-strip-${variant}`} role="region" aria-label={acp.label(`${name} 登录`, `${name} login`)}>
         {refusalMessage !== undefined && <div className="dwa-error" style={{ marginBottom: 6 }}>{refusalMessage}</div>}
         <div className="dwa-row-actions">
-          <button
-            type="button"
-            className="dwa-btn"
-            aria-expanded={false}
-            aria-label={acp.label(`登录 ${name}`, `Log in to ${name}`)}
-            disabled={loading}
-            onClick={() => { setOpen(true); void acp.loadAuthMethods(agentId) }}
-          >
-            {loading ? acp.label('正在读取登录方式…', 'Reading login methods…') : acp.label('登录', 'Log in')}
-          </button>
-          {authState === 'authenticated' && (
-            <span className="dwa-hint">
-              {lastAuthAt !== undefined
-                ? acp.label(`已登录 · 上次登录：${formatLoginDate(lastAuthAt, acp.label('zh', 'en') === 'zh')}`, `Logged in · last login: ${formatLoginDate(lastAuthAt, false)}`)
-                : acp.label('已登录', 'Logged in')}
-            </span>
-          )}
-          {authState === 'unauthenticated' && (
-            <span className="dwa-hint">{acp.label('未登录', 'Not logged in')}</span>
-          )}
+          {loginButton}
+          {stateHint}
         </div>
         {error !== undefined && methods === undefined && <div className="dwa-error" style={{ marginTop: 6 }}>{error}</div>}
       </div>
@@ -154,7 +188,7 @@ export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusal
     <div className={`dwa-login-strip dwa-login-strip-${variant}`} role="region" aria-label={acp.label(`${name} 登录`, `${name} login`)}>
       {refusalMessage !== undefined && <div className="dwa-error" style={{ marginBottom: 6 }}>{refusalMessage}</div>}
       <div className="dwa-row-actions" style={{ marginBottom: 6 }}>
-        <button type="button" className="dwa-btn dwa-btn-quiet" aria-expanded={true} onClick={() => setOpen(false)}>
+        <button type="button" className="dwa-btn dwa-btn-quiet" aria-expanded={true} onClick={() => setLoginOpen(false)}>
           {acp.label('收起', 'Collapse')}
         </button>
         <span className="dwa-hint">{acp.label('登录凭据只保存在 agent 自己的配置中', 'Credentials stay in the agent’s own config')}</span>

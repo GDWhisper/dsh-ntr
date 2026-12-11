@@ -143,6 +143,10 @@ export function AgentRow({
    */
   const [installPhase, setInstallPhase] = useState<'idle' | 'confirm' | 'running' | 'done'>('idle')
   const [installResult, setInstallResult] = useState<AgentInstallResult | undefined>(undefined)
+  // Whether the header-inline login panel is showing its methods below the
+  // header. The header owns the closed entry; this row owns the strip mount,
+  // and the strip exists only while the methods branch is open.
+  const [loginOpen, setLoginOpen] = useState(false)
   const runInstall = async (): Promise<void> => {
     // The line the user is looking at, echoed back so the host can refuse to
     // run a different one (an edited definition between detect and click).
@@ -541,6 +545,16 @@ export function AgentRow({
           )}
         </div>
         <div className="dwa-row-actions">
+          {configured && !newCustom && (
+            <LoginPanel
+              acp={acp}
+              agentId={detected.id}
+              agentName={displayName}
+              variant="strip"
+              inlineHeader
+              onOpenChange={setLoginOpen}
+            />
+          )}
           {configured && (
             <button type="button" className="dwa-btn dwa-btn-quiet" aria-expanded={open} aria-label={acp.label(`${open ? '收起' : '管理'} ${displayName}`, `${open ? 'Collapse' : 'Manage'} ${displayName}`)} onClick={() => setExpanded(value => !value)}>
               {open ? acp.label('收起', 'Collapse') : acp.label('管理', 'Manage')}
@@ -630,13 +644,21 @@ export function AgentRow({
         </div>
       )}
 
-      {/* The login strip mirrors the install strip's placement: OUTSIDE the
-          collapsible body (a login is a first-run gesture, not an edit), for
-          CONFIGURED agents only — a preset that is not even installed has
-          nothing to probe. The panel itself owns the probe-behind-click rule:
-          methods are read only after the user presses 登录. */}
-      {configured && !newCustom && (
-        <LoginPanel acp={acp} agentId={detected.id} agentName={displayName} />
+      {/* The login entry lives in the header actions (next to 管理) — a
+          closed strip row of its own would spend a whole line on one button.
+          Only the OPEN methods branch mounts here, below the header and
+          still OUTSIDE the collapsible body (a login is a first-run gesture,
+          not an edit), for CONFIGURED agents only. The panel itself owns the
+          probe-behind-click rule: methods are read only after 登录 is pressed. */}
+      {configured && !newCustom && loginOpen && (
+        <LoginPanel
+          acp={acp}
+          agentId={detected.id}
+          agentName={displayName}
+          variant="strip"
+          inlineHeader
+          onOpenChange={setLoginOpen}
+        />
       )}
 
       {/* display-toggled (not conditionally mounted) so an in-progress edit

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// The settings-row login strip: outside the collapsible body (a first-run
-// gesture, not an edit), present only for configured agents, probing nothing
-// until 登录 is clicked, showing the terminal command verbatim, and giving
-// the api-key-class method no button at all — the key never passes through
-// this plugin.
+// The settings-row login entry: the closed button sits in the header actions
+// next to 管理 (no strip row of its own), the OPEN methods branch hangs below
+// the header outside the collapsible body (a first-run gesture, not an edit),
+// present only for configured agents, probing nothing until 登录 is clicked,
+// showing the terminal command verbatim, and giving the api-key-class method
+// no button at all — the key never passes through this plugin.
 import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -49,13 +50,19 @@ const click = async (element: HTMLElement) => { await act(async () => { fireEven
 const loginButton = () => screen.getByRole('button', { name: /登录 Gemini CLI/ })
 
 describe('settings-row login strip', () => {
-  it('sits OUTSIDE the collapsible body and probes nothing until clicked', async () => {
+  it('sits in the header actions next to 管理 (no strip row of its own), outside the body, probing nothing until clicked', async () => {
     const fixture = await mount()
     const button = loginButton()
     expect(button.closest('.dwa-agent-body')).toBeNull()
+    expect(button.closest('.dwa-login-strip')).toBeNull()
+    expect(button.parentElement?.classList.contains('dwa-login-inline')).toBe(true)
+    expect(button.closest('.dwa-row-actions')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /管理 Gemini CLI/ })).toBeTruthy()
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(false)
     await click(button)
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
+    // The open branch hangs below the header in its own strip row.
+    expect(screen.getByText(/--login/).closest('.dwa-login-strip')).toBeTruthy()
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(true)
   })
 
@@ -136,10 +143,11 @@ describe('settings-row login strip', () => {
       const info = fixture.store.getSnapshot().detectedAgents.find(entry => entry.id === 'gemini')
       expect(info?.currentConfig?.lastAuthAt).toBeTypeOf('number')
     })
-    // Collapse the strip: the state line lives on the closed strip — the
-    // login just completed, so it reads 已登录 with the date beside it.
+    // Collapse the panel: the entry returns to the header, where the state
+    // reads alongside the button — the login just completed, so it shows
+    // the date beside 已登录 in the header hint.
     await click(screen.getByRole('button', { name: /收起/ }))
-    await waitFor(() => expect(screen.getByText(/已登录 · 上次登录/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/上次登录/)).toBeTruthy())
     // Still clean: no save warning, no dirty save button enabled by the login.
     expect(screen.queryByText(/与当前会话相关的保存会中断/)).toBeNull()
     // An unrelated edit (title) + save must carry the date through.
