@@ -110,9 +110,12 @@ export type AcpEvent =
     lastAuthMethodId?: string
     /**
      * What the host has actually OBSERVED about this agent's login state in
-     * THIS run: `'authenticated'` once a login completed through the panel or
-     * a prompt answered without an auth refusal; `'unauthenticated'` when the
-     * agent refused a prompt for lack of login (or a login attempt failed).
+     * THIS run: `'authenticated'` once a login completed through the panel, a
+     * prompt answered without an auth refusal, or the agent's own status
+     * probe said signed in; `'unauthenticated'` when the agent refused a
+     * prompt for lack of login, an agent-kind login refused, or a terminal
+     * login failed and the status probe confirms the credential is gone (a
+     * probe that cannot answer keeps a prior `'authenticated'`).
      * Absent = no evidence either way (the ACP protocol has no login-state
      * query — `initialize.authMethods` is identical logged-in or not, measured
      * against five real agents with a clean home). Memory-only: resets on

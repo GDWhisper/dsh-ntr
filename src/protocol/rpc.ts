@@ -170,9 +170,10 @@ export type AgentAuthenticateReason =
   | 'agent-refused'
 
 /**
- * Outcome of `agent/authenticate`. Only `agent`-kind methods ride this RPC
- * (terminal methods are run by the user in their own terminal — the host
- * never spawns a login TUI). `ok` records `lastAuthAt` on the definition;
+ * Outcome of `agent/authenticate`. Both method kinds ride this RPC: an
+ * agent-kind method goes through the agent's own `authenticate`, while a
+ * terminal method opens a visible console (Windows only) running the exact
+ * command the user confirmed. `ok` records `lastAuthAt` on the definition;
  * the agent may still turn out to be unauthenticated, which the next
  * auth-classified failure surfaces.
  */

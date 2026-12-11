@@ -3,9 +3,12 @@
  * line (`AgentRow`).
  *
  * It states only what the host OBSERVED (`authStates`): 已登录 once a login
- * completed or a prompt answered, 未登录 after an auth refusal or a failed
- * login — and nothing at all without evidence either way, because the
- * protocol has no login-state query and a guessed state is worse than none.
+ * completed, a prompt answered, or the agent's own probe said so; 未登录
+ * after an auth refusal or an agent-kind login refusal, or after a terminal
+ * login failure the probe confirms is signed out (a probe that cannot answer
+ * keeps a prior 已登录) — and nothing at all without evidence either way,
+ * because the protocol has no login-state query and a guessed state is worse
+ * than none.
  *
  * 已登录 additionally becomes the LOGOUT control when the host advertises a
  * verified path for this agent (`AgentView.logout`): at rest it reads

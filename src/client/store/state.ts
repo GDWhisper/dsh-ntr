@@ -171,8 +171,11 @@ export interface UiState {
   authErrors: Record<string, string>
   /**
    * Host-observed login state per agent id (the `agent/exposure` frame's
-   * `authState`): `authenticated` once a login completed or a prompt
-   * answered, `unauthenticated` after an auth refusal or failed login.
+   * `authState`): `authenticated` once a login completed, a prompt answered,
+   * or the agent's own probe said signed in; `unauthenticated` after an auth
+   * refusal or an agent-kind login refusal, or after a terminal login failure
+   * the probe confirms is signed out (a probe that cannot answer keeps a
+   * prior `authenticated`).
    * Absent = no evidence yet (the protocol has no login-state query), so
    * the strip shows nothing. Memory-only — a page reload drops it, and the
    * persisted `lastAuthAt` on the definition is the durable half.

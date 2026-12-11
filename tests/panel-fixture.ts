@@ -85,6 +85,14 @@ export interface PanelFixtureOptions {
   authTerminalWindow?: boolean | null
   /** What `agent/authenticate` answers; absent = a fake success. */
   agentAuthenticate?: import('../src/protocol.ts').AgentAuthenticateResult
+  /**
+   * The observed state the fake host announces on the exposure frame after
+   * `agent/authenticate`; absent = derived from `ok`, which models the
+   * probe-confirmed-signed-out failure. The keep-authenticated case (a closed
+   * window on a still-signed-in agent) is modeled by setting this to
+   * `'authenticated'` with `ok: false`.
+   */
+  agentAuthenticateAuthState?: 'authenticated' | 'unauthenticated'
   /** Reject `agent/authenticate` with this protocol error (a refusal: nothing ran). */
   agentAuthenticateError?: { code: string; message: string }
   /** Hold every `agent/authenticate` answer until this promise resolves. */
@@ -421,7 +429,9 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           // The real host announces the observed state on the exposure frame
           // it broadcasts after a login attempt; mirror that here so the
           // strip's 已登录/未登录 line is exercised end-to-end (the client
-          // store's own resync alone never carries authState).
+          // store's own resync alone never carries authState). A failed
+          // attempt is NOT automatically unauthenticated host-side — the
+          // status probe owns that call (tests/bridge/auth-terminal-login.spec.ts).
           await applyEvent({
             type: 'agent/exposure',
             agentId,
@@ -429,7 +439,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             skillsMcpEnabled: def.skillsMcpEnabled !== false,
             ...(def.lastAuthAt === undefined ? {} : { lastAuthAt: def.lastAuthAt }),
             ...(def.lastAuthMethodId === undefined ? {} : { lastAuthMethodId: def.lastAuthMethodId }),
-            authState: answer.ok ? 'authenticated' : 'unauthenticated',
+            authState: options.agentAuthenticateAuthState ?? (answer.ok ? 'authenticated' : 'unauthenticated'),
           })
           return ok(answer)
         }

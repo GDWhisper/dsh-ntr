@@ -238,7 +238,7 @@ describe('settings-row login panel', () => {
     expect(screen.queryByText(/未登录/)).toBeNull()
   })
 
-  it('a failed login puts 未登录 in the info line, in the panel\'s own words', async () => {
+  it('an agent-kind refusal puts 未登录 in the info line, in the panel\'s own words', async () => {
     await mount(CONFIGURED, {
       agentAuthenticate: { ok: false, methodId: 'oauth', error: 'acp: login refused', reason: 'agent-refused' },
     })
@@ -252,6 +252,27 @@ describe('settings-row login panel', () => {
     const badge = await screen.findByText('未登录')
     expect(badge.closest('.dwa-agent-meta')).toBeTruthy()
     expect(badge.className).toContain('dwa-badge-warn')
+  })
+
+  it('a failed attempt that the probe still calls signed in keeps the 已登录 badge', async () => {
+    // The reported bug: an already-signed-in agent's badge flipped to 未登录
+    // when the user closed the login window. The host re-checks with the
+    // agent's own status probe (tests/bridge/auth-terminal-login.spec.ts);
+    // this pins the row: the attempt's sentence and the surviving credential
+    // are both true at once.
+    await mount(CONFIGURED, {
+      agentAuthenticate: { ok: false, methodId: 'terminal-login', error: 'acp: closed', reason: 'window-closed' },
+      agentAuthenticateAuthState: 'authenticated',
+    })
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
+    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await waitFor(() => expect(screen.getByText(/登录窗口已关闭，登录没有完成/)).toBeTruthy())
+    await click(screen.getByRole('button', { name: '收起' }))
+    const badge = await screen.findByText('已登录')
+    expect(badge.closest('.dwa-agent-meta')).toBeTruthy()
+    expect(badge.className).toContain('dwa-badge-success')
+    expect(screen.queryByText('未登录')).toBeNull()
   })
 
   it('is absent for an unconfigured preset (nothing to probe)', async () => {

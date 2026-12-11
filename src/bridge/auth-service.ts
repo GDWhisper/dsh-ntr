@@ -25,7 +25,9 @@
  * - The panel's login STATE is a separate, memory-only observation
  *   (`authState`, announced on `agent/exposure`): `authenticated` after a
  *   completed login or a prompt that answered without an auth refusal,
- *   `unauthenticated` after an auth refusal or a failed login attempt.
+ *   `unauthenticated` after an auth refusal, an agent-kind login refusal,
+ *   or a terminal login failure the agent's own status probe confirms is
+ *   signed out (a probe that cannot answer keeps a prior `authenticated`).
  *   The protocol has no login-state query (`initialize.authMethods` is
  *   byte-identical logged-in vs clean-home — measured), so the state is
  *   exactly as strong as the observation behind it and resets on restart;
@@ -318,7 +320,19 @@ export class AuthService {
           this.noteAuthState(agentId, 'authenticated')
           return { ok: true, methodId, command }
         }
-        this.noteAuthState(agentId, 'unauthenticated')
+        // A failed attempt proves the attempt did not succeed — NOT that a
+        // previously stored credential is gone. The user may have closed the
+        // window on an agent that was already signed in (the reported case),
+        // or cancelled an account switch; closing a Windows console can also
+        // report a non-zero code without the agent ever saying no. Ask the
+        // agent's own status command (the evidence `authMethods` reads and
+        // `auth-logout` verifies with) and let its verdict own the state.
+        // When it cannot answer, the old fallback applies — except that a
+        // known `authenticated` stands: a failed attempt does not disprove
+        // the earlier observation.
+        const verdict = await this.probeLoginState(def)
+        if (verdict !== undefined) this.noteAuthState(agentId, verdict)
+        else if (this.authStateOf(agentId) !== 'authenticated') this.noteAuthState(agentId, 'unauthenticated')
         return {
           ok: false,
           methodId,
