@@ -123,9 +123,19 @@ export interface AgentAuthMethodView {
   apiKeyClass?: boolean
 }
 
-/** `agent/auth-methods`: the agent's login methods, probed on demand behind the user's Login click. */
+/**
+ * `agent/auth-methods`: the agent's login methods, probed on demand behind
+ * the user's Login click. `authState` is the host's verdict on the agent's
+ * OWN login status probe (see `login-probe.ts` · `probeExternalLoginState`): agents
+ * whose program can report whether the user is signed in — in their own
+ * terminal or through this panel — answer here so the strip can say
+ * 已登录/未登录 instead of going blank for a login completed outside the
+ * plugin. Absent = the agent offers no such probe (or it failed); absence
+ * is never read as a state.
+ */
 export interface AgentAuthMethodsResult {
   methods: AgentAuthMethodView[]
+  authState?: 'authenticated' | 'unauthenticated'
 }
 
 /**

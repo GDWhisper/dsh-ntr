@@ -289,6 +289,49 @@ describe('AcpStore agent management', () => {
     expect(store.getSnapshot().authStates).toEqual({ pi: 'authenticated' })
   })
 
+  it('loadAuthMethods re-probes every open and folds the host status verdict', async () => {
+    // The reported confusion in client form: open the panel (probe says
+    // unauthenticated, cached), sign in by hand in a terminal, reopen —
+    // a cached methods answer would pin the stale verdict forever. Every
+    // open must round-trip the host; its `authState` folds in like an
+    // exposure flip, and its ABSENCE (no probe recipe) leaves state alone.
+    let verdict: string | undefined = 'unauthenticated'
+    let probes = 0
+    const store = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'agent/auth-methods') {
+          probes += 1
+          return {
+            ok: true,
+            value: {
+              methods: [{ id: 'm', name: 'M', kind: 'terminal' }],
+              ...(verdict === undefined ? {} : { authState: verdict }),
+            },
+          }
+        }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await store.loadAuthMethods('pi')
+    expect(store.getSnapshot().authStates.pi).toBe('unauthenticated')
+
+    // The user signs in outside the panel; reopening must re-probe.
+    verdict = 'authenticated'
+    await store.loadAuthMethods('pi')
+    expect(probes).toBe(2)
+    expect(store.getSnapshot().authStates.pi).toBe('authenticated')
+
+    // A host answer without a verdict (no recipe) must not clear it.
+    verdict = undefined
+    await store.loadAuthMethods('pi')
+    expect(probes).toBe(3)
+    expect(store.getSnapshot().authStates.pi).toBe('authenticated')
+  })
+
   it('loadAgentCatalog stays quiet when the host has no catalog surface', async () => {
     const store = new AcpStore(
       async () => ({ ok: false, error: { code: 'unknown_endpoint', message: 'nope' } }),

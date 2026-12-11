@@ -10,7 +10,7 @@
  * with an injected spawner there too.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -39,11 +39,88 @@ function makeBoot(label: string, env: Record<string, string> = {}) {
   return { manager, hub, events, root, agentDef }
 }
 
+/** A boot whose def program is named like a real agent (`qodercli`), backed
+ *  by the node mock in `status` mode: argv `status -o json` answers the
+ *  logged-in JSON, anything else runs the stdio mock. Lets the external
+ *  probe recipe fire against a real spawn without the vendor binary. */
+function makeNodeBoot(label: string, programName: string) {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-ntr-auth-'))
+  roots.push(root)
+  const hub = new EventHub()
+  const events: AcpEvent[] = []
+  hub.subscribe(event => { events.push(event) })
+  const binDir = join(root, 'bin')
+  mkdirSync(binDir, { recursive: true })
+  const shim = join(binDir, programName + (process.platform === 'win32' ? '.cmd' : ''))
+  const replay = [
+    'if (process.argv.includes("status")) {',
+    '  process.stdout.write(JSON.stringify({ logged_in: true, login_method: "browser" }))',
+    '} else {',
+    '  // Delegate to the stdio mock over a file URL: a bare Windows path is',
+    '  // rejected as an import specifier (ERR_UNSUPPORTED_ESM_URL_SCHEME).',
+    `  await import((await import("node:url")).pathToFileURL(${JSON.stringify(MOCK)}).href)`,
+    '}',
+  ].join('\n')
+  writeFileSync(join(binDir, 'replay.mjs'), replay, 'utf8')
+  if (process.platform === 'win32') {
+    writeFileSync(shim, `@echo off\r\nnode "%~dp0replay.mjs" %*\r\n`, 'utf8')
+  } else {
+    writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/replay.mjs" "$@"\n`, 'utf8')
+    // POSIX: findExecutable checks X_OK — a fresh writeFileSync is 0o644.
+    chmodSync(shim, 0o755)
+  }
+  const agentDef: AcpAgentDef = {
+    ...mockDef,
+    id: label,
+    command: shim,
+    args: [],
+    env: { MOCK_AUTH: '1' },
+  }
+  const manager = new BridgeManager([agentDef], hub, 500, join(root, 'agents.json'), join(root, 'catalog.json'))
+  return { manager, hub, events, root, agentDef }
+}
+
 async function rpc<T>(manager: BridgeManager, endpoint: string, payload: unknown): Promise<T> {
   const result = await dispatchRpc(manager, endpoint, payload)
   if (!result.ok) throw new Error(`rpc ${endpoint} failed: ${result.error.code} ${result.error.message}`)
   return result.value as T
 }
+
+describe('external (terminal) login detection', () => {
+  it('a login completed OUTSIDE the panel folds into authState on probe', async () => {
+    // The reported confusion: the user signed in by hand in their own
+    // terminal (`qodercli status` reports logged_in) but never logged in
+    // through the panel and never sent a prompt through it, so neither
+    // observation existed and the strip stayed blank. The panel-open probe
+    // now asks the agent's own program; here a `qodercli`-named mock whose
+    // `status -o json` answers authenticated stands in for that binary.
+    const { manager, events } = makeNodeBoot('auth-external', 'qodercli')
+    try {
+      const before = events.length
+      const result = await rpc<{ methods: unknown[]; authState?: string }>(manager, 'agent/auth-methods', { agentId: 'auth-external' })
+      expect(result.authState).toBe('authenticated')
+      const stated = events.slice(before).find(e => e.type === 'agent/exposure' && e.agentId === 'auth-external' && e.authState === 'authenticated')
+      expect(stated).toBeTruthy()
+      expect((manager as unknown as { auth: { authStateOf(id: string): string | undefined } }).auth.authStateOf('auth-external')).toBe('authenticated')
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('an agent with no probe recipe claims no state (the mock stays blank)', async () => {
+    const { manager, events } = makeBoot('auth-noprobe')
+    try {
+      const before = events.length
+      const result = await rpc<{ methods: unknown[]; authState?: string }>(manager, 'agent/auth-methods', { agentId: 'auth-noprobe' })
+      expect(result.methods).toHaveLength(3)
+      expect(result.authState).toBeUndefined()
+      const stated = events.slice(before).some(e => e.type === 'agent/exposure' && e.agentId === 'auth-noprobe' && e.authState !== undefined)
+      expect(stated).toBe(false)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+})
 
 describe('agent/auth-methods probes behind the click and caches', () => {
   it('cold-probes the advertised methods, classifies them, and keeps env values off the wire', async () => {

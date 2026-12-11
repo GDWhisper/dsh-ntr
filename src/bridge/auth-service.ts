@@ -25,6 +25,11 @@
  *   byte-identical logged-in vs clean-home — measured), so the state is
  *   exactly as strong as the observation behind it and resets on restart;
  *   only `lastAuthAt` persists.
+ * - A login completed OUTSIDE the panel (the user's own terminal) leaves
+ *   no trace in either observation above, so opening the panel also asks
+ *   the agent's own program (`login-probe.ts`): `authMethods` carries the
+ *   verdict and folds it into the same state map. Agents without a
+ *   verified status command keep the old behavior — nothing is claimed.
  */
 
 import { AcpError } from '../impl.ts'
@@ -38,6 +43,7 @@ import {
 } from './auth-facts.ts'
 import { describeError } from './errors.ts'
 import { bridgeKey } from './identity.ts'
+import { probeExternalLoginState } from './login-probe.ts'
 import { runLoginInWindow } from './login-terminal.ts'
 
 /** One bridge's login entry point, as the service consumes it. */
@@ -171,13 +177,19 @@ export class AuthService {
   async authMethods(agentId: string): Promise<AgentAuthMethodsResult> {
     const def = this.host.defOf(agentId)
     if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    // The agent's own status probe runs first and folds into the state map:
+    // a terminal login completed outside this panel must read the same as
+    // one completed through it. It spawns the agent's status command —
+    // bounded, read-only, and only ever behind this click.
+    const external = await probeExternalLoginState(def)
+    if (external !== undefined) this.noteAuthState(agentId, external)
     const cached = this.liveMethods(agentId)
-    if (cached !== undefined) return { methods: cached.map(toWireMethod) }
+    if (cached !== undefined) return { methods: cached.map(toWireMethod), ...(external === undefined ? {} : { authState: external }) }
     const probe = this.host.bridgeForProbe(agentId)
     try {
       await probe.ensureReady()
       const methods = probe.authMethods() ?? []
-      return { methods: methods.map(toWireMethod) }
+      return { methods: methods.map(toWireMethod), ...(external === undefined ? {} : { authState: external }) }
     } finally {
       this.host.releaseProbe(agentId)
     }

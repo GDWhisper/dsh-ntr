@@ -31,15 +31,15 @@ export class AuthService {
   constructor(private readonly host: AuthHost) {}
 
   /**
-   * Probe one agent's login methods. Cached answers are kept (the host
-   * serves them from any live `initialize`); a fresh probe runs only when
-   * this click asked for one. An older host half answers `unsupported`,
-   * which lands in `authErrors` and hides nothing else — the panel simply
-   * has no login entry to offer.
+   * Probe one agent's login methods. The host ALWAYS re-runs this readout
+   * (methods from its live cache, plus the agent's own status probe — a
+   * login completed in the user's own terminal since the last open must be
+   * seen, which a cached answer would hide forever). An older host half
+   * answers `unsupported`, which lands in `authErrors` and hides nothing
+   * else — the panel simply has no login entry to offer.
    */
   async loadAuthMethods(agentId: string): Promise<AgentAuthMethodView[]> {
     const current = this.host.state()
-    if (current.authMethods[agentId] !== undefined) return current.authMethods[agentId]
     this.host.mutate({
       loadingAuthMethods: { ...current.loadingAuthMethods, [agentId]: true },
       authErrors: this.clearAuthError(agentId),
@@ -50,6 +50,10 @@ export class AuthService {
       this.host.mutate({
         authMethods: { ...now.authMethods, [agentId]: result.methods },
         loadingAuthMethods: { ...now.loadingAuthMethods, [agentId]: false },
+        // The host's own status probe verdict (a login completed in the
+        // user's own terminal): fold it in like an exposure flip. Absent
+        // (no probe recipe, or it failed) leaves the existing state alone.
+        ...(result.authState === undefined ? {} : { authStates: { ...now.authStates, [agentId]: result.authState } }),
       })
       return result.methods
     } catch (error) {
