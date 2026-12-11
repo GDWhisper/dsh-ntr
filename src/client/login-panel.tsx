@@ -2,15 +2,16 @@
  * The shared login panel: one set of facts, two homes — the settings-page
  * agent row and the conversation card that appears after an auth-classified
  * refusal. Both homes read the same store facts (`authMethods` /
- * `loadingAuthMethods` / `authErrors` / `authStates`) and fire the same two
- * gestures (`loadAuthMethods` behind the Login click only, `authenticate`
- * with the confirmed command line).
+ * `loadingAuthMethods` / `authErrors` / `authStates` / `authTerminalWindow`)
+ * and fire the same two gestures (`loadAuthMethods` behind the Login click
+ * only, `authenticate` with the confirmed command line).
  *
  * Placement is split so the settings row spends no line on the RESTING
  * entry:
- * - {@link LoginHeaderEntry} — the closed state (登录 button + observed
- *   state hint), rendered inline in the row header next to 管理. It renders
- *   NOTHING while the methods branch below the header is open.
+ * - {@link LoginHeaderEntry} — the closed state (the 登录 button alone),
+ *   rendered inline in the row header next to 管理. It renders NOTHING while
+ *   the methods branch below the header is open. The observed login state is
+ *   NOT here: it is the badge in the row's info line (`LoginStateBadge`).
  * - {@link LoginMethods} — the open branch (method list, terminal command,
  *   run buttons), mounted by the settings row below the header, still
  *   OUTSIDE the collapsible body (a login is a first-run gesture, not an
@@ -19,30 +20,33 @@
  *   two stateful copies of this panel (one in the header, one below it)
  *   let each open independently and stuffed the open branch into the
  *   header row.
- * - {@link LoginPanel} — the conversation-card wrapper (its own open
- *   state, card variant), built from the same two parts.
+ * - {@link LoginPanel} — the conversation-card wrapper (card variant), built
+ *   from the same parts with the open state lifted to its caller: the card
+ *   puts 收起 in the BANNER's title row, so the two halves share one owner.
  *
  * What the user sees, per method kind:
  * - `terminal` — the exact command the host composed from the configured
  *   invocation + method args, a copy button, and the "在终端中运行" button
  *   that opens the visible window. Nothing runs before that click, and the
- *   host re-verifies the line on `agent/authenticate`.
+ *   host re-verifies the line on `agent/authenticate`. A host that cannot
+ *   open a window at all (`terminalWindow: false`) gets the copy instruction
+ *   instead of a button that could only fail.
  * - `agent` (interactive, e.g. OAuth) — one button; the agent handles the
  *   flow itself. Only the method id crosses the wire.
  * - api-key-class — NO button, ever. One row naming the env var the agent
  *   expects, with a copy button for the NAME. The key itself never passes
  *   through this plugin; it lives where the agent reads it.
  *
- * The state hint shows only what the host OBSERVED (`authStates`):
- * 上次登录 date (or bare 已登录） after a completed login or a prompt that
- * answered, 未登录 after an auth refusal or a failed login — and NOTHING
- * when there is no evidence either way. The protocol has no login-state
- * query, so an unobserved agent gets no claim at all rather than a
- * guessed one.
+ * The panel states only what the host OBSERVED: the last-login date on the
+ * settings strip's head, and the badge in the row's info line. There is no
+ * login-state query in the protocol, so an unobserved agent gets no claim at
+ * all rather than a guessed one.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ensureAcpStyle, quoteCommandToken, useUi } from './acp-ui.tsx'
+import { copyTextToClipboard } from './clipboard.ts'
+import { ensureStyle } from './panel/styles.ts'
 import type { AcpStore, UiState } from './store.ts'
 import type { AgentAuthMethodView } from '../protocol.ts'
 
@@ -52,8 +56,13 @@ export interface LoginPanelProps {
   agentName?: string
   /** Compact strip (settings row) vs full card (conversation dock). */
   variant?: 'strip' | 'card'
-  /** Shown above the methods on the conversation card (the agent's refusal). */
-  refusalMessage?: string
+  /**
+   * Open state, owned by the caller: the conversation card renders 收起 in
+   * its banner's title row, so the banner and this panel must read ONE
+   * state rather than each keeping their own.
+   */
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }
 
 export interface LoginHeaderEntryProps {
@@ -72,17 +81,13 @@ export interface LoginMethodsProps {
   agentName?: string
   /** Compact strip (settings row) vs full card (conversation dock). */
   variant?: 'strip' | 'card'
-  /** Shown above the methods on the conversation card (the agent's refusal). */
-  refusalMessage?: string
   onClose: () => void
 }
 
-function formatLoginDate(at: number, zh: boolean): string {
+export function formatLoginDate(at: number): string {
   const d = new Date(at)
   const pad = (n: number): string => String(n).padStart(2, '0')
-  return zh
-    ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-    : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 /**
@@ -117,12 +122,6 @@ export function authRefusalOf(
   return undefined
 }
 
-function copyText(text: string): void {
-  try {
-    void navigator.clipboard?.writeText(text)
-  } catch { /* clipboard unavailable: the text is on screen to copy by hand */ }
-}
-
 /** The facts every login surface reads from the one store snapshot. */
 function useLoginFacts(acp: AcpStore, agentId: string, agentName?: string) {
   const ui = useUi(acp)
@@ -137,19 +136,23 @@ function useLoginFacts(acp: AcpStore, agentId: string, agentName?: string) {
     name: agentName ?? def?.name ?? agentId,
     lastAuthAt: activeDef?.lastAuthAt,
     authState: ui.authStates[agentId],
+    // Absent (an older host half never answered) keeps the button.
+    terminalWindow: ui.authTerminalWindow[agentId],
   }
 }
 
-function LoginButton({ acp, name, loading, onOpen }: {
+function LoginButton({ acp, name, loading, primary, onOpen }: {
   acp: AcpStore
   name: string
   loading: boolean
+  /** The conversation card's entry is the one action on it, so it is the primary one. */
+  primary?: boolean
   onOpen: () => void
 }) {
   return (
     <button
       type="button"
-      className="dwa-btn"
+      className={primary ? 'dwa-btn dwa-btn-primary' : 'dwa-btn'}
       aria-expanded={false}
       aria-label={acp.label(`登录 ${name}`, `Log in to ${name}`)}
       disabled={loading}
@@ -160,57 +163,39 @@ function LoginButton({ acp, name, loading, onOpen }: {
   )
 }
 
-/** The observed-state hint: a date when a panel login is on record, the
- *  bare state otherwise, and nothing at all without evidence. */
-function LoginStateHint({ acp, lastAuthAt, authState }: {
-  acp: AcpStore
-  lastAuthAt: number | undefined
-  authState: 'authenticated' | 'unauthenticated' | undefined
-}) {
-  if (authState === 'authenticated') {
-    return (
-      <span className="dwa-hint">
-        {lastAuthAt !== undefined
-          ? acp.label(`上次登录：${formatLoginDate(lastAuthAt, acp.label('zh', 'en') === 'zh')}`, `Last login: ${formatLoginDate(lastAuthAt, false)}`)
-          : acp.label('已登录', 'Logged in')}
-      </span>
-    )
-  }
-  if (authState === 'unauthenticated') {
-    return <span className="dwa-hint">{acp.label('未登录', 'Not logged in')}</span>
-  }
-  return null
-}
-
 /**
- * The settings-row header entry: 登录 button + observed-state hint, inline
- * in the header actions next to 管理. Renders nothing while the methods
- * branch below the header is open — the row owns that state, so the two
- * halves can never both show (or both hide) at once.
+ * The settings-row header entry: the 登录 button alone, inline in the header
+ * actions next to 管理. Renders nothing while the methods branch below the
+ * header is open — the row owns that state, so the two halves can never both
+ * show (or both hide) at once.
  */
 export function LoginHeaderEntry({ acp, agentId, agentName, open, onOpen }: LoginHeaderEntryProps) {
   ensureAcpStyle()
+  ensureStyle()
   const facts = useLoginFacts(acp, agentId, agentName)
   if (open) return null
-  return (
-    <>
-      <LoginButton acp={acp} name={facts.name} loading={facts.loading} onOpen={onOpen} />
-      <LoginStateHint acp={acp} lastAuthAt={facts.lastAuthAt} authState={facts.authState} />
-    </>
-  )
+  return <LoginButton acp={acp} name={facts.name} loading={facts.loading} onOpen={onOpen} />
 }
 
 /**
- * The open branch: credential note, then one block per advertised method.
- * Mounted by the settings row below the header (strip variant) or by
- * {@link LoginPanel} inside the conversation card (card variant).
+ * The open branch: one block per advertised method, then the credential note.
+ * Mounted by the settings row below the header (strip variant, with its own
+ * head) or by {@link LoginPanel} inside the conversation card (card variant,
+ * where the banner owns the title row and the refusal text).
  */
-export function LoginMethods({ acp, agentId, agentName, variant = 'strip', refusalMessage, onClose }: LoginMethodsProps) {
+export function LoginMethods({ acp, agentId, agentName, variant = 'strip', onClose }: LoginMethodsProps) {
   ensureAcpStyle()
+  ensureStyle()
   const facts = useLoginFacts(acp, agentId, agentName)
-  const { methods, loading, error, defCommand, defArgs, name, lastAuthAt, authState } = facts
+  const { methods, loading, error, defCommand, defArgs, name, lastAuthAt, terminalWindow } = facts
   const [busyMethod, setBusyMethod] = useState<string | undefined>(undefined)
-  const [copied, setCopied] = useState<string | undefined>(undefined)
+  const [copied, setCopied] = useState<Record<string, 'copied' | 'denied'>>({})
+  const copyTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+
+  useEffect(() => () => {
+    for (const timer of copyTimers.current.values()) clearTimeout(timer)
+    copyTimers.current.clear()
+  }, [])
 
   const run = async (method: AgentAuthMethodView): Promise<void> => {
     if (busyMethod !== undefined) return
@@ -223,60 +208,111 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip', refus
     }
   }
 
-  const copy = (key: string, text: string): void => {
-    copyText(text)
-    setCopied(key)
+  /**
+   * A copy that failed says so, and a copy that worked says so for 1.5
+   * seconds — the old panel claimed 已复制 whatever happened, so a user who
+   * pasted nothing had no way to find out why.
+   */
+  const copy = async (key: string, text: string): Promise<void> => {
+    const outcome = await copyTextToClipboard(text)
+    if (outcome !== 'copied') {
+      setCopied(prev => ({ ...prev, [key]: 'denied' }))
+      return
+    }
+    setCopied(prev => ({ ...prev, [key]: 'copied' }))
+    const pending = copyTimers.current.get(key)
+    if (pending !== undefined) clearTimeout(pending)
+    copyTimers.current.set(key, setTimeout(() => {
+      copyTimers.current.delete(key)
+      setCopied(prev => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }, 1500))
   }
 
+  const copyFailed = (key: string) => copied[key] === 'denied' && (
+    <div className="dwa-error">{acp.label('复制失败：浏览器拒绝了剪贴板访问。', 'Copy failed: the browser denied clipboard access.')}</div>
+  )
+
   return (
-    <div className={`dwa-login-strip dwa-login-strip-${variant}`} role="region" aria-label={acp.label(`${name} 登录`, `${name} login`)}>
-      {refusalMessage !== undefined && <div className="dwa-error" style={{ marginBottom: 6 }}>{refusalMessage}</div>}
-      <div className="dwa-row-actions" style={{ marginBottom: 6 }}>
-        <button type="button" className="dwa-btn dwa-btn-quiet" aria-expanded={true} onClick={onClose}>
-          {acp.label('收起', 'Collapse')}
-        </button>
-        <span className="dwa-hint">{acp.label('登录凭据只保存在 agent 自己的配置中', 'Credentials stay in the agent’s own config')}</span>
-        <LoginStateHint acp={acp} lastAuthAt={lastAuthAt} authState={authState} />
-      </div>
+    <div
+      className={`dwa-login-strip dwa-login-strip-${variant}${variant === 'card' ? ' is-divided' : ''}`}
+      role="region"
+      aria-label={acp.label(`${name} 登录`, `${name} login`)}
+    >
+      {variant === 'strip' && (
+        <div className="dwa-login-head">
+          <span className="dwa-login-title">{acp.label(`登录 ${name}`, `Log in to ${name}`)}</span>
+          {lastAuthAt !== undefined && (
+            <span className="dwa-hint">{acp.label(`上次登录：${formatLoginDate(lastAuthAt)}`, `Last login: ${formatLoginDate(lastAuthAt)}`)}</span>
+          )}
+          <button type="button" className="dwa-btn dwa-btn-quiet" aria-expanded={true} onClick={onClose}>
+            {acp.label('收起', 'Collapse')}
+          </button>
+        </div>
+      )}
       {loading && <div className="dwa-hint">{acp.label('正在读取登录方式…', 'Reading login methods…')}</div>}
-      {error !== undefined && <div className="dwa-error" style={{ marginBottom: 6 }}>{error}</div>}
+      {error !== undefined && <div className="dwa-error">{error}</div>}
       {!loading && methods !== undefined && methods.length === 0 && (
         <div className="dwa-hint">{acp.label('该 agent 未提供登录方式；如需登录请查阅其官方文档。', 'This agent offers no login method; see its official docs to sign in.')}</div>
       )}
       {methods?.map(method => (
-        <div key={method.id} className="dwa-login-method" style={{ marginBottom: 8 }}>
-          <div className="dwa-row-actions">
+        <div key={method.id} className="dwa-login-method">
+          <div className="dwa-login-method-title">
             <span>{method.name}</span>
-            {method.description !== undefined && <span className="dwa-hint">{method.description}</span>}
+            {method.description !== undefined && (
+              <>
+                <span className="dwa-agent-meta-separator">·</span>
+                <span className="dwa-hint">{method.description}</span>
+              </>
+            )}
           </div>
           {method.kind === 'terminal' && (
             <>
-              <pre className="dwa-mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: '6px 0' }}>
-                {loginCommandLine(method, defCommand, defArgs)}
-              </pre>
+              <div className="dwa-login-command">
+                <pre className="dwa-login-command-text">{loginCommandLine(method, defCommand, defArgs)}</pre>
+                <button
+                  type="button"
+                  className="dwa-btn"
+                  aria-label={acp.label('复制命令', 'Copy command')}
+                  onClick={() => { void copy(`cmd:${method.id}`, loginCommandLine(method, defCommand, defArgs)) }}
+                >
+                  {copied[`cmd:${method.id}`] === 'copied' ? acp.label('已复制', 'Copied') : acp.label('复制', 'Copy')}
+                </button>
+              </div>
+              {copyFailed(`cmd:${method.id}`)}
               {method.envKeys !== undefined && method.envKeys.length > 0 && (
-                <div className="dwa-hint" style={{ marginBottom: 6 }}>
+                <div className="dwa-hint">
                   {acp.label(`登录过程使用环境变量：${method.envKeys.join(', ')}`, `The login process uses: ${method.envKeys.join(', ')}`)}
                 </div>
               )}
-              <div className="dwa-row-actions">
-                <button type="button" className="dwa-btn" onClick={() => copy(`cmd:${method.id}`, loginCommandLine(method, defCommand, defArgs))}>
-                  {copied === `cmd:${method.id}` ? acp.label('已复制', 'Copied') : acp.label('复制命令', 'Copy command')}
-                </button>
-                <button
-                  type="button"
-                  className="dwa-btn dwa-btn-primary"
-                  disabled={busyMethod !== undefined}
-                  onClick={() => { void run(method) }}
-                >
-                  {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : acp.label('在终端中运行登录', 'Run login in terminal')}
-                </button>
-                <span className="dwa-hint">{acp.label('登录在你自己的终端窗口中完成', 'Login finishes in your own terminal window')}</span>
-              </div>
+              {terminalWindow === false ? (
+                <div className="dwa-hint">
+                  {acp.label('这台机器不能自动打开终端窗口：请复制上面的命令，在自己的终端里运行。', 'This machine cannot open a terminal window for you: copy the command above and run it in your own terminal.')}
+                </div>
+              ) : (
+                <div className="dwa-login-actions">
+                  <button
+                    type="button"
+                    className="dwa-btn dwa-btn-primary"
+                    disabled={busyMethod !== undefined}
+                    onClick={() => { void run(method) }}
+                  >
+                    {busyMethod === method.id ? acp.label('正在等待终端窗口…', 'Waiting for the terminal window…') : acp.label('在终端中运行登录', 'Run login in terminal')}
+                  </button>
+                  <span className="dwa-hint">
+                    {busyMethod === method.id
+                      ? acp.label('已打开终端窗口，请在该窗口里完成登录；关掉窗口即结束等待。', 'A terminal window is open — finish the login there; closing it ends the wait.')
+                      : acp.label('会在你自己的终端窗口里完成', 'It finishes in your own terminal window')}
+                  </span>
+                </div>
+              )}
             </>
           )}
           {method.kind === 'agent' && method.apiKeyClass !== true && (
-            <div className="dwa-row-actions" style={{ marginTop: 6 }}>
+            <div className="dwa-login-actions">
               <button
                 type="button"
                 className="dwa-btn dwa-btn-primary"
@@ -288,33 +324,61 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip', refus
             </div>
           )}
           {method.kind === 'agent' && method.apiKeyClass === true && (
-            <div className="dwa-row-actions" style={{ marginTop: 6 }}>
-              <span className="dwa-hint">
-                {method.envVar !== undefined
-                  ? acp.label(`使用 API 密钥：请将密钥放入环境变量 ${method.envVar}（在本插件之外设置）`, `API key: put the key in the ${method.envVar} environment variable (set outside this plugin)`)
-                  : acp.label('使用 API 密钥：请按该 agent 的官方说明在其自身配置中设置', 'API key: set it in the agent’s own config per its official docs')}
-              </span>
-              {method.envVar !== undefined && (
-                <button type="button" className="dwa-btn" onClick={() => copy(`env:${method.id}`, method.envVar ?? '')}>
-                  {copied === `env:${method.id}` ? acp.label('已复制', 'Copied') : acp.label('复制变量名', 'Copy name')}
-                </button>
-              )}
-            </div>
+            <>
+              <div className="dwa-login-note">
+                <span className="dwa-hint">
+                  {method.envVar === undefined
+                    ? acp.label('使用 API 密钥：请按该 agent 的官方说明在其自身配置中设置', 'API key: set it in the agent’s own config per its official docs')
+                    : <ApiKeyNote acp={acp} envVar={method.envVar} />}
+                </span>
+                {method.envVar !== undefined && (
+                  <button type="button" className="dwa-btn" onClick={() => { void copy(`env:${method.id}`, method.envVar ?? '') }}>
+                    {copied[`env:${method.id}`] === 'copied' ? acp.label('已复制', 'Copied') : acp.label('复制变量名', 'Copy name')}
+                  </button>
+                )}
+              </div>
+              {copyFailed(`env:${method.id}`)}
+            </>
           )}
         </div>
       ))}
+      {variant === 'strip' && (
+        <div className="dwa-hint">{acp.label('登录凭据只保存在 agent 自己的配置中。', 'Credentials stay in the agent’s own config.')}</div>
+      )}
     </div>
   )
 }
 
 /**
- * The conversation-card login panel: its own open state, built from the
- * same entry + methods parts the settings row composes with lifted state.
+ * The api-key sentence with the variable NAME in inline code. One
+ * translatable sentence, split on the name it already contains — the two
+ * halves never drift apart the way separately translated fragments would.
  */
-export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusalMessage }: LoginPanelProps) {
+function ApiKeyNote({ acp, envVar }: { acp: AcpStore; envVar: string }) {
+  const text = acp.label(
+    `使用 API 密钥：请将密钥放入环境变量 ${envVar}（在本插件之外设置）`,
+    `API key: put the key in the ${envVar} environment variable (set outside this plugin)`,
+  )
+  const at = text.indexOf(envVar)
+  if (at < 0) return <>{text}</>
+  return (
+    <>
+      {text.slice(0, at)}
+      <code className="dwa-login-env">{envVar}</code>
+      {text.slice(at + envVar.length)}
+    </>
+  )
+}
+
+/**
+ * The conversation-card login panel: the card variant of the same entry +
+ * methods parts, with the open state lifted to the caller so the banner can
+ * own the 收起 that sits in its own title row.
+ */
+export function LoginPanel({ acp, agentId, agentName, variant = 'strip', open, onOpenChange }: LoginPanelProps) {
   ensureAcpStyle()
+  ensureStyle()
   const facts = useLoginFacts(acp, agentId, agentName)
-  const [open, setOpen] = useState(false)
   if (open) {
     return (
       <LoginMethods
@@ -322,24 +386,22 @@ export function LoginPanel({ acp, agentId, agentName, variant = 'strip', refusal
         agentId={agentId}
         agentName={agentName}
         variant={variant}
-        refusalMessage={refusalMessage}
-        onClose={() => setOpen(false)}
+        onClose={() => onOpenChange(false)}
       />
     )
   }
   return (
     <div className={`dwa-login-strip dwa-login-strip-${variant}`} role="region" aria-label={acp.label(`${facts.name} 登录`, `${facts.name} login`)}>
-      {refusalMessage !== undefined && <div className="dwa-error" style={{ marginBottom: 6 }}>{refusalMessage}</div>}
-      <div className="dwa-row-actions">
+      <div className="dwa-login-actions">
         <LoginButton
           acp={acp}
           name={facts.name}
           loading={facts.loading}
-          onOpen={() => { setOpen(true); void acp.loadAuthMethods(agentId) }}
+          primary
+          onOpen={() => { onOpenChange(true); void acp.loadAuthMethods(agentId) }}
         />
-        <LoginStateHint acp={acp} lastAuthAt={facts.lastAuthAt} authState={facts.authState} />
       </div>
-      {facts.error !== undefined && facts.methods === undefined && <div className="dwa-error" style={{ marginTop: 6 }}>{facts.error}</div>}
+      {facts.error !== undefined && facts.methods === undefined && <div className="dwa-error">{facts.error}</div>}
     </div>
   )
 }

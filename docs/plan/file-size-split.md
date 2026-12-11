@@ -26,7 +26,7 @@
 - `tests/model-seat.spec.ts`：座位 claim 机制已定稿（约束 20，竞争式遮蔽已退役）。
 - `tests/bridge.spec.ts`：第一轮拆分后只剩核心生命周期用例，新测试按主题进 `tests/bridge/`，增长已被设计性引流。
 - `src/bridge/manager.ts`：第一轮拆分刚收尾，新功能进服务文件、它只做接线，有望稳住。
-- `src/client/subagent-panel.tsx`：已实现待验收（[subagent-panel.md](./subagent-panel.md)），只超上限一点，验收打磨后可能自愈清零。
+- `src/client/subagent-panel.tsx`：已实现 / 已归档（[subagent-panel.md](./archive/subagent-panel.md)），只超上限一点，验收打磨后可能自愈清零。
 
 ## 2. 不变约束（每个子步都适用）
 
@@ -117,6 +117,8 @@ impl 几乎全是纯函数 + 小类 + 一个自由函数分发器，按领域机
 - `state.ts`：`UiState`、`ChatRowFrame`、`ChatTranscript`、`AcpLogEntry`、`RpcCall` 等类型
 
 **落地记录（P3a）**：七个簇文件按上表落成，`PendingPermission` 随 `permission.ts`（`UiState.permissions` 与 `permissionsForSession` 共用），`LiveSubagentDetailEntry` / `SubagentDetailState` 与 `subagentKey` 同簇进 `subagent.ts`，`AgentCommand` / `skillRowsKey` / `SKILL_MENU_TTL_MS` / `MAX_SKILL_KEYS` / `LOG_MAX_ENTRIES` 及 `AcpStore` 的类内私有辅助（`withSessionUsage` / `sameUsage` / `trimBlocks` / `parentToolCallIdOf` / `appendSubagentDetailEntry` / `sameModes` / `withSessionModes` / `splitModelAgentId` / `usageOfBatch` / `normalizeSaveGateStatus`）留在 `store.ts`；`withSessionReleased`（`blocks.ts`）与 `isSubagentDowngrade`（`subagent.ts`）因类与纯函数共用而簇内导出、桶不导出。`state.ts` → `blocks.ts` 是**唯一的类型环**（`ChatRowFrame` 在 `state.ts`、`replayChatRowFrames` 在 `blocks.ts`，只走 `import type`），运行时常量零交叉。`store.ts` 保留类与其余内容，文件尾把 49 个拆出符号逐一再导出，导出面与 HEAD 逐项一致；测试镜像三个（`tests/store/blocks.spec.ts` 11 例、`fork.spec.ts` 2 例、`save-gate.spec.ts` 1 例）从 `tests/store.spec.ts` 原样搬出（152 → 138 + 14，标题与用例数逐字不变），类相关用例留原文件。
+
+**后续变更**：`MAX_BLOCKS` + `trimBlocks` 已从 `store.ts` 迁到 `blocks.ts`（登录面阶段二需要给已到行数门禁硬上限的 `store.ts` 腾出余量，`store.ts` 仍在既有 import 行上取它）；本段其余内容不变。
 
 **P3b `AcpStore` 类按领域拆服务**（沿用 bridge 的「服务 + Host 回调」模式，Host 预计是 `rpc` / `mutate` / `getSnapshot` / 少量跨域读写）：
 

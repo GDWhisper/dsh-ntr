@@ -781,6 +781,25 @@ export class AgentBridge {
   }
 
   /**
+   * Whether this connection's `initialize` declared the ACP logout
+   * capability (`agentCapabilities.auth.logout`), or `undefined` while the
+   * process has not answered yet. The login service keeps the last answer so
+   * the panel can offer the gesture after a release.
+   */
+  logoutSupported(): boolean | undefined {
+    if (this.initResult === undefined) return undefined
+    return this.initResult.agentCapabilities?.auth?.logout != null
+  }
+
+  /** Call the agent's ACP `logout` (empty request, empty answer). Wire call only. */
+  async logout(): Promise<void> {
+    await this.ensureReady()
+    const conn = this.conn
+    if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
+    await conn.agent.request(methods.agent.logout, {})
+  }
+
+  /**
    * Bound one agent-startup request (`initialize`, `session/new`,
    * `session/load`). The SDK's `cancellationSignal` is cooperative — a wedged
    * agent never answers `$/cancel_request` either — so the only real timeout

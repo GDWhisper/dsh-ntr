@@ -19,7 +19,7 @@ import {
   loginCommandParts,
 } from '../../src/bridge/auth-facts.ts'
 import { parseLoginResultFile } from '../../src/bridge/login-terminal.ts'
-import { toWireMethod } from '../../src/bridge/auth-service.ts'
+import { terminalFailureReason, toWireMethod } from '../../src/bridge/auth-service.ts'
 
 describe('authMethodViewOf classification', () => {
   it('keeps a standard terminal method terminal, with args and env names only', () => {
@@ -151,6 +151,20 @@ describe('auth failure classification', () => {
     expect(authRefusalDetailOf(quota)).toBeUndefined()
     expect(authRefusalDetailOf(undefined)).toBeUndefined()
     expect(authRefusalDetailOf({ other: 1 })).toBeUndefined()
+  })
+})
+
+describe('terminalFailureReason (a login that ran and did not succeed)', () => {
+  it('separates the host timeout from a window that ended without a status', () => {
+    // `-1` alone would call a window the user closed themselves a timeout —
+    // and the panel tells them closing it is how to end the wait.
+    expect(terminalFailureReason({ exitCode: -1, resultFile: 'r', timedOut: true })).toBe('timeout')
+    expect(terminalFailureReason({ exitCode: -1, resultFile: 'r', timedOut: false })).toBe('window-closed')
+  })
+
+  it('reads any other non-zero code as the login\'s own verdict', () => {
+    expect(terminalFailureReason({ exitCode: 7, resultFile: 'r', timedOut: false })).toBe('exit-code')
+    expect(terminalFailureReason({ exitCode: 1, resultFile: 'r', timedOut: false })).toBe('exit-code')
   })
 })
 

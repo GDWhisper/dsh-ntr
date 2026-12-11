@@ -1135,6 +1135,26 @@ ${ELICITATION_STYLE}
 .ntr-auth-banner-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ntr-auth-banner-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .ntr-auth-banner-title { font-weight: 600; }
+/* The agent's message is a full sentence (often carrying a device code or a
+   URL), so it wraps rather than ellipsizing. It stays in the banner: the
+   banner says WHY, the panel below says HOW. */
+.ntr-auth-banner-body { word-break: break-word; }
+/* The login panel is a different surface from the banner it sits in. The
+   quiet divider appears only once the method list is open, where the two
+   would otherwise read as one paragraph. */
+.ntr-auth-banner .dwa-login-strip-card { display: flex; flex-direction: column; gap: 10px; }
+.ntr-auth-banner .dwa-login-strip-card.is-divided {
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 20%, transparent);
+}
+/* The login worked and the refused message simply did not go out: the card
+   is no longer a failure, so it stops wearing the failure colours. */
+.ntr-auth-banner.is-authenticated {
+  border-color: var(--dsw-alias-border-l2, #d1d5db);
+  border-left-color: var(--dsw-alias-state-success-primary, #16a34a);
+  background: var(--dsw-alias-state-success-tertiary, #dcfce7);
+  color: var(--ntr-success);
+}
 /* ---- Save gate toast (shell.overlay, save-guard-toast.tsx) ---- */
 /* A profile write is held while an ACP turn runs. The host settings page keeps
    its own save promise pending; this toast is the visible reason and the

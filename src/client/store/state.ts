@@ -159,6 +159,12 @@ export interface UiState {
    * user's Login click probes, because a probe can start the agent process.
    */
   authMethods: Record<string, AgentAuthMethodView[]>
+  /**
+   * Whether the host can open a visible terminal window for a terminal-kind
+   * login, as answered by `agent/auth-methods`. Only an explicit `false`
+   * withholds the button — absent (an older host half) keeps it.
+   */
+  authTerminalWindow: Record<string, boolean>
   /** Per-agent in-flight `agent/auth-methods` reads (the login strip's spinner). */
   loadingAuthMethods: Record<string, boolean>
   /** Last login-panel failure per agent id, rendered beside the login entry. */

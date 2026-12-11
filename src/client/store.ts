@@ -18,7 +18,7 @@ import type { AcpLiveToolCall } from "./acp-tool-presentation.ts"
 import { LiveToolCallIndex } from "./store/live-tools.ts"
 import { DEFAULT_KNOWN_PRESETS } from "./store/presets.ts"
 import type { Block } from "./store/blocks.ts"
-import { foldUpdate, releaseDetailsFromEvent, sameUsage, usageFromUpdate, usageOfBatch, withSessionModes, withSessionReleased, withSessionUsage, type ReleaseDetails } from "./store/blocks.ts"
+import { foldUpdate, releaseDetailsFromEvent, sameUsage, trimBlocks, usageFromUpdate, usageOfBatch, withSessionModes, withSessionReleased, withSessionUsage, type ReleaseDetails } from "./store/blocks.ts"
 import { planOfBatch, withLiveSessionPlan, withSessionPlan } from "./store/plan.ts"
 import type { ChatForkOutcome } from "./store/fork.ts"
 import { reduceElicitationEvent } from "./store/elicitation.ts"
@@ -51,8 +51,6 @@ import { effectiveDefault } from './route-reasoning.ts'
 
 interface Listener { (): void }
 
-const MAX_BLOCKS = 400
-
 export class AcpStore {
   private state: UiState = {
     open: false,
@@ -76,7 +74,7 @@ export class AcpStore {
     probingModels: {},
     probeErrors: {},
     agentUsage: {}, loadingAgentUsage: {},
-    authMethods: {}, loadingAuthMethods: {}, authErrors: {}, authStates: {},
+    authMethods: {}, loadingAuthMethods: {}, authErrors: {}, authStates: {}, authTerminalWindow: {},
     chatSessions: [],
     burstStats: {},
     tagHalo: { ...DEFAULT_TAG_HALO },
@@ -648,6 +646,8 @@ export class AcpStore {
   async loadAuthMethods(agentId: string): Promise<AgentAuthMethodView[]> { return this.authService.loadAuthMethods(agentId) }
   /** Run one login method (`agent/authenticate`); terminal lines are re-verified host-side. */
   async authenticateAgent(agentId: string, methodId: string, expectedCommand?: string): Promise<AgentAuthenticateResult> { return this.authService.authenticate(agentId, methodId, expectedCommand) }
+  /** Log the agent out (`agent/auth-logout`); a terminal line is re-verified host-side. */
+  async logoutAgent(agentId: string, expectedCommand?: string): Promise<{ ok: boolean; error?: string }> { return this.authService.logoutAgent(agentId, expectedCommand) }
   async setAgentChatDelegate(agentId: string, allowChatDelegate: boolean): Promise<void> { return this.agentAdminService.setAgentChatDelegate(agentId, allowChatDelegate) }
   async setAgentSkillsMcp(agentId: string, skillsMcpEnabled: boolean): Promise<void> { return this.agentAdminService.setAgentSkillsMcp(agentId, skillsMcpEnabled) }
   async setAgentSharedMcp(agentId: string, sharedMcpEnabled: boolean): Promise<void> { return this.agentAdminService.setAgentSharedMcp(agentId, sharedMcpEnabled) }
@@ -1603,10 +1603,6 @@ export class AcpStore {
         return Promise.resolve()
     }
   }
-}
-
-function trimBlocks(blocks: Block[]): void {
-  if (blocks.length > MAX_BLOCKS) blocks.splice(0, blocks.length - MAX_BLOCKS)
 }
 
 // ---- Pure functions and types moved out of this file (split plan P3a) ----

@@ -1,6 +1,7 @@
 /**
- * The login surface: `agent/auth-methods` (on-demand method probe) and
- * `agent/authenticate` (agent-kind login / terminal window).
+ * The login surface: `agent/auth-methods` (on-demand method probe),
+ * `agent/authenticate` (agent-kind login / terminal window) and
+ * `agent/auth-logout` (ACP `logout` / a verified CLI logout command).
  *
  * Design invariants (the discussion that produced this service):
  * - Methods come ONLY from `initialize.authMethods`. A live bridge's answer
@@ -17,6 +18,10 @@
  *   (strictly persisted, rolled back on failure). It never claims the agent
  *   is logged in — the protocol cannot prove that — and an auth-classified
  *   prompt failure clears the record again.
+ * - Logout only ever runs a VERIFIED path: the agent's own ACP `logout`
+ *   capability, or a CLI command measured end to end (`logout-recipe.ts`).
+ *   The terminal path verifies with the agent's own status probe before
+ *   clearing anything, so a still-stored credential never costs the record.
  * - The panel's login STATE is a separate, memory-only observation
  *   (`authState`, announced on `agent/exposure`): `authenticated` after a
  *   completed login or a prompt that answered without an auth refusal,
@@ -33,7 +38,7 @@
  */
 
 import { AcpError } from '../impl.ts'
-import type { AgentAuthenticateResult, AgentAuthMethodView, AgentAuthMethodsResult } from '../protocol.ts'
+import type { AgentAuthenticateReason, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodView, AgentAuthMethodsResult, AgentLogoutView } from '../protocol.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import {
   authMethodViewsOf,
@@ -43,8 +48,9 @@ import {
 } from './auth-facts.ts'
 import { describeError } from './errors.ts'
 import { bridgeKey } from './identity.ts'
-import { probeExternalLoginState } from './login-probe.ts'
-import { runLoginInWindow } from './login-terminal.ts'
+import { probeExternalLoginState, loginProbeSpecOf, type LoginProbeDef } from './login-probe.ts'
+import { runLoginInWindow, type LoginWindowOptions, type LoginWindowResult } from './login-terminal.ts'
+import { displayLogoutCommand, logoutCommandParts, logoutRecipeOf } from './logout-recipe.ts'
 
 /** One bridge's login entry point, as the service consumes it. */
 export interface AuthBridgeFace {
@@ -52,6 +58,10 @@ export interface AuthBridgeFace {
   authMethods(): AgentAuthMethodView[] | undefined
   /** Call the agent's `authenticate` (agent-kind methods only). */
   authenticate(methodId: string): Promise<void>
+  /** Whether the live `initialize` declared ACP `logout` (`undefined` = not answered yet). */
+  logoutSupported(): boolean | undefined
+  /** Call the agent's ACP `logout`. */
+  logout(): Promise<void>
 }
 
 export interface AuthServiceHost {
@@ -66,6 +76,10 @@ export interface AuthServiceHost {
   persistAgents(strict?: boolean): void
   /** Announce the def change (`agent/exposure` + status). */
   publishCatalog(agentId: string, withStatus: boolean): void
+  /** Open the terminal window (injected by tests; the real console otherwise). */
+  runInWindow?(options: LoginWindowOptions): Promise<LoginWindowResult>
+  /** Ask the agent's own program whether the user is signed in (injected by tests). */
+  probeLoginState?(def: LoginProbeDef): Promise<'authenticated' | 'unauthenticated' | undefined>
 }
 
 /**
@@ -101,12 +115,16 @@ export function createAuthService(deps: AuthHostDeps): AuthService {
     bridgesOf: agentId => deps.bridges(agentId).map(bridge => ({
       authMethods: () => bridge.authMethods() ?? cache.get(agentId),
       authenticate: methodId => bridge.authenticate(methodId),
+      logoutSupported: () => bridge.logoutSupported(),
+      logout: () => bridge.logout(),
     })),
     bridgeForProbe: agentId => {
       const bridge = deps.probeBridge(agentId)
       return {
         authMethods: () => bridge.authMethods() ?? cache.get(agentId),
         authenticate: methodId => bridge.authenticate(methodId),
+        logoutSupported: () => bridge.logoutSupported(),
+        logout: () => bridge.logout(),
         ensureReady: () => bridge.ensureReady(),
         stop: async () => { bridge.releaseAll('login probe done', 'idle') },
       }
@@ -132,7 +150,25 @@ export class AuthService {
    *  through the host seam, and a bare service (tests) starts empty. */
   private readonly authStates = new Map<string, 'authenticated' | 'unauthenticated'>()
 
+  /**
+   * Last known ACP logout capability per agent, memory-only (the fork-
+   * capability pattern): a live `initialize` answers it, the cached answer
+   * keeps the panel's entry alive after the process is released, and it
+   * resets on restart.
+   */
+  private readonly logoutCapabilities = new Map<string, boolean>()
+
   constructor(private readonly host: AuthServiceHost) {}
+
+  /** Open the terminal window: the injected one, else the real console. */
+  private runWindow(options: LoginWindowOptions): Promise<LoginWindowResult> {
+    return (this.host.runInWindow ?? runLoginInWindow)(options)
+  }
+
+  /** The agent's own status probe: the injected one, else the real spawn. */
+  private probeLoginState(def: LoginProbeDef): Promise<'authenticated' | 'unauthenticated' | undefined> {
+    return (this.host.probeLoginState ?? probeExternalLoginState)(def)
+  }
 
   /** The observed login state (`undefined` = no evidence in this run yet).
    *  Read by the catalog's exposure broadcast through the manager seam. */
@@ -181,15 +217,22 @@ export class AuthService {
     // a terminal login completed outside this panel must read the same as
     // one completed through it. It spawns the agent's status command —
     // bounded, read-only, and only ever behind this click.
-    const external = await probeExternalLoginState(def)
+    const external = await this.probeLoginState(def)
     if (external !== undefined) this.noteAuthState(agentId, external)
+    const answer = (methods: AgentAuthMethodView[]): AgentAuthMethodsResult => ({
+      methods: methods.map(toWireMethod),
+      ...(external === undefined ? {} : { authState: external }),
+      // A fact about THIS host process, not about the agent: `login-terminal.ts`
+      // opens a visible console on Windows only. Stamped here so the panel can
+      // withhold a button that could only fail.
+      terminalWindow: process.platform === 'win32',
+    })
     const cached = this.liveMethods(agentId)
-    if (cached !== undefined) return { methods: cached.map(toWireMethod), ...(external === undefined ? {} : { authState: external }) }
+    if (cached !== undefined) return answer(cached)
     const probe = this.host.bridgeForProbe(agentId)
     try {
       await probe.ensureReady()
-      const methods = probe.authMethods() ?? []
-      return { methods: methods.map(toWireMethod), ...(external === undefined ? {} : { authState: external }) }
+      return answer(probe.authMethods() ?? [])
     } finally {
       this.host.releaseProbe(agentId)
     }
@@ -211,8 +254,12 @@ export class AuthService {
    * - `expectedCommand` must equal the line composed HERE from the current
    *   def + method — a def edited since the panel rendered refuses, exactly
    *   like the install pipeline.
+   *
+   * A refusal THROWS (nothing ran, and the caller must not read it as a
+   * failed login); an attempt that ran and failed returns `ok: false` with a
+   * `reason` the panel turns into its own sentence.
    */
-  async authenticate(
+  async authenticateAgent(
     agentId: string,
     methodId: string,
     expectedCommand?: string,
@@ -247,17 +294,38 @@ export class AuthService {
       // refusal, never a pass.
       if (expectedCommand === undefined || expectedCommand !== command) {
         releaseResolved()
-        throw new AcpError('bad_payload', 'acp: the login command changed since it was shown; review it again')
+        // Its own code, not `bad_payload`: the dispatch layer answers
+        // `bad_payload` for a malformed payload too, and the panel has to
+        // tell "the command you confirmed is no longer the one I would run"
+        // apart from "your request was not well-formed".
+        throw new AcpError('command_changed', 'acp: the login command changed since it was shown; review it again')
+      }
+      // The window itself is the ONLY thing this try covers: a login that ran
+      // and failed is a result, while a window that never opened is a cause
+      // with nothing behind it — so no login state is noted for it. The
+      // bookkeeping below stays OUTSIDE it, or a broadcast that throws after
+      // a successful login would be reported as a window that never opened.
+      let result: Awaited<ReturnType<typeof runLoginInWindow>>
+      try {
+        result = await this.runWindow({ program: parts.program, args: parts.args, env: parts.env })
+      } catch (error) {
+        releaseResolved()
+        return { ok: false, methodId, command, error: describeError(error), reason: 'window-unsupported' }
       }
       try {
-        const result = await runLoginInWindow({ program: parts.program, args: parts.args, env: parts.env })
         if (result.exitCode === 0) {
           this.recordLogin(agentId, methodId)
           this.noteAuthState(agentId, 'authenticated')
           return { ok: true, methodId, command }
         }
         this.noteAuthState(agentId, 'unauthenticated')
-        return { ok: false, methodId, command, error: `acp: the login command exited with code ${String(result.exitCode)}` }
+        return {
+          ok: false,
+          methodId,
+          command,
+          error: `acp: the login command exited with code ${String(result.exitCode)}`,
+          reason: terminalFailureReason(result),
+        }
       } finally {
         releaseResolved()
       }
@@ -281,7 +349,7 @@ export class AuthService {
       await bridge.authenticate(methodId)
     } catch (error) {
       this.noteAuthState(agentId, 'unauthenticated')
-      return { ok: false, methodId, error: describeError(error) }
+      return { ok: false, methodId, error: describeError(error), reason: 'agent-refused' }
     } finally {
       releaseResolved()
     }
@@ -326,6 +394,170 @@ export class AuthService {
       else this.authStates.delete(agentId)
       this.host.publishCatalog(agentId, false)
       return
+    }
+    this.host.publishCatalog(agentId, false)
+  }
+
+  /**
+   * The logout entry one agent offers, or `undefined` when it has no VERIFIED
+   * path (the panel then renders none). An ACP capability learned from a live
+   * `initialize` wins; the CLI recipe needs the window mechanism, which is
+   * Windows-only by design.
+   */
+  logoutViewOf(def: { id: string; command: string }): AgentLogoutView | undefined {
+    if (this.absorbLogoutCapability(def.id)) return { kind: 'acp' }
+    if (process.platform !== 'win32' || logoutRecipeOf(def) === undefined) return undefined
+    return { kind: 'terminal', command: displayLogoutCommand(logoutCommandParts(def, process.env)) }
+  }
+
+  /**
+   * `agent/auth-logout`: log the agent out through the path `logoutViewOf`
+   * advertised. Like the login surface, a REFUSAL throws (nothing ran) and an
+   * attempt that ran and failed returns `ok: false` with a `reason`.
+   *
+   * The terminal path runs exactly the line the panel showed (`expectedCommand`
+   * is REQUIRED — nothing runs that the user did not confirm verbatim) and is
+   * verified afterwards by the agent's own status probe: a command that
+   * exited 0 while a credential is still stored (the user picked another
+   * account, or cancelled the picker) clears NOTHING here, and neither does a
+   * probe that did not answer at all (`verify-unavailable`).
+   *
+   * The path itself must still be the one that was confirmed: a confirmed
+   * terminal line against an agent that now declares ACP logout is refused
+   * (`command_changed`) rather than silently taking the other route.
+   */
+  async logoutAgent(agentId: string, expectedCommand?: string): Promise<AgentAuthLogoutResult> {
+    const def = this.host.defOf(agentId)
+    if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    if (this.absorbLogoutCapability(agentId)) {
+      // The panel confirmed a TERMINAL line, but this agent now logs out over
+      // ACP: the line the user approved would never run. Refuse instead of
+      // silently taking a different action than the one that was confirmed.
+      if (expectedCommand !== undefined) {
+        throw new AcpError('command_changed', 'acp: this agent now logs out through its own ACP logout; the confirmed terminal command will not run')
+      }
+      return await this.logoutViaAgent(agentId)
+    }
+    if (logoutRecipeOf(def) === undefined) {
+      throw new AcpError('unsupported', `acp: agent "${agentId}" has no verified logout: it declares no ACP logout capability and its program has no measured logout command`)
+    }
+    if (process.platform !== 'win32') {
+      throw new AcpError('unsupported', 'acp: running a logout command in a terminal window is only supported on Windows')
+    }
+    const parts = logoutCommandParts(def, process.env)
+    const command = displayLogoutCommand(parts)
+    if (expectedCommand === undefined || expectedCommand !== command) {
+      throw new AcpError('command_changed', 'acp: the logout command changed since it was shown; review it again')
+    }
+    let result: LoginWindowResult
+    try {
+      result = await this.runWindow({ program: parts.program, args: parts.args, env: parts.env })
+    } catch (error) {
+      return { ok: false, kind: 'terminal', command, error: describeError(error), reason: 'window-unsupported' }
+    }
+    if (result.exitCode !== 0) {
+      // Nothing was cleared: a logout that failed leaves the login as it was,
+      // so neither the record nor the observed state may move.
+      return { ok: false, kind: 'terminal', command, error: `acp: the logout command exited with code ${String(result.exitCode)}`, reason: terminalFailureReason(result) }
+    }
+    // Verification, when this agent HAS a status probe: an answer is the only
+    // thing that may clear the record. `undefined` (binary missing, non-zero
+    // exit, timeout, unreadable output) is absence of evidence, NOT evidence
+    // of absence — trusting the exit code there would clear a record for a
+    // login that may still be stored. An agent with NO probe recipe at all is
+    // taken at its word (the exit code is all there is).
+    if (loginProbeSpecOf(def) !== undefined) {
+      const verdict = await this.probeLoginState(def)
+      if (verdict === 'authenticated') {
+        return { ok: false, kind: 'terminal', command, error: 'acp: the logout command finished, but the agent still reports a stored login', reason: 'still-authenticated' }
+      }
+      if (verdict === undefined) {
+        return { ok: false, kind: 'terminal', command, error: 'acp: the logout command finished, but the agent\'s own status check did not answer; nothing was cleared', reason: 'verify-unavailable' }
+      }
+    }
+    this.clearAfterLogout(agentId)
+    return { ok: true, kind: 'terminal', command }
+  }
+
+  /** Learn (and remember) the ACP logout capability from every live bridge. */
+  private absorbLogoutCapability(agentId: string): boolean {
+    // Any live bridge that DECLARES the capability wins; a bridge that has not
+    // answered (`undefined`) says nothing, and an all-false set is what
+    // withdraws the cached entry. Order of `bridgesOf` must not decide it.
+    let answered = false
+    for (const bridge of this.host.bridgesOf(agentId)) {
+      const supported = bridge.logoutSupported()
+      if (supported === undefined) continue
+      answered = true
+      if (supported === true) {
+        this.logoutCapabilities.set(agentId, true)
+        return true
+      }
+    }
+    if (answered) this.logoutCapabilities.set(agentId, false)
+    return this.logoutCapabilities.get(agentId) === true
+  }
+
+  /**
+   * The ACP `logout` path. A live bridge that declares the capability is used
+   * as is; otherwise the cached capability (which outlives the process) is
+   * re-checked on a probe bridge — this click IS the gesture that may spawn —
+   * and a probe that no longer declares it is refused rather than trusted.
+   */
+  private async logoutViaAgent(agentId: string): Promise<AgentAuthLogoutResult> {
+    const live = this.host.bridgesOf(agentId).find(bridge => bridge.logoutSupported() === true)
+    if (live !== undefined) {
+      try {
+        await live.logout()
+      } catch (error) {
+        return { ok: false, kind: 'acp', error: describeError(error), reason: 'agent-refused' }
+      }
+      this.clearAfterLogout(agentId)
+      return { ok: true, kind: 'acp' }
+    }
+    const probe = this.host.bridgeForProbe(agentId)
+    try {
+      await probe.ensureReady()
+      if (probe.logoutSupported() !== true) {
+        this.logoutCapabilities.set(agentId, false)
+        throw new AcpError('unsupported', `acp: agent "${agentId}" no longer declares the ACP logout capability`)
+      }
+      try {
+        await probe.logout()
+      } catch (error) {
+        return { ok: false, kind: 'acp', error: describeError(error), reason: 'agent-refused' }
+      }
+    } finally {
+      this.host.releaseProbe(agentId)
+    }
+    this.clearAfterLogout(agentId)
+    return { ok: true, kind: 'acp' }
+  }
+
+  /**
+   * Clear the plugin's own record after the agent logged out. Unlike
+   * `clearLastAuth` (an auth refusal, where a disowned date must not come
+   * back) the state half is NOT rolled back when the write fails: the agent
+   * really did log out, so restoring `authenticated` would be the lie. Only
+   * the persisted date returns, and the next login rewrites it.
+   */
+  private clearAfterLogout(agentId: string): void {
+    this.noteAuthState(agentId, 'unauthenticated')
+    const def = this.host.defOf(agentId)
+    if (def === undefined || def.lastAuthAt === undefined) {
+      this.host.publishCatalog(agentId, false)
+      return
+    }
+    const previousAt = def.lastAuthAt
+    const previousMethod = def.lastAuthMethodId
+    delete def.lastAuthAt
+    delete def.lastAuthMethodId
+    try {
+      this.host.persistAgents(true)
+    } catch (error) {
+      def.lastAuthAt = previousAt
+      if (previousMethod !== undefined) def.lastAuthMethodId = previousMethod
+      console.error(`[dsh-ntr] acp: logout for "${agentId}" succeeded but clearing lastAuthAt failed: ${describeError(error)}`)
     }
     this.host.publishCatalog(agentId, false)
   }
@@ -386,6 +618,18 @@ export class AuthService {
     }
     return { methods: probe.authMethods() ?? [], bridge: probe, probed: true }
   }
+}
+
+/**
+ * Why a terminal login that RAN did not succeed. Pure, so the three outcomes
+ * stay pinned without opening a real window: the host's own wait budget
+ * elapsed, the window ended without ever reporting a status (the user closed
+ * it — the panel tells them closing it ends the wait), and the login's own
+ * non-zero verdict.
+ */
+export function terminalFailureReason(result: LoginWindowResult): AgentAuthenticateReason {
+  if (result.timedOut) return 'timeout'
+  return result.exitCode === -1 ? 'window-closed' : 'exit-code'
 }
 
 /**

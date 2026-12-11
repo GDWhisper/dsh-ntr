@@ -81,8 +81,22 @@ export interface PanelFixtureOptions {
   agentInstall?: AgentInstallResult
   /** What `agent/auth-methods` answers; absent = one method of each kind. */
   authMethods?: import('../src/protocol.ts').AgentAuthMethodView[]
+  /** Whether the fake host can open a login terminal window; absent = yes, `null` = an older half that never answers. */
+  authTerminalWindow?: boolean | null
   /** What `agent/authenticate` answers; absent = a fake success. */
   agentAuthenticate?: import('../src/protocol.ts').AgentAuthenticateResult
+  /** Reject `agent/authenticate` with this protocol error (a refusal: nothing ran). */
+  agentAuthenticateError?: { code: string; message: string }
+  /** Hold every `agent/authenticate` answer until this promise resolves. */
+  agentAuthenticateGate?: Promise<void>
+  /** The verified logout entry the fake host advertises per agent (`AgentView.logout`). */
+  agentLogoutView?: Record<string, import('../src/protocol.ts').AgentLogoutView>
+  /** What `agent/auth-logout` answers; absent = a fake success echoing the advertised kind. */
+  agentLogout?: import('../src/protocol.ts').AgentAuthLogoutResult
+  /** Reject `agent/auth-logout` with this protocol error (a refusal: nothing ran). */
+  agentLogoutError?: { code: string; message: string }
+  /** Hold every `agent/auth-logout` answer until this promise resolves. */
+  agentLogoutGate?: Promise<void>
   locale?: (zh: string, en: string) => string
 }
 
@@ -192,10 +206,14 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
   }
 
   function agentView(def: AcpAgentDef): AgentView {
+    const logout = options.agentLogoutView?.[def.id]
     return {
       id: def.id, title: def.title ?? def.id, command: def.command, args: def.args ?? [],
       cwd: def.cwd ?? WORKSPACE, allowedCwdRoots: def.allowedCwdRoots ?? [def.cwd ?? WORKSPACE],
       state: states.get(def.id) ?? 'stopped', liveSessions: [], idleTimeoutMs: def.idleTimeoutMs ?? 1_800_000,
+      // Absent = the host advertises no verified logout path (the panel then
+      // renders a plain badge, not a control that could only fail).
+      ...(logout === undefined ? {} : { logout: structuredClone(logout) }),
     }
   }
 
@@ -384,10 +402,17 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
               { id: 'oauth', name: 'OAuth', kind: 'agent' as const },
               { id: 'api-key', name: 'API key', kind: 'agent' as const, apiKeyClass: true, envVar: 'FAKE_API_KEY' },
             ],
+            // `null` = an older host half that never answers the question;
+            // absence must keep the button, not withdraw it.
+            ...(options.authTerminalWindow === null ? {} : { terminalWindow: options.authTerminalWindow ?? true }),
           })
         case 'agent/authenticate': {
           const { agentId, methodId } = payload as { agentId: string; methodId: string }
           const def = definition(agentId)
+          if (options.agentAuthenticateError !== undefined) {
+            return { ok: false, error: { code: options.agentAuthenticateError.code, message: options.agentAuthenticateError.message } }
+          }
+          if (options.agentAuthenticateGate !== undefined) await options.agentAuthenticateGate
           const answer = options.agentAuthenticate ?? { ok: true, methodId }
           if (answer.ok) {
             def.lastAuthAt = Date.now()
@@ -406,6 +431,34 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             ...(def.lastAuthMethodId === undefined ? {} : { lastAuthMethodId: def.lastAuthMethodId }),
             authState: answer.ok ? 'authenticated' : 'unauthenticated',
           })
+          return ok(answer)
+        }
+        case 'agent/auth-logout': {
+          const { agentId } = payload as { agentId: string }
+          const def = definition(agentId)
+          if (options.agentLogoutError !== undefined) {
+            return { ok: false, error: { code: options.agentLogoutError.code, message: options.agentLogoutError.message } }
+          }
+          if (options.agentLogoutGate !== undefined) await options.agentLogoutGate
+          const advertised = options.agentLogoutView?.[agentId]
+          const answer = options.agentLogout ?? {
+            ok: true,
+            kind: advertised?.kind ?? 'acp',
+            ...(advertised?.command === undefined ? {} : { command: advertised.command }),
+          }
+          if (answer.ok) {
+            // A real logout clears the record AND announces the observed flip
+            // on the exposure frame; a failed one moves neither.
+            delete def.lastAuthAt
+            delete def.lastAuthMethodId
+            await applyEvent({
+              type: 'agent/exposure',
+              agentId,
+              autoDiscoverModels: def.autoDiscoverModels !== false,
+              skillsMcpEnabled: def.skillsMcpEnabled !== false,
+              authState: 'unauthenticated',
+            })
+          }
           return ok(answer)
         }
         case 'agent/cached-models':

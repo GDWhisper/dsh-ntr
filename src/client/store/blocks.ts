@@ -260,6 +260,18 @@ export function describeEvent(kind: string, update: Record<string, unknown>): st
  * whole calls at high frequency — the cost is paid once, by the view that
  * actually shows the card, never by the fold loop.
  */
+/**
+ * The live transcript's bounded window: blocks are a bounded container, not a
+ * reason to drop data (see `AGENTS/protocol.md` §8 — the fold marks a
+ * truncation instead). Trimmed in place, oldest first, by the turn handlers
+ * that push onto the list.
+ */
+const MAX_BLOCKS = 400
+
+export function trimBlocks(blocks: Block[]): void {
+  if (blocks.length > MAX_BLOCKS) blocks.splice(0, blocks.length - MAX_BLOCKS)
+}
+
 export function foldUpdate(blocks: Block[], update: Record<string, unknown>): boolean {
   const kind = String(update.sessionUpdate ?? '')
   const content = update.content as Record<string, unknown> | undefined

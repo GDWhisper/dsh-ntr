@@ -12,7 +12,7 @@
  */
 import type { EventHub } from '../impl.ts'
 import { AcpError } from '../impl.ts'
-import type { AcpAgentDef, AgentView, SessionView } from '../protocol.ts'
+import type { AcpAgentDef, AgentLogoutView, AgentView, SessionView } from '../protocol.ts'
 import { SHUTDOWN_BUDGET_MS } from './agent-bridge.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import type { BridgeReleaseReport, BridgeReleasedEntry, BridgeSkippedEntry } from './types.ts'
@@ -61,6 +61,12 @@ export interface BridgeRegistryHost {
    * Optional seam like `noteAuthMethods`: absent = views carry no state.
    */
   authStateOf?(agentId: string): 'authenticated' | 'unauthenticated' | undefined
+  /**
+   * The VERIFIED logout entry for one agent (see `AuthService.logoutViewOf`),
+   * stamped onto every `AgentView` like the state above. Optional seam: absent
+   * = views carry no logout entry and the panel renders none.
+   */
+  logoutOf?(def: AcpAgentDef): AgentLogoutView | undefined
   /** Rewrite `agents.json` after the session records changed. */
   persistAgents(): void
   /** The chat-session registry whose records a stop drops. */
@@ -381,11 +387,14 @@ export class BridgeRegistryService {
     // zero-holder pre-spawn view below, which otherwise reports no state
     // for an agent that WAS observed before its process was released.
     const authState = this.host.authStateOf?.(def.id)
+    // Same per-AGENT rule for the logout entry: it answers from the login
+    // surface's cache, so it must survive a released process too.
+    const logout = this.host.logoutOf?.(def)
     if (bridges.length === 0) {
       // Field-for-field the pre-spawn shape a non-A1 agent has always
       // reported: "not started yet" must not become a different shape.
       const view = this.host.makeBridge(def, () => { /* pre-spawn */ }).view()
-      return authState === undefined ? view : { ...view, authState }
+      return { ...view, ...(authState === undefined ? {} : { authState }), ...(logout === undefined ? {} : { logout }) }
     }
     const views = bridges.map(bridge => bridge.view())
     const state: AgentView['state'] =
@@ -406,6 +415,7 @@ export class BridgeRegistryService {
       state,
       liveSessions: [...liveSessions],
       ...(authState === undefined ? {} : { authState }),
+      ...(logout === undefined ? {} : { logout }),
     }
   }
 

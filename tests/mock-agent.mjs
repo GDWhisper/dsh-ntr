@@ -236,7 +236,7 @@ import { agyLateAnswer, agyLoadReplay, agyPrompt, sendOpeningToolCard } from './
 import { askQuestion, cbTag, registerResolveHandler } from './mock-codebuddy-ask.mjs'
 import { cancelCleanupUntil, cancelPromise, cancelled, evictForNewSession, evicted, fireCancel, mockModes, sessions, sleep } from './mock-agent/state.mjs'
 import { CANCEL_ANSWER_DELAY_MS, DEFAULT_MODEL, FIRST_MODE, LOAD_DELAY_MS, LOAD_REPLAY_DISPATCH, LONG_TITLE_CALL_ID, LONG_TITLE_COMMAND, LONG_TOOL_TITLE, MAIN_CALL_ID, MAIN_TITLE, MODE_OPTION, SINGLE_SESSION, mockConfigOptions } from './mock-agent/env.mjs'
-import { mockAuthMethods, mockAuthenticate, mockAuthPromptRefusal } from './mock-agent/auth.mjs'
+import { mockAuthCapabilities, mockAuthMethods, mockAuthenticate, mockAuthPromptRefusal, mockLogout } from './mock-agent/auth.mjs'
 
 let quietDrainId = null
 let counter = 0
@@ -252,12 +252,15 @@ const app = agent({ name: 'mock-acp-agent' })
       sessionCapabilities: { close: {}, ...(process.env.MOCK_FORK === '1' ? { fork: {} } : {}) },
       promptCapabilities: { image: process.env.MOCK_IMAGE === '1', audio: false, embeddedContext: false },
       ...(process.env.MOCK_MCP_HTTP === '1' ? { mcpCapabilities: { http: true } } : {}),
+      // Opt-in logout surface (MOCK_AUTH_LOGOUT=1, see tests/mock-agent/auth.mjs).
+      ...(mockAuthCapabilities(process.env.MOCK_AUTH_LOGOUT === '1') === undefined ? {} : { auth: mockAuthCapabilities(process.env.MOCK_AUTH_LOGOUT === '1') }),
     },
     agentInfo: { name: 'mock-acp-agent', title: 'Mock ACP Agent', version: '0.0.1' },
     // Opt-in login surface (MOCK_AUTH=1, see tests/mock-agent/auth.mjs).
     authMethods: mockAuthMethods(process.env.MOCK_AUTH === '1'),
   }))
   .onRequest(methods.agent.authenticate, () => mockAuthenticate(process.env.MOCK_AUTH_FAIL === '1'))
+  .onRequest(methods.agent.logout, () => mockLogout(process.env.MOCK_AUTH_LOGOUT_FAIL === '1'))
   .onRequest(methods.agent.session.new, ctx => {
     // The PID prefix makes ids unique ACROSS PROCESSES too: a restart creates a
     // new counter, and a test that proves "the host opened a NEW agent session"

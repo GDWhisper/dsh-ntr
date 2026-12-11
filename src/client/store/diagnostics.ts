@@ -12,6 +12,7 @@
  * fails must say so, never appear to succeed — a user who thinks they copied a
  * report and pastes nothing has lost the diagnostic they were trying to send.
  */
+import { copyTextToClipboard } from '../clipboard.ts'
 import type {
   AcpDiagnosticsSnapshot,
   DiagnosticsListResult,
@@ -89,41 +90,11 @@ export class DiagnosticsClientService {
   }
 
   /**
-   * Put text on the clipboard.
-   *
-   * The async Clipboard API is unavailable outside a secure context, so the
-   * hidden-textarea fallback is a real path, not a nicety. It is also the only
-   * path some embedded browsers support at all.
+   * Put text on the clipboard. The mechanism (async Clipboard API, then the
+   * hidden-textarea fallback) lives in `src/client/clipboard.ts` so the login
+   * panel's copy gesture cannot drift away from this one.
    */
   async copy(text: string): Promise<DiagnosticsCopyOutcome> {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText !== undefined) {
-        await navigator.clipboard.writeText(text)
-        return 'copied'
-      }
-    } catch {
-      // Permission denied, or an insecure origin that exposes the API but
-      // rejects the write. Fall through to the selection-based path.
-    }
-    let area: HTMLTextAreaElement | undefined
-    try {
-      if (typeof document === 'undefined') return 'clipboard-denied'
-      area = document.createElement('textarea')
-      area.value = text
-      // Off-screen but still selectable: `display: none` cannot be selected.
-      area.style.position = 'fixed'
-      area.style.top = '-2000px'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      area.select()
-      const copied = typeof document.execCommand === 'function' && document.execCommand('copy')
-      return copied === true ? 'copied' : 'clipboard-denied'
-    } catch {
-      return 'clipboard-denied'
-    } finally {
-      // Remove the helper even when `execCommand` threw: a leftover node would
-      // swallow the next copy's selection.
-      area?.parentNode?.removeChild(area)
-    }
+    return await copyTextToClipboard(text)
   }
 }

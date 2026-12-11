@@ -136,7 +136,38 @@ export interface AgentAuthMethodView {
 export interface AgentAuthMethodsResult {
   methods: AgentAuthMethodView[]
   authState?: 'authenticated' | 'unauthenticated'
+  /**
+   * Whether this host can open a VISIBLE terminal window for a terminal-kind
+   * login (`src/bridge/login-terminal.ts` is Windows-only by design). The
+   * panel offers 「在终端中运行登录」 only when this is true; `false` replaces
+   * that button with the copy-the-command instruction. Absent = an older host
+   * half that never answered, which keeps the button (its attempt fails
+   * loudly host-side rather than silently).
+   */
+  terminalWindow?: boolean
 }
+
+/**
+ * Why a login attempt failed, as a VALUE the panel writes a sentence for
+ * (the host owns the cause, the browser owns the locale).
+ *
+ * Only the outcomes that come back as `ok: false` carry one. A REFUSAL — the
+ * command drifted since it was shown, an unknown method, an api-key-class
+ * method, a stopped agent — is a thrown RPC error with its protocol code
+ * instead, because nothing ran and the caller must not read it as "the login
+ * failed".
+ */
+export type AgentAuthenticateReason =
+  /** The login command ran and exited non-zero (the agent said no, or the user cancelled inside it). */
+  | 'exit-code'
+  /** The window never closed inside the host's wait budget; the login tree was killed. */
+  | 'timeout'
+  /** The window ended without the login ever reporting a status (the user closed it). */
+  | 'window-closed'
+  /** The terminal window itself could not be opened (spawn failure, or a non-Windows host). */
+  | 'window-unsupported'
+  /** An agent-kind login: the agent's own `authenticate` rejected. */
+  | 'agent-refused'
 
 /**
  * Outcome of `agent/authenticate`. Only `agent`-kind methods ride this RPC
@@ -152,6 +183,58 @@ export interface AgentAuthenticateResult {
   command?: string
   /** Human-readable failure reason, present only when `ok` is false. */
   error?: string
+  /** Machine-readable cause, present only when `ok` is false and the host classified it. */
+  reason?: AgentAuthenticateReason
+}
+
+/**
+ * Why a logout attempt that RAN did not succeed, as a VALUE the panel writes
+ * a sentence for. The four window outcomes mirror the login surface (same
+ * window mechanism); `agent-refused` is the agent's own ACP `logout` call
+ * rejecting; `still-authenticated` is the post-run verification — the command
+ * exited 0 but the agent's own status command still reports a login, so
+ * nothing was cleared and the plugin's record stays.
+ */
+export type AgentAuthLogoutReason =
+  /** The logout command ran and exited non-zero (the agent said no, or the user cancelled inside it). */
+  | 'exit-code'
+  /** The window never closed inside the host's wait budget; the logout tree was killed. */
+  | 'timeout'
+  /** The window ended without the logout ever reporting a status (the user closed it). */
+  | 'window-closed'
+  /** The terminal window itself could not be opened (spawn failure, or a non-Windows host). */
+  | 'window-unsupported'
+  /** The ACP `logout` call rejected. */
+  | 'agent-refused'
+  /** The command exited 0, but the agent's own status probe still reports a login. */
+  | 'still-authenticated'
+  /**
+   * The command exited 0, and the agent HAS a status probe, but it did not
+   * answer this time (binary missing, non-zero exit, timeout, unreadable
+   * output). Absence of evidence is not evidence of absence: nothing is
+   * cleared, and the record stays exactly as it was.
+   */
+  | 'verify-unavailable'
+
+/**
+ * Outcome of `agent/auth-logout`. `kind` names the path that ran: the agent's
+ * ACP `logout` method, or its own CLI logout command in a visible terminal
+ * window. A REFUSAL — no verified logout path for this agent, a command that
+ * drifted since the panel showed it, an unknown agent — is a thrown RPC error
+ * with its protocol code instead, because nothing ran.
+ *
+ * Only `ok: true` clears the plugin's own login record and flips the observed
+ * state to `unauthenticated`; every other outcome leaves both untouched.
+ */
+export interface AgentAuthLogoutResult {
+  ok: boolean
+  kind: 'acp' | 'terminal'
+  /** The exact command line the user confirmed (terminal kind only). */
+  command?: string
+  /** Human-readable failure reason, present only when `ok` is false. */
+  error?: string
+  /** Machine-readable cause, present only when `ok` is false and the host classified it. */
+  reason?: AgentAuthLogoutReason
 }
 
 export interface AgentSavePayload {

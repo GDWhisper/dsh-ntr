@@ -80,14 +80,24 @@ const OPENCODE_AUTH_LIST: LoginProbeSpec = {
 }
 
 /**
+ * The CONFIGURED program's bare name — last path segment, lowercased, without
+ * a Windows executable suffix. Both this module and `logout-recipe.ts` key
+ * their tables on it, so a renamed preset still matches and an unrelated
+ * binary never inherits a recipe.
+ */
+export function configuredProgramKey(command: string): string {
+  const program = command.split(/[\\/]/).at(-1) ?? command
+  return program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
+}
+
+/**
  * The probe for one agent definition, matched on the CONFIGURED program
  * (qodercli / opencode, with an optional `.exe`/`.cmd` suffix) — never on
  * the agent id, so a renamed preset still probes and an unrelated binary
  * never inherits a recipe.
  */
 export function loginProbeSpecOf(def: LoginProbeDef): LoginProbeSpec | undefined {
-  const program = def.command.split(/[\\/]/).at(-1) ?? def.command
-  const bare = program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
+  const bare = configuredProgramKey(def.command)
   if (bare === 'qodercli') return QODER_STATUS
   if (bare === 'opencode') return OPENCODE_AUTH_LIST
   return undefined

@@ -27,6 +27,7 @@ import { ModelCatalogBlock } from './model-catalog-block.tsx'
 import type { AgentTestOutcome } from './permission-mirror.tsx'
 import { buildAgentTestOutcome } from './permission-mirror.tsx'
 import { exposureKey, persistedDef, stateVisual, useUi } from './shared.ts'
+import { LoginStateBadge } from './login-badge.tsx'
 import { LoginHeaderEntry, LoginMethods } from '../login-panel.tsx'
 
 /** Preset ids (drives the「自定义」badge); mirrors AGENT_PRESETS via store copies. */
@@ -544,6 +545,9 @@ export function AgentRow({
               <span style={{ color: 'var(--ntr-warn)' }} title={detected.description}>
                 · {acp.label('未找到程序', 'Program not found')}
               </span>
+            )}
+            {configured && !newCustom && (
+              <LoginStateBadge acp={acp} agentId={detected.id} authState={ui.authStates[detected.id]} lastAuthAt={detected.currentConfig?.lastAuthAt} logout={activeAgent?.logout} />
             )}
           </div>
           {errorSummary !== undefined && (

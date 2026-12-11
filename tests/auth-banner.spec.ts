@@ -4,16 +4,18 @@
  * "agent 未登录" and embeds the shared login panel — and when it stays out
  * of the way. Mirrors the quota banner's two halves: a pure gate
  * (`authRefusalOf`, no DOM) plus a render check (the refusal repeats
- * verbatim, the 登录 entry is present, and nothing probes until clicked).
+ * verbatim IN THE BANNER, the 登录 entry is present, 收起 sits in the
+ * banner's own title row, and nothing probes until clicked).
  *
  * The failure modes that matter: a card that outlives the refusal (the host
  * clears `authRefusal` on the next unrefused prompt), one that appears in a
- * conversation no NTR agent serves, and a panel that spawns anything before
- * the user's click.
+ * conversation no NTR agent serves, a panel that spawns anything before
+ * the user's click, and a card that keeps calling itself 未登录 after the
+ * login it exists for has succeeded.
  */
 
 import { createElement } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthBanner } from '../src/client/auth-banner.tsx'
 import { authRefusalOf } from '../src/client/login-panel.tsx'
@@ -105,6 +107,7 @@ function authStore(endpoints: string[] = []) {
             { id: 'terminal-login', name: 'Terminal login', kind: 'terminal', args: ['--login'] },
             { id: 'api-key', name: 'API key', kind: 'agent', apiKeyClass: true, envVar: 'OPENAI_API_KEY' },
           ],
+          terminalWindow: true,
         },
       }
     }
@@ -118,6 +121,7 @@ function authStore(endpoints: string[] = []) {
   }
   return {
     store,
+    apply,
     async seed(withRefusal = true): Promise<void> {
       await store.loadChatSessions('chat-1')
       await apply({ type: 'session/created', sessionId: 'acp-1', session: base })
@@ -131,19 +135,21 @@ function authStore(endpoints: string[] = []) {
 }
 
 describe('AuthBanner renders the refusal and the shared login panel', () => {
-  it('prints the agent message verbatim and offers 登录 without probing yet', async () => {
+  it('prints the agent message verbatim in the BANNER and offers 登录 without probing yet', async () => {
     const endpoints: string[] = []
     const { store, seed } = authStore(endpoints)
     await seed()
     render(createElement(AuthBanner, { acp: store, sessionId: 'chat-1' }))
     const banner = screen.getByRole('region', { name: 'agent 未登录' })
     expect(banner.textContent).toContain(REFUSAL)
+    // The agent's words belong to the banner, not to the panel below it.
+    expect(banner.querySelector('.ntr-auth-banner-body')?.textContent).toBe(REFUSAL)
     expect(screen.getByRole('button', { name: /登录 OpenCode|登录 opencode/ })).toBeTruthy()
     // Nothing probed on mount: the probe is behind the click.
     expect(endpoints).not.toContain('agent/auth-methods')
   })
 
-  it('probes on the 登录 click and shows the terminal command but no api-key button', async () => {
+  it('probes on the 登录 click, shows the terminal command but no api-key button', async () => {
     const { store, seed } = authStore()
     await seed()
     render(createElement(AuthBanner, { acp: store, sessionId: 'chat-1' }))
@@ -158,6 +164,77 @@ describe('AuthBanner renders the refusal and the shared login panel', () => {
     expect(region.textContent).toContain('OPENAI_API_KEY')
     expect(screen.queryByRole('button', { name: /API key登录/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /使用API key/ })).toBeNull()
+  })
+
+  it('puts 收起 in the banner\'s own title row and divides the open panel from the refusal', async () => {
+    const { store, seed } = authStore()
+    await seed()
+    render(createElement(AuthBanner, { acp: store, sessionId: 'chat-1' }))
+    expect(screen.queryByRole('button', { name: '收起' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /登录 OpenCode|登录 opencode/ }))
+    const region = await screen.findByRole('region', { name: /OpenCode 登录|opencode 登录/ })
+    expect(region.className).toContain('is-divided')
+    const collapse = screen.getByRole('button', { name: '收起' })
+    expect(collapse.closest('.ntr-auth-banner-row')).toBeTruthy()
+    expect(collapse.closest('.dwa-login-strip')).toBeNull()
+    fireEvent.click(collapse)
+    expect(screen.queryByRole('button', { name: '收起' })).toBeNull()
+    expect(screen.getByRole('button', { name: /登录 OpenCode|登录 opencode/ })).toBeTruthy()
+  })
+
+  it('turns into the green 已登录 card once the host observed a login — and resends nothing', async () => {
+    const { store, seed, apply } = authStore()
+    await seed()
+    render(createElement(AuthBanner, { acp: store, sessionId: 'chat-1' }))
+    // The refusal record is still on screen (the refused message never went
+    // out), but the agent is now observed as logged in.
+    await act(async () => {
+      await apply({
+        type: 'agent/exposure',
+        agentId: 'opencode',
+        autoDiscoverModels: true,
+        skillsMcpEnabled: true,
+        authState: 'authenticated',
+      })
+    })
+    const banner = screen.getByRole('region', { name: '已登录' })
+    expect(banner.className).toContain('is-authenticated')
+    expect(banner.textContent).toContain('上一条消息没有发出，重新发送即可。')
+    expect(screen.queryByRole('button', { name: /登录 OpenCode|登录 opencode/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: '收起' })).toBeNull()
+  })
+
+  it('starts closed again when the same agent refuses a later turn', async () => {
+    const { store, seed, apply } = authStore()
+    await seed()
+    render(createElement(AuthBanner, { acp: store, sessionId: 'chat-1' }))
+    fireEvent.click(screen.getByRole('button', { name: /登录 OpenCode|登录 opencode/ }))
+    expect(await screen.findByRole('button', { name: '收起' })).toBeTruthy()
+    // The login worked: the green face takes over, and the panel behind it
+    // goes with it.
+    await act(async () => {
+      await apply({
+        type: 'agent/exposure',
+        agentId: 'opencode',
+        autoDiscoverModels: true,
+        skillsMcpEnabled: true,
+        authState: 'authenticated',
+      })
+    })
+    expect(screen.getByRole('region', { name: '已登录' })).toBeTruthy()
+    // The agent refuses again later: the card must come back CLOSED, not
+    // expanded with the method list of a panel nobody opened this time.
+    await act(async () => {
+      await apply({
+        type: 'agent/exposure',
+        agentId: 'opencode',
+        autoDiscoverModels: true,
+        skillsMcpEnabled: true,
+        authState: 'unauthenticated',
+      })
+    })
+    expect(screen.queryByRole('button', { name: '收起' })).toBeNull()
+    expect(screen.getByRole('button', { name: /登录 OpenCode|登录 opencode/ })).toBeTruthy()
   })
 
   it('renders nothing when the conversation\'s session carries no refusal', async () => {
@@ -177,13 +254,17 @@ describe('AuthBanner renders the refusal and the shared login panel', () => {
 })
 
 describe('LoginPanel', () => {
-  it('never probes on mount (the rows are loaded, no click yet)', async () => {
+  it('never probes on mount, and hands the open gesture to its caller', async () => {
     const endpoints: string[] = []
     const { store, seed } = authStore(endpoints)
     await seed()
     const { LoginPanel } = await import('../src/client/login-panel.tsx')
-    render(createElement(LoginPanel, { acp: store, agentId: 'opencode' }))
+    const onOpenChange = vi.fn()
+    render(createElement(LoginPanel, { acp: store, agentId: 'opencode', open: false, onOpenChange }))
     expect(screen.getByRole('button', { name: /登录 OpenCode|登录 opencode/ })).toBeTruthy()
     expect(endpoints).not.toContain('agent/auth-methods')
+    fireEvent.click(screen.getByRole('button', { name: /登录 OpenCode|登录 opencode/ }))
+    expect(onOpenChange).toHaveBeenCalledWith(true)
+    expect(endpoints).toContain('agent/auth-methods')
   })
 })

@@ -64,6 +64,23 @@ export interface AgentView {
    * `unauthenticated`.
    */
   authState?: 'authenticated' | 'unauthenticated'
+  /**
+   * How this agent can be logged out, or absent when it offers no VERIFIED
+   * path (the panel then renders no logout entry at all). `acp` = the agent
+   * declared `agentCapabilities.auth.logout` on a live `initialize`;
+   * `terminal` = its own CLI logout command, run in a visible terminal window
+   * (Windows only, hence absent on other platforms), with `command` being the
+   * exact line the confirm step shows and the host refuses to run anything
+   * but.
+   */
+  logout?: AgentLogoutView
+}
+
+/** The logout entry one agent offers (see {@link AgentView.logout}). */
+export interface AgentLogoutView {
+  kind: 'acp' | 'terminal'
+  /** The exact command line the user confirms (terminal kind only). */
+  command?: string
 }
 
 /**

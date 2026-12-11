@@ -10,7 +10,13 @@
  * `var()` fallback.
  */
 const STYLE = `
-.dwa-root {
+/* The design variables are declared for THREE roots: the settings page, and
+   the two surfaces the shared login panel is mounted into OUTSIDE it (the
+   conversation card's own strip, and the card's banner). Without this the
+   panel's buttons, hints and command block rendered unstyled in the dock —
+   and once the settings page had been opened, every --ntr-* fell back to
+   nothing while the text inherited the banner's error ink. */
+.dwa-root, .dwa-login-strip, .ntr-auth-banner {
   --ntr-gap-1: 4px; --ntr-gap-2: 8px; --ntr-gap-3: 12px; --ntr-gap-4: 16px;
   --ntr-radius: 12px; --ntr-radius-sm: 8px;
   --ntr-font: 13px; --ntr-font-sm: 12px; --ntr-font-xs: 11px;
@@ -28,9 +34,14 @@ const STYLE = `
   --ntr-warn: var(--dsw-alias-state-warn-label, #b45309);
   --ntr-success: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 72%, var(--dsw-alias-label-primary, #111827));
   --ntr-accent: var(--dsw-alias-button-primary-fill, #2563eb);
+}
+.dwa-root {
   width: 100%; max-width: 960px; box-sizing: border-box; margin: 0 auto;
   padding: 28px 32px; min-width: 0; container-type: inline-size; font-size: var(--ntr-font); line-height: 1.55;
 }
+/* The dock banner paints itself in error ink; the login panel below it is a
+   different surface and must not inherit that. */
+.dwa-login-strip { color: var(--dsw-alias-label-primary, #111827); }
 .dwa-root [hidden] { display: none !important; }
 .dwa-root button, .dwa-root input, .dwa-root select, .dwa-root textarea { font-family: inherit; }
 .dwa-root input, .dwa-root textarea { min-width: 0; }
@@ -50,7 +61,8 @@ const STYLE = `
 .dwa-health-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dwa-health-status > span:last-child:not(:nth-child(2)) { padding-left: 12px; border-left: var(--ntr-line); }
 .dwa-back { margin-bottom: 16px; }
-.dwa-root button:focus-visible, .dwa-root input:focus-visible, .dwa-root select:focus-visible, .dwa-root textarea:focus-visible, .dwa-root summary:focus-visible {
+.dwa-root button:focus-visible, .dwa-root input:focus-visible, .dwa-root select:focus-visible, .dwa-root textarea:focus-visible, .dwa-root summary:focus-visible,
+.dwa-login-strip button:focus-visible {
   outline: 2px solid var(--ntr-accent); outline-offset: 2px;
 }
 .dwa-page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
@@ -134,6 +146,25 @@ const STYLE = `
 .dwa-default-badge:focus-visible .dwa-default-badge-rest { visibility: hidden; }
 .dwa-default-badge:hover .dwa-default-badge-hover,
 .dwa-default-badge:focus-visible .dwa-default-badge-hover { visibility: visible; }
+/* The 已登录 badge doubles as the logout entry when the host advertises a
+   verified path (LoginStateBadge): same two-labels-one-cell rule as the
+   默认 badge above, so engaging it can never widen the info line. */
+.dwa-login-badge { border: 0; font-family: inherit; cursor: pointer; display: inline-grid; grid-template-areas: 'label'; align-items: center; justify-items: center; }
+.dwa-login-badge:hover,
+.dwa-login-badge:focus-visible { background: var(--dsw-alias-interactive-bg-hover-danger, #fee2e2); color: var(--ntr-danger); }
+.dwa-login-badge[aria-busy] { opacity: 0.6; cursor: progress; }
+.dwa-login-badge-rest, .dwa-login-badge-hover { grid-area: label; white-space: nowrap; }
+.dwa-login-badge-hover { visibility: hidden; }
+.dwa-login-badge:hover .dwa-login-badge-rest,
+.dwa-login-badge:focus-visible .dwa-login-badge-rest { visibility: hidden; }
+.dwa-login-badge:hover .dwa-login-badge-hover,
+.dwa-login-badge:focus-visible .dwa-login-badge-hover { visibility: visible; }
+/* The logout confirm popover: the ⋯ menu's shell, sized for a sentence. */
+.dwa-logout-menu { min-width: 260px; max-width: 320px; padding: 8px; gap: 6px; }
+.dwa-logout-text { margin: 0; font-size: var(--ntr-font-sm); line-height: 1.5; }
+.dwa-logout-command { display: block; overflow-wrap: anywhere; }
+.dwa-logout-error { margin: 0; font-size: var(--ntr-font-xs); line-height: 1.5; color: var(--ntr-danger); }
+.dwa-logout-actions { display: flex; justify-content: flex-end; gap: 6px; }
 /* The update badge is a button (it expands the update card): strip the
    browser's default button chrome, keep the badge look. */
 .dwa-update-badge { border: 0; font-family: inherit; cursor: pointer; }
@@ -192,13 +223,49 @@ const STYLE = `
 /* The install strip sits between the row and the body: visible in "Add agent"
    too, where the agent row is hidden and the preset is first picked. */
 .dwa-install-strip { padding: 0 16px 12px 68px; }
-/* The login strip is the OPEN branch only: the closed entry (button +
-   observed state) lives in the header actions next to 管理， so a resting
-   row spends no line on it. When open it mirrors the install strip's
-   placement (outside the collapsible body, aligned with the text column).
-   The card variant sits inside the dock banner, full width. */
-.dwa-login-strip { padding: 0 16px 12px 68px; }
-.dwa-login-strip-card { padding: 0; }
+/* ── The login panel (shared by the settings row and the conversation card) ──
+ * The OPEN branch is a bordered panel of its own, aligned with the row's text
+ * column. This bends the page's "cards never nest" grammar on purpose: a
+ * login is a first-run gesture that has to name the agent it belongs to, and
+ * a bare list under the row header read as more row content. The card variant
+ * (.dwa-login-strip-card) is laid out by the dock banner in acp-ui.tsx. */
+.dwa-login-strip-strip {
+  display: flex; flex-direction: column; gap: 12px;
+  margin: 0 16px 12px 68px; padding: 12px;
+  border: var(--ntr-line); border-radius: var(--ntr-radius-sm);
+  background: var(--dsw-alias-bg-layer-2, #f9fafb);
+}
+.dwa-login-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dwa-login-title { font-size: var(--ntr-font); font-weight: 600; color: var(--dsw-alias-label-primary, #111827); }
+.dwa-login-head > .dwa-btn-quiet { margin-left: auto; }
+.dwa-login-method { display: flex; flex-direction: column; gap: 8px; }
+.dwa-login-method + .dwa-login-method { padding-top: 12px; border-top: var(--ntr-line); }
+.dwa-login-method-title {
+  display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
+  font-size: var(--ntr-font); font-weight: 600; color: var(--dsw-alias-label-primary, #111827);
+}
+/* The command is a code surface with the copy key INSIDE it, so a long line
+   scrolls within the block instead of breaking mid-token. */
+.dwa-login-command {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 6px 6px 6px 10px;
+  border: var(--ntr-line); border-radius: var(--ntr-radius-sm);
+  background: var(--dsw-alias-bg-layer-1, #fff);
+}
+.dwa-login-command-text {
+  flex: 1; min-width: 0; margin: 0; overflow-x: auto; white-space: pre;
+  font-family: var(--ds-font-family-code, ui-monospace), SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--ntr-font-sm); line-height: 1.6;
+}
+.dwa-login-command .dwa-btn { flex: none; min-height: 26px; padding: 2px 8px; font-size: var(--ntr-font-xs); }
+.dwa-login-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dwa-login-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dwa-login-note > .dwa-hint { flex: 1 1 260px; }
+.dwa-login-env {
+  font-family: var(--ds-font-family-code, ui-monospace), SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background: var(--dsw-alias-markdown-inline-code, rgba(0, 0, 0, 0.06));
+  border-radius: 4px; padding: 0 3px;
+}
 .dwa-install-log { max-height: 120px; overflow: auto; font-family: monospace; font-size: var(--ntr-font-xs); white-space: pre-wrap; color: var(--ntr-muted); margin: 8px 0 0; }
 .dwa-subsection { min-width: 0; }
 .dwa-form-row { display: flex; gap: var(--ntr-gap-3); margin-bottom: 14px; align-items: stretch; }
@@ -239,7 +306,6 @@ const STYLE = `
 .dwa-add-panel .dwa-agent-row { display: none; }
 .dwa-add-panel .dwa-agent-body { padding: 0 0 24px; }
 .dwa-add-panel .dwa-install-strip { padding: 0 0 12px; }
-.dwa-add-panel .dwa-login-strip { padding: 0 0 12px; }
 .dwa-add-panel .dwa-agent-card { border: 0; }
 .dwa-add-content { padding-top: 10px; }
 .dwa-chip { min-height: 30px; font: inherit; font-size: var(--ntr-font-sm); border: var(--ntr-line); border-radius: 999px; padding: 4px 12px; background: var(--dsw-alias-bg-layer-1, #fff); cursor: pointer; color: inherit; }
@@ -493,7 +559,7 @@ const STYLE = `
      card's inset instead of running to the edge. */
   .dwa-agent-body { padding-left: 16px; }
   .dwa-install-strip { padding-left: 16px; }
-  .dwa-login-strip { padding-left: 16px; }
+  .dwa-login-strip-strip { margin-left: 16px; }
   .dwa-agent-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; }
   .dwa-agent-avatar { width: 32px; height: 32px; }
   .dwa-section-heading { flex-wrap: wrap; }

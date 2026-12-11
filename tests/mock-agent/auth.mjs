@@ -5,6 +5,9 @@
  * the methods, `MOCK_AUTH_FAIL=1` makes `authenticate` refuse; the prompt
  * markers (`AUTHREFUSE` / `AUTHREJECT`) only fire on their marker text, so
  * every other suite keeps byte-identical wire output.
+ *
+ * The logout surface is its own opt-in (`MOCK_AUTH_LOGOUT=1`): the ACP
+ * capability bit plus a handler that refuses under `MOCK_AUTH_LOGOUT_FAIL=1`.
  */
 import { RequestError } from '@agentclientprotocol/sdk'
 
@@ -21,6 +24,20 @@ export function mockAuthMethods(enabled) {
 /** `authenticate` handler body: refuse only under `MOCK_AUTH_FAIL=1`. */
 export function mockAuthenticate(failEnabled) {
   if (failEnabled) throw new Error('mock: authentication refused')
+  return {}
+}
+
+/**
+ * The `agentCapabilities.auth` block, or `undefined` when logout is off. The
+ * measured wire shape (agy 1.5.23) is `logout: {}`.
+ */
+export function mockAuthCapabilities(logoutEnabled) {
+  return logoutEnabled ? { logout: {} } : undefined
+}
+
+/** `logout` handler body: refuse only under `MOCK_AUTH_LOGOUT_FAIL=1`. */
+export function mockLogout(failEnabled) {
+  if (failEnabled) throw new Error('mock: logout refused')
   return {}
 }
 

@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
-// The settings-row login entry: the closed button sits in the header actions
-// next to 管理 (no strip row of its own), the OPEN methods branch hangs below
-// the header outside the collapsible body (a first-run gesture, not an edit),
-// present only for configured agents, probing nothing until 登录 is clicked,
-// showing the terminal command verbatim, and giving the api-key-class method
-// no button at all — the key never passes through this plugin.
+// The settings-row login panel: the closed entry is ONE button in the header
+// actions next to 管理 (the observed state moved to the badge in the row's
+// info line), the OPEN methods branch hangs below the header outside the
+// collapsible body (a first-run gesture, not an edit) as a titled panel of
+// its own, present only for configured agents, probing nothing until 登录 is
+// clicked, showing the terminal command verbatim in a code block, and giving
+// the api-key-class method no button at all — the key never passes through
+// this plugin.
 import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentRow } from '../../src/client/panel/agent-row.tsx'
-import type { DetectedAgentInfo } from '../../src/protocol.ts'
-import { createPanelFixture } from '../panel-fixture.ts'
+import { LoginPanel } from '../../src/client/login-panel.tsx'
+import type { AgentAuthenticateResult, DetectedAgentInfo } from '../../src/protocol.ts'
+import { createPanelFixture, type PanelFixtureOptions } from '../panel-fixture.ts'
 
 afterEach(cleanup)
 
@@ -28,13 +31,13 @@ const CONFIGURED: DetectedAgentInfo = {
   },
 }
 
-async function mount(detected: DetectedAgentInfo = CONFIGURED) {
-  const fixture = createPanelFixture({
-    agents: [{
-      id: 'gemini', title: 'Gemini CLI', command: 'gemini', args: ['--acp'],
-      cwd: '/workspace', allowedCwdRoots: ['/workspace'], env: {},
-    }],
-  })
+const AGENTS = [{
+  id: 'gemini', title: 'Gemini CLI', command: 'gemini', args: ['--acp'],
+  cwd: '/workspace', allowedCwdRoots: ['/workspace'], env: {},
+}]
+
+async function mount(detected: DetectedAgentInfo = CONFIGURED, options: PanelFixtureOptions = {}) {
+  const fixture = createPanelFixture({ agents: AGENTS, ...options })
   await fixture.ready
   render(createElement(AgentRow, {
     detected,
@@ -49,8 +52,30 @@ async function mount(detected: DetectedAgentInfo = CONFIGURED) {
 const click = async (element: HTMLElement) => { await act(async () => { fireEvent.click(element) }) }
 const loginButton = () => screen.getByRole('button', { name: /登录 Gemini CLI/ })
 
-describe('settings-row login strip', () => {
-  it('sits in the header actions next to 管理 (no strip row of its own), outside the body, probing nothing until clicked', async () => {
+describe('the login panel carries the settings stylesheet with it', () => {
+  it('injects the sheet itself, and its design variables cover the dock surfaces', async () => {
+    // MUST stay the first render in this file: `ensureStyle()` injects once
+    // per module instance, so rendering the panel ALONE is what proves the
+    // panel asked for the sheet — the conversation card is mounted outside
+    // `.dwa-root`, where the settings page's stylesheet never reaches.
+    const fixture = createPanelFixture({ agents: AGENTS })
+    await fixture.ready
+    render(createElement(LoginPanel, { acp: fixture.store, agentId: 'gemini', variant: 'card', open: false, onOpenChange: () => {} }))
+    const style = [...document.head.querySelectorAll('style')]
+      .map(node => node.textContent ?? '')
+      .find(text => text.includes('.dwa-login-strip-strip')) ?? ''
+    expect(style).toContain('.dwa-root, .dwa-login-strip, .ntr-auth-banner {')
+    // The panel is its own surface: it must not inherit the banner's error ink.
+    expect(style).toContain('.dwa-login-strip { color: var(--dsw-alias-label-primary')
+    // STYLE is a template literal, so a stray backtick or a `${` splits it
+    // into two halves that are each still valid TypeScript — the loss is
+    // silent. Balanced braces are the cheapest proof the whole sheet is here.
+    expect((style.match(/\{/g) ?? []).length).toBe((style.match(/\}/g) ?? []).length)
+  })
+})
+
+describe('settings-row login panel', () => {
+  it('keeps the entry to one header button, states nothing without evidence, and opens a titled panel below the header', async () => {
     const fixture = await mount()
     const button = loginButton()
     expect(button.closest('.dwa-agent-body')).toBeNull()
@@ -61,14 +86,28 @@ describe('settings-row login strip', () => {
     // header squeezed the agent name to one character per line.
     expect(button.closest('.dwa-agent-summary')).toBeNull()
     expect(screen.getByRole('button', { name: /管理 Gemini CLI/ })).toBeTruthy()
+    // Three actions in the header — 登录 / 管理 / ⋯ — and nothing else: the
+    // observed state used to sit here as a fourth line of text.
+    expect(screen.getByTitle('更多操作')).toBeTruthy()
+    expect(screen.getByTitle('更多操作').closest('.dwa-row-actions')).toBeTruthy()
+    // No login has completed and no prompt has answered, so the info line
+    // carries neither a badge nor the separator that only exists for it.
+    expect(document.querySelector('.dwa-agent-meta .dwa-badge')).toBeNull()
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(false)
+
     await click(button)
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    // The open branch hangs below the header in its own strip row, and the
+    // The open branch hangs below the header in its own panel, and the
     // header entry is gone while it shows (one open state, two renderings:
     // never both — never neither).
-    expect(screen.getByText(/--login/).closest('.dwa-login-strip')).toBeTruthy()
+    const panel = screen.getByText(/--login/).closest('.dwa-login-strip')
+    expect(panel?.className).toContain('dwa-login-strip-strip')
     expect(screen.queryByRole('button', { name: /登录 Gemini CLI/ })).toBeNull()
+    // The head names the agent this panel belongs to; the command is a code
+    // block; the credential note is the panel's footnote.
+    expect(screen.getByText('登录 Gemini CLI', { selector: '.dwa-login-title' })).toBeTruthy()
+    expect(screen.getByText('gemini --acp --login', { selector: '.dwa-login-command-text' })).toBeTruthy()
+    expect(screen.getByText('登录凭据只保存在 agent 自己的配置中。')).toBeTruthy()
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(true)
   })
 
@@ -83,41 +122,136 @@ describe('settings-row login strip', () => {
     })
   })
 
+  it('offers no window button on a host that cannot open one, and keeps it on an older half that never answered', async () => {
+    await mount(CONFIGURED, { authTerminalWindow: false })
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
+    // A button that could only fail is worse than the instruction it replaces.
+    expect(screen.queryByRole('button', { name: /在终端中运行登录/ })).toBeNull()
+    expect(screen.getByText(/这台机器不能自动打开终端窗口/)).toBeTruthy()
+
+    cleanup()
+    // An older host half answers no `terminalWindow` at all: absence must not
+    // read as "cannot open one", or its users lose a working button.
+    await mount(CONFIGURED, { authTerminalWindow: null })
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
+    expect(screen.getByRole('button', { name: /在终端中运行登录/ })).toBeTruthy()
+  })
+
+  it('says the window is open while the login runs, and stops saying it afterwards', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await mount(CONFIGURED, { agentAuthenticateGate: gate })
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
+    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /正在等待终端窗口…/ })).toBeTruthy())
+    expect(screen.getByText(/已打开终端窗口，请在该窗口里完成登录/)).toBeTruthy()
+    // One login at a time: the other method's button is out of reach while
+    // this one waits on a window.
+    expect((screen.getByRole('button', { name: /使用OAuth登录/ }) as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { release() })
+    await waitFor(() => expect(screen.getByRole('button', { name: /在终端中运行登录/ })).toBeTruthy())
+  })
+
+  it('writes its own sentence for each classified failure, and leaves an unclassified one to the host', async () => {
+    const cases: Array<{ answer: AgentAuthenticateResult; button: RegExp; text: RegExp }> = [
+      { answer: { ok: false, methodId: 'terminal-login', error: 'acp: the login command exited with code 7', reason: 'exit-code' }, button: /在终端中运行登录/, text: /登录没有完成：登录命令返回了失败/ },
+      { answer: { ok: false, methodId: 'terminal-login', reason: 'timeout' }, button: /在终端中运行登录/, text: /等待登录窗口超时/ },
+      { answer: { ok: false, methodId: 'terminal-login', reason: 'window-closed' }, button: /在终端中运行登录/, text: /登录窗口已关闭，登录没有完成/ },
+      { answer: { ok: false, methodId: 'terminal-login', reason: 'window-unsupported' }, button: /在终端中运行登录/, text: /没能打开终端窗口/ },
+      { answer: { ok: false, methodId: 'oauth', error: 'agent said no' }, button: /使用OAuth登录/, text: /agent said no/ },
+    ]
+    for (const { answer, button, text } of cases) {
+      cleanup()
+      await mount(CONFIGURED, { agentAuthenticate: answer })
+      await click(loginButton())
+      await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
+      await click(screen.getByRole('button', { name: button }))
+      await waitFor(() => expect(screen.getByText(text)).toBeTruthy())
+    }
+  })
+
+  it('names a refusal in its own words, and leaves an unrecognised one to the host', async () => {
+    await mount(CONFIGURED, {
+      agentAuthenticateError: { code: 'command_changed', message: 'acp: the login command changed since it was shown; review it again' },
+    })
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
+    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await waitFor(() => expect(screen.getByText(/登录命令已变化，请重新打开登录面板/)).toBeTruthy())
+
+    cleanup()
+    // The dispatch layer answers `bad_payload` for a malformed payload too, so
+    // that code must NOT be translated into "the command changed".
+    await mount(CONFIGURED, { agentAuthenticateError: { code: 'bad_payload', message: 'acp: command exceeds 4096 chars' } })
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
+    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await waitFor(() => expect(screen.getByText('acp: command exceeds 4096 chars')).toBeTruthy())
+  })
+
   it('gives the api-key-class method an env-var row and no login button', async () => {
     await mount()
     await click(loginButton())
     await waitFor(() => expect(screen.getByText(/FAKE_API_KEY/)).toBeTruthy())
     expect(screen.queryByRole('button', { name: /使用API key|Log in with API key/ })).toBeNull()
     expect(screen.getByRole('button', { name: /复制变量名/ })).toBeTruthy()
+    // The variable NAME is inline code; the key itself never appears.
+    expect(screen.getByText('FAKE_API_KEY', { selector: 'code.dwa-login-env' })).toBeTruthy()
+  })
+
+  it('says so when the clipboard refuses, and claims 已复制 only after a real write', async () => {
+    await mount()
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
+    const copyButton = screen.getByRole('button', { name: '复制命令' })
+    // jsdom has neither `navigator.clipboard` nor `document.execCommand`, so
+    // the fallback path runs and reports the refusal — the old panel claimed
+    // 已复制 here and the user pasted nothing.
+    await click(copyButton)
+    await waitFor(() => expect(screen.getByText(/复制失败：浏览器拒绝了剪贴板访问/)).toBeTruthy())
+    expect(copyButton.textContent).toBe('复制')
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    try {
+      await click(copyButton)
+      await waitFor(() => expect(copyButton.textContent).toBe('已复制'))
+      expect(writeText).toHaveBeenCalledWith('gemini --acp --login')
+      expect(screen.queryByText(/复制失败/)).toBeNull()
+      // The label resets, so a second copy reads as a fresh one.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1600)) })
+      expect(copyButton.textContent).toBe('复制')
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard')
+    }
   })
 
   it('shows no state line before any login evidence (and no flow narration)', async () => {
     await mount()
-    // No login has completed and no prompt has answered: the strip states
+    // No login has completed and no prompt has answered: the panel states
     // nothing — above all not the old "会先给你看登录方式" narration.
     expect(screen.queryByText(/会先给你看登录方式/)).toBeNull()
     expect(screen.queryByText(/已登录/)).toBeNull()
     expect(screen.queryByText(/未登录/)).toBeNull()
   })
 
-  it('a failed login flips the strip to 未登录', async () => {
-    const fixture = createPanelFixture({
-      agents: [{
-        id: 'gemini', title: 'Gemini CLI', command: 'gemini', args: ['--acp'],
-        cwd: '/workspace', allowedCwdRoots: ['/workspace'], env: {},
-      }],
-      agentAuthenticate: { ok: false, methodId: 'oauth', error: 'acp: login refused' },
+  it('a failed login puts 未登录 in the info line, in the panel\'s own words', async () => {
+    await mount(CONFIGURED, {
+      agentAuthenticate: { ok: false, methodId: 'oauth', error: 'acp: login refused', reason: 'agent-refused' },
     })
-    await fixture.ready
-    render(createElement(AgentRow, {
-      detected: CONFIGURED, acp: fixture.store, isDefault: false, synthesized: false, active: true,
-    }))
     await click(loginButton())
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
     await click(screen.getByRole('button', { name: /使用OAuth登录|Log in with OAuth/ }))
-    await waitFor(() => expect(screen.getByText(/login refused/)).toBeTruthy())
-    await click(screen.getByRole('button', { name: /收起/ }))
-    await waitFor(() => expect(screen.getByText('未登录')).toBeTruthy())
+    // The host classified the cause; the panel writes the sentence and keeps
+    // the agent's own words after it.
+    await waitFor(() => expect(screen.getByText(/agent 拒绝了这次登录：acp: login refused/)).toBeTruthy())
+    await click(screen.getByRole('button', { name: '收起' }))
+    const badge = await screen.findByText('未登录')
+    expect(badge.closest('.dwa-agent-meta')).toBeTruthy()
+    expect(badge.className).toContain('dwa-badge-warn')
   })
 
   it('is absent for an unconfigured preset (nothing to probe)', async () => {
@@ -134,12 +268,7 @@ describe('settings-row login strip', () => {
     // date, wiping the login the user just completed. Mounted through the
     // real section so `detected` flows from the store snapshot like prod.
     const { AcpSettingsSection } = await import('../../src/client/panel.tsx')
-    const fixture = createPanelFixture({
-      agents: [{
-        id: 'gemini', title: 'Gemini CLI', command: 'gemini', args: ['--acp'],
-        cwd: '/workspace', allowedCwdRoots: ['/workspace'], env: {},
-      }],
-    })
+    const fixture = createPanelFixture({ agents: AGENTS })
     await fixture.ready
     render(createElement(AcpSettingsSection, { acp: fixture.store }))
     await click(loginButton())
@@ -149,11 +278,12 @@ describe('settings-row login strip', () => {
       const info = fixture.store.getSnapshot().detectedAgents.find(entry => entry.id === 'gemini')
       expect(info?.currentConfig?.lastAuthAt).toBeTypeOf('number')
     })
-    // Collapse the panel: the entry returns to the header, where the state
-    // reads alongside the button — the login just completed, so it shows
-    // the date beside 已登录 in the header hint.
-    await click(screen.getByRole('button', { name: /收起/ }))
-    await waitFor(() => expect(screen.getByText(/上次登录/)).toBeTruthy())
+    // Collapse the panel: the entry returns to the header and the state now
+    // reads as the badge in the row's info line, tooltip carrying the date.
+    await click(screen.getByRole('button', { name: '收起' }))
+    const badge = await screen.findByText('已登录')
+    expect(badge.closest('.dwa-agent-meta')).toBeTruthy()
+    expect(badge.getAttribute('title')).toMatch(/上次登录/)
     // Still clean: no save warning, no dirty save button enabled by the login.
     expect(screen.queryByText(/与当前会话相关的保存会中断/)).toBeNull()
     // An unrelated edit (title) + save must carry the date through.

@@ -474,6 +474,48 @@ describe('dispatchRpc', () => {
     await expect(dispatchRpc(manager, 'agent/set-default-mode', { defaultMode: 'strict' })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
   })
 
+  it('routes the three auth endpoints through the auth surface and validates the payload first', async () => {
+    const manager = fakeManager()
+    // An older host half has no auth surface at all: every endpoint answers
+    // `unsupported` instead of crashing on a missing method.
+    for (const endpoint of ['agent/auth-methods', 'agent/authenticate', 'agent/auth-logout']) {
+      await expect(dispatchRpc(manager, endpoint, { agentId: 'demo', methodId: 'oauth' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    }
+
+    const calls: Array<[string, unknown]> = []
+    const auth = {
+      authMethods: async (agentId: string) => { calls.push(['methods', agentId]); return { methods: [] } },
+      authenticateAgent: async (agentId: string, methodId: string, command?: string) => {
+        calls.push(['authenticate', { agentId, methodId, command }])
+        return { ok: true as const, methodId }
+      },
+      logoutAgent: async (agentId: string, command?: string) => {
+        calls.push(['logout', { agentId, command }])
+        return { ok: true as const, kind: 'acp' as const }
+      },
+    }
+    const withAuth = { ...manager, auth }
+
+    await expect(dispatchRpc(withAuth, 'agent/auth-logout', { agentId: 'demo' }))
+      .resolves.toEqual({ ok: true, value: { ok: true, kind: 'acp' } })
+    // The confirmed terminal line is forwarded verbatim; the ACP path sends none.
+    await expect(dispatchRpc(withAuth, 'agent/auth-logout', { agentId: 'demo', command: 'opencode auth logout' }))
+      .resolves.toMatchObject({ ok: true })
+    expect(calls).toEqual([
+      ['logout', { agentId: 'demo', command: undefined }],
+      ['logout', { agentId: 'demo', command: 'opencode auth logout' }],
+    ])
+
+    // Shape failures never reach the surface: an absent / oversized id, and an
+    // oversized command line.
+    for (const payload of [{}, { agentId: 7 }, { agentId: 'x'.repeat(65) }, { agentId: 'demo', command: 'y'.repeat(4097) }]) {
+      await expect(dispatchRpc(withAuth, 'agent/auth-logout', payload))
+        .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    }
+    expect(calls).toHaveLength(2)
+  })
+
   it('routes session/chat-fork-adopt to the manager and normalizes a bad payload', async () => {
     // The second half of a branched conversation: the browser names the DSH
     // child the host fork built and the parent to fork from — the manager owns

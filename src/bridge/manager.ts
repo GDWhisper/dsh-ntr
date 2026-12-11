@@ -8,7 +8,7 @@ import type {
   RosterPresetRow,
 } from '../impl.ts'
 import type {
-  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
+  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
@@ -126,8 +126,8 @@ export class BridgeManager {
   private readonly registry: SessionRegistryService
   /** Agent-definition administration + the save gate (see `AgentAdminService`): the delete tombstones, the delete / save generations and the `save/*` gate state machine; the registry (`defsMap`) and the bridge table stay here and reach the service as host callbacks. */
   private readonly admin: AgentAdminService
-  /** The login surface (see `AuthService`): `agent/auth-methods` / `agent/authenticate`, its method cache and the `lastAuthAt` record. */
-  private readonly auth: AuthService
+  /** The login surface (see `AuthService`): `agent/auth-methods` / `agent/authenticate` / `agent/auth-logout`, its method + logout-capability caches and the `lastAuthAt` record. Public because `dispatchRpc` reads the three RPC entry points straight off it. */
+  readonly auth: AuthService
   /** Archive-release cluster (see `ArchiveReleaseService`); its entry points stay on the manager. */
   private readonly archive: ArchiveReleaseService
   /**
@@ -373,6 +373,7 @@ export class BridgeManager {
       // Same lazy-closure pattern as the catalog's seam above (the registry
       // is built before `this.auth`; views only stamp state after that).
       authStateOf: agentId => this.auth.authStateOf(agentId),
+      logoutOf: def => this.auth.logoutViewOf(def),
     })
     // The `/acp` RPC face (see `BridgeRpcService`) needs the process table,
     // the turn-stream index, the session records and the stalled-turn reclaim
@@ -1175,16 +1176,6 @@ export class BridgeManager {
   /** Probe a throwaway process built from raw form values. */
   async testAgent(def: AcpAgentDef): Promise<AgentTestResult> {
     return this.admin.testAgent(def)
-  }
-
-  /** The agent's advertised login methods (`agent/auth-methods`). */
-  async authMethods(agentId: string): Promise<AgentAuthMethodsResult> {
-    return this.auth.authMethods(agentId)
-  }
-
-  /** Run one login method (`agent/authenticate`): agent-kind call or terminal window. */
-  async authenticateAgent(agentId: string, methodId: string, expectedCommand?: string): Promise<AgentAuthenticateResult> {
-    return this.auth.authenticate(agentId, methodId, expectedCommand)
   }
 
   // ---- /acp RPC face (owned by `BridgeRpcService`) ----

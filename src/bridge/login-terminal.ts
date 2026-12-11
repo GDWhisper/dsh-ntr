@@ -59,6 +59,12 @@ export interface LoginWindowResult {
   exitCode: number
   /** Absolute path of the result file the wrapper appended to (already read). */
   resultFile: string
+  /**
+   * True only when the host's own wait budget elapsed and it killed the tree.
+   * Without it `-1` would mean two different things: the timeout, and a
+   * window that ended without ever reporting a status (the user closed it).
+   */
+  timedOut: boolean
 }
 
 /** cmd.exe metacharacters that force quoting (same rule as `process.ts`). */
@@ -159,7 +165,7 @@ function awaitLoginWindow(child: ChildProcess, resultFile: string): Promise<Logi
         child.kill('SIGKILL')
       } catch { /* already gone */ }
       cleanup()
-      resolvePromise({ exitCode: -1, resultFile })
+      resolvePromise({ exitCode: -1, resultFile, timedOut: true })
     }, LOGIN_WINDOW_TIMEOUT_MS)
     timer.unref?.()
     child.on('error', (error) => {
@@ -178,7 +184,7 @@ function awaitLoginWindow(child: ChildProcess, resultFile: string): Promise<Logi
         parsed = parseLoginResultFile(readFileSync(resultFile, 'utf8'))
       } catch { /* no marker: fall back to the wrapper's own code */ }
       cleanup()
-      resolvePromise({ exitCode: parsed ?? code ?? -1, resultFile })
+      resolvePromise({ exitCode: parsed ?? code ?? -1, resultFile, timedOut: false })
     })
   })
 }

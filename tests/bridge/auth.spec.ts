@@ -126,7 +126,7 @@ describe('agent/auth-methods probes behind the click and caches', () => {
   it('cold-probes the advertised methods, classifies them, and keeps env values off the wire', async () => {
     const { manager } = makeBoot('auth-cold')
     try {
-      const result = await rpc<{ methods: Array<Record<string, unknown>> }>(manager, 'agent/auth-methods', { agentId: 'auth-cold' })
+      const result = await rpc<{ methods: Array<Record<string, unknown>>; terminalWindow?: boolean }>(manager, 'agent/auth-methods', { agentId: 'auth-cold' })
       expect(result.methods).toHaveLength(3)
       const byId = new Map(result.methods.map(m => [m.id as string, m]))
       expect(byId.get('terminal-login')).toMatchObject({ kind: 'terminal', args: ['--terminal-login'] })
@@ -138,6 +138,8 @@ describe('agent/auth-methods probes behind the click and caches', () => {
       expect(apiKey.envVar).toBe('MOCK_API_KEY')
       // env VALUES never serialize: only names cross the wire.
       for (const method of result.methods) expect(method.envValues).toBeUndefined()
+      // The window capability is a fact about THIS host process, not the agent.
+      expect(result.terminalWindow).toBe(process.platform === 'win32')
       // The method cache is served without another spawn: a second read is
       // the cached answer (the probe bridge was released after the first).
       const again = await rpc<{ methods: unknown[] }>(manager, 'agent/auth-methods', { agentId: 'auth-cold' })
@@ -199,7 +201,10 @@ describe('agent/authenticate', () => {
         command: 'node something-else --terminal-login',
       })
       expect(result.ok).toBe(false)
-      if (!result.ok) expect(result.error.code).toBe('bad_payload')
+      // Its own code, not `bad_payload`: the dispatch layer answers
+      // `bad_payload` for a malformed payload too, and the panel has to tell
+      // the two refusals apart.
+      if (!result.ok) expect(result.error.code).toBe('command_changed')
     } finally {
       await manager.shutdownAll()
     }
@@ -213,7 +218,7 @@ describe('agent/authenticate', () => {
         methodId: 'terminal-login',
       })
       expect(result.ok).toBe(false)
-      if (!result.ok) expect(result.error.code).toBe('bad_payload')
+      if (!result.ok) expect(result.error.code).toBe('command_changed')
       const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-nocmd')
       expect(def?.lastAuthAt).toBeUndefined()
     } finally {
@@ -224,12 +229,14 @@ describe('agent/authenticate', () => {
   it('surfaces an agent refusal as ok:false without recording a login', async () => {
     const { manager, events } = makeBoot('auth-fail', { MOCK_AUTH_FAIL: '1' })
     try {
-      const result = await rpc<{ ok: boolean; error?: string }>(manager, 'agent/authenticate', { agentId: 'auth-fail', methodId: 'oauth' })
+      const result = await rpc<{ ok: boolean; error?: string; reason?: string }>(manager, 'agent/authenticate', { agentId: 'auth-fail', methodId: 'oauth' })
       expect(result.ok).toBe(false)
       // A plain agent-side throw arrives as the SDK's generic "Internal
       // error" — the assertion pins that the refusal SURFACES (not swallowed
       // as success), not the agent's wording.
       expect(result.error).toBeTruthy()
+      // The cause is a value, so the panel writes its own sentence for it.
+      expect(result.reason).toBe('agent-refused')
       const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-fail')
       expect(def?.lastAuthAt).toBeUndefined()
       // A failed login is evidence too: the strip now says 未登录， not nothing.

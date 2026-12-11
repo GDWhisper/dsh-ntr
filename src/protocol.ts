@@ -42,6 +42,7 @@ export type {
   AcpPresetStatus,
   AcpReleaseCause,
   ActiveTurnView,
+  AgentLogoutView,
   AgentProcessState,
   AgentRefusalDetail,
   AgentView,
@@ -116,7 +117,10 @@ export {
 } from './protocol/elicitation.ts'
 
 export type {
+  AgentAuthenticateReason,
   AgentAuthenticateResult,
+  AgentAuthLogoutReason,
+  AgentAuthLogoutResult,
   AgentAuthMethodsResult,
   AgentAuthMethodView,
   AgentDetectResult,
