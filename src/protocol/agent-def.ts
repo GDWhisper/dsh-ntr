@@ -227,18 +227,35 @@ export interface AcpAgentDef {
   lastAuthMethodId?: string
 }
 
+/**
+ * The CONFIGURED program's bare name — last path segment, lowercased, without
+ * a Windows executable suffix.
+ *
+ * WHY IT IS THE KEY for everything per-vendor: which command line a definition
+ * really launches is what decides the vendor's own behaviour, while the agent
+ * ID is user-editable. Renaming a preset must not silently change what a table
+ * claims about the binary, and an unrelated binary that happens to carry a
+ * vendor name is exactly the case a program-name match is meant to catch.
+ *
+ * It lives here, in the shared pure bucket, because BOTH halves key on it: the
+ * host's login-probe / logout / region / auth-method tables
+ * (`src/bridge/`) and the browser's login-panel wording table
+ * (`src/client/login-method-text.ts`). Hand-copying it into the browser would
+ * let the two drift apart, which is the one thing a key must never do.
+ */
+export function configuredProgramKey(command: string): string {
+  const program = command.split(/[\\/]/).at(-1) ?? command
+  return program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
+}
+
 /** Whether a command+args tuple launches Antigravity's ACP server (`agy acp`). */
 export function isAntigravityCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): boolean {
-  const program = def.command.split(/[\\/]/).at(-1) ?? def.command
-  const bare = program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
-  return bare === 'agy' && (def.args ?? []).includes('acp')
+  return configuredProgramKey(def.command) === 'agy' && (def.args ?? []).includes('acp')
 }
 
 /** Whether a command+args tuple launches OpenCode's ACP server (`opencode acp`). */
 export function isOpenCodeCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): boolean {
-  const program = def.command.split(/[\\/]/).at(-1) ?? def.command
-  const bare = program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
-  return bare === 'opencode' && (def.args ?? []).includes('acp')
+  return configuredProgramKey(def.command) === 'opencode' && (def.args ?? []).includes('acp')
 }
 
 /**
@@ -255,8 +272,7 @@ export function isOpenCodeCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): b
  * short alias would otherwise get the old behaviour back.
  */
 export function isCodeBuddyCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): boolean {
-  const program = def.command.split(/[\\/]/).at(-1) ?? def.command
-  const bare = program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
+  const bare = configuredProgramKey(def.command)
   return (bare === 'codebuddy' || bare === 'cbc') && (def.args ?? []).includes('--acp')
 }
 

@@ -159,3 +159,36 @@
 - **确认的路径必须还是那条路径**（独立复核后补）：带着已确认的终端行、但宿主发现该 agent 现在宣告 ACP logout 时一律 `command_changed` 拒绝，绝不静默改走另一条路。
 - **RPC 面形状**：`AcpManager` 上是结构化的 `auth?: AcpAuthSurface`（`authMethods` / `authenticateAgent` / `logoutAgent`），不是单个可选方法；客户端 `logoutAgent` 返回 `{ ok, error? }`（协议类型仍严格带 `kind`）。
 - **文件行数**：`manager.ts` / `store.ts` / `agent-bridge.ts` 在 HEAD 上已到「基线 + 30」硬上限，本阶段**不得**给前两者加净有效行——`authMethods()` / `authenticateAgent()` 两个薄包装移进 `AuthService`，`MAX_BLOCKS` + `trimBlocks` 迁到 `src/client/store/blocks.ts`。
+
+### 7.3 方法措辞归插件（中英混排修正）
+
+**症状**：面板本身已中文化，但 `initialize.authMethods` 的 `name` / `description` 是厂商英文原话，面板却用中文模板去包它——按钮读成「使用 Log in with Google登录」，行标题是「Log in with Google · Log in with your Google account」。中英都不是。
+
+**决定**：措辞表放在浏览器侧 `src/client/login-method-text.ts`（`loginMethodText`），键 = **已配置程序**（`configuredProgramKey`，与宿主 `auth-facts.ts` / `login-probe.ts` / `logout-recipe.ts` / `region-probe.ts` 各表同一个纯函数，现定义在 `src/protocol/agent-def.ts`）+ 方法 id（小写）。**不做运行时翻译**：没有表的程序保留 agent 原话（名字、说明），按钮就用名字本身——插件的中文句子绝不夹英文，`使用…登录` 模板已删。表与 `versioned` 无关：`versioned` 只决定版本分组。
+
+只读 `initialize` 实测（不建会话、不发 prompt）：
+
+| 程序 | 版本 | 方法 id → 厂商 `name` |
+|---|---|---|
+| `agy` | 1.5.23 | `oauth-personal` → Log in with Google；`oauth-business` → Log in with Gemini Enterprise；`gemini-api-key` → Gemini API key；`agent-platform` → Gemini Enterprise Agent Platform；`terminal-login`（terminal，`--login`）→ Log in from the terminal |
+| `codebuddy` / `cbc` | 既有记录 2.190.0（本次复跑的 `cbc` 未报版本，四条 id 与 `name` 完全相同） | `iOA` / `external` / `internal` / `selfhosted`（硬编码四条，`description: null`） |
+| `opencode` | 2.5.1 | `opencode-login`（terminal，`--login`）→ Login with opencode |
+| `qodercli` | 1.1.97 | `qodercli-login-terminal`（terminal，`login`）→ Login with qodercli |
+| `qoderclicn` | 1.1.97 | **`qoderclicn-login-terminal`**（id 带自己的程序名，不共用 `qodercli` 的 id）→ Login with qoderclicn |
+| `qwen` | 1.0.0-preview | 空数组（没有登录方式） |
+
+厂商 `description` 里被我们**翻译**的那几句（逐字来自同一次握手，`agy`）：
+
+- `oauth-personal`：Log in with your Google account
+- `oauth-business`：Log in with your Gemini Enterprise account
+- `gemini-api-key`：Use an API key with Gemini Developer API
+- `agent-platform`：Use Gemini Enterprise Agent Platform (formerly Vertex AI) with Application Default Credentials
+  - 这一条的「（原 Vertex AI）」是从厂商 `description` 里取来的，放在**名字**上（平台改过名，挂在说明里会被读成登录机制的历史）；其余字句仍按上面的方式翻译。
+- `terminal-login`：Log in with your Google account by pasting a code in a terminal; works over SSH
+
+其余两类说明**不是翻译，是我们自己写的**，理由记在这里：
+
+- `codebuddy` 四条 `description` 是 `null`，中文说明（「使用微信账号登录」等）由我们补。
+- `opencode` / `qodercli` / `qoderclicn` 的说明是「在终端运行某条命令」，**不翻译**：它们点名的命令（`opencode auth login` / `qodercli login`）与面板实际展示并运行的组合行不是同一条（组合行 = 已配置调用 + method `args`，如 `opencode acp --login` / `qodercli --acp login`），摆在代码块上方会让人复制错命令。这三行只留名字，命令、按钮和旁注面板自己已经说清。
+- `gemini` / `omp` / `grok` 也实测但本表**未收**（不收就原样显示，加表只改 `login-method-text.ts` 一个文件）：`gemini` 0.73.0 → `oauth-personal`（Log in with Google）/ `gemini-api-key`（Gemini API key）/ `vertex-ai`（Vertex AI）/ `gateway`（AI API Gateway）；`omp` 19.1.1 → `agent`（Use existing local credentials）/ `terminal`（Set up omp in terminal）；`grok` → `xai.api_key` / `grok.com`（Grok）。
+

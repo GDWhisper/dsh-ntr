@@ -34,6 +34,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 
+import { configuredProgramKey } from '../protocol.ts'
 import { childEnv } from '../impl.ts'
 import { findExecutable, killProcessTree, trackAgentChild, windowsShimLaunch } from './process.ts'
 
@@ -84,17 +85,6 @@ const OPENCODE_AUTH_LIST: LoginProbeSpec = {
       .some(line => line.trim().split(/\s+/).at(-1) === 'stored')
     return hasStored ? 'authenticated' : 'unauthenticated'
   },
-}
-
-/**
- * The CONFIGURED program's bare name — last path segment, lowercased, without
- * a Windows executable suffix. Both this module and `logout-recipe.ts` key
- * their tables on it, so a renamed preset still matches and an unrelated
- * binary never inherits a recipe.
- */
-export function configuredProgramKey(command: string): string {
-  const program = command.split(/[\\/]/).at(-1) ?? command
-  return program.toLowerCase().replace(/\.(exe|cmd|bat)$/, '')
 }
 
 /**

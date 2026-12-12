@@ -39,11 +39,13 @@
  * labelling it.
  *
  * WHY THE TABLE IS KEYED ON THE CONFIGURED PROGRAM NAME (`configuredProgramKey`,
- * shared with `login-probe.ts` / `logout-recipe.ts`) and not on the agent id:
- * ids are user-editable and renaming a preset must not silently change what the
- * login panel offers, while an unrelated binary that happens to be called
- * `codebuddy` is exactly the case a program-name match is meant to catch (both
- * `codebuddy` and the `cbc` alias point at ONE table — the same two-name rule
+ * the shared pure primitive in `src/protocol/agent-def.ts` — the same key the
+ * login probe, the logout recipes, the region probe and the browser's login
+ * wording table use) and not on the agent id: ids are user-editable and
+ * renaming a preset must not silently change what the login panel offers,
+ * while an unrelated binary that happens to be called `codebuddy` is exactly
+ * the case a program-name match is meant to catch (both `codebuddy` and the
+ * `cbc` alias point at ONE table — the same two-name rule
  * `isCodeBuddyCommand` follows).
  *
  * WHY `selfhosted` IS DELIBERATELY NOT CLASSIFIED: an enterprise domain is a
@@ -54,8 +56,7 @@
  */
 
 import { quoteCommandToken } from '../impl.ts'
-import type { AcpAuthRegion, AgentAuthMethodView } from '../protocol.ts'
-import { configuredProgramKey } from './login-probe.ts'
+import { configuredProgramKey, type AcpAuthRegion, type AgentAuthMethodView } from '../protocol.ts'
 
 /** The raw `initialize.authMethods` entry shape (SDK types, kept structural). */
 export interface RawAuthMethod {
@@ -158,6 +159,20 @@ const AUTH_METHOD_REGIONS_BY_PROGRAM: Record<string, Record<string, AcpAuthRegio
 }
 
 /**
+ * The region table for this agent's program, or `undefined` when nobody
+ * measured it. OWN-PROPERTY lookups on both halves: the program key comes from
+ * the user's configured command and the method id from the agent's
+ * `initialize`, so a plain `table[key]` would answer `__proto__` /
+ * `constructor` with something inherited — neither "classified" nor
+ * "unclassified". A miss must always mean "no evidence".
+ */
+function regionTableOf(def: { command: string } | undefined): Record<string, AcpAuthRegion> | undefined {
+  if (def === undefined) return undefined
+  const program = configuredProgramKey(def.command)
+  return Object.hasOwn(AUTH_METHOD_REGIONS_BY_PROGRAM, program) ? AUTH_METHOD_REGIONS_BY_PROGRAM[program] : undefined
+}
+
+/**
  * Which release one advertised method signs into, or `undefined` when nobody
  * measured it (`selfhosted`, every agent without a table, an unknown id).
  *
@@ -169,10 +184,9 @@ export function authMethodRegionOf(
   def: { command: string } | undefined,
   methodId: string,
 ): AcpAuthRegion | undefined {
-  if (def === undefined) return undefined
-  const table = AUTH_METHOD_REGIONS_BY_PROGRAM[configuredProgramKey(def.command)]
-  if (table === undefined) return undefined
-  return table[methodId.toLowerCase()]
+  const table = regionTableOf(def)
+  const id = methodId.toLowerCase()
+  return table !== undefined && Object.hasOwn(table, id) ? table[id] : undefined
 }
 
 /**
@@ -208,8 +222,7 @@ export function regionOfServiceRelease(value: string | undefined): AcpAuthRegion
  * get NO version selector, because offering one would group methods by a guess.
  */
 export function authMethodRegionsVersioned(def: { command: string } | undefined): boolean {
-  if (def === undefined) return false
-  return AUTH_METHOD_REGIONS_BY_PROGRAM[configuredProgramKey(def.command)] !== undefined
+  return regionTableOf(def) !== undefined
 }
 
 /** String list coercion for untyped wire fields (non-strings dropped). */

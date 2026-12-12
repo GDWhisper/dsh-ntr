@@ -15,12 +15,14 @@
  * but never the thing they stumble into.
  *
  * What is NOT here: no method row markup (the panel renders those, so the two
- * groups cannot drift into two different-looking lists) and no state beyond the
- * fold's own open/closed bit, which resets whenever the release changes.
+ * groups cannot drift into two different-looking lists), no method WORDING
+ * (that is `login-method-text.ts`, keyed on the program and independent of any
+ * release grouping), and no state beyond the fold's own open/closed bit, which
+ * resets whenever the release changes.
  */
 
 import { useId, useState, type ReactNode } from 'react'
-import type { AcpAuthRegion, AgentAuthMethodView } from '../protocol.ts'
+import type { AcpAuthRegion } from '../protocol.ts'
 import type { AcpStore } from './store.ts'
 
 /** `''` is the "follow" option's value: the host stores no key for it. */
@@ -38,65 +40,6 @@ export function regionLabel(acp: AcpStore, region: AcpAuthRegion): string {
   return region === 'cn'
     ? acp.label('国内版（微信 · iOA）', 'Mainland (WeChat · iOA)')
     : acp.label('国际版（Google · GitHub）', 'International (Google · GitHub)')
-}
-
-interface CodebuddyMethodText {
-  name: string
-  description: string
-  action: string
-}
-
-/**
- * CodeBuddy's four hard-coded methods, in the UI's own words. The ids are
- * protocol tokens (`internal` / `external` / `iOA` / `selfhosted`) and the
- * agent's own names are English sentences ("Login with WeChat"); neither
- * belongs raw in a Chinese panel.
- */
-const CODEBUDDY_METHOD_TEXT: Record<string, { zh: CodebuddyMethodText; en: CodebuddyMethodText }> = {
-  internal: {
-    zh: { name: '国内版（微信）', description: '使用微信账号登录', action: '使用微信登录' },
-    en: { name: 'Mainland (WeChat)', description: 'Sign in with WeChat', action: 'Sign in with WeChat' },
-  },
-  external: {
-    zh: { name: '国际版（Google / GitHub）', description: '使用 Google 或 GitHub 账号登录', action: '使用 Google / GitHub 登录' },
-    en: { name: 'International (Google / GitHub)', description: 'Sign in with Google or GitHub', action: 'Sign in with Google or GitHub' },
-  },
-  ioa: {
-    zh: { name: 'iOA 企业版', description: '使用 iOA 企业账号登录', action: '使用 iOA 登录' },
-    en: { name: 'iOA enterprise', description: 'Sign in with an iOA enterprise account', action: 'Sign in with iOA' },
-  },
-  selfhosted: {
-    zh: { name: '自建部署', description: '连接企业自建服务', action: '登录自建部署' },
-    en: { name: 'Self-hosted', description: 'Connect to a self-hosted service', action: 'Sign in to self-hosted' },
-  },
-}
-
-/** One method row's user-facing words. */
-export interface LoginMethodText {
-  name: string
-  description?: string
-  action: string
-}
-
-/**
- * The method row's label. Only agents with measured release classifications
- * (`versioned`, i.e. CodeBuddy today) get the mapped words; every other agent
- * keeps the name it advertised — this is not a general translation layer.
- */
-export function loginMethodText(acp: AcpStore, method: AgentAuthMethodView, versioned: boolean): LoginMethodText {
-  const entry = versioned ? CODEBUDDY_METHOD_TEXT[method.id.toLowerCase()] : undefined
-  if (entry !== undefined) {
-    return {
-      name: acp.label(entry.zh.name, entry.en.name),
-      description: acp.label(entry.zh.description, entry.en.description),
-      action: acp.label(entry.zh.action, entry.en.action),
-    }
-  }
-  return {
-    name: method.name,
-    ...(method.description === undefined ? {} : { description: method.description }),
-    action: acp.label(`使用${method.name}登录`, `Log in with ${method.name}`),
-  }
 }
 
 /**

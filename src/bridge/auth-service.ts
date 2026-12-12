@@ -45,7 +45,7 @@
  */
 
 import { AcpError } from '../impl.ts'
-import type { AcpAuthRegion, AgentAuthenticateReason, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodView, AgentAuthMethodsResult, AgentLogoutView } from '../protocol.ts'
+import { configuredProgramKey, type AcpAuthRegion, type AgentAuthenticateReason, type AgentAuthenticateResult, type AgentAuthLogoutResult, type AgentAuthMethodView, type AgentAuthMethodsResult, type AgentLogoutView } from '../protocol.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import {
   authMethodRegionsVersioned,
@@ -58,7 +58,7 @@ import { describeError } from './errors.ts'
 import { bridgeKey } from './identity.ts'
 import { codebuddyAuthStateFrom } from './codebuddy-auth.ts'
 import type { AgentRequest } from './codebuddy-ask.ts'
-import { configuredProgramKey, probeExternalLoginState, loginProbeSpecOf, type LoginProbeDef } from './login-probe.ts'
+import { probeExternalLoginState, loginProbeSpecOf, type LoginProbeDef } from './login-probe.ts'
 import { runLoginInWindow, type LoginWindowOptions, type LoginWindowResult } from './login-terminal.ts'
 import { displayLogoutCommand, logoutCommandParts, logoutRecipeOf } from './logout-recipe.ts'
 import { detectCodebuddyRegion } from './region-probe.ts'

@@ -51,9 +51,12 @@ async function mount(detected: DetectedAgentInfo = CONFIGURED, options: PanelFix
 }
 
 const click = async (element: HTMLElement) => { await act(async () => { fireEvent.click(element) }) }
-/** Open the row (管理) and enter its「登录」tab — the gesture that probes. */
-const openLogin = async () => {
-  await click(screen.getByRole('button', { name: /管理 Gemini CLI/ }))
+/**
+ * Open the row (管理) and enter its「登录」tab — the gesture that probes.
+ * `title` names the row; the tab itself is the same button for every agent.
+ */
+const openLogin = async (title = 'Gemini CLI') => {
+  await click(screen.getByRole('button', { name: new RegExp(`管理 ${title}`) }))
   await click(screen.getByRole('button', { name: '登录' }))
 }
 
@@ -304,8 +307,9 @@ describe('settings-row login panel', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /正在等待终端窗口…/ })).toBeTruthy())
     expect(screen.getByText(/已打开终端窗口，请在该窗口里完成登录/)).toBeTruthy()
     // One login at a time: the other method's button is out of reach while
-    // this one waits on a window.
-    expect((screen.getByRole('button', { name: /使用OAuth登录/ }) as HTMLButtonElement).disabled).toBe(true)
+    // this one waits on a window. The label is the agent's own name, never a
+    // sentence of ours with an English method spliced into it.
+    expect((screen.getByRole('button', { name: 'OAuth' }) as HTMLButtonElement).disabled).toBe(true)
     await act(async () => { release() })
     await waitFor(() => expect(screen.getByRole('button', { name: /在终端中运行登录/ })).toBeTruthy())
   })
@@ -316,7 +320,7 @@ describe('settings-row login panel', () => {
       { answer: { ok: false, methodId: 'terminal-login', reason: 'timeout' }, button: /在终端中运行登录/, text: /等待登录窗口超时/ },
       { answer: { ok: false, methodId: 'terminal-login', reason: 'window-closed' }, button: /在终端中运行登录/, text: /登录窗口已关闭，登录没有完成/ },
       { answer: { ok: false, methodId: 'terminal-login', reason: 'window-unsupported' }, button: /在终端中运行登录/, text: /没能打开终端窗口/ },
-      { answer: { ok: false, methodId: 'oauth', error: 'agent said no' }, button: /使用OAuth登录/, text: /agent said no/ },
+      { answer: { ok: false, methodId: 'oauth', error: 'agent said no' }, button: /^OAuth$/, text: /agent said no/ },
     ]
     for (const { answer, button, text } of cases) {
       cleanup()
@@ -351,7 +355,7 @@ describe('settings-row login panel', () => {
     await mount()
     await openLogin()
     await waitFor(() => expect(screen.getByText(/FAKE_API_KEY/)).toBeTruthy())
-    expect(screen.queryByRole('button', { name: /使用API key|Log in with API key/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'API key' })).toBeNull()
     expect(screen.getByRole('button', { name: /复制变量名/ })).toBeTruthy()
     // The variable NAME is inline code; the key itself never appears.
     expect(screen.getByText('FAKE_API_KEY', { selector: 'code.dwa-login-env' })).toBeTruthy()
@@ -401,7 +405,7 @@ describe('settings-row login panel', () => {
     })
     await openLogin()
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    await click(screen.getByRole('button', { name: /使用OAuth登录|Log in with OAuth/ }))
+    await click(screen.getByRole('button', { name: 'OAuth' }))
     // The host classified the cause; the panel writes the sentence and keeps
     // the agent's own words after it.
     await waitFor(() => expect(screen.getByText(/agent 拒绝了这次登录：acp: login refused/)).toBeTruthy())
@@ -484,6 +488,10 @@ describe('settings-row login panel', () => {
 // into different service releases, and none of them says which release the
 // machine is on. Clicking the other one logs the user out first, so the panel
 // groups instead of merely labelling.
+//
+// The row keeps its Gemini CLI display name on purpose: the wording table keys
+// on the CONFIGURED PROGRAM (what `get-command` would run), not on the name or
+// the agent id — renaming an entry must not change which words it gets.
 const VERSIONED_METHODS: import('../../src/protocol.ts').AgentAuthMethodView[] = [
   { id: 'external', name: 'Login with Google/Github', kind: 'agent', region: 'intl' },
   { id: 'internal', name: 'Login with WeChat', kind: 'agent', region: 'cn' },
@@ -493,7 +501,8 @@ const VERSIONED_METHODS: import('../../src/protocol.ts').AgentAuthMethodView[] =
 ]
 
 async function mountVersioned(region: 'cn' | 'intl' | undefined, detectedRegion?: 'cn' | 'intl') {
-  const agentDef = { ...AGENTS[0], ...(region === undefined ? {} : { region }) }
+  const program = { command: 'codebuddy', args: ['--acp'] }
+  const agentDef = { ...AGENTS[0], ...program, ...(region === undefined ? {} : { region }) }
   const fixture = createPanelFixture({
     agents: [agentDef],
     authMethods: VERSIONED_METHODS,
@@ -503,7 +512,7 @@ async function mountVersioned(region: 'cn' | 'intl' | undefined, detectedRegion?
   await fixture.ready
   const detected: DetectedAgentInfo = {
     ...CONFIGURED,
-    currentConfig: { ...CONFIGURED.currentConfig!, ...(region === undefined ? {} : { region }) },
+    currentConfig: { ...CONFIGURED.currentConfig!, ...program, ...(region === undefined ? {} : { region }) },
   }
   render(createElement(AgentRow, { detected, acp: fixture.store, isDefault: false, synthesized: false, active: true }))
   return fixture
@@ -622,7 +631,9 @@ describe('the login panel groups methods by the agent\'s service release', () =>
 
   it('the conversation card groups by the detected release but shows no selector', async () => {
     const fixture = createPanelFixture({
-      agents: [AGENTS[0]],
+      // Same deliberate split as `mountVersioned`: the row is a Gemini CLI
+      // entry, the configured PROGRAM is the measured codebuddy one.
+      agents: [{ ...AGENTS[0], command: 'codebuddy', args: ['--acp'] }],
       authMethods: VERSIONED_METHODS,
       agentAuthMethodsVersioned: true,
       agentAuthMethodsDetectedRegion: 'cn',
@@ -649,7 +660,7 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
   })
 
-  it('does not translate an agent the host has not measured', async () => {
+  it('keeps an agent without a wording table\'s own words, and never splices them into ours', async () => {
     const fixture = createPanelFixture({
       agents: [AGENTS[0]],
       authMethods: VERSIONED_METHODS,
@@ -658,10 +669,64 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     const detected: DetectedAgentInfo = { ...CONFIGURED, currentConfig: { ...CONFIGURED.currentConfig! } }
     render(createElement(AgentRow, { detected, acp: fixture.store, isDefault: false, synthesized: false, active: true }))
     await openLogin()
-    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
-    // Only a host that measured the program may rewrite the names; an
-    // unmeasured agent keeps the English it advertised.
+    // An unmeasured program keeps exactly what it advertised — the name, the
+    // description, and the name again as the button. The old panel glued it
+    // into a Chinese sentence ("使用Login with WeChat登录"), which is neither
+    // language; our chrome must stay monolingual instead.
+    expect(screen.getByRole('button', { name: 'Login with WeChat' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /使用Login with WeChat登录/ })).toBeNull()
     expect(screen.queryByText('国内版（微信）')).toBeNull()
-    expect(screen.getByRole('button', { name: '使用Login with WeChat登录' })).toBeTruthy()
+  })
+})
+
+// The reported defect, verbatim: inside a Chinese panel, `agy`'s rows read
+// "Log in with Google · Log in with your Google account" and the buttons were
+// built by wrapping those English sentences in a Chinese template
+// ("使用 Log in with Google登录"). A program with a wording entry
+// (`src/client/login-method-text.ts`) gets the panel's own words instead.
+const AGY_AGENTS = [{
+  id: 'agy', title: 'Antigravity CLI', command: 'agy', args: ['acp', '--dangerously-skip-permissions'],
+  cwd: '/workspace', allowedCwdRoots: ['/workspace'], env: {},
+}]
+const AGY_METHODS: import('../../src/protocol.ts').AgentAuthMethodView[] = [
+  { id: 'oauth-personal', name: 'Log in with Google', description: 'Log in with your Google account', kind: 'agent' },
+  { id: 'gemini-api-key', name: 'Gemini API key', description: 'Use an API key with Gemini Developer API', kind: 'agent', apiKeyClass: true },
+  {
+    id: 'terminal-login',
+    name: 'Log in from the terminal',
+    description: 'Log in with your Google account by pasting a code in a terminal; works over SSH',
+    kind: 'terminal',
+    args: ['--login'],
+  },
+]
+
+describe('a measured program\'s methods read in the panel\'s own words', () => {
+  it('names, describes and labels every method itself, terminal command included', async () => {
+    const fixture = createPanelFixture({ agents: AGY_AGENTS, authMethods: AGY_METHODS })
+    await fixture.ready
+    const detected: DetectedAgentInfo = {
+      id: 'agy',
+      name: 'Antigravity CLI',
+      description: 'Antigravity CLI',
+      detected: true,
+      executablePath: '/usr/bin/agy',
+      defaultCommand: 'agy',
+      defaultArgs: ['acp'],
+      currentConfig: { ...AGY_AGENTS[0] },
+    }
+    render(createElement(AgentRow, { detected, acp: fixture.store, isDefault: false, synthesized: false, active: true }))
+    await openLogin('Antigravity CLI')
+    await waitFor(() => expect(screen.getByText('Google 账号')).toBeTruthy())
+    expect(screen.getByText('使用你的 Google 账号登录')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '使用 Google 登录' })).toBeTruthy()
+    // The api-key row explains itself and still gets no button at all.
+    expect(screen.getByText('Gemini API 密钥')).toBeTruthy()
+    expect(screen.getByText(/使用 API 密钥/)).toBeTruthy()
+    // The terminal row runs the CONFIGURED invocation plus its own args.
+    expect(screen.getByText('agy acp --dangerously-skip-permissions --login', { selector: '.dwa-login-command-text' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '在终端中运行登录' })).toBeTruthy()
+    // None of the vendor's English sentences survive into the row.
+    expect(screen.queryByText(/Log in with Google/)).toBeNull()
+    expect(screen.queryByText(/Log in from the terminal/)).toBeNull()
   })
 })

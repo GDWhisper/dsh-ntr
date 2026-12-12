@@ -18,6 +18,12 @@
  *   from the same parts with the open state lifted to its caller: the card
  *   puts 收起 in the BANNER's title row, so the two halves share one owner.
  *
+ * WHERE THE WORDS COME FROM: `initialize.authMethods` carries the VENDOR's own
+ * English prose while this panel's chrome is localized. A measured program gets
+ * our wording (`login-method-text.ts`); every other agent keeps exactly what it
+ * advertised, its name standing in as the button — no Chinese sentence of ours
+ * ever wraps the agent's text.
+ *
  * What the user sees, per method kind:
  * - `terminal` — the exact command the host composed from the configured
  *   invocation + method args, a copy button, and the "在终端中运行" button
@@ -41,10 +47,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { ensureAcpStyle, quoteCommandToken, useUi } from './acp-ui.tsx'
 import { copyTextToClipboard } from './clipboard.ts'
-import { LoginOtherVersions, LoginVersionSelect, loginMethodText } from './login-other-versions.tsx'
+import { loginMethodText } from './login-method-text.ts'
+import { LoginOtherVersions, LoginVersionSelect } from './login-other-versions.tsx'
 import { ensureStyle } from './panel/styles.ts'
 import type { AcpStore, UiState } from './store.ts'
-import type { AcpAuthRegion, AgentAuthMethodView } from '../protocol.ts'
+import { configuredProgramKey, type AcpAuthRegion, type AgentAuthMethodView } from '../protocol.ts'
 
 export interface LoginPanelProps {
   acp: AcpStore
@@ -132,6 +139,12 @@ function useLoginFacts(acp: AcpStore, agentId: string, agentName?: string) {
     error: ui.authErrors[agentId],
     defCommand: activeDef?.command ?? def?.defaultCommand ?? agentId,
     defArgs: activeDef?.args ?? def?.defaultArgs ?? [],
+    // The CONFIGURED program, the one key the wording table shares with the
+    // host's own per-program tables (`configuredProgramKey`). Deliberately NOT
+    // `defCommand`'s last-resort fallback: the agent ID is user-editable and
+    // must never decide which words a method row gets, so an agent whose
+    // command nobody could resolve is simply unmeasured.
+    program: configuredProgramKey(activeDef?.command ?? def?.defaultCommand ?? ''),
     name: agentName ?? def?.name ?? agentId,
     lastAuthAt: activeDef?.lastAuthAt,
     authState: ui.authStates[agentId],
@@ -179,7 +192,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
   ensureAcpStyle()
   ensureStyle()
   const facts = useLoginFacts(acp, agentId, agentName)
-  const { methods, loading, error, defCommand, defArgs, name, lastAuthAt, terminalWindow, region } = facts
+  const { methods, loading, error, defCommand, defArgs, program, name, lastAuthAt, terminalWindow, region } = facts
   // Release grouping (see `auth-facts.ts` for why the host classifies these):
   // the release in force and the UNCLASSIFIED ones (`selfhosted`, every agent
   // nobody measured) stay flat; the other release folds away. 「跟随」 (no
@@ -193,7 +206,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
   const mainMethods = grouped ? listed.filter(method => method.region === undefined || method.region === release) : listed
   const otherMethods = grouped ? listed.filter(method => method.region !== undefined && method.region !== release) : []
   const methodTitle = (method: AgentAuthMethodView) => {
-    const text = loginMethodText(acp, method, facts.versioned)
+    const text = loginMethodText(acp, method, program)
     return (
       <div className="dwa-login-method-title">
         <span>{text.name}</span>
@@ -335,7 +348,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
                 disabled={busyMethod !== undefined}
                 onClick={() => { void run(method) }}
               >
-                {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : loginMethodText(acp, method, facts.versioned).action}
+                {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : loginMethodText(acp, method, program).action}
               </button>
             </div>
           )}
@@ -371,7 +384,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
                     disabled={busyMethod !== undefined}
                     onClick={() => { void run(method) }}
                   >
-                    {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : loginMethodText(acp, method, facts.versioned).action}
+                    {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : loginMethodText(acp, method, program).action}
                   </button>
                 </div>
               )}

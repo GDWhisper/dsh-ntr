@@ -28,7 +28,7 @@
  */
 
 import { quoteCommandToken } from '../impl.ts'
-import { configuredProgramKey } from './login-probe.ts'
+import { configuredProgramKey } from '../protocol.ts'
 
 /** The slice of an agent definition a logout command needs (structural). */
 export interface LogoutRecipeDef {

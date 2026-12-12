@@ -32,6 +32,7 @@ export type {
 export {
   MCP_SERVER_NAME_MAX,
   MCP_SERVERS_MAX,
+  configuredProgramKey,
   effectiveWriteTextFileEnabled,
   findMcpServersError,
   isAntigravityCommand,

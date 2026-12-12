@@ -41,8 +41,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { regionOfServiceRelease } from './auth-facts.ts'
-import { configuredProgramKey } from './login-probe.ts'
-import type { AcpAuthRegion } from '../protocol.ts'
+import { configuredProgramKey, type AcpAuthRegion } from '../protocol.ts'
 
 /** The CLI's configuration-home override (`PathUtils.getHomeDir`). */
 const CONFIG_HOME_KEY = 'CODEBUDDY_CONFIG_DIR'

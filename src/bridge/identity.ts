@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
-import type { AcpAgentDef } from '../protocol.ts'
-import { configuredProgramKey } from './login-probe.ts'
+import { configuredProgramKey, type AcpAgentDef } from '../protocol.ts'
 
 /**
  * Version of this installed package, read from the shipped `package.json` —

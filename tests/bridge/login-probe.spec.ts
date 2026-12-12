@@ -21,6 +21,7 @@ import {
   probeExternalLoginState,
   type LoginProbeDef,
 } from '../../src/bridge/login-probe.ts'
+import { configuredProgramKey } from '../../src/protocol.ts'
 
 /** A fake child process replaying canned stdout/close (the injected spawner).
  *  Emits `data` then `close` — never `exit` — so the verdict read is proven
@@ -71,6 +72,20 @@ describe('loginProbeSpecOf matches on the configured program, not the agent id',
     expect(loginProbeSpecOf({ command: '/usr/local/bin/opencode.exe' })).toBeDefined()
     expect(loginProbeSpecOf({ command: 'node' })).toBeUndefined()
     expect(loginProbeSpecOf({ command: 'gemini' })).toBeUndefined()
+  })
+})
+
+describe('configuredProgramKey is the one per-vendor key both halves share', () => {
+  it('reduces a configured program to its bare name, and a launcher to itself', () => {
+    expect(configuredProgramKey('codebuddy')).toBe('codebuddy')
+    expect(configuredProgramKey('C:\\Program Files\\Qoder\\qodercli.EXE')).toBe('qodercli')
+    expect(configuredProgramKey('/usr/local/bin/opencode.cmd')).toBe('opencode')
+    expect(configuredProgramKey('cbc.bat')).toBe('cbc')
+    // A launcher program is not a vendor: `npx` stays `npx`, so a preset that
+    // runs `npx -y <package>` is unmeasured rather than mistaken for the
+    // package's vendor.
+    expect(configuredProgramKey('npx')).toBe('npx')
+    expect(configuredProgramKey('')).toBe('')
   })
 })
 
