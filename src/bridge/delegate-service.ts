@@ -43,7 +43,7 @@ import type { AcpEvent, AcpDelegateAgentDefaults, AcpDelegatePolicy, AcpDelegate
 import { DELEGATE_TIMEOUT_MAX_MS } from '../protocol.ts'
 import { isAbsolutePath, isChildSessionUpdate, planDelegateEffort, planDelegateModeAndModel, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
 import type { DelegateAgentDoc, DelegateChoiceSet, DelegateChoiceWrite, DelegateLiveOptions } from '../impl.ts'
-import { isSingleSessionProtocolAgent } from './identity.ts'
+import { isSingleSessionProtocolAgent, type SingleSessionAgentRef } from './identity.ts'
 import { describeError } from './errors.ts'
 import { chunkTextOf } from './turn-facts.ts'
 
@@ -93,6 +93,14 @@ export interface AcpDelegateHost {
    * the DELEGATED agent (`agentId`) — never the global default; optional.
    */
   notify?(text: string, agentId?: string): void
+  /**
+   * One configured definition, by id. The delegation's process decisions read
+   * its `command` (what limits a process is the binary, not the id). Optional
+   * only for a bare service in tests: WITHOUT it the id fallback cannot see a
+   * renamed or second definition's command, so such a definition would be
+   * treated as shared instead of isolated — production wiring must pass it.
+   */
+  defOf?(agentId: string): { command?: string } | undefined
   /** Dispatch one prompt; resolves with the turn id once sent. */
   prompt(sessionId: string, text: string): Promise<{ turnId: string }>
   /** Ask the agent to stop the running turn (cooperative). */
@@ -260,8 +268,14 @@ function isUnknownSession(error: unknown): boolean {
  * across sessions, while an A1 ephemeral process dies with the session and
  * keeps the default priority.
  */
-export function autoPolicyFor(agentId: string): AcpDelegatePolicy {
-  return { mode: 'auto', windowMs: 0, preferOnce: !isSingleSessionProtocolAgent(agentId) }
+/**
+ * The policy for one delegated session: always auto-answer-on-arrival. The
+ * optional `command` is the delegated definition's configured program — pass it
+ * (production always has it) so a second/renamed definition of a single-session
+ * binary is recognised as A1; without it only the shipped preset ids are.
+ */
+export function autoPolicyFor(agentId: string, command?: string): AcpDelegatePolicy {
+  return { mode: 'auto', windowMs: 0, preferOnce: !isSingleSessionProtocolAgent({ id: agentId, command }) }
 }
 
 /**
@@ -459,6 +473,15 @@ export class AcpDelegateService {
 
   constructor(private readonly host: AcpDelegateHost) {}
 
+  /**
+   * What the per-delegation process decisions read: the configured definition
+   * (a second definition of the same binary isolates like the first one) and,
+   * when the host does not expose definitions, the id as a fallback.
+   */
+  private sessionRef(agentId: string): SingleSessionAgentRef {
+    return { id: agentId, command: this.host.defOf?.(agentId)?.command }
+  }
+
   /** The LEGACY synchronous shell: await the core, report the folded text. */
   execute: AcpDelegateExecute = async (args, exec) => {
     try {
@@ -573,7 +596,7 @@ export class AcpDelegateService {
     const execution = (async () => {
       try {
         // A1: one child process per delegation — naturally parallel, no queue.
-        if (!isSingleSessionProtocolAgent(agentId)) {
+        if (!isSingleSessionProtocolAgent(this.sessionRef(agentId))) {
           const previous = this.queues.get(agentId) ?? Promise.resolve()
           await this.waitQueued(previous, signal)
         }
@@ -595,7 +618,7 @@ export class AcpDelegateService {
         publish({ outcome, agent: agentId, text: '', refused: 0, autoAnswered: 0, error: prefixed(message) })
       }
     })()
-    if (!isSingleSessionProtocolAgent(agentId)) {
+    if (!isSingleSessionProtocolAgent(this.sessionRef(agentId))) {
       // The tail settles (never rejects) when this execution settles, so the
       // next waiter proceeds even after a failure or a queue-abort.
       const tail = execution.then(() => {}, () => {})
@@ -765,7 +788,7 @@ export class AcpDelegateService {
         // The session policy MUST land before the prompt. It is always
         // auto-answer-on-arrival; the bridge settles asks in place.
         try {
-          this.host.setPermissionPolicy(sessionId, autoPolicyFor(agentId))
+          this.host.setPermissionPolicy(sessionId, autoPolicyFor(agentId, this.host.defOf?.(agentId)?.command))
         } catch (error) {
           settle('prompt-error', error)
         }

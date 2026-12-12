@@ -1,7 +1,8 @@
 import { tmpdir } from 'node:os'
 import { type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { describe, expect, it, afterAll } from 'vitest'
 import { AcpLlmAdapter, AgentBridge, bridgeKey, BridgeManager, type BridgeTuning, isPerSessionAgent, perSessionLaunchArgs, perSessionLaunchEnv } from '../../src/bridge.ts'
 import { waitForChildExit } from '../../src/bridge/process.ts'
@@ -114,11 +115,11 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
   }
 
   /** Run one full chat turn (including the mock's tool-card continuation step). */
-  async function chatTurn(harness: A1Harness, dshSessionId: string, text: string): Promise<string> {
+  async function chatTurn(harness: A1Harness, dshSessionId: string, text: string, agentId = 'codebuddy'): Promise<string> {
     const adapter = new AcpLlmAdapter(harness.manager)
     const { chunks } = await hostLoopTurn(adapter, {
       provider: 'acp',
-      model: 'codebuddy',
+      model: agentId,
       sessionId: dshSessionId,
       messages: [{ role: 'user', content: [{ type: 'text', text }] }],
     })
@@ -146,12 +147,16 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
     return harness.manager.chatSessions(dshSessionId)[0]
   }
 
+  /** The definition shape the mock stands in for: CodeBuddy's binary (the mock
+   *  IS `node mock-agent.mjs`, so its id is the preset's own program name). */
+  const CODEBUDDY_DEF = { id: 'codebuddy', command: 'node' } as const
+
   function bridgeMap(harness: A1Harness): Map<string, AgentBridge> {
     return (harness.manager as unknown as { bridges: Map<string, AgentBridge> }).bridges
   }
 
   function chatBridge(harness: A1Harness, dshSessionId: string): AgentBridge | undefined {
-    return bridgeMap(harness).get(bridgeKey('codebuddy', { kind: 'chat', dshSessionId }))
+    return bridgeMap(harness).get(bridgeKey(CODEBUDDY_DEF, { kind: 'chat', dshSessionId }))
   }
 
   /** The live child's pid, for "the process really died" assertions. */
@@ -661,7 +666,7 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
       }
 
       // The probe bridge is pruned; the chat child still serves the same pid.
-      expect(bridgeMap(harness).has(bridgeKey('codebuddy', { kind: 'probe' }))).toBe(false)
+      expect(bridgeMap(harness).has(bridgeKey(CODEBUDDY_DEF, { kind: 'probe' }))).toBe(false)
       expect(isAlive(pidA)).toBe(true)
       expect(chatBridge(harness, 'a1-probe-a')?.state).toBe('ready')
       expect(transcriptText(harness, 'a1-probe-a')).toBe(transcriptBefore)
@@ -892,7 +897,7 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
       await turn
       expect(deadPid).toBeDefined()
 
-      const key = bridgeKey('codebuddy', { kind: 'chat', dshSessionId: 'a1-rollback' })
+      const key = bridgeKey(CODEBUDDY_DEF, { kind: 'chat', dshSessionId: 'a1-rollback' })
       // The prune runs after the agent-side close settles, so wait for it.
       await until(() => internals.bridges.get(key) === undefined, 15_000)
       await until(() => !isAlive(deadPid as number), 15_000)
@@ -995,6 +1000,53 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
     } finally {
       rmSync(logPath, { force: true })
       await harness.close()
+    }
+  }, 40_000)
+
+  it('A1: a SECOND definition of the same binary (another id, own config dir) isolates too', async () => {
+    // The coexistence case: two accounts of one CLI. The second definition's id
+    // (`codebuddy-cn`) is not the preset's, so ONLY its configured program can
+    // identify it as single-session. The shim is named like the vendor's npm
+    // launcher (`codebuddy.cmd` / `codebuddy`) — exactly what
+    // `configuredProgramKey` reads — and re-executes the same mock.
+    const shimDir = mkdtempSync(join(tmpdir(), 'dsh-ntr-a1-cn-'))
+    const mock = fileURLToPath(new URL('../mock-agent.mjs', import.meta.url))
+    const shimPath = join(shimDir, process.platform === 'win32' ? 'codebuddy.cmd' : 'codebuddy')
+    writeFileSync(
+      shimPath,
+      process.platform === 'win32'
+        ? `@"${process.execPath}" "${mock}" %*\r\n`
+        : `#!/bin/sh\nexec "${process.execPath}" "${mock}" "$@"\n`,
+    )
+    if (process.platform !== 'win32') chmodSync(shimPath, 0o755)
+    const second: AcpAgentDef = {
+      ...codebuddy({ MOCK_SINGLE_SESSION: '1' }),
+      id: 'codebuddy-cn',
+      title: 'CodeBuddy CN',
+      command: shimPath,
+      args: ['--acp'],
+      env: { MOCK_SINGLE_SESSION: '1', CODEBUDDY_CONFIG_DIR: join(shimDir, 'cn-home') },
+    }
+    const harness = makeHarness([second])
+    try {
+      // Same trick as the first case: the mock evicts whichever session the
+      // connection served before, so two concurrent answers REQUIRE two
+      // processes. Under id-keyed detection both conversations would share one
+      // process and one of them would lose its session.
+      const [answerA, answerB] = await Promise.all([
+        chatTurn(harness, 'a1-cn-a', 'PIDTAG cn alpha', 'codebuddy-cn'),
+        chatTurn(harness, 'a1-cn-b', 'PIDTAG cn beta', 'codebuddy-cn'),
+      ])
+      expect(pidOf(answerA)).not.toBe(pidOf(answerB))
+      expect(bridgeMap(harness).has('codebuddy-cn\u0000chat:a1-cn-a')).toBe(true)
+      expect(bridgeMap(harness).has('codebuddy-cn\u0000chat:a1-cn-b')).toBe(true)
+      // The shared slot is never created for this definition.
+      expect(bridgeMap(harness).has('codebuddy-cn')).toBe(false)
+      // Every A1 consequence follows the second instance too: fork is off.
+      expect(harness.manager.catalog.canForkNow('codebuddy-cn')).toBe(false)
+    } finally {
+      await harness.close()
+      rmSync(shimDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   }, 40_000)
 })

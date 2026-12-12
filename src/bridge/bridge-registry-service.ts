@@ -121,6 +121,16 @@ export class BridgeRegistryService {
   constructor(private readonly host: BridgeRegistryHost) {}
 
   /**
+   * The configured definition behind one id. Exposed so a caller that needs a
+   * PROCESS decision before any bridge exists (the `/acp` session scope) reads
+   * the same definition the registry routes with, instead of inferring the
+   * binary from the id.
+   */
+  defOf(agentId: string): AcpAgentDef | undefined {
+    return this.host.defOf(agentId)
+  }
+
+  /**
    * Resolve (or create) the bridge for one agent + scope. Creation is pure
    * bookkeeping: `ensureReady` stays lazy, so a lookup that never runs a turn
    * costs an object and nothing else.
@@ -265,7 +275,7 @@ export class BridgeRegistryService {
   pruneBridge(key: string): void {
     const bridge = this.bridges.get(key)
     if (bridge === undefined) return
-    if (key === bridge.def.id && !isSingleSessionProtocolAgent(bridge.def.id)) return
+    if (key === bridge.def.id && !isSingleSessionProtocolAgent(bridge.def)) return
     if (!bridge.isDiscardable()) return
     this.bridges.delete(key)
     this.bridgeScopes.delete(key)

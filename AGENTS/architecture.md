@@ -32,13 +32,14 @@
 
 `src/bridge/identity.ts` 把「固有单会话协议限制」与「动态进程隔离边界」正交拆开：
 
-1. **固有单会话协议限制**：`isSingleSessionProtocolAgent(agentId)`（`PER_SESSION_AGENT_IDS`，目前仅含 `codebuddy`）仅控制 `perSessionLaunchArgs` / `perSessionLaunchEnv`、`autoPolicyFor` 的 `preferOnce`（external）以及 `AcpDelegateService.begin` 的串行队列开关；不再一刀切误伤其他隔离进程的环境变量或 `fork` 能力计算。
+1. **固有单会话协议限制**：`isSingleSessionProtocolAgent(def || '程序名')` 按**已配置程序**判定（`SINGLE_SESSION_PROGRAMS` = `codebuddy` / `cbc`，走 `configuredProgramKey`；`def` 的 `command` 先判、`id` 兜底，只带 id 的调用方仍按出厂预置名判）——**不是**按 agent id：限制进程的是**二进制**，所以同一程序的第二个定义（改名、或 CodeBuddy 的第二个 `CODEBUDDY_CONFIG_DIR` 实例）必须同样隔离。它仅控制 `perSessionLaunchArgs` / `perSessionLaunchEnv`、`autoPolicyFor` 的 `preferOnce`（external）以及 `AcpDelegateService.begin` 的串行队列开关；不再一刀切误伤其他隔离进程的环境变量或 `fork` 能力计算。
+   **厂商的两套「国内 / 国际」形态别混为一谈**：①**两个程序两套安装**（Qoder：`qodercli` 对 `qoderclicn`，各自 `~/.qoder` / `~/.qoder-cn`，账号天然共存；插件里就是两张预置、两个定义，进程隔离与账号状态天然分开；只有登录状态探针需要按程序名另登一条配方，否则国内版的徽标永远空白）；②**一个程序多个服务环境**（CodeBuddy：同一个包、同一个配置目录，服务环境按 `CODEBUDDY_INTERNET_ENVIRONMENT` / 登录选择决定，一个目录只存一份登录——要同时持有两个账号只能建**第二个定义 + 独立 `CODEBUDDY_CONFIG_DIR`**，登录面板的「版本」分组只是单安装下的登录按钮归类，不改 spawn）。按程序名判定正是②能成立的前提。
 2. **动态作用域隔离（`shouldIsolateScope(def, scope)`）**：`BridgeScope` 含 `agent` / `chat` / `child` / `ephemeral` / `probe` 五态：
-   - `isSingleSessionProtocolAgent(def.id)` 为真 → 全部隔离；
+   - `isSingleSessionProtocolAgent(def)` 为真 → 全部隔离；
    - `scope.kind === 'child'`（`acp-local` 委派子会话专用）→ **永远隔离**（`${agentId}\0child:${dshSessionId}`）；
    - `def.allowChatDelegate === true` 且 `scope.kind === 'chat' | 'probe'` → **隔离**（`${agentId}\0chat:${dshSessionId}` / `${agentId}\0probe`），防止主会话专属 `caller-token` 或探针污染其他会话；
    - 其余情形折叠回共享键 `agentId`。
-   - **同进程 `fork` 禁用条件**：`isSingleSessionProtocolAgent(agentId) || def.allowChatDelegate === true || scope.kind !== 'agent'` 时 `canForkNow` / `adoptForkedSession` / `forkSession` 统一以 `fork_unsupported` 拒（防止两个分叉对话共享隔离 `chat` 进程与同一份 `caller-token`）；未开启 `allowChatDelegate` 的普通非 A1 代理 `fork` 能力保持不变。`BridgeRegistryService.pruneBridge` 对除共享槽 `key === agentId && !isSingleSessionProtocolAgent(def.id)` 外的所有独立作用域 holder 在 `isDiscardable()` 时均允许回收。`BridgeManager` 的 `liveForkCapability` 扫描 `bridgesOf(agentId)` 并通过 `bridgeForSession` 定位父进程。
+   - **同进程 `fork` 禁用条件**：`isSingleSessionProtocolAgent(def) || def.allowChatDelegate === true || scope.kind !== 'agent'` 时 `canForkNow` / `adoptForkedSession` / `forkSession` 统一以 `fork_unsupported` 拒（防止两个分叉对话共享隔离 `chat` 进程与同一份 `caller-token`）；未开启 `allowChatDelegate` 的普通非 A1 代理 `fork` 能力保持不变。`BridgeRegistryService.pruneBridge` 对除共享槽 `key === agentId && !isSingleSessionProtocolAgent(def)` 外的所有独立作用域 holder 在 `isDiscardable()` 时均允许回收。`BridgeManager` 的 `liveForkCapability` 扫描 `bridgesOf(agentId)` 并通过 `bridgeForSession` 定位父进程。
    - **热切换与跨重启 `child` 恢复**：开启/关闭 `allowChatDelegate` 不杀既有进程；热开启前留在共享 `{ kind: 'agent' }` 进程上的旧会话仍路由回原共享进程且**绝不注入** `dsh-acp-subagents` token；`applyPersistedChatSessions` / `bridgeForSession` / `SessionBootService` 三处统一根据 `session.delegatedChild || localChildRegistry().get(dshSessionId)` 选择 `{ kind: 'child', dshSessionId }`。
 
 `bridgeScopes` 是 `bridges` 键集合的伴生状态，**仅供测试与诊断**：生产代码 1 处声明、1 处写入、3 处删除（服务内 `pruneBridge` / `stopAgent` 两处 + manager 的 admin 停止包装一处），没有任何消费者；唯一读取方是 `tests/bridge.spec.ts` 的 3 处断言（`agent/delete` 与 `stopAgent` 用例比对 `bridgeScopes.size` 与 `bridges.size`）。运行时判定作用域的唯一权威是 `bridges` 的复合键与 `bridgeKey`。清理时应删字段并把那 3 处断言改为只看 `bridges` 键（或提供测试可见的派生 getter），**不要**为消除死代码在业务逻辑里接读取。

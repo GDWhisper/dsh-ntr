@@ -591,12 +591,12 @@ export class AgentBridge {
     if (this.teardownEpoch !== epoch) return
     const cwd = safeSpawnCwd(this.def, this.wantedSpawnCwd)
     this.spawnCwd = cwd
-    const launch = windowsShimLaunch(command, perSessionLaunchArgs(this.def.args ?? [], this.def.id))
+    const launch = windowsShimLaunch(command, perSessionLaunchArgs(this.def.args ?? [], this.def))
     let child: ChildProcess
     try {
       child = spawn(launch.command, launch.args, {
         cwd,
-        env: perSessionLaunchEnv(childEnv(process.env, this.def.env ?? {}), this.def.id),
+        env: perSessionLaunchEnv(childEnv(process.env, this.def.env ?? {}), this.def),
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         shell: false,
@@ -1044,7 +1044,7 @@ export class AgentBridge {
   async forkSession(parent: LiveSession, dshSessionId: string): Promise<LiveSession> {
     // Isolated per-conversation processes (A1, `allowChatDelegate`, or
     // delegated `child` scopes) cannot share one connection for `session/fork`.
-    if (isSingleSessionProtocolAgent(this.def.id) || this.def.allowChatDelegate === true || this.scope.kind !== 'agent') {
+    if (isSingleSessionProtocolAgent(this.def) || this.def.allowChatDelegate === true || this.scope.kind !== 'agent') {
       throw new AcpError('fork_unsupported', `acp: agent "${this.def.id}" runs one process per conversation and cannot fork`)
     }
     if (this.initResult?.agentCapabilities?.sessionCapabilities?.fork == null) {

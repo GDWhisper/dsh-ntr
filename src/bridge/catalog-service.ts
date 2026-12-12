@@ -345,7 +345,7 @@ export class ModelCatalogService {
     // connection to fork on, so the capability is permanently OFF whatever the
     // agent's handshake says. Persisting `false` also overwrites a `true`
     // cached by an earlier single-process generation.
-    const verdict = isSingleSessionProtocolAgent(agentId) ? false : supported
+    const verdict = isSingleSessionProtocolAgent(this.host.defOf(agentId) ?? { id: agentId }) ? false : supported
     if (this.forkCaps.get(agentId) === verdict) return
     this.forkCaps.set(agentId, verdict)
     this.persistCatalogs()
@@ -360,7 +360,7 @@ export class ModelCatalogService {
   canForkNow(agentId: string): boolean {
     // Hard-disabled when the agent isolates conversations per process (A1 or
     // `allowChatDelegate`): there is no shared connection to fork on.
-    if (isSingleSessionProtocolAgent(agentId)) return false
+    if (isSingleSessionProtocolAgent(this.host.defOf(agentId) ?? { id: agentId })) return false
     if (this.host.defOf(agentId)?.allowChatDelegate === true) return false
     const live = this.host.liveForkCapability(agentId)
     if (live !== undefined) return live

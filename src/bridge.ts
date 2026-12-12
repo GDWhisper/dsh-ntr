@@ -9,15 +9,16 @@
 
 export {
   PLUGIN_VERSION,
-  PER_SESSION_AGENT_IDS,
+  SINGLE_SESSION_PROGRAMS,
   isPerSessionAgent,
+  isSingleSessionProgram,
   isSingleSessionProtocolAgent,
   shouldIsolateScope,
   bridgeKey,
   perSessionLaunchArgs,
   perSessionLaunchEnv,
 } from './bridge/identity.ts'
-export type { BridgeScope } from './bridge/identity.ts'
+export type { BridgeScope, SingleSessionAgentRef } from './bridge/identity.ts'
 export type { AcpModeResolver, BridgeTuning, DshAgentLike, SessionWorkspaceResolver, StartAttempt, SubagentCatalogReporter, BridgeReleaseReport, BridgeReleasedEntry, BridgeReleaseSkipReason, BridgeSkippedEntry } from './bridge/types.ts'
 export { ACP_PRESET_ID, AGENT_PRESETS, defaultAgentWorkspace, ensureDefaultWorkspace, pluginStateDir, rewriteLegacyWorkspaceRoots } from './bridge/state-paths.ts'
 export type { AgentPreset } from './bridge/state-paths.ts'

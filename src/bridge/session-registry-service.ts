@@ -353,7 +353,7 @@ export class SessionRegistryService {
     }
     const agentId = parent.agentId
     // A1 / chat delegation / delegated child: isolated processes cannot fork.
-    if (isSingleSessionProtocolAgent(agentId)) {
+    if (isSingleSessionProtocolAgent(this.host.defOf(agentId) ?? { id: agentId })) {
       throw new AcpError('fork_unsupported', `acp: agent "${agentId}" runs one process per conversation and cannot fork`)
     }
     if (this.host.defOf(agentId)?.allowChatDelegate === true || parent.delegatedChild === true || this.host.isSharedProcessSession?.(parent) === false) {

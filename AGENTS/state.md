@@ -38,7 +38,7 @@
 
 | 结构 | 键 | 归属 | 不变量 |
 |---|---|---|---|
-| `BridgeRegistryService.bridges` | `bridgeKey(agentId, scope)` | 进程 | `shouldIsolateScope` 为真时用 `agentId\0<kind>[:token]`（`isSingleSessionProtocolAgent` 全隔离、`child` 永隔离、`allowChatDelegate` 隔离 `chat`/`probe`），其余折叠为裸 `agentId`。同一个键只有一个 `AgentBridge`。manager 保留同名 getter 指向同一 Map 实例（测试内省与 `Map.prototype.set` 补丁经 manager 生效）。 |
+| `BridgeRegistryService.bridges` | `bridgeKey(def, scope)` | 进程 | `shouldIsolateScope` 为真时用 `agentId\0<kind>[:token]`（`isSingleSessionProtocolAgent(def)` 全隔离、`child` 永隔离、`allowChatDelegate` 隔离 `chat`/`probe`），其余折叠为裸 `agentId`。同一个键只有一个 `AgentBridge`。manager 保留同名 getter 指向同一 Map 实例（测试内省与 `Map.prototype.set` 补丁经 manager 生效）。 |
 | `InteropTokenStore.activeByHash` | `sha256Hex(rawToken)` | 内存 | 仅在 `{ kind: 'chat', dshSessionId }` 根会话且 `allowChatDelegate === true` 时签发 32 字节随机 hex token；**原始 token 永不落盘、永不写日志/stderr/报错**；同一会话新建/恢复轮换并吊销上一代，`releaseAll` / `closeSession` / `forceReset` / `stopAgent` / `shutdownAll` / 关闭 `allowChatDelegate` 实时吊销。 |
 | `BridgeRegistryService.bridgeScopes` | 同一个复合键 | 进程 | 键 → `BridgeScope` 的伴生状态，**只用测试与诊断**：生产代码 1 处声明、1 处写入、3 处删除，没有消费者；唯一读取方是 `tests/bridge.spec.ts` 的 3 处断言（`agent/delete` 与 `stopAgent` 比对 `bridgeScopes.size` 与 `bridges.size`）。判定作用域的唯一权威是 `bridges` 的复合键与 `bridgeKey`。 |
 | `BridgeRegistryService.stoppingAgents` | `agentId` | agent | 停止中的重入计数。>0 时 `bridgeFor` 拒绝新建，获取入口（`getOrCreateDshSession` / `locateOrResume` / `resumeChatSession`）也拒绝借用已有 holder（`agent_stopping`）；`bridgeOwning` 等只读 / 拆除路径不受影响；归零后才允许下一条消息新建进程。**消息不排队**。 |

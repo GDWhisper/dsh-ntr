@@ -41,11 +41,11 @@
 
 ### 进程归属与错误码（`isSingleSessionProtocolAgent` × `shouldIsolateScope`）
 
-`BridgeRegistryService.bridges`（`src/bridge/bridge-registry-service.ts`）以 `bridgeKey(agentId, scope)` 为键，`scope` 有 `agent` / `chat` / `child` / `ephemeral` / `probe` 五态（见 [architecture.md §1.2](./architecture.md)）。`isSingleSessionProtocolAgent(agentId)`（仅 `codebuddy`）全作用域隔离；`scope.kind === 'child'` 永远独立进程；`def.allowChatDelegate === true` 隔离 `chat` 与 `probe`；其余折叠回裸 `agentId`。归属判定产生三个错误码：
+`BridgeRegistryService.bridges`（`src/bridge/bridge-registry-service.ts`）以 `bridgeKey(def | agentId, scope)` 为键，`scope` 有 `agent` / `chat` / `child` / `ephemeral` / `probe` 五态（见 [architecture.md §1.2](./architecture.md)）。`isSingleSessionProtocolAgent(def)`（按**已配置程序**判定：`SINGLE_SESSION_PROGRAMS` = `codebuddy` / `cbc`，`command` 先判、`id` 兜底；同一程序的第二个定义同样隔离）全作用域隔离；`scope.kind === 'child'` 永远独立进程；`def.allowChatDelegate === true` 隔离 `chat` 与 `probe`；其余折叠回裸 `agentId`。归属判定产生三个错误码：
 
 - **`agent_stopping`**：`stopAgent` / `saveAgentNow` / `deleteAgent` 正在停止该 agent（`stoppingAgents > 0`）。`bridgeFor` 拒绝新建；**获取入口**——`getOrCreateDshSession` / `locateOrResume` / `resumeChatSession`——也拒绝借用已有 holder；`bridgeOwning` 与归档 / 关闭 / abort 等只读或拆除路径不受门禁影响，照常返回归属（在 abort 监听器里抛错会变成宿主级未捕获异常）。消息**不排队**，这一轮直接失败，停止完成后下一条消息照常新建进程。设置页保存 / 删除的确认窗口里发消息会命中它。
 - **`session_orphaned`**：`getOrCreateDshSession` 看到 `dshSessionMap` 里的 live 绑定，但 `bridgeOwning` 的三态（`hasSession` / `hasReleased` / 正在 `inflightResume`）都未命中，且当前不在停止窗口（停止中先以 `agent_stopping` 拒绝，见 §1）——该 ACP 会话已不在任何 holder 里。先 `forgetDshSession`，再失败；**不**为孤儿记录凭空 spawn，也不回落到别的会话的进程。下一条消息重新走创建路径。
-- **`fork_unsupported`**：单会话或隔离聊天会话（`isSingleSessionProtocolAgent(agentId) || def.allowChatDelegate === true || scope.kind !== 'agent'`）下分叉能力被强制关闭。`noteForkCapability` 对 CodeBuddy 直接写 `false`，`canForkNow` 对 CodeBuddy 与开启 `allowChatDelegate` 的 agent 直接返回 `false`；即使 `initialize` 宣告了 `sessionCapabilities.fork`，`adoptForkedSession` 与 `AgentBridge.forkSession` 也拒。浏览器侧分支按钮按行 `fork` 字段置灰（[ui.md §12](./ui.md)），绕过 UI 的请求零会话创建即失败。
+- **`fork_unsupported`**：单会话或隔离聊天会话（`isSingleSessionProtocolAgent(def) || def.allowChatDelegate === true || scope.kind !== 'agent'`）下分叉能力被强制关闭。`noteForkCapability` 对 CodeBuddy 直接写 `false`，`canForkNow` 对 CodeBuddy 与开启 `allowChatDelegate` 的 agent 直接返回 `false`；即使 `initialize` 宣告了 `sessionCapabilities.fork`，`adoptForkedSession` 与 `AgentBridge.forkSession` 也拒。浏览器侧分支按钮按行 `fork` 字段置灰（[ui.md §12](./ui.md)），绕过 UI 的请求零会话创建即失败。
 
 ### session/fork（第四个建会话点）
 

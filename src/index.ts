@@ -349,6 +349,7 @@ export function apply(ctx: Context, config?: unknown): void {
     setMode: (sessionId, modeId) => manager.setMode(sessionId, modeId),
     setConfigOption: (sessionId, configId, value) => manager.setConfigOption(sessionId, configId, value),
     notify: delegateNotify,
+    defOf: agentId => manager.defOf(agentId),
     prompt: (sessionId, text) => manager.prompt(sessionId, text),
     cancel: sessionId => manager.cancel(sessionId),
     closeSession: sessionId => manager.closeSession(sessionId),
@@ -427,7 +428,7 @@ export function apply(ctx: Context, config?: unknown): void {
   const childPolicy = new AcpChildPolicyService({
     hub,
     setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
-    autoPolicy: autoPolicyFor,
+    autoPolicy: agentId => autoPolicyFor(agentId, manager.defOf(agentId)?.command),
     notify: delegateNotify,
   })
   const childForward = new AgentMessageForward({

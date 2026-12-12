@@ -1104,10 +1104,16 @@ export class BridgeManager {
    * probe share this shape): prune the scoped key, then sweep the bare
    * `${agentId}\u0000probe` key in case `allowChatDelegate` was toggled
    * mid-probe and the holder was registered under the other keying.
+   *
+   * A deleted definition has no `command` left to key from, so the shared-slot
+   * key (a probe on a non-isolated agent folds onto the bare id) and the
+   * isolated probe key are both swept by name — the two possibilities the
+   * definition would have chosen between.
    */
   private pruneProbeBridge(agentId: string): void {
     const def = this.defsMap.get(agentId)
-    this.pruneBridge(bridgeKey(def ?? agentId, { kind: 'probe' }))
+    if (def === undefined) this.pruneBridge(agentId)
+    else this.pruneBridge(bridgeKey(def, { kind: 'probe' }))
     this.pruneBridge(`${agentId}\u0000probe`)
   }
   private async locateOrResume(sessionId: string): Promise<{ bridge: AgentBridge; session: LiveSession }> { return this.bridgeRegistry.locateOrResume(sessionId) }

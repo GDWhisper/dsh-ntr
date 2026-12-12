@@ -81,8 +81,8 @@ describe('Stage 1: orthogonal process isolation & delegated child scopes', () =>
     const opencodeEnv = { SERVER__PORT: '6156', SERVER__HOST: '127.0.0.1', KEEP: 'yes' }
     expect(perSessionLaunchEnv(opencodeEnv, 'opencode')).toBe(opencodeEnv)
 
-    const plainDef = { id: 'opencode' }
-    const delegatingDef = { id: 'opencode', allowChatDelegate: true }
+    const plainDef = { id: 'opencode', command: 'opencode' }
+    const delegatingDef = { id: 'opencode', command: 'opencode', allowChatDelegate: true }
 
     expect(shouldIsolateScope(plainDef, { kind: 'agent' })).toBe(false)
     expect(shouldIsolateScope(plainDef, { kind: 'chat', dshSessionId: 'c1' })).toBe(false)
@@ -108,6 +108,39 @@ describe('Stage 1: orthogonal process isolation & delegated child scopes', () =>
     const validatedFalse = validateAgentDef({ ...def, allowChatDelegate: false })
     expect(validatedFalse.allowChatDelegate).toBeUndefined()
     expect(() => validateAgentDef({ ...def, allowChatDelegate: 'yes' })).toThrow(AcpError)
+  })
+
+  it('keys single-session detection on the configured program, so a second instance isolates too', () => {
+    // The coexistence case: a second definition of the SAME binary (CodeBuddy's
+    // mainland account in its own CODEBUDDY_CONFIG_DIR) under another id must
+    // isolate exactly like the first — the binary limits the process, not the id.
+    const secondInstance = { id: 'codebuddy-cn', command: 'codebuddy' }
+    expect(isSingleSessionProtocolAgent(secondInstance)).toBe(true)
+    expect(shouldIsolateScope(secondInstance, { kind: 'chat', dshSessionId: 'c1' })).toBe(true)
+    expect(bridgeKey(secondInstance, { kind: 'chat', dshSessionId: 'c1' })).toBe('codebuddy-cn\u0000chat:c1')
+    expect(bridgeKey(secondInstance, { kind: 'agent' })).toBe('codebuddy-cn\u0000agent')
+    expect(perSessionLaunchArgs(['--acp', '--port', '6156'], secondInstance)).toEqual(['--acp'])
+    expect(perSessionLaunchEnv({ SERVER__PORT: 'p', SERVER__HOST: 'h', KEEP: 'ok' }, secondInstance)).toEqual({ KEEP: 'ok' })
+    expect(autoPolicyFor('codebuddy-cn', 'codebuddy')).toEqual({ mode: 'auto', windowMs: 0, preferOnce: false })
+
+    // A renamed definition of the same binary: the command is what decides.
+    expect(isSingleSessionProtocolAgent({ id: 'my-cbc', command: 'cbc' })).toBe(true)
+    // A Windows shim / absolute path resolves to the same program.
+    expect(isSingleSessionProtocolAgent({ id: 'x', command: 'C:\\tools\\CodeBuddy.CMD' })).toBe(true)
+    // The shipped preset's own id is still enough for an id-only caller.
+    expect(isSingleSessionProtocolAgent({ id: 'codebuddy' })).toBe(true)
+
+    // A collision on the id still isolates (the fold is deliberately inclusive):
+    // that costs one extra process, never two conversations in one. This is
+    // also the test mock's own shape — the single-session protocol is replayed
+    // by `node mock-agent.mjs` under the `codebuddy` id.
+    expect(isSingleSessionProtocolAgent({ id: 'codebuddy', command: 'node' })).toBe(true)
+    // Two different programs that merely look similar are NOT isolated.
+    expect(isSingleSessionProtocolAgent({ id: 'qoder-cli', command: 'qodercli' })).toBe(false)
+    // Exact match only: a `codebuddy`-prefixed neighbour is not the same binary.
+    expect(isSingleSessionProtocolAgent({ id: 'codebuddyx', command: 'codebuddyx' })).toBe(false)
+    expect(perSessionLaunchArgs(['--acp', '--port', '6156'], { id: 'qoder-cli', command: 'qodercli' }))
+      .toEqual(['--acp', '--port', '6156'])
   })
 
   it('keeps non-A1 normal chats shared & forkable while isolating delegated children and preserving child scope across restarts', async () => {

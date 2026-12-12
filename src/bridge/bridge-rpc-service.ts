@@ -68,7 +68,10 @@ export class BridgeRpcService {
   async startSession(agentId: string, cwd: string | undefined, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }> {
     // A1: an `/acp` session gets its own process. The token is only the bridge
     // key; later lookups find the session by the id it was registered with.
-    const scope: BridgeScope = isSingleSessionProtocolAgent(agentId)
+    // The definition decides (the binary limits the process, not the id); an
+    // unknown id falls through to the shared slot and `bridgeFor` throws.
+    const def = this.host.bridgeRegistry.defOf(agentId)
+    const scope: BridgeScope = isSingleSessionProtocolAgent(def ?? { id: agentId })
       ? { kind: 'ephemeral', token: randomUUID() }
       : { kind: 'agent' }
     if (opts === undefined) {

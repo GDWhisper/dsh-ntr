@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { AcpAgentDef } from '../protocol.ts'
+import { configuredProgramKey } from './login-probe.ts'
 
 /**
  * Version of this installed package, read from the shipped `package.json` —
@@ -17,22 +18,62 @@ export const PLUGIN_VERSION: string = (() => {
 })()
 
 /**
- * A1: agents whose ACP host keeps exactly ONE `currentSession` per stdio
+ * A1: the PROGRAMS whose ACP host keeps exactly ONE `currentSession` per stdio
  * connection. CodeBuddy is the only one today — `session/new` / `session/load`
  * replace its connection-wide session and stop the previous one, so every DSH
  * conversation needs its own child process. Every other agent multiplexes any
  * number of sessions over one process and stays on the agent-wide bridge.
+ * `cbc` is the shipped alias of the same binary, exactly as `isCodeBuddyCommand`
+ * and the login tables treat it.
+ *
+ * WHY THE PROGRAM and not the agent id: what limits a process is the BINARY, so
+ * every definition of it isolates alike. A renamed id, or a second instance of
+ * the same CLI (CodeBuddy's mainland/international account runs out of a second
+ * `CODEBUDDY_CONFIG_DIR`), must not fall back to one shared process — the agent
+ * would then replace its own connection-wide session under the other
+ * conversation. Ids are user-editable and say nothing about the binary; the
+ * configured command does.
  */
-export const PER_SESSION_AGENT_IDS: ReadonlySet<string> = new Set(['codebuddy'])
+export const SINGLE_SESSION_PROGRAMS: ReadonlySet<string> = new Set(['codebuddy', 'cbc'])
 
-/** True when this agent's ACP binary supports only one session per stdio process (A1). */
-export function isSingleSessionProtocolAgent(agentId: string): boolean {
-  return PER_SESSION_AGENT_IDS.has(agentId)
+/**
+ * What a single-session decision can be made from: a definition (its `command`
+ * and its `id` are both consulted), a bare PROGRAM name, or an id-only ref.
+ */
+export interface SingleSessionAgentRef {
+  id?: string
+  command?: string
+}
+
+/** True when one configured PROGRAM supports only one session per stdio process (A1). */
+export function isSingleSessionProgram(command: string): boolean {
+  return SINGLE_SESSION_PROGRAMS.has(configuredProgramKey(command))
+}
+
+/**
+ * True when this agent runs one session per stdio process (A1).
+ *
+ * EITHER label naming a known program is decisive. The `command` is what the
+ * user actually runs (the load-bearing one: it is what makes a RENAMED or
+ * SECOND definition of the same binary isolate); the `id` is the shipped
+ * preset's own name for that binary, which is what an id-only caller, an old
+ * config and the test mock carry. The fold is deliberately inclusive —
+ * over-isolating a name collision costs one extra process and inherits the A1
+ * launch cleanup (a `codebuddy`-named def also loses `--port` / `SERVER__PORT`
+ * / `SERVER__HOST` and cannot fork), while under-isolating costs two
+ * conversations sharing one connection-wide session, which is the failure this
+ * module exists to prevent. A bare string is read as a PROGRAM name.
+ */
+export function isSingleSessionProtocolAgent(ref: SingleSessionAgentRef | string): boolean {
+  if (typeof ref === 'string') return isSingleSessionProgram(ref)
+  const command = ref.command
+  if (command !== undefined && command.trim() !== '' && isSingleSessionProgram(command)) return true
+  return ref.id !== undefined && isSingleSessionProgram(ref.id)
 }
 
 /** Backwards-compatible alias for {@link isSingleSessionProtocolAgent}. */
-export function isPerSessionAgent(agentId: string): boolean {
-  return isSingleSessionProtocolAgent(agentId)
+export function isPerSessionAgent(ref: SingleSessionAgentRef | string): boolean {
+  return isSingleSessionProtocolAgent(ref)
 }
 
 /** Which process one `AgentBridge` serves. */
@@ -53,10 +94,10 @@ export type BridgeScope =
  * folding onto the shared `agentId` slot.
  */
 export function shouldIsolateScope(
-  def: Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
+  def: Pick<AcpAgentDef, 'id' | 'command' | 'allowChatDelegate'>,
   scope: BridgeScope,
 ): boolean {
-  if (isSingleSessionProtocolAgent(def.id)) return true
+  if (isSingleSessionProtocolAgent(def)) return true
   if (scope.kind === 'child') return true
   if (def.allowChatDelegate === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
   return false
@@ -67,19 +108,17 @@ export function shouldIsolateScope(
  * bare agent id; isolated scopes get a distinct key per scope (the NUL
  * separator cannot collide with an agent id or a DSH session id).
  *
- * Note: passing a bare string id instead of a definition only recognizes
- * {@link isSingleSessionProtocolAgent} and `{ kind: 'child' }`; callers for
- * agents that may enable `allowChatDelegate` should pass the definition object.
+ * Takes the DEFINITION, never a bare id: the isolation decision reads its
+ * `command`, so a key derived from an id alone would silently disagree with the
+ * key creation used (`codebuddy-cn` under the `codebuddy` binary isolates; the
+ * bare id does not name that program).
  */
 export function bridgeKey(
-  defOrAgentId: string | Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
+  def: Pick<AcpAgentDef, 'id' | 'command' | 'allowChatDelegate'>,
   scope: BridgeScope,
 ): string {
-  const agentId = typeof defOrAgentId === 'string' ? defOrAgentId : defOrAgentId.id
-  const isolated = typeof defOrAgentId === 'string'
-    ? isSingleSessionProtocolAgent(agentId) || scope.kind === 'child'
-    : shouldIsolateScope(defOrAgentId, scope)
-  if (!isolated) return agentId
+  const agentId = def.id
+  if (!shouldIsolateScope(def, scope)) return agentId
   switch (scope.kind) {
     case 'agent': return `${agentId}\u0000agent`
     case 'chat': return `${agentId}\u0000chat:${scope.dshSessionId}`
@@ -96,8 +135,8 @@ export function bridgeKey(
  * non-per-session agent keeps its arguments byte-for-byte (new array, same
  * entries — the caller's array is never mutated).
  */
-export function perSessionLaunchArgs(args: readonly string[], agentId: string): string[] {
-  if (!isSingleSessionProtocolAgent(agentId)) return [...args]
+export function perSessionLaunchArgs(args: readonly string[], ref: SingleSessionAgentRef | string): string[] {
+  if (!isSingleSessionProtocolAgent(ref)) return [...args]
   const kept: string[] = []
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]
@@ -119,8 +158,8 @@ export function perSessionLaunchArgs(args: readonly string[], agentId: string): 
  * object back untouched; a per-session agent gets a new object and never
  * mutates the caller's.
  */
-export function perSessionLaunchEnv(env: Record<string, string>, agentId: string): Record<string, string> {
-  if (!isSingleSessionProtocolAgent(agentId)) return env
+export function perSessionLaunchEnv(env: Record<string, string>, ref: SingleSessionAgentRef | string): Record<string, string> {
+  if (!isSingleSessionProtocolAgent(ref)) return env
   const kept: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
     const upper = key.toUpperCase()
