@@ -18,3 +18,4 @@ thinking-effort-loaded.json
 .box-agent-scratch/
 # Private research notes (never shipped)
 docs/research/
+.alma-snapshots
