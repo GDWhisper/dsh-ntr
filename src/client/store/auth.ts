@@ -61,6 +61,10 @@ export class AuthService {
         // Same rule for the terminal-window capability: only an explicit
         // answer moves it, so an older host half keeps the button.
         ...(result.terminalWindow === undefined ? {} : { authTerminalWindow: { ...now.authTerminalWindow, [agentId]: result.terminalWindow } }),
+        // And for the release classification: only an explicit `true` turns the
+        // version selector on, so an older host half (which never sends the
+        // field) shows the flat list it has always shown.
+        ...(result.versioned === undefined ? {} : { authVersioned: { ...now.authVersioned, [agentId]: result.versioned } }),
       })
       return result.methods
     } catch (error) {

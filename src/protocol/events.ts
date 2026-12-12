@@ -100,6 +100,15 @@ export type AcpEvent =
     /** New-chat default mode; absent = follow the agent's own initial mode. */
     defaultMode?: string
     /**
+     * The login panel's release preference (`AcpAgentDef.region`), carried on
+     * this same frame because it is written by the LIGHTWEIGHT
+     * `agent/set-region` RPC: an already-open card patches its definition copy
+     * from `agent/exposure`, so without the field the selector would keep
+     * showing the old release (and a later full save would write it back).
+     * Only an explicit value rides here — absent = follow (no grouping).
+     */
+    region?: 'cn' | 'intl'
+    /**
      * Epoch ms of the last login completed through the panel (`lastAuthAt`).
      * Absent = never logged in via this plugin, or the record was cleared by
      * an auth-classified failure. Carried so an open settings card shows the

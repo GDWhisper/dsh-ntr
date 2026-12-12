@@ -23,6 +23,7 @@
 
 export type {
   AcpAgentDef,
+  AcpAuthRegion,
   AcpDelegateConfig,
   AcpMcpServerDef,
   AcpMcpTransport,

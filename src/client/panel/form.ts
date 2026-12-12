@@ -10,7 +10,7 @@
  * restart the agent.
  */
 import { formatCommandLine, splitCommandLine } from '../acp-ui.tsx'
-import type { AcpAgentDef, AcpMcpServerDef, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
+import type { AcpAgentDef, AcpAuthRegion, AcpMcpServerDef, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
 import { findMcpServersError } from '../../protocol.ts'
 import { canonicalJson, exposureKey, sameStringArray, sameStringMap } from './shared.ts'
 
@@ -83,6 +83,14 @@ export interface AgentForm {
    */
   lastAuthAt?: number
   lastAuthMethodId?: string
+  /**
+   * Which release of the agent's own service the login panel prefers
+   * (`AcpAgentDef.region`). NOT edited in the form: the login strip's version
+   * selector writes it through the lightweight `agent/set-region` RPC. It rides
+   * here only so a full save carries the current value instead of clearing it
+   * (see `buildPayload`).
+   */
+  region?: AcpAuthRegion
 }
 
 function idleText(value: number | undefined): string {
@@ -193,6 +201,7 @@ export function initialForm(detected: DetectedAgentInfo, activeAgent: AgentView 
         : 'default',
     ...(config?.lastAuthAt === undefined ? {} : { lastAuthAt: config.lastAuthAt }),
     ...(config?.lastAuthMethodId === undefined ? {} : { lastAuthMethodId: config.lastAuthMethodId }),
+    ...(config?.region === undefined ? {} : { region: config.region }),
   }
 }
 
@@ -233,6 +242,9 @@ export function payloadEquals(payload: AgentSavePayload, current: AcpAgentDef): 
   // does not read as a dirty form (and a save never rewrites the date).
   if (payload.lastAuthAt !== current.lastAuthAt) return false
   if ((payload.lastAuthMethodId ?? '') !== (current.lastAuthMethodId ?? '')) return false
+  // Carried for the same reason: the version selector moves it through its own
+  // RPC, and a card that never touched it must not read as dirty.
+  if ((payload.region ?? '') !== (current.region ?? '')) return false
   return true
 }
 
@@ -297,6 +309,8 @@ export function buildPayload(form: AgentForm, detected: DetectedAgentInfo, newCu
     // Carried so a full save cannot wipe the last-login date the RPC wrote.
     ...(typeof form.lastAuthAt === 'number' ? { lastAuthAt: form.lastAuthAt } : {}),
     ...(form.lastAuthMethodId === undefined || form.lastAuthMethodId === '' ? {} : { lastAuthMethodId: form.lastAuthMethodId }),
+    // Carried so a full save cannot clear the release the login strip picked.
+    ...(form.region === undefined ? {} : { region: form.region }),
   }
   if (form.rootsOpen) {
     if (cwd !== '') payload.cwd = cwd

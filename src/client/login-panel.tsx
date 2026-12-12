@@ -46,9 +46,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { ensureAcpStyle, quoteCommandToken, useUi } from './acp-ui.tsx'
 import { copyTextToClipboard } from './clipboard.ts'
+import { LoginOtherVersions, LoginVersionSelect } from './login-other-versions.tsx'
 import { ensureStyle } from './panel/styles.ts'
 import type { AcpStore, UiState } from './store.ts'
-import type { AgentAuthMethodView } from '../protocol.ts'
+import type { AcpAuthRegion, AgentAuthMethodView } from '../protocol.ts'
 
 export interface LoginPanelProps {
   acp: AcpStore
@@ -138,6 +139,11 @@ function useLoginFacts(acp: AcpStore, agentId: string, agentName?: string) {
     authState: ui.authStates[agentId],
     // Absent (an older host half never answered) keeps the button.
     terminalWindow: ui.authTerminalWindow[agentId],
+    // Whether the host can tell this agent's releases apart (`versioned`) and
+    // which one the user picked. An absent preference means "follow": no
+    // selector value, no grouping.
+    versioned: ui.authVersioned[agentId] === true,
+    region: activeDef?.region,
   }
 }
 
@@ -187,7 +193,17 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip', onClo
   ensureAcpStyle()
   ensureStyle()
   const facts = useLoginFacts(acp, agentId, agentName)
-  const { methods, loading, error, defCommand, defArgs, name, lastAuthAt, terminalWindow } = facts
+  const { methods, loading, error, defCommand, defArgs, name, lastAuthAt, terminalWindow, region } = facts
+  // Release grouping (see `auth-facts.ts` for why the host classifies these):
+  // the selected release's methods and the UNCLASSIFIED ones (`selfhosted`,
+  // every agent nobody measured) stay flat; the other release folds away.
+  // With no preference — "follow" — nothing is grouped, which is exactly the
+  // pre-existing list.
+  const grouped = facts.versioned && region !== undefined
+  const otherRegion: AcpAuthRegion | undefined = region === 'cn' ? 'intl' : region === 'intl' ? 'cn' : undefined
+  const listed = methods ?? []
+  const mainMethods = grouped ? listed.filter(method => method.region === undefined || method.region === region) : listed
+  const otherMethods = grouped ? listed.filter(method => method.region !== undefined && method.region !== region) : []
   const [busyMethod, setBusyMethod] = useState<string | undefined>(undefined)
   const [copied, setCopied] = useState<Record<string, 'copied' | 'denied'>>({})
   const copyTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -258,7 +274,15 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip', onClo
       {!loading && methods !== undefined && methods.length === 0 && (
         <div className="dwa-hint">{acp.label('该 agent 未提供登录方式；如需登录请查阅其官方文档。', 'This agent offers no login method; see its official docs to sign in.')}</div>
       )}
-      {methods?.map(method => (
+      {facts.versioned && variant === 'strip' && (
+        <LoginVersionSelect
+          acp={acp}
+          region={region}
+          disabled={busyMethod !== undefined}
+          onChange={next => { void acp.setAgentRegion(agentId, next) }}
+        />
+      )}
+      {mainMethods.map(method => (
         <div key={method.id} className="dwa-login-method">
           <div className="dwa-login-method-title">
             <span>{method.name}</span>
@@ -342,6 +366,69 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip', onClo
           )}
         </div>
       ))}
+      {grouped && otherRegion !== undefined && otherMethods.length > 0 && (
+        <LoginOtherVersions acp={acp} region={otherRegion}>
+          {otherMethods.map(method => (
+            <div key={method.id} className="dwa-login-method">
+              <div className="dwa-login-method-title">
+                <span>{method.name}</span>
+                {method.description !== undefined && (
+                  <>
+                    <span className="dwa-agent-meta-separator">·</span>
+                    <span className="dwa-hint">{method.description}</span>
+                  </>
+                )}
+              </div>
+              {method.kind === 'agent' && method.apiKeyClass !== true && (
+                <div className="dwa-login-actions">
+                  <button
+                    type="button"
+                    className="dwa-btn"
+                    disabled={busyMethod !== undefined}
+                    onClick={() => { void run(method) }}
+                  >
+                    {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : acp.label(`使用${method.name}登录`, `Log in with ${method.name}`)}
+                  </button>
+                </div>
+              )}
+              {method.kind === 'terminal' && (
+                <>
+                  <div className="dwa-login-command">
+                    <pre className="dwa-login-command-text">{loginCommandLine(method, defCommand, defArgs)}</pre>
+                    <button
+                      type="button"
+                      className="dwa-btn"
+                      aria-label={acp.label('复制命令', 'Copy command')}
+                      onClick={() => { void copy(`cmd:${method.id}`, loginCommandLine(method, defCommand, defArgs)) }}
+                    >
+                      {copied[`cmd:${method.id}`] === 'copied' ? acp.label('已复制', 'Copied') : acp.label('复制', 'Copy')}
+                    </button>
+                  </div>
+                  {terminalWindow !== false && (
+                    <div className="dwa-login-actions">
+                      <button
+                        type="button"
+                        className="dwa-btn"
+                        disabled={busyMethod !== undefined}
+                        onClick={() => { void run(method) }}
+                      >
+                        {busyMethod === method.id ? acp.label('正在等待终端窗口…', 'Waiting for the terminal window…') : acp.label('在终端中运行登录', 'Run login in terminal')}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+              {method.kind === 'agent' && method.apiKeyClass === true && (
+                <div className="dwa-hint">
+                  {method.envVar === undefined
+                    ? acp.label('使用 API 密钥：请按该 agent 的官方说明在其自身配置中设置', 'API key: set it in the agent’s own config per its official docs')
+                    : <ApiKeyNote acp={acp} envVar={method.envVar} />}
+                </div>
+              )}
+            </div>
+          ))}
+        </LoginOtherVersions>
+      )}
       {variant === 'strip' && (
         <div className="dwa-hint">{acp.label('登录凭据只保存在 agent 自己的配置中。', 'Credentials stay in the agent’s own config.')}</div>
       )}

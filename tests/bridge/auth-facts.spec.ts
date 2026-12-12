@@ -10,6 +10,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   apiKeyEnvVarOf,
+  authMethodRegionOf,
+  authMethodRegionsVersioned,
   authMethodViewOf,
   authMethodViewsOf,
   authRefusalDetailOf,
@@ -174,5 +176,61 @@ describe('parseLoginResultFile', () => {
     expect(parseLoginResultFile(content)).toBe(0)
     expect(parseLoginResultFile('no markers here')).toBeUndefined()
     expect(parseLoginResultFile('__DNTR_LOGIN_EXIT__:-1')).toBe(-1)
+  })
+})
+
+// The MEASURED codebuddy 2.190.0 surface: `initialize.authMethods` is a
+// hard-coded four (`iOA` / `external` / `internal` / `selfhosted`) identical on
+// both builds, and the agent's `authenticate` logs out first — so the wrong
+// release's button costs the working login. Hence the classification.
+describe('release classification (cn vs intl)', () => {
+  const codebuddy = { command: 'codebuddy' }
+
+  it('classifies each measured method of the mainland/international pair', () => {
+    expect(authMethodRegionOf(codebuddy, 'external')).toBe('intl')
+    expect(authMethodRegionOf(codebuddy, 'internal')).toBe('cn')
+    expect(authMethodRegionOf(codebuddy, 'iOA')).toBe('cn')
+    // Mixed case in the agent's own id must not fall through the table.
+    expect(authMethodRegionOf(codebuddy, 'IOA')).toBe('cn')
+  })
+
+  it('leaves `selfhosted` unclassified (an enterprise domain serves both releases)', () => {
+    expect(authMethodRegionOf(codebuddy, 'selfhosted')).toBeUndefined()
+    // Nor may an unknown id be guessed into a bucket.
+    expect(authMethodRegionOf(codebuddy, 'externally-hosted')).toBeUndefined()
+  })
+
+  it('matches on the CONFIGURED program, including the `cbc` alias and a path', () => {
+    expect(authMethodRegionOf({ command: 'cbc' }, 'external')).toBe('intl')
+    expect(authMethodRegionOf({ command: '/usr/local/bin/codebuddy.exe' }, 'internal')).toBe('cn')
+    // An unrelated binary never inherits the table.
+    expect(authMethodRegionOf({ command: 'node' }, 'external')).toBeUndefined()
+    expect(authMethodRegionOf(undefined, 'external')).toBeUndefined()
+  })
+
+  it('reports `versioned` exactly for programs it has a table for', () => {
+    expect(authMethodRegionsVersioned({ command: 'codebuddy' })).toBe(true)
+    expect(authMethodRegionsVersioned({ command: 'cbc' })).toBe(true)
+    expect(authMethodRegionsVersioned({ command: 'node' })).toBe(false)
+    expect(authMethodRegionsVersioned(undefined)).toBe(false)
+  })
+
+  it('stamps `region` on views only when the def is known', () => {
+    const raw = [
+      { id: 'external', name: 'Login with Google/Github' },
+      { id: 'internal', name: 'Login with WeChat' },
+      { id: 'selfhosted', name: 'Login with Enterprise Domain' },
+    ]
+    expect(authMethodViewsOf(raw, codebuddy)).toMatchObject([
+      { id: 'external', region: 'intl' },
+      { id: 'internal', region: 'cn' },
+      // Absent, not `undefined`: the unclassified method keeps a flat row.
+      { id: 'selfhosted' },
+    ])
+    expect(authMethodViewsOf(raw, codebuddy)[2]).not.toHaveProperty('region')
+    // No def (or an unknown program) = the pre-existing unclassified view.
+    expect(authMethodViewsOf(raw)[0]).not.toHaveProperty('region')
+    expect(authMethodViewsOf(raw, { command: 'node' })[0]).not.toHaveProperty('region')
+    expect(authMethodViewOf(raw[0], codebuddy)).toMatchObject({ region: 'intl' })
   })
 })

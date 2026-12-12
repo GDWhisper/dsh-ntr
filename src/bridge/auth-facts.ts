@@ -18,10 +18,44 @@
  * - NOTHING RUNS SILENTLY. The display command is composed here, shown
  *   verbatim, and `agent/authenticate` refuses a different line than the one
  *   the user confirmed (the install pipeline's rule, reused).
+ *
+ * ONE AGENT, TWO SERVICE RELEASES — why a method can be classified by region.
+ * `codebuddy --acp` (measured 2.190.0) advertises the SAME four methods on
+ * every build, because they are hard-coded: `iOA` ("Login with iOA"),
+ * `external` ("Login with Google/Github" — the international site,
+ * `www.codebuddy.ai`), `internal` ("Login with WeChat" — the mainland one,
+ * `www.codebuddy.cn` / `copilot.tencent.com`) and `selfhosted` ("Login with
+ * Enterprise Domain"). The ACP protocol carries no version field at all, and
+ * the release is chosen at RUNTIME by the agent's own env / domain (a host log
+ * shows `env=internal`, `x-domain: www.codebuddy.cn`,
+ * `endpoint=https://copilot.tencent.com`), so a plain flat list offers the
+ * wrong release's button to every user of the other one.
+ *
+ * The cost of clicking the wrong one is not a failed login: the agent's
+ * `authenticate` is LOGOUT-FIRST (`runWithLogoutOrigin(… 'acp_reauthenticate'
+ * …) => authManager.logout()` in its dist), so the wrong button signs the user
+ * OUT of the release that actually worked. That is why the host classifies the
+ * methods and the panel folds the other release away rather than merely
+ * labelling it.
+ *
+ * WHY THE TABLE IS KEYED ON THE CONFIGURED PROGRAM NAME (`configuredProgramKey`,
+ * shared with `login-probe.ts` / `logout-recipe.ts`) and not on the agent id:
+ * ids are user-editable and renaming a preset must not silently change what the
+ * login panel offers, while an unrelated binary that happens to be called
+ * `codebuddy` is exactly the case a program-name match is meant to catch (both
+ * `codebuddy` and the `cbc` alias point at ONE table — the same two-name rule
+ * `isCodeBuddyCommand` follows).
+ *
+ * WHY `selfhosted` IS DELIBERATELY NOT CLASSIFIED: an enterprise domain is a
+ * deployment of EITHER release (companies run both), so the host has no
+ * evidence to put it in one bucket. It therefore stays visible in every
+ * version — "always shown" is the honest answer, not "belongs to the default
+ * one".
  */
 
 import { quoteCommandToken } from '../impl.ts'
-import type { AgentAuthMethodView } from '../protocol.ts'
+import type { AcpAuthRegion, AgentAuthMethodView } from '../protocol.ts'
+import { configuredProgramKey } from './login-probe.ts'
 
 /** The raw `initialize.authMethods` entry shape (SDK types, kept structural). */
 export interface RawAuthMethod {
@@ -97,6 +131,61 @@ export function isApiKeyClass(method: RawAuthMethod): boolean {
   return text.includes('api-key') || text.includes('api_key') || text.includes('api key')
 }
 
+/**
+ * CodeBuddy's two releases, by the method ids its `initialize` hard-codes.
+ * Keys are lowercased because the agent's own ids are mixed case (`iOA`);
+ * matching is exact otherwise (no prefix / substring guessing — `external`
+ * must never match `externally-hosted`).
+ *
+ * `selfhosted` is absent ON PURPOSE (see the module header): an enterprise
+ * domain serves both releases, so it stays visible in every one.
+ */
+const CODEBUDDY_METHOD_REGIONS: Record<string, AcpAuthRegion> = {
+  external: 'intl',
+  internal: 'cn',
+  ioa: 'cn',
+}
+
+/**
+ * Which program (by {@link configuredProgramKey}) publishes methods whose
+ * release the host can tell apart. Both CodeBuddy names share ONE table — the
+ * short `cbc` alias is the same binary, exactly as `isCodeBuddyCommand` treats
+ * it. A program missing here is "unmeasured", never "belongs to the default".
+ */
+const AUTH_METHOD_REGIONS_BY_PROGRAM: Record<string, Record<string, AcpAuthRegion>> = {
+  codebuddy: CODEBUDDY_METHOD_REGIONS,
+  cbc: CODEBUDDY_METHOD_REGIONS,
+}
+
+/**
+ * Which release one advertised method signs into, or `undefined` when nobody
+ * measured it (`selfhosted`, every agent without a table, an unknown id).
+ *
+ * Pure and total: the caller passes whatever def it has (or `undefined`) and
+ * gets an answer instead of an exception, because this drives presentation
+ * only — a method must never disappear because its classification failed.
+ */
+export function authMethodRegionOf(
+  def: { command: string } | undefined,
+  methodId: string,
+): AcpAuthRegion | undefined {
+  if (def === undefined) return undefined
+  const table = AUTH_METHOD_REGIONS_BY_PROGRAM[configuredProgramKey(def.command)]
+  if (table === undefined) return undefined
+  return table[methodId.toLowerCase()]
+}
+
+/**
+ * Whether this agent's methods carry release classifications at all — i.e. the
+ * host knows its program (`AUTH_METHOD_REGIONS_BY_PROGRAM`). This is what the
+ * panel's `versioned` flag means: an agent whose releases nobody measured must
+ * get NO version selector, because offering one would group methods by a guess.
+ */
+export function authMethodRegionsVersioned(def: { command: string } | undefined): boolean {
+  if (def === undefined) return false
+  return AUTH_METHOD_REGIONS_BY_PROGRAM[configuredProgramKey(def.command)] !== undefined
+}
+
 /** String list coercion for untyped wire fields (non-strings dropped). */
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
@@ -118,11 +207,18 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
  * SDK treats a missing `type` as `agent`, so qwen's `_meta.type` marker is
  * not a terminal method and must never be composed into a command line.
  * Malformed entries (no id) are dropped by the caller.
+ *
+ * `def` is optional and only feeds the release classification
+ * (`authMethodRegionOf`): callers that have no definition, or a bridge built
+ * before the table existed, still get the full view with no `region`.
  */
-export function authMethodViewOf(method: RawAuthMethod): AgentAuthMethodView | undefined {
+export function authMethodViewOf(method: RawAuthMethod, def?: { command: string }): AgentAuthMethodView | undefined {
   if (typeof method.id !== 'string' || method.id === '') return undefined
   const name = typeof method.name === 'string' && method.name !== '' ? method.name : method.id
   const description = typeof method.description === 'string' && method.description !== '' ? method.description : undefined
+  // Presentation only: an unclassified method keeps its flat row (`region`
+  // absent), which is also what an older host half's view looks like.
+  const region = authMethodRegionOf(def, method.id)
   if (method.type === 'terminal') {
     const env = stringRecord(method.env)
     return {
@@ -130,6 +226,7 @@ export function authMethodViewOf(method: RawAuthMethod): AgentAuthMethodView | u
       name,
       ...(description !== undefined ? { description } : {}),
       kind: 'terminal',
+      ...(region !== undefined ? { region } : {}),
       args: stringList(method.args),
       ...(env !== undefined ? { envKeys: Object.keys(env) } : {}),
       // Host-memory only: the spawn env for the login process. `envKeys`
@@ -145,18 +242,23 @@ export function authMethodViewOf(method: RawAuthMethod): AgentAuthMethodView | u
     name,
     ...(description !== undefined ? { description } : {}),
     kind: 'agent',
+    ...(region !== undefined ? { region } : {}),
     ...(apiKeyClass ? { apiKeyClass: true } : {}),
     ...(envVar !== undefined ? { envVar } : {}),
   }
 }
 
-/** Normalize a whole `initialize.authMethods` list (malformed entries dropped). */
-export function authMethodViewsOf(methods: readonly unknown[] | undefined): AgentAuthMethodView[] {
+/**
+ * Normalize a whole `initialize.authMethods` list (malformed entries dropped).
+ * `def` is optional so every existing caller keeps working; passing it is what
+ * stamps each view with its release (`authMethodRegionOf`).
+ */
+export function authMethodViewsOf(methods: readonly unknown[] | undefined, def?: { command: string }): AgentAuthMethodView[] {
   if (methods === undefined) return []
   const views: AgentAuthMethodView[] = []
   for (const entry of methods) {
     if (typeof entry !== 'object' || entry === null) continue
-    const view = authMethodViewOf(entry as RawAuthMethod)
+    const view = authMethodViewOf(entry as RawAuthMethod, def)
     if (view !== undefined) views.push(view)
   }
   return views

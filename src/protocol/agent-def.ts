@@ -11,6 +11,14 @@ import type { AcpDelegateAgentDefaults, DelegateGuidance, PermissionTimeoutMode 
 
 // ---- Configuration (host side, from the profile layer) ----
 
+/**
+ * Which release of an agent's OWN service a login method belongs to. `cn` is
+ * the mainland build (`www.codebuddy.cn`, endpoint `copilot.tencent.com`),
+ * `intl` the international one (`www.codebuddy.ai`). Only the login panel
+ * reads it — it groups buttons, nothing else.
+ */
+export type AcpAuthRegion = 'cn' | 'intl'
+
 /** One pre-configured ACP agent executable. */
 export interface AcpAgentDef {
   /** Stable id the browser selects by. `^[a-z0-9][a-z0-9._-]*$`. */
@@ -175,6 +183,37 @@ export interface AcpAgentDef {
    * disabled.
    */
   allowChatDelegate?: boolean
+  /**
+   * Which RELEASE of this agent's own service the login panel treats as the
+   * default one: `cn` (mainland) or `intl` (international).
+   *
+   * WHY IT IS A DEFINITION FIELD AND NOT SOMETHING THE HOST INFERS: the ACP
+   * protocol carries no version marker whatsoever. Measured on
+   * `codebuddy --acp` 2.190.0, `initialize.authMethods` is a HARD-CODED four
+   * entries (`iOA` / `external` / `internal` / `selfhosted`) that are identical
+   * on every build, while the build itself is chosen at runtime by the agent's
+   * own env / domain (`x-domain: www.codebuddy.cn`, endpoint
+   * `copilot.tencent.com` for the mainland one). Nothing in `initialize` says
+   * which release a machine is on, so the only honest source is the user.
+   *
+   * Why it matters beyond tidiness: the agent's `authenticate` is
+   * logout-then-login (`... 'acp_reauthenticate' ... => authManager.logout()`
+   * in its dist), so clicking the WRONG release's method first SIGNS THE USER
+   * OUT of the working one. Flattening all four entries makes that the default
+   * outcome for the mainland build.
+   *
+   * WHAT IT DOES: groups the login panel's method list by release — the chosen
+   * release's methods stay flat, the other release's fold into one collapsible
+   * block (still clickable: picking the other release is the user's call, it
+   * just must not be what they stumble into). It does NOT touch `spawn`,
+   * sessions, models, MCP or any wire request.
+   *
+   * Unset = no grouping at all (the previous behaviour: every advertised
+   * method flat). Written in place by the lightweight `agent/set-region` RPC —
+   * never by `agent/save`, which kills every live session — and carried
+   * through `agent/save` so a full save cannot clear it.
+   */
+  region?: AcpAuthRegion
   /**
    * The last login the user completed through this plugin's login panel
    * (`agent/authenticate` or the terminal command it shows), epoch ms.

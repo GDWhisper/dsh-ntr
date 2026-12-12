@@ -43,6 +43,7 @@ import { AcpError } from '../impl.ts'
 import type { AgentAuthenticateReason, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodView, AgentAuthMethodsResult, AgentLogoutView } from '../protocol.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import {
+  authMethodRegionsVersioned,
   authMethodViewsOf,
   displayLoginCommand,
   loginCommandParts,
@@ -135,7 +136,10 @@ export function createAuthService(deps: AuthHostDeps): AuthService {
     persistAgents: deps.persistAgents,
     publishCatalog: agentId => deps.publishCatalog(agentId),
   })
-  service.noteMethods = (agentId, methods) => { cache.set(agentId, authMethodViewsOf(methods)) }
+  // The cached copy is built with the def too, so a released agent's methods
+  // keep their release classification (and the panel's version selector stays
+  // usable) after the process that advertised them is gone.
+  service.noteMethods = (agentId, methods) => { cache.set(agentId, authMethodViewsOf(methods, deps.defOf(agentId))) }
   return service
 }
 
@@ -228,6 +232,10 @@ export class AuthService {
       // opens a visible console on Windows only. Stamped here so the panel can
       // withhold a button that could only fail.
       terminalWindow: process.platform === 'win32',
+      // Whether these methods carry a release classification: the panel shows
+      // its version selector only when the host really knows this program
+      // (`authMethodRegionsVersioned`), never on a guess.
+      versioned: authMethodRegionsVersioned(def),
     })
     const cached = this.liveMethods(agentId)
     if (cached !== undefined) return answer(cached)
@@ -660,6 +668,8 @@ export function toWireMethod(method: AgentAuthMethodView): AgentAuthMethodView {
     ...(method.envKeys !== undefined ? { envKeys: [...method.envKeys] } : {}),
     ...(method.envVar !== undefined ? { envVar: method.envVar } : {}),
     ...(method.apiKeyClass === true ? { apiKeyClass: true } : {}),
+    // Which release this method signs into — the panel's grouping input.
+    ...(method.region !== undefined ? { region: method.region } : {}),
   }
 }
 

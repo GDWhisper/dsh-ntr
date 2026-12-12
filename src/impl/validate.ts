@@ -8,7 +8,7 @@
  * APIs, no ACP SDK runtime values.
  */
 
-import type { AcpAgentDef, AcpDelegateAgentDefaults, AcpDelegateConfig, AcpMcpServerDef, AcpPluginConfig, AcpTagHalo, ApprovalDeadlineKey, ApprovalDeadlinePatch, DelegateGuidance, DelegateSetPayload, DelegateSettingKey, PermissionTimeoutMode, QuestionTimeoutMode } from '../protocol.ts'
+import type { AcpAgentDef, AcpAuthRegion, AcpDelegateAgentDefaults, AcpDelegateConfig, AcpMcpServerDef, AcpPluginConfig, AcpTagHalo, ApprovalDeadlineKey, ApprovalDeadlinePatch, DelegateGuidance, DelegateSetPayload, DelegateSettingKey, PermissionTimeoutMode, QuestionTimeoutMode } from '../protocol.ts'
 import { DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MODE_MAX, DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS, IDLE_RELEASE_MS, findMcpServersError } from '../protocol.ts'
 import { splitCommandLine } from './command-line.ts'
 import { AcpError } from './errors.ts'
@@ -597,6 +597,14 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
   if (allowChatDelegate !== undefined && typeof allowChatDelegate !== 'boolean') {
     throw new AcpError('bad_config', `acp: agent "${id}" allowChatDelegate must be a boolean`)
   }
+  // The login panel's release preference (see `AcpAgentDef.region`). An
+  // unknown / malformed value is DROPPED, not fatal: this field only groups
+  // login buttons — it changes nothing the host runs — so a hand-edited typo
+  // degrades to "no grouping" instead of making the agent unrunnable. That is
+  // deliberately the opposite of the strict policy above, which guards fields
+  // that decide what gets spawned or which credentials are sent.
+  const regionRaw = row.region
+  const region: AcpAuthRegion | undefined = regionRaw === 'cn' || regionRaw === 'intl' ? regionRaw : undefined
   // Last panel-driven login (see `AcpAgentDef.lastAuthAt`): a persisted FACT
   // the host writes, carried through validation so a save cannot wipe it.
   // Strict like every other field: a hand-edited corrupt value fails loudly
@@ -636,6 +644,7 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
     ...(sharedMcpEnabled === false ? { sharedMcpEnabled: false } : {}),
     ...(typeof writeTextFileEnabled === 'boolean' ? { writeTextFileEnabled } : {}),
     ...(allowChatDelegate === true ? { allowChatDelegate: true } : {}),
+    ...(region === undefined ? {} : { region }),
     ...(typeof lastAuthAt === 'number' ? { lastAuthAt } : {}),
     ...(lastAuthMethodId === undefined ? {} : { lastAuthMethodId }),
   }

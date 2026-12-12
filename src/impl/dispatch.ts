@@ -11,7 +11,7 @@
  */
 
 import type {
-  AcpAgentDef, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
+  AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
@@ -191,6 +191,13 @@ export interface AcpManager {
   setSharedMcpAgent?(agentId: string, sharedMcpEnabled: boolean): Promise<void>
   /** Per-agent default chat mode; `undefined` / blank clears it. */
   setDefaultMode?(agentId: string, defaultMode?: string): Promise<void>
+  /**
+   * Which release of the agent's own service the login panel treats as the
+   * default one; `undefined` / blank clears it (follow). In-place definition
+   * edit like `setDefaultMode` — must not restart the agent and must not go
+   * through `agent/save`. See {@link AcpAgentDef.region}.
+   */
+  setRegion?(agentId: string, region?: AcpAuthRegion): Promise<void>
   probeAgentModels?(agentId: string, model?: string): Promise<AgentProbeModelsResult>
   /**
    * The ACP model surface for one agent (the seats' data source): base entry,
@@ -1006,6 +1013,20 @@ export async function dispatchRpc(
         // An absent / empty field is the explicit "follow the agent" answer,
         // not bad input: the control sends `''` when the user clears it.
         await manager.setDefaultMode?.(agentId, optionalStr(body, 'defaultMode', DEFAULT_MODE_MAX))
+        return ok({ done: true })
+      }
+      case 'agent/set-region': {
+        const agentId = str(body, 'agentId', 64)
+        // Absent / empty is the explicit "follow" answer (the selector sends
+        // `''` when the user picks it), so it must not be read as bad input.
+        // Anything else has to be one of the two releases the host knows: a
+        // value it cannot classify would silently behave like "follow" and
+        // look like the control did nothing.
+        const region = optionalStr(body, 'region', 16)
+        if (region !== undefined && region !== 'cn' && region !== 'intl') {
+          return fail('bad_payload', 'acp: region must be "cn" or "intl"')
+        }
+        await manager.setRegion?.(agentId, region)
         return ok({ done: true })
       }
       case 'agent/probe-models': {

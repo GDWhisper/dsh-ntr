@@ -165,6 +165,14 @@ export interface UiState {
    * withholds the button — absent (an older host half) keeps it.
    */
   authTerminalWindow: Record<string, boolean>
+  /**
+   * Whether an agent's login methods carry release classifications
+   * (`AgentAuthMethodsResult.versioned`): the panel renders its version
+   * selector and folds the other release away only for these agents. Absent /
+   * `false` = no selector and every method flat — an older host half, or an
+   * agent whose two releases nobody measured (grouping those would be a guess).
+   */
+  authVersioned: Record<string, boolean>
   /** Per-agent in-flight `agent/auth-methods` reads (the login strip's spinner). */
   loadingAuthMethods: Record<string, boolean>
   /** Last login-panel failure per agent id, rendered beside the login entry. */

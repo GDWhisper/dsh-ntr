@@ -23,6 +23,7 @@ import {
 } from '../impl.ts'
 import type {
   AcpAgentDef,
+  AcpAuthRegion,
   ActiveTurnView,
   AgentInstallResult,
   AgentSaveMode,
@@ -577,6 +578,37 @@ export class AgentAdminService {
     } catch (error) {
       if (previous === undefined) delete def.defaultMode
       else def.defaultMode = previous
+      throw error
+    }
+    this.host.publishCatalog(agentId, true)
+  }
+
+  /**
+   * Set (or clear, with `undefined` / a blank string) which RELEASE of this
+   * agent's own service the login panel treats as the default one. In-place and
+   * strictly persisted, exactly like `setDefaultMode`: the whole hot-apply is
+   * the mutated definition, and no process restarts, no session is touched and
+   * `agent/save` (which kills every live session) is never involved.
+   *
+   * This is presentation state (`AcpAgentDef.region`) — it groups login
+   * buttons and changes nothing the host runs — so an unknown value is refused
+   * here rather than coerced: a silently-dropped "intl" would look like the
+   * toggle did nothing.
+   */
+  async setRegion(agentId: string, region?: AcpAuthRegion): Promise<void> {
+    const def = this.host.defOf(agentId)
+    if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    if (region !== undefined && region !== 'cn' && region !== 'intl') {
+      throw new AcpError('bad_payload', 'acp: region must be "cn" or "intl"')
+    }
+    const previous = def.region
+    if (region === undefined) delete def.region
+    else def.region = region
+    try {
+      this.host.persistAgents(true)
+    } catch (error) {
+      if (previous === undefined) delete def.region
+      else def.region = previous
       throw error
     }
     this.host.publishCatalog(agentId, true)

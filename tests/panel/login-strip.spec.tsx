@@ -323,3 +323,85 @@ describe('settings-row login panel', () => {
     })
   })
 })
+
+// The measured codebuddy surface: FOUR hard-coded methods, two of which sign
+// into different service releases, and none of them says which release the
+// machine is on. Clicking the other one logs the user out first, so the panel
+// groups instead of merely labelling.
+const VERSIONED_METHODS: import('../../src/protocol.ts').AgentAuthMethodView[] = [
+  { id: 'external', name: 'Login with Google/Github', kind: 'agent', region: 'intl' },
+  { id: 'internal', name: 'Login with WeChat', kind: 'agent', region: 'cn' },
+  // Deliberately unclassified: an enterprise domain serves both releases.
+  { id: 'selfhosted', name: 'Login with Enterprise Domain', kind: 'agent' },
+]
+
+async function mountVersioned(region: 'cn' | 'intl' | undefined) {
+  const agentDef = { ...AGENTS[0], ...(region === undefined ? {} : { region }) }
+  const fixture = createPanelFixture({
+    agents: [agentDef],
+    authMethods: VERSIONED_METHODS,
+    agentAuthMethodsVersioned: true,
+  })
+  await fixture.ready
+  const detected: DetectedAgentInfo = {
+    ...CONFIGURED,
+    currentConfig: { ...CONFIGURED.currentConfig!, ...(region === undefined ? {} : { region }) },
+  }
+  render(createElement(AgentRow, { detected, acp: fixture.store, isDefault: false, synthesized: false, active: true }))
+  return fixture
+}
+
+describe('the login panel groups methods by the agent\'s service release', () => {
+  it('folds the other release away behind its own titled block, still runnable', async () => {
+    const fixture = await mountVersioned('cn')
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
+
+    // The selector sits above the list and shows the stored release.
+    const select = screen.getByLabelText('版本') as HTMLSelectElement
+    expect(select.value).toBe('cn')
+
+    // The chosen release's method and the UNCLASSIFIED one stay flat…
+    expect(screen.getByRole('button', { name: '使用Login with WeChat登录' })).toBeTruthy()
+    expect(screen.getByText('Login with Enterprise Domain')).toBeTruthy()
+    // …while the international one is folded, not gone.
+    expect(screen.queryByText('Login with Google/Github')).toBeNull()
+    const fold = screen.getByRole('button', { name: '其他版本（国际版）' })
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByText(/这些是另一个版本的登录方式/)).toBeTruthy()
+
+    await click(fold)
+    expect(fold.getAttribute('aria-expanded')).toBe('true')
+    await click(screen.getByRole('button', { name: '使用Login with Google/Github登录' }))
+    await waitFor(() => {
+      const call = fixture.calls.find(entry => entry.endpoint === 'agent/authenticate')
+      expect(call?.payload).toMatchObject({ agentId: 'gemini', methodId: 'external' })
+    })
+  })
+
+  it('changing the selector persists the release through the lightweight RPC', async () => {
+    const fixture = await mountVersioned('cn')
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByLabelText('版本')).toBeTruthy())
+    await act(async () => { fireEvent.change(screen.getByLabelText('版本'), { target: { value: 'intl' } }) })
+    await waitFor(() => {
+      const call = fixture.calls.find(entry => entry.endpoint === 'agent/set-region')
+      expect(call?.payload).toEqual({ agentId: 'gemini', region: 'intl' })
+    })
+    // The grouping follows the new answer: the international method is flat now
+    // and the mainland one is folded.
+    await waitFor(() => expect(screen.getByRole('button', { name: '使用Login with Google/Github登录' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: '其他版本（国内版）' })).toBeTruthy()
+    expect(screen.queryByText('Login with WeChat')).toBeNull()
+  })
+
+  it('offers no selector and no fold while the preference is 「跟随」', async () => {
+    await mountVersioned(undefined)
+    await click(loginButton())
+    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
+    expect((screen.getByLabelText('版本') as HTMLSelectElement).value).toBe('')
+    // Every method is flat: unclassified grouping is the previous behaviour.
+    expect(screen.getByText('Login with Google/Github')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /其他版本/ })).toBeNull()
+  })
+})

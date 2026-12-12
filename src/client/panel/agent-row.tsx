@@ -231,6 +231,14 @@ export function AgentRow({
       : { ...prev, lastAuthAt: serverLastAuthAt, lastAuthMethodId: serverLastAuthMethodId }))
   }, [serverLastAuthAt, serverLastAuthMethodId])
 
+  // The login strip's release preference rides the same pattern: it is written
+  // by `agent/set-region`, and without this sync the form's stale copy would
+  // read phantom-dirty and the next full save would write the old release back.
+  const serverRegion = detected.currentConfig?.region
+  useEffect(() => {
+    setForm(prev => (prev.region === serverRegion ? prev : { ...prev, region: serverRegion }))
+  }, [serverRegion])
+
   const trimmedId = form.agentId.trim()
   const idValid = !newCustom || AGENT_ID_PATTERN.test(trimmedId)
   const idTaken = newCustom && trimmedId !== '' && ui.agents.some(a => a.id === trimmedId)

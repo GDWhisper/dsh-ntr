@@ -194,6 +194,11 @@ export class CatalogService {
       const currentConfig = { ...info.currentConfig, exposedModels, autoDiscoverModels: event.autoDiscoverModels, skillsMcpEnabled: skillsMcpOff ? false : undefined, sharedMcpEnabled: sharedMcpOff ? false : undefined, nativeVisible: event.nativeVisible, allowChatDelegate: event.allowChatDelegate === true ? true : undefined, lastAuthAt: event.lastAuthAt, lastAuthMethodId: event.lastAuthMethodId }
       if (event.defaultMode === undefined) delete currentConfig.defaultMode
       else currentConfig.defaultMode = event.defaultMode
+      // The login strip's release preference: written by its own lightweight
+      // RPC, so this frame is how an open card learns about it. Absent = follow
+      // (no grouping), which must CLEAR the key rather than keep a stale one.
+      if (event.region === undefined) delete currentConfig.region
+      else currentConfig.region = event.region
       return { ...info, currentConfig }
     })
     this.invalidateSeatCatalog(event.agentId)

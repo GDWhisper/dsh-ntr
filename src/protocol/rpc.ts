@@ -8,7 +8,7 @@
  */
 
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
-import type { AcpAgentDef, AcpMcpServerDef } from './agent-def.ts'
+import type { AcpAgentDef, AcpAuthRegion, AcpMcpServerDef } from './agent-def.ts'
 import type { ActiveTurnView, AgentView, SessionView } from './views.ts'
 
 // ---- Browser → host RPC (`/acp` channel; payloads below) ----
@@ -121,6 +121,14 @@ export interface AgentAuthMethodView {
   envVar?: string
   /** True when the method resolves to an API key the user supplies (no login button). */
   apiKeyClass?: boolean
+  /**
+   * Which RELEASE of the agent's own service this method signs into: `cn` or
+   * `intl` (see {@link AcpAgentDef.region}). Stamped only when the host knows
+   * this agent's program (a `codebuddy` / `cbc` table host-side); absent means
+   * "not classified", and the panel then lists the method flat — an agent
+   * whose releases nobody measured must never be grouped by a guess.
+   */
+  region?: 'cn' | 'intl'
 }
 
 /**
@@ -145,6 +153,14 @@ export interface AgentAuthMethodsResult {
    * loudly host-side rather than silently).
    */
   terminalWindow?: boolean
+  /**
+   * Whether ANY of this agent's advertised methods carries a `region` — i.e.
+   * the host knows this agent's program well enough to tell its releases
+   * apart (`authMethodRegionsVersioned`). The panel shows its version selector
+   * only when this is `true`; absent (an older host half, or an agent whose
+   * releases nobody measured) means no selector and no grouping.
+   */
+  versioned?: boolean
 }
 
 /**
@@ -294,6 +310,13 @@ export interface AgentSavePayload {
   lastAuthAt?: number
   /** The auth method id of the last login; carried with {@link lastAuthAt}. */
   lastAuthMethodId?: string
+  /**
+   * The login panel's release preference. Carried ONLY so a full save cannot
+   * wipe it: the login strip edits it through `agent/set-region`, but
+   * `validateAgentDef` rebuilds the definition from this payload, so an
+   * omitted field would silently drop back to "no grouping".
+   */
+  region?: AcpAuthRegion
   /**
    * How `agent/save` treats live turns. The host is the authority: a caller
    * that omits this gets `confirmationRequired` when the target agent is busy,

@@ -436,6 +436,10 @@ export class ModelCatalogService {
       // stale (absent) value back over a login that just landed.
       ...(def.lastAuthAt === undefined ? {} : { lastAuthAt: def.lastAuthAt }),
       ...(def.lastAuthMethodId === undefined ? {} : { lastAuthMethodId: def.lastAuthMethodId }),
+      // The login panel's release preference is written by its own lightweight
+      // RPC (`agent/set-region`), so it reaches an open card the same way: on
+      // this frame. Only an explicit value rides; absent = follow.
+      ...(def.region === undefined ? {} : { region: def.region }),
       // The observed login state rides the same frame so an open card flips
       // 已登录/未登录 the moment the evidence lands, not after a reload.
       ...(authState === undefined ? {} : { authState }),

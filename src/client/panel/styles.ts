@@ -235,6 +235,18 @@ const STYLE = `
   border: var(--ntr-line); border-radius: var(--ntr-radius-sm);
   background: var(--dsw-alias-bg-layer-2, #f9fafb);
 }
+/* The release grouping: a labelled select above the list, and the OTHER
+   release's methods folded into one block. The fold's buttons stay live (picking
+   the other release is a legitimate answer, it just must not be the default),
+   so it reads as a quieter section, not a disabled one. */
+.dwa-login-version { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dwa-login-version-label { font-size: var(--ntr-font-sm); font-weight: 600; color: var(--dsw-alias-label-secondary, #4b5563); }
+.dwa-login-version > .dwa-select { width: auto; min-width: 200px; max-width: 100%; }
+.dwa-login-other { display: flex; flex-direction: column; gap: 8px; }
+.dwa-login-other-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dwa-login-other-head > .dwa-btn { flex: none; }
+.dwa-login-other-head > .dwa-hint { flex: 1 1 220px; min-width: 0; }
+.dwa-login-other-body { display: flex; flex-direction: column; gap: 12px; padding-top: 10px; border-top: var(--ntr-line-quiet); }
 .dwa-login-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dwa-login-title { font-size: var(--ntr-font); font-weight: 600; color: var(--dsw-alias-label-primary, #111827); }
 .dwa-login-head > .dwa-btn-quiet { margin-left: auto; }

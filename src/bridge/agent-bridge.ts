@@ -764,7 +764,9 @@ export class AgentBridge {
   authMethods(): import('../protocol.ts').AgentAuthMethodView[] | undefined {
     const advertised = (this.initResult as { authMethods?: unknown } | undefined)?.authMethods
     if (!Array.isArray(advertised)) return undefined
-    return authMethodViewsOf(advertised)
+    // The def goes along for the release classification (`region`): the
+    // program name is the only evidence the login panel can group by.
+    return authMethodViewsOf(advertised, this.def)
   }
 
   /**

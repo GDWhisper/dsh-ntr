@@ -83,6 +83,12 @@ export interface PanelFixtureOptions {
   authMethods?: import('../src/protocol.ts').AgentAuthMethodView[]
   /** Whether the fake host can open a login terminal window; absent = yes, `null` = an older half that never answers. */
   authTerminalWindow?: boolean | null
+  /**
+   * Whether the fake host can tell the agent's service releases apart
+   * (`AgentAuthMethodsResult.versioned`); absent = an older half that never
+   * answers, so the panel shows no version selector and no grouping.
+   */
+  agentAuthMethodsVersioned?: boolean
   /** What `agent/authenticate` answers; absent = a fake success. */
   agentAuthenticate?: import('../src/protocol.ts').AgentAuthenticateResult
   /**
@@ -413,6 +419,9 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             // `null` = an older host half that never answers the question;
             // absence must keep the button, not withdraw it.
             ...(options.authTerminalWindow === null ? {} : { terminalWindow: options.authTerminalWindow ?? true }),
+            // Absent (an older half) = no selector; only an explicit answer
+            // turns the release grouping on.
+            ...(options.agentAuthMethodsVersioned === undefined ? {} : { versioned: options.agentAuthMethodsVersioned }),
           })
         case 'agent/authenticate': {
           const { agentId, methodId } = payload as { agentId: string; methodId: string }
@@ -520,6 +529,14 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           // The host stores the opt-out only: `true` clears the key.
           if (value) delete def.skillsMcpEnabled
           else def.skillsMcpEnabled = false
+          return ok({ done: true })
+        }
+        case 'agent/set-region': {
+          const { agentId, region } = payload as { agentId: string; region?: string }
+          const def = definition(agentId)
+          // Empty / absent is the explicit "follow" answer (no grouping).
+          if (region === undefined || region === '') delete def.region
+          else def.region = region as 'cn' | 'intl'
           return ok({ done: true })
         }
         case 'agent/set-default-mode': {

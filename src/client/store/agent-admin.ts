@@ -19,7 +19,7 @@
  * only through the host's `retryAgentSave`).
  */
 
-import type { AcpAutoDefaultAnswer, AgentInstallResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, DetectedAgentInfo } from '../../protocol.ts'
+import type { AcpAuthRegion, AcpAutoDefaultAnswer, AgentInstallResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, DetectedAgentInfo } from '../../protocol.ts'
 import { DEFAULT_KNOWN_PRESETS } from './presets.ts'
 import type { UiState } from './state.ts'
 import type { SaveBannersService } from './save-banners.ts'
@@ -343,6 +343,48 @@ export class AgentAdminService {
         ? new Error(this.host.label('宿主服务运行着旧版本代码，请在终端重启 dsh web 服务以启用默认模式。', 'Host running older version. Please restart dsh web to enable the default mode.'))
         : error)
     }
+  }
+
+  /**
+   * Set (or clear) which release of the agent's own service the login panel
+   * treats as its default. Same lightweight contract as `setAgentDefaultMode`:
+   * optimistic roster patch, host RPC, authoritative resync; a refused (strict)
+   * persist restores the previous value and flashes the page notice. Never
+   * `agent/save` — that stops the process and kills every live session.
+   */
+  async setAgentRegion(agentId: string, region?: AcpAuthRegion): Promise<void> {
+    const previous = this.regionOf(agentId)
+    this.writeRegion(agentId, region)
+    try {
+      // An empty string is the explicit "follow" answer; the host treats it
+      // as a clear (`optionalStr` returns undefined).
+      await this.host.call('agent/set-region', { agentId, region: region ?? '' })
+      await this.host.resync()
+    } catch (error) {
+      this.writeRegion(agentId, previous)
+      const msg = error instanceof Error ? error.message : String(error)
+      this.host.flashError(msg.includes('unknown endpoint agent/set-region')
+        ? new Error(this.host.label('宿主服务运行着旧版本代码，请在终端重启 dsh web 服务以启用版本选择。', 'Host running older version. Please restart dsh web to enable the version selector.'))
+        : error)
+    }
+  }
+
+  /** One agent's raw login release preference from the roster copy. */
+  private regionOf(agentId: string): AcpAuthRegion | undefined {
+    return this.host.state().detectedAgents.find(info => info.id === agentId)?.currentConfig?.region
+  }
+
+  /** Patch the roster copy of one agent's release preference (absent = follow). */
+  private writeRegion(agentId: string, region: AcpAuthRegion | undefined): void {
+    this.host.mutate({
+      detectedAgents: this.host.state().detectedAgents.map(info => {
+        if (info.id !== agentId || info.currentConfig === undefined) return info
+        const currentConfig = { ...info.currentConfig }
+        if (region === undefined) delete currentConfig.region
+        else currentConfig.region = region
+        return { ...info, currentConfig }
+      }),
+    })
   }
 
   /** One agent's raw default mode from the roster copy. */
