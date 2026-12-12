@@ -29,15 +29,19 @@
  *   `unauthenticated` after an auth refusal, an agent-kind login refusal,
  *   or a terminal login failure the agent's own status probe confirms is
  *   signed out (a probe that cannot answer keeps a prior `authenticated`).
- *   The protocol has no login-state query (`initialize.authMethods` is
- *   byte-identical logged-in vs clean-home — measured), so the state is
- *   exactly as strong as the observation behind it and resets on restart;
- *   only `lastAuthAt` persists.
+ *   The standard ACP handshake has no login-state query
+ *   (`initialize.authMethods` is byte-identical logged-in vs clean-home —
+ *   measured), so the state is exactly as strong as the observation behind it
+ *   and resets on restart; only `lastAuthAt` persists. CodeBuddy's private
+ *   read-only `_codebuddy.ai/getUserInfo` extension is the one exception: it
+ *   answers whether an account is present, and the host parses only that
+ *   presence.
  * - A login completed OUTSIDE the panel (the user's own terminal) leaves
  *   no trace in either observation above, so opening the panel also asks
- *   the agent's own program (`login-probe.ts`): `authMethods` carries the
- *   verdict and folds it into the same state map. Agents without a
- *   verified status command keep the old behavior — nothing is claimed.
+ *   the agent's own program (`login-probe.ts`) or, for CodeBuddy, the private
+ *   ACP extension (`impl/codebuddy-auth.ts`): `authMethods` carries the
+ *   verdict and folds it into the same state map. Agents without either
+ *   verified probe keep the old behavior — nothing is claimed.
  */
 
 import { AcpError } from '../impl.ts'
@@ -52,7 +56,9 @@ import {
 } from './auth-facts.ts'
 import { describeError } from './errors.ts'
 import { bridgeKey } from './identity.ts'
-import { probeExternalLoginState, loginProbeSpecOf, type LoginProbeDef } from './login-probe.ts'
+import { codebuddyAuthStateFrom } from './codebuddy-auth.ts'
+import type { AgentRequest } from './codebuddy-ask.ts'
+import { configuredProgramKey, probeExternalLoginState, loginProbeSpecOf, type LoginProbeDef } from './login-probe.ts'
 import { runLoginInWindow, type LoginWindowOptions, type LoginWindowResult } from './login-terminal.ts'
 import { displayLogoutCommand, logoutCommandParts, logoutRecipeOf } from './logout-recipe.ts'
 import { detectCodebuddyRegion } from './region-probe.ts'
@@ -67,6 +73,12 @@ export interface AuthBridgeFace {
   logoutSupported(): boolean | undefined
   /** Call the agent's ACP `logout`. */
   logout(): Promise<void>
+  /**
+   * The bridge's narrow extension channel. The auth service uses it for
+   * CodeBuddy's private read-only login-state probe; absent / `undefined`
+   * means no evidence (another program, an older build, or a closed bridge).
+   */
+  agentRequest?(): AgentRequest | undefined
 }
 
 export interface AuthServiceHost {
@@ -122,6 +134,7 @@ export function createAuthService(deps: AuthHostDeps): AuthService {
       authenticate: methodId => bridge.authenticate(methodId),
       logoutSupported: () => bridge.logoutSupported(),
       logout: () => bridge.logout(),
+      agentRequest: () => bridge.agentRequest(),
     })),
     bridgeForProbe: agentId => {
       const bridge = deps.probeBridge(agentId)
@@ -130,6 +143,7 @@ export function createAuthService(deps: AuthHostDeps): AuthService {
         authenticate: methodId => bridge.authenticate(methodId),
         logoutSupported: () => bridge.logoutSupported(),
         logout: () => bridge.logout(),
+        agentRequest: () => bridge.agentRequest(),
         ensureReady: () => bridge.ensureReady(),
         stop: async () => { bridge.releaseAll('login probe done', 'idle') },
       }
@@ -228,6 +242,21 @@ export class AuthService {
     // bounded, read-only, and only ever behind this request.
     const external = await this.probeLoginState(def)
     if (external !== undefined) this.noteAuthState(agentId, external)
+    // CodeBuddy is the one agent with a read-only ACP login-state extension
+    // (`_codebuddy.ai/getUserInfo`). Ask a live bridge first; a cold read asks
+    // the probe bridge below, after it has initialized. The bridge returns a
+    // verdict only — account fields and tokens never reach this service.
+    let authState = external
+    const codebuddy = this.isCodebuddy(def)
+    if (codebuddy) {
+      for (const bridge of this.host.bridgesOf(agentId)) {
+        const verdict = await codebuddyAuthStateFrom(bridge.agentRequest?.())
+        if (verdict === undefined) continue
+        authState = verdict
+        this.noteAuthState(agentId, verdict)
+        break
+      }
+    }
     // 「跟随」 means the release the agent is actually on, so the host reads it
     // from the agent's own settings / environment cache. This is sent even
     // when an explicit `def.region` exists: the panel prefers that preference,
@@ -236,7 +265,7 @@ export class AuthService {
     const detectedRegion = await detectCodebuddyRegion(def)
     const answer = (methods: AgentAuthMethodView[]): AgentAuthMethodsResult => ({
       methods: methods.map(toWireMethod),
-      ...(external === undefined ? {} : { authState: external }),
+      ...(authState === undefined ? {} : { authState }),
       // A fact about THIS host process, not about the agent: `login-terminal.ts`
       // opens a visible console on Windows only. Stamped here so the panel can
       // withhold a button that could only fail.
@@ -252,10 +281,23 @@ export class AuthService {
     const probe = this.host.bridgeForProbe(agentId)
     try {
       await probe.ensureReady()
+      if (codebuddy) {
+        const verdict = await codebuddyAuthStateFrom(probe.agentRequest?.())
+        if (verdict !== undefined) {
+          authState = verdict
+          this.noteAuthState(agentId, verdict)
+        }
+      }
       return answer(probe.authMethods() ?? [])
     } finally {
       this.host.releaseProbe(agentId)
     }
+  }
+
+  /** CodeBuddy (either binary name) is the only program with the ACP state extension. */
+  private isCodebuddy(def: { command: string }): boolean {
+    const program = configuredProgramKey(def.command)
+    return program === 'codebuddy' || program === 'cbc'
   }
 
   /** The methods for branching, host-side (env values intact). */

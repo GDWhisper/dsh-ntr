@@ -1804,12 +1804,14 @@ export class AgentBridge {
   }
 
   /**
-   * The bridge's private extension channel, or `undefined` with no connection.
+   * The bridge's narrow extension channel, or `undefined` with no connection.
    *
    * The connection belongs to this bridge alone, which is why the answer path
-   * has to come through here rather than through the RPC service.
+   * has to come through here rather than through the RPC service. Used by the
+   * CodeBuddy question answer AND the auth service's read-only login-state
+   * probe (`codebuddy-auth.ts`).
    */
-  private agentRequest(): AgentRequest | undefined {
+  agentRequest(): AgentRequest | undefined {
     const conn = this.conn
     if (conn === undefined) return undefined
     return (method, params) => conn.agent.request(method as never, params as never) as Promise<unknown>

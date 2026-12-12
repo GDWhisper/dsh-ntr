@@ -487,6 +487,7 @@ describe('settings-row login panel', () => {
 const VERSIONED_METHODS: import('../../src/protocol.ts').AgentAuthMethodView[] = [
   { id: 'external', name: 'Login with Google/Github', kind: 'agent', region: 'intl' },
   { id: 'internal', name: 'Login with WeChat', kind: 'agent', region: 'cn' },
+  { id: 'iOA', name: 'Login with iOA', kind: 'agent', region: 'cn' },
   // Deliberately unclassified: an enterprise domain serves both releases.
   { id: 'selfhosted', name: 'Login with Enterprise Domain', kind: 'agent' },
 ]
@@ -512,24 +513,28 @@ describe('the login panel groups methods by the agent\'s service release', () =>
   it('folds the other release away behind its own titled block, still runnable', async () => {
     const fixture = await mountVersioned('cn')
     await openLogin()
-    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('国内版（微信）')).toBeTruthy())
 
     // The selector sits above the list and shows the stored release.
     const select = screen.getByLabelText('版本') as HTMLSelectElement
     expect(select.value).toBe('cn')
 
     // The chosen release's method and the UNCLASSIFIED one stay flat…
-    expect(screen.getByRole('button', { name: '使用Login with WeChat登录' })).toBeTruthy()
-    expect(screen.getByText('Login with Enterprise Domain')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '使用微信登录' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '使用 iOA 登录' })).toBeTruthy()
+    expect(screen.getByText('使用微信账号登录')).toBeTruthy()
+    // The agent's own English sentence is protocol data, not the UI label.
+    expect(screen.queryByText('Login with WeChat')).toBeNull()
+    expect(screen.getByText('自建部署')).toBeTruthy()
     // …while the international one is folded, not gone.
-    expect(screen.queryByText('Login with Google/Github')).toBeNull()
+    expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
     const fold = screen.getByRole('button', { name: '其他版本（国际版）' })
     expect(fold.getAttribute('aria-expanded')).toBe('false')
     expect(screen.getByText(/这些是另一个版本的登录方式/)).toBeTruthy()
 
     await click(fold)
     expect(fold.getAttribute('aria-expanded')).toBe('true')
-    await click(screen.getByRole('button', { name: '使用Login with Google/Github登录' }))
+    await click(screen.getByRole('button', { name: '使用 Google / GitHub 登录' }))
     await waitFor(() => {
       const call = fixture.calls.find(entry => entry.endpoint === 'agent/authenticate')
       expect(call?.payload).toMatchObject({ agentId: 'gemini', methodId: 'external' })
@@ -547,9 +552,9 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     })
     // The grouping follows the new answer: the international method is flat now
     // and the mainland one is folded.
-    await waitFor(() => expect(screen.getByRole('button', { name: '使用Login with Google/Github登录' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: '使用 Google / GitHub 登录' })).toBeTruthy())
     expect(screen.getByRole('button', { name: '其他版本（国内版）' })).toBeTruthy()
-    expect(screen.queryByText('Login with WeChat')).toBeNull()
+    expect(screen.queryByText('国内版（微信）')).toBeNull()
   })
 
   it('follows the release the host detected from the agent\'s own config', async () => {
@@ -559,18 +564,18 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     // force and the international method folds away without a stored value.
     const fixture = await mountVersioned(undefined, 'cn')
     await openLogin()
-    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('国内版（微信）')).toBeTruthy())
 
     const select = screen.getByLabelText('版本') as HTMLSelectElement
     expect(select.value).toBe('')
     expect(select.selectedOptions[0]?.textContent).toBe('跟随（国内版）')
     // The detected release groups exactly like a stored preference…
-    expect(screen.getByRole('button', { name: '使用Login with WeChat登录' })).toBeTruthy()
-    expect(screen.queryByText('Login with Google/Github')).toBeNull()
+    expect(screen.getByRole('button', { name: '使用微信登录' })).toBeTruthy()
+    expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
     expect(screen.getByRole('button', { name: '其他版本（国际版）' })).toBeTruthy()
     // …and the fold stays runnable, without writing a preference.
     await click(screen.getByRole('button', { name: '其他版本（国际版）' }))
-    await click(screen.getByRole('button', { name: '使用Login with Google/Github登录' }))
+    await click(screen.getByRole('button', { name: '使用 Google / GitHub 登录' }))
     await waitFor(() => {
       const call = fixture.calls.find(entry => entry.endpoint === 'agent/authenticate')
       expect(call?.payload).toMatchObject({ agentId: 'gemini', methodId: 'external' })
@@ -581,23 +586,23 @@ describe('the login panel groups methods by the agent\'s service release', () =>
   it('keeps every method flat on 「跟随」 when the host has no detection', async () => {
     await mountVersioned(undefined)
     await openLogin()
-    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('国内版（微信）')).toBeTruthy())
     expect((screen.getByLabelText('版本') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('版本') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('跟随')
     // No evidence must never be read as one release: every method stays flat.
-    expect(screen.getByText('Login with Google/Github')).toBeTruthy()
+    expect(screen.getByText('国际版（Google / GitHub）')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /其他版本/ })).toBeNull()
   })
 
   it('a stored preference wins over the detected release', async () => {
     await mountVersioned('intl', 'cn')
     await openLogin()
-    await waitFor(() => expect(screen.getByText('Login with Google/Github')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('国际版（Google / GitHub）')).toBeTruthy())
     expect((screen.getByLabelText('版本') as HTMLSelectElement).value).toBe('intl')
     // The user's explicit choice is what the panel shows; the detected
     // mainland release folds away.
     expect(screen.getByRole('button', { name: '其他版本（国内版）' })).toBeTruthy()
-    expect(screen.queryByText('Login with WeChat')).toBeNull()
+    expect(screen.queryByText('国内版（微信）')).toBeNull()
   })
 
   it('switching back to 「跟随」 uses the detection already in hand', async () => {
@@ -606,13 +611,13 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     // next tab entry / another probe.
     await mountVersioned('intl', 'cn')
     await openLogin()
-    await waitFor(() => expect(screen.getByText('Login with Google/Github')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('国际版（Google / GitHub）')).toBeTruthy())
     await act(async () => { fireEvent.change(screen.getByLabelText('版本'), { target: { value: '' } }) })
-    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('国内版（微信）')).toBeTruthy())
     expect((screen.getByLabelText('版本') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('版本') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('跟随（国内版）')
     expect(screen.getByRole('button', { name: '其他版本（国际版）' })).toBeTruthy()
-    expect(screen.queryByText('Login with Google/Github')).toBeNull()
+    expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
   })
 
   it('the conversation card groups by the detected release but shows no selector', async () => {
@@ -636,11 +641,11 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     }
     render(createElement(Card))
     await click(screen.getByRole('button', { name: '登录 Gemini CLI' }))
-    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('国内版（微信）')).toBeTruthy())
     // A card after an auth refusal answers "log me in", not "configure this
     // agent": it groups, but keeps the version control in Settings only.
     expect(screen.queryByLabelText('版本')).toBeNull()
     expect(screen.getByRole('button', { name: '其他版本（国际版）' })).toBeTruthy()
-    expect(screen.queryByText('Login with Google/Github')).toBeNull()
+    expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
   })
 })

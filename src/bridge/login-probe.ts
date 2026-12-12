@@ -23,6 +23,11 @@
  * no probe runs, no state is claimed, and the panel falls back to the
  * observations it already had. The probe output is parsed for the one
  * boolean and discarded — usernames/emails in it never leave this module.
+ *
+ * CodeBuddy is deliberately not here: its state comes over the agent's own
+ * private `_codebuddy.ai/getUserInfo` ACP extension (`impl/codebuddy-auth.ts`),
+ * because the CLI has no `status` command and reading a credentials file is
+ * off limits.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'

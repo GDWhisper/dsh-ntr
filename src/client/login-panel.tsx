@@ -32,15 +32,16 @@
  *   through this plugin; it lives where the agent reads it.
  *
  * The panel states only what the host OBSERVED: the last-login date on the
- * settings strip's head, and the badge in the row's info line. There is no
- * login-state query in the protocol, so an unobserved agent gets no claim at
- * all rather than a guessed one.
+ * settings strip's head, and the badge in the row's info line. The standard
+ * protocol has no login-state query; CodeBuddy's private read-only extension
+ * is the one exception. An unobserved agent gets no claim at all rather than a
+ * guessed one.
  */
 
 import { useEffect, useRef, useState } from 'react'
 import { ensureAcpStyle, quoteCommandToken, useUi } from './acp-ui.tsx'
 import { copyTextToClipboard } from './clipboard.ts'
-import { LoginOtherVersions, LoginVersionSelect } from './login-other-versions.tsx'
+import { LoginOtherVersions, LoginVersionSelect, loginMethodText } from './login-other-versions.tsx'
 import { ensureStyle } from './panel/styles.ts'
 import type { AcpStore, UiState } from './store.ts'
 import type { AcpAuthRegion, AgentAuthMethodView } from '../protocol.ts'
@@ -191,6 +192,20 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
   const listed = methods ?? []
   const mainMethods = grouped ? listed.filter(method => method.region === undefined || method.region === release) : listed
   const otherMethods = grouped ? listed.filter(method => method.region !== undefined && method.region !== release) : []
+  const methodTitle = (method: AgentAuthMethodView) => {
+    const text = loginMethodText(acp, method, facts.versioned)
+    return (
+      <div className="dwa-login-method-title">
+        <span>{text.name}</span>
+        {text.description !== undefined && (
+          <>
+            <span className="dwa-agent-meta-separator">·</span>
+            <span className="dwa-hint">{text.description}</span>
+          </>
+        )}
+      </div>
+    )
+  }
   const [busyMethod, setBusyMethod] = useState<string | undefined>(undefined)
   const [copied, setCopied] = useState<Record<string, 'copied' | 'denied'>>({})
   const copyTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -269,15 +284,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
       )}
       {mainMethods.map(method => (
         <div key={method.id} className="dwa-login-method">
-          <div className="dwa-login-method-title">
-            <span>{method.name}</span>
-            {method.description !== undefined && (
-              <>
-                <span className="dwa-agent-meta-separator">·</span>
-                <span className="dwa-hint">{method.description}</span>
-              </>
-            )}
-          </div>
+          {methodTitle(method)}
           {method.kind === 'terminal' && (
             <>
               <div className="dwa-login-command">
@@ -328,7 +335,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
                 disabled={busyMethod !== undefined}
                 onClick={() => { void run(method) }}
               >
-                {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : acp.label(`使用${method.name}登录`, `Log in with ${method.name}`)}
+                {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : loginMethodText(acp, method, facts.versioned).action}
               </button>
             </div>
           )}
@@ -355,15 +362,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
         <LoginOtherVersions acp={acp} region={otherRegion}>
           {otherMethods.map(method => (
             <div key={method.id} className="dwa-login-method">
-              <div className="dwa-login-method-title">
-                <span>{method.name}</span>
-                {method.description !== undefined && (
-                  <>
-                    <span className="dwa-agent-meta-separator">·</span>
-                    <span className="dwa-hint">{method.description}</span>
-                  </>
-                )}
-              </div>
+              {methodTitle(method)}
               {method.kind === 'agent' && method.apiKeyClass !== true && (
                 <div className="dwa-login-actions">
                   <button
@@ -372,7 +371,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
                     disabled={busyMethod !== undefined}
                     onClick={() => { void run(method) }}
                   >
-                    {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : acp.label(`使用${method.name}登录`, `Log in with ${method.name}`)}
+                    {busyMethod === method.id ? acp.label('登录中…', 'Logging in…') : loginMethodText(acp, method, facts.versioned).action}
                   </button>
                 </div>
               )}

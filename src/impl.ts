@@ -182,6 +182,15 @@ export {
   pickCodebuddyDefault,
 } from './impl/codebuddy-ask.ts'
 
+// ---- CodeBuddy login state (private ACP extension) ----
+
+export type { CodebuddyAuthState } from './impl/codebuddy-auth.ts'
+export {
+  CODEBUDDY_USER_INFO_METHOD,
+  CODEBUDDY_USER_INFO_TIMEOUT_MS,
+  codebuddyAuthStateOf,
+} from './impl/codebuddy-auth.ts'
+
 // ---- Shared pending human-input ledger ----
 
 export type { PendingRequestEntry, PendingRequestLedgerOptions } from './impl/pending-request.ts'
