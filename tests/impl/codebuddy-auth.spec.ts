@@ -20,5 +20,7 @@ describe('codebuddyAuthStateOf', () => {
     expect(codebuddyAuthStateOf(null)).toBeUndefined()
     expect(codebuddyAuthStateOf('authenticated')).toBeUndefined()
     expect(codebuddyAuthStateOf({ userInfo: 'yes' })).toBeUndefined()
+    expect(codebuddyAuthStateOf([])).toBeUndefined()
+    expect(codebuddyAuthStateOf({ userInfo: [] })).toBeUndefined()
   })
 })

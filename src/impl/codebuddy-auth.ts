@@ -33,8 +33,8 @@ export type CodebuddyAuthState = 'authenticated' | 'unauthenticated'
  * lets the caller distinguish a missing answer from a real signed-out answer.
  */
 export function codebuddyAuthStateOf(result: unknown): CodebuddyAuthState | undefined {
-  if (typeof result !== 'object' || result === null) return undefined
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) return undefined
   const userInfo = (result as { userInfo?: unknown }).userInfo
   if (userInfo === undefined || userInfo === null) return 'unauthenticated'
-  return typeof userInfo === 'object' ? 'authenticated' : undefined
+  return typeof userInfo === 'object' && !Array.isArray(userInfo) ? 'authenticated' : undefined
 }

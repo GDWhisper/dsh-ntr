@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 
 import { describe, expect, it } from 'vitest'
 
-import { AuthService, type AuthBridgeFace, type AuthServiceHost } from '../../src/bridge/auth-service.ts'
+import { AuthService, createAuthService, type AuthBridgeFace, type AuthServiceHost } from '../../src/bridge/auth-service.ts'
+import type { AgentBridge } from '../../src/bridge/agent-bridge.ts'
 import type { AgentAuthMethodView } from '../../src/protocol.ts'
 
 const METHOD: AgentAuthMethodView = {
@@ -116,11 +117,101 @@ describe('CodeBuddy login-state probe', () => {
   })
 
   it('treats a missing extension answer as no evidence, not signed out', async () => {
-    const seam = makeService({ bridges: [bridgeOf(undefined)] })
+    const probe = {
+      ...bridgeOf(undefined),
+      ensureReady: async () => { /* no-op */ },
+      stop: async () => { /* not used */ },
+    }
+    const seam = makeService({ bridges: [bridgeOf(undefined)], probe })
 
     const result = await seam.service.authMethods('codebuddy')
 
     expect(result.authState).toBeUndefined()
     expect(seam.service.authStateOf('codebuddy')).toBeUndefined()
+    expect(seam.released).toContain('codebuddy')
+  })
+
+  it('treats the cbc alias as CodeBuddy', async () => {
+    const seam = makeService({
+      def: { ...DEF, command: 'cbc' },
+      bridges: [bridgeOf('authenticated')],
+    })
+
+    const result = await seam.service.authMethods('codebuddy')
+
+    expect(result.authState).toBe('authenticated')
+  })
+
+  it('falls through to a later live bridge when the first one cannot answer', async () => {
+    const seam = makeService({
+      bridges: [bridgeOf(undefined), bridgeOf('authenticated')],
+    })
+
+    const result = await seam.service.authMethods('codebuddy')
+
+    expect(result.authState).toBe('authenticated')
+  })
+
+  it('coalesces concurrent reads so the shared probe is released once', async () => {
+    let ensured = 0
+    let requests = 0
+    const probe = {
+      ...bridgeOf('authenticated'),
+      agentRequest: () => async () => {
+        requests += 1
+        await new Promise(resolve => setTimeout(resolve, 10))
+        return { userInfo: { userId: 'u' } }
+      },
+      ensureReady: async () => { ensured += 1 },
+      stop: async () => { /* not used */ },
+    }
+    const seam = makeService({ probe })
+
+    const [first, second] = await Promise.all([
+      seam.service.authMethods('codebuddy'),
+      seam.service.authMethods('codebuddy'),
+    ])
+
+    expect(first.authState).toBe('authenticated')
+    expect(second.authState).toBe('authenticated')
+    expect(ensured).toBe(1)
+    expect(requests).toBe(1)
+    expect(seam.released).toEqual(['codebuddy'])
+  })
+
+  it('probes even when only a cached method list survives a stopped bridge', async () => {
+    const parked = {
+      authMethods: () => undefined,
+      agentRequest: () => undefined,
+      authenticate: async () => { /* not used */ },
+      logoutSupported: () => false,
+      logout: async () => { /* not used */ },
+      releaseAll: () => { /* not used */ },
+    } as unknown as AgentBridge
+    let released = 0
+    const probe = {
+      authMethods: () => undefined,
+      agentRequest: () => async () => ({ userInfo: { userId: 'u' } }),
+      authenticate: async () => { /* not used */ },
+      logoutSupported: () => false,
+      logout: async () => { /* not used */ },
+      ensureReady: async () => { /* already ready */ },
+      releaseAll: () => { /* not used */ },
+    } as unknown as AgentBridge
+    const service = createAuthService({
+      defOf: () => DEF,
+      bridges: () => [parked],
+      probeBridge: () => probe,
+      releaseProbe: () => { released += 1 },
+      persistAgents: () => { /* not used */ },
+      publishCatalog: () => { /* not used */ },
+    })
+    service.noteMethods('codebuddy', [{ id: 'internal', name: 'Login with WeChat', type: 'agent' }])
+
+    const result = await service.authMethods('codebuddy')
+
+    expect(result.authState).toBe('authenticated')
+    expect(result.methods.map(method => method.id)).toEqual(['internal'])
+    expect(released).toBe(1)
   })
 })

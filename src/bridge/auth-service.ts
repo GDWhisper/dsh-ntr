@@ -180,6 +180,14 @@ export class AuthService {
    */
   private readonly logoutCapabilities = new Map<string, boolean>()
 
+  /**
+   * In-flight `authMethods` reads per agent. The settings row and the
+   * conversation card can probe the same agent at once; they share one cold
+   * probe bridge, and the first caller's `releaseProbe` must not tear it down
+   * while the second is still asking it.
+   */
+  private readonly authMethodsReads = new Map<string, Promise<AgentAuthMethodsResult>>()
+
   constructor(private readonly host: AuthServiceHost) {}
 
   /** Open the terminal window: the injected one, else the real console. */
@@ -231,9 +239,22 @@ export class AuthService {
    * `initialize`; otherwise probe behind this request (entering the settings
    * row's「登录」tab or clicking 登录 on the conversation card IS the gesture
    * that may spawn). The probe bridge is released after the read, exactly
-   * like a catalog probe.
+   * like a catalog probe. Concurrent reads for one agent share the first one.
    */
   async authMethods(agentId: string): Promise<AgentAuthMethodsResult> {
+    const inFlight = this.authMethodsReads.get(agentId)
+    if (inFlight !== undefined) return inFlight
+    const read = this.readAuthMethods(agentId)
+    this.authMethodsReads.set(agentId, read)
+    try {
+      return await read
+    } finally {
+      if (this.authMethodsReads.get(agentId) === read) this.authMethodsReads.delete(agentId)
+    }
+  }
+
+  /** The body of one coalesced `authMethods` read. */
+  private async readAuthMethods(agentId: string): Promise<AgentAuthMethodsResult> {
     const def = this.host.defOf(agentId)
     if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
     // The agent's own status probe runs first and folds into the state map:
@@ -247,14 +268,19 @@ export class AuthService {
     // the probe bridge below, after it has initialized. The bridge returns a
     // verdict only — account fields and tokens never reach this service.
     let authState = external
+    let liveVerdict = false
     const codebuddy = this.isCodebuddy(def)
     if (codebuddy) {
-      for (const bridge of this.host.bridgesOf(agentId)) {
-        const verdict = await codebuddyAuthStateFrom(bridge.agentRequest?.())
-        if (verdict === undefined) continue
+      // One read per live bridge, concurrently: an unresponsive first bridge
+      // must not add its whole timeout before the next idle one answers.
+      const verdicts = await Promise.all(
+        this.host.bridgesOf(agentId).map(bridge => codebuddyAuthStateFrom(bridge.agentRequest?.())),
+      )
+      const verdict = verdicts.find(value => value !== undefined)
+      if (verdict !== undefined) {
+        liveVerdict = true
         authState = verdict
         this.noteAuthState(agentId, verdict)
-        break
       }
     }
     // 「跟随」 means the release the agent is actually on, so the host reads it
@@ -277,7 +303,10 @@ export class AuthService {
       ...(detectedRegion === undefined ? {} : { detectedRegion }),
     })
     const cached = this.liveMethods(agentId)
-    if (cached !== undefined) return answer(cached)
+    // A parked/stopped bridge can still serve the cached method list, but the
+    // cache is not evidence that a live process answered the state probe.
+    // Only a live verdict lets CodeBuddy skip the probe.
+    if (cached !== undefined && (!codebuddy || liveVerdict)) return answer(cached)
     const probe = this.host.bridgeForProbe(agentId)
     try {
       await probe.ensureReady()
@@ -288,7 +317,7 @@ export class AuthService {
           this.noteAuthState(agentId, verdict)
         }
       }
-      return answer(probe.authMethods() ?? [])
+      return answer(probe.authMethods() ?? cached ?? [])
     } finally {
       this.host.releaseProbe(agentId)
     }

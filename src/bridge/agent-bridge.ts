@@ -1812,8 +1812,11 @@ export class AgentBridge {
    * probe (`codebuddy-auth.ts`).
    */
   agentRequest(): AgentRequest | undefined {
+    // The connection object exists while `initialize` is still in flight; an
+    // extension request sent then would race the handshake. Only a READY
+    // bridge may answer.
     const conn = this.conn
-    if (conn === undefined) return undefined
+    if (conn === undefined || this.state !== 'ready') return undefined
     return (method, params) => conn.agent.request(method as never, params as never) as Promise<unknown>
   }
 

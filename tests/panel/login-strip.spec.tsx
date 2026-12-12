@@ -648,4 +648,20 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     expect(screen.getByRole('button', { name: '其他版本（国际版）' })).toBeTruthy()
     expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
   })
+
+  it('does not translate an agent the host has not measured', async () => {
+    const fixture = createPanelFixture({
+      agents: [AGENTS[0]],
+      authMethods: VERSIONED_METHODS,
+    })
+    await fixture.ready
+    const detected: DetectedAgentInfo = { ...CONFIGURED, currentConfig: { ...CONFIGURED.currentConfig! } }
+    render(createElement(AgentRow, { detected, acp: fixture.store, isDefault: false, synthesized: false, active: true }))
+    await openLogin()
+    await waitFor(() => expect(screen.getByText('Login with WeChat')).toBeTruthy())
+    // Only a host that measured the program may rewrite the names; an
+    // unmeasured agent keeps the English it advertised.
+    expect(screen.queryByText('国内版（微信）')).toBeNull()
+    expect(screen.getByRole('button', { name: '使用Login with WeChat登录' })).toBeTruthy()
+  })
 })
