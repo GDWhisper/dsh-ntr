@@ -189,7 +189,7 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
             <span className="dwa-badge dwa-badge-info">BETA</span>
           </h3>
           <p className="dwa-section-copy">
-            {acp.label('让原生 DSH 会话把任务委派给已接入的 ACP agent。', 'Let native DSH sessions delegate tasks to your connected ACP agents.')}
+            {acp.label('让原生 DSH 会话与 NTR 对话把任务委派给已接入的 ACP agent。', 'Let native DSH sessions and NTR chats delegate tasks to your connected ACP agents.')}
           </p>
         </div>
       </div>
@@ -223,21 +223,21 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
           {delegate.guidance === 'enhanced' && (
             <div className="dwa-deadline-warn">
               {acp.label(
-                '该档位会增强工具描述，引导大模型优先使用本工具。',
-                'This rung strengthens the tool description, steering the model to prefer this tool.',
+                '该档位会增强工具描述，引导大模型优先使用本工具；原生 DSH 与 ACP 侧均生效。',
+                'This rung strengthens the tool description, steering the model to prefer this tool on both native DSH and ACP surfaces.',
               )}
             </div>
           )}
           {delegate.guidance === 'force' && (
             <div className="dwa-deadline-warn is-danger">
               {acp.label(
-                '强制模式会屏蔽 DSH 的原生 subagent 能力，请谨慎开启。',
-                'Force mode masks DSH’s native subagent tools — enable it with care.',
+                '强制模式会屏蔽 DSH 的原生 subagent 能力；ACP 侧只能增强描述，无法遮蔽对端工具。',
+                'Force mode masks DSH’s native subagent tools; on ACP surfaces it can only strengthen the description, not mask the other agent’s tools.',
               )}
             </div>
           )}
           {!delegate.toolAvailable && (
-            <div className="dwa-deadline-flag">⚠ {acp.label('宿主未提供工具服务，此开关暂不生效', 'The host offers no tool service; this switch has no effect yet.')}</div>
+            <div className="dwa-deadline-flag">⚠ {acp.label('宿主未提供工具服务，原生 DSH 侧此开关暂不生效', 'The host offers no tool service; this switch has no effect on the native DSH side yet.')}</div>
           )}
           {!delegate.restrictAvailable && delegate.guidance === 'force' && (
             <div className="dwa-deadline-flag">⚠ {acp.label('宿主未提供工具遮蔽服务，强制模式暂按引导增强生效', 'The host offers no tool masking; force mode acts as enhanced for now.')}</div>

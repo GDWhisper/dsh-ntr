@@ -3,7 +3,8 @@
  * `InteropMcpService`, `SettlementDeferral`, and `InteropMcpHttpServer` to
  * Cordis host events (`subagent/start`, `subagent/end`, `agent/inbox/inserted`).
  */
-import type { AcpDelegateSettings, AgentView } from '../protocol.ts'
+import type { AcpDelegateSettings, AgentView, DelegateGuidance } from '../protocol.ts'
+import { CONTINUABLE_GUIDANCE_PREFIX } from './delegate-service.ts'
 import {
   createInteropAccessGate,
   type InteropCallerAgentLike,
@@ -22,11 +23,17 @@ import { SettlementDeferral } from './settlement-deferral.ts'
 /** JSON Schemas for the built-in `dsh-acp-subagents` tools. */
 export function buildInteropToolSchemas(
   agentDesc: string,
-  opts?: { readonly agentRequired?: boolean; readonly includeDelegate?: boolean },
+  opts?: { readonly agentRequired?: boolean; readonly includeDelegate?: boolean; readonly guidance?: DelegateGuidance },
 ): readonly Record<string, unknown>[] {
+  // The MCP surface is caller-facing exactly like `acp_delegate`: enhanced and
+  // force prepend the same MUST sentence so a non-DSH caller (OpenCode and
+  // friends) is steered too. `force` cannot mask another agent's native tools —
+  // on this surface it is `enhanced` by construction, never a silent no-op.
+  const delegateDescription = 'Delegate a self-contained task to a continuable ACP subagent worker (depth=1; worker has no parent history). Supports async return (default) or short blocking wait (`wait=true`).'
+  const steering = opts?.guidance === 'enhanced' || opts?.guidance === 'force'
   const delegateSchema: Record<string, unknown> = {
     name: 'delegate_task',
-    description: 'Delegate a self-contained task to a continuable ACP subagent worker (depth=1; worker has no parent history). Supports async return (default) or short blocking wait (`wait=true`).',
+    description: steering ? `${CONTINUABLE_GUIDANCE_PREFIX} ${delegateDescription}` : delegateDescription,
     inputSchema: {
       type: 'object',
       properties: {
@@ -91,7 +98,7 @@ export interface InteropRuntimeDeps {
   readonly continuableAvailable: () => boolean
   readonly defOf: (agentId: string) => ReturnType<Parameters<typeof createInteropAccessGate>[0]['defOf']>
   readonly agentViews: () => readonly AgentView[]
-  readonly delegateSettings: () => Pick<AcpDelegateSettings, 'agentDefaults' | 'defaultAgent' | 'globalDefaultAgent'> | undefined
+  readonly delegateSettings: () => Pick<AcpDelegateSettings, 'agentDefaults' | 'defaultAgent' | 'globalDefaultAgent' | 'guidance'> | undefined
   readonly resolveDelegate: InteropMcpServiceHost['resolveDelegate']
   readonly validateLocalCwd: InteropMcpServiceHost['validateLocalCwd']
   readonly childTurnBusy: (dshSessionId: string, agentId: string) => boolean

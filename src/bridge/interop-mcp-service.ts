@@ -80,7 +80,7 @@ export interface InteropSubagentEndInfo extends InteropSubagentStartInfo {
 export interface InteropMcpServiceHost {
   continuableAvailable(): boolean
   agentViews(): readonly AgentView[]
-  delegateSettings(): Pick<AcpDelegateSettings, 'agentDefaults' | 'defaultAgent' | 'globalDefaultAgent'> | undefined
+  delegateSettings(): Pick<AcpDelegateSettings, 'agentDefaults' | 'defaultAgent' | 'globalDefaultAgent' | 'guidance'> | undefined
   resolveDelegate(
     args: unknown,
     exec: { agent?: InteropCallerAgentLike; signal?: AbortSignal; excludeAgentId?: string },
@@ -226,7 +226,7 @@ export class InteropMcpService {
     const agentDesc = defaultTarget.ok
       ? `Optional target ACP agent id (defaults to "${defaultTarget.agentId}").\n${roster}`
       : `Target ACP agent id.\n${roster}`
-    return buildInteropToolSchemas(agentDesc, { agentRequired: !defaultTarget.ok })
+    return buildInteropToolSchemas(agentDesc, { agentRequired: !defaultTarget.ok, guidance: settings?.guidance })
   }
 
   private async hasExistingChildren(callerSessionId: string | undefined, signal?: AbortSignal): Promise<boolean> {

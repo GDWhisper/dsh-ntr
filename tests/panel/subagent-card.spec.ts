@@ -129,7 +129,7 @@ describe('SubagentCard', () => {
   it('shows the enhanced note in warning tokens', async () => {
     await mountDelegate({ ...BASE, guidance: 'enhanced' })
     await category('子智能体')
-    const note = screen.getByText('该档位会增强工具描述，引导大模型优先使用本工具。')
+    const note = screen.getByText('该档位会增强工具描述，引导大模型优先使用本工具；原生 DSH 与 ACP 侧均生效。')
     // The warn tone is the box's DEFAULT: no modifier, so the stylesheet's own
     // warn pair is what it wears.
     expect(note.className).toBe('dwa-deadline-warn')
@@ -139,7 +139,7 @@ describe('SubagentCard', () => {
   it('shows the force note in danger tokens', async () => {
     await mountDelegate({ ...BASE, guidance: 'force' })
     await category('子智能体')
-    const note = screen.getByText('强制模式会屏蔽 DSH 的原生 subagent 能力，请谨慎开启。')
+    const note = screen.getByText('强制模式会屏蔽 DSH 的原生 subagent 能力；ACP 侧只能增强描述，无法遮蔽对端工具。')
     expect(note.className).toContain('dwa-deadline-warn')
     expect(note.className).toContain('is-danger')
     expect(screen.queryByText(/该档位会增强工具描述/)).toBeNull()
@@ -200,12 +200,12 @@ describe('SubagentCard', () => {
     expect(screen.queryByText(/关闭 = 不注册本工具/)).toBeNull()
     expect(screen.queryByText(/子智能体功能关闭/)).toBeNull()
     expect(screen.queryByText(/NTR将作为子智能体工具注册/)).toBeNull()
-    expect(screen.getByText('该档位会增强工具描述，引导大模型优先使用本工具。')).toBeDefined()
+    expect(screen.getByText('该档位会增强工具描述，引导大模型优先使用本工具；原生 DSH 与 ACP 侧均生效。')).toBeDefined()
     cleanup()
     await mountDelegate({ ...BASE, guidance: 'force' })
     await category('子智能体')
     expect(screen.queryByText(/关闭 = 不注册本工具/)).toBeNull()
-    expect(screen.getByText('强制模式会屏蔽 DSH 的原生 subagent 能力，请谨慎开启。')).toBeDefined()
+    expect(screen.getByText('强制模式会屏蔽 DSH 的原生 subagent 能力；ACP 侧只能增强描述，无法遮蔽对端工具。')).toBeDefined()
   })
 
   it('centers the guidance tick labels on the exact rung fractions', async () => {
@@ -314,7 +314,7 @@ describe('SubagentCard', () => {
   it('reports a missing tool service as a fact beside the switch', async () => {
     await mountDelegate({ ...BASE, toolAvailable: false })
     await category('子智能体')
-    expect(screen.getByText(/宿主未提供工具服务，此开关暂不生效/)).toBeDefined()
+    expect(screen.getByText(/宿主未提供工具服务，原生 DSH 侧此开关暂不生效/)).toBeDefined()
     expect(screen.queryByText(/宿主未提供工具遮蔽服务/)).toBeNull()
   })
 

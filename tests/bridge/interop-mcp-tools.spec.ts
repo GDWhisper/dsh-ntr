@@ -14,6 +14,9 @@ import {
   rememberLocalChild,
 } from '../../src/bridge.ts'
 import { sessionAgentPreset } from '../../src/impl.ts'
+import { buildInteropToolSchemas } from '../../src/bridge/interop-mcp-runtime.ts'
+import { CONTINUABLE_GUIDANCE_PREFIX } from '../../src/bridge/delegate-service.ts'
+import type { DelegateGuidance } from '../../src/protocol.ts'
 import { createContinuableHarness, type ContinuableHarness } from './continuable-harness.ts'
 import { until } from './harness.ts'
 
@@ -664,7 +667,7 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     const service = new InteropMcpService({
       continuableAvailable: () => true,
       agentViews: () => [{ id: 'mock', title: 'Mock ACP', command: 'mock', args: [], env: {}, cwd: '/w', allowedCwdRoots: ['/w'] }],
-      delegateSettings: () => ({ agentDefaults: undefined }),
+      delegateSettings: () => ({ guidance: 'off', agentDefaults: undefined }),
       resolveDelegate: () => { throw new Error('unused') },
       validateLocalCwd: () => {},
       childTurnBusy: () => false,
@@ -712,5 +715,74 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     // Literal on purpose: pins the wire name independently of the constant, so a
     // rename must consciously update this assertion (and the docs).
     expect(body.result.serverInfo.name).toBe('dsh-acp-subagents')
+  })
+
+  it('prepends the continuable MUST sentence to delegate_task on enhanced and force only', () => {
+    const descriptionOf = (guidance: DelegateGuidance): string => {
+      const schemas = buildInteropToolSchemas('Target agent.', { guidance })
+      const schema = schemas.find(tool => tool.name === 'delegate_task') as { description?: string } | undefined
+      return schema?.description ?? ''
+    }
+
+    for (const guidance of ['off', 'on'] as const) {
+      expect(descriptionOf(guidance)).not.toContain('you MUST use this tool')
+    }
+    for (const guidance of ['enhanced', 'force'] as const) {
+      expect(descriptionOf(guidance).startsWith(`${CONTINUABLE_GUIDANCE_PREFIX} `)).toBe(true)
+      expect(descriptionOf(guidance)).toContain('you MUST use this tool')
+    }
+    // force cannot mask another agent's tools, so it must not silently change
+    // the ACP-side wording either: it is the same steering as enhanced.
+    expect(descriptionOf('force')).toBe(descriptionOf('enhanced'))
+  })
+
+  it('serves the live guidance rung on the production HTTP tools/list surface', async () => {
+    const harness = await createContinuableHarness({ provider: new AcpLocalSubagentProvider() })
+    registerHarnessCleanup(harness)
+    await mountInterop(harness)
+    const { url, token } = await extractRootInteropCredentials(harness)
+    const description = async (): Promise<string> => {
+      const tools = await mcpListTools(url, token)
+      return tools.find(tool => tool.name === 'delegate_task')?.description ?? ''
+    }
+
+    expect(await description()).not.toContain('you MUST use this tool')
+    await harness.manager.setDelegateSettings({ guidance: 'enhanced' })
+    expect(await description()).toContain('you MUST use this tool')
+    await harness.manager.setDelegateSettings({ guidance: 'force' })
+    expect(await description()).toContain('you MUST use this tool')
+    await harness.manager.setDelegateSettings({ guidance: 'on' })
+    expect(await description()).not.toContain('you MUST use this tool')
+  }, 60_000)
+
+  it('reads the live guidance rung into tools/list without a restart', async () => {
+    let guidance: DelegateGuidance = 'off'
+    const service = new InteropMcpService({
+      continuableAvailable: () => true,
+      agentViews: () => [
+        { id: 'mock', title: 'Mock ACP', command: 'mock', args: [], env: {}, cwd: '/w', allowedCwdRoots: ['/w'] },
+        { id: 'worker', title: 'Worker ACP', command: 'mock', args: [], env: {}, cwd: '/w', allowedCwdRoots: ['/w'] },
+      ],
+      delegateSettings: () => ({ guidance, agentDefaults: undefined }),
+      resolveDelegate: () => { throw new Error('unused') },
+      validateLocalCwd: () => {},
+      childTurnBusy: () => false,
+      canReplaceLocalChildTurn: () => false,
+      getAgent: () => undefined,
+      resolveOwnedChild: async () => ({ ok: false, reason: 'unused' }),
+    })
+    const description = async (): Promise<string> => {
+      const tools = await service.listTools('mock', 'root')
+      const schema = tools.find(tool => tool.name === 'delegate_task') as { description?: string } | undefined
+      return schema?.description ?? ''
+    }
+
+    expect(await description()).not.toContain('you MUST use this tool')
+    guidance = 'enhanced'
+    expect(await description()).toContain('you MUST use this tool')
+    guidance = 'force'
+    expect(await description()).toContain('you MUST use this tool')
+    guidance = 'on'
+    expect(await description()).not.toContain('you MUST use this tool')
   })
 })
