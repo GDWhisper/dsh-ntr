@@ -18,7 +18,9 @@
  *   in a window), and after the user picks one the stored row is gone from
  *   `opencode auth list`. The def's own args (`acp`) are NOT appended: the
  *   logout subcommand is a CLI command, not part of the ACP invocation.
- * - qodercli 1.1.97: has `login` but NO logout command → no entry.
+ * - qodercli 1.1.97: has `login` but NO logout command → no entry. Its CN
+ *   sibling `qoderclicn` is the same program family and likewise has none, so
+ *   neither gets a button, not even a verification path.
  *
  * After the command exits 0 the caller verifies with the status probe: a
  * second stored credential the user did not pick still reads as logged in,

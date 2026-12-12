@@ -61,9 +61,13 @@ const opencode: LoginProbeDef = { command: 'opencode', args: ['acp'] }
 const resolved = (): string => '/fake/bin/agent'
 
 describe('loginProbeSpecOf matches on the configured program, not the agent id', () => {
-  it('recognizes qodercli / opencode with paths and suffixes', () => {
+  it('recognizes qodercli / qoderclicn / opencode with paths and suffixes', () => {
     expect(loginProbeSpecOf({ command: 'qodercli' })).toBeDefined()
     expect(loginProbeSpecOf({ command: 'C:\\tools\\QODERCLI.CMD' })).toBeDefined()
+    // Qoder CN is a SEPARATE program with its own home, and answers the same
+    // `status -o json` shape (measured on 1.1.97) — it must get the probe too.
+    expect(loginProbeSpecOf({ command: 'qoderclicn' })).toBeDefined()
+    expect(loginProbeSpecOf({ command: 'C:\\Users\\me\\.qoder-cn\\bin\\qoderclicn\\qoderclicn.exe' })).toBeDefined()
     expect(loginProbeSpecOf({ command: '/usr/local/bin/opencode.exe' })).toBeDefined()
     expect(loginProbeSpecOf({ command: 'node' })).toBeUndefined()
     expect(loginProbeSpecOf({ command: 'gemini' })).toBeUndefined()

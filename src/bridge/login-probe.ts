@@ -13,8 +13,10 @@
  * The fix is one explicit, bounded, read-only probe, run only behind the
  * Login click (the same gesture that may already spawn the agent for
  * `authMethods`):
- * - qodercli: `status -o json` → `logged_in` boolean (measured: true with
- *   a terminal login, false under a clean home; exits 0 either way).
+ * - qodercli / qoderclicn: `status -o json` → `logged_in` boolean (measured:
+ *   true with a terminal login, false under a clean home; exits 0 either way).
+ *   The CN binary is a SEPARATE program with its own home and answers the same
+ *   shape, so it gets the same recipe.
  * - opencode: `auth list` exit 0 with a stored-credential row means a
  *   credential exists; exit 0 with no rows (or a non-zero exit) means
  *   none does. `auth export` is NEVER run — it prints secrets.
@@ -97,13 +99,19 @@ export function configuredProgramKey(command: string): string {
 
 /**
  * The probe for one agent definition, matched on the CONFIGURED program
- * (qodercli / opencode, with an optional `.exe`/`.cmd` suffix) — never on
- * the agent id, so a renamed preset still probes and an unrelated binary
- * never inherits a recipe.
+ * (qodercli / qoderclicn / opencode, with an optional `.exe`/`.cmd` suffix) —
+ * never on the agent id, so a renamed preset still probes and an unrelated
+ * binary never inherits a recipe.
+ *
+ * `qoderclicn` is a SEPARATE program (Qoder CN CLI, its own `~/.qoder-cn`
+ * home), not another name for `qodercli`; it answers the same `status -o json`
+ * shape (measured on 1.1.97: `logged_in` / `version` / `allow_byok`), so the
+ * mainland instance gets the same evidence instead of a permanently blank
+ * badge.
  */
 export function loginProbeSpecOf(def: LoginProbeDef): LoginProbeSpec | undefined {
   const bare = configuredProgramKey(def.command)
-  if (bare === 'qodercli') return QODER_STATUS
+  if (bare === 'qodercli' || bare === 'qoderclicn') return QODER_STATUS
   if (bare === 'opencode') return OPENCODE_AUTH_LIST
   return undefined
 }
