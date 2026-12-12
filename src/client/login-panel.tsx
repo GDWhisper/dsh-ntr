@@ -1,25 +1,19 @@
 /**
  * The shared login panel: one set of facts, two homes — the settings-page
- * agent row and the conversation card that appears after an auth-classified
- * refusal. Both homes read the same store facts (`authMethods` /
- * `loadingAuthMethods` / `authErrors` / `authStates` / `authTerminalWindow`)
- * and fire the same two gestures (`loadAuthMethods` behind the Login click
- * only, `authenticate` with the confirmed command line).
+ * agent row's「登录」tab and the conversation card that appears after an
+ * auth-classified refusal. Both homes read the same store facts
+ * (`authMethods` / `loadingAuthMethods` / `authErrors` / `authStates` /
+ * `authTerminalWindow`) and fire the same two gestures (`loadAuthMethods`
+ * behind the user's entry, `authenticate` with the confirmed command line).
  *
- * Placement is split so the settings row spends no line on the RESTING
- * entry:
- * - {@link LoginHeaderEntry} — the closed state (the 登录 button alone),
- *   rendered inline in the row header next to 管理. It renders NOTHING while
- *   the methods branch below the header is open. The observed login state is
- *   NOT here: it is the badge in the row's info line (`LoginStateBadge`).
- * - {@link LoginMethods} — the open branch (method list, terminal command,
- *   run buttons), mounted by the settings row below the header, still
- *   OUTSIDE the collapsible body (a login is a first-run gesture, not an
- *   edit). The row owns the open state and hands it down, so the entry and
- *   the branch can never disagree about which one is showing — mounting
- *   two stateful copies of this panel (one in the header, one below it)
- *   let each open independently and stuffed the open branch into the
- *   header row.
+ * Placement:
+ * - {@link LoginMethods} — the settings row's「登录」tab (method list,
+ *   terminal command, run buttons). The row mounts it display-toggled with
+ *   its other tabs, so an in-flight login survives a tab switch or a
+ *   collapsed row. ENTERING THE TAB is the gesture that probes: the row calls
+ *   `loadAuthMethods` on every entry, and nothing probes at panel open or
+ *   boot. The observed login state is NOT here: it is the badge in the row's
+ *   info line (`LoginStateBadge`).
  * - {@link LoginPanel} — the conversation-card wrapper (card variant), built
  *   from the same parts with the open state lifted to its caller: the card
  *   puts 收起 in the BANNER's title row, so the two halves share one owner.
@@ -55,7 +49,12 @@ export interface LoginPanelProps {
   acp: AcpStore
   agentId: string
   agentName?: string
-  /** Compact strip (settings row) vs full card (conversation dock). */
+  /**
+   * The conversation card's own variant, `card` by default. The strip variant
+   * is the settings row's tab content, which has no 收起 of its own (the tab is
+   * the open/close), so a card that fell back to it could never be closed from
+   * inside the panel.
+   */
   variant?: 'strip' | 'card'
   /**
    * Open state, owned by the caller: the conversation card renders 收起 in
@@ -66,29 +65,27 @@ export interface LoginPanelProps {
   onOpenChange: (open: boolean) => void
 }
 
-export interface LoginHeaderEntryProps {
-  acp: AcpStore
-  agentId: string
-  agentName?: string
-  /** True while the methods branch below the header is showing. */
-  open: boolean
-  /** The 登录 gesture: the host row opens the branch and probes methods. */
-  onOpen: () => void
-}
-
 export interface LoginMethodsProps {
   acp: AcpStore
   agentId: string
   agentName?: string
-  /** Compact strip (settings row) vs full card (conversation dock). */
+  /** Settings tab (strip) vs full card (conversation dock). */
   variant?: 'strip' | 'card'
-  onClose: () => void
 }
 
 export function formatLoginDate(at: number): string {
   const d = new Date(at)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/**
+ * The one wording for "the login methods are being read", shared by every
+ * surface that says it (the conversation card's button and hint, the settings
+ * row's tab-row spinner) so the three can never drift apart.
+ */
+export function readingLoginMethodsLabel(acp: AcpStore): string {
+  return acp.label('正在读取登录方式…', 'Reading login methods…')
 }
 
 /**
@@ -164,32 +161,18 @@ function LoginButton({ acp, name, loading, primary, onOpen }: {
       disabled={loading}
       onClick={onOpen}
     >
-      {loading ? acp.label('正在读取登录方式…', 'Reading login methods…') : acp.label('登录', 'Log in')}
+      {loading ? readingLoginMethodsLabel(acp) : acp.label('登录', 'Log in')}
     </button>
   )
 }
 
 /**
- * The settings-row header entry: the 登录 button alone, inline in the header
- * actions next to 管理. Renders nothing while the methods branch below the
- * header is open — the row owns that state, so the two halves can never both
- * show (or both hide) at once.
+ * The method list: one block per advertised method, then the credential note.
+ * Mounted by the settings row as its「登录」tab (strip variant, a last-login
+ * line of its own) or by {@link LoginPanel} inside the conversation card
+ * (card variant, where the banner owns the title row and the refusal text).
  */
-export function LoginHeaderEntry({ acp, agentId, agentName, open, onOpen }: LoginHeaderEntryProps) {
-  ensureAcpStyle()
-  ensureStyle()
-  const facts = useLoginFacts(acp, agentId, agentName)
-  if (open) return null
-  return <LoginButton acp={acp} name={facts.name} loading={facts.loading} onOpen={onOpen} />
-}
-
-/**
- * The open branch: one block per advertised method, then the credential note.
- * Mounted by the settings row below the header (strip variant, with its own
- * head) or by {@link LoginPanel} inside the conversation card (card variant,
- * where the banner owns the title row and the refusal text).
- */
-export function LoginMethods({ acp, agentId, agentName, variant = 'strip', onClose }: LoginMethodsProps) {
+export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: LoginMethodsProps) {
   ensureAcpStyle()
   ensureStyle()
   const facts = useLoginFacts(acp, agentId, agentName)
@@ -258,18 +241,15 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip', onClo
       role="region"
       aria-label={acp.label(`${name} 登录`, `${name} login`)}
     >
-      {variant === 'strip' && (
-        <div className="dwa-login-head">
-          <span className="dwa-login-title">{acp.label(`登录 ${name}`, `Log in to ${name}`)}</span>
-          {lastAuthAt !== undefined && (
-            <span className="dwa-hint">{acp.label(`上次登录：${formatLoginDate(lastAuthAt)}`, `Last login: ${formatLoginDate(lastAuthAt)}`)}</span>
-          )}
-          <button type="button" className="dwa-btn dwa-btn-quiet" aria-expanded={true} onClick={onClose}>
-            {acp.label('收起', 'Collapse')}
-          </button>
-        </div>
+      {/* The tab names itself and the row header names the agent, so the only
+          line of its own is the last-login fact. The readout's progress is NOT
+          here: it lives at the right end of the tab row (`AgentRow`), because
+          a line appearing above the list pushed every method down and back up
+          again on each entry. */}
+      {variant === 'strip' && lastAuthAt !== undefined && (
+        <div className="dwa-hint">{acp.label(`上次登录：${formatLoginDate(lastAuthAt)}`, `Last login: ${formatLoginDate(lastAuthAt)}`)}</div>
       )}
-      {loading && <div className="dwa-hint">{acp.label('正在读取登录方式…', 'Reading login methods…')}</div>}
+      {variant === 'card' && loading && <div className="dwa-hint">{readingLoginMethodsLabel(acp)}</div>}
       {error !== undefined && <div className="dwa-error">{error}</div>}
       {!loading && methods !== undefined && methods.length === 0 && (
         <div className="dwa-hint">{acp.label('该 agent 未提供登录方式；如需登录请查阅其官方文档。', 'This agent offers no login method; see its official docs to sign in.')}</div>
@@ -460,9 +440,10 @@ function ApiKeyNote({ acp, envVar }: { acp: AcpStore; envVar: string }) {
 /**
  * The conversation-card login panel: the card variant of the same entry +
  * methods parts, with the open state lifted to the caller so the banner can
- * own the 收起 that sits in its own title row.
+ * own the 收起 that sits in its own title row. `card` is the default for that
+ * reason — see {@link LoginPanelProps.variant}.
  */
-export function LoginPanel({ acp, agentId, agentName, variant = 'strip', open, onOpenChange }: LoginPanelProps) {
+export function LoginPanel({ acp, agentId, agentName, variant = 'card', open, onOpenChange }: LoginPanelProps) {
   ensureAcpStyle()
   ensureStyle()
   const facts = useLoginFacts(acp, agentId, agentName)
@@ -473,7 +454,6 @@ export function LoginPanel({ acp, agentId, agentName, variant = 'strip', open, o
         agentId={agentId}
         agentName={agentName}
         variant={variant}
-        onClose={() => onOpenChange(false)}
       />
     )
   }

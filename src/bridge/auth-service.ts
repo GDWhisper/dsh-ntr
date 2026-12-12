@@ -6,8 +6,9 @@
  * Design invariants (the discussion that produced this service):
  * - Methods come ONLY from `initialize.authMethods`. A live bridge's answer
  *   is cached in memory (the fork-capability pattern); a cold agent is
- *   probed only behind the user's Login click, through the `{kind:'probe'}`
- *   scope — never at boot, never at panel open.
+ *   probed only behind the user's entry into the login surface (the settings
+ *   row's「登录」tab, the conversation card's 登录 click), through the
+ *   `{kind:'probe'}` scope — never at boot, never at panel open.
  * - CREDENTIALS NEVER PASS THROUGH HERE. API-key-class methods get no
  *   button; the panel shows the env-var name. `authenticate` is called with
  *   a method id and NOTHING else — no `_meta` key material, ever.
@@ -212,9 +213,10 @@ export class AuthService {
 
   /**
    * `agent/auth-methods`: cached when a live process already answered
-   * `initialize`; otherwise probe behind this click (the settings card's
-   * Login gesture IS the gesture that may spawn). The probe bridge is
-   * released after the read, exactly like a catalog probe.
+   * `initialize`; otherwise probe behind this request (entering the settings
+   * row's「登录」tab or clicking 登录 on the conversation card IS the gesture
+   * that may spawn). The probe bridge is released after the read, exactly
+   * like a catalog probe.
    */
   async authMethods(agentId: string): Promise<AgentAuthMethodsResult> {
     const def = this.host.defOf(agentId)
@@ -222,7 +224,7 @@ export class AuthService {
     // The agent's own status probe runs first and folds into the state map:
     // a terminal login completed outside this panel must read the same as
     // one completed through it. It spawns the agent's status command —
-    // bounded, read-only, and only ever behind this click.
+    // bounded, read-only, and only ever behind this request.
     const external = await this.probeLoginState(def)
     if (external !== undefined) this.noteAuthState(agentId, external)
     const answer = (methods: AgentAuthMethodView[]): AgentAuthMethodsResult => ({

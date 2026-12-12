@@ -9,6 +9,19 @@
  * Colors follow constraint 34: host alias tokens first, literals only inside a
  * `var()` fallback.
  */
+/**
+ * The clock ticks the login readout's spinner is painted with: twelve radial
+ * strokes on a 16 grid, the leading one solid and the rest fading behind it,
+ * so a rotation that advances one tick at a time reads as a sweep. The stroke
+ * is `currentColor` like every other icon here, and no colour is written down:
+ * a CSS `mask-image` reads the image's ALPHA, so the ink is whatever the
+ * element's own `color` is.
+ */
+const SPINNER_TICKS = (() => {
+  const ticks = Array.from({ length: 12 }, (_, i) => `<path d="M8 1.6V4.4" transform="rotate(${String(i * 30)} 8 8)" stroke-opacity="${(1 - i * 0.07).toFixed(2)}"/>`).join('')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">${ticks}</svg>`
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
+})()
 const STYLE = `
 /* The design variables are declared for THREE roots: the settings page, and
    the two surfaces the shared login panel is mounted into OUTSIDE it (the
@@ -51,6 +64,34 @@ const STYLE = `
 .dwa-tabs > button[aria-pressed="true"] { color: var(--dsw-alias-label-primary, #111827); border-bottom-color: currentColor; font-weight: 550; }
 .dwa-detail-tabs { margin: 4px 0 20px; gap: 20px; }
 .dwa-detail-tabs > button { font-size: var(--ntr-font-sm); }
+/* The login readout's spinner: the right end of the tab row, on the labels'
+   own line. The row's height is the buttons', so it cannot move the tab's
+   content. */
+.dwa-detail-tabs > .dwa-tab-status { margin-left: auto; align-self: flex-start; flex: none; }
+/* A native indeterminate <progress> with its bars hidden, painted through the
+   tick mask. The paint is the BORDER, not a background: forced colors keeps
+   borders (in a system ink) and drops backgrounds, so the spinner survives
+   there without a hard-coded colour. A mask rather than a background image, so
+   the element's own color (a theme token) is the ink. */
+.dwa-tab-spinner {
+  --dwa-ticks: ${SPINNER_TICKS};
+  display: block; box-sizing: border-box; width: 14px; height: 14px; margin: 0; padding: 0;
+  border: 7px solid;
+  appearance: none; -webkit-appearance: none;
+  color: var(--ntr-muted);
+  mask: var(--dwa-ticks) center / 100% 100% no-repeat;
+  -webkit-mask: var(--dwa-ticks) center / 100% 100% no-repeat;
+  animation: dwa-tab-spin 1s steps(12, end) infinite;
+}
+.dwa-tab-spinner:indeterminate::-webkit-progress-bar,
+.dwa-tab-spinner:indeterminate::-webkit-progress-value,
+.dwa-tab-spinner:indeterminate::-moz-progress-bar { display: none; background: none; }
+@keyframes dwa-tab-spin { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) {
+  /* Slow the ticks right down rather than stopping them: the readout is still
+     running, and the user still has to see that. */
+  .dwa-tab-spinner { animation-duration: 4s; }
+}
 .dwa-row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dwa-notice { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .dwa-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -223,18 +264,12 @@ const STYLE = `
 /* The install strip sits between the row and the body: visible in "Add agent"
    too, where the agent row is hidden and the preset is first picked. */
 .dwa-install-strip { padding: 0 16px 12px 68px; }
-/* ── The login panel (shared by the settings row and the conversation card) ──
- * The OPEN branch is a bordered panel of its own, aligned with the row's text
- * column. This bends the page's "cards never nest" grammar on purpose: a
- * login is a first-run gesture that has to name the agent it belongs to, and
- * a bare list under the row header read as more row content. The card variant
- * (.dwa-login-strip-card) is laid out by the dock banner in acp-ui.tsx. */
-.dwa-login-strip-strip {
-  display: flex; flex-direction: column; gap: 12px;
-  margin: 0 16px 12px 68px; padding: 12px;
-  border: var(--ntr-line); border-radius: var(--ntr-radius-sm);
-  background: var(--dsw-alias-bg-layer-2, #f9fafb);
-}
+/* ── The login panel (shared by the settings row's「登录」tab and the conversation card) ──
+ * The settings variant is plain tab content: the tab already frames it, so it
+ * carries no border or inset of its own and the page's "cards never nest"
+ * grammar holds again. The card variant (.dwa-login-strip-card) is laid out by
+ * the dock banner in acp-ui.tsx. */
+.dwa-login-strip-strip { display: flex; flex-direction: column; gap: 12px; }
 /* The release grouping: a labelled select above the list, and the OTHER
    release's methods folded into one block. The fold's buttons stay live (picking
    the other release is a legitimate answer, it just must not be the default),
@@ -247,9 +282,6 @@ const STYLE = `
 .dwa-login-other-head > .dwa-btn { flex: none; }
 .dwa-login-other-head > .dwa-hint { flex: 1 1 220px; min-width: 0; }
 .dwa-login-other-body { display: flex; flex-direction: column; gap: 12px; padding-top: 10px; border-top: var(--ntr-line-quiet); }
-.dwa-login-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dwa-login-title { font-size: var(--ntr-font); font-weight: 600; color: var(--dsw-alias-label-primary, #111827); }
-.dwa-login-head > .dwa-btn-quiet { margin-left: auto; }
 .dwa-login-method { display: flex; flex-direction: column; gap: 8px; }
 .dwa-login-method + .dwa-login-method { padding-top: 12px; border-top: var(--ntr-line); }
 .dwa-login-method-title {
@@ -571,12 +603,14 @@ const STYLE = `
      card's inset instead of running to the edge. */
   .dwa-agent-body { padding-left: 16px; }
   .dwa-install-strip { padding-left: 16px; }
-  .dwa-login-strip-strip { margin-left: 16px; }
   .dwa-agent-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; }
   .dwa-agent-avatar { width: 32px; height: 32px; }
   .dwa-section-heading { flex-wrap: wrap; }
   .dwa-tabs { gap: 16px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .dwa-tabs > button { flex: none; }
+  /* The tab row scrolls sideways here, so the status pins to its right edge
+     (with the card's own ground behind it) instead of scrolling out of view. */
+  .dwa-tabs > .dwa-tab-status { position: sticky; right: 0; padding-left: 12px; background: var(--dsw-alias-bg-layer-1, #fff); }
   .dwa-tabs::-webkit-scrollbar { display: none; }
   .dwa-health-status > span:last-child:not(:nth-child(2)) { padding-left: 0; border-left: 0; }
   .dwa-log-row { flex-wrap: wrap; }

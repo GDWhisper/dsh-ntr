@@ -241,7 +241,7 @@ describe('AcpSettingsSection navigation', () => {
     const fixture = await mountPanel({ catalogs: { codebuddy: null } })
     await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
     expect(within(screen.getByRole('navigation', { name: 'CodeBuddy 配置' })).getAllByRole('button').map(button => button.textContent))
-      .toEqual(['模型', '连接', '高级'])
+      .toEqual(['模型', '连接', '登录', '高级'])
     expect(payloads(fixture, 'agent/cached-models')).toEqual([{ agentId: 'codebuddy' }])
     await detail('连接')
     await click(screen.getByRole('button', { name: '收起 CodeBuddy' }))
@@ -251,6 +251,12 @@ describe('AcpSettingsSection navigation', () => {
     await category('智能体')
     expect(payloads(fixture, 'agent/cached-models')).toEqual([{ agentId: 'codebuddy' }])
     await detail('模型')
+    expect(payloads(fixture, 'agent/cached-models')).toEqual([{ agentId: 'codebuddy' }, { agentId: 'codebuddy' }])
+    expect(payloads(fixture, 'agent/probe-models')).toEqual([])
+    // The login tab is a gesture of its own: it reads the login methods once
+    // and leaves the model cache alone.
+    await detail('登录')
+    expect(payloads(fixture, 'agent/auth-methods')).toEqual([{ agentId: 'codebuddy' }])
     expect(payloads(fixture, 'agent/cached-models')).toEqual([{ agentId: 'codebuddy' }, { agentId: 'codebuddy' }])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
   })

@@ -3,8 +3,9 @@
  * agent's advertised auth methods (`agent/auth-methods`), run one login
  * (`agent/authenticate`) and log the agent out (`agent/auth-logout`). Every
  * one of them is a settings-page or conversation-card gesture — a probe can
- * start the agent process, so it only ever runs behind the user's Login
- * click, never on panel open or boot.
+ * start the agent process, so it only ever runs behind the user's entry into
+ * the login surface (the settings row's「登录」tab, the conversation card's
+ * 登录 click), never on panel open or boot.
  *
  * Failure wording lands in `authErrors` (rendered beside the login entry):
  * `notice` alone is not enough, because it lives at the top of the settings

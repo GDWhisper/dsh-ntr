@@ -1,7 +1,7 @@
 /**
  * One agent row: the compact summary (status, model count, badges), the
  * overflow menu with its inline confirms, and the body that hands off to the
- * catalog and connection editors.
+ * catalog, login and connection editors.
  *
  * Every save gesture lives here — the row owns the form state, the save-gate
  * read, and the queue / defer bookkeeping — because a save stops the child and
@@ -28,7 +28,7 @@ import type { AgentTestOutcome } from './permission-mirror.tsx'
 import { buildAgentTestOutcome } from './permission-mirror.tsx'
 import { exposureKey, persistedDef, stateVisual, useUi } from './shared.ts'
 import { LoginStateBadge } from './login-badge.tsx'
-import { LoginHeaderEntry, LoginMethods } from '../login-panel.tsx'
+import { LoginMethods, readingLoginMethodsLabel } from '../login-panel.tsx'
 
 /** Preset ids (drives the「自定义」badge); mirrors AGENT_PRESETS via store copies. */
 const PRESET_IDS = new Set(DEFAULT_KNOWN_PRESETS.map(preset => preset.id))
@@ -116,7 +116,7 @@ export function AgentRow({
   // A configured agent starts collapsed; a creation card opens straight away
   // (nothing to summarise yet).
   const [expanded, setExpanded] = useState(!configured)
-  const [detailPage, setDetailPage] = useState<'models' | 'connection' | 'advanced'>(configured ? 'models' : 'connection')
+  const [detailPage, setDetailPage] = useState<'models' | 'connection' | 'login' | 'advanced'>(configured ? 'models' : 'connection')
   const [form, setForm] = useState<AgentForm>(() => initialForm(detected, activeAgent))
   const [savedSuccess, setSavedSuccess] = useState(false)
   /**
@@ -144,16 +144,6 @@ export function AgentRow({
    */
   const [installPhase, setInstallPhase] = useState<'idle' | 'confirm' | 'running' | 'done'>('idle')
   const [installResult, setInstallResult] = useState<AgentInstallResult | undefined>(undefined)
-  // The ONE login open state for this row: the header entry (LoginHeaderEntry)
-  // and the methods branch below the header (LoginMethods) both read it, so
-  // they can never render at once (or neither) — the entry hides while the
-  // branch shows. Two stateful panel copies here opened independently and
-  // squeezed the name column to one character per line.
-  const [loginOpen, setLoginOpen] = useState(false)
-  const openLogin = (): void => {
-    setLoginOpen(true)
-    void acp.loadAuthMethods(detected.id)
-  }
   const runInstall = async (): Promise<void> => {
     // The line the user is looking at, echoed back so the host can refuse to
     // run a different one (an edited definition between detect and click).
@@ -451,7 +441,9 @@ export function AgentRow({
   }
 
   const handleTest = async (): Promise<void> => {
-    if (detailPage === 'models') setDetailPage('connection')
+    // The result block lives in the connection editor, so a test started from
+    // a tab that does not show it (models, login) has to land there.
+    if (detailPage === 'models' || detailPage === 'login') setDetailPage('connection')
     setTesting(true)
     setTestResult(undefined)
     try {
@@ -526,6 +518,45 @@ export function AgentRow({
   // An error row opens itself so the stderr tail is never behind a click.
   const open = expanded || (activeAgent?.state === 'error' && configured)
 
+  // The login surface is a tab of its own, for configured agents only (nothing
+  // to log in to before the agent is saved).
+  const loginTab = configured && !newCustom
+  /**
+   * Every ENTRY into the login tab re-runs the readout (methods plus the
+   * agent's own status probe), so a login finished in the user's own terminal
+   * since the last visit is seen. A counter rather than a visibility flag, on
+   * purpose: only the two gestures that put the tab in front of the user
+   * (clicking the tab, re-opening a row that was collapsed on it) may probe —
+   * an error row opening itself, or the settings section becoming visible
+   * again, must never start a process. One read at a time: an entry that lands
+   * while a read is in flight is remembered and re-read once that one settles,
+   * never run alongside it.
+   */
+  const [loginEntries, setLoginEntries] = useState(0)
+  const loginHandled = useRef(0)
+  const loginReading = useRef(false)
+  const loginQueued = useRef(false)
+  useEffect(() => {
+    // Only a NEW entry reads: a dependency changing on its own (this row now
+    // describing another agent, another store) is not the user entering the tab.
+    if (loginEntries === loginHandled.current) return
+    loginHandled.current = loginEntries
+    if (loginReading.current) {
+      loginQueued.current = true
+      return
+    }
+    const read = (): void => {
+      loginReading.current = true
+      void acp.loadAuthMethods(detected.id).finally(() => {
+        loginReading.current = false
+        if (!loginQueued.current) return
+        loginQueued.current = false
+        read()
+      })
+    }
+    read()
+  }, [loginEntries, acp, detected.id])
+
   return (
     <div className={`dwa-agent-card${open ? ' is-open' : ''}`}>
       <div className="dwa-agent-row">
@@ -563,17 +594,19 @@ export function AgentRow({
           )}
         </div>
         <div className="dwa-row-actions">
-          {configured && !newCustom && (
-            <LoginHeaderEntry
-              acp={acp}
-              agentId={detected.id}
-              agentName={displayName}
-              open={loginOpen}
-              onOpen={openLogin}
-            />
-          )}
           {configured && (
-            <button type="button" className="dwa-btn dwa-btn-quiet" aria-expanded={open} aria-label={acp.label(`${open ? '收起' : '管理'} ${displayName}`, `${open ? 'Collapse' : 'Manage'} ${displayName}`)} onClick={() => setExpanded(value => !value)}>
+            <button
+              type="button"
+              className="dwa-btn dwa-btn-quiet"
+              aria-expanded={open}
+              aria-label={acp.label(`${open ? '收起' : '管理'} ${displayName}`, `${open ? 'Collapse' : 'Manage'} ${displayName}`)}
+              onClick={() => {
+                // Re-opening a row that was collapsed on the login tab is an
+                // entry into it, like clicking the tab.
+                if (!open && loginTab && detailPage === 'login') setLoginEntries(count => count + 1)
+                setExpanded(value => !value)
+              }}
+            >
               {open ? acp.label('收起', 'Collapse') : acp.label('管理', 'Manage')}
             </button>
           )}
@@ -661,22 +694,6 @@ export function AgentRow({
         </div>
       )}
 
-      {/* The login entry lives in the header actions (next to 管理) — a
-          closed strip row of its own would spend a whole line on one button.
-          Only the OPEN methods branch mounts here, below the header and
-          still OUTSIDE the collapsible body (a login is a first-run gesture,
-          not an edit), for CONFIGURED agents only. The probe-behind-click
-          rule lives in openLogin above: methods are read only after 登录. */}
-      {configured && !newCustom && loginOpen && (
-        <LoginMethods
-          acp={acp}
-          agentId={detected.id}
-          agentName={displayName}
-          variant="strip"
-          onClose={() => setLoginOpen(false)}
-        />
-      )}
-
       {/* display-toggled (not conditionally mounted) so an in-progress edit
           survives collapsing the row. */}
       <div className="dwa-agent-body" style={open ? undefined : { display: 'none' }}>
@@ -684,7 +701,28 @@ export function AgentRow({
         <nav className="dwa-tabs dwa-detail-tabs" aria-label={acp.label(`${displayName} 配置`, `${displayName} settings`)}>
           {configured && <button type="button" aria-pressed={detailPage === 'models'} onClick={() => setDetailPage('models')}>{acp.label('模型', 'Models')}</button>}
           <button type="button" aria-pressed={detailPage === 'connection'} onClick={() => setDetailPage('connection')}>{acp.label('连接', 'Connection')}</button>
+          {loginTab && (
+            <button type="button" aria-pressed={detailPage === 'login'} onClick={() => { setDetailPage('login'); setLoginEntries(count => count + 1) }}>
+              {acp.label('登录', 'Login')}
+            </button>
+          )}
           <button type="button" aria-pressed={detailPage === 'advanced'} onClick={() => setDetailPage('advanced')}>{acp.label('高级', 'Advanced')}</button>
+          {/* The login readout's progress, at the right end of the tab row
+              rather than in the tab's content: there it pushed every method
+              down and back up again on each entry. The row's height is the tab
+              buttons', so this moves nothing. The spinner IS a native
+              indeterminate `<progress>` (no `value`): assistive tech reads the
+              busy state from the element itself, and the clock ticks are
+              painted on it by a mask (see `.dwa-tab-spinner`). */}
+          {loginTab && detailPage === 'login' && ui.loadingAuthMethods[detected.id] === true && (
+            <span className="dwa-tab-status">
+              <progress
+                className="dwa-tab-spinner"
+                aria-label={readingLoginMethodsLabel(acp)}
+                title={readingLoginMethodsLabel(acp)}
+              />
+            </span>
+          )}
         </nav>
         {configured && (
           <section className="dwa-subsection" hidden={detailPage !== 'models'}>
@@ -703,7 +741,21 @@ export function AgentRow({
             />
           </section>
         )}
-        <section className="dwa-subsection" hidden={detailPage === 'models'}>
+        {/* The login tab is display-toggled like the editors above: a login
+            waiting on its terminal window must survive a tab switch or a
+            collapsed row. Entering the tab is what probes (see the effect
+            above); nothing here probes on its own. */}
+        {loginTab && (
+          <section className="dwa-subsection" hidden={detailPage !== 'login'}>
+            <LoginMethods
+              acp={acp}
+              agentId={detected.id}
+              agentName={displayName}
+              variant="strip"
+            />
+          </section>
+        )}
+        <section className="dwa-subsection" hidden={detailPage === 'models' || detailPage === 'login'}>
           <AgentDetails
             acp={acp}
             advancedOpen={detailPage === 'advanced'}

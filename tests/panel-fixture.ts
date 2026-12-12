@@ -81,6 +81,12 @@ export interface PanelFixtureOptions {
   agentInstall?: AgentInstallResult
   /** What `agent/auth-methods` answers; absent = one method of each kind. */
   authMethods?: import('../src/protocol.ts').AgentAuthMethodView[]
+  /**
+   * Hold every `agent/auth-methods` answer until the promise this returns
+   * resolves. A function (not a promise) so a test can re-arm it for a second
+   * entry into the login tab.
+   */
+  agentAuthMethodsGate?: () => Promise<void>
   /** Whether the fake host can open a login terminal window; absent = yes, `null` = an older half that never answers. */
   authTerminalWindow?: boolean | null
   /**
@@ -410,6 +416,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             log: ['fake install finished'],
           })
         case 'agent/auth-methods':
+          if (options.agentAuthMethodsGate !== undefined) await options.agentAuthMethodsGate()
           return ok({
             methods: options.authMethods ?? [
               { id: 'terminal-login', name: 'Terminal login', kind: 'terminal' as const, args: ['--login'] },
