@@ -176,6 +176,32 @@ export function authMethodRegionOf(
 }
 
 /**
+ * Which release a CodeBuddy PRODUCT ENVIRONMENT value names — the same two
+ * releases as {@link AUTH_METHOD_REGIONS_BY_PROGRAM}, read from the CLI's own
+ * `CODEBUDDY_INTERNET_ENVIRONMENT` (`internal` / `ioa` are the mainland
+ * deployment, `external` the international one; `CodeBuddy-Environment-Cache`
+ * stores the same token). `selfhosted` / `cloudhosted` are enterprise
+ * deployments that can serve either release, so they stay unclassified.
+ *
+ * Case-insensitive because the vendor enum spells `iOA` with capitals while
+ * the cache may carry either spelling; surrounding whitespace is ignored.
+ * Pure and total, like {@link authMethodRegionOf}: an unknown value is
+ * "no evidence", never a guess.
+ */
+export function regionOfServiceRelease(value: string | undefined): AcpAuthRegion | undefined {
+  if (value === undefined) return undefined
+  switch (value.trim().toLowerCase()) {
+    case 'internal':
+    case 'ioa':
+      return 'cn'
+    case 'external':
+      return 'intl'
+    default:
+      return undefined
+  }
+}
+
+/**
  * Whether this agent's methods carry release classifications at all — i.e. the
  * host knows its program (`AUTH_METHOD_REGIONS_BY_PROGRAM`). This is what the
  * panel's `versioned` flag means: an agent whose releases nobody measured must

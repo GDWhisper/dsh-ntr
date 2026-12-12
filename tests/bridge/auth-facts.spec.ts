@@ -19,6 +19,7 @@ import {
   isApiKeyClass,
   isAuthRequiredError,
   loginCommandParts,
+  regionOfServiceRelease,
 } from '../../src/bridge/auth-facts.ts'
 import { parseLoginResultFile } from '../../src/bridge/login-terminal.ts'
 import { terminalFailureReason, toWireMethod } from '../../src/bridge/auth-service.ts'
@@ -232,5 +233,28 @@ describe('release classification (cn vs intl)', () => {
     expect(authMethodViewsOf(raw)[0]).not.toHaveProperty('region')
     expect(authMethodViewsOf(raw, { command: 'node' })[0]).not.toHaveProperty('region')
     expect(authMethodViewOf(raw[0], codebuddy)).toMatchObject({ region: 'intl' })
+  })
+})
+
+describe('regionOfServiceRelease', () => {
+  it('maps CodeBuddy\'s product environments to the release they mean', () => {
+    // The values the CLI writes to `CodeBuddy-Environment-Cache` and reads
+    // from `CODEBUDDY_INTERNET_ENVIRONMENT` (vendor enum: internal / iOA /
+    // external / selfhosted / cloudhosted).
+    expect(regionOfServiceRelease('internal')).toBe('cn')
+    expect(regionOfServiceRelease('iOA')).toBe('cn')
+    expect(regionOfServiceRelease('external')).toBe('intl')
+    // The cache is a plain string; whitespace must not change the answer.
+    expect(regionOfServiceRelease('  internal  ')).toBe('cn')
+  })
+
+  it('leaves enterprise deployments and unknown values unclassified', () => {
+    // An enterprise domain serves either release, so it is never evidence of
+    // one (the same rule as the `selfhosted` auth method).
+    expect(regionOfServiceRelease('selfhosted')).toBeUndefined()
+    expect(regionOfServiceRelease('cloudhosted')).toBeUndefined()
+    expect(regionOfServiceRelease('production')).toBeUndefined()
+    expect(regionOfServiceRelease('')).toBeUndefined()
+    expect(regionOfServiceRelease(undefined)).toBeUndefined()
   })
 })

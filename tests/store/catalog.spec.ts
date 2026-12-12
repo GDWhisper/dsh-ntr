@@ -332,6 +332,94 @@ describe('AcpStore agent management', () => {
     expect(store.getSnapshot().authStates.pi).toBe('authenticated')
   })
 
+  it('loadAuthMethods replaces the detected release on every read', async () => {
+    // 「跟随」 groups by this value. It is evidence, not a user choice: a host
+    // that reconfigures the agent and now answers "nothing detected" must not
+    // leave the browser grouping by the old release.
+    let detected: 'cn' | 'intl' | undefined = 'cn'
+    const store = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'agent/auth-methods') {
+          return {
+            ok: true,
+            value: {
+              methods: [{ id: 'm', name: 'M', kind: 'agent' }],
+              ...(detected === undefined ? {} : { detectedRegion: detected }),
+            },
+          }
+        }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await store.loadAuthMethods('pi')
+    expect(store.getSnapshot().authDetectedRegions).toEqual({ pi: 'cn' })
+
+    detected = 'intl'
+    await store.loadAuthMethods('pi')
+    expect(store.getSnapshot().authDetectedRegions).toEqual({ pi: 'intl' })
+
+    detected = undefined
+    await store.loadAuthMethods('pi')
+    expect(store.getSnapshot().authDetectedRegions).toEqual({})
+  })
+
+  it('only the newest auth-methods read may write state', async () => {
+    // The settings tab and the conversation card can probe the same agent at
+    // once. An older response landing last must not overwrite the newer
+    // methods / detected release, clear its loading flag, or publish its error.
+    const pending: Array<{ resolve: (value: unknown) => void; reject: (reason?: unknown) => void }> = []
+    const store = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'agent/auth-methods') {
+          return await new Promise((resolve, reject) => { pending.push({ resolve, reject }) })
+        }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    const older = store.loadAuthMethods('pi')
+    const newer = store.loadAuthMethods('pi')
+    expect(pending).toHaveLength(2)
+
+    pending[1]!.resolve({
+      ok: true,
+      value: { methods: [{ id: 'new', name: 'New', kind: 'agent' }], detectedRegion: 'intl' },
+    })
+    await newer
+    expect(store.getSnapshot().authMethods.pi?.map(method => method.id)).toEqual(['new'])
+    expect(store.getSnapshot().authDetectedRegions.pi).toBe('intl')
+    expect(store.getSnapshot().loadingAuthMethods.pi).toBe(false)
+
+    pending[0]!.resolve({
+      ok: true,
+      value: { methods: [{ id: 'old', name: 'Old', kind: 'agent' }], detectedRegion: 'cn' },
+    })
+    await older
+    expect(store.getSnapshot().authMethods.pi?.map(method => method.id)).toEqual(['new'])
+    expect(store.getSnapshot().authDetectedRegions.pi).toBe('intl')
+    expect(store.getSnapshot().loadingAuthMethods.pi).toBe(false)
+
+    // A stale REJECTION is equally silent: it must not publish an error into
+    // the strip the newest request already refreshed.
+    const staleFailure = store.loadAuthMethods('pi')
+    const winner = store.loadAuthMethods('pi')
+    expect(pending).toHaveLength(4)
+    pending[3]!.resolve({ ok: true, value: { methods: [{ id: 'winner', name: 'Winner', kind: 'agent' }] } })
+    await winner
+    pending[2]!.reject(new Error('older request failed'))
+    await staleFailure
+    expect(store.getSnapshot().authErrors.pi).toBeUndefined()
+    expect(store.getSnapshot().authMethods.pi?.map(method => method.id)).toEqual(['winner'])
+    expect(store.getSnapshot().loadingAuthMethods.pi).toBe(false)
+  })
+
   it('loadAgentCatalog stays quiet when the host has no catalog surface', async () => {
     const store = new AcpStore(
       async () => ({ ok: false, error: { code: 'unknown_endpoint', message: 'nope' } }),

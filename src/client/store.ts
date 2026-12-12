@@ -74,7 +74,7 @@ export class AcpStore {
     probingModels: {},
     probeErrors: {},
     agentUsage: {}, loadingAgentUsage: {},
-    authMethods: {}, loadingAuthMethods: {}, authErrors: {}, authStates: {}, authTerminalWindow: {}, authVersioned: {},
+    authMethods: {}, loadingAuthMethods: {}, authErrors: {}, authStates: {}, authTerminalWindow: {}, authVersioned: {}, authDetectedRegions: {},
     chatSessions: [],
     burstStats: {},
     tagHalo: { ...DEFAULT_TAG_HALO },

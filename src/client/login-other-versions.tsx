@@ -46,16 +46,28 @@ export function regionLabel(acp: AcpStore, region: AcpAuthRegion): string {
  * the settings strip — the conversation card keeps the grouping but not the
  * control, because a card that appears after an auth refusal is answering "log
  * me in", not "configure this agent".
+ *
+ * 「跟随」 is not a placeholder: it follows the release the host detected from
+ * the agent's own configuration (`detectedRegion`). The option names that
+ * release so the user can see which method group the panel is actually
+ * showing without having to open the fold.
  */
-export function LoginVersionSelect({ acp, region, disabled, onChange }: {
+export function LoginVersionSelect({ acp, region, detectedRegion, disabled, onChange }: {
   acp: AcpStore
-  /** The agent's stored preference; `undefined` = follow (no grouping). */
+  /** The agent's stored preference; `undefined` = follow (detected release). */
   region?: AcpAuthRegion
+  /** What the host detected for 「跟随」; absent = no evidence, so a flat list. */
+  detectedRegion?: AcpAuthRegion
   /** True while a login runs: switching releases mid-flight would be a guess. */
   disabled?: boolean
   onChange: (region: AcpAuthRegion | undefined) => void
 }) {
   const label = acp.label('版本', 'Version')
+  const followLabel = detectedRegion === undefined
+    ? acp.label('跟随', 'Follow')
+    : detectedRegion === 'cn'
+      ? acp.label('跟随（国内版）', 'Follow (mainland)')
+      : acp.label('跟随（国际版）', 'Follow (international)')
   // One panel per agent can be open at a time, but the id must still be unique
   // in the document — two settings rows mounted for a moment (a re-render
   // race, a second tab of the same card) would otherwise collide, and the
@@ -75,7 +87,7 @@ export function LoginVersionSelect({ acp, region, disabled, onChange }: {
           onChange(REGION_ORDER.find(entry => entry === value))
         }}
       >
-        <option value="">{acp.label('跟随', 'Follow')}</option>
+        <option value="">{followLabel}</option>
         {REGION_ORDER.map(entry => (
           <option key={entry} value={entry}>{regionLabel(acp, entry)}</option>
         ))}

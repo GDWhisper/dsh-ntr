@@ -33,6 +33,15 @@ export interface AuthHost {
 }
 
 export class AuthService {
+  /**
+   * Monotonic read generation per agent. The settings row and the
+   * conversation card can both ask for the same agent's methods; without
+   * this, an older answer landing last would overwrite the newer methods /
+   * detected release and clear `loadingAuthMethods` while the newer read is
+   * still in flight. Only the newest generation may write the snapshot.
+   */
+  private readonly readGeneration = new Map<string, number>()
+
   constructor(private readonly host: AuthHost) {}
 
   /**
@@ -44,6 +53,8 @@ export class AuthService {
    * else — the panel simply has no login entry to offer.
    */
   async loadAuthMethods(agentId: string): Promise<AgentAuthMethodView[]> {
+    const generation = (this.readGeneration.get(agentId) ?? 0) + 1
+    this.readGeneration.set(agentId, generation)
     const current = this.host.state()
     this.host.mutate({
       loadingAuthMethods: { ...current.loadingAuthMethods, [agentId]: true },
@@ -51,10 +62,20 @@ export class AuthService {
     })
     try {
       const result = await this.host.call<AgentAuthMethodsResult>('agent/auth-methods', { agentId })
+      // A newer read for the same agent owns the snapshot now; the caller
+      // still gets its own answer, but nothing here may write state.
+      if (this.readGeneration.get(agentId) !== generation) return result.methods
       const now = this.host.state()
+      // The follow-release evidence is fully replaced on every read: a host
+      // that now answers "no detection" must not keep grouping by a stale
+      // release the user has since reconfigured.
+      const detected = { ...now.authDetectedRegions }
+      if (result.detectedRegion === undefined) delete detected[agentId]
+      else detected[agentId] = result.detectedRegion
       this.host.mutate({
         authMethods: { ...now.authMethods, [agentId]: result.methods },
         loadingAuthMethods: { ...now.loadingAuthMethods, [agentId]: false },
+        authDetectedRegions: detected,
         // The host's own status probe verdict (a login completed in the
         // user's own terminal): fold it in like an exposure flip. Absent
         // (no probe recipe, or it failed) leaves the existing state alone.
@@ -69,6 +90,9 @@ export class AuthService {
       })
       return result.methods
     } catch (error) {
+      // A stale failure says nothing about the newest request: do not write
+      // its error or clear the loading flag the newer read still owns.
+      if (this.readGeneration.get(agentId) !== generation) return []
       const msg = error instanceof Error ? error.message : String(error)
       const notice = msg.includes('unknown endpoint agent/auth-methods')
         ? this.host.label('宿主服务运行着旧版本代码，请在终端重启 dsh web 服务以启用登录功能。', 'Host running older version. Please restart dsh web to enable login.')

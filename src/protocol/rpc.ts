@@ -161,6 +161,17 @@ export interface AgentAuthMethodsResult {
    * releases nobody measured) means no selector and no grouping.
    */
   versioned?: boolean
+  /**
+   * The release the host detected from the agent's own configuration, for the
+   * panel's 「跟随」 choice: CodeBuddy's env (`CODEBUDDY_INTERNET_ENVIRONMENT`
+   * in the agent settings / process environment) or its last environment
+   * cache (`src/bridge/region-probe.ts`). Present whenever the probe found
+   * real evidence, even if an explicit `AcpAgentDef.region` is stored (that
+   * preference wins in the panel; the detected value is what 「跟随」 falls
+   * back to immediately). Absent means "no evidence", and the panel then
+   * lists every method flat.
+   */
+  detectedRegion?: 'cn' | 'intl'
 }
 
 /**

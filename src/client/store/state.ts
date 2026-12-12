@@ -173,6 +173,14 @@ export interface UiState {
    * agent whose two releases nobody measured (grouping those would be a guess).
    */
   authVersioned: Record<string, boolean>
+  /**
+   * The release the host detected from the agent's own configuration
+   * (`AgentAuthMethodsResult.detectedRegion`, see `src/bridge/region-probe.ts`).
+   * It is what the 「跟随」 choice actually follows: the panel groups by this
+   * when no explicit `currentConfig.region` is stored. Absent = no evidence,
+   * so every method stays flat; a stale value is cleared by the next readout.
+   */
+  authDetectedRegions: Record<string, 'cn' | 'intl'>
   /** Per-agent in-flight `agent/auth-methods` reads (the login strip's spinner). */
   loadingAuthMethods: Record<string, boolean>
   /** Last login-panel failure per agent id, rendered beside the login entry. */

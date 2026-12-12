@@ -41,7 +41,7 @@
  */
 
 import { AcpError } from '../impl.ts'
-import type { AgentAuthenticateReason, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodView, AgentAuthMethodsResult, AgentLogoutView } from '../protocol.ts'
+import type { AcpAuthRegion, AgentAuthenticateReason, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodView, AgentAuthMethodsResult, AgentLogoutView } from '../protocol.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import {
   authMethodRegionsVersioned,
@@ -55,6 +55,7 @@ import { bridgeKey } from './identity.ts'
 import { probeExternalLoginState, loginProbeSpecOf, type LoginProbeDef } from './login-probe.ts'
 import { runLoginInWindow, type LoginWindowOptions, type LoginWindowResult } from './login-terminal.ts'
 import { displayLogoutCommand, logoutCommandParts, logoutRecipeOf } from './logout-recipe.ts'
+import { detectCodebuddyRegion } from './region-probe.ts'
 
 /** One bridge's login entry point, as the service consumes it. */
 export interface AuthBridgeFace {
@@ -69,7 +70,7 @@ export interface AuthBridgeFace {
 }
 
 export interface AuthServiceHost {
-  defOf(agentId: string): { id: string; command: string; args?: string[]; env?: Record<string, string>; lastAuthAt?: number; lastAuthMethodId?: string } | undefined
+  defOf(agentId: string): { id: string; command: string; args?: string[]; env?: Record<string, string>; region?: AcpAuthRegion; lastAuthAt?: number; lastAuthMethodId?: string } | undefined
   /** Every live bridge for the agent (any scope) — the cache read order. */
   bridgesOf(agentId: string): AuthBridgeFace[]
   /** Resolve (or create) the probe-scope bridge for a cold probe. */
@@ -93,7 +94,7 @@ export interface AuthServiceHost {
  * else last-seen cache) in ONE place.
  */
 export interface AuthHostDeps {
-  defOf(agentId: string): { id: string; command: string; args?: string[]; env?: Record<string, string>; lastAuthAt?: number; lastAuthMethodId?: string } | undefined
+  defOf(agentId: string): { id: string; command: string; args?: string[]; env?: Record<string, string>; region?: AcpAuthRegion; lastAuthAt?: number; lastAuthMethodId?: string } | undefined
   /** Every live bridge (real instances) for one agent, any scope. */
   bridges(agentId: string): AgentBridge[]
   /** Resolve (or create) the probe-scope bridge. */
@@ -227,6 +228,12 @@ export class AuthService {
     // bounded, read-only, and only ever behind this request.
     const external = await this.probeLoginState(def)
     if (external !== undefined) this.noteAuthState(agentId, external)
+    // 「跟随」 means the release the agent is actually on, so the host reads it
+    // from the agent's own settings / environment cache. This is sent even
+    // when an explicit `def.region` exists: the panel prefers that preference,
+    // but switching back to 「跟随」 in the same tab must have the evidence
+    // already in hand instead of waiting for the next tab entry.
+    const detectedRegion = await detectCodebuddyRegion(def)
     const answer = (methods: AgentAuthMethodView[]): AgentAuthMethodsResult => ({
       methods: methods.map(toWireMethod),
       ...(external === undefined ? {} : { authState: external }),
@@ -238,6 +245,7 @@ export class AuthService {
       // its version selector only when the host really knows this program
       // (`authMethodRegionsVersioned`), never on a guess.
       versioned: authMethodRegionsVersioned(def),
+      ...(detectedRegion === undefined ? {} : { detectedRegion }),
     })
     const cached = this.liveMethods(agentId)
     if (cached !== undefined) return answer(cached)

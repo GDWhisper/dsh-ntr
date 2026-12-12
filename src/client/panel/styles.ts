@@ -66,8 +66,9 @@ const STYLE = `
 .dwa-detail-tabs > button { font-size: var(--ntr-font-sm); }
 /* The login readout's spinner: the right end of the tab row, on the labels'
    own line. The row's height is the buttons', so it cannot move the tab's
-   content. */
-.dwa-detail-tabs > .dwa-tab-status { margin-left: auto; align-self: flex-start; flex: none; }
+   content. The 3px top offset centres the 14px glyph on the first text line;
+   flex-start alone glued it to the container's top edge. */
+.dwa-detail-tabs > .dwa-tab-status { margin-left: auto; align-self: flex-start; margin-top: 3px; flex: none; }
 /* A native indeterminate <progress> with its bars hidden, painted through the
    tick mask. The paint is the BORDER, not a background: forced colors keeps
    borders (in a system ink) and drops backgrounds, so the spinner survives

@@ -43,7 +43,7 @@ function makeBoot(label: string, env: Record<string, string> = {}) {
  *  by the node mock in `status` mode: argv `status -o json` answers the
  *  logged-in JSON, anything else runs the stdio mock. Lets the external
  *  probe recipe fire against a real spawn without the vendor binary. */
-function makeNodeBoot(label: string, programName: string) {
+function makeNodeBoot(label: string, programName: string, extraEnv: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-ntr-auth-'))
   roots.push(root)
   const hub = new EventHub()
@@ -74,7 +74,7 @@ function makeNodeBoot(label: string, programName: string) {
     id: label,
     command: shim,
     args: [],
-    env: { MOCK_AUTH: '1' },
+    env: { MOCK_AUTH: '1', ...extraEnv },
   }
   const manager = new BridgeManager([agentDef], hub, 500, join(root, 'agents.json'), join(root, 'catalog.json'))
   return { manager, hub, events, root, agentDef }
@@ -144,6 +144,32 @@ describe('agent/auth-methods probes behind the click and caches', () => {
       // the cached answer (the probe bridge was released after the first).
       const again = await rpc<{ methods: unknown[] }>(manager, 'agent/auth-methods', { agentId: 'auth-cold' })
       expect(again.methods).toHaveLength(3)
+    } finally {
+      await manager.shutdownAll()
+    }
+  })
+
+  it('reports the release CodeBuddy is actually on, for 「跟随」', async () => {
+    // A CodeBuddy-named program (the method table keys on the configured
+    // program, not the agent id) with the CLI's config home pointed at a temp
+    // dir. The fake never spawns the vendor binary; detection is filesystem
+    // evidence, so the settings file is enough.
+    const configHome = mkdtempSync(join(tmpdir(), 'dsh-ntr-auth-home-'))
+    roots.push(configHome)
+    writeFileSync(join(configHome, 'settings.json'), JSON.stringify({ env: { CODEBUDDY_INTERNET_ENVIRONMENT: 'internal' } }), 'utf8')
+    const { manager } = makeNodeBoot('auth-region', 'codebuddy', { CODEBUDDY_CONFIG_DIR: configHome })
+    try {
+      const result = await rpc<{ versioned?: boolean; detectedRegion?: string }>(manager, 'agent/auth-methods', { agentId: 'auth-region' })
+      expect(result.versioned).toBe(true)
+      expect(result.detectedRegion).toBe('cn')
+
+      // An explicit preference is the user's answer, but the host still sends
+      // the detection alongside it: switching back to 「跟随」 in the same tab
+      // uses it immediately instead of waiting for another tab entry.
+      const def = (manager as unknown as { defsMap: Map<string, AcpAgentDef> }).defsMap.get('auth-region')!
+      def.region = 'intl'
+      const chosen = await rpc<{ detectedRegion?: string }>(manager, 'agent/auth-methods', { agentId: 'auth-region' })
+      expect(chosen.detectedRegion).toBe('cn')
     } finally {
       await manager.shutdownAll()
     }

@@ -95,6 +95,12 @@ export interface PanelFixtureOptions {
    * answers, so the panel shows no version selector and no grouping.
    */
   agentAuthMethodsVersioned?: boolean
+  /**
+   * What the fake host detected for the 「跟随」 choice
+   * (`AgentAuthMethodsResult.detectedRegion`); absent = no evidence, so the
+   * panel lists every method flat.
+   */
+  agentAuthMethodsDetectedRegion?: 'cn' | 'intl'
   /** What `agent/authenticate` answers; absent = a fake success. */
   agentAuthenticate?: import('../src/protocol.ts').AgentAuthenticateResult
   /**
@@ -429,6 +435,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             // Absent (an older half) = no selector; only an explicit answer
             // turns the release grouping on.
             ...(options.agentAuthMethodsVersioned === undefined ? {} : { versioned: options.agentAuthMethodsVersioned }),
+            ...(options.agentAuthMethodsDetectedRegion === undefined ? {} : { detectedRegion: options.agentAuthMethodsDetectedRegion }),
           })
         case 'agent/authenticate': {
           const { agentId, methodId } = payload as { agentId: string; methodId: string }

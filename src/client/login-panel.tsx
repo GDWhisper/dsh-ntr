@@ -137,10 +137,12 @@ function useLoginFacts(acp: AcpStore, agentId: string, agentName?: string) {
     // Absent (an older host half never answered) keeps the button.
     terminalWindow: ui.authTerminalWindow[agentId],
     // Whether the host can tell this agent's releases apart (`versioned`) and
-    // which one the user picked. An absent preference means "follow": no
-    // selector value, no grouping.
+    // which one the user picked. An absent preference means "follow": the
+    // release the host detected from the agent's own configuration, or a flat
+    // list when there is no evidence.
     versioned: ui.authVersioned[agentId] === true,
     region: activeDef?.region,
+    detectedRegion: ui.authDetectedRegions[agentId],
   }
 }
 
@@ -178,15 +180,17 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
   const facts = useLoginFacts(acp, agentId, agentName)
   const { methods, loading, error, defCommand, defArgs, name, lastAuthAt, terminalWindow, region } = facts
   // Release grouping (see `auth-facts.ts` for why the host classifies these):
-  // the selected release's methods and the UNCLASSIFIED ones (`selfhosted`,
-  // every agent nobody measured) stay flat; the other release folds away.
-  // With no preference — "follow" — nothing is grouped, which is exactly the
-  // pre-existing list.
-  const grouped = facts.versioned && region !== undefined
-  const otherRegion: AcpAuthRegion | undefined = region === 'cn' ? 'intl' : region === 'intl' ? 'cn' : undefined
+  // the release in force and the UNCLASSIFIED ones (`selfhosted`, every agent
+  // nobody measured) stay flat; the other release folds away. 「跟随」 (no
+  // stored preference) uses the release the host detected from the agent's own
+  // configuration; with no evidence either, nothing is grouped, which is
+  // exactly the pre-existing flat list.
+  const release = region ?? facts.detectedRegion
+  const grouped = facts.versioned && release !== undefined
+  const otherRegion: AcpAuthRegion | undefined = release === 'cn' ? 'intl' : release === 'intl' ? 'cn' : undefined
   const listed = methods ?? []
-  const mainMethods = grouped ? listed.filter(method => method.region === undefined || method.region === region) : listed
-  const otherMethods = grouped ? listed.filter(method => method.region !== undefined && method.region !== region) : []
+  const mainMethods = grouped ? listed.filter(method => method.region === undefined || method.region === release) : listed
+  const otherMethods = grouped ? listed.filter(method => method.region !== undefined && method.region !== release) : []
   const [busyMethod, setBusyMethod] = useState<string | undefined>(undefined)
   const [copied, setCopied] = useState<Record<string, 'copied' | 'denied'>>({})
   const copyTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -258,6 +262,7 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
         <LoginVersionSelect
           acp={acp}
           region={region}
+          detectedRegion={facts.detectedRegion}
           disabled={busyMethod !== undefined}
           onChange={next => { void acp.setAgentRegion(agentId, next) }}
         />
