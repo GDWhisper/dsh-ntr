@@ -2,6 +2,84 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.7.0] - 2026-12-13
+
+这一版把「把一个 agent 装进来、登进去」补成完整的路径：预设能直接装、登录状态看得见、登录也能退出，并适配 DSH 0.3.0 宿主。
+
+### 新增
+
+- **ui**：输入框的上下文占用环可以点开成一张卡片，显示占用百分比与 agent 上报的 used / size 用量，并按宿主用量卡的方向展开。([33714f8](https://github.com/GDWhisper/dsh-ntr/commit/33714f8)) ([f712c53](https://github.com/GDWhisper/dsh-ntr/commit/f712c53))
+- **acp**：CodeBuddy 的多题提问一页一题翻页作答，每题还能填自己的答案——单选时替换已选项、多选时并入已选项，并且必须显式提交；提问卡也能折成一行，折叠不会提交。([d13c768](https://github.com/GDWhisper/dsh-ntr/commit/d13c768)) ([2a5deb5](https://github.com/GDWhisper/dsh-ntr/commit/2a5deb5))
+- **acp**：输入框上方新增计划清单卡，把 Antigravity 的步骤更新和各 agent 自己的待办 / 计划工具调用画成同一份进度清单。([33f196b](https://github.com/GDWhisper/dsh-ntr/commit/33f196b))
+- **presets**：内置预设从 13 个增加到 24 个，Gemini CLI、GitHub Copilot、Cline、Kilo Code、Kimi Code、GLM Agent、Auggie、Goose、JetBrains Junie、Devin、Mistral Vibe 都可以一键配置；Grok Build 的启动命令改为它自己的 `grok agent stdio`。([eb1e573](https://github.com/GDWhisper/dsh-ntr/commit/eb1e573))
+- **presets**：没装在本机的 agent 行上直接给安装入口——宿主按这个平台解析出确切命令行，先给你看再执行，跑完重新检测，失败时说明原因；没有实测过官方安装方式的预设不给按钮。([b1c0539](https://github.com/GDWhisper/dsh-ntr/commit/b1c0539)) ([3f152c3](https://github.com/GDWhisper/dsh-ntr/commit/3f152c3)) ([69e24a7](https://github.com/GDWhisper/dsh-ntr/commit/69e24a7))
+- **acp**：agent 登录有了引导：进入登录页才读取它声明的登录方式，命令行登录在可见的终端窗口里执行，API-key 类方法只告诉你环境变量名；因鉴权被拒而结束的回合以「需要登录」收场并给出登录卡。([a82320e](https://github.com/GDWhisper/dsh-ntr/commit/a82320e))
+- **acp**：登录状态徽标按证据显示——完成过的登录，或跑完一轮却没有被要求登录，算已登录；被拒或登录失败算未登录；没有证据就不显示。你手工在终端里登录过的 qoder、opencode、CodeBuddy 也能认出来。([4465d41](https://github.com/GDWhisper/dsh-ntr/commit/4465d41)) ([2d11f0c](https://github.com/GDWhisper/dsh-ntr/commit/2d11f0c)) ([e87530b](https://github.com/GDWhisper/dsh-ntr/commit/e87530b)) ([50c1314](https://github.com/GDWhisper/dsh-ntr/commit/50c1314))
+- **acp**：可以真的退出登录——声明了 ACP logout 的走它，有实测 CLI 命令的在可见窗口里执行再复检，校验不过不清状态；没有可验证路径的 agent 不出现这个入口。([af2838c](https://github.com/GDWhisper/dsh-ntr/commit/af2838c))
+- **panel**：添加 agent 变成三步向导——先按安装状态分组的画廊里挑一个（已安装 / 未安装 / 手动安装），再一键完成安装、重新检测与保存，最后一步是登录。([cac122b](https://github.com/GDWhisper/dsh-ntr/commit/cac122b))
+- **acp**：在 DSH 0.3.0 上，后台派出的 agent 也会出现在 Session 面板里，带实时状态、耗时与只读详情。([dd42b9a](https://github.com/GDWhisper/dsh-ntr/commit/dd42b9a))
+
+### 改进
+
+- **acp**：登录面搬进设置页「管理」里的「登录」页签，进入即读取登录方式，不再占用 agent 行的位置。([c390215](https://github.com/GDWhisper/dsh-ntr/commit/c390215))
+- **acp**：CodeBuddy 的国内版与国际版登录方式分开呈现，默认跟随 agent 实际所在的版本，另一版折进「其他版本」并写明后果。([69f3f3e](https://github.com/GDWhisper/dsh-ntr/commit/69f3f3e)) ([a9a2970](https://github.com/GDWhisper/dsh-ntr/commit/a9a2970))
+- **acp**：登录方式的名称、说明与按钮由插件自己按中英文措辞，实测过的程序（agy、opencode、Qoder 国内版、CodeBuddy）各有自己的行文，CodeBuddy 的四种方式显示中文名。([3ae3cb0](https://github.com/GDWhisper/dsh-ntr/commit/3ae3cb0))
+- **delegate**：委派指引的增强 / 强制两档也作用于 ACP agent 自己的 delegate_task；设置页写明它同时影响两个方向，以及强制档在那一边的边界。([12ab2ac](https://github.com/GDWhisper/dsh-ntr/commit/12ab2ac))
+
+### 修复
+
+- **acp**：输入框的模型座位与它弹出的卡片显示同一个思考等级，新对话的起始模型与等级以宿主实际种下的值为准。([98008e7](https://github.com/GDWhisper/dsh-ntr/commit/98008e7)) ([81c541f](https://github.com/GDWhisper/dsh-ntr/commit/81c541f))
+- **acp**：插件热重载后页面自动重连实时流，不再停在失效连接上、丢失权限卡与提问；诊断报告也会列出待处理的权限与提问。([5901292](https://github.com/GDWhisper/dsh-ntr/commit/5901292))
+- **acp**：后台 worker 自己的审批不再无声等待——到达即按 agent 的选项代答，并留一条日志说明自动通过了什么。([7f00725](https://github.com/GDWhisper/dsh-ntr/commit/7f00725))
+- **acp**：CodeBuddy 与 Qoder 国内版的登录状态，在连接已释放或还没跑过一轮时也能读到。([5aaad50](https://github.com/GDWhisper/dsh-ntr/commit/5aaad50)) ([a9f4cd8](https://github.com/GDWhisper/dsh-ntr/commit/a9f4cd8))
+- **acp**：同一个程序的不同定义（改名的预设、另一套账号配置）不再共用一个进程与会话，各走各的。([ec48c52](https://github.com/GDWhisper/dsh-ntr/commit/ec48c52))
+- **acp**：在 DSH 0.3.0 上 acp_delegate 恢复可用，工具卡不再显示 UNKNOWN_TOOL，委派工具不再混进 NTR 请求的工具表，等子智能体结算也不会重复唤醒父会话。([dd42b9a](https://github.com/GDWhisper/dsh-ntr/commit/dd42b9a))
+
+### 贡献者
+
+- [@Pheobe-Southwood](https://github.com/Pheobe-Southwood)
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.6.1...v0.7.0
+
+---
+
+This release makes adding and signing into an agent one complete path — presets install straight from the card, login state becomes visible and reversible — and adapts the plugin to the DSH 0.3.0 host.
+
+### Added
+
+- **ui**: the composer's context ring opens a card with the occupancy percentage and the agent-reported used / size pair, unfolding in the same direction as the host's own meter. ([33714f8](https://github.com/GDWhisper/dsh-ntr/commit/33714f8)) ([f712c53](https://github.com/GDWhisper/dsh-ntr/commit/f712c53))
+- **acp**: CodeBuddy's multi-question asks page one question at a time and accept a typed answer on every one — it replaces the picked label on a single choice, joins the picked labels on a multi-select, and always needs an explicit submit; the card also folds to a single line without submitting. ([d13c768](https://github.com/GDWhisper/dsh-ntr/commit/d13c768)) ([2a5deb5](https://github.com/GDWhisper/dsh-ntr/commit/2a5deb5))
+- **acp**: a plan checklist card above the composer turns Antigravity's step updates and each agent's own todo / plan tool calls into one progress list. ([33f196b](https://github.com/GDWhisper/dsh-ntr/commit/33f196b))
+- **presets**: the built-in presets grow from 13 to 24 — Gemini CLI, GitHub Copilot, Cline, Kilo Code, Kimi Code, GLM Agent, Auggie, Goose, JetBrains Junie, Devin and Mistral Vibe are one pick each — and Grok Build now starts with its own `grok agent stdio`. ([eb1e573](https://github.com/GDWhisper/dsh-ntr/commit/eb1e573))
+- **presets**: an agent that is not installed on this machine gets an install entry on its row — the host resolves the exact command for this platform, shows it before running it, re-detects afterwards, and says why a run failed; a preset without a measured official install gets no button. ([b1c0539](https://github.com/GDWhisper/dsh-ntr/commit/b1c0539)) ([3f152c3](https://github.com/GDWhisper/dsh-ntr/commit/3f152c3)) ([69e24a7](https://github.com/GDWhisper/dsh-ntr/commit/69e24a7))
+- **acp**: login is guided — entering the login page reads the methods the agent declares, terminal logins run in a visible window, API-key methods show only the environment variable name, and a turn that ends on an auth refusal settles as "login required" with a login card. ([a82320e](https://github.com/GDWhisper/dsh-ntr/commit/a82320e))
+- **acp**: the login badge follows evidence — a completed login, or a turn that ran without being asked to log in, reads as signed in; a refusal or a failed login reads as signed out; no evidence shows nothing. Logins finished by hand in a terminal (qoder, opencode, CodeBuddy) are seen too. ([4465d41](https://github.com/GDWhisper/dsh-ntr/commit/4465d41)) ([2d11f0c](https://github.com/GDWhisper/dsh-ntr/commit/2d11f0c)) ([e87530b](https://github.com/GDWhisper/dsh-ntr/commit/e87530b)) ([50c1314](https://github.com/GDWhisper/dsh-ntr/commit/50c1314))
+- **acp**: logout is real — through ACP `logout` where the agent declares it, or through a measured CLI command run in a visible window and re-checked afterwards, and a check that cannot confirm clears nothing; an agent with no verified path gets no entry. ([af2838c](https://github.com/GDWhisper/dsh-ntr/commit/af2838c))
+- **panel**: adding an agent is a three-step wizard — pick one from a gallery grouped by install state (installed / not installed / manual), one button installs, re-detects and saves, and the last step is the login. ([cac122b](https://github.com/GDWhisper/dsh-ntr/commit/cac122b))
+- **acp**: on DSH 0.3.0, agents dispatched in the background also show up in the Session panel with live status, elapsed time and a read-only detail overlay. ([dd42b9a](https://github.com/GDWhisper/dsh-ntr/commit/dd42b9a))
+
+### Improved
+
+- **acp**: the agent login surface is a 登录 tab inside 管理 instead of an entry on the agent row, and reads the methods every time the tab is entered. ([c390215](https://github.com/GDWhisper/dsh-ntr/commit/c390215))
+- **acp**: CodeBuddy's mainland and international login methods are presented apart, following the release the agent is actually on, with the other release folded behind its own block and its consequence spelled out. ([69f3f3e](https://github.com/GDWhisper/dsh-ntr/commit/69f3f3e)) ([a9a2970](https://github.com/GDWhisper/dsh-ntr/commit/a9a2970))
+- **acp**: login method names, descriptions and buttons are worded by the plugin itself in both languages — the measured programs (agy, opencode, Qoder CN, CodeBuddy) each read in their own row, and CodeBuddy's four methods carry Chinese names. ([3ae3cb0](https://github.com/GDWhisper/dsh-ntr/commit/3ae3cb0))
+- **delegate**: the enhanced and force rungs of the delegation guidance reach an ACP agent's own delegate_task as well; the settings copy states both directions and the limit on the force rung. ([12ab2ac](https://github.com/GDWhisper/dsh-ntr/commit/12ab2ac))
+
+### Fixed
+
+- **acp**: the composer's model seat and its popup name the same thought level, and a new conversation starts on the model and level the host actually seeds. ([98008e7](https://github.com/GDWhisper/dsh-ntr/commit/98008e7)) ([81c541f](https://github.com/GDWhisper/dsh-ntr/commit/81c541f))
+- **acp**: after a plugin reload the page reconnects its live stream instead of sitting on a retired one and losing permission and question cards; the diagnostics report lists pending permissions and questions too. ([5901292](https://github.com/GDWhisper/dsh-ntr/commit/5901292))
+- **acp**: a background worker's own permission asks are no longer waited on in silence — they are answered on arrival from the agent's own options with one log line saying what was approved. ([7f00725](https://github.com/GDWhisper/dsh-ntr/commit/7f00725))
+- **acp**: CodeBuddy's and Qoder CN's login state is read even on a released connection or before any turn has run. ([5aaad50](https://github.com/GDWhisper/dsh-ntr/commit/5aaad50)) ([a9f4cd8](https://github.com/GDWhisper/dsh-ntr/commit/a9f4cd8))
+- **acp**: two definitions of the same program (a renamed preset, a second account config) no longer share one process and session. ([ec48c52](https://github.com/GDWhisper/dsh-ntr/commit/ec48c52))
+- **acp**: on DSH 0.3.0 `acp_delegate` registers again, tool cards stop reading UNKNOWN_TOOL, the delegate tools stay out of NTR request headers, and waiting for a subagent no longer wakes the parent twice. ([dd42b9a](https://github.com/GDWhisper/dsh-ntr/commit/dd42b9a))
+
+### Contributors
+
+- [@Pheobe-Southwood](https://github.com/Pheobe-Southwood)
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.6.1...v0.7.0
+
 ## [0.6.1] - 2026-12-09
 
 这一版集中打磨对话面：输入框换用宿主原生的选择器外观，agent 的提问、异常与迟到的输出也各有明确去处。
