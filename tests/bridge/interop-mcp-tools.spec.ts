@@ -235,7 +235,11 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     await until(() => harness.root.inbox.nextTurn.some(m => m.source?.kind === 'subagent-settled' && m.source.senderSessionId === child2))
     const picked = await mcpCall(url, token, 'wait_task', { agent: 'agent-2', timeoutMs: 10_000 })
     expect(picked.parsed).toMatchObject({ status: 'settled', childId: child2, stopReason: 'completed' })
-    expect(String(picked.parsed!.text)).toContain('MOCK: echo already deferred result')
+    // DSH 0.3.0 delivers a child's FIRST task as an agent-message
+    // (`createAgentMessage` prefix + result-delivery guidance), so the mock's
+    // echo is no longer the bare task — the task text itself must survive.
+    expect(String(picked.parsed!.text)).toContain('MOCK: echo')
+    expect(String(picked.parsed!.text)).toContain('already deferred result')
     expect(harness.root.inbox.nextTurn.some(m => m.source?.senderSessionId === child2)).toBe(false)
 
     await harness.waitForIdle()
@@ -279,7 +283,11 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
       .filter(e => e.update.sessionUpdate === 'agent_message_chunk')
       .map(e => String((e.update.content as { text?: string }).text ?? ''))
       .join('')
-    expect(rootText).toContain('MOCK: echo SLOW child survives timeout')
+    // The child's own closing message reaches the root through the settlement
+    // notice; its first task carries DSH 0.3.0's agent-message wrapper, so the
+    // echo reads `MOCK: echo Agent <sender> sent a message: …`.
+    expect(rootText).toContain('MOCK: echo')
+    expect(rootText).toContain('SLOW child survives timeout')
   }, 60_000)
 
   it('send_message covers cold resume, replaceable busy reopen, zero-output turn_in_flight refusal, and interrupt_agent', async () => {
@@ -655,6 +663,98 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     expect(waited.parsed).toMatchObject({ status: 'settled', stopReason: 'completed' })
     await harness.waitForIdle()
   }, 60_000)
+
+  /**
+   * Regression: an aborted `wait_task` whose abort reaches the server only
+   * AFTER a newer wait claimed the same run must time out for itself alone.
+   * Flipping the shared state would make `consumeWaiting` refuse the
+   * settlement, so the parent is woken by a notice for a run whose result the
+   * newer wait already returned.
+   */
+  it('lets the newest wait own the run when an older wait is aborted late', async () => {
+    const service = new InteropMcpService({
+      continuableAvailable: () => true,
+      agentViews: () => [],
+      delegateSettings: () => undefined,
+      resolveDelegate: () => { throw new Error('unused') },
+      validateLocalCwd: () => {},
+      childTurnBusy: () => false,
+      canReplaceLocalChildTurn: () => false,
+      getAgent: () => undefined,
+      resolveOwnedChild: async () => ({ ok: true, targetId: 'child-overlap' }),
+    })
+    service.onSubagentStart({ id: 'child-overlap', parentSessionId: 'root', runId: 'run-1', provider: 'acp-local', local: true })
+    const caller = { id: 'root', inbox: { nextStep: [], nextTurn: [], remove: () => true } }
+    const flush = () => new Promise(resolve => { setTimeout(resolve, 0) })
+    const parsed = (result: { content: Array<{ text: string }> }) => JSON.parse(result.content[0]?.text ?? '{}') as Record<string, unknown>
+
+    const firstAbort = new AbortController()
+    const first = service.callTool(caller, 'wait_task', { agent: 'agent-1', timeoutMs: 10_000 }, firstAbort.signal)
+    await flush()
+    expect(service.runStateOf('child-overlap')).toBe('waiting')
+    const second = service.callTool(caller, 'wait_task', { agent: 'agent-1', timeoutMs: 10_000 }, new AbortController().signal)
+    await flush()
+
+    // The first request's abort lands only now, after the second wait claimed the run.
+    firstAbort.abort()
+    expect(parsed(await first)).toMatchObject({ status: 'timeout_async' })
+    expect(service.runStateOf('child-overlap')).toBe('waiting')
+
+    // The settlement is consumed by the waiting call: no stale notice for the parent.
+    expect(service.consumeWaiting('root', 'child-overlap', {
+      id: 'm-overlap',
+      source: { kind: 'subagent-settled', senderSessionId: 'child-overlap', stopReason: 'completed' },
+      content: [
+        { type: 'text', text: 'Background subagent agent-1 finished.' },
+        { type: 'text', text: 'Its closing message:' },
+        { type: 'text', text: 'run two output' },
+      ],
+    })).toBe(true)
+    service.onSubagentEnd({
+      id: 'child-overlap', parentSessionId: 'root', runId: 'run-1', provider: 'acp-local', local: true,
+      stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'run two output' }],
+    })
+    expect(parsed(await second)).toMatchObject({ status: 'settled', childId: 'child-overlap', stopReason: 'completed', text: 'run two output' })
+    expect(service.runStateOf('child-overlap')).toBe('consumed-by-wait')
+  })
+
+  /**
+   * An older wait that a newer one overtook must still end at its own deadline
+   * once the run was given up on: the timer may only stay silent for a
+   * settlement that was already consumed (`consumed-by-wait`, whose settle
+   * follows immediately), never for a slot nobody resolves for it any more.
+   */
+  it('times out an overtaken wait for itself after the newer wait gave up', async () => {
+    const service = new InteropMcpService({
+      continuableAvailable: () => true,
+      agentViews: () => [],
+      delegateSettings: () => undefined,
+      resolveDelegate: () => { throw new Error('unused') },
+      validateLocalCwd: () => {},
+      childTurnBusy: () => false,
+      canReplaceLocalChildTurn: () => false,
+      getAgent: () => undefined,
+      resolveOwnedChild: async () => ({ ok: true, targetId: 'child-overtaken' }),
+    })
+    service.onSubagentStart({ id: 'child-overtaken', parentSessionId: 'root', runId: 'run-1', provider: 'acp-local', local: true })
+    const caller = { id: 'root', inbox: { nextStep: [], nextTurn: [], remove: () => true } }
+    const flush = () => new Promise(resolve => { setTimeout(resolve, 0) })
+    const parsed = (result: { content: Array<{ text: string }> }) => JSON.parse(result.content[0]?.text ?? '{}') as Record<string, unknown>
+
+    const first = service.callTool(caller, 'wait_task', { agent: 'agent-1', timeoutMs: 1_000 }, new AbortController().signal)
+    await flush()
+    const secondAbort = new AbortController()
+    const second = service.callTool(caller, 'wait_task', { agent: 'agent-1', timeoutMs: 30_000 }, secondAbort.signal)
+    await flush()
+    secondAbort.abort()
+    expect(parsed(await second)).toMatchObject({ status: 'timeout_async' })
+    expect(service.runStateOf('child-overtaken')).toBe('timed-out-async')
+
+    // The older wait reaches its own 1 s deadline and answers for itself; the
+    // run state stays the newer wait's.
+    expect(parsed(await first)).toMatchObject({ status: 'timeout_async' })
+    expect(service.runStateOf('child-overtaken')).toBe('timed-out-async')
+  }, 10_000)
 
   it('handles cold-restart empty runs cache in InteropMcpService.listTools via listDescendants fallback', async () => {
     const abortCtrl = new AbortController()

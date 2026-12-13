@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AcpChildPolicyService, AcpLlmAdapter, AcpLocalSubagentProvider, AgentMessageForward, BridgeManager, autoPolicyFor, localChildRegistry, rememberLocalChild, acpLocalDelegateLabel } from '../../src/bridge.ts'
 import { createContinuableHarness } from './continuable-harness.ts'
 import { EventHub } from '../../src/impl.ts'
@@ -56,6 +56,62 @@ function forwardHarness() {
   })
   return { manager, hub, events, policy, forward, promptLog }
 }
+
+/**
+ * DSH 0.3.0 delivers a continuable child's FIRST task as an `agent-message`
+ * (`startLocalNamed` → `createAgentMessage`), so that branch — not the `user`
+ * one — is what marks the child as prompted.
+ */
+describe('AgentMessageForward admission', () => {
+  function childRow() {
+    const agent = { id: 'admit-child', status: 'running' }
+    rememberLocalChild({
+      childId: 'admit-child', targetAgentId: 'mock', generation: 1,
+      agent, parentSessionId: 'parent', residency: 'live', autoAnswered: 0, refused: 0,
+    })
+    return agent
+  }
+
+  it('marks an agent-message first task as prompted, so a busy follow-up can replace the turn', () => {
+    const replaceBusyChild = vi.fn()
+    const forward = new AgentMessageForward({ isBusy: () => true, canReplace: () => true, replaceBusyChild })
+    const agent = childRow()
+    try {
+      const followUp = { agent, message: { id: 'm1', source: { kind: 'agent-message', senderSessionId: 'parent' } } }
+      // Before any prompt: nothing may replace the child's current turn.
+      forward.onInboxInserted(followUp)
+      expect(replaceBusyChild).not.toHaveBeenCalled()
+
+      const admission = forward.admit({ sessionId: 'admit-child' }, {
+        kind: 'prompt', text: 'first task', source: { kind: 'agent-message', form: 'relay', senderSessionId: 'parent' },
+      })
+      expect(admission).toEqual({ kind: 'allow', childId: 'admit-child', senderSessionId: 'parent', sourceKind: 'agent-message' })
+      expect(localChildRegistry().get('admit-child')?.hasPrompted).toBe(true)
+
+      forward.onInboxInserted({ agent, message: { id: 'm2', source: { kind: 'agent-message', senderSessionId: 'parent' } } })
+      expect(replaceBusyChild).toHaveBeenCalledTimes(1)
+      expect(replaceBusyChild).toHaveBeenCalledWith({
+        childId: 'admit-child', targetAgentId: 'mock', senderSessionId: 'parent', sourceKind: 'agent-message', messageId: 'm2',
+      })
+    } finally {
+      localChildRegistry().delete('admit-child')
+    }
+  })
+
+  it('leaves a refused agent-message target untouched', () => {
+    const forward = new AgentMessageForward({ isBusy: () => true })
+    childRow()
+    try {
+      const admission = forward.admit({ sessionId: 'admit-child' }, {
+        kind: 'prompt', text: 'follow-up', source: { kind: 'agent-message', senderSessionId: 42 as never },
+      })
+      expect(admission).toMatchObject({ kind: 'deny', code: 'not_local_child' })
+      expect(localChildRegistry().get('admit-child')?.hasPrompted).toBeUndefined()
+    } finally {
+      localChildRegistry().delete('admit-child')
+    }
+  })
+})
 
 describe('AgentMessageForward (real stdio mock)', () => {
   it('accepts busy local follow-ups and reopens the same ACP session with partial output', async () => {

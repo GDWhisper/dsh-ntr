@@ -36,6 +36,7 @@ import { AuthBanner } from './auth-banner.tsx'
 import { AcpBranchAction, resolveHostFork } from './branch-action.tsx'
 import { createActivityPillClaim, DOCK_SLOT } from './activity-pill.tsx'
 import { createSubagentCatalogClaim, subagentCatalogDiagIsWorthWarn, SUBAGENT_CATALOG_SLOT } from './subagent-activity.tsx'
+import { installSubagentSessionActivity } from './subagent-session-activity.ts'
 import {
   createModelSeatClaim,
   createPermissionSeatClaim,
@@ -171,6 +172,22 @@ export function createSubagentCatalogDiagSink(): (line: string) => void {
     if (line === previous) return
     previous = line
     if (!subagentCatalogDiagIsWorthWarn(line)) return
+    console.warn(`[dsh-ntr] ${line}`)
+  }
+}
+
+/**
+ * The production console sink for the Session panel activity registration:
+ * one line per distinct verdict, every line worth a breadcrumb (there is no
+ * "ordinary" failure here — a host with the service registers, a host without
+ * it never runs the body). Exported so the browser tests can push a real
+ * verdict through the same sink the entry installs.
+ */
+export function createSessionActivityDiagSink(): (line: string) => void {
+  let previous = 'idle'
+  return (line: string): void => {
+    if (line === previous) return
+    previous = line
     console.warn(`[dsh-ntr] ${line}`)
   }
 }
@@ -337,6 +354,14 @@ export function apply(ctx: Context): void {
     order: 50,
     inject: () => ({ acp: store }),
   }, SubagentDetailDialog as unknown as SlotComponent<any>)), 'dsh-ntr: subagent detail overlay')
+
+  // DSH 0.3.0's Session panel: the plugin's own worker records as a live
+  // activity beside the host's grey `external` rows. A host without the
+  // service (0.2.2) never runs the body and keeps the header claim as its
+  // only entry, so this is installed for every conversation rather than from
+  // the ACP-mode gate: a session with no records reports no items, and the
+  // panel draws no section for an empty activity.
+  installSubagentSessionActivity(ctx, store, createSessionActivityDiagSink())
 
   // The agent's OWN mode switch does NOT get a seat of its own: it takes the
   // host composer's permission seat through the same ACP-mode claim that owns

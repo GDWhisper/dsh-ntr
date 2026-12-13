@@ -548,10 +548,11 @@ export function apply(ctx: Context, config?: unknown): void {
     delegateRegistration.sync()
     return () => { delegateRegistration.dispose() }
   }, 'dsh-ntr: acp delegate registration')
-  // Conditional global registration for `dsh_ntr__acp_tool_call` on 0.2.2+
-  // hosts (`tools.resolve`): lets native-visible ACP sessions in non-NTR
-  // native-executor presets (such as `standard`) execute display cards
-  // instead of recording `UNKNOWN_TOOL`, while `when` keeps non-ACP steps clean.
+  // Conditional global registration for `dsh_ntr__acp_tool_call`: lets
+  // native-visible ACP sessions in non-NTR native-executor presets (such as
+  // `standard`) execute display cards instead of recording `UNKNOWN_TOOL`,
+  // while non-ACP steps stay clean — through step-time `when` on 0.2.2+ hosts
+  // (`tools.resolve`) and through a per-Agent `tools.include` source on 0.3.0.
   const virtualToolRegistration = new AcpVirtualToolRegistration({
     ctx,
     notify: delegateNotify,

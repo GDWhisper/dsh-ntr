@@ -58,7 +58,7 @@ export type { AcpReleaseHost, AcpReleaseOutput } from './bridge/release-tool.ts'
 export { AcpDelegateForceMask, DELEGATE_FORCE_DENY_CANDIDATES } from './bridge/delegate-force-mask.ts'
 export type { DelegateForceMaskCtx } from './bridge/delegate-force-mask.ts'
 export { AcpVirtualToolRegistration, acpVirtualToolDefinition, admitsAcpVirtualTool } from './bridge/virtual-tool-registration.ts'
-export type { VirtualToolRegistrationCtx, VirtualToolWhenContext } from './bridge/virtual-tool-registration.ts'
+export type { VirtualToolRegistrationCtx, VirtualToolSource, VirtualToolWhenContext } from './bridge/virtual-tool-registration.ts'
 export {
   HOST_MCP_CLIENT_PLUGIN,
   mergeHostMcpSnapshots,

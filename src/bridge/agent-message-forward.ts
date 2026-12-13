@@ -53,6 +53,12 @@ export class AgentMessageForward {
       if (child === undefined || child.residency !== 'live' || typeof source.senderSessionId !== 'string') {
         return { kind: 'deny', code: 'not_local_child', message: 'acp-local: follow-up target is not a live local child' }
       }
+      // DSH 0.3.0 delivers a continuable child's FIRST task as an agent-message
+      // (`startLocalNamed` → `createAgentMessage`), so this branch — not the
+      // `user` one — is what marks the child as prompted. Without it
+      // `onInboxInserted` never replaces a busy child and every `send_message`
+      // follow-up silently degrades to queueing.
+      child.hasPrompted = true
       return { kind: 'allow', childId: child.childId, senderSessionId: source.senderSessionId, sourceKind: 'agent-message' }
     }
     if (child !== undefined && child.residency === 'live') {

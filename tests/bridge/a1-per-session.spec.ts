@@ -254,7 +254,11 @@ describe('A1: codebuddy runs one agent process per conversation', () => {
       const failedBridge = [...bridgeMap(harness).values()]
         .find(bridge => bridge.def.id === 'codebuddy' && bridge.state === 'error')
       expect(failedBridge).toBeDefined()
-      expect(failedBridge?.errorText).toMatch(/failed to start|agent_unreachable|ENOENT|not found|connection closed/i)
+      // `EPIPE` is the Windows shim's own outcome: `cmd.exe` starts, cannot
+      // find the program, and exits before the handshake's first stdin write,
+      // so the write fails instead of the connection closing. Both are this
+      // scenario's legitimate startup failures.
+      expect(failedBridge?.errorText).toMatch(/failed to start|agent_unreachable|ENOENT|not found|connection closed|EPIPE/i)
 
       // A ready sibling wins the aggregate: the agent as a whole is still usable.
       expect(harness.manager.agentViews()[0]?.state).toBe('ready')

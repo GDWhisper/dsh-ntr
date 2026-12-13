@@ -144,3 +144,107 @@ describe('acp_delegate force mask', () => {
     }
   })
 })
+/**
+ * DSH 0.3.0 registry plane: `tools.get()` reads through the selected root
+ * registry and throws until the agent's is selected, so the mask denies the
+ * whole candidate list — `restrict({ deny })` there accepts names nothing
+ * offers yet — instead of intersecting with a probe that cannot answer.
+ */
+function registryAgent(id: string, visible: string[]) {
+  const state = { visible: [...visible], denyCalls: [] as string[][], disposerCalls: 0 }
+  const agent = {
+    id,
+    ctx: {
+      tools: {
+        get: () => { throw new Error('The selected tool registry is unavailable.') },
+        restrict: (filter: { deny: string[] }) => {
+          state.denyCalls.push([...filter.deny])
+          state.visible = state.visible.filter(name => !filter.deny.includes(name))
+          return () => {
+            state.disposerCalls += 1
+            state.visible.push(...filter.deny)
+          }
+        },
+      },
+    },
+  }
+  return { agent, state }
+}
+
+function registryCtx(roster: Array<{ id: string }>) {
+  const listeners: Record<string, Array<(payload: { agent?: unknown }) => void>> = {}
+  const ctx = {
+    get: (name: string) => {
+      if (name === 'agents') return { list: () => roster, get: (id: string) => roster.find(a => a.id === id) }
+      // `include` without `resolve` is the registry plane's structural marker.
+      if (name === 'tools') return { restrict: () => () => {}, include: () => () => {} }
+      return undefined
+    },
+    on: (event: string, listener: (payload: { agent?: unknown }) => void) => {
+      (listeners[event] ??= []).push(listener)
+      return () => {
+        const array = listeners[event]
+        const index = array.indexOf(listener)
+        if (index >= 0) array.splice(index, 1)
+      }
+    },
+  }
+  return {
+    ctx,
+    emit: (event: string, agent: unknown) => { for (const listener of [...(listeners[event] ?? [])]) listener({ agent }) },
+  }
+}
+
+describe('acp_delegate force mask (DSH 0.3.0 registry plane)', () => {
+  it('denies every candidate without probing, even before the agent root registry is selected', () => {
+    const standard = registryAgent('std', [...NATIVE_DELEGATION, ...CONTROL_PLANE])
+    // An NTR-shaped agent offers none of the names; on this plane the mask no
+    // longer needs to see them to deny them.
+    const ntr = registryAgent('ntr', ['dsh_ntr__acp_tool_call'])
+    const { ctx } = registryCtx([standard.agent, ntr.agent])
+    const mask = new AcpDelegateForceMask({ ctx })
+    expect(mask.available).toBe(true)
+    expect(() => mask.apply()).not.toThrow()
+    expect(standard.state.denyCalls).toEqual([NATIVE_DELEGATION])
+    expect(ntr.state.denyCalls).toEqual([NATIVE_DELEGATION])
+    for (const name of NATIVE_DELEGATION) expect(standard.state.visible).not.toContain(name)
+    for (const name of CONTROL_PLANE) expect(standard.state.visible).toContain(name)
+    // Idempotent: a second apply never restricts an already-masked agent.
+    mask.apply()
+    expect(standard.state.denyCalls).toHaveLength(1)
+    mask.clear()
+    expect(standard.state.disposerCalls).toBe(1)
+    expect(ntr.state.disposerCalls).toBe(1)
+  })
+
+  it('applies the same rule to agents created later', () => {
+    const { ctx, emit } = registryCtx([])
+    const mask = new AcpDelegateForceMask({ ctx })
+    mask.apply()
+    const late = registryAgent('late', [])
+    emit('agent/created', late.agent)
+    expect(late.state.denyCalls).toEqual([NATIVE_DELEGATION])
+  })
+
+  it('reads the plane from the agent face when the global face does not show it', () => {
+    const agent = registryAgent('agent-face', [...NATIVE_DELEGATION])
+    // Only the agent's OWN scoped face carries the registry-plane marker.
+    ;(agent.agent.ctx.tools as { include?: unknown }).include = () => () => {}
+    const listeners: Array<(payload: { agent?: unknown }) => void> = []
+    const ctx = {
+      get: (name: string) => {
+        if (name === 'agents') return { list: () => [agent.agent], get: () => agent.agent }
+        if (name === 'tools') return { restrict: () => () => {} }
+        return undefined
+      },
+      on: (event: string, listener: (payload: { agent?: unknown }) => void) => {
+        listeners.push(listener)
+        return () => {}
+      },
+    }
+    const mask = new AcpDelegateForceMask({ ctx })
+    expect(mask.available).toBe(true)
+    mask.apply()
+    expect(agent.state.denyCalls).toEqual([NATIVE_DELEGATION])
+  })
+})

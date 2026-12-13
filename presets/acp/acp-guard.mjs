@@ -136,6 +136,17 @@
  * the right agent; the added step reports the pick so the plugin announces the
  * refusal once, with the same `agent_locked` identity `bindChatAgent` uses.
  *
+ * DSH 0.3.0's TOOL PLANE (two adjustments, both feature-detected so 0.2.2 is
+ * untouched): `tools.get()` reads through the selected ROOT registry and throws
+ * `ToolRegistryUnavailableError` until one is selected, while
+ * `ToolStep.capture()` freezes a step's declarations before any `tools/execute`
+ * listener could lazily register — so the mount reservation retries on
+ * `tools/change` instead of settling on a throw. And `register(definition,
+ * { when })` silently ignores the plugin's `excludesNtr` predicate, which is
+ * why this row now denies `acp_delegate` / `acp_release` for its own preset
+ * scope: `restrict({ deny })` there accepts names nothing offers yet and masks
+ * exactly the tools an NTR session must never see in its request header.
+ *
  * Deliberately dependency-free: this file is loaded by the harness's Loader as
  * the preset declaration's `dsh-ntr/acp-guard` row (see acp.patch.yml), and it
  * needs nothing but the `ctx` it is handed and node builtins. Keeping it that
@@ -154,6 +165,26 @@ export const name = 'acp-guard'
  * with the plugin-owned prefix that no real host tool may ever occupy.
  */
 const ACP_TOOL_CALL_NAME = 'dsh_ntr__acp_tool_call'
+
+/**
+ * The plugin's own delegation tools, hidden from this preset scope on DSH 0.3.0
+ * (see the module header). Hand-copies of the `name` in
+ * `acpDelegateToolDefinition` (src/bridge/delegate-service.ts) and
+ * `acpReleaseToolDefinition` (src/bridge/release-tool.ts); tests pin the three
+ * names against those definitions so a rename cannot drift silently.
+ */
+const ACP_DELEGATE_TOOL_NAME = 'acp_delegate'
+const ACP_RELEASE_TOOL_NAME = 'acp_release'
+
+/**
+ * Whether a tools service is DSH 0.3.0's registry plane. Same structural rule
+ * as `isRegistryToolsPlane` in src/bridge/tools-plane.ts, which is the source
+ * of truth; this row is a separate module instance the Loader mounts without
+ * imports, so it cannot import it.
+ */
+function isRegistryToolsPlane(tools) {
+  return typeof tools?.include === 'function' && typeof tools?.resolve !== 'function'
+}
 
 /**
  * A fail-closed result. A tools/execute listener that does NOT call `next()`
@@ -494,18 +525,47 @@ const TOOL_OUTPUT_WAIT_MS = 30 * 60 * 1000
  * a real host tool); a definition already in `virtualDefs` is a predecessor's
  * registration on the same scope (HMR) and is reused. The execute listener's
  * lazy register remains only as the fallback when this attempt did not land.
+ *
+ * DSH 0.3.0: `tools.get()` answers through the selected root registry and
+ * throws `ToolRegistryUnavailableError` until one is selected. That throw says
+ * "no root yet", NOT "the name is free", so it must not settle this
+ * reservation: `ToolStep.capture()` already froze the step without the tool, and
+ * the execute listener's lazy register can no longer rescue it. The attempt
+ * stays open and `tools/change` (emitted on every root selection) retries it.
  */
-function reserveVirtualTool(ctx) {
+function reserveVirtualTool(ctx, onLate) {
   let settled = false
+  let unsubscribe
+  const finish = () => {
+    settled = true
+    try { unsubscribe?.() } catch { /* the preset scope owns the listener's lifetime too */ }
+    unsubscribe = undefined
+  }
   const attempt = from => {
     if (settled) return
     try {
       const tools = typeof from?.get === 'function' ? from.get('tools') : undefined
       // The service may still be loading; the inject seam below retries.
       if (tools === undefined) return
-      settled = true
-      if (typeof tools.get !== 'function' || typeof tools.register !== 'function') return
-      if (tools.get(ACP_TOOL_CALL_NAME) !== undefined) return
+      if (typeof tools.get !== 'function' || typeof tools.register !== 'function') {
+        finish()
+        return
+      }
+      let occupied
+      try {
+        occupied = tools.get(ACP_TOOL_CALL_NAME)
+      } catch {
+        // No root registry yet: stay unsettled and retry on `tools/change`.
+        return
+      }
+      finish()
+      // An entry under the reserved name is never shadowed — except our OWN
+      // global source on the registry plane: the plugin's `tools.include()`
+      // offers it in the unscoped view, and NTR must not depend on that global
+      // inclusion having landed. This preset scope's own registration wins for
+      // every Agent under it (the nearest layer offering a name decides), so
+      // both can coexist. DSH 0.2.2 keeps the old rule: any visible entry wins.
+      if (occupied !== undefined && !(isRegistryToolsPlane(tools) && isVirtualToolDefinition(occupied))) return
       const definition = virtualToolDefinition(ACP_TOOL_CALL_NAME)
       tools.register(definition)
       virtualDefs.add(definition)
@@ -515,14 +575,52 @@ function reserveVirtualTool(ctx) {
     }
   }
   attempt(ctx)
-  // Only the late-arrival seam is still needed when the service was not there.
+  // Only the late-arrival seams are still needed when the service was not there.
   if (settled) return
   try {
     if (typeof ctx.inject === 'function') {
-      ctx.inject(['tools'], injected => { attempt(injected) })
+      // ONE seam for every mount-time duty that needs the tools service, so a
+      // host that delivers it late runs them all on the same delivery.
+      ctx.inject(['tools'], injected => { attempt(injected); onLate?.(injected) })
     }
   } catch {
     // Hosts without the inject seam keep the synchronous attempt.
+  }
+  try {
+    if (!settled && typeof ctx.on === 'function') {
+      // A throwing observer fails the host contribution that emitted the
+      // change, so the retry must stay inside `attempt`'s own try/catch.
+      unsubscribe = ctx.on('tools/change', () => { attempt(ctx) })
+    }
+  } catch {
+    // Hosts without the event face keep the inject seam only.
+  }
+}
+
+/**
+ * Keep the plugin's own delegation tools out of this preset scope's NTR
+ * sessions on DSH 0.3.0, where `register(definition, { when })` ignores the
+ * predicate that used to exclude them. `restrict` needs no root registry and
+ * accepts names nothing offers yet, so this lands before the first step.
+ *
+ * Feature-detected (`include` present, `resolve` absent): on 0.2.2 the `when`
+ * predicate still does this, and a hard-coded `deny` would throw `unknown tool`.
+ * @param from - a context that may already see the tools service.
+ * @returns whether the duty is settled (the service was there, or this host
+ *   has no use for it); `false` asks the caller to retry once it arrives.
+ */
+function denyDelegateTools(from) {
+  try {
+    const tools = typeof from?.get === 'function' ? from.get('tools') : undefined
+    if (tools === undefined) return false
+    if (typeof tools.restrict !== 'function' || !isRegistryToolsPlane(tools)) return true
+    tools.restrict({ deny: [ACP_DELEGATE_TOOL_NAME, ACP_RELEASE_TOOL_NAME] })
+    return true
+  } catch (error) {
+    // A throw here is deterministic (an unscoped ctx, a disposed fiber): warn
+    // once and settle, rather than retrying on every `tools/change` in the app.
+    console.warn('[acp-guard] tools.restrict: could not hide the delegation tools from this preset scope', { error: String(error) })
+    return true
   }
 }
 
@@ -537,7 +635,19 @@ export function apply(ctx, config) {
   // assembles this step's tool list. Auto review checks the request header's
   // tool schemas in `tools/pre-execute`, so a lazy register inside the execute
   // listener never ran in time under the Auto preset.
-  reserveVirtualTool(ctx)
+  //
+  // DSH 0.3.0 ignores the delegate registration's `when` predicate, so the same
+  // mount-time moment also denies `acp_delegate` / `acp_release` for this
+  // preset scope, before any step assembles its header. A late tools service
+  // retries it through the reservation's own seam, and a repeated delivery must
+  // not stack a second identical restriction.
+  let denied = false
+  const denyDelegation = from => {
+    if (denied) return
+    denied = denyDelegateTools(from)
+  }
+  reserveVirtualTool(ctx, denyDelegation)
+  denyDelegation(ctx)
   // The route, before DSH 0.2.2's `preStep` captures it: `inbox/inserted` is
   // the synchronous splice that wakes the driver, and `inbox/claimed` fires
   // inside `preStep` just before the capture (the last-second seam, which also

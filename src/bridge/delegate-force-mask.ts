@@ -4,14 +4,17 @@
  *
  * There is NO global deny: `tools.restrict` requires a scoped ctx, so the mask
  * goes through each live agent's OWN scope (`agent.ctx.tools.restrict`, the
- * `applyChildOverrides` precedent). The deny list is the INTERSECTION of the
- * default candidates with what that agent can actually see — an NTR session
- * has none of the three names and is skipped silently (a hard-coded list would
- * throw `unknown tool` there). Control-plane tools (`list_agents` /
- * `send_message` / `wait_agent`) are never denied: observation and follow-up
- * of existing subagents stay intact.
+ * `applyChildOverrides` precedent). On DSH 0.2.2 the deny list is the
+ * INTERSECTION of the default candidates with what that agent can actually see
+ * — an NTR session has none of the three names and is skipped silently (a
+ * hard-coded list would throw `unknown tool` there). On the DSH 0.3.0 registry
+ * plane `deny` accepts names nothing offers yet, so the full candidate list is
+ * denied without probing (`tools.get()` throws there until the agent's root
+ * registry is selected). Control-plane tools (`list_agents` / `send_message` /
+ * `wait_agent`) are never denied: observation and follow-up of existing
+ * subagents stay intact.
  *
- * Lifecycle: `agent/created` applies the same intersection rule to newcomers;
+ * Lifecycle: `agent/created` applies the same rule to newcomers;
  * `agent/disposed` only clears the disposer table entry — the scoped restrict
  * unwinds automatically with the agent's ctx. `clear()` calls every stored
  * disposer (swallowing errors) and unsubscribes. When the host offers no
@@ -20,6 +23,8 @@
  *
  * DI discipline: no manager import; everything arrives through the ctx face.
  */
+
+import { isRegistryToolsPlane } from './tools-plane.ts'
 
 /** The native delegation tools force may mask (default names; live intersection). */
 export const DELEGATE_FORCE_DENY_CANDIDATES = ['subagent', 'subagent_fork', 'workflow'] as const
@@ -80,15 +85,9 @@ export class AcpDelegateForceMask {
     if (id === undefined || this.disposers.has(id)) return
     const tools = row.ctx?.tools
     if (tools === undefined || typeof tools.get !== 'function' || typeof tools.restrict !== 'function') return
-    const get = tools.get as (name: string) => unknown
     const restrict = tools.restrict as (filter: { deny: string[] }) => unknown
-    const deny: string[] = []
-    for (const name of DELEGATE_FORCE_DENY_CANDIDATES) {
-      let visible = false
-      try { visible = get(name) !== undefined } catch { visible = false }
-      if (visible) deny.push(name)
-    }
-    // Empty intersection (NTR): nothing to mask, skip without throwing.
+    const deny = this.denyListFor(tools, tools.get as (name: string) => unknown)
+    // Empty intersection (NTR on 0.2.2): nothing to mask, skip without throwing.
     if (deny.length === 0) return
     try {
       const outcome = restrict({ deny })
@@ -99,6 +98,32 @@ export class AcpDelegateForceMask {
       // Name drift etc.: report once and continue with the remaining agents.
       this.notify(`acp_delegate: force mask failed for agent ${id}: ${messageOf(error)}`)
     }
+  }
+
+  /**
+   * The names to deny on one agent's scope.
+   *
+   * The registry plane (DSH 0.3.0) denies every candidate: `tools.get()` there
+   * throws `ToolRegistryUnavailableError` until the agent's root registry is
+   * selected, and a restriction is exactly what must survive that window — an
+   * empty intersection at `agent/created` would silently skip the mask for
+   * good. The plane is read from the agent's OWN scoped face first (that is
+   * where the restriction lands) and from the global service as a fallback.
+   * Older hosts intersect, because there a hard-coded name throws `unknown tool`.
+   * @param tools - the agent's scoped `ctx.tools` face.
+   * @param get - that face's `get`, for the legacy intersection.
+   */
+  private denyListFor(tools: object, get: (name: string) => unknown): string[] {
+    let plane: unknown
+    try { plane = this.deps.ctx.get('tools') } catch { plane = undefined }
+    if (isRegistryToolsPlane(tools) || isRegistryToolsPlane(plane)) return [...DELEGATE_FORCE_DENY_CANDIDATES]
+    const deny: string[] = []
+    for (const name of DELEGATE_FORCE_DENY_CANDIDATES) {
+      let visible = false
+      try { visible = get(name) !== undefined } catch { visible = false }
+      if (visible) deny.push(name)
+    }
+    return deny
   }
 
   private bindLifecycle(): void {

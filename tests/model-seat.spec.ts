@@ -967,6 +967,10 @@ describe('the ACP-mode gate hands the permission seat back when the conversation
         return undefined
       },
       effect(fn: () => unknown) { if (typeof fn === 'function') fn(); return fn },
+      // A real Cordis ctx always has `inject`; this host provides no
+      // `sessionPanelActivities`, so the body that waits for it never runs —
+      // exactly what a 0.2.2 host does.
+      inject(_deps: readonly string[], _callback: (scope: unknown) => void) { /* never provided */ },
       on(event: string, handler: (...args: unknown[]) => void) {
         if (event === 'slots/changed') cellHandlers.push(handler)
         return () => {

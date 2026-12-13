@@ -21,7 +21,7 @@ import {
   SUBAGENT_CATALOG_SLOT,
 } from '../src/client/subagent-activity.tsx'
 import { readSubagentCatalogProjection } from '../src/client/subagent-panel.tsx'
-import { createSubagentCatalogDiagSink } from '../src/client/index.tsx'
+import { createSessionActivityDiagSink, createSubagentCatalogDiagSink } from '../src/client/index.tsx'
 import type { SeatEntry, SeatRegisterOptions, SeatSlots } from '../src/client/model-seat.tsx'
 import { AcpStore, subagentKey } from '../src/client/store.ts'
 import type { AcpStore as AcpStoreType } from '../src/client/store.ts'
@@ -575,5 +575,27 @@ describe('the subagent catalog diagnostic sink', () => {
     expect(subagentCatalogDiagIsWorthWarn('conversation.session.header.actions: taken by client-ui-subagent — gave up after 3 retakes')).toBe(true)
     expect(subagentCatalogDiagIsWorthWarn('conversation.session.header.actions: still held by another entry after retake 3')).toBe(true)
     expect(subagentCatalogDiagIsWorthWarn('subagent catalog: registration failed (boom)')).toBe(true)
+  })
+})
+
+/**
+ * The Session panel activity's sink. Every verdict there is a real failure (a
+ * host with the service registers, a host without it never runs the body), so
+ * each distinct line is printed once.
+ */
+describe('the session panel activity diagnostic sink', () => {
+  it('prints each distinct verdict once', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const sink = createSessionActivityDiagSink()
+      sink('session panel activity: register failed (duplicate id)')
+      expect(warn).toHaveBeenCalledWith('[dsh-ntr] session panel activity: register failed (duplicate id)')
+      sink('session panel activity: register failed (duplicate id)')
+      expect(warn).toHaveBeenCalledTimes(1)
+      sink('session panel activity: ctx.inject is unavailable')
+      expect(warn).toHaveBeenCalledTimes(2)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

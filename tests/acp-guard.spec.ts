@@ -489,3 +489,171 @@ describe('acp-guard native cross-agent selection', () => {
     expect(select).toHaveBeenCalledWith({ provider: 'acp', model: 'alpha' })
   })
 })
+
+/**
+ * DSH 0.3.0's tool plane, seen from the preset row. `tools.get()` reads through
+ * the selected ROOT registry and throws `ToolRegistryUnavailableError` until one
+ * is selected; `ToolStep.capture()` freezes a step's declarations before any
+ * `tools/execute` listener could lazily register; and `register(definition,
+ * { when })` silently ignores the plugin's NTR exclusion.
+ */
+describe('acp-guard DSH 0.3.0 tool plane', () => {
+  /** A preset-scoped ctx double with real unsubscribers and a late-service seam. */
+  function planeCtx() {
+    const listeners = new Map<string, Set<(payload?: unknown) => unknown>>()
+    const injected: Array<{ names: string[]; callback: (ctx: unknown) => void }> = []
+    let tools: unknown
+    const ctx = {
+      listeners,
+      injected,
+      setTools: (next: unknown) => { tools = next },
+      on: vi.fn((name: string, listener: (payload?: unknown) => unknown) => {
+        const set = listeners.get(name) ?? new Set<(payload?: unknown) => unknown>()
+        set.add(listener)
+        listeners.set(name, set)
+        return () => { set.delete(listener) }
+      }),
+      get: vi.fn((service: string) => (service === 'tools' ? tools : undefined)),
+      inject: vi.fn((names: string[], callback: (ctx: unknown) => void) => { injected.push({ names, callback }) }),
+      emit: (name: string) => { for (const listener of [...(listeners.get(name) ?? [])]) listener() },
+      listenerCount: (name: string) => listeners.get(name)?.size ?? 0,
+    }
+    return ctx
+  }
+
+  function registryPlaneTools() {
+    const registered: Array<{ name: string }> = []
+    return {
+      registered,
+      get: vi.fn(() => { throw new Error('The selected tool registry is unavailable.') }),
+      register: vi.fn((definition: { name: string }) => { registered.push(definition); return () => {} }),
+      include: vi.fn(() => () => {}),
+      restrict: vi.fn(() => () => {}),
+    }
+  }
+
+  async function applyTo(ctx: unknown) {
+    await import('../presets/acp/acp-guard.mjs').then(({ apply }) => apply(ctx as never, undefined))
+  }
+
+  it('keeps the mount reservation open while tools.get() throws, and lands it on tools/change', async () => {
+    const ctx = planeCtx()
+    let rootReady = false
+    const registered: Array<{ name: string }> = []
+    ctx.setTools({
+      get: vi.fn(() => {
+        if (!rootReady) throw new Error('The selected tool registry is unavailable.')
+        return undefined
+      }),
+      register: vi.fn((definition: { name: string }) => { registered.push(definition); return () => {} }),
+      include: vi.fn(() => () => {}),
+      restrict: vi.fn(() => () => {}),
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await applyTo(ctx)
+      // No root yet: nothing registered, and the retry seam is armed.
+      expect(registered).toEqual([])
+      expect(ctx.listenerCount('tools/change')).toBe(1)
+      // A change while the root is still missing must not throw: a throwing
+      // observer fails the host contribution that emitted it.
+      expect(() => ctx.emit('tools/change')).not.toThrow()
+      expect(registered).toEqual([])
+      // The root is selected: the host emits tools/change and the retry lands.
+      rootReady = true
+      ctx.emit('tools/change')
+      expect(registered.map(definition => definition.name)).toEqual(['dsh_ntr__acp_tool_call'])
+      // Settled: the listener is gone and a later change registers nothing twice.
+      expect(ctx.listenerCount('tools/change')).toBe(0)
+      ctx.emit('tools/change')
+      expect(registered).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('never shadows an entry the unscoped probe already sees', async () => {
+    const ctx = planeCtx()
+    const tools = registryPlaneTools()
+    tools.get = vi.fn(() => ({ name: 'dsh_ntr__acp_tool_call', description: 'a real host tool', parameters: { type: 'object', properties: { cmd: { type: 'string' } } } }))
+    ctx.setTools(tools)
+    await applyTo(ctx)
+    expect(tools.register).not.toHaveBeenCalled()
+    expect(ctx.listenerCount('tools/change')).toBe(0)
+  })
+
+  it('denies the plugin delegation tools for this preset scope, and only on the registry plane', async () => {
+    const { acpDelegateToolDefinition, acpReleaseToolDefinition } = await import('../src/bridge.ts')
+    // The hand-copied names are the definitions' own names.
+    expect(acpDelegateToolDefinition({
+      guidance: 'on',
+      execute: async () => ({ kind: 'error', error: 'unused' }),
+      mode: 'legacy',
+      localChildren: false,
+      roster: [],
+    }).name).toBe('acp_delegate')
+    expect(acpReleaseToolDefinition({ agents: () => [], release: async () => ({ released: [], skipped: [] }) }).name).toBe('acp_release')
+
+    const ctx = planeCtx()
+    const tools = registryPlaneTools()
+    ctx.setTools(tools)
+    await applyTo(ctx)
+    expect(tools.restrict).toHaveBeenCalledTimes(1)
+    expect(tools.restrict).toHaveBeenCalledWith({ deny: ['acp_delegate', 'acp_release'] })
+
+    // DSH 0.2.2: `when` still excludes NTR sessions, and a hard-coded deny
+    // would throw `unknown tool` there.
+    const legacy = planeCtx()
+    const legacyRestrict = vi.fn()
+    legacy.setTools({ get: vi.fn(() => undefined), register: vi.fn(() => () => {}), resolve: vi.fn(), restrict: legacyRestrict })
+    await applyTo(legacy)
+    expect(legacyRestrict).not.toHaveBeenCalled()
+  })
+
+  it('registers in the preset scope over the plugin\'s own global source on the registry plane', async () => {
+    // What the plugin's `tools.include()` source answers in the unscoped view.
+    const ownGlobal = {
+      name: 'dsh_ntr__acp_tool_call',
+      description: 'dsh-ntr: display card of a tool the ACP agent already executed in its own process.',
+      parameters: { type: 'object', properties: {} },
+    }
+    const registry = planeCtx()
+    const registryTools = registryPlaneTools()
+    registryTools.get = vi.fn(() => ownGlobal)
+    registry.setTools(registryTools)
+    await applyTo(registry)
+    // NTR must not depend on the plugin's global inclusion: this scope registers its own.
+    expect(registryTools.register).toHaveBeenCalledTimes(1)
+    expect(registryTools.register.mock.calls[0][0]).toMatchObject({ name: 'dsh_ntr__acp_tool_call' })
+
+    // DSH 0.2.2 keeps the old rule: any visible entry wins, and the plugin's
+    // global `{ when }` registration is what serves NTR there.
+    const legacy = planeCtx()
+    const legacyTools = { get: vi.fn(() => ownGlobal), register: vi.fn(() => () => {}), resolve: vi.fn(), restrict: vi.fn() }
+    legacy.setTools(legacyTools)
+    await applyTo(legacy)
+    expect(legacyTools.register).not.toHaveBeenCalled()
+  })
+
+  it('lands both the reservation and the deny when the tools service arrives late', async () => {
+    const ctx = planeCtx()
+    const tools = registryPlaneTools()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await applyTo(ctx)
+      // ONE seam for both mount-time duties.
+      expect(ctx.injected.map(row => row.names)).toEqual([['tools']])
+      ctx.setTools(tools)
+      for (const row of ctx.injected) row.callback(ctx)
+      // A repeated delivery must not stack a second identical restriction.
+      for (const row of ctx.injected) row.callback(ctx)
+      expect(tools.restrict).toHaveBeenCalledTimes(1)
+      expect(tools.restrict).toHaveBeenCalledWith({ deny: ['acp_delegate', 'acp_release'] })
+      // The reservation still waits for a root: `get()` throws on this double.
+      expect(tools.register).not.toHaveBeenCalled()
+      expect(ctx.listenerCount('tools/change')).toBe(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})

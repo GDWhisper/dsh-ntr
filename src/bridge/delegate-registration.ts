@@ -31,6 +31,10 @@
  *
  * The `when` predicate excludes NTR sessions (`agentPreset === 'acp'`) from
  * BOTH declaration and dispatch: zero pollution of the ACP request header.
+ * DSH 0.3.0 silently ignores `{ when }`, so there the exclusion is the preset
+ * row's scoped `tools.restrict({ deny })` (`denyDelegateTools` in
+ * presets/acp/acp-guard.mjs): it masks these inherited tools for exactly the
+ * NTR preset scope, before any step assembles its header.
  *
  * DEGRADATION (old host whose `tools.register` returns no disposer): that
  * registration is permanent — the tool stays in the request header until the

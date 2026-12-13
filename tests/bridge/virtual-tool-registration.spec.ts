@@ -6,8 +6,10 @@ import {
   recordAcpToolOutput,
   releaseAllToolOutputWaiters,
   routeBindingRegistry,
+  type VirtualToolSource,
 } from '../../src/bridge.ts'
 import { ACP_TOOL_CALL_NAME } from '../../src/impl.ts'
+import { isRegistryToolsPlane } from '../../src/bridge/tools-plane.ts'
 import { apply } from '../../src/index.ts'
 
 interface RegisteredEntry {
@@ -549,5 +551,168 @@ describe('acpVirtualToolDefinition execution', () => {
     } finally {
       registry.waitForToolOutput = origWait
     }
+  })
+})
+
+/**
+ * DSH 0.3.0 registry plane: there is no step-time `when`. The registration
+ * includes a per-Agent source instead, and the source decides with the Agent's
+ * CURRENT model selection — the one `preStep` captures immediately before
+ * `ToolStep.capture()` freezes the step's declarations.
+ */
+describe('AcpVirtualToolRegistration (DSH 0.3.0 registry plane)', () => {
+  function registryTools() {
+    const sources: VirtualToolSource[] = []
+    const dispose = vi.fn()
+    const tools = {
+      // The plugin must not probe on this plane: `get()` reads through the
+      // selected root registry and throws until one is selected.
+      get: vi.fn(() => { throw new Error('The selected tool registry is unavailable.') }),
+      register: vi.fn(),
+      include: vi.fn((source: VirtualToolSource) => {
+        sources.push(source)
+        return () => { dispose(); sources.splice(sources.indexOf(source), 1) }
+      }),
+    }
+    return { tools, sources, dispose }
+  }
+
+  it('includes one source, never registers, and disposes the inclusion', () => {
+    const { tools, sources, dispose } = registryTools()
+    const reg = new AcpVirtualToolRegistration({
+      ctx: { get: (k: string) => (k === 'tools' ? tools : undefined) },
+    })
+
+    reg.sync()
+    expect(reg.isRegistered).toBe(true)
+    expect(tools.include).toHaveBeenCalledTimes(1)
+    expect(tools.register).not.toHaveBeenCalled()
+    expect(tools.get).not.toHaveBeenCalled()
+
+    // Idempotent second sync does not include twice.
+    reg.sync()
+    expect(tools.include).toHaveBeenCalledTimes(1)
+
+    reg.dispose()
+    expect(dispose).toHaveBeenCalledTimes(1)
+    expect(reg.isRegistered).toBe(false)
+    expect(sources).toEqual([])
+  })
+
+  it('offers the definition by identity to ACP-routed and NTR agents only', () => {
+    const { tools, sources } = registryTools()
+    new AcpVirtualToolRegistration({ ctx: { get: (k: string) => (k === 'tools' ? tools : undefined) } }).sync()
+    const source = sources[0]
+    if (source === undefined) throw new Error('the registration included no source')
+
+    // The unscoped view lists it (conflict checks and `restrict({ allow })`
+    // name tools there), exactly like the host's own AgentToolRegistry.
+    const unscoped = source.getAll()
+    expect(unscoped).toHaveLength(1)
+    expect((unscoped[0] as { name: string }).name).toBe(ACP_TOOL_CALL_NAME)
+
+    const acpAgent = {
+      session: { header: { agentPreset: 'standard' } },
+      model: { current: () => ({ provider: 'acp', model: 'codebuddy@hy4flash-free' }) },
+    }
+    const nativeAgent = {
+      session: { header: { agentPreset: 'standard' } },
+      model: { current: () => ({ provider: 'deepseek-official', model: 'deepseek-v4' }) },
+    }
+    const ntrAgent = {
+      session: { header: { agentPreset: 'acp' } },
+      model: { current: () => ({ provider: 'deepseek-official', model: 'deepseek-v4' }) },
+    }
+    expect(source.getAll(acpAgent)).toEqual(unscoped)
+    expect(source.get(ACP_TOOL_CALL_NAME, acpAgent)).toBe(unscoped[0])
+    expect(source.getAll(nativeAgent)).toEqual([])
+    expect(source.get(ACP_TOOL_CALL_NAME, nativeAgent)).toBeUndefined()
+    expect(source.getAll(ntrAgent)).toEqual(unscoped)
+
+    // `ToolStep.declares()` compares the captured entry by identity, so every
+    // query must hand back the same object.
+    expect(source.get(ACP_TOOL_CALL_NAME, acpAgent)).toBe(source.getAll(acpAgent)[0])
+    // Another name is never offered, and a scope that is not an Agent offers nothing.
+    expect(source.get('Bash', acpAgent)).toBeUndefined()
+    expect(source.getAll({})).toEqual([])
+  })
+
+  it('follows a model switch on the next query and survives a throwing model.current()', () => {
+    const { tools, sources } = registryTools()
+    new AcpVirtualToolRegistration({ ctx: { get: (k: string) => (k === 'tools' ? tools : undefined) } }).sync()
+    const source = sources[0]
+    if (source === undefined) throw new Error('the registration included no source')
+
+    let selection: { provider: string; model: string } = { provider: 'deepseek-official', model: 'deepseek-v4' }
+    const agent = { session: { header: { agentPreset: 'standard' } }, model: { current: () => selection } }
+    expect(source.getAll(agent)).toEqual([])
+    selection = { provider: 'acp', model: 'beta' }
+    expect(source.getAll(agent)).toHaveLength(1)
+
+    const broken = {
+      session: { header: { agentPreset: 'standard' } },
+      model: { current: () => { throw new Error('projection unavailable') } },
+    }
+    expect(() => source.getAll(broken)).not.toThrow()
+    expect(source.getAll(broken)).toEqual([])
+    // A session log that throws must not escape into `ToolStep.capture` either.
+    const brokenLog = {
+      session: { header: { agentPreset: 'standard' }, seq: 1, eventAt: () => { throw new Error('log unavailable') } },
+    }
+    expect(() => source.getAll(brokenLog)).not.toThrow()
+    expect(source.getAll(brokenLog)).toEqual([])
+  })
+
+  it('notifies once and stays unregistered when the scope already offers the name', () => {
+    const tools = {
+      get: vi.fn(),
+      register: vi.fn(),
+      include: vi.fn(() => { throw new Error('tool "dsh_ntr__acp_tool_call" has several definitions in the scope that decides it') }),
+    }
+    const notify = vi.fn()
+    const reg = new AcpVirtualToolRegistration({
+      ctx: { get: (k: string) => (k === 'tools' ? tools : undefined) },
+      notify,
+    })
+
+    expect(() => reg.sync()).not.toThrow()
+    reg.sync()
+    expect(reg.isRegistered).toBe(false)
+    expect(tools.register).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify.mock.calls[0][0]).toContain('several definitions')
+  })
+
+  it('retries via ctx.inject when the tools service arrives late on the registry plane', () => {
+    let tools: unknown
+    const callbacks: Array<() => void> = []
+    const ctx = {
+      get: (k: string) => (k === 'tools' ? tools : undefined),
+      inject: vi.fn((_deps: string[], cb: () => void) => { callbacks.push(cb) }),
+    }
+    const reg = new AcpVirtualToolRegistration({ ctx })
+    reg.sync()
+    expect(reg.isRegistered).toBe(false)
+    expect(callbacks).toHaveLength(1)
+
+    const late = registryTools()
+    tools = late.tools
+    callbacks[0]()
+    expect(reg.isRegistered).toBe(true)
+    expect(late.tools.include).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('isRegistryToolsPlane', () => {
+  it('recognizes the 0.3.0 registry plane by include without resolve', () => {
+    const base = { get: () => undefined, register: () => () => {} }
+    expect(isRegistryToolsPlane({ ...base, include: () => () => {} })).toBe(true)
+    // 0.2.2: `resolve` present, `include` absent — and both together is not a plane this plugin knows.
+    expect(isRegistryToolsPlane({ ...base, resolve: () => {} })).toBe(false)
+    expect(isRegistryToolsPlane({ ...base, include: () => () => {}, resolve: () => {} })).toBe(false)
+    expect(isRegistryToolsPlane(base)).toBe(false)
+    expect(isRegistryToolsPlane(undefined)).toBe(false)
+    expect(isRegistryToolsPlane(null)).toBe(false)
+    expect(isRegistryToolsPlane('tools')).toBe(false)
   })
 })

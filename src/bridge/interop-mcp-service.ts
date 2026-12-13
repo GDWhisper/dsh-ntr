@@ -43,6 +43,8 @@ interface TrackedChildRun {
   targetAgentId: string
   runId?: string
   state: InteropChildRunState
+  /** Token of the newest `awaitRunSettlement` call; only that call may move `state`. */
+  waiter?: object
   stopReason?: string
   text?: string
   diagnostic?: string
@@ -485,8 +487,17 @@ export class InteropMcpService {
     timeoutMs: number,
     signal: AbortSignal,
   ): Promise<InteropMcpToolResult> {
+    // The NEWEST wait owns the run's state. An older wait whose abort (or
+    // timeout) reaches the server after a newer one claimed the run must time
+    // out for itself alone: flipping the shared state to `timed-out-async`
+    // would make `consumeWaiting` refuse the settlement, and the parent would
+    // be woken by a notice for a run whose result the newer wait already
+    // returned.
+    const waiter = {}
+    run.waiter = waiter
+    const owns = (): boolean => run.waiter === waiter
     if (signal.aborted) {
-      if (run.state === 'waiting') run.state = 'timed-out-async'
+      if (run.state === 'waiting' && owns()) run.state = 'timed-out-async'
       return timeoutAsyncResult(run, '等待已取消，子代理仍在后台继续执行。')
     }
 
@@ -500,17 +511,21 @@ export class InteropMcpService {
         if (finished) return
         finished = true
         cleanup()
-        if (run.state === 'waiting') run.state = 'timed-out-async'
+        if (run.state === 'waiting' && owns()) run.state = 'timed-out-async'
         resolve(timeoutAsyncResult(run, '等待已取消，子代理仍在后台继续执行。'))
       }
       const timer = setTimeout(() => {
         if (finished) return
         // If `agent/inbox/inserted` already consumed this settlement (`consumed-by-wait`),
-        // never override it with a timeout.
-        if (run.state !== 'waiting') return
+        // never override it with a timeout: the settle that follows resolves this wait.
+        if (run.state === 'consumed-by-wait') return
         finished = true
         cleanup()
-        run.state = 'timed-out-async'
+        // Only the newest wait owns the run's state. An older one whose run was
+        // already given up on (`timed-out-async`) or reactivated by a follow-up
+        // (`active`) times out for itself alone instead of hanging on a slot
+        // nobody resolves for it any more.
+        if (run.state === 'waiting' && owns()) run.state = 'timed-out-async'
         resolve(timeoutAsyncResult(run, '等待超时，子代理仍在后台继续执行；完成后会自动通知你。'))
       }, timeoutMs)
       signal.addEventListener('abort', onAbort, { once: true })
@@ -522,7 +537,7 @@ export class InteropMcpService {
         if (finished) return
         finished = true
         cleanup()
-        if (run.state === 'waiting') run.state = 'consumed-by-wait'
+        if (run.state === 'waiting' && owns()) run.state = 'consumed-by-wait'
         resolve(settledResult(run.name, run.childId, run.stopReason ?? 'completed', run.text ?? '', run.diagnostic))
       })
     })

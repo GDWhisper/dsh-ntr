@@ -18,6 +18,7 @@ import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { CreateTeamTaskRequest, TeamTaskAction, TeamTaskId, TeamTaskView, UpdateTeamTaskRequest } from '@deepseek-ai/dsh-agent-team'
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ContentBlock, LlmAdapter } from '@deepseek-ai/dsh-llm'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { SessionQueryEngine, SessionQueryError } from '@deepseek-ai/dsh-session-query'
@@ -380,17 +381,15 @@ export class ContinuableHarness {
   /** Execute one real control tool through the host's pre-execute/policy pipeline. */
   async executeTool(agent: Agent, name: string, args: unknown) {
     const signal = new AbortController().signal
-    const toolSet = await this.ctx.tools.resolve({ agent, signal })
-    try {
-      return await this.ctx.tools.execute({
-        agent,
-        signal,
-        toolSet,
-        calls: [{ id: ToolCallId(crypto.randomUUID()), name, arguments: JSON.stringify(args) }],
-      })
-    } finally {
-      toolSet.dispose()
-    }
+    // DSH 0.3.0: a step's declarations are captured up front (`ToolStep.capture`)
+    // instead of resolved through the removed `tools.resolve()`.
+    const toolStep = ToolStep.capture(this.ctx.tools, agent)
+    return await this.ctx.tools.execute({
+      agent,
+      signal,
+      toolStep,
+      calls: [{ id: ToolCallId(crypto.randomUUID()), name, arguments: JSON.stringify(args) }],
+    })
   }
 
   /** Durable root events, detached through the real query engine. */
