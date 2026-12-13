@@ -7,7 +7,8 @@
  * started the login at all — measured exit 1, no marker).
  */
 
-import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import type { ChildProcess } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -80,9 +81,15 @@ describe('spawn argv passed to the spawner', () => {
     const captured: Array<{ file: string; args: string[]; options: Record<string, unknown> }> = []
     const fakeSpawn = ((file: string, args: string[], options: Record<string, unknown>) => {
       captured.push({ file, args, options })
-      const child = spawn('cmd.exe', ['/v:on', '/c', 'exit /b 0'], { stdio: 'ignore' })
-      return child
-    }) as unknown as typeof spawn
+      // A stand-in child, not a real `cmd.exe`: this case pins the argv the
+      // host composes, and the only cmd.exe that could answer it lives on
+      // Windows (the real-wrapper cases above are gated on that). Exiting 0
+      // with no result file exercises the wrapper's own code path.
+      const child = new EventEmitter() as EventEmitter & { pid?: number; kill: () => void }
+      child.kill = () => { /* never signalled here */ }
+      setTimeout(() => child.emit('exit', 0), 0)
+      return child as unknown as ChildProcess
+    }) as unknown as typeof import('node:child_process').spawn
     const result = await runLoginInWindow({
       program: 'opencode',
       args: ['acp', '--login'],
