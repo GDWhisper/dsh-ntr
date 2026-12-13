@@ -21,7 +21,7 @@
 
 ### 改进
 
-- **acp**：登录面搬进设置页「管理」里的「登录」页签，进入即读取登录方式，不再占用 agent 行的位置。([c390215](https://github.com/GDWhisper/dsh-ntr/commit/c390215))
+- **acp**：登录面在设置页「管理」里的「登录」页签，进入即读取登录方式。([c390215](https://github.com/GDWhisper/dsh-ntr/commit/c390215))
 - **acp**：CodeBuddy 的国内版与国际版登录方式分开呈现，默认跟随 agent 实际所在的版本，另一版折进「其他版本」并写明后果。([69f3f3e](https://github.com/GDWhisper/dsh-ntr/commit/69f3f3e)) ([a9a2970](https://github.com/GDWhisper/dsh-ntr/commit/a9a2970))
 - **acp**：登录方式的名称、说明与按钮由插件自己按中英文措辞，实测过的程序（agy、opencode、Qoder 国内版、CodeBuddy）各有自己的行文，CodeBuddy 的四种方式显示中文名。([3ae3cb0](https://github.com/GDWhisper/dsh-ntr/commit/3ae3cb0))
 - **delegate**：委派指引的增强 / 强制两档也作用于 ACP agent 自己的 delegate_task；设置页写明它同时影响两个方向，以及强制档在那一边的边界。([12ab2ac](https://github.com/GDWhisper/dsh-ntr/commit/12ab2ac))
@@ -60,7 +60,7 @@ This release makes adding and signing into an agent one complete path — preset
 
 ### Improved
 
-- **acp**: the agent login surface is a 登录 tab inside 管理 instead of an entry on the agent row, and reads the methods every time the tab is entered. ([c390215](https://github.com/GDWhisper/dsh-ntr/commit/c390215))
+- **acp**: the agent login surface is a 登录 tab inside 管理, reading the methods every time the tab is entered. ([c390215](https://github.com/GDWhisper/dsh-ntr/commit/c390215))
 - **acp**: CodeBuddy's mainland and international login methods are presented apart, following the release the agent is actually on, with the other release folded behind its own block and its consequence spelled out. ([69f3f3e](https://github.com/GDWhisper/dsh-ntr/commit/69f3f3e)) ([a9a2970](https://github.com/GDWhisper/dsh-ntr/commit/a9a2970))
 - **acp**: login method names, descriptions and buttons are worded by the plugin itself in both languages — the measured programs (agy, opencode, Qoder CN, CodeBuddy) each read in their own row, and CodeBuddy's four methods carry Chinese names. ([3ae3cb0](https://github.com/GDWhisper/dsh-ntr/commit/3ae3cb0))
 - **delegate**: the enhanced and force rungs of the delegation guidance reach an ACP agent's own delegate_task as well; the settings copy states both directions and the limit on the force rung. ([12ab2ac](https://github.com/GDWhisper/dsh-ntr/commit/12ab2ac))
