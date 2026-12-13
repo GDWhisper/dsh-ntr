@@ -23,7 +23,7 @@
 import { useEffect, useState } from 'react'
 import { LOG_MAX_ENTRIES } from './store.ts'
 import type { AcpStore } from './store.ts'
-import type { DetectedAgentInfo } from '../protocol.ts'
+import { AddWizard } from './panel/add-wizard.tsx'
 import { ApprovalDeadlinesCard } from './panel/approval-deadlines-card.tsx'
 import { AgentRow } from './panel/agent-row.tsx'
 import { DiagnosticsCard } from './panel/diagnostics-card.tsx'
@@ -37,15 +37,6 @@ import { SharedMcpPreference } from './shared-mcp-preference.tsx'
 import { SubagentCard } from './panel/subagent-card.tsx'
 
 interface WithStore { acp: AcpStore }
-
-/** Seed for the from-scratch creation card: no preset, no tested default. */
-const NEW_AGENT_SEED: DetectedAgentInfo = {
-  id: '',
-  name: '',
-  detected: false,
-  defaultCommand: '',
-  defaultArgs: [],
-}
 
 type SettingsPage = 'agents' | 'mcp' | 'skills' | 'add' | 'approvals' | 'processes' | 'subagents' | 'appearance' | 'logs' | 'diagnostics'
 
@@ -67,7 +58,6 @@ export function AcpSettingsSection(props: WithStore) {
   const ui = useUi(acp)
   const [page, setPage] = useState<SettingsPage>('agents')
   const [addOpen, setAddOpen] = useState(false)
-  const [addTarget, setAddTarget] = useState<DetectedAgentInfo | undefined>(undefined)
   const [updateOpen, setUpdateOpen] = useState(false)
   // A turn changes the derived default (`lastUsedAgent`), and the host pushes no
   // frame for it: re-read it on every mount so the「自动选择」hint and the
@@ -103,13 +93,6 @@ export function AcpSettingsSection(props: WithStore) {
     name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
     enabled: info.currentConfig?.sharedMcpEnabled !== false,
   }))
-  // `addTarget` is only the id the user clicked: the LIVE roster entry is what
-  // the form render uses. A re-detect (an install, a refresh) replaces that
-  // entry, and holding the click-time snapshot would keep showing the old
-  // "not installed" row for an agent that is now on disk.
-  const selected = (addTarget === undefined
-    ? undefined
-    : ui.detectedAgents.find(info => info.id === addTarget.id)) ?? addTarget ?? available[0] ?? NEW_AGENT_SEED
   const openAdd = (): void => {
     setAddOpen(true)
     setPage('add')
@@ -291,57 +274,26 @@ export function AcpSettingsSection(props: WithStore) {
 
       <section className="dwa-section" hidden={page !== 'add'} aria-label={acp.label('添加智能体', 'Add agent')}>
         <button type="button" className="dwa-btn dwa-btn-quiet dwa-back" onClick={() => setPage('agents')}>{acp.label('返回智能体列表', 'Back to agents')}</button>
-        <div className="dwa-add-panel">
-          <div className="dwa-section-heading">
-            <div>
-              <h3 className="dwa-section-title">{acp.label('添加智能体', 'Add agent')}</h3>
-              <p className="dwa-section-copy">{acp.label('从预设快速启用，或创建自定义连接。', 'Enable a preset or create a custom connection.')}</p>
-            </div>
+        <div className="dwa-section-heading">
+          <div>
+            <h3 className="dwa-section-title">{acp.label('添加智能体', 'Add agent')}</h3>
+            <p className="dwa-section-copy">{acp.label('三步完成：选择 → 安装并连接 → 登录。', 'Three steps: choose → install and connect → log in.')}</p>
           </div>
-          {addOpen && (
-            <div className="dwa-add-content">
-              <div className="dwa-chip-list">
-              {available.map(info => (
-                <button
-                  key={info.id}
-                  type="button"
-                  className={`dwa-chip${selected.id === info.id ? ' dwa-chip-active' : ''}`}
-                  onClick={() => setAddTarget(info)}
-                  title={info.description}
-                >
-                  {info.name}
-                </button>
-              ))}
-              <button
-                type="button"
-                className={`dwa-chip${selected.id === '' ? ' dwa-chip-active' : ''}`}
-                onClick={() => setAddTarget(NEW_AGENT_SEED)}
-              >
-                {acp.label('自定义', 'Custom')}
-              </button>
-            </div>
-            {available.length === 0 && selected.id === '' && (
-              <div className="dwa-hint" style={{ marginBottom: 8 }}>
-                {acp.label('没有更多可启用的预设 Agent。', 'No more detected presets to enable.')}
-              </div>
-            )}
-            <AgentRow
-              key={selected.id}
-              detected={selected}
-              acp={acp}
-              isDefault={false}
-              synthesized={false}
-              newCustom={selected.id === ''}
-              active={page === 'add'}
-              onCreated={() => {
-                setAddTarget(undefined)
-                setAddOpen(false)
-                setPage('agents')
-              }}
-            />
-            </div>
-          )}
         </div>
+        {/* Mounted on the first click and kept mounted while the page is hidden,
+            so a half-filled custom agent survives a trip back to the list. The
+            wizard owns the selection, the install chain and the login step; it
+            calls `onDone` when the user leaves for good. */}
+        {addOpen && (
+          <AddWizard
+            acp={acp}
+            available={available}
+            onDone={() => {
+              setAddOpen(false)
+              setPage('agents')
+            }}
+          />
+        )}
       </section>
 
       <div hidden={page !== 'approvals'}><ApprovalDeadlinesCard acp={acp} ui={ui} /></div>

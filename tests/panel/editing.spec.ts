@@ -97,11 +97,14 @@ describe('AcpSettingsSection editing', () => {
     expect(save.disabled).toBe(true)
   })
 
-  it('mounts Add only on demand, retains its draft on return, then returns to the list after saving', async () => {
+  // Both flows below make a dozen store writes, and every one re-renders the
+  // whole settings section in jsdom — hence the explicit timeout.
+  it('mounts Add only on demand and retains its draft on return', async () => {
     const fixture = await mountPanel()
     await click(screen.getByRole('button', { name: '添加智能体' }))
     expect(screen.queryByRole('button', { name: '管理 CodeBuddy' })).toBeNull()
-    await click(screen.getByRole('button', { name: '自定义' }))
+    await click(screen.getByRole('button', { name: /自定义/ }))
+    await click(screen.getByRole('button', { name: '下一步' }))
     const id = textbox('Agent ID')
     const title = textbox('显示名')
     const command = textbox('启动命令（程序 + 参数）')
@@ -121,13 +124,29 @@ describe('AcpSettingsSection editing', () => {
     expect(command.value).toBe('local-acp --stdio')
     expect(id.value).toBe('local-helper')
     expect(payloads(fixture, 'agent/save')).toEqual([])
+  }, 30_000)
+
+  it('saves a custom agent, continues into the login step, and finishes from the done card', async () => {
+    const fixture = await mountPanel()
+    await click(screen.getByRole('button', { name: '添加智能体' }))
+    await click(screen.getByRole('button', { name: /自定义/ }))
+    await click(screen.getByRole('button', { name: '下一步' }))
+    fireEvent.change(textbox('Agent ID'), { target: { value: 'local-helper' } })
+    fireEvent.change(textbox('显示名'), { target: { value: '我的本地助手' } })
+    fireEvent.change(textbox('启动命令（程序 + 参数）'), { target: { value: 'local-acp --stdio' } })
     await click(screen.getByRole('button', { name: '保存并启用' }))
-    expect(payloads(fixture, 'agent/save')).toHaveLength(1)
+    await waitFor(() => expect(payloads(fixture, 'agent/save')).toHaveLength(1))
     expect(payloads(fixture, 'agent/save')[0]).toMatchObject({ id: 'local-helper', title: '我的本地助手', command: 'local-acp', args: ['--stdio'] })
+    // Saving no longer throws the user back to the list: the wizard continues
+    // into the login step, and the list is one click away from there.
+    expect(screen.getByRole('button', { name: '下一步：登录' })).toBeDefined()
+    await click(screen.getByRole('button', { name: '下一步：登录' }))
+    await click(screen.getByRole('button', { name: '稍后登录' }))
+    await click(screen.getByRole('button', { name: '完成' }))
     expect(screen.getByRole('button', { name: '管理 我的本地助手' })).toBeDefined()
     expect(screen.queryByRole('button', { name: '返回智能体列表' })).toBeNull()
     expect(screen.getByRole('region', { name: '已接入的智能体' })).toBeDefined()
-  })
+  }, 30_000)
 
   it('persists model selection and auto-discovery only through lightweight RPCs', async () => {
     const fixture = await mountPanel()
@@ -177,12 +196,11 @@ describe('AcpSettingsSection editing', () => {
     await detail('连接')
     expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
 
-    // Advanced no longer carries it, and an unconfigured creation card has no
-    // model surface to hang it on yet.
+    // Advanced no longer carries it, and the add wizard has no model surface
+    // to hang it on yet.
     await detail('高级')
     expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
     await click(screen.getByRole('button', { name: '添加智能体' }))
-    await detail('高级', 'Oh My Pi')
     expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
   })
 
@@ -263,7 +281,6 @@ describe('AcpSettingsSection editing', () => {
     expect((within(card).getByRole('button', { name: /保存/ }) as HTMLButtonElement).disabled).toBe(true)
 
     await click(screen.getByRole('button', { name: '添加智能体' }))
-    await detail('高级', 'Oh My Pi')
     expect(screen.queryByRole('checkbox', { name: '允许在对话中委派 ACP 子智能体' })).toBeNull()
   })
 

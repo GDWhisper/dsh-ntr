@@ -348,14 +348,71 @@ const STYLE = `
 .dwa-menu-item:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
 .dwa-menu-item-danger { color: var(--ntr-danger); }
 .dwa-menu-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px; }
-.dwa-add-panel .dwa-agent-row { display: none; }
-.dwa-add-panel .dwa-agent-body { padding: 0 0 24px; }
-.dwa-add-panel .dwa-install-strip { padding: 0 0 12px; }
-.dwa-add-panel .dwa-agent-card { border: 0; }
-.dwa-add-content { padding-top: 10px; }
+/* ── 添加智能体向导（add-wizard.tsx · add-picker.tsx） ────────────────────
+ * 三步：选择智能体 → 安装并连接 → 登录并完成。步骤条只标位置；每一步的主动作
+ * 吸在视口底部，列表再长也够得着。第二步是两张并列的卡：左边说「会发生什么」
+ * （事实 + 将执行的命令 + 折叠的高级设置），右边说「现在到哪了」。 */
+.dwa-wiz-stepper { list-style: none; display: flex; margin: 0 0 18px; padding: 0; }
+.dwa-wiz-stepper > li { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px 10px 0; border-bottom: 2px solid var(--dsw-alias-border-l2, #e5e7eb); color: var(--ntr-muted); font-size: var(--ntr-font-sm); }
+.dwa-wiz-stepper > li + li { padding-left: 10px; }
+.dwa-wiz-step-num { flex: none; display: grid; place-items: center; width: 20px; height: 20px; box-sizing: border-box; border: 1.5px solid var(--dsw-alias-border-l1, #9ca3af); border-radius: 50%; background: var(--dsw-alias-bg-layer-1, #fff); font-size: var(--ntr-font-xs); font-weight: 650; }
+.dwa-wiz-stepper > li.is-current { color: var(--dsw-alias-label-primary, #111827); font-weight: 600; border-bottom-color: var(--ntr-accent); }
+.dwa-wiz-stepper > li.is-current .dwa-wiz-step-num { border-color: transparent; background: var(--ntr-accent); color: var(--dsw-alias-label-primary-foreground, #fff); }
+.dwa-wiz-stepper > li.is-done .dwa-wiz-step-num { border-color: transparent; background: var(--dsw-alias-state-success-tertiary, #dcfce7); color: var(--ntr-success); }
+.dwa-wiz-foot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding: 12px 0 6px; border-top: var(--ntr-line); background: var(--dsw-alias-bg-layer-1, #fff); }
+.dwa-wiz-foot-hint { margin-right: auto; color: var(--ntr-muted); font-size: var(--ntr-font-sm); }
+.dwa-wiz-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.dwa-wiz-single { display: grid; gap: 14px; }
+.dwa-wiz-card { display: grid; gap: 12px; min-width: 0; }
+.dwa-wiz-facts { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: var(--ntr-font-sm); }
+.dwa-wiz-facts > li { position: relative; padding-left: 14px; }
+.dwa-wiz-facts > li::before { content: ""; position: absolute; left: 2px; top: 0.62em; width: 5px; height: 5px; border-radius: 50%; background: var(--dsw-alias-label-tertiary, #8791a0); }
+.dwa-wiz-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.dwa-wiz-steps > li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; padding: 5px 0; font-size: var(--ntr-font-sm); }
+.dwa-wiz-step-ico { display: grid; place-items: center; width: 16px; height: 16px; margin-top: 1px; box-sizing: border-box; border-radius: 50%; font-size: 10px; font-weight: 700; }
+.dwa-wiz-steps > li.is-pending { color: var(--ntr-muted); }
+.dwa-wiz-steps > li.is-pending .dwa-wiz-step-ico { border: 1.5px solid var(--dsw-alias-border-l1, #9ca3af); }
+.dwa-wiz-steps > li.is-running .dwa-wiz-step-ico { border: 1.5px solid color-mix(in srgb, var(--ntr-accent) 25%, transparent); border-top-color: var(--ntr-accent); animation: dwa-wiz-spin 0.8s linear infinite; }
+.dwa-wiz-steps > li.is-done .dwa-wiz-step-ico { background: var(--dsw-alias-state-success-tertiary, #dcfce7); color: var(--ntr-success); }
+.dwa-wiz-steps > li.is-failed .dwa-wiz-step-ico { background: var(--dsw-alias-state-error-tertiary, #fef2f2); color: var(--ntr-danger); }
+.dwa-wiz-steps > li.is-warn .dwa-wiz-step-ico { background: var(--dsw-alias-state-warn-tertiary, #fffbeb); color: var(--ntr-warn); }
+.dwa-wiz-step-note { display: block; color: var(--ntr-muted); font-size: var(--ntr-font-xs); }
+@keyframes dwa-wiz-spin { to { rotate: 1turn; } }
+.dwa-wiz-callout { padding: 10px 12px; border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-2, #f3f4f6); font-size: var(--ntr-font-sm); line-height: 1.6; }
+.dwa-wiz-callout.is-success { background: var(--dsw-alias-state-success-tertiary, #dcfce7); border-color: color-mix(in srgb, var(--ntr-success) 26%, var(--dsw-alias-border-l2, #e5e7eb)); }
+.dwa-wiz-callout.is-warn { background: var(--dsw-alias-state-warn-tertiary, #fffbeb); border-color: color-mix(in srgb, var(--ntr-warn) 30%, var(--dsw-alias-border-l2, #e5e7eb)); }
+.dwa-wiz-callout.is-danger { background: var(--dsw-alias-state-error-tertiary, #fef2f2); border-color: color-mix(in srgb, var(--ntr-danger) 24%, var(--dsw-alias-border-l2, #e5e7eb)); }
+.dwa-wiz-callout-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.dwa-wiz-sessions { overflow-wrap: anywhere; }
+.dwa-wiz-log > summary { cursor: pointer; color: var(--ntr-muted); font-size: var(--ntr-font-sm); }
+.dwa-wiz-log > pre { margin: 6px 0 0; padding: 8px 10px; max-height: 150px; overflow: auto; border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-2, #f3f4f6); font: 11px/1.6 var(--ds-font-family-code, monospace); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ntr-muted); }
+.dwa-wiz-adv > summary { cursor: pointer; font-size: var(--ntr-font-sm); font-weight: 600; }
+.dwa-wiz-adv-body { display: grid; gap: 12px; padding-top: 10px; }
+.dwa-wiz-adv-body > p { margin: 0; }
+.dwa-wiz-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--ntr-font-sm); }
+.dwa-wiz-checklist > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; }
+.dwa-wiz-checklist > li > span:first-child { font-weight: 700; color: var(--ntr-success); }
+.dwa-wiz-checklist > li.is-warn > span:first-child { color: var(--ntr-warn); }
+.dwa-wiz-checklist > li.is-todo { color: var(--ntr-muted); }
+.dwa-wiz-checklist > li.is-todo > span:first-child { color: var(--ntr-muted); }
+.dwa-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* 选择列表：每张卡说清这台机器上的状态（已安装 / 未安装 / 需手动安装）与下一步 */
+.dwa-pick-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.dwa-pick-search { flex: 1 1 220px; max-width: 320px; min-height: 32px; }
+.dwa-pick-count { margin-left: 5px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.dwa-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 12px; }
+.dwa-pick-card { display: grid; grid-template-columns: 38px minmax(0, 1fr); grid-template-areas: 'avatar name' 'avatar status' 'command command' 'cta cta'; gap: 4px 12px; align-items: center; padding: 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; border: var(--ntr-line); border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: var(--ntr-shadow); transition: border-color 0.15s ease; }
+.dwa-pick-card:hover { border-color: var(--dsw-alias-border-l1, #9ca3af); }
+.dwa-pick-card[aria-pressed="true"] { border-color: var(--ntr-accent); box-shadow: 0 0 0 1px var(--ntr-accent), var(--ntr-shadow); }
+.dwa-pick-card.is-custom { border-style: dashed; box-shadow: none; }
+.dwa-pick-card.is-custom[aria-pressed="true"] { box-shadow: 0 0 0 1px var(--ntr-accent); }
+.dwa-pick-card > .dwa-agent-avatar { grid-area: avatar; }
+.dwa-pick-name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
+.dwa-pick-status { grid-area: status; justify-self: start; }
+.dwa-pick-command { grid-area: command; margin-top: 6px; color: var(--ntr-muted); font-size: var(--ntr-font-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dwa-pick-cta { grid-area: cta; margin-top: 6px; color: var(--ntr-accent); font-size: var(--ntr-font-sm); font-weight: 600; }
 .dwa-chip { min-height: 30px; font: inherit; font-size: var(--ntr-font-sm); border: var(--ntr-line); border-radius: 999px; padding: 4px 12px; background: var(--dsw-alias-bg-layer-1, #fff); cursor: pointer; color: inherit; }
 .dwa-chip:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
-.dwa-chip-active { border-color: var(--ntr-accent); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 8%, transparent); color: var(--dsw-alias-state-business-primary, #2563eb); font-weight: 550; }
 .dwa-chip-list { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
 .dwa-switch { display: inline-flex; align-items: center; gap: 7px; font-size: var(--ntr-font-sm); cursor: pointer; user-select: none; }
 /* The capsule switch (DSH 技能发现, both levels): a track with a knob that
@@ -632,6 +689,9 @@ const STYLE = `
      switch onto a second line. */
   .dwa-skills-agents .dwa-preference-row { flex-direction: row; align-items: center; }
   .dwa-default-hint { align-items: flex-start; flex-direction: column; }
+  /* The wizard's two cards stack; the step labels shrink rather than wrap. */
+  .dwa-wiz-grid { grid-template-columns: minmax(0, 1fr); }
+  .dwa-wiz-stepper > li { gap: 6px; font-size: var(--ntr-font-xs); }
   /* The three axes stack rather than shrink: three selects of ~90px each
      truncate every model name into noise. */
   .dwa-axis-grid { grid-template-columns: minmax(0, 1fr); }
@@ -653,6 +713,8 @@ const STYLE = `
 @media (prefers-reduced-motion: reduce) {
   .dwa-root *, .dwa-root *::before, .dwa-root *::after { transition: none !important; }
   .dwa-model-row:hover .dwa-model-row-value-text { animation: none !important; }
+  /* The running step still has to read as running: slow the spinner, don't stop it. */
+  .dwa-wiz-steps > li.is-running .dwa-wiz-step-ico { animation-duration: 2.4s !important; }
 }
 
 .dwa-mcp-card { display: flex; flex-direction: column; gap: 10px; box-shadow: var(--ntr-shadow); }

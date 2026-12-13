@@ -498,10 +498,10 @@ export function AgentRow({
     )
   const isPreset = PRESET_IDS.has(detected.id)
   /**
-   * The strip owns BOTH the trigger and the preview, so it must stay outside
-   * `.dwa-agent-row` (the "Add agent" panel hides that row by CSS, and that is
-   * exactly where an uninstalled preset is picked). It stays mounted while a
-   * run is in flight, even if `install` disappears from a refreshed detection.
+   * The strip owns BOTH the trigger and the preview, so it stays outside the
+   * collapsible body: a run in flight must survive a collapsed row, even if
+   * `install` disappears from a refreshed detection. (Adding a NEW agent does
+   * not come through here — that is the add wizard.)
    */
   const installVisible = !synthesized && !newCustom
     && (installPhase !== 'idle' || (!detected.detected && detected.install !== undefined))
@@ -629,11 +629,10 @@ export function AgentRow({
         </div>
       </div>
 
-      {/* The install gesture lives OUTSIDE the collapsible body AND outside
-          `.dwa-agent-row`: the "Add agent" panel hides that row by CSS
-          (`.dwa-add-panel .dwa-agent-row { display: none }`), which is exactly
-          where an uninstalled preset is picked. This strip stays visible in
-          both places and shows the command before anything runs. */}
+      {/* The install gesture lives OUTSIDE the collapsible body, so a run in
+          flight survives collapsing the row, and it shows the command before
+          anything runs. It serves a configured agent whose program went
+          missing; a new agent is installed by the add wizard. */}
       {installVisible && (
         <div className="dwa-install-strip" role="region" aria-label={acp.label(`${displayName} 安装`, `${displayName} install`)}>
           {installPhase === 'idle' ? (

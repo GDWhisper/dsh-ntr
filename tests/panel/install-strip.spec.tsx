@@ -41,11 +41,11 @@ const installButton = () => screen.getByRole('button', { name: /安装 Gemini CL
 const click = async (element: HTMLElement) => { await act(async () => { fireEvent.click(element) }) }
 
 describe('one-click install', () => {
-  it('keeps the trigger OUTSIDE the row header, where the add-agent panel still shows it', async () => {
+  it('keeps the trigger OUTSIDE the row header and the collapsible body', async () => {
     await mount()
     const button = installButton()
-    // `.dwa-add-panel .dwa-agent-row { display: none }`: a button inside the
-    // header would be invisible exactly where an uninstalled preset is picked.
+    // A run in flight has to survive a collapsed row, so the strip is a sibling
+    // of the header rather than part of it.
     expect(button.closest('.dwa-agent-row')).toBeNull()
     expect(button.closest('.dwa-install-strip')).not.toBeNull()
   })

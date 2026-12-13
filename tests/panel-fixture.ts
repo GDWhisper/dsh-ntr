@@ -79,6 +79,12 @@ export interface PanelFixtureOptions {
   agentTest?: AgentTestResult
   /** `agent/install`'s answer; absent = a fake success echoing the confirmed line. */
   agentInstall?: AgentInstallResult
+  /** Per-preset patches on the `agents/detect` answer (an install plan, a detected flag). */
+  detectedOverrides?: Record<string, Partial<DetectedAgentInfo>>
+  /** Whether a successful install puts the program on PATH (`false` = "ran, still not found"). Default true. */
+  agentInstallDetects?: boolean
+  /** Hold every `agent/install` answer until the promise this returns resolves. */
+  agentInstallGate?: () => Promise<void>
   /** What `agent/auth-methods` answers; absent = one method of each kind. */
   authMethods?: import('../src/protocol.ts').AgentAuthMethodView[]
   /**
@@ -194,6 +200,13 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
   const pending = new Map<string, PanelPermissionRequest>()
   const pendingElicitations = new Map<string, PanelElicitationRequest>()
   const states = new Map<string, AgentView['state']>()
+  /**
+   * What is on PATH in this fake world. Configured agents start installed (the
+   * fixture's usual assumption); a preset is detected iff it is in here, so a
+   * configured agent whose program is missing stays `detected: false` — the
+   * state the roster row's「未找到程序」and the wizard's warnings exist for.
+   */
+  const installed = new Set<string>(definitions.keys())
   let firstAgentRead = true
   let defaultAgentId = options.defaultAgentId === null ? undefined : options.defaultAgentId ?? 'codebuddy'
   let halo = structuredClone<AcpTagHalo>(options.tagHalo ?? { mode: 'breath', speed: 'normal' })
@@ -245,7 +258,8 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
 
   function detectedAgents(): DetectedAgentInfo[] {
     const presets = DEFAULT_KNOWN_PRESETS.map(info => ({
-      ...info, detected: definitions.has(info.id), currentConfig: definitions.get(info.id),
+      ...info, detected: installed.has(info.id), currentConfig: definitions.get(info.id),
+      ...(options.detectedOverrides?.[info.id] ?? {}),
     }))
     const custom = [...definitions.values()].filter(def => !presets.some(info => info.id === def.id))
     return [...presets, ...custom.map(def => ({
@@ -413,14 +427,21 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         }
         case 'agent/test':
           return ok(options.agentTest ?? { ok: true, durationMs: 12, stderr: [], agentInfo: { name: (payload as AgentSavePayload).title ?? 'Preview agent' } })
-        case 'agent/install':
+        case 'agent/install': {
+          if (options.agentInstallGate !== undefined) await options.agentInstallGate()
           // The row echoes the host verdict, so the fake must answer the same
           // shape the host does (an test can still override the whole result).
-          return ok(options.agentInstall ?? {
+          const result = options.agentInstall ?? {
             ok: true,
             command: (payload as { command?: string }).command ?? 'npm install -g fake',
             log: ['fake install finished'],
-          })
+          }
+          // A real installer leaves the program on PATH, so the next detect
+          // finds it; `agentInstallDetects: false` models "ran, still not found".
+          const { agentId } = payload as { agentId?: string }
+          if (result.ok && options.agentInstallDetects !== false && agentId !== undefined) installed.add(agentId)
+          return ok(result)
+        }
         case 'agent/auth-methods':
           if (options.agentAuthMethodsGate !== undefined) await options.agentAuthMethodsGate()
           return ok({
