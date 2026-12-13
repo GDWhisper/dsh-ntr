@@ -50,6 +50,7 @@ import { createSlashIsolation, slashAcpVerdict } from './slash-isolation.ts'
 import type { SlashSource } from './slash-isolation.ts'
 import { SETTINGS_NAV_LABEL, installSettingsNavIcon } from './settings-nav-icon.ts'
 import { installAcpToolView } from './acp-tool-view.tsx'
+import { installSessionReleaseMenu } from './session-release.ts'
 
 export const name = 'dsh-ntr-client'
 export const inject = ['slots', 'connection']
@@ -251,6 +252,11 @@ export function apply(ctx: Context): void {
   const store = new AcpStore(call, label); store.start()
   // The quota cadence outlives components but not the bundle; a hot reload must not leave two pollers.
   ctx.effect(() => () => { store.dispose() }, 'dsh-ntr: agy usage cadence')
+
+  // The sidebar session menu's release row. Self-gated to conversations with a
+  // live ACP session, so a host without the shared menu (or a native
+  // conversation) simply sees nothing.
+  installSessionReleaseMenu(ctx, store)
 
   // A locale switch changes no data, only which side of each pair renders;
   // republishing the snapshot is what re-runs them. Attached through

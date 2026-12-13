@@ -12,7 +12,7 @@
 
 import type {
   AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
-  AgentView, ApprovalDeadlinePatch, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
+  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
 } from '../protocol.ts'
@@ -280,6 +280,13 @@ export interface AcpManager {
    * the create path; no-op when the session is already live.
    */
   resumeChatSession?(dshSessionId: string): Promise<void>
+  /**
+   * Park the agent process behind one conversation on the user's gesture
+   * (`session/chat-release`, the sidebar session menu). Process-scoped: every
+   * live ACP session of that process is parked and stays resumable through
+   * `session/load`; work in flight and agents without `session/load` refuse.
+   */
+  releaseChatSession?(dshSessionId: string): ChatReleaseResult
   /**
    * Adopt the ACP side of a branched conversation (`session/chat-fork-adopt`):
    * the browser has already asked the HOST to fork the DSH session tree, and
@@ -694,6 +701,14 @@ export async function dispatchRpc(
         const dshSessionId = str(body, 'dshSessionId', 128)
         await manager.resumeChatSession?.(dshSessionId)
         return ok({ done: true })
+      }
+      case 'session/chat-release': {
+        // The sidebar session menu's release gesture: park the agent process
+        // behind one conversation NOW instead of waiting out the idle timer.
+        // A manager without the method (an older host half) answers
+        // `unsupported` so the browser reports it instead of guessing success.
+        const dshSessionId = str(body, 'dshSessionId', 128)
+        return ok(manager.releaseChatSession?.(dshSessionId) ?? { status: 'unsupported' })
       }
       case 'session/chat-fork-adopt': {
         // The second half of a branched conversation: bind the DSH session the

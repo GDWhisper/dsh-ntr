@@ -219,6 +219,7 @@ function snapshot(session: LiveSession): SessionView {
     sessionId: session.sessionId,
     agentId: session.agentId,
     acpSessionId: session.acpSessionId,
+    ...(session.dshSessionId === undefined ? {} : { dshSessionId: session.dshSessionId }),
     cwd: session.cwd,
     ...(session.title !== undefined ? { title: session.title } : {}),
     ...(session.modes !== undefined ? { modes: session.modes } : {}),
@@ -284,7 +285,7 @@ function persistedChatSession(session: LiveSession): PersistedChatSession {
 }
 
 const RELEASE_CAUSES: ReadonlySet<string> = new Set<AcpReleaseCause>([
-  'idle', 'workspace', 'resume-failed', 'stalled', 'died', 'shutdown', 'archived',
+  'idle', 'manual', 'workspace', 'resume-failed', 'stalled', 'died', 'shutdown', 'archived',
 ])
 
 /** Tolerant shape check for a persisted release cause read back from disk. */

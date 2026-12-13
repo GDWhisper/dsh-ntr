@@ -102,13 +102,14 @@ describe('released banner observability (cause, reason, timestamp)', () => {
   const enLabel = (_zh: string, en: string): string => en
 
   it('maps every release cause to a distinct badge and tone', () => {
-    const causes: AcpReleaseCause[] = ['shutdown', 'idle', 'died', 'archived', 'workspace', 'stalled', 'resume-failed']
+    const causes: AcpReleaseCause[] = ['shutdown', 'idle', 'manual', 'died', 'archived', 'workspace', 'stalled', 'resume-failed']
     const zhLabels = causes.map(cause => releaseCausePresentation(cause, zhLabel).label)
     const enLabels = causes.map(cause => releaseCausePresentation(cause, enLabel).label)
     expect(new Set(zhLabels).size).toBe(causes.length)
     expect(new Set(enLabels).size).toBe(causes.length)
     expect(releaseCausePresentation('shutdown', zhLabel)).toEqual({ label: '热重载 / 宿主关闭', tone: 'warn' })
     expect(releaseCausePresentation('idle', zhLabel)).toEqual({ label: '空闲释放', tone: 'idle' })
+    expect(releaseCausePresentation('manual', zhLabel)).toEqual({ label: '手动释放', tone: 'idle' })
     expect(releaseCausePresentation('died', zhLabel)).toEqual({ label: '进程崩溃', tone: 'fail' })
     expect(releaseCausePresentation('archived', zhLabel)).toEqual({ label: '会话归档', tone: 'idle' })
     expect(releaseCausePresentation('future-cause' as AcpReleaseCause, zhLabel)).toEqual({ label: 'future-cause', tone: 'idle' })

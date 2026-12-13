@@ -51,6 +51,10 @@ export function fakeManager(): AcpManager & { calls: Array<[string, unknown]> } 
     setChatSessionModel: async (dshSessionId, modelId) => { calls.push(['setChatSessionModel', dshSessionId, modelId]) },
     setChatSessionEffort: async (dshSessionId, effort) => { calls.push(['setChatSessionEffort', dshSessionId, effort]) },
     resumeChatSession: async dshSessionId => { calls.push(['resumeChatSession', dshSessionId]) },
+    releaseChatSession: dshSessionId => {
+      calls.push(['releaseChatSession', dshSessionId])
+      return { status: 'released', sessions: [`acp:${dshSessionId}`] }
+    },
     adoptForkedSession: async (childDshSessionId, parentDshSessionId) => {
       calls.push(['adoptForkedSession', { childDshSessionId, parentDshSessionId }])
       return { sessionId: 'S-child', acpSessionId: 'acp-child' }

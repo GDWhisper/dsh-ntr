@@ -45,6 +45,15 @@ describe('dispatchRpc', () => {
     await expect(dispatchRpc(manager, 'session/chat-resume', { dshSessionId: 'chat-1' })).resolves.toEqual({ ok: true, value: { done: true } })
     expect(manager.calls).toContainEqual(['resumeChatSession', 'chat-1'])
     await expect(dispatchRpc(manager, 'session/chat-resume', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    // The sidebar session menu's release gesture: the verdict travels back
+    // verbatim (the browser renders the parked rows from its `sessions`), and a
+    // host half without the method answers `unsupported` instead of pretending.
+    await expect(dispatchRpc(manager, 'session/chat-release', { dshSessionId: 'chat-1' }))
+      .resolves.toEqual({ ok: true, value: { status: 'released', sessions: ['acp:chat-1'] } })
+    expect(manager.calls).toContainEqual(['releaseChatSession', 'chat-1'])
+    await expect(dispatchRpc({ ...manager, releaseChatSession: undefined }, 'session/chat-release', { dshSessionId: 'chat-1' }))
+      .resolves.toEqual({ ok: true, value: { status: 'unsupported' } })
+    await expect(dispatchRpc(manager, 'session/chat-release', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     await expect(dispatchRpc(manager, 'session/chat-list', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     // The ACP view's data source: addressed by the CHAT session id, because
     // the browser has no ACP session id before the first turn.

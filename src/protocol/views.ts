@@ -88,10 +88,10 @@ export interface AgentLogoutView {
 
 /**
  * Why the host released a session's agent process. The browser turns this into
- * one runtime-log line per cause; `idle`, `shutdown` and `archived` stay silent
- * (expected lifecycle transitions or a user gesture, not faults).
+ * one runtime-log line per cause; `idle`, `manual`, `shutdown` and `archived`
+ * stay silent (expected lifecycle transitions or a user gesture, not faults).
  */
-export type AcpReleaseCause = 'idle' | 'workspace' | 'resume-failed' | 'stalled' | 'died' | 'shutdown' | 'archived'
+export type AcpReleaseCause = 'idle' | 'manual' | 'workspace' | 'resume-failed' | 'stalled' | 'died' | 'shutdown' | 'archived'
 
 /** One ACP turn currently owed by an agent; the save gate reports these while deciding a profile write. */
 export interface ActiveTurnView {
@@ -136,6 +136,14 @@ export interface SessionView {
   sessionId: string
   agentId: string
   acpSessionId: string
+  /**
+   * The DSH chat conversation this ACP session serves, when it has one. Absent
+   * for an `/acp`-RPC session (no conversation) — the browser's only link from
+   * a session row back to the sidebar conversation, which is what lets the
+   * session menu offer "release this conversation's agent process" without a
+   * per-row host read.
+   */
+  dshSessionId?: string
   cwd: string
   title?: string
   modes?: { currentModeId?: string; availableModes?: Array<{ id: string; name?: string; description?: string }> }

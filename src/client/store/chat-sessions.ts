@@ -18,7 +18,7 @@
  * broadcast and merge timing of every write is exactly the store's.
  */
 
-import type { AcpConversationChoice, ChatSessionView, ChatTranscriptView, SessionView, SubagentRecord } from '../../protocol.ts'
+import type { AcpConversationChoice, ChatReleaseResult, ChatReleaseStatus, ChatSessionView, ChatTranscriptView, SessionView, SubagentRecord } from '../../protocol.ts'
 import { foldUpdate, replayChatRowFrames, type Block } from './blocks.ts'
 import { effectiveDefault } from '../route-reasoning.ts'
 import type { ChatForkOutcome } from './fork.ts'
@@ -332,6 +332,41 @@ export class ChatSessionsService {
     // reusing a read that started before the click would keep the released row.
     await this.loadChatSessions(dshSessionId, { force: true })
     if (failure !== undefined) throw failure
+  }
+
+  /**
+   * Park the agent process behind one conversation on the user's gesture
+   * (`session/chat-release`, the sidebar session menu).
+   *
+   * The park is PROCESS-wide, so the host answers every ACP session id it
+   * parked (a shared process can serve sibling conversations too). Marking
+   * exactly those rows released is what makes the menu's own visibility follow
+   * the host immediately; the `session/released` frames still drive the
+   * conversation surfaces (the released banner, the tag's halo). A transport
+   * failure rejects and is reported by the caller — the menu's contribution
+   * turns it into its `failureLabel`.
+   */
+  async releaseChatSession(dshSessionId: string): Promise<ChatReleaseStatus> {
+    const result = await this.host.call<ChatReleaseResult>('session/chat-release', { dshSessionId })
+    if (result.status === 'none') {
+      // The host holds no live ACP session for this conversation. A local row
+      // that still says live describes a frame this page missed (stream
+      // outage), so flip it instead of offering the same dead release again.
+      const stale = this.host.state().sessions.some(session =>
+        session.dshSessionId === dshSessionId && session.released !== true)
+      if (stale) {
+        const sessions = this.host.state().sessions.map(session =>
+          session.dshSessionId === dshSessionId ? { ...session, released: true } : session)
+        this.host.mutate({ sessions })
+      }
+      return result.status
+    }
+    if (result.status !== 'released' || result.sessions === undefined || result.sessions.length === 0) return result.status
+    const parked = new Set(result.sessions)
+    const sessions = this.host.state().sessions.map(session =>
+      parked.has(session.sessionId) ? { ...session, released: true } : session)
+    this.host.mutate({ sessions })
+    return result.status
   }
 
   /**

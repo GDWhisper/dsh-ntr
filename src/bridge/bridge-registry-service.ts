@@ -12,13 +12,14 @@
  */
 import type { EventHub } from '../impl.ts'
 import { AcpError } from '../impl.ts'
-import type { AcpAgentDef, AgentLogoutView, AgentView, SessionView } from '../protocol.ts'
+import type { AcpAgentDef, AgentLogoutView, AgentView, ChatReleaseResult, SessionView } from '../protocol.ts'
 import { SHUTDOWN_BUDGET_MS } from './agent-bridge.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import type { BridgeReleaseReport, BridgeReleasedEntry, BridgeSkippedEntry } from './types.ts'
 import type { ModelCatalogService } from './catalog-service.ts'
 import { bridgeKey, isSingleSessionProtocolAgent, shouldIsolateScope, type BridgeScope } from './identity.ts'
 import { localChildRegistry } from './registries.ts'
+import { lifecycleOf } from './session-lifecycle.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
 import type { LiveSession, TurnStreamController } from './turn-stream.ts'
 
@@ -622,6 +623,73 @@ export class BridgeRegistryService {
       this.pruneBridge(key)
     }
     return { released, skipped }
+  }
+
+  /**
+   * Park the agent process behind ONE conversation on the user's gesture (the
+   * sidebar session menu's release action).
+   *
+   * Same eligibility rule as the idle timer and `acp_release` — a turn,
+   * approval, command or start in flight refuses the whole gesture, and an
+   * agent that cannot reload a parked session refuses too — but scoped to the
+   * bridges THIS conversation occupies instead of every process of the agent.
+   *
+   * All-or-nothing: when the conversation's records live on several processes
+   * (an agent switch), one busy process and one releasable one would otherwise
+   * leave the conversation half parked. One reason, nothing torn down.
+   *
+   * A SHARED process parks its sibling conversations as well — the park is
+   * process-wide (one child, one `releaseAll`) and they stay resumable through
+   * `session/load` exactly as an idle release leaves them. The parked ids
+   * travel back so the browser can update its session rows without waiting for
+   * the `session/released` frames.
+   */
+  releaseChatSession(dshSessionId: string): ChatReleaseResult {
+    const records = this.host.registry.sessionsOf(dshSessionId)
+    if (records.length === 0) return { status: 'none' }
+    const live = records.filter(session => lifecycleOf(session) !== 'parked')
+    if (live.length === 0) return { status: 'none' }
+    const entries = new Map<string, AgentBridge>()
+    for (const session of live) {
+      const bridge = this.bridgeOwning(session.agentId, session.sessionId)
+      const key = bridge === undefined ? undefined : this.keyOfBridge(bridge)
+      // A live record must have a holder. Anything else is a transition this
+      // call cannot reason about; the conservative answer is `busy`, the same
+      // one the archive release gives on its own failure path.
+      if (bridge === undefined || key === undefined) return { status: 'busy' }
+      entries.set(key, bridge)
+    }
+    for (const bridge of entries.values()) {
+      // A process still starting (or already failed) has no `initResult` yet:
+      // its `loadSession` support is unknown, not absent.
+      if (this.stoppingAgents.has(bridge.def.id) || bridge.state !== 'ready') return { status: 'busy' }
+      const blocker = bridge.idleReleaseBlocker()
+      if (blocker === 'busy') return { status: 'busy' }
+      if (blocker === 'no-resume') return { status: 'no-resume' }
+    }
+    // Every session this call is about to park loses its turn stream: a
+    // continuation step arriving after the park must not resume a turn the
+    // agent can no longer answer. This must cover the SIBLING conversations a
+    // shared process also serves — they are parked by the same `releaseAll`,
+    // and a controller left behind would keep reporting an active turn for a
+    // process that no longer exists (the same sweep `connectionLost` does).
+    const owned = new Set<string>()
+    for (const bridge of entries.values()) {
+      for (const session of bridge.sessionList) owned.add(session.sessionId)
+    }
+    this.host.disposeTurnStreamsOf(controller => owned.has(controller.session.sessionId))
+    const sessions: string[] = []
+    for (const [key, bridge] of entries) {
+      for (const session of bridge.sessionList) {
+        // A session mid-close is skipped by `parkSessions`; reporting its id
+        // would make the browser mark a conversation released that is really
+        // being destroyed.
+        if (lifecycleOf(session) !== 'closed') sessions.push(session.sessionId)
+      }
+      bridge.releaseAll('released from the session menu', 'manual')
+      this.pruneBridge(key)
+    }
+    return { status: 'released', sessions }
   }
 
   /**

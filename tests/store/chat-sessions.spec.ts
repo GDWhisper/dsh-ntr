@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AcpStore, replayChatRowFrames, subagentKey } from '../../src/client/store.ts'
 import { resolveHostFork } from '../../src/client/branch-action.tsx'
 import { releasedBannerVisible } from '../../src/client/released-banner.tsx'
-import type { ChatSessionView, SubagentRecord } from '../../src/protocol.ts'
+import type { ChatSessionView, SessionView, SubagentRecord } from '../../src/protocol.ts'
 import { makeStore } from './harness.ts'
 
 describe('AcpStore subagent lifecycle records (the panel data layer)', () => {
@@ -594,5 +594,60 @@ describe('AcpStore chat-row freshness (the released banner follows the host)', (
       { seq: 1, sessionId: 's1', kind: 'released' },
       { seq: 2, sessionId: 's1', kind: 'reset' },
     ], 0)).toEqual([{ agentId: 'pi', sessionId: 's1', released: false }])
+  })
+})
+
+describe('AcpStore session release gesture', () => {
+  function acpSession(overrides: Partial<SessionView> = {}): SessionView {
+    return {
+      sessionId: 'acp-1',
+      agentId: 'pi',
+      acpSessionId: 'acp-1',
+      dshSessionId: 'chat-1',
+      cwd: '/w',
+      running: false,
+      closed: false,
+      seq: 0,
+      ...overrides,
+    }
+  }
+
+  it('marks exactly the parked ids released before the frames arrive', async () => {
+    const { store, apply, calls } = makeStore(async (endpoint) => {
+      if (endpoint === 'session/chat-release') {
+        return { ok: true, value: { status: 'released', sessions: ['acp-1'] } }
+      }
+      return { ok: true, value: {} }
+    })
+    await apply({ type: 'session/created', session: acpSession() })
+    expect(store.getSnapshot().sessions[0]?.released).toBeFalsy()
+
+    await expect(store.releaseChatSession('chat-1')).resolves.toBe('released')
+    expect(calls).toContainEqual({ endpoint: 'session/chat-release', payload: { dshSessionId: 'chat-1' } })
+    // The process-wide park also reports siblings; only the ids the host named
+    // flip, and they flip before the `session/released` frames land.
+    expect(store.getSnapshot().sessions[0]).toMatchObject({ sessionId: 'acp-1', released: true })
+  })
+
+  it('leaves the snapshot alone when the host refuses the gesture', async () => {
+    const { store, apply } = makeStore(async (endpoint) => {
+      if (endpoint === 'session/chat-release') return { ok: true, value: { status: 'busy' } }
+      return { ok: true, value: {} }
+    })
+    await apply({ type: 'session/created', session: acpSession() })
+    await expect(store.releaseChatSession('chat-1')).resolves.toBe('busy')
+    expect(store.getSnapshot().sessions[0]?.released).toBeFalsy()
+  })
+
+  it('self-heals a stale live row when the host says nothing is live', async () => {
+    // The `none` verdict means this page missed the release frame (stream
+    // outage). Keeping the row live would offer the same dead release again.
+    const { store, apply } = makeStore(async (endpoint) => {
+      if (endpoint === 'session/chat-release') return { ok: true, value: { status: 'none' } }
+      return { ok: true, value: {} }
+    })
+    await apply({ type: 'session/created', session: acpSession() })
+    await expect(store.releaseChatSession('chat-1')).resolves.toBe('none')
+    expect(store.getSnapshot().sessions[0]?.released).toBe(true)
   })
 })

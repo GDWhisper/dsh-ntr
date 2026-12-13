@@ -175,6 +175,43 @@ export interface ChatForkAdoptPayload { dshSessionId: string; parentDshSessionId
 export type ChatForkAdoptResult = { sessionId: string; acpSessionId: string }
 
 /**
+ * `session/chat-release`: park the agent process behind one conversation on the
+ * user's gesture (the sidebar row's context-menu action) instead of waiting out
+ * the idle timer.
+ *
+ * The release is PROCESS-scoped, because that is the unit the ACP child and the
+ * plugin's `releaseAll` already work in: every live ACP session of that process
+ * is parked (a shared process may also serve sibling conversations), each stays
+ * resumable through `session/load`, and the next message brings it back. A
+ * process with work in flight is never touched.
+ */
+export interface ChatReleasePayload { dshSessionId: string }
+
+/**
+ * The `session/chat-release` verdict.
+ *
+ * - `released`: the process was parked; every session it served is resumable.
+ * - `busy`: a turn / approval / command / start / resume owns the process —
+ *   nothing was torn down.
+ * - `no-resume`: the agent does not advertise `session/load`, so parking would
+ *   lose the conversation — nothing was torn down.
+ * - `none`: this conversation has no live ACP session (never ran, or already
+ *   parked).
+ * - `unsupported`: the host half predates this endpoint.
+ */
+export type ChatReleaseStatus = 'released' | 'busy' | 'no-resume' | 'none' | 'unsupported'
+
+export interface ChatReleaseResult {
+  status: ChatReleaseStatus
+  /**
+   * ACP session ids parked by THIS call, empty unless `released`. The browser
+   * patches its session snapshot with them so the menu hides without waiting
+   * for the `session/released` frames (siblings on the same process included).
+   */
+  sessions?: string[]
+}
+
+/**
  * Everything one DSH chat conversation has chosen for its ACP agent — the
  * plugin's own per-conversation record, persisted with the agent registry.
  *

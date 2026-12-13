@@ -51,6 +51,7 @@ const RELEASE_CAUSE_COPY: Record<
 > = {
   shutdown: { zh: '热重载 / 宿主关闭', en: 'Hot reload / host shutdown', tone: 'warn' },
   idle: { zh: '空闲释放', en: 'Idle release', tone: 'idle' },
+  manual: { zh: '手动释放', en: 'Released manually', tone: 'idle' },
   died: { zh: '进程崩溃', en: 'Process crashed', tone: 'fail' },
   archived: { zh: '会话归档', en: 'Session archived', tone: 'idle' },
   workspace: { zh: '工作区切换', en: 'Workspace changed', tone: 'busy' },
