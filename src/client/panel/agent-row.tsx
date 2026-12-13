@@ -21,6 +21,7 @@ import type { AcpStore } from '../store.ts'
 import type { ActiveTurnView, AgentInstallResult, AgentSaveMode, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
 import { effectiveExposedModels } from '../../protocol.ts'
 import { AgentDetails } from './agent-details.tsx'
+import { AgentAvatar } from './agent-avatar.tsx'
 import type { AgentForm } from './form.ts'
 import { buildPayload, idleValid, initialForm, mcpTextValid, payloadEquals } from './form.ts'
 import { ModelCatalogBlock } from './model-catalog-block.tsx'
@@ -560,7 +561,7 @@ export function AgentRow({
   return (
     <div className={`dwa-agent-card${open ? ' is-open' : ''}`}>
       <div className="dwa-agent-row">
-        <span className="dwa-agent-avatar" aria-hidden>{displayName.slice(0, 2).toUpperCase()}</span>
+        <AgentAvatar agentId={detected.id} title={displayName} />
         <div className="dwa-agent-summary">
           <div className="dwa-agent-titleline">
             <span className="dwa-agent-name" title={detected.executablePath ?? detected.description}>{displayName}</span>

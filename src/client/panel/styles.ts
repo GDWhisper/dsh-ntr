@@ -251,6 +251,10 @@ const STYLE = `
 .dwa-agent-card + .dwa-agent-card { border-top: var(--ntr-line-quiet); }
 .dwa-agent-row { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 16px; }
 .dwa-agent-avatar { display: grid; place-items: center; width: 38px; height: 38px; border: var(--ntr-line); border-radius: 9px; background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--ntr-muted); font: 12px var(--ds-font-family-code, monospace); }
+/* Brand SVGs bind currentColor to the primary label token so monochrome marks
+   adapt to both light and dark host themes, while initials keep muted ink. */
+.dwa-agent-avatar.has-brand { color: var(--dsw-alias-label-primary, #111827); }
+.dwa-agent-avatar > svg { width: 22px; height: 22px; display: block; }
 .dwa-caret { font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; width: 1em; }
 .dwa-caret-btn { font: inherit; border: none; background: var(--dsw-alias-bg-layer-2, #f3f4f6); width: 28px; height: 28px; padding: 0; border-radius: var(--ntr-radius-sm); display: inline-flex; align-items: center; justify-content: center; color: var(--ntr-muted); cursor: pointer; }
 .dwa-caret-btn:hover { background: var(--dsw-alias-interactive-bg-active, #e5e7eb); color: inherit; }
@@ -619,6 +623,7 @@ const STYLE = `
 .dwa-acc-divider { width: 1px; height: 18px; background: var(--dsw-alias-border-l3, #eef0f3); flex: none; }
 .dwa-acc-caret { padding: 8px 4px; border-radius: var(--ntr-radius-sm); color: var(--ntr-muted); cursor: pointer; }
 .dwa-acc-avatar { width: 32px; height: 32px; border-radius: var(--ntr-radius-sm); font-size: var(--ntr-font-xs); }
+.dwa-acc-avatar > svg { width: 18px; height: 18px; }
 .dwa-acc-titles { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .dwa-acc-name { font-size: var(--ntr-font); font-weight: 600; overflow-wrap: anywhere; }
 .dwa-acc-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
@@ -663,6 +668,7 @@ const STYLE = `
   .dwa-install-strip { padding-left: 16px; }
   .dwa-agent-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; }
   .dwa-agent-avatar { width: 32px; height: 32px; }
+  .dwa-agent-avatar > svg { width: 18px; height: 18px; }
   .dwa-section-heading { flex-wrap: wrap; }
   .dwa-tabs { gap: 16px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .dwa-tabs > button { flex: none; }

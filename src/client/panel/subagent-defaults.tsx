@@ -32,6 +32,7 @@ import type { AcpAgentCatalog, AcpCatalogChoice, AcpCatalogOption, AcpDelegateAg
 import { DELEGATE_DESCRIPTION_MAX } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
 import { PillSwitch } from '../skills-mcp-preference.tsx'
+import { AgentAvatar } from './agent-avatar.tsx'
 import { IdentityField } from './delegate-identity.tsx'
 
 /** Warn foreground for a kept-but-stale / deleted option (constraint 34). */
@@ -551,7 +552,7 @@ function AgentDefaultsRow(props: {
           aria-controls={bodyId}
           onClick={onToggle}
         >
-          <span className="dwa-agent-avatar dwa-acc-avatar" aria-hidden>{title.slice(0, 2).toUpperCase()}</span>
+          <AgentAvatar agentId={agentId} title={title} className="dwa-acc-avatar" />
           <span className="dwa-acc-titles">
             <span className="dwa-acc-name">{title}</span>
             <span className="dwa-acc-pills">

@@ -16,6 +16,7 @@ import { useMemo, useState } from 'react'
 import type { DetectedAgentInfo } from '../../protocol.ts'
 import { formatCommandLine } from '../acp-ui.tsx'
 import type { AcpStore } from '../store.ts'
+import { AgentAvatar } from './agent-avatar.tsx'
 
 export type PresetStatus = 'installed' | 'missing' | 'manual'
 type Filter = 'all' | 'installed' | 'missing'
@@ -67,7 +68,7 @@ function PresetCard({ acp, info, selected, onSelect }: {
       title={info.description}
       onClick={onSelect}
     >
-      <span className="dwa-agent-avatar" aria-hidden>{info.name.slice(0, 2).toUpperCase()}</span>
+      <AgentAvatar agentId={info.id} title={info.name} />
       <span className="dwa-pick-name">{info.name}</span>
       <span className={`dwa-pick-status dwa-badge${statusTone}`}>{statusText}</span>
       <span className="dwa-pick-command dwa-mono">{formatCommandLine(info.defaultCommand, info.defaultArgs)}</span>
