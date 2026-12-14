@@ -4,7 +4,7 @@
  * (split plan P3a), which re-exports it unchanged.
  */
 
-import type { AcpAutoDefaultAnswer, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
+import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorSessionState, AcpAdvisorSettings, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
 import type { PendingPermission } from "./permission.ts"
@@ -63,6 +63,10 @@ export interface AcpLogEntry {
   level: 'info' | 'error'
   text: string
   agentId?: string
+  /** Quiet entries land in the log without bumping the unread dot (R5). */
+  quiet?: boolean
+  /** Structured advisor review facts, rendered field by field (D17/R5). */
+  advisor?: AcpAdvisorCallLog
 }
 
 export interface UiState {
@@ -259,6 +263,18 @@ export interface UiState {
    * force gesture. Absent from older hosts: the local default reads "idle".
    */
   saveGate: SaveGateStatus
+  /** Advisor settings in force; absent on an older host half (hides the tab/control). */
+  advisor?: AcpAdvisorSettings
+  /** Native models the advisor settings card can pick from (fetched on tab open). */
+  advisorModels?: AcpAdvisorModelOption[]
+  /** Resolved per-model effort metadata, keyed by `advisorModelKey`. */
+  advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
+  /** Transient global "advisor reviewing" state (D13). */
+  advisorReview?: { active: boolean; startedAt?: number }
+  /** Transient full-chain-failure notice for the global overlay (D18). */
+  advisorNotice?: { kind: 'chain_failed'; at: number }
+  /** Effective advisor state per conversation, cached by the composer control. */
+  advisorSessions: Record<string, AcpAdvisorSessionState>
   /**
    * Per-chat-session "does this conversation run the ACP preset" verdicts, as
    * reported by `session/chat-list` (host-read from the session log). The

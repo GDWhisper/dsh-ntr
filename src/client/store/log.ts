@@ -8,30 +8,39 @@
  * `mutate` it was already making for the same event.
  */
 
+import type { AcpAdvisorCallLog } from '../../protocol.ts'
 import type { AcpLogEntry, UiState } from './state.ts'
 import { LOG_MAX_ENTRIES } from './state.ts'
+
+/** Optional facts a runtime-log line may carry (advisor structured fields / quiet flag). */
+export interface LogLineExtra {
+  quiet?: boolean
+  advisor?: AcpAdvisorCallLog
+}
 
 export class LogService {
   /** Monotonic id source for {@link AcpLogEntry}s (never reset by `clearLogs`). */
   private seq = 0
 
   /** Allocate one runtime-log line. */
-  line(level: 'info' | 'error', text: string, agentId?: string): AcpLogEntry {
+  line(level: 'info' | 'error', text: string, agentId?: string, extra?: LogLineExtra): AcpLogEntry {
     return {
       id: ++this.seq,
       at: Date.now(),
       level,
       text,
       ...(agentId === undefined ? {} : { agentId }),
+      ...(extra?.quiet === true ? { quiet: true } : {}),
+      ...(extra?.advisor === undefined ? {} : { advisor: extra.advisor }),
     }
   }
 
   /** The log patch for one line, against the current snapshot. */
-  patch(state: UiState, level: 'info' | 'error', text: string, agentId?: string): Pick<UiState, 'logs' | 'logUnread'> {
-    const entry = this.line(level, text, agentId)
+  patch(state: UiState, level: 'info' | 'error', text: string, agentId?: string, extra?: LogLineExtra): Pick<UiState, 'logs' | 'logUnread'> {
+    const entry = this.line(level, text, agentId, extra)
     return {
       logs: [...state.logs, entry].slice(-LOG_MAX_ENTRIES),
-      logUnread: state.logUnread + 1,
+      logUnread: extra?.quiet === true ? state.logUnread : state.logUnread + 1,
     }
   }
 }

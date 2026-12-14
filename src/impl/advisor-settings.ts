@@ -1,0 +1,208 @@
+/**
+ * Advisor settings validation, persistence parsing and reasoning-effort fallback.
+ *
+ * Pure logic (no Node / SDK imports) shared by the settings service, the RPC
+ * dispatcher and the advisor service. Browser-only copies of the numeric bounds
+ * live in `src/protocol/advisor.ts`; both sides read the same constants.
+ */
+
+import { AcpError } from './errors.ts'
+import type {
+  AcpAdvisorInterventionMode,
+  AcpAdvisorModelRef,
+  AcpAdvisorPatch,
+  AcpAdvisorSettings,
+} from '../protocol.ts'
+import {
+  ADVISOR_INTERVENTION_MODES,
+  ADVISOR_MAX_FALLBACKS,
+  ADVISOR_MAX_MAX_INTERVENTIONS,
+  ADVISOR_MAX_STEPS,
+  ADVISOR_MAX_TIMEOUT_MS,
+  ADVISOR_MIN_MAX_INTERVENTIONS,
+  ADVISOR_MIN_STEPS,
+  ADVISOR_MIN_TIMEOUT_MS,
+} from '../protocol.ts'
+
+const MODEL_PART_MAX = 200
+const EFFORT_MAX = 64
+
+/** Validate one provider/model reference; returns a trimmed copy. */
+export function validateAdvisorModelRef(
+  raw: unknown,
+  field: string,
+  code: 'bad_config' | 'bad_payload' = 'bad_payload',
+): AcpAdvisorModelRef {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AcpError(code, `acp: ${field} must be an object with provider and model`)
+  }
+  const value = raw as { provider?: unknown; model?: unknown }
+  if (typeof value.provider !== 'string' || value.provider.trim() === '' || value.provider.length > MODEL_PART_MAX) {
+    throw new AcpError(code, `acp: ${field}.provider must be a non-empty string`)
+  }
+  if (typeof value.model !== 'string' || value.model.trim() === '' || value.model.length > MODEL_PART_MAX) {
+    throw new AcpError(code, `acp: ${field}.model must be a non-empty string`)
+  }
+  return { provider: value.provider.trim(), model: value.model.trim() }
+}
+
+function validateAdvisorFallbacks(raw: unknown, code: 'bad_config' | 'bad_payload'): AcpAdvisorModelRef[] {
+  if (!Array.isArray(raw)) throw new AcpError(code, 'acp: advisor.fallbacks must be an array')
+  if (raw.length > ADVISOR_MAX_FALLBACKS) {
+    throw new AcpError(code, `acp: advisor.fallbacks may hold at most ${String(ADVISOR_MAX_FALLBACKS)} entries`)
+  }
+  const seen = new Set<string>()
+  const list: AcpAdvisorModelRef[] = []
+  for (const [index, entry] of raw.entries()) {
+    const ref = validateAdvisorModelRef(entry, `advisor.fallbacks[${String(index)}]`, code)
+    const key = `${ref.provider}\u0000${ref.model}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push(ref)
+  }
+  return list
+}
+
+/** Validate a write patch; omitted keys stay absent, unknown keys are dropped. */
+export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_payload' = 'bad_payload'): AcpAdvisorPatch {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AcpError(code, 'acp: advisor patch must be an object')
+  }
+  const body = raw as Record<string, unknown>
+  const patch: AcpAdvisorPatch = {}
+  for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview'] as const) {
+    const value = body[key]
+    if (value === undefined) continue
+    if (typeof value !== 'boolean') throw new AcpError(code, `acp: advisor.${key} must be a boolean`)
+    patch[key] = value
+  }
+  if (body.model !== undefined) {
+    patch.model = body.model === null ? null : validateAdvisorModelRef(body.model, 'advisor.model', code)
+  }
+  if (body.fallbacks !== undefined) {
+    patch.fallbacks = validateAdvisorFallbacks(body.fallbacks, code)
+  }
+  if (body.reasoningEffort !== undefined) {
+    if (body.reasoningEffort === null) {
+      patch.reasoningEffort = null
+    } else {
+      if (typeof body.reasoningEffort !== 'string' || body.reasoningEffort.length > EFFORT_MAX) {
+        throw new AcpError(code, 'acp: advisor.reasoningEffort must be a string up to 64 characters, or null')
+      }
+      const trimmed = body.reasoningEffort.trim()
+      patch.reasoningEffort = trimmed === '' ? null : trimmed
+    }
+  }
+  if (body.reviewEverySteps !== undefined) {
+    const value = body.reviewEverySteps
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < ADVISOR_MIN_STEPS || value > ADVISOR_MAX_STEPS) {
+      throw new AcpError(code, `acp: advisor.reviewEverySteps must be an integer in [${String(ADVISOR_MIN_STEPS)}, ${String(ADVISOR_MAX_STEPS)}]`)
+    }
+    patch.reviewEverySteps = value
+  }
+  if (body.interventionMode !== undefined) {
+    if (typeof body.interventionMode !== 'string'
+      || !(ADVISOR_INTERVENTION_MODES as readonly string[]).includes(body.interventionMode)) {
+      throw new AcpError(code, 'acp: advisor.interventionMode must be strict or active')
+    }
+    patch.interventionMode = body.interventionMode as AcpAdvisorInterventionMode
+  }
+  if (body.timeoutMs !== undefined) {
+    const value = body.timeoutMs
+    if (typeof value !== 'number' || !Number.isInteger(value)
+      || value < ADVISOR_MIN_TIMEOUT_MS || value > ADVISOR_MAX_TIMEOUT_MS) {
+      throw new AcpError(code, `acp: advisor.timeoutMs must be an integer in [${String(ADVISOR_MIN_TIMEOUT_MS)}, ${String(ADVISOR_MAX_TIMEOUT_MS)}]`)
+    }
+    patch.timeoutMs = value
+  }
+  if (body.maxInterventions !== undefined) {
+    const value = body.maxInterventions
+    if (typeof value !== 'number' || !Number.isInteger(value)
+      || value < ADVISOR_MIN_MAX_INTERVENTIONS || value > ADVISOR_MAX_MAX_INTERVENTIONS) {
+      throw new AcpError(code, `acp: advisor.maxInterventions must be an integer in [${String(ADVISOR_MIN_MAX_INTERVENTIONS)}, ${String(ADVISOR_MAX_MAX_INTERVENTIONS)}]`)
+    }
+    patch.maxInterventions = value
+  }
+  return patch
+}
+
+/**
+ * Parse the persisted `advisor` block field by field: a hand-edited or older
+ * value must never poison the defaults. Returns only the valid keys; absent
+ * when nothing usable was stored.
+ */
+export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings> | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const body = raw as Record<string, unknown>
+  const out: Partial<AcpAdvisorSettings> = {}
+  try {
+    const patch = validateAdvisorPatch(body, 'bad_config')
+    Object.assign(out, patch)
+    if (patch.model === null) delete out.model
+    if (patch.reasoningEffort === null) delete out.reasoningEffort
+  } catch {
+    // Field-by-field tolerance below: one bad key must not drop its siblings.
+    for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview'] as const) {
+      if (typeof body[key] === 'boolean') out[key] = body[key] as boolean
+    }
+    try { out.model = validateAdvisorModelRef(body.model, 'advisor.model', 'bad_config') } catch { /* drop */ }
+    try { out.fallbacks = validateAdvisorFallbacks(body.fallbacks, 'bad_config') } catch { /* drop */ }
+    if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim() !== '' && body.reasoningEffort.length <= EFFORT_MAX) {
+      out.reasoningEffort = body.reasoningEffort.trim()
+    }
+    for (const [key, min, max] of [
+      ['reviewEverySteps', ADVISOR_MIN_STEPS, ADVISOR_MAX_STEPS],
+      ['timeoutMs', ADVISOR_MIN_TIMEOUT_MS, ADVISOR_MAX_TIMEOUT_MS],
+      ['maxInterventions', ADVISOR_MIN_MAX_INTERVENTIONS, ADVISOR_MAX_MAX_INTERVENTIONS],
+    ] as const) {
+      const value = body[key]
+      if (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max) out[key] = value
+    }
+    if (typeof body.interventionMode === 'string'
+      && (ADVISOR_INTERVENTION_MODES as readonly string[]).includes(body.interventionMode)) {
+      out.interventionMode = body.interventionMode as AcpAdvisorInterventionMode
+    }
+  }
+  return Object.keys(out).length === 0 ? undefined : out
+}
+
+/** Fallback rank of the common adapter reasoning-effort vocabulary, low → high. */
+const EFFORT_LADDER: readonly string[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+function effortRank(id: string): number | undefined {
+  const index = EFFORT_LADDER.indexOf(id)
+  return index < 0 ? undefined : index
+}
+
+/**
+ * Apply D18's effort fallback against the target model's declared efforts
+ * (ordered low → high):
+ * exact hit → nearest lower → (no lower) nearest higher → (empty list) omit.
+ * `downgraded` is true whenever the requested effort was not used verbatim.
+ */
+export function resolveAdvisorEffort(
+  requested: string | undefined | null,
+  efforts: readonly string[] | undefined,
+): { effort?: string; downgraded: boolean } {
+  const wanted = typeof requested === 'string' ? requested.trim() : ''
+  if (wanted === '') return { downgraded: false }
+  const list = Array.isArray(efforts) ? efforts.filter(id => typeof id === 'string' && id !== '') : []
+  if (list.length === 0) return { downgraded: true }
+  if (list.includes(wanted)) return { effort: wanted, downgraded: false }
+  const wantedRank = effortRank(wanted)
+  if (wantedRank === undefined) {
+    // A custom level we cannot order: take the highest declared effort as the
+    // closest lower rung rather than guessing an arbitrary one.
+    return { effort: list[list.length - 1], downgraded: true }
+  }
+  let lower: { id: string; rank: number } | undefined
+  let higher: { id: string; rank: number } | undefined
+  for (const id of list) {
+    const rank = effortRank(id)
+    if (rank === undefined) continue
+    if (rank < wantedRank && (lower === undefined || rank > lower.rank)) lower = { id, rank }
+    if (rank > wantedRank && (higher === undefined || rank < higher.rank)) higher = { id, rank }
+  }
+  const chosen = lower?.id ?? higher?.id
+  return chosen === undefined ? { downgraded: true } : { effort: chosen, downgraded: true }
+}

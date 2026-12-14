@@ -295,6 +295,10 @@ export class PersistenceService {
         ...(persistedSettings.delegate === undefined
           ? {}
           : { delegate: persistedSettings.delegate }),
+        // The advisor settings (D24). Absent while never written.
+        ...(persistedSettings.advisor === undefined
+          ? {}
+          : { advisor: persistedSettings.advisor }),
         // The per-conversation picks: agent + model + thought level + mode +
         // extra config values chosen in the composer, including for
         // conversations with no live session yet.

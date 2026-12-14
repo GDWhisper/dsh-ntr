@@ -24,6 +24,7 @@ import { useEffect, useState } from 'react'
 import { LOG_MAX_ENTRIES } from './store.ts'
 import type { AcpStore } from './store.ts'
 import { AddWizard } from './panel/add-wizard.tsx'
+import { AdvisorCard } from './panel/advisor-card.tsx'
 import { ApprovalDeadlinesCard } from './panel/approval-deadlines-card.tsx'
 import { AgentRow } from './panel/agent-row.tsx'
 import { DiagnosticsCard } from './panel/diagnostics-card.tsx'
@@ -38,7 +39,7 @@ import { SubagentCard } from './panel/subagent-card.tsx'
 
 interface WithStore { acp: AcpStore }
 
-type SettingsPage = 'agents' | 'mcp' | 'skills' | 'add' | 'approvals' | 'processes' | 'subagents' | 'appearance' | 'logs' | 'diagnostics'
+type SettingsPage = 'agents' | 'mcp' | 'skills' | 'add' | 'approvals' | 'processes' | 'subagents' | 'advisor' | 'appearance' | 'logs' | 'diagnostics'
 
 /**
  * Local wall-clock `HH:MM:SS` for one runtime-log line. Hand-built on purpose:
@@ -178,6 +179,7 @@ export function AcpSettingsSection(props: WithStore) {
         {ui.approvalDeadlines !== undefined && <button type="button" aria-pressed={page === 'approvals'} onClick={() => setPage('approvals')}>{acp.label('审批时限', 'Approval deadlines')}</button>}
         {ui.idleRelease !== undefined && <button type="button" aria-pressed={page === 'processes'} onClick={() => setPage('processes')}>{acp.label('进程管理', 'Processes')}</button>}
         {ui.delegate !== undefined && <button type="button" aria-pressed={page === 'subagents'} onClick={() => setPage('subagents')}>{acp.label('子智能体', 'Subagents')}</button>}
+        {ui.advisor !== undefined && <button type="button" aria-pressed={page === 'advisor'} onClick={() => setPage('advisor')}>{acp.label('顾问', 'Advisor')}</button>}
         <button type="button" aria-pressed={page === 'appearance'} onClick={() => setPage('appearance')}>{acp.label('对话外观', 'Appearance')}</button>
         <button type="button" aria-pressed={page === 'logs'} onClick={() => setPage('logs')}>
           {acp.label('日志', 'Logs')}
@@ -299,6 +301,7 @@ export function AcpSettingsSection(props: WithStore) {
       <div hidden={page !== 'approvals'}><ApprovalDeadlinesCard acp={acp} ui={ui} /></div>
       <div hidden={page !== 'processes'}><IdleReleaseCard acp={acp} ui={ui} /></div>
       <div hidden={page !== 'subagents'}><SubagentCard acp={acp} ui={ui} /></div>
+      <div hidden={page !== 'advisor'}><AdvisorCard acp={acp} ui={ui} /></div>
 
       <section className="dwa-section" hidden={page !== 'appearance'} aria-label={acp.label('对话外观', 'Appearance')}>
         <div className="dwa-section-heading">
@@ -392,13 +395,27 @@ export function AcpSettingsSection(props: WithStore) {
             : (
               <ul className="dwa-log-list">
                 {[...ui.logs].reverse().map(entry => (
-                  <li key={entry.id} className={entry.level === 'error' ? 'dwa-log-row is-error' : 'dwa-log-row'}>
+                  <li key={entry.id} className={`dwa-log-row${entry.level === 'error' ? ' is-error' : ''}${entry.quiet === true ? ' is-quiet' : ''}`}>
                     <span className="dwa-log-time dwa-mono">{logClock(entry.at)}</span>
                     <span className={`dwa-badge dwa-log-level ${entry.level === 'error' ? 'is-error' : 'is-info'}`}>
                       {entry.level === 'error' ? acp.label('错误', 'Error') : acp.label('信息', 'Info')}
                     </span>
                     {entry.agentId !== undefined && <span className="dwa-badge">{entry.agentId}</span>}
                     <span className="dwa-log-text">{entry.text}</span>
+                    {entry.advisor !== undefined && (
+                      <span className="dwa-hint dwa-advisor-fields">
+                        {[
+                          entry.advisor.outcome,
+                          `${String(entry.advisor.durationMs)}ms`,
+                          entry.advisor.model === undefined
+                            ? ''
+                            : `${entry.advisor.provider === undefined ? '' : `${entry.advisor.provider}/`}${entry.advisor.model}`,
+                          entry.advisor.inputTokens === undefined && entry.advisor.outputTokens === undefined
+                            ? ''
+                            : `${String(entry.advisor.inputTokens ?? '?')}→${String(entry.advisor.outputTokens ?? '?')} tok`,
+                        ].filter(part => part !== '').join(' · ')}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

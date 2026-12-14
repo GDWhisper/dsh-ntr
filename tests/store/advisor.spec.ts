@@ -1,0 +1,106 @@
+/**
+ * Advisor browser store cluster: resync refresh, transient frames, quiet log
+ * lines, optimistic settings writes and the per-session switch cache.
+ */
+import { describe, expect, it } from 'vitest'
+import { makeStore } from './harness.ts'
+import type { AcpAdvisorSessionState, AcpAdvisorSettings } from '../../src/protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS } from '../../src/protocol.ts'
+
+const base: AcpAdvisorSettings = {
+  ...DEFAULT_ADVISOR_SETTINGS,
+  enabled: true,
+  model: { provider: 'p', model: 'm' },
+}
+
+describe('advisor store service', () => {
+  it('refreshes the settings snapshot through ui/advisor', async () => {
+    const { store, calls } = makeStore(async endpoint => (
+      endpoint === 'ui/advisor' ? { ok: true, value: { advisor: base } } : { ok: true, value: {} }
+    ))
+    expect(store.getSnapshot().advisor).toBeUndefined()
+    await store.advisor.refresh()
+    expect(calls.some(entry => entry.endpoint === 'ui/advisor')).toBe(true)
+    expect(store.getSnapshot().advisor).toEqual(base)
+  })
+
+  it('folds advisor/reviewing and advisor/notice frames and dismisses a notice', async () => {
+    const { store, apply } = makeStore()
+    await apply({ type: 'advisor/reviewing', active: true, startedAt: 1234 })
+    expect(store.getSnapshot().advisorReview).toEqual({ active: true, startedAt: 1234 })
+    await apply({ type: 'advisor/reviewing', active: false })
+    expect(store.getSnapshot().advisorReview).toBeUndefined()
+    await apply({ type: 'advisor/notice', kind: 'chain_failed', at: 555 })
+    expect(store.getSnapshot().advisorNotice).toEqual({ kind: 'chain_failed', at: 555 })
+    store.advisor.dismissNotice(1)
+    expect(store.getSnapshot().advisorNotice).toBeDefined()
+    store.advisor.dismissNotice(555)
+    expect(store.getSnapshot().advisorNotice).toBeUndefined()
+  })
+
+  it('keeps quiet advisor log lines out of the unread count and stores structured fields', async () => {
+    const { store, apply } = makeStore()
+    await apply({
+      type: 'agent/notice', agentId: 'advisor', level: 'info', text: 'advisor: no_concerns',
+      quiet: true, advisor: { outcome: 'no_concerns', durationMs: 42, inputTokens: 10, outputTokens: 2, model: 'm' },
+    })
+    expect(store.getSnapshot().logUnread).toBe(0)
+    const quiet = store.getSnapshot().logs[0]
+    expect(quiet.quiet).toBe(true)
+    expect(quiet.advisor).toEqual({ outcome: 'no_concerns', durationMs: 42, inputTokens: 10, outputTokens: 2, model: 'm' })
+    await apply({ type: 'agent/notice', agentId: 'advisor', level: 'error', text: 'advisor: timed_out', advisor: { outcome: 'timed_out', durationMs: 99 } })
+    expect(store.getSnapshot().logUnread).toBe(1)
+  })
+
+  it('writes settings optimistically, commits the host answer and rolls back on failure', async () => {
+    let hostState: AcpAdvisorSettings = structuredClone(base)
+    let fail = false
+    const { store, calls } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: hostState } }
+      if (endpoint === 'ui/advisor-set') {
+        if (fail) return { ok: false, error: { code: 'persist_failed', message: 'disk full' } }
+        const patch = payload as Record<string, unknown>
+        hostState = structuredClone(hostState)
+        if (patch.reviewEverySteps !== undefined) hostState.reviewEverySteps = patch.reviewEverySteps as number
+        if (patch.enabled !== undefined) hostState.enabled = patch.enabled as boolean
+        if (patch.model === null) delete hostState.model
+        if (patch.reasoningEffort === null) delete hostState.reasoningEffort
+        return { ok: true, value: { advisor: hostState } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.setSettings({ reviewEverySteps: 12 })
+    expect(store.getSnapshot().advisor?.reviewEverySteps).toBe(12)
+    expect(calls.filter(entry => entry.endpoint === 'ui/advisor-set')).toHaveLength(1)
+    fail = true
+    await store.advisor.setSettings({ enabled: false })
+    expect(store.getSnapshot().advisor?.enabled).toBe(true)
+    expect(store.getSnapshot().notice).toContain('disk full')
+    // Clearing model / effort with null is applied optimistically too.
+    fail = false
+    await store.advisor.setSettings({ model: null, reasoningEffort: null })
+    expect(store.getSnapshot().advisor?.model).toBeUndefined()
+    expect(store.getSnapshot().advisor?.reasoningEffort).toBeUndefined()
+  })
+
+  it('caches per-session state and writes the session switch through session/advisor-set', async () => {
+    const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, configured: true }
+    const { store, calls } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'session/advisor-set') {
+        const enabled = (payload as { enabled: boolean }).enabled
+        return { ok: true, value: { advisor: { ...state, enabled, recorded: true } } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.loadSession('chat-1')
+    expect(store.getSnapshot().advisorSessions['chat-1']).toEqual(state)
+    await store.advisor.setSession('chat-1', false)
+    expect(store.getSnapshot().advisorSessions['chat-1']?.enabled).toBe(false)
+    expect(calls.filter(entry => entry.endpoint === 'session/advisor')).toHaveLength(1)
+    // A second load for the same session hits the cache.
+    await store.advisor.loadSession('chat-1')
+    expect(calls.filter(entry => entry.endpoint === 'session/advisor')).toHaveLength(1)
+  })
+})

@@ -11,6 +11,7 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk'
 import type { SubagentRecord } from '../protocol-subagent.ts'
 import type { ElicitationFieldView } from './elicitation.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
+import type { AcpAdvisorCallLog } from './advisor.ts'
 import type { SaveGateStatus } from './save-gate.ts'
 import type { AcpReleaseCause, AgentProcessState, AgentView, SessionView } from './views.ts'
 
@@ -29,7 +30,20 @@ export type PermissionAskKind = 'approval' | 'question'
 
 export type AcpEvent =
   | { type: 'agent/status'; agentId: string; state: AgentProcessState; error?: string; agent?: AgentView }
-  | { type: 'agent/notice'; agentId: string; level: 'info' | 'error'; text: string }
+  | {
+    type: 'agent/notice'
+    agentId: string
+    level: 'info' | 'error'
+    text: string
+    /** Quiet lines land in the runtime log without bumping the unread dot (D17/R5). */
+    quiet?: boolean
+    /** Structured advisor review facts, rendered by the log section (D17). */
+    advisor?: AcpAdvisorCallLog
+  }
+  /** Transient "advisor reviewing" indicator state for the global overlay (D13). */
+  | { type: 'advisor/reviewing'; active: boolean; startedAt?: number }
+  /** Transient full-chain-failure notice for the global overlay (D18). */
+  | { type: 'advisor/notice'; kind: 'chain_failed'; at: number }
   | { type: 'session/created'; sessionId: string; session: SessionView }
   | { type: 'session/meta'; sessionId: string; session: SessionView }
   | { type: 'session/closed'; sessionId: string; reason: 'closed' | 'agent-stopped' | 'agent-died' }

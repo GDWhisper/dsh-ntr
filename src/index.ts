@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readHostMcpSources, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpAdvisorService, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readAdvisorWorkspaceDiff, readHostMcpSources, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -511,6 +511,38 @@ export function apply(ctx: Context, config?: unknown): void {
     routeBinder.dispose()
     childPolicy.dispose()
   }, 'dsh-ntr: acp local continuable children')
+  // Advisor mode (stage 1: native sessions × native model advisor). The
+  // service listens to the host's agent loop events, calls `ctx.get('llm')`
+  // as a one-shot tool-less model request, and owns the per-session plugin
+  // record. Settings stay in the manager/SettingsService; the service reads
+  // them live on every review, so a settings write needs no restart.
+  const advisor = new AcpAdvisorService({
+    hub,
+    settings: () => manager.advisorSettings(),
+    getLlm: () => {
+      try { return (typeof ctx.get === 'function' ? ctx.get('llm') : undefined) as unknown as AdvisorLlmLike | undefined } catch { return undefined }
+    },
+    onEvent: (name, listener) => onEvent(name, listener as (...args: never[]) => unknown),
+    sessions: () => {
+      try { return (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined) as never } catch { return undefined }
+    },
+    readWorkspaceDiff: readAdvisorWorkspaceDiff,
+  })
+  manager.advisor = {
+    settings: () => manager.advisorSettings(),
+    setSettings: patch => manager.setAdvisorSettings(patch),
+    models: () => advisor.models(),
+    modelInfo: (provider, model) => advisor.modelInfo(provider, model),
+    sessionState: dshSessionId => advisor.sessionState(dshSessionId),
+    setSession: (dshSessionId, enabled) => advisor.setSession(dshSessionId, enabled),
+  }
+  ctx.effect(() => {
+    const dispose = advisor.attach()
+    return () => {
+      manager.advisor = undefined
+      dispose()
+    }
+  }, 'dsh-ntr: advisor mode')
   const interopRuntime = createInteropMcpRuntime({
     tokens: manager.interopTokens,
     serverVersion: PLUGIN_VERSION || '0.0.0',

@@ -39,6 +39,7 @@ import { ChatSessionsService } from "./store/chat-sessions.ts"
 import { LogService } from "./store/log.ts"
 import { SaveBannersService } from "./store/save-banners.ts"
 import { SettingsService } from "./store/settings.ts"
+import { AdvisorService } from "./store/advisor.ts"
 import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
@@ -91,6 +92,7 @@ export class AcpStore {
     },
     chatTranscripts: {},
     acpMode: {},
+    advisorSessions: {},
     subagents: {},
     subagentDetails: {},
     agentSkills: {},
@@ -147,6 +149,8 @@ export class AcpStore {
    * were methods.
    */
   private readonly settingsService: SettingsService
+  /** Advisor mode service (settings writes, session switch, transient frames). */
+  readonly advisor: AdvisorService
   private readonly updateService: UpdateService; private readonly usageService: UsageService
   private readonly catalogService: CatalogService
   private readonly authService: AuthService
@@ -164,6 +168,7 @@ export class AcpStore {
     const flashError = (error: unknown): void => { this.flashError(error) }
     const label = (zh: string, en: string): string => this.label(zh, en)
     this.settingsService = new SettingsService({ call, mutate, state, flashError })
+    this.advisor = new AdvisorService({ call, mutate, state, flashError })
     this.updateService = new UpdateService({ call, mutate, state, label }); this.usageService = new UsageService({
       call,
       mutate,
@@ -214,7 +219,7 @@ export class AcpStore {
       flashError,
       resync: () => this.resync(),
       probeModels: (agentId, model) => this.probeModels(agentId, model),
-      invalidateSeatCatalog: agentId => this.invalidateSeatCatalog(agentId),
+      invalidateSeatCatalog: agentId => this.catalogService.invalidateSeatCatalog(agentId),
     }, this.saveBannersService)
     this.chatChoiceService = new ChatChoiceService({ call, mutate, state, flashError })
     this.chatSessionsService = new ChatSessionsService({
@@ -341,7 +346,7 @@ export class AcpStore {
       // active transcript, and the two never share the fold.
       const owner = this.acpSessionOwners.get(sessionId)
       if (owner !== undefined) {
-        const folded = this.foldSubagentDetailFrames(owner, items, subagentDetails)
+        const folded = this.subagentDetailService.foldSubagentDetailFrames(owner, items, subagentDetails)
         if (folded !== undefined) subagentDetails = folded
       }
       // `usage_update` is state, not stream content: it never becomes a block,
@@ -401,14 +406,6 @@ export class AcpStore {
    *
    * Returns the next map, or `undefined` when nothing matched.
    */
-  private foldSubagentDetailFrames(
-    owner: string,
-    items: ReadonlyArray<{ seq: number; update: unknown }>,
-    currentMap: Record<string, SubagentDetailState>,
-  ): Record<string, SubagentDetailState> | undefined {
-    return this.subagentDetailService.foldSubagentDetailFrames(owner, items, currentMap)
-  }
-
   private armUpdateFlush(): void {
     if (this.updateFlushArmed) return
     this.updateFlushArmed = true
@@ -452,6 +449,7 @@ export class AcpStore {
   /** Snapshot refresh used on panel open and after a stream outage. */
   async resync(): Promise<void> {
     if (this.disposed) return
+    void this.advisor.refresh()
     if (this.streamClient.isClosed()) this.streamClient.reconnect()
     const resyncId = ++this.resyncSeq
     const pendingBefore = this.pendingSyncSeq
@@ -623,11 +621,6 @@ export class AcpStore {
   /** Cached, deduped read of one agent's `agent/catalog` (what the composer chips and the model seat render). */
   async loadAgentCatalog(agentId: string): Promise<void> {
     return this.catalogService.loadAgentCatalog(agentId)
-  }
-
-  /** Drop one agent's cached seat catalog (its model surface just changed). */
-  private invalidateSeatCatalog(agentId: string): void {
-    this.catalogService.invalidateSeatCatalog(agentId)
   }
 
   /** Persist the ACP-seat model filter (lightweight RPC: no process restart). */
@@ -1233,6 +1226,7 @@ export class AcpStore {
   }
 
   private foldEvent(event: AcpEvent): Promise<void> {
+    if (this.advisor.foldEvent(event)) return Promise.resolve()
     const release = event.type === 'session/released' ? releaseDetailsFromEvent(event, Date.now()) : undefined
     this.noteChatRowFrame(event, release)
     switch (event.type) {
@@ -1254,7 +1248,7 @@ export class AcpStore {
             actions: ['dismiss'],
           })
         }
-        this.mutate(this.logService.patch(this.state, event.level, event.text, event.agentId))
+        this.mutate(this.logService.patch(this.state, event.level, event.text, event.agentId, event))
         return Promise.resolve()
       }
       case 'agent/status': {
@@ -1433,7 +1427,7 @@ export class AcpStore {
         // a probe. The settings card's snapshot is a projection too: without the
         // re-read, models the agent just published stay absent there and read as
         // 「已下架」 against the selection auto-discovery is appending right now.
-        this.invalidateSeatCatalog(event.agentId)
+        this.catalogService.invalidateSeatCatalog(event.agentId)
         void this.refreshCachedModels(event.agentId)
         // The derived default carries the SEEDED model / effort, which the host
         // validates against this very catalog (`autoDisplayedDefaults`). A

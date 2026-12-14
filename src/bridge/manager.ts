@@ -11,6 +11,7 @@ import type {
   AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
+  AcpAdvisorPatch, AcpAdvisorRpcFace, AcpAdvisorSettings,
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
   SubagentDetailResult, SubagentRecord,
 } from '../protocol.ts'
@@ -120,6 +121,8 @@ export class BridgeManager {
   private readonly settings: SettingsService
   /** The entry-wired `acp_delegate` registration seam: sync reconciles the tool registration + force mask; the availability getters feed `delegateSettings`. */
   private delegateRegistration?: { sync(): void; readonly toolAvailable: boolean; readonly restrictAvailable: boolean; readonly continuableAvailable?: boolean }
+  /** Advisor RPC face wired by the host entry (settings + runtime; see `AcpAdvisorRpcFace`). */
+  advisor?: AcpAdvisorRpcFace
   /** Chat-choice cluster: the conversation's bottom-bar selection, the request-path route pin and the ACP-mode verdict cache (see `ChatChoiceService`); it operates on the session registry's pick map (passed by reference). */
   private readonly choices: ChatChoiceService
   /** Chat-session registry + conversation binding + first-turn lock (see `SessionRegistryService`): the DSH session records, the persisted picks and the lock helpers; the process table and the start / resume / retry flows stay here and the service reaches them through host callbacks. */
@@ -364,7 +367,7 @@ export class BridgeManager {
       catalog: this.catalog,
       persistAgents: () => this.persistence.persistAgents(),
       registry: this.registry,
-      disposeTurnStreamsOf: match => { this.disposeTurnStreamsOf(match) },
+      disposeTurnStreamsOf: match => { this.watchdog.disposeTurnStreamsOf(match) },
       disarmStallTimer: () => { this.watchdog.disarmStallTimer() },
       revokeInteropAgent: agentId => { this.interopTokens.revokeAgent(agentId) },
       revokeAllInterop: () => { this.interopTokens.revokeAll() },
@@ -397,7 +400,7 @@ export class BridgeManager {
       registry: this.registry,
       turnStreamFor: dshSessionId => this.turnStreamFor(dshSessionId),
       bridgeOwning: (agentId, sessionId) => this.bridgeOwning(agentId, sessionId),
-      disposeTurnStreamsOf: match => { this.disposeTurnStreamsOf(match) },
+      disposeTurnStreamsOf: match => { this.watchdog.disposeTurnStreamsOf(match) },
     })
     // The `/` menu's skill rows (see `SkillsService`) need the agent definition
     // and the conversation's workspace root; both arrive as closures.
@@ -952,13 +955,6 @@ export class BridgeManager {
     this.watchdog.forgetTurnStream(controller)
   }
 
-  private disposeTurnStreamsOf(match: (controller: TurnStreamController) => boolean): void {
-    this.watchdog.disposeTurnStreamsOf(match)
-  }
-
-  private armStallTimer(): void {
-    this.watchdog.armStallTimer()
-  }
 
   get ambientTuning(): { quietMs: number; maxMs: number } {
     return this.watchdog.ambientTuning
@@ -1300,6 +1296,9 @@ export class BridgeManager {
   delegateSettings(): AcpDelegateSettings | undefined { const s = this.settings.delegateSettings(); return { ...s, toolAvailable: this.delegateRegistration?.toolAvailable ?? false, restrictAvailable: this.delegateRegistration?.restrictAvailable ?? false, ...(this.delegateRegistration?.continuableAvailable === undefined ? {} : { continuableAvailable: this.delegateRegistration.continuableAvailable }) } }
 
   setDelegateSettings(patch: DelegateSetPayload): Promise<void> { return this.settings.setDelegateSettings(patch) }
+
+  advisorSettings(): AcpAdvisorSettings { return this.settings.advisorSettings() }
+  setAdvisorSettings(patch: AcpAdvisorPatch): Promise<void> { return this.settings.setAdvisorSettings(patch) }
 
   setConfiguredDelegate(config: AcpDelegateConfig | undefined): void { this.settings.setConfiguredDelegate(config) }
 
@@ -1775,7 +1774,7 @@ export class BridgeManager {
     session.activeToolCalls.clear()
     // A new turn owns the session; stale reclaim markers must not suppress it.
     session.reclaimedTurnSeq = undefined
-    this.armStallTimer()
+    this.watchdog.armStallTimer()
     const turnId = randomUUID()
     this.hub.broadcast({
       type: 'turn/start',

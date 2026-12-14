@@ -20,7 +20,9 @@ import {
   AcpError,
   acpPresetStatusFromRoster,
   normalizeApprovalWindow,
+  parsePersistedAdvisor,
   parsePersistedApprovalDeadlines,
+  validateAdvisorPatch,
   validateApprovalDeadlines,
   validateDelegateConfig,
   validateMcpServers,
@@ -30,6 +32,8 @@ import {
 } from '../impl.ts'
 import type { RosterPresetRow } from '../impl.ts'
 import type {
+  AcpAdvisorPatch,
+  AcpAdvisorSettings,
   AcpApprovalDeadlines,
   AcpDelegateConfig,
   AcpDelegateSettings,
@@ -52,6 +56,7 @@ import type {
 import type { HostMcpSnapshot } from './host-mcp.ts'
 import type { SessionMcpLiveContext } from './mcp.ts'
 import {
+  DEFAULT_ADVISOR_SETTINGS,
   DEFAULT_DELEGATE_GUIDANCE,
   DEFAULT_SESSION_TITLE_PREFIX,
   DEFAULT_TAG_HALO,
@@ -132,6 +137,8 @@ export interface PersistedSettings {
    * so a fresh deployment's state file stays exactly what it was.
    */
   delegate?: Partial<AcpDelegateConfig>
+  /** Advisor settings (D24): absent while never written, so a fresh state file stays unchanged. */
+  advisor?: AcpAdvisorSettings
 }
 
 export class SettingsService {
@@ -242,6 +249,8 @@ export class SettingsService {
    * runs, and `cordis.patch.yml` becomes the value the reset button returns to.
    */
   private delegateOverride: Partial<AcpDelegateConfig> = {}
+  /** Advisor settings override; `undefined` = never written (defaults apply). */
+  private advisorOverride?: AcpAdvisorSettings = undefined
   /**
    * The delegate keys `cordis.patch.yml` names — ONLY the keys it actually
    * contains (the host entry passes `validateDelegateConfig`'s output). The
@@ -771,6 +780,56 @@ export class SettingsService {
     this.host.syncDelegateRegistration?.()
   }
 
+  /** The advisor settings in force (built-in defaults + persisted override). */
+  advisorSettings(): AcpAdvisorSettings {
+    const source = this.advisorOverride ?? DEFAULT_ADVISOR_SETTINGS
+    return {
+      ...source,
+      fallbacks: source.fallbacks.map(ref => ({ ...ref })),
+      ...(source.model === undefined ? {} : { model: { ...source.model } }),
+    }
+  }
+
+  /**
+   * Write one advisor settings patch: merge over the current values, validate
+   * the patch, persist strictly (rollback on write failure). The host reads
+   * `advisorSettings()` live, so the next review sees the change with no restart.
+   */
+  async setAdvisorSettings(patch: AcpAdvisorPatch): Promise<void> {
+    const validated = validateAdvisorPatch(patch, 'bad_payload')
+    const previous = this.advisorOverride
+    const current = previous ?? DEFAULT_ADVISOR_SETTINGS
+    const next: AcpAdvisorSettings = {
+      ...current,
+      fallbacks: current.fallbacks.map(ref => ({ ...ref })),
+      ...(current.model === undefined ? {} : { model: { ...current.model } }),
+    }
+    if (validated.enabled !== undefined) next.enabled = validated.enabled
+    if (validated.showNativeControl !== undefined) next.showNativeControl = validated.showNativeControl
+    if (validated.nativeDefaultEnabled !== undefined) next.nativeDefaultEnabled = validated.nativeDefaultEnabled
+    if (validated.deliveryReview !== undefined) next.deliveryReview = validated.deliveryReview
+    if (validated.reviewEverySteps !== undefined) next.reviewEverySteps = validated.reviewEverySteps
+    if (validated.interventionMode !== undefined) next.interventionMode = validated.interventionMode
+    if (validated.timeoutMs !== undefined) next.timeoutMs = validated.timeoutMs
+    if (validated.maxInterventions !== undefined) next.maxInterventions = validated.maxInterventions
+    if (validated.model !== undefined) {
+      if (validated.model === null) delete next.model
+      else next.model = { ...validated.model }
+    }
+    if (validated.fallbacks !== undefined) next.fallbacks = validated.fallbacks.map(ref => ({ ...ref }))
+    if (validated.reasoningEffort !== undefined) {
+      if (validated.reasoningEffort === null) delete next.reasoningEffort
+      else next.reasoningEffort = validated.reasoningEffort
+    }
+    this.advisorOverride = next
+    try {
+      this.host.persistAgentsStrict()
+    } catch (error) {
+      this.advisorOverride = previous
+      throw error
+    }
+  }
+
   /**
    * Write the approval deadline, or the mode (omitted keys keep their value),
    * or drop the persisted override with `reset` so the config-file baseline —
@@ -911,6 +970,18 @@ export class SettingsService {
     } catch {
       this.idleReleaseOverride = undefined
     }
+    // The advisor settings (D24). Re-validated field by field on boot: an
+    // unreadable key is dropped while its siblings survive, and an absent
+    // block keeps the built-in defaults (feature off).
+    const storedAdvisor = parsePersistedAdvisor(parsed.advisor)
+    this.advisorOverride = storedAdvisor === undefined
+      ? undefined
+      : {
+        ...DEFAULT_ADVISOR_SETTINGS,
+        ...storedAdvisor,
+        fallbacks: (storedAdvisor.fallbacks ?? DEFAULT_ADVISOR_SETTINGS.fallbacks).map(ref => ({ ...ref })),
+        ...(storedAdvisor.model === undefined ? {} : { model: { ...storedAdvisor.model } }),
+      }
     // The settings page's delegate picks. Re-validated per key on every boot
     // because the state file is user- and version-editable: an out-of-range or
     // hand-edited value is dropped and the baseline decides again, never
@@ -984,6 +1055,9 @@ export class SettingsService {
               : { agentDefaults: { ...this.delegateOverride.agentDefaults } }),
           },
         }),
+      ...(this.advisorOverride === undefined
+        ? {}
+        : { advisor: this.advisorSettings() }),
     }
   }
 }

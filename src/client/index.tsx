@@ -26,6 +26,8 @@ import { AcpSessionMenu } from './session-menu.tsx'
 import { AcpConversationView } from './acp-view.tsx'
 import { AcpSettingsDialog } from './settings-dialog.tsx'
 import { SaveGuardToast } from './save-guard-toast.tsx'
+import { AdvisorReviewOverlay } from './advisor-overlay.tsx'
+import { AdvisorControl } from './advisor-control.tsx'
 import { SubagentDetailDialog } from './subagent-detail.tsx'
 import { PermissionDock } from './permission-dock.tsx'
 import { ElicitationDock } from './elicitation-dock.tsx'
@@ -349,6 +351,26 @@ export function apply(ctx: Context): void {
     order: 40,
     inject: () => ({ acp: store }),
   }, SaveGuardToast as unknown as SlotComponent<any>)), 'dsh-ntr: save guard toast')
+
+  // Advisor mode's transient overlay: the reviewing indicator and the
+  // full-chain-failure notice (D13 / D18). Renders null when idle.
+  ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'acp-advisor-overlay',
+    order: 45,
+    inject: () => ({ acp: store }),
+  }, AdvisorReviewOverlay as unknown as SlotComponent<any>)), 'dsh-ntr: advisor overlay')
+
+  // Advisor mode's native-conversation composer switch (D14): a compact
+  // resident control in the composer tool row. The host answers visibility per
+  // session (root native session + showNativeControl), and the component hides
+  // itself otherwise.
+  ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left',
+    id: 'acp-advisor-control',
+    order: 20,
+    inject: (sessionId: unknown) => chatFace(sessionId),
+  }, AdvisorControl as unknown as SlotComponent<any>)), 'dsh-ntr: advisor composer control')
 
   // The subagent panel's read-only detail. The rows live in the header's
   // `subagent-catalog` cell and this dialog on the frame overlay, so its open

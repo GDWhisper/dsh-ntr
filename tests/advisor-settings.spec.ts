@@ -1,0 +1,89 @@
+/**
+ * Advisor settings at the settings-service layer: patch merge, strict persist
+ * rollback, persisted payload shape and tolerant boot load.
+ */
+import { describe, expect, it } from 'vitest'
+import { SettingsService, type SettingsHost } from '../src/bridge/settings-service.ts'
+import { DEFAULT_TUNING } from '../src/bridge/tuning.ts'
+import type { BridgeTuning } from '../src/bridge/types.ts'
+import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
+
+function fakeHost() {
+  const calls = { strict: 0 }
+  let tuning: Required<BridgeTuning> = { ...DEFAULT_TUNING }
+  let failStrict = false
+  const host: SettingsHost = {
+    hasAgent: () => true,
+    bridges: () => [],
+    currentTuning: () => tuning,
+    replaceTuning: next => { tuning = next },
+    persistAgents: () => {},
+    persistAgentsStrict: () => {
+      calls.strict += 1
+      if (failStrict) throw new Error('disk full')
+    },
+  }
+  return { host, calls, setFailStrict: (value: boolean) => { failStrict = value } }
+}
+
+describe('advisor settings (settings layer)', () => {
+  it('starts from the documented defaults and merges partial patches', async () => {
+    const { host, calls } = fakeHost()
+    const settings = new SettingsService(host)
+    expect(settings.advisorSettings()).toEqual(DEFAULT_ADVISOR_SETTINGS)
+    await settings.setAdvisorSettings({ enabled: true, model: { provider: 'p', model: 'm' }, reviewEverySteps: 12 })
+    expect(settings.advisorSettings()).toMatchObject({
+      enabled: true,
+      model: { provider: 'p', model: 'm' },
+      reviewEverySteps: 12,
+      timeoutMs: 300_000,
+      deliveryReview: true,
+      interventionMode: 'strict',
+    })
+    await settings.setAdvisorSettings({ reasoningEffort: 'high', fallbacks: [{ provider: 'p', model: 'f' }] })
+    expect(settings.advisorSettings().reasoningEffort).toBe('high')
+    expect(settings.advisorSettings().fallbacks).toEqual([{ provider: 'p', model: 'f' }])
+    await settings.setAdvisorSettings({ model: null, reasoningEffort: null })
+    expect(settings.advisorSettings().model).toBeUndefined()
+    expect(settings.advisorSettings().reasoningEffort).toBeUndefined()
+    expect(calls.strict).toBe(3)
+  })
+
+  it('rolls the override back when the strict persist fails', async () => {
+    const { host, calls, setFailStrict } = fakeHost()
+    const settings = new SettingsService(host)
+    await settings.setAdvisorSettings({ enabled: true })
+    expect(settings.advisorSettings().enabled).toBe(true)
+    setFailStrict(true)
+    await expect(settings.setAdvisorSettings({ enabled: false })).rejects.toThrow('disk full')
+    expect(settings.advisorSettings().enabled).toBe(true)
+    expect(calls.strict).toBe(2)
+  })
+
+  it('omits the advisor block from persisted settings until written, then round-trips', () => {
+    const { host } = fakeHost()
+    const settings = new SettingsService(host)
+    expect(settings.persistedSettings()).not.toHaveProperty('advisor')
+    settings.loadPersistedSettings({ advisor: { enabled: true, model: { provider: 'p', model: 'm' }, reviewEverySteps: 25 } })
+    expect(settings.advisorSettings()).toMatchObject({
+      enabled: true,
+      model: { provider: 'p', model: 'm' },
+      reviewEverySteps: 25,
+      timeoutMs: DEFAULT_ADVISOR_SETTINGS.timeoutMs,
+    })
+    expect(settings.persistedSettings().advisor).toEqual(settings.advisorSettings())
+    // Tolerant load: unreadable keys are dropped, absent block returns to defaults.
+    settings.loadPersistedSettings({
+      advisor: { enabled: 'yes', model: { provider: '', model: 'm' }, reviewEverySteps: 500, timeoutMs: 60_000, interventionMode: 'active' },
+    })
+    expect(settings.advisorSettings()).toMatchObject({
+      enabled: false,
+      reviewEverySteps: 10,
+      timeoutMs: 60_000,
+      interventionMode: 'active',
+    })
+    expect(settings.advisorSettings().model).toBeUndefined()
+    settings.loadPersistedSettings({})
+    expect(settings.advisorSettings()).toEqual(DEFAULT_ADVISOR_SETTINGS)
+  })
+})

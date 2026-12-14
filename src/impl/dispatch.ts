@@ -11,6 +11,7 @@
  */
 
 import type {
+  AcpAdvisorRpcFace,
   AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
@@ -26,6 +27,7 @@ import type { PromptContentBlock } from './image.ts'
 import {
   normalizeExposedModels, validateAgentDef, validateApprovalDeadlines, validateDelegateSettings, validateIdleReleaseMs, validateMcpServers, validatePermissionTimeoutMode, validateQuestionTimeoutMode, validateTagHalo,
 } from './validate.ts'
+import { validateAdvisorModelRef, validateAdvisorPatch } from './advisor-settings.ts'
 
 // ---- RPC surface ----
 
@@ -147,6 +149,8 @@ export interface AcpManager {
    * bridges without a restart.
    */
   setDelegateSettings?(patch: DelegateSetPayload): Promise<void>
+  /** Advisor RPC face (settings + runtime), wired by the host entry. */
+  advisor?: AcpAdvisorRpcFace
   detectAgents?(): Promise<DetectedAgentInfo[]>
   /**
    * Run this agent's verified install command (already shown to the user, who
@@ -957,6 +961,31 @@ export async function dispatchRpc(
         const patch = validateDelegateSettings(body)
         await manager.setDelegateSettings?.(patch)
         return ok({ delegate: manager.delegateSettings?.() })
+      }
+      case 'ui/advisor':
+        // Absent on an older host half: the browser hides the advisor tab/control.
+        return ok({ advisor: manager.advisor?.settings() })
+      case 'ui/advisor-set': {
+        const patch = validateAdvisorPatch(body, 'bad_payload')
+        await manager.advisor?.setSettings(patch)
+        return ok({ advisor: manager.advisor?.settings() })
+      }
+      case 'ui/advisor-models':
+        return ok({ models: (await manager.advisor?.models()) ?? [] })
+      case 'ui/advisor-model-info': {
+        const ref = validateAdvisorModelRef({ provider: body.provider, model: body.model }, 'advisorModel', 'bad_payload')
+        return ok({ info: await manager.advisor?.modelInfo(ref.provider, ref.model) })
+      }
+      case 'session/advisor': {
+        const dshSessionId = str(body, 'dshSessionId', 256)
+        return ok({ advisor: await manager.advisor?.sessionState(dshSessionId) })
+      }
+      case 'session/advisor-set': {
+        const dshSessionId = str(body, 'dshSessionId', 256)
+        if (typeof body.enabled !== 'boolean') {
+          throw new AcpError('bad_payload', 'acp: enabled must be boolean')
+        }
+        return ok({ advisor: await manager.advisor?.setSession(dshSessionId, body.enabled) })
       }
       case 'agent/set-exposed-models': {
         const agentId = str(body, 'agentId', 64)

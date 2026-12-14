@@ -1,5 +1,8 @@
 import { AcpStore, DEFAULT_KNOWN_PRESETS, type RpcCall } from '../src/client/store.ts'
 import type {
+  AcpAdvisorModelInfo,
+  AcpAdvisorModelOption,
+  AcpAdvisorSettings,
   AcpAgentDef,
   AcpApprovalDeadlines,
   AcpEvent,
@@ -137,6 +140,10 @@ export interface PanelFixtureOptions {
   /** Hold every `agent/auth-logout` answer until this promise resolves. */
   agentLogoutGate?: Promise<void>
   locale?: (zh: string, en: string) => string
+  /** Advisor settings in force; absent/null simulates an older host without the endpoint. */
+  advisor?: AcpAdvisorSettings | null
+  advisorModels?: AcpAdvisorModelOption[]
+  advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
 }
 
 export interface PanelFixture {
@@ -203,6 +210,7 @@ const EXAMPLE_CATALOGS: Record<string, AgentProbeModelsResult> = {
 export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixture {
   const definitions = new Map(structuredClone(options.agents ?? EXAMPLE_AGENTS).map(def => [def.id, def]))
   const catalogs = structuredClone({ ...EXAMPLE_CATALOGS, ...options.catalogs })
+  let advisor = options.advisor === undefined || options.advisor === null ? undefined : structuredClone(options.advisor)
   const calls: PanelRpcCall[] = []
   const pending = new Map<string, PanelPermissionRequest>()
   const pendingElicitations = new Map<string, PanelElicitationRequest>()
@@ -603,6 +611,36 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         case 'ui/skills-mcp-set':
           skillsMcpEnabled = (payload as { skillsMcpEnabled: boolean }).skillsMcpEnabled === true
           return ok({ skillsMcpEnabled })
+        case 'ui/advisor':
+          return advisor === undefined ? unsupported() : ok({ advisor })
+        case 'ui/advisor-set': {
+          if (advisor === undefined) return unsupported()
+          const patch = payload as Record<string, unknown>
+          for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'reviewEverySteps', 'interventionMode', 'timeoutMs', 'maxInterventions', 'fallbacks'] as const) {
+            if (patch[key] !== undefined) (advisor as unknown as Record<string, unknown>)[key] = structuredClone(patch[key])
+          }
+          if (patch.model !== undefined) {
+            if (patch.model === null) delete advisor.model
+            else advisor.model = structuredClone(patch.model) as AcpAdvisorSettings['model']
+          }
+          if (patch.reasoningEffort !== undefined) {
+            if (patch.reasoningEffort === null) delete advisor.reasoningEffort
+            else advisor.reasoningEffort = String(patch.reasoningEffort)
+          }
+          return ok({ advisor })
+        }
+        case 'ui/advisor-models':
+          return ok({
+            models: options.advisorModels ?? [
+              { provider: 'deepseek', model: 'deepseek-v4', name: 'DeepSeek V4' },
+              { provider: 'deepseek', model: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
+            ],
+          })
+        case 'ui/advisor-model-info': {
+          const { provider, model } = payload as { provider: string; model: string }
+          const info = options.advisorModelInfo?.[`${provider}/${model}`] ?? { efforts: ['low', 'medium', 'high'] }
+          return ok({ info })
+        }
         case 'ui/approval-deadlines':
           return options.approvalDeadlines === null ? unsupported() : ok({ deadlines: approvalDeadlines() })
         case 'ui/approval-deadlines-set': {

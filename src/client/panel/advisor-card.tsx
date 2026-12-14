@@ -1,0 +1,328 @@
+/**
+ * The advisor settings card: master switch, advisor model, ordered fallback
+ * models, reasoning effort, native composer control visibility/defaults, review
+ * cadence, intervention threshold, delivery review, timeout and per-turn cap.
+ */
+import { useEffect, useState } from 'react'
+import type { AcpStore, UiState } from '../store.ts'
+import type { AcpAdvisorModelOption, AcpAdvisorModelRef, AcpAdvisorPatch } from '../../protocol.ts'
+import {
+  ADVISOR_INTERVENTION_MODES,
+  ADVISOR_MAX_FALLBACKS,
+  ADVISOR_MAX_MAX_INTERVENTIONS,
+  ADVISOR_MAX_STEPS,
+  ADVISOR_MAX_TIMEOUT_MS,
+  ADVISOR_MIN_MAX_INTERVENTIONS,
+  ADVISOR_MIN_STEPS,
+  ADVISOR_MIN_TIMEOUT_MS,
+  advisorModelKey,
+} from '../../protocol.ts'
+
+function encodeRef(ref: AcpAdvisorModelRef): string {
+  return JSON.stringify([ref.provider, ref.model])
+}
+
+function optionLabel(option: AcpAdvisorModelOption): string {
+  return `${option.name} (${option.provider}/${option.model})`
+}
+
+function OnOff(props: { acp: AcpStore; value: boolean; label: string; onChange: (value: boolean) => void }) {
+  const { acp, value, label, onChange } = props
+  return (
+    <div className="dwa-seg" role="group" aria-label={label}>
+      {([true, false] as const).map(flag => (
+        <button
+          key={String(flag)}
+          type="button"
+          className={value === flag ? 'is-on' : ''}
+          onClick={() => { if (value !== flag) onChange(flag) }}
+        >
+          {flag ? acp.label('开启', 'On') : acp.label('关闭', 'Off')}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Draft-synced numeric input: commits on blur / Enter only when the parsed
+ * value lands inside [min, max] after multiplying by `factor`; otherwise it
+ * snaps back to the authoritative value.
+ */
+function NumberDraft(props: {
+  value: number
+  min: number
+  max: number
+  factor?: number
+  label: string
+  onCommit: (next: number) => void
+}) {
+  const { value, min, max, factor = 1, label, onCommit } = props
+  const text = (ms: number): string => String(Math.round(ms / factor))
+  const [draft, setDraft] = useState(() => text(value))
+  useEffect(() => { setDraft(text(value)) }, [value, factor])
+  const commit = (): void => {
+    const parsed = Number(draft)
+    if (draft.trim() === '' || !Number.isFinite(parsed)) { setDraft(text(value)); return }
+    const next = Math.round(parsed) * factor
+    if (next < min || next > max || next === value) { setDraft(text(value)); return }
+    onCommit(next)
+  }
+  return (
+    <input
+      className="dwa-input dwa-input-short"
+      type="number"
+      min={Math.ceil(min / factor)}
+      max={Math.floor(max / factor)}
+      step={1}
+      value={draft}
+      aria-label={label}
+      onChange={event => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={event => { if (event.key === 'Enter') commit() }}
+    />
+  )
+}
+
+export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
+  const { acp, ui } = props
+  const advisor = ui.advisor
+  const hasAdvisor = advisor !== undefined
+  const model = advisor?.model
+  useEffect(() => {
+    if (hasAdvisor) void acp.advisor.refreshModels()
+  }, [acp, hasAdvisor])
+  useEffect(() => {
+    if (model !== undefined) void acp.advisor.ensureModelInfo(model.provider, model.model)
+  }, [acp, model?.provider, model?.model])
+  const [fallbackPick, setFallbackPick] = useState('')
+  if (advisor === undefined) return null
+
+  const models = ui.advisorModels ?? []
+  const set = (patch: AcpAdvisorPatch): void => { void acp.advisor.setSettings(patch) }
+  const modelInfo = model === undefined ? undefined : ui.advisorModelInfo?.[advisorModelKey(model)]
+  const labelOf = (ref: AcpAdvisorModelRef): string => {
+    const found = models.find(option => option.provider === ref.provider && option.model === ref.model)
+    return found === undefined ? `${ref.provider}/${ref.model}` : optionLabel(found)
+  }
+  const primaryOptions = [...models]
+  if (model !== undefined && !primaryOptions.some(option => option.provider === model.provider && option.model === model.model)) {
+    primaryOptions.unshift({ provider: model.provider, model: model.model, name: `${model.provider}/${model.model}` })
+  }
+  const usedKeys = new Set<string>([
+    ...(model === undefined ? [] : [advisorModelKey(model)]),
+    ...advisor.fallbacks.map(ref => advisorModelKey(ref)),
+  ])
+  const addOptions = models.filter(option => !usedKeys.has(advisorModelKey({ provider: option.provider, model: option.model })))
+  const efforts = modelInfo?.efforts ?? []
+  const effortValue = advisor.reasoningEffort ?? ''
+  const effortChoices = effortValue !== '' && !efforts.includes(effortValue) ? [...efforts, effortValue] : [...efforts]
+
+  const moveFallback = (index: number, delta: number): void => {
+    const target = index + delta
+    if (target < 0 || target >= advisor.fallbacks.length) return
+    const next = advisor.fallbacks.map(ref => ({ ...ref }))
+    const [moved] = next.splice(index, 1)
+    next.splice(target, 0, moved)
+    set({ fallbacks: next })
+  }
+  const removeFallback = (index: number): void => {
+    set({ fallbacks: advisor.fallbacks.filter((_, i) => i !== index).map(ref => ({ ...ref })) })
+  }
+  const addFallback = (): void => {
+    if (fallbackPick === '') return
+    const picked = addOptions.find(option => encodeRef(option) === fallbackPick)
+    if (picked === undefined) return
+    set({ fallbacks: [...advisor.fallbacks.map(ref => ({ ...ref })), { provider: picked.provider, model: picked.model }] })
+    setFallbackPick('')
+  }
+
+  return (
+    <section className="dwa-section" aria-label={acp.label('顾问', 'Advisor')}>
+      <div className="dwa-section-heading">
+        <div>
+          <h3 className="dwa-section-title">{acp.label('顾问', 'Advisor')}</h3>
+          <p className="dwa-section-copy">
+            {acp.label('由另一个模型按节奏审阅对话；通过时静默，发现问题才介入。', 'A second model reviews the conversation on a cadence — silent when all is well, heard only when something is wrong.')}
+          </p>
+        </div>
+      </div>
+      <div className="dwa-preferences">
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('启用顾问', 'Enable advisor')}</div>
+            <div className="dwa-preference-copy">{acp.label('总开关；关闭后任何会话都不审阅。', 'Master switch; off means no conversation is reviewed.')}</div>
+          </div>
+          <OnOff acp={acp} value={advisor.enabled} label={acp.label('启用顾问', 'Enable advisor')} onChange={value => set({ enabled: value })} />
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('顾问模型', 'Advisor model')}</div>
+            <div className="dwa-preference-copy">{acp.label('未选择时不审阅；调用不携带任何工具。', 'No review runs until a model is selected; the call carries no tools.')}</div>
+          </div>
+          <select
+            className="dwa-select"
+            aria-label={acp.label('顾问模型', 'Advisor model')}
+            value={model === undefined ? '' : encodeRef(model)}
+            onChange={event => {
+              const raw = event.target.value
+              if (raw === '') { set({ model: null }); return }
+              const picked = primaryOptions.find(option => encodeRef(option) === raw)
+              if (picked !== undefined) set({ model: { provider: picked.provider, model: picked.model } })
+            }}
+          >
+            <option value="">{acp.label('未选择', 'Not selected')}</option>
+            {primaryOptions.map(option => (
+              <option key={advisorModelKey({ provider: option.provider, model: option.model })} value={encodeRef(option)}>
+                {optionLabel(option)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('推理强度', 'Reasoning effort')}</div>
+            <div className="dwa-preference-copy">{acp.label('留空跟随模型默认；不支持的等级自动降级。', 'Blank follows the model default; unsupported levels fall back automatically.')}</div>
+          </div>
+          <select
+            className="dwa-select"
+            aria-label={acp.label('推理强度', 'Reasoning effort')}
+            value={effortValue}
+            disabled={model === undefined}
+            onChange={event => {
+              const raw = event.target.value
+              set({ reasoningEffort: raw === '' ? null : raw })
+            }}
+          >
+            <option value="">{acp.label('跟随模型默认', 'Follow model default')}</option>
+            {effortChoices.map(effort => (
+              <option key={effort} value={effort}>{effort}</option>
+            ))}
+          </select>
+        </div>
+        <div className="dwa-preference-row" style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
+          <div>
+            <div className="dwa-preference-label">{acp.label('兜底顾问模型', 'Fallback advisor models')}</div>
+            <div className="dwa-preference-copy">{acp.label('按顺序尝试；成功后锁定到会话结束。', 'Tried in order; the first success is locked for the rest of the session.')}</div>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+            {advisor.fallbacks.length === 0 && (
+              <span className="dwa-hint">{acp.label('未设置兜底模型。', 'No fallback models.')}</span>
+            )}
+            {advisor.fallbacks.map((ref, index) => (
+              <div key={encodeRef(ref)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{labelOf(ref)}</span>
+                <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === 0} aria-label={acp.label('上移', 'Move up')} onClick={() => moveFallback(index, -1)}>↑</button>
+                <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === advisor.fallbacks.length - 1} aria-label={acp.label('下移', 'Move down')} onClick={() => moveFallback(index, 1)}>↓</button>
+                <button type="button" className="dwa-btn dwa-btn-quiet" aria-label={acp.label('移除', 'Remove')} onClick={() => removeFallback(index)}>✕</button>
+              </div>
+            ))}
+            {advisor.fallbacks.length < ADVISOR_MAX_FALLBACKS && addOptions.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <select
+                  className="dwa-select"
+                  aria-label={acp.label('添加兜底模型', 'Add fallback model')}
+                  value={fallbackPick}
+                  onChange={event => setFallbackPick(event.target.value)}
+                >
+                  <option value="">{acp.label('选择要添加的模型', 'Pick a model to add')}</option>
+                  {addOptions.map(option => (
+                    <option key={advisorModelKey({ provider: option.provider, model: option.model })} value={encodeRef(option)}>
+                      {optionLabel(option)}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="dwa-btn" disabled={fallbackPick === ''} onClick={addFallback}>
+                  {acp.label('添加', 'Add')}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('原生会话显示顾问控件', 'Show advisor control in native conversations')}</div>
+            <div className="dwa-preference-copy">{acp.label('关闭后输入栏不再出现顾问开关。', 'Off hides the advisor switch from native composers.')}</div>
+          </div>
+          <OnOff acp={acp} value={advisor.showNativeControl} label={acp.label('原生会话显示顾问控件', 'Show advisor control in native conversations')} onChange={value => set({ showNativeControl: value })} />
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('原生会话默认启用顾问', 'Advisor on by default in native conversations')}</div>
+            <div className="dwa-preference-copy">{acp.label('会话没有单独记录时采用该默认值。', 'Used when a conversation has no explicit record.')}</div>
+          </div>
+          <OnOff acp={acp} value={advisor.nativeDefaultEnabled} label={acp.label('原生会话默认启用顾问', 'Advisor on by default in native conversations')} onChange={value => set({ nativeDefaultEnabled: value })} />
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('审阅间隔（模型步）', 'Review every N model steps')}</div>
+            <div className="dwa-preference-copy">{acp.label(`每完成 N 个模型步审阅一次（${String(ADVISOR_MIN_STEPS)}–${String(ADVISOR_MAX_STEPS)}）。`, `One review every N completed model steps (${String(ADVISOR_MIN_STEPS)}–${String(ADVISOR_MAX_STEPS)}).`)}</div>
+          </div>
+          <NumberDraft
+            value={advisor.reviewEverySteps}
+            min={ADVISOR_MIN_STEPS}
+            max={ADVISOR_MAX_STEPS}
+            label={acp.label('审阅间隔（模型步）', 'Review every N model steps')}
+            onCommit={next => set({ reviewEverySteps: next })}
+          />
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('介入方式', 'Intervention threshold')}</div>
+            <div className="dwa-preference-copy">
+              {advisor.interventionMode === 'strict'
+                ? acp.label('严格：只在六种明确问题时介入。', 'Strict: speaks only on the six clear problems.')
+                : acp.label('积极：还可指出风格、效率与可简化之处。', 'Active: also flags style, efficiency and avoidable complexity.')}
+            </div>
+          </div>
+          <div className="dwa-seg" role="group" aria-label={acp.label('介入方式', 'Intervention threshold')}>
+            {ADVISOR_INTERVENTION_MODES.map(mode => (
+              <button
+                key={mode}
+                type="button"
+                className={advisor.interventionMode === mode ? 'is-on' : ''}
+                onClick={() => { if (advisor.interventionMode !== mode) set({ interventionMode: mode }) }}
+              >
+                {mode === 'strict' ? acp.label('严格', 'Strict') : acp.label('积极', 'Active')}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('交付前审阅', 'Delivery-time review')}</div>
+            <div className="dwa-preference-copy">{acp.label('回合结束前再确认最终回复。', 'Check the final reply before the turn closes.')}</div>
+          </div>
+          <OnOff acp={acp} value={advisor.deliveryReview} label={acp.label('交付前审阅', 'Delivery-time review')} onChange={value => set({ deliveryReview: value })} />
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('单次审阅超时（秒）', 'Review timeout (seconds)')}</div>
+            <div className="dwa-preference-copy">{acp.label('超时立即放弃本次审阅，不重试。', 'Abandon the review when this elapses; no retry.')}</div>
+          </div>
+          <NumberDraft
+            value={advisor.timeoutMs}
+            min={ADVISOR_MIN_TIMEOUT_MS}
+            max={ADVISOR_MAX_TIMEOUT_MS}
+            factor={1000}
+            label={acp.label('单次审阅超时（秒）', 'Review timeout (seconds)')}
+            onCommit={next => set({ timeoutMs: next })}
+          />
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('单回合介入上限', 'Interventions per turn')}</div>
+            <div className="dwa-preference-copy">{acp.label(`达到上限后本回合不再审阅（${String(ADVISOR_MIN_MAX_INTERVENTIONS)}–${String(ADVISOR_MAX_MAX_INTERVENTIONS)}）。`, `No further reviews after this many interventions (${String(ADVISOR_MIN_MAX_INTERVENTIONS)}–${String(ADVISOR_MAX_MAX_INTERVENTIONS)}).`)}</div>
+          </div>
+          <NumberDraft
+            value={advisor.maxInterventions}
+            min={ADVISOR_MIN_MAX_INTERVENTIONS}
+            max={ADVISOR_MAX_MAX_INTERVENTIONS}
+            label={acp.label('单回合介入上限', 'Interventions per turn')}
+            onCommit={next => set({ maxInterventions: next })}
+          />
+        </div>
+      </div>
+    </section>
+  )
+}

@@ -591,6 +591,8 @@ const STYLE = `
 .dwa-log-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; font-size: var(--ntr-font-sm); border-top: var(--ntr-line); min-width: 0; }
 .dwa-log-row:first-child { border-top: 0; }
 .dwa-log-row.is-error { background: var(--dsw-alias-state-error-tertiary, #fef2f2); }
+.dwa-log-row.is-quiet { opacity: 0.78; }
+.dwa-advisor-fields { flex-basis: 100%; margin-left: 0; overflow-wrap: anywhere; }
 .dwa-log-time { color: var(--ntr-muted); white-space: nowrap; }
 .dwa-log-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dwa-log-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ntr-danger); display: inline-block; margin-left: 6px; }

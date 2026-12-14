@@ -73,6 +73,8 @@
 - 显式取消在全局浮层静默，只有设置表单与日志里有提示。
 - 同一帧多个成功只留一条成功行；超过 3 个只点名前 3。
 
+- **「顾问」页签与运行日志（D14 / D17 / R5）**：`ui.advisor !== undefined` 才渲染页签「顾问」（旧宿主隐藏）；`AdvisorCard`（`src/client/panel/advisor-card.tsx`）一页覆盖主开关、顾问模型（`ui/advisor-models`）、推理强度（选中模型的 `ui/advisor-model-info.efforts`，留空 = 跟随模型默认）、有序兜底列表（↑ ↓ ✕ + 添加，≤8）、原生会话显示控件 / 默认启用、审阅间隔（模型步 3–50）、介入方式（严格 / 积极）、交付前审阅、单次超时（秒）、单回合介入上限（1–20）；写经 `acp.advisor.setSettings`（先乐观、宿主回包为权威，失败回滚并进页头 notice）。**日志分区**：`AcpLogEntry` 增可选 `quiet` 与 `advisor`（`outcome / durationMs / inputTokens / outputTokens / provider / model / detail`）；`LogService.patch` 对 `quiet === true` 不递增 `logUnread`，行加 `is-quiet`；有 `advisor` 的行在正文后追加字段摘要（outcome · durationMs · provider/model · in→out tok）。
+
 ## 9. 双语文案与语言切换
 
 - 调用点一律写 `label(zh, en)` 对（`AcpStore.label`，实例绑定，可安全交给 memo 行）；运行时经宿主 `ctx.locale.resolveText({ zh, en })` 解析当前语言。`locale` 服务按 `ctx.get` 结构化读取（`LocaleFace`），缺失时回落到 `navigator.language`（`browserPrefersZh`）——不允许因此加载失败。

@@ -244,6 +244,56 @@ export {
   subagentToolCallId,
 } from './subagent-records.ts'
 
+// ---- Advisor mode (pure half) ----
+
+export type { AdvisorVerdict } from './impl/advisor-verdict.ts'
+export { ADVISOR_NO_CONCERNS, parseAdvisorVerdict, stripAdvisorMarkers } from './impl/advisor-verdict.ts'
+
+export {
+  parsePersistedAdvisor,
+  resolveAdvisorEffort,
+  validateAdvisorModelRef,
+  validateAdvisorPatch,
+} from './impl/advisor-settings.ts'
+
+export type { AdvisorRelayMessage, AdvisorReviewKind } from './impl/advisor-prompt.ts'
+export {
+  ADVISOR_SOURCE_FORM,
+  ADVISOR_SOURCE_KIND,
+  advisorRelayPreamble,
+  advisorReviewNote,
+  advisorSystemPrompt,
+  buildAdvisorRelayMessage,
+  buildAdvisorRelayText,
+  escapeAdvisorAdvice,
+} from './impl/advisor-prompt.ts'
+
+export type {
+  AdvisorBlockLike,
+  AdvisorDiffParts,
+  AdvisorMessageLike,
+  AdvisorMessageSourceLike,
+  AdvisorTranscriptInput,
+  AdvisorTranscriptResult,
+} from './impl/advisor-transcript.ts'
+export {
+  ADVISOR_DEFAULT_CONTEXT_WINDOW,
+  ADVISOR_DIFF_MAX_CHARS,
+  ADVISOR_IMAGE_OMITTED,
+  ADVISOR_IMAGE_TOKEN_ESTIMATE,
+  ADVISOR_OMITTED_MARKER,
+  ADVISOR_OUTPUT_RESERVE_TOKENS,
+  ADVISOR_SAFETY_MIN_TOKENS,
+  ADVISOR_SAFETY_RATIO,
+  ADVISOR_TOOL_RESULT_MAX_CHARS,
+  ADVISOR_TRANSCRIPT_INTRO,
+  advisorContextBudgetTokens,
+  buildAdvisorTranscript,
+  escapeAdvisorTranscriptText,
+  estimateAdvisorTokens,
+  formatAdvisorWorkspaceDiff,
+} from './impl/advisor-transcript.ts'
+
 // ---- Runtime: transcript, event hub, permission ledger ----
 
 export type { PendingPermission } from './impl/runtime.ts'

@@ -70,6 +70,12 @@
 
 **local child 的选择校验复用同一活选项纪律，但优先级多一层持久化 pick**：`SubagentRouteBinder.choicesFor` 按「显式 label > child chat pick > live delegate defaults」合并，`patchChatChoice` 一次写入；`SessionBootService` 先 `applyChatChoice`，`initializeSession` 再于 claim turn 前校验。显式 model/mode 失效 fatal 且不发 prompt（agent 完全不发布 modes 也视为 mode 失效）；非显式 model 失效清 pick 后软降级；effort 失效永不 fatal。初始化失败时 provisional lock 必须回滚。校验依据仍是当前 `session/new` / `session/load` 的 `configOptions` 与 `modes`，不是 model catalog。
 
+### 顾问模式（`ui/advisor*` / `session/advisor*` / 瞬态帧）
+
+- **`ui/advisor`（读）**：回 `{ advisor?: AcpAdvisorSettings }`（契约在 `src/protocol/advisor.ts`）；旧宿主没有此端点时 `advisor` 为 `undefined`，浏览器据此隐藏「顾问」页签与 composer 控件。**`ui/advisor-set`（写）**：`validateAdvisorPatch` 校验 patch（未知键丢弃，越界 / 错型 `bad_payload`），`SettingsService.setAdvisorSettings` 合并覆盖后严格落盘（失败回滚并抛错），回同一份权威 `{ advisor }`。**`ui/advisor-models`**：经宿主 `llm.listProviders()` / `listModels()` 列出原生可选模型（**排除 `acp` provider**——阶段 1 只做原生模型顾问），回 `{ models }`。**`ui/advisor-model-info`**：`{ provider, model }` → `{ info?: { efforts, defaultEffort?, contextWindow?, inputModalities? } }`（`resolveModelInfo` 失败回 `info: undefined`，供设置页推理强度下拉）。
+- **`session/advisor` / `session/advisor-set`**：按 `dshSessionId` 查 / 写本会话顾问开关。答 `{ advisor?: AcpAdvisorSessionState }`：`eligible`（根原生会话：`origin !== 'subagent'`、`delegationDepth` 缺省或 0、preset 不是 `acp`）、`visible`（`eligible && showNativeControl`）、`enabled`（会话记录 ?? `nativeDefaultEnabled`）、`configured`（已选主顾问模型）、可选 `recorded`。写经 `appendAdvisorSessionRecord`；会话不在 `ctx.sessions` 抛 `session_missing`，非根 / 非原生抛 `advisor_unavailable`，记录写不进抛 `persist_failed`。
+- **SSE 瞬态帧**：`advisor/reviewing { active, startedAt? }`（审阅开始 / 结束，全局浮层 D13 读它；多会话并发取最早 `startedAt`，最后一个结束才 `active: false`）；`advisor/notice { kind: 'chain_failed', at }`（兜底链全失败时全局浮层瞬态提示 D18）。**`agent/notice` 增补可选字段**：`quiet?: true`（进设置页日志但不递增未读圆点，R5）与 `advisor?: AcpAdvisorCallLog`（`outcome / durationMs / inputTokens? / outputTokens? / provider? / model? / detail?`，设置页日志按字段渲染，D17）。
+
 ## 2. 进程死亡 ≠ 会话销毁
 
 本节的会话生命周期（阶段 5，`src/bridge/session-lifecycle.ts` · `SessionLifecycle`）同样把状态收敛成单一显式判别字段，适用 [state.md · 状态表示纪律](./state.md) 的正向要求与严禁清单。

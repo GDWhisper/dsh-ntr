@@ -1,0 +1,118 @@
+/**
+ * Global transient advisor overlay (`shell.overlay`): the "advisor reviewing"
+ * indicator and the full-chain-failure notice.
+ *
+ * Purely transient (D3 / D4 / D13): nothing here writes a persistent message.
+ * The elapsed second appears only after 15 s and the ceiling hint after 35 s so
+ * short reviews never flash a timer (D13).
+ */
+
+import { useEffect, useState } from 'react'
+import { ensureAcpStyle, useUi } from './acp-ui.tsx'
+import type { AcpStore } from './store.ts'
+
+export const ADVISOR_ELAPSED_VISIBLE_MS = 15_000
+export const ADVISOR_CEILING_HINT_MS = 35_000
+export const ADVISOR_NOTICE_VISIBLE_MS = 8_000
+
+export interface AdvisorOverlayCopy {
+  title: string
+  elapsed?: string
+  detail?: string
+}
+
+/** Pure copy builder for the reviewing indicator (exported for tests). */
+export function advisorOverlayCopy(
+  elapsedMs: number,
+  timeoutMs: number,
+  label: (zh: string, en: string) => string,
+): AdvisorOverlayCopy {
+  const title = label('顾问审阅中…', 'Advisor reviewing…')
+  if (!Number.isFinite(elapsedMs) || elapsedMs < ADVISOR_ELAPSED_VISIBLE_MS) return { title }
+  const seconds = Math.max(0, Math.floor(elapsedMs / 1000))
+  const elapsed = label(`${String(seconds)}s`, `${String(seconds)}s`)
+  if (elapsedMs < ADVISOR_CEILING_HINT_MS) return { title, elapsed }
+  const limit = Math.max(1, Math.round(timeoutMs / 1000))
+  return {
+    title,
+    elapsed,
+    detail: label(
+      `已等待 ${String(seconds)}s（上限 ${String(limit)}s），停止本轮对话可中止审阅。`,
+      `Waiting ${String(seconds)}s (limit ${String(limit)}s). Stop the turn to interrupt.`,
+    ),
+  }
+}
+
+export function AdvisorReviewOverlay({ acp }: { acp: AcpStore }) {
+  ensureAcpStyle()
+  const ui = useUi(acp)
+  const review = ui.advisorReview
+  const notice = ui.advisorNotice
+  const active = review !== undefined && review.active === true
+  const startedAt = review?.startedAt
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!active) return
+    setNow(Date.now())
+    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [active, startedAt])
+
+  const noticeAt = notice?.at
+  useEffect(() => {
+    if (noticeAt === undefined) return
+    const timer = setTimeout(() => { acp.advisor.dismissNotice(noticeAt) }, ADVISOR_NOTICE_VISIBLE_MS)
+    return () => { clearTimeout(timer) }
+  }, [noticeAt, acp])
+
+  if (!active && notice === undefined) return null
+  const elapsedMs = active && startedAt !== undefined ? Math.max(0, now - startedAt) : 0
+  const copy = advisorOverlayCopy(elapsedMs, ui.advisor?.timeoutMs ?? 300_000, (zh, en) => acp.label(zh, en))
+
+  return (
+    <div
+      className="ntr-save-guard-stack"
+      style={{
+        position: 'fixed',
+        top: 16,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: 1000,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        pointerEvents: 'none',
+        maxWidth: 'min(420px, calc(100vw - 40px))',
+      }}
+    >
+      {active && (
+        <div
+          className="ntr-save-guard-toast ntr-advisor-toast"
+          role="status"
+          aria-live="polite"
+          aria-label={acp.label('顾问审阅状态', 'Advisor review status')}
+        >
+          <div className="ntr-save-guard-title">
+            {copy.title}
+            {copy.elapsed !== undefined && <span className="ntr-advisor-elapsed">{` ${copy.elapsed}`}</span>}
+          </div>
+          {copy.detail !== undefined && <div className="ntr-save-guard-body">{copy.detail}</div>}
+        </div>
+      )}
+      {notice !== undefined && (
+        <div
+          className="ntr-save-guard-toast is-error ntr-advisor-toast"
+          role="alert"
+          aria-live="assertive"
+          aria-label={acp.label('顾问审阅失败', 'Advisor review failed')}
+        >
+          <div className="ntr-save-guard-title">{acp.label('顾问审阅失败', 'Advisor review failed')}</div>
+          <div className="ntr-save-guard-body">
+            {acp.label('候选顾问模型都不可用，本轮未审阅。', 'No candidate advisor model was available; this turn was not reviewed.')}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -187,6 +187,46 @@ export type {
   AcpDelegateErrorOutput,
 } from './protocol/delegate.ts'
 
+// ---- Advisor mode (native session × native model advisor) ----
+
+export type {
+  AcpAdvisorCallLog,
+  AcpAdvisorInterventionMode,
+  AcpAdvisorModelInfo,
+  AcpAdvisorModelInfoPayload,
+  AcpAdvisorModelInfoResult,
+  AcpAdvisorModelOption,
+  AcpAdvisorModelRef,
+  AcpAdvisorModelsResult,
+  AcpAdvisorOutcome,
+  AcpAdvisorPatch,
+  AcpAdvisorResult,
+  AcpAdvisorRpcFace,
+  AcpAdvisorSessionResult,
+  AcpAdvisorSessionSetPayload,
+  AcpAdvisorSessionState,
+  AcpAdvisorSetPayload,
+  AcpAdvisorSettings,
+} from './protocol/advisor.ts'
+export {
+  ADVISOR_DEFAULT_DELIVERY_REVIEW,
+  ADVISOR_DEFAULT_MAX_INTERVENTIONS,
+  ADVISOR_DEFAULT_NATIVE_ENABLED,
+  ADVISOR_DEFAULT_SHOW_CONTROL,
+  ADVISOR_DEFAULT_TIMEOUT_MS,
+  ADVISOR_INTERVENTION_MODES,
+  ADVISOR_MAX_FALLBACKS,
+  ADVISOR_MAX_MAX_INTERVENTIONS,
+  ADVISOR_MAX_STEPS,
+  ADVISOR_MAX_TIMEOUT_MS,
+  ADVISOR_MIN_MAX_INTERVENTIONS,
+  ADVISOR_MIN_STEPS,
+  ADVISOR_MIN_TIMEOUT_MS,
+  DEFAULT_ADVISOR_SETTINGS,
+  DEFAULT_ADVISOR_STEPS,
+  advisorModelKey,
+} from './protocol/advisor.ts'
+
 export type {
   AcpApprovalDeadlines,
   AcpAutoDefaultAnswer,
