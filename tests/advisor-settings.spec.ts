@@ -31,11 +31,12 @@ describe('advisor settings (settings layer)', () => {
     const { host, calls } = fakeHost()
     const settings = new SettingsService(host)
     expect(settings.advisorSettings()).toEqual(DEFAULT_ADVISOR_SETTINGS)
-    await settings.setAdvisorSettings({ enabled: true, model: { provider: 'p', model: 'm' }, reviewEverySteps: 12 })
+    await settings.setAdvisorSettings({ enabled: true, model: { provider: 'p', model: 'm' }, reviewEverySteps: 12, reviewEveryToolCalls: 14 })
     expect(settings.advisorSettings()).toMatchObject({
       enabled: true,
       model: { provider: 'p', model: 'm' },
       reviewEverySteps: 12,
+      reviewEveryToolCalls: 14,
       timeoutMs: 300_000,
       deliveryReview: true,
       interventionMode: 'strict',
@@ -78,11 +79,12 @@ describe('advisor settings (settings layer)', () => {
     const { host } = fakeHost()
     const settings = new SettingsService(host)
     expect(settings.persistedSettings()).not.toHaveProperty('advisor')
-    settings.loadPersistedSettings({ advisor: { enabled: true, model: { provider: 'p', model: 'm' }, reviewEverySteps: 25 } })
+    settings.loadPersistedSettings({ advisor: { enabled: true, model: { provider: 'p', model: 'm' }, reviewEverySteps: 25, reviewEveryToolCalls: 15 } })
     expect(settings.advisorSettings()).toMatchObject({
       enabled: true,
       model: { provider: 'p', model: 'm' },
       reviewEverySteps: 25,
+      reviewEveryToolCalls: 15,
       timeoutMs: DEFAULT_ADVISOR_SETTINGS.timeoutMs,
     })
     expect(settings.persistedSettings().advisor).toEqual(settings.advisorSettings())

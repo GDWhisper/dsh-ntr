@@ -38,6 +38,7 @@ import type { SegmentFinishReason, SegmentState, TurnSettle } from './turn-segme
 import { AmbientWaitService } from './ambient-wait.ts'
 import { BackgroundHoldService } from './background-hold.ts'
 import { TurnBurstMeter } from './turn-burst.ts'
+import { commitNtrAdvisorTail, notifyNtrAdvisorToolCompleted, resetNtrAdvisorTail } from './advisor-ntr.ts'
 export {
   KNOWN_TOOL_CALL_MAX,
   RETIRED_AMBIENT_RECENT_MIN_MS,
@@ -96,6 +97,7 @@ export class TurnStreamController {
   private closedTurn = false
   private disposed = false
   private readonly seenCalls = new Set<string>()
+  private readonly completedToolCalls = new Set<string>()
   private readonly announcedKinds = new Map<string, string>()
   /** Narrative lines (permission asks) that arrived while no segment was open. */
   private readonly pendingProse: string[] = []
@@ -235,6 +237,7 @@ export class TurnStreamController {
       noteBurst: (outputTokens, burstMs) => this.manager.noteSessionBurst(session, outputTokens, burstMs),
     }, session.transcript.head)
     this.unsubscribe = hub.subscribe(event => this.onEvent(event))
+    resetNtrAdvisorTail(session, this.cursorSeq)
   }
 
   private readonly unsubscribe: () => void
@@ -269,6 +272,9 @@ export class TurnStreamController {
    * consuming it, so the next segment replays it again.
    */
   startSegment(): SegmentState {
+    // The host has committed the previous step's assistant message before it
+    // starts the next driver step; advance the NTR advisor tail cursor past it.
+    commitNtrAdvisorTail(this.session, this.cursorSeq)
     // A step opening on an already settled turn (the response landed a tick
     // ago and the tail drain is still scheduled) closes that turn FIRST: the
     // step must read a settled controller and the session must not stay
@@ -1235,6 +1241,13 @@ export class TurnStreamController {
       }
       const snapshot = acpToolCallFromUpdate(update)
       if (snapshot === undefined) return true
+      const activeSameCall = seg.activeType === 'tool-call' && seg.activeToolCall?.callId === snapshot.callId
+      const bareStatusOnly = kind === 'tool_call_update' && snapshot.name === '' && snapshot.argsRaw === ''
+      if (bareStatusOnly && !this.seenCalls.has(snapshot.callId) && !activeSameCall) return true
+      if (isFinalToolCallStatus(update.status) && !this.completedToolCalls.has(snapshot.callId)) {
+        this.completedToolCalls.add(snapshot.callId)
+        notifyNtrAdvisorToolCompleted(this.manager, this.session)
+      }
       if (seg.activeType === 'tool-call' && seg.activeToolCall?.callId === snapshot.callId) {
         const deltas = acpToolCallDelta(seg.activeToolCall, update)
         // An early-settled block is already sealed on the host side: never emit

@@ -13,6 +13,13 @@ import type { AcpAdvisorInterventionMode } from '../protocol.ts'
 export const ADVISOR_SOURCE_KIND = 'dsh-ntr'
 export const ADVISOR_SOURCE_FORM = 'relay'
 
+/** Whether a message source is the advisor relay shape (R4). */
+export function isAdvisorRelaySource(source: unknown): boolean {
+  if (source === null || typeof source !== 'object') return false
+  const row = source as { kind?: unknown; form?: unknown }
+  return row.kind === ADVISOR_SOURCE_KIND && row.form === ADVISOR_SOURCE_FORM
+}
+
 export type AdvisorReviewKind = 'mid' | 'final'
 
 const SHARED_RULES = [

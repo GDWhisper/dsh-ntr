@@ -15,6 +15,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BACKGROUND_REPORT_FORM, BACKGROUND_REPORT_SOURCE, localChildRegistry, rememberLocalChild } from '../src/bridge.ts'
+import { ADVISOR_SOURCE_FORM, ADVISOR_SOURCE_KIND } from '../src/impl.ts'
 
 function guardCtx(services: Record<string, unknown> = {}) {
   const listeners = new Map<string, { listener: (payload: any, next: any) => any }>()
@@ -154,6 +155,22 @@ describe('acp-guard pre-step source filtering', () => {
     }
     const decision = await preStep({ messages: [], turn: 3, step: 1 }, nextWith([wake]))
     expect(decision).toEqual({ kind: 'enter', messages: [wake] })
+  })
+
+  it('keeps the advisor relay message and drops a relay-shaped non-user row', async () => {
+    const preStep = await mountGuard()
+    const relay = {
+      role: 'user',
+      source: { kind: ADVISOR_SOURCE_KIND, form: ADVISOR_SOURCE_FORM },
+      content: [{ type: 'text', text: '<advisor-review>advice</advisor-review>' }],
+    }
+    const assistantRelay = {
+      role: 'assistant',
+      source: { kind: ADVISOR_SOURCE_KIND, form: ADVISOR_SOURCE_FORM },
+      content: [{ type: 'text', text: 'not the plugin relay' }],
+    }
+    const decision = await preStep({ messages: [], turn: 3, step: 1 }, nextWith([relay, assistantRelay]))
+    expect(decision).toEqual({ kind: 'enter', messages: [relay] })
   })
 
   it('drops a notice whose form is not the wake form', async () => {

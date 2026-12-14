@@ -629,7 +629,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         case 'ui/advisor-set': {
           if (advisor === undefined) return unsupported()
           const patch = payload as Record<string, unknown>
-          for (const key of ['enabled', 'channel', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'reviewEverySteps', 'interventionMode', 'timeoutMs', 'maxInterventions', 'fallbacks', 'acpFallbacks'] as const) {
+          for (const key of ['enabled', 'channel', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'reviewEverySteps', 'reviewEveryToolCalls', 'interventionMode', 'timeoutMs', 'maxInterventions', 'fallbacks', 'acpFallbacks'] as const) {
             if (patch[key] !== undefined) (advisor as unknown as Record<string, unknown>)[key] = structuredClone(patch[key])
           }
           if (patch.model !== undefined) {

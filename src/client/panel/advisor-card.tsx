@@ -13,9 +13,11 @@ import {
   ADVISOR_MAX_MAX_INTERVENTIONS,
   ADVISOR_MAX_STEPS,
   ADVISOR_MAX_TIMEOUT_MS,
+  ADVISOR_MAX_TOOL_CALLS,
   ADVISOR_MIN_MAX_INTERVENTIONS,
   ADVISOR_MIN_STEPS,
   ADVISOR_MIN_TIMEOUT_MS,
+  ADVISOR_MIN_TOOL_CALLS,
   advisorModelKey,
 } from '../../protocol.ts'
 import { AdvisorAcpFields } from './advisor-acp-fields.tsx'
@@ -278,10 +280,10 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
         </div>
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('原生会话默认启用顾问', 'Advisor on by default in native conversations')}</div>
-            <div className="dwa-preference-copy">{acp.label('会话没有单独记录时采用该默认值。', 'Used when a conversation has no explicit record.')}</div>
+            <div className="dwa-preference-label">{acp.label('默认启用顾问', 'Advisor on by default')}</div>
+            <div className="dwa-preference-copy">{acp.label('会话没有单独记录时采用该默认值（原生与 NTR 会话均适用）。', 'Used when a conversation has no explicit record (native and NTR).')}</div>
           </div>
-          <OnOff acp={acp} value={advisor.nativeDefaultEnabled} label={acp.label('原生会话默认启用顾问', 'Advisor on by default in native conversations')} onChange={value => set({ nativeDefaultEnabled: value })} />
+          <OnOff acp={acp} value={advisor.nativeDefaultEnabled} label={acp.label('默认启用顾问', 'Advisor on by default')} onChange={value => set({ nativeDefaultEnabled: value })} />
         </div>
         <div className="dwa-preference-row">
           <div>
@@ -294,6 +296,19 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
             max={ADVISOR_MAX_STEPS}
             label={acp.label('审阅间隔（模型步）', 'Review every N model steps')}
             onCommit={next => set({ reviewEverySteps: next })}
+          />
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('审阅间隔（工具调用）', 'Review every N tool calls')}</div>
+            <div className="dwa-preference-copy">{acp.label(`NTR 会话每完成 N 次工具调用审阅一次（${String(ADVISOR_MIN_TOOL_CALLS)}–${String(ADVISOR_MAX_TOOL_CALLS)}）。`, `One review every N completed tool calls in NTR conversations (${String(ADVISOR_MIN_TOOL_CALLS)}–${String(ADVISOR_MAX_TOOL_CALLS)}).`)}</div>
+          </div>
+          <NumberDraft
+            value={advisor.reviewEveryToolCalls}
+            min={ADVISOR_MIN_TOOL_CALLS}
+            max={ADVISOR_MAX_TOOL_CALLS}
+            label={acp.label('审阅间隔（工具调用）', 'Review every N tool calls')}
+            onCommit={next => set({ reviewEveryToolCalls: next })}
           />
         </div>
         <div className="dwa-preference-row">

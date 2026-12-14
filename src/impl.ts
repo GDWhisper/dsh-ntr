@@ -269,6 +269,7 @@ export {
   buildAdvisorRelayMessage,
   buildAdvisorRelayText,
   escapeAdvisorAdvice,
+  isAdvisorRelaySource,
 } from './impl/advisor-prompt.ts'
 
 export {

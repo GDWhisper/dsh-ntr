@@ -42,6 +42,11 @@ export const ADVISOR_MIN_STEPS = 3
 export const ADVISOR_MAX_STEPS = 50
 export const DEFAULT_ADVISOR_STEPS = 10
 
+/** NTR review cadence bounds: completed filtered TOOL calls, not model steps (D9). */
+export const ADVISOR_MIN_TOOL_CALLS = 3
+export const ADVISOR_MAX_TOOL_CALLS = 50
+export const DEFAULT_ADVISOR_TOOL_CALLS = 10
+
 /** Per-review hard timeout (D12). */
 export const ADVISOR_DEFAULT_TIMEOUT_MS = 300_000
 export const ADVISOR_MIN_TIMEOUT_MS = 5_000
@@ -83,6 +88,8 @@ export interface AcpAdvisorSettings {
   nativeDefaultEnabled: boolean
   /** Review every N completed model steps (D9). */
   reviewEverySteps: number
+  /** Review every N completed tool calls in NTR conversations (D9). */
+  reviewEveryToolCalls: number
   /** Strict (default) or active intervention threshold (D11). */
   interventionMode: AcpAdvisorInterventionMode
   /** Run the delivery-time review in `agent/turn-stopping` (D15). */
@@ -101,6 +108,7 @@ export const DEFAULT_ADVISOR_SETTINGS: AcpAdvisorSettings = {
   showNativeControl: ADVISOR_DEFAULT_SHOW_CONTROL,
   nativeDefaultEnabled: ADVISOR_DEFAULT_NATIVE_ENABLED,
   reviewEverySteps: DEFAULT_ADVISOR_STEPS,
+  reviewEveryToolCalls: DEFAULT_ADVISOR_TOOL_CALLS,
   interventionMode: 'strict',
   deliveryReview: ADVISOR_DEFAULT_DELIVERY_REVIEW,
   timeoutMs: ADVISOR_DEFAULT_TIMEOUT_MS,
@@ -124,6 +132,7 @@ export interface AcpAdvisorPatch {
   showNativeControl?: boolean
   nativeDefaultEnabled?: boolean
   reviewEverySteps?: number
+  reviewEveryToolCalls?: number
   interventionMode?: AcpAdvisorInterventionMode
   deliveryReview?: boolean
   timeoutMs?: number
@@ -184,7 +193,7 @@ export interface AcpAdvisorCallLog {
 
 /** Effective advisor state for one conversation, as the composer control reads it. */
 export interface AcpAdvisorSessionState {
-  /** Root native session the advisor could review. */
+  /** Root conversation the advisor could review. */
   eligible: boolean
   /** Whether the composer control should render (`eligible && showNativeControl`). */
   visible: boolean
@@ -194,6 +203,8 @@ export interface AcpAdvisorSessionState {
   recorded?: boolean
   /** Active channel is fully configured (native model, or ACP agent + model). */
   configured: boolean
+  /** Present on NTR conversations: the selector dock owns the switch, not the native composer control. */
+  ntr?: true
 }
 
 /** `session/advisor` and `session/advisor-set` answer. */

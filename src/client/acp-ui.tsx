@@ -439,7 +439,7 @@ export interface SessionListSource {
 // ---- The one open menu (composer overlay slot) ----
 
 /** One drilled picker pane. */
-export type AcpMenuKind = 'agent' | 'model' | 'thought' | 'advanced'
+export type AcpMenuKind = 'agent' | 'model' | 'thought' | 'advanced' | 'advisor'
 
 /**
  * What the composer overlay is showing: the selector's root pane (the native

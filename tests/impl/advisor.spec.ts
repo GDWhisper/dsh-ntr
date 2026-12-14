@@ -74,6 +74,9 @@ describe('advisor settings validation', () => {
   it('rejects out-of-range knobs', () => {
     expect(() => validateAdvisorPatch({ reviewEverySteps: 2 })).toThrow()
     expect(() => validateAdvisorPatch({ reviewEverySteps: 51 })).toThrow()
+    expect(() => validateAdvisorPatch({ reviewEveryToolCalls: 2 })).toThrow()
+    expect(() => validateAdvisorPatch({ reviewEveryToolCalls: 51 })).toThrow()
+    expect(validateAdvisorPatch({ reviewEveryToolCalls: 12 })).toEqual({ reviewEveryToolCalls: 12 })
     expect(() => validateAdvisorPatch({ timeoutMs: 4999 })).toThrow()
     expect(() => validateAdvisorPatch({ maxInterventions: 0 })).toThrow()
     expect(() => validateAdvisorPatch({ interventionMode: 'loud' })).toThrow()
@@ -88,6 +91,7 @@ describe('advisor settings validation', () => {
       model: { provider: 'p', model: 'm' },
       fallbacks: [{ provider: 'p', model: 'f' }],
       reviewEverySteps: 20,
+      reviewEveryToolCalls: 15,
       timeoutMs: 60_000,
       interventionMode: 'active',
     })).toEqual({
@@ -95,6 +99,7 @@ describe('advisor settings validation', () => {
       model: { provider: 'p', model: 'm' },
       fallbacks: [{ provider: 'p', model: 'f' }],
       reviewEverySteps: 20,
+      reviewEveryToolCalls: 15,
       timeoutMs: 60_000,
       interventionMode: 'active',
     })
@@ -105,6 +110,7 @@ describe('advisor settings validation', () => {
     expect(DEFAULT_ADVISOR_SETTINGS.channel).toBe('native')
     expect(DEFAULT_ADVISOR_SETTINGS.acpFallbacks).toEqual([])
     expect(DEFAULT_ADVISOR_SETTINGS.reviewEverySteps).toBe(10)
+    expect(DEFAULT_ADVISOR_SETTINGS.reviewEveryToolCalls).toBe(10)
     expect(DEFAULT_ADVISOR_SETTINGS.timeoutMs).toBe(300_000)
     expect(DEFAULT_ADVISOR_SETTINGS.maxInterventions).toBe(5)
     expect(DEFAULT_ADVISOR_SETTINGS.interventionMode).toBe('strict')

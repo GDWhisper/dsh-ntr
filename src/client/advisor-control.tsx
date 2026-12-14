@@ -23,7 +23,7 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
     if (sessionId !== '') void acp.advisor.loadSession(sessionId)
   }, [acp, sessionId])
   const state = ui.advisorSessions[sessionId]
-  if (state === undefined || !state.eligible) return null
+  if (state === undefined || !state.eligible || state.ntr === true) return null
   // Derive the settings-dependent fields from the LIVE settings snapshot so a
   // settings edit (control visibility, model configured, default switch)
   // reaches an already-loaded conversation without a refetch (D14).

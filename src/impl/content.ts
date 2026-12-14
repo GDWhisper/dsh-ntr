@@ -9,6 +9,7 @@
  */
 
 import { ACP_TOOL_RAW_MAX } from '../subagent-records.ts'
+import { isAdvisorRelaySource } from './advisor-prompt.ts'
 
 // ---- ACP tool-call notifications → DSH tool-call stream chunks ----
 
@@ -369,7 +370,7 @@ function extensionSuffixOf(previous: string, next: string): string {
  * `BridgeManager.streamPrompt` and docs/acp-convergence.md §1.7).
  */
 export function isAcpToolContinuation(messages: readonly {
-  source?: { kind?: string }
+  source?: { kind?: string; form?: unknown }
 }[]): boolean {
   let lastTool = -1
   for (let i = 0; i < messages.length; i += 1) {
@@ -377,11 +378,13 @@ export function isAcpToolContinuation(messages: readonly {
   }
   if (lastTool < 0) return false
   for (let i = lastTool + 1; i < messages.length; i += 1) {
-    const kind = messages[i]?.source?.kind
+    const source = messages[i]?.source
+    const kind = source?.kind
     // A source-less message counts as user input — the same convention
     // `selectForwardPrompt` uses for hand-built requests. Host continuation
     // messages are also new prompts, never tool-result continuity.
     if (kind === undefined || kind === 'user' || kind === 'agent-message' || kind === 'subagent-settled') return false
+    if (isAdvisorRelaySource(source)) return false
   }
   return true
 }

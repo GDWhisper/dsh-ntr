@@ -79,13 +79,13 @@
   - 状态：已实施，待真机验收
 - [方案：Antigravity 后台结果补发（transcript 方案）（已完成 / 已归档）](./plan/archive/antigravity-late-output.md)
   - 状态：已完成 / 已归档；细节见文内
-- [方案：顾问模式（Advisor Mode，阶段 1–2 已落地 / 阶段 3–4 待开工）](./plan/advisor-mode.md)
+- [方案：顾问模式（Advisor Mode，阶段 1–3 已落地 / 阶段 4 待开工）](./plan/advisor-mode.md)
   - 为什么：工具模式（主模型自觉调用顾问）等于现有 `delegate_task` 已能做到的事；让这个功能有价值的只有 **Runtime 强制节奏**——用户已明确「没有每 N 次工具调用强制审阅的机制就没意义」
-  - 怎么做：触发点是第 N 次工具调用**完成之后**（不是发起时）；**没问题就静默通过**、发现才介入；回注只给最终结论；顾问模型与被审者双通道（原生模型 `/` ACP agent × 原生会话 `/` NTR 会话），起点为原生会话 × 原生模型
-  - 状态：阶段 1（原生会话 × 原生模型顾问）与阶段 2（原生会话 × ACP agent 顾问）已落地；阶段 3–4 未开工，Q1–Q11 全部拍板（含 Q4 余下两条、Q10）；已核实机制（原生 `agent/pre-step` 可零浪费拦截、`ctx.get('llm')` 是完整 `LlmRuntime`、NTR 侧只能 `reclaimChatPrompt` 取消重开）、明确排除的路径与各问题关闭结论见文内
+  - 怎么做：触发点是第 N 次工具调用**完成之后**（不是发起时）；**没问题就静默通过**、发现才介入；回注只给最终结论；顾问模型与被审者双通道（原生模型 `/` ACP agent × 原生会话 `/` NTR 会话），前两格原生会话与阶段 3（NTR × 原生模型）已落地
+  - 状态：阶段 1–3（原生会话 × 原生模型顾问、原生会话 × ACP agent 顾问、NTR 会话 × 原生模型顾问）已落地；阶段 4 未开工，Q1–Q11 全部拍板（含 Q4 余下两条、Q10）；已核实机制（原生 `agent/pre-step` 可零浪费拦截、`ctx.get('llm')` 是完整 `LlmRuntime`、NTR 侧只能 `reclaimChatPrompt` 取消重开）、明确排除的路径与各问题关闭结论见文内
 - [待办清单](./todo.md)
   - 本仓唯一的待办清单：只留尚未落地的项，用户确认完结即删（结论并入 AGENTS.md 对应约束，不留「已落地」历史）
-  - 当前两项：顾问模式（方案见 [docs/plan/advisor-mode.md](./plan/advisor-mode.md)）；巨型文件拆分第二轮（方案见 [docs/plan/file-size-split.md](./plan/file-size-split.md)）。另有暂缓方案在 [backlog](./plan/backlog/README.md)，不进待办清单
+  - 当前清单：DSH `0.3.0-rc.1` 宿主适配升级、顾问模式阶段 4（方案见 [docs/plan/advisor-mode.md](./plan/advisor-mode.md)）、巨型文件拆分第二轮（方案见 [docs/plan/file-size-split.md](./plan/file-size-split.md)）。另有暂缓方案在 [backlog](./plan/backlog/README.md)，不进待办清单
 - [发版手册](../AGENTS/release.md)
   - agent 操作文档（由根 AGENTS.md 索引）：版本与 tag 规则、发布前检查，从提交到 npm 发布与 GitHub Release 的完整命令
   - release note 与 [`CHANGELOG.md`](../CHANGELOG.md) 的写法：面向用户、只写能感知到的变化与确定性净改动，不写根因与内部机制

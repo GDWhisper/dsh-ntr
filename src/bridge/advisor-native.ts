@@ -40,6 +40,8 @@ export interface AdvisorNativeExecuteArgs {
   now: () => number
   emitLog: (log: AcpAdvisorCallLog, quiet: boolean) => void
   readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
+  /** Pre-built messages (NTR: host-derived history + live ACP tail); absent = session.deriveMessages(). */
+  messages?: readonly AdvisorMessageLike[]
 }
 
 export class AcpAdvisorNativeRunner {
@@ -47,7 +49,7 @@ export class AcpAdvisorNativeRunner {
     const { llm, session, state, kind, settings, controller, signal, startedAt, progress, now, emitLog } = args
     const isStopped = (): boolean => this.stopped(controller.signal, signal)
     if (isStopped()) return { kind: 'stopped' }
-    const messages = this.deriveMessages(session)
+    const messages = args.messages ?? this.deriveMessages(session)
     let diffText: string | undefined
     if (args.readWorkspaceDiff !== undefined) {
       try {

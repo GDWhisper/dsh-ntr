@@ -181,6 +181,12 @@ describe('ACP tool-call notifications → tool-call stream chunks', () => {
       { role: 'tool', source: { kind: 'tool', callId: 'c1' } },
       { role: 'user', source: { kind: 'subagent-settled', senderSessionId: 'child' } },
     ])).toBe(false)
+    // An advisor relay injected after the tool card is a fresh prompt, never a
+    // continuation: it must trigger the cancel-and-reopen path.
+    expect(isAcpToolContinuation([
+      { role: 'tool', source: { kind: 'tool', callId: 'c1' } },
+      { role: 'user', source: { kind: 'dsh-ntr', form: 'relay' } },
+    ])).toBe(false)
     expect(isAcpToolContinuation([{ role: 'user', source: { kind: 'user' } }])).toBe(false)
     expect(isAcpToolContinuation([])).toBe(false)
   })

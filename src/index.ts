@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpAdvisorService, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpAdvisorService, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -511,12 +511,24 @@ export function apply(ctx: Context, config?: unknown): void {
     routeBinder.dispose()
     childPolicy.dispose()
   }, 'dsh-ntr: acp local continuable children')
-  // Advisor mode (stages 1–2: native sessions × native model / ACP agent
-  // advisor). The service listens to the host's agent loop events, runs the
-  // native channel through `ctx.get('llm')` or the ACP channel through a
-  // temporary ACP session on the manager, and owns the per-session plugin
-  // record. Settings stay in the manager/SettingsService; the service reads
-  // them live on every review, so a settings write needs no restart.
+  // Advisor mode (stages 1–3: native sessions × native model / ACP agent
+  // advisor, NTR sessions × native model advisor). The service listens to the
+  // host's agent loop events, runs the native channel through `ctx.get('llm')`
+  // or the ACP channel through a temporary ACP session on the manager, and owns
+  // the per-session plugin record. Settings stay in the manager/SettingsService;
+  // the service reads them live on every review, so a settings write needs no
+  // restart.
+  const hostAgentFor = (dshSessionId: string): AdvisorAgentLike | undefined => {
+    try {
+      const agents = (typeof ctx.get === 'function' ? ctx.get('agents') : undefined) as AgentRegistryLike | undefined
+      const direct = agents?.get?.(dshSessionId)
+      if (direct !== undefined) return direct as unknown as AdvisorAgentLike
+      for (const candidate of agents?.list?.() ?? []) {
+        if (candidate?.session?.id === dshSessionId) return candidate as unknown as AdvisorAgentLike
+      }
+    } catch { /* optional host seam */ }
+    return undefined
+  }
   const advisor = new AcpAdvisorService({
     hub,
     settings: () => manager.advisorSettings(),
@@ -528,6 +540,11 @@ export function apply(ctx: Context, config?: unknown): void {
       try { return (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined) as never } catch { return undefined }
     },
     readWorkspaceDiff: readAdvisorWorkspaceDiff,
+    ntr: {
+      messages: (dshSessionId, base) => ntrAdvisorMessages(manager, dshSessionId, base),
+      onToolCompleted: sink => setNtrAdvisorToolObserver(manager, sink),
+    },
+    ntrAgent: dshSessionId => hostAgentFor(dshSessionId),
     acp: {
       defOf: agentId => manager.defOf(agentId),
       startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),

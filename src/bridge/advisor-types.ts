@@ -54,10 +54,30 @@ export interface AdvisorSessionLike {
   deriveMessages?(): readonly AdvisorMessageLike[]
 }
 
+export interface AdvisorInboxMessageLike {
+  id?: unknown
+  source?: { kind?: unknown; form?: unknown }
+}
+
 export interface AdvisorAgentLike {
   session?: AdvisorSessionLike
+  status?: 'idle' | 'running'
   steer?(message: unknown): void
   send?(message: unknown, target: 'next-turn' | 'next-step', wakeup: boolean): void
+  inbox?: {
+    nextTurn: readonly AdvisorInboxMessageLike[]
+    nextStep: readonly AdvisorInboxMessageLike[]
+    remove(messageId: string): boolean
+    append(target: 'next-turn' | 'next-step', message: unknown): void
+  }
+}
+
+/** Host-level bridge seam for NTR sessions (stage 3). */
+export interface AdvisorNtrPort {
+  /** Append uncommitted ACP transcript updates to the host's derived messages. */
+  messages(dshSessionId: string, base: readonly AdvisorMessageLike[]): readonly AdvisorMessageLike[]
+  /** Register the filtered parent tool-completion observer; returns a disposer. */
+  onToolCompleted(sink: (dshSessionId: string) => void): () => void
 }
 
 export interface AdvisorSessionStoreLike {
@@ -97,6 +117,22 @@ export interface AdvisorState {
   /** Completed steps excluded because they answered a delivery-review steer (R1). */
   excludedSteps: number
   interventionsThisTurn: number
+  /** Completed tool calls since the last reset boundary (NTR cadence, D9). */
+  ntrTools?: number
+  /** A due-check is scheduled for the next microtask (coalesces parallel completions). */
+  ntrScheduled?: boolean
+  /** Host turn number currently open for this NTR session (from session/event turn/start). */
+  ntrActiveTurn?: number
+  /** How the most recent host turn ended, for late-advice delivery (Q10). */
+  ntrLastEnd?: { turn: number; kind: 'completed' | 'other' }
+  /** Monotonic real-user-input epoch; stale reviews compare it before injecting. */
+  ntrUserEpoch?: number
+  /** Deferred settlement notices parked while a normal turn's last review is still in flight. */
+  ntrParkedSettlements?: unknown[]
+  /** Host turn that carries only settlement notices parked away from a late-review continuation. */
+  ntrSettlementTurn?: number
+  /** Late advice resolved while that no-op settlement turn was on air. */
+  ntrDeferredAdvice?: { message: unknown; userEpoch: number }
   /** A real user message arrived; zero the cursor precisely at the next pre-step. */
   resetOnNextPreStep: boolean
   /** Compaction end/summary observed; review at the next pre-step (R7). */

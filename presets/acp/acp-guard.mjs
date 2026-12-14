@@ -18,8 +18,9 @@
  *
  * KEPT SOURCES — AN ALLOW LIST, NOT A DENY LIST: only `user` (the person), `tool`
  * (the loop's own continuity), this plugin's OWN idle-drain wake (source kind
- * `dsh-ntr` with the `notice` form — see `isBackgroundWake`), and a message
- * with no `source` at all (the hand-built-request convention the bridge's
+ * `dsh-ntr` with the `notice` form — see `isBackgroundWake`), its advisor relay
+ * (source kind `dsh-ntr` with the `relay` form — see `isAdvisorRelay`), and a
+ * message with no `source` at all (the hand-built-request convention the bridge's
  * forward picker uses).
  * Everything else the harness contributes is context by construction: its
  * identity, the AGENTS.md digest (`agent-instructions`), the skill catalog, the
@@ -225,6 +226,23 @@ const BACKGROUND_REPORT_FORM = 'notice'
 const KEPT_SOURCES = new Set(['user', 'tool'])
 
 /**
+ * The advisor relay back-injection shape (D19 / R4): kind `dsh-ntr`, form
+ * `relay`. Hand-copies `ADVISOR_SOURCE_KIND` / `ADVISOR_SOURCE_FORM` in
+ * src/impl/advisor-prompt.ts (this preset row is a separate module instance
+ * the Loader mounts without imports). Distinct from the drain wake
+ * (`form: 'notice'`), so the two predicates are mutually exclusive.
+ */
+const ADVISOR_RELAY_SOURCE = 'dsh-ntr'
+const ADVISOR_RELAY_FORM = 'relay'
+
+function isAdvisorRelay(message) {
+  if (message?.role !== 'user') return false
+  const source = message?.source
+  if (source === null || typeof source !== 'object') return false
+  return source.kind === ADVISOR_RELAY_SOURCE && source.form === ADVISOR_RELAY_FORM
+}
+
+/**
  * The provider id every ACP route is written under — hand copy of the literal
  * `AcpLlmAdapter` is registered with in src/index.ts (`registerAdapter(['acp'])`).
  * The route duty already writes it; naming it here keeps the new conflict check
@@ -303,7 +321,7 @@ function messageFilterOf(config, agent) {
   if (value === undefined) {
     return message => {
       const kind = message?.source?.kind
-      return typeof kind !== 'string' || KEPT_SOURCES.has(kind) || isBackgroundWake(message) || isVerifiedInteropMessage(agent, message)
+      return typeof kind !== 'string' || KEPT_SOURCES.has(kind) || isBackgroundWake(message) || isAdvisorRelay(message) || isVerifiedInteropMessage(agent, message)
     }
   }
   if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
@@ -677,7 +695,7 @@ export function apply(ctx, config) {
       // this is the explicit `strippedSources` override's safety net.
       const foreign = kept.length > 0 && !kept.some(message => {
         const kind = message?.source?.kind
-        return kind === undefined || kind === 'user' || kind === 'tool' || isBackgroundWake(message) || isVerifiedInteropMessage(_payload?.agent, message)
+        return kind === undefined || kind === 'user' || kind === 'tool' || isBackgroundWake(message) || isAdvisorRelay(message) || isVerifiedInteropMessage(_payload?.agent, message)
       })
       if (foreign) return { kind: 'reject' }
       return kept.length === decision.messages.length ? decision : { ...decision, messages: kept }

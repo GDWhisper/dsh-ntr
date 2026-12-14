@@ -12,6 +12,7 @@
 
 import type { PromptContentBlock, PromptImageContent } from './image.ts'
 import { resolveImageContent } from './image.ts'
+import { isAdvisorRelaySource } from './advisor-prompt.ts'
 
 export type ForwardPromptSelection =
   | {
@@ -44,21 +45,31 @@ export type ForwardPromptSelection =
 export function selectForwardPrompt(messages: readonly {
   role: string
   content?: string | Array<{ type?: string; text?: string; [k: string]: unknown }> | { type?: string; text?: string; [k: string]: unknown }
-  source?: { kind?: string; senderSessionId?: string }
+  source?: { kind?: string; form?: unknown; senderSessionId?: string }
   id?: string
 }[], context?: unknown, options?: { allowInteropMessages?: boolean }): ForwardPromptSelection {
   let sawUserRole = false
-  let last: {
-    text: string
-    id?: string
-    images?: PromptImageContent[]
-    content?: PromptContentBlock[]
-  } | undefined
-  for (const message of messages) {
+  type Candidate = {
+    index: number
+    relay: boolean
+    interop: boolean
+    item: {
+      text: string
+      id?: string
+      images?: PromptImageContent[]
+      content?: PromptContentBlock[]
+      source?: { kind?: string; senderSessionId?: string }
+    }
+  }
+  const candidates: Candidate[] = []
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
     if (message.role !== 'user') continue
     sawUserRole = true
     const kind = message.source?.kind
-    if (kind !== undefined && kind !== 'user' && !(options?.allowInteropMessages === true && (kind === 'agent-message' || kind === 'subagent-settled'))) continue
+    const relay = isAdvisorRelaySource(message.source)
+    const interop = kind === 'agent-message' || kind === 'subagent-settled'
+    if (kind !== undefined && kind !== 'user' && !relay && !(options?.allowInteropMessages === true && interop)) continue
 
     const content = message.content ?? (message as { parts?: unknown }).parts
     const rawBlocks: Array<Record<string, unknown>> = Array.isArray(content)
@@ -93,13 +104,7 @@ export function selectForwardPrompt(messages: readonly {
 
     if (text === '' && images.length === 0) continue
 
-    const item: {
-      text: string
-      id?: string
-      images?: PromptImageContent[]
-      content?: PromptContentBlock[]
-      source?: { kind?: string; senderSessionId?: string }
-    } = {
+    const item: Candidate['item'] = {
       text,
       ...(message.id === undefined ? {} : { id: message.id }),
       ...(message.source?.kind === 'agent-message' || message.source?.kind === 'subagent-settled' ? { source: message.source } : {}),
@@ -108,10 +113,43 @@ export function selectForwardPrompt(messages: readonly {
       item.images = images
       item.content = contentBlocks
     }
-    last = item
+    candidates.push({ index, relay, interop, item })
   }
-  if (last !== undefined) return { kind: 'prompt', ...last }
-  return sawUserRole ? { kind: 'no-user-input' } : { kind: 'empty' }
+  if (candidates.length === 0) return sawUserRole ? { kind: 'no-user-input' } : { kind: 'empty' }
+  const last = candidates[candidates.length - 1].item
+  if (!candidates.some(candidate => candidate.relay)) return { kind: 'prompt', ...last }
+  let tailStart = 0
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.role !== 'user') {
+      tailStart = index + 1
+      break
+    }
+  }
+  const batch = candidates.filter(candidate => candidate.index >= tailStart)
+  const relays = batch.filter(candidate => candidate.relay)
+  if (relays.length === 0) return { kind: 'prompt', ...last }
+  // Verified interop messages keep their own admission path (source must
+  // survive); never fold them into an advice prompt.
+  if (batch.some(candidate => candidate.interop)) return { kind: 'prompt', ...last }
+  const ordered = [...batch.filter(candidate => !candidate.relay), ...relays]
+  if (ordered.length === 1) return { kind: 'prompt', ...ordered[0].item }
+  const images = ordered.flatMap(candidate => candidate.item.images ?? [])
+  const text = ordered.map(candidate => candidate.item.text).join('\n\n')
+  const merged: Candidate['item'] = {
+    text,
+    ...(images.length === 0 ? {} : { images, content: mergedContent(ordered) }),
+  }
+  return { kind: 'prompt', ...merged }
+}
+
+function mergedContent(ordered: ReadonlyArray<{ item: { text: string; content?: PromptContentBlock[] } }>): PromptContentBlock[] {
+  const blocks: PromptContentBlock[] = []
+  ordered.forEach((candidate, index) => {
+    if (index > 0) blocks.push({ type: 'text', text: '\n\n' })
+    if (candidate.item.content !== undefined) blocks.push(...candidate.item.content)
+    else blocks.push({ type: 'text', text: candidate.item.text })
+  })
+  return blocks
 }
 
 /** Longest placeholder title the adapter answers a `session-title` call with. */

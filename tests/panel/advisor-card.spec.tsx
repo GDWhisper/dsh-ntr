@@ -67,6 +67,9 @@ describe('advisor settings card', () => {
     const stepsAgain = within(section).getByRole('spinbutton', { name: '审阅间隔（模型步）' }) as HTMLInputElement
     await act(async () => { fireEvent.change(stepsAgain, { target: { value: '500' } }); fireEvent.blur(stepsAgain) })
     expect(payloads(fixture, 'ui/advisor-set')).toHaveLength(before)
+    const toolCalls = within(section).getByRole('spinbutton', { name: '审阅间隔（工具调用）' }) as HTMLInputElement
+    await act(async () => { fireEvent.change(toolCalls, { target: { value: '8' } }); fireEvent.blur(toolCalls) })
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ reviewEveryToolCalls: 8 })
 
     // Timeout in seconds and per-turn cap.
     const timeout = within(section).getByRole('spinbutton', { name: '单次审阅超时（秒）' }) as HTMLInputElement

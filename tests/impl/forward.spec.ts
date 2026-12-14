@@ -46,6 +46,43 @@ describe('selectForwardPrompt (host request → forwarded ACP prompt)', () => {
     expect(selectForwardPrompt([{ role: 'user', content: [{ type: 'text', text: '   ' }] }])).toEqual({ kind: 'no-user-input' })
   })
 
+  it('accepts advisor relay messages and merges the trailing batch users-first', () => {
+    const relay = (text: string) => ({ role: 'user', source: { kind: 'dsh-ntr', form: 'relay' }, content: [{ type: 'text', text }] })
+    const assistant = { role: 'assistant', content: [{ type: 'text', text: 'done' }] }
+    expect(selectForwardPrompt([assistant, relay('ADVICE')])).toEqual({ kind: 'prompt', text: 'ADVICE' })
+    // The host may deliver the relay before the queued next-turn user message;
+    // the forwarded prompt keeps all of them with the user's words first.
+    const merged = selectForwardPrompt([
+      assistant,
+      relay('ADVICE'),
+      injected('runtime-context', 'projection'),
+      user('queued request', 'u2'),
+    ])
+    expect(merged).toEqual({ kind: 'prompt', text: 'queued request\n\nADVICE' })
+    expect(selectForwardPrompt([
+      assistant,
+      user('first queued', 'u2'),
+      relay('ADVICE'),
+      user('second queued', 'u3'),
+    ])).toEqual({ kind: 'prompt', text: 'first queued\n\nsecond queued\n\nADVICE' })
+    // A relay from an earlier turn is behind an assistant message: the latest
+    // user message stays a normal single prompt.
+    expect(selectForwardPrompt([relay('OLD'), assistant, user('latest', 'u9')])).toEqual({
+      kind: 'prompt', text: 'latest', id: 'u9',
+    })
+    // Verified interop messages are never folded into the advice prompt: their
+    // source attribution must survive for admission (Q4-b).
+    const settled = {
+      role: 'user',
+      source: { kind: 'subagent-settled', senderSessionId: 'child' },
+      content: [{ type: 'text', text: 'SETTLEMENT' }],
+    }
+    expect(selectForwardPrompt([assistant, relay('ADVICE'), user('queued', 'u2'), settled], undefined, { allowInteropMessages: true }))
+      .toEqual({ kind: 'prompt', text: 'SETTLEMENT', source: settled.source })
+    expect(selectForwardPrompt([assistant, settled, user('queued', 'u2'), relay('ADVICE')], undefined, { allowInteropMessages: true }))
+      .toEqual({ kind: 'prompt', text: 'ADVICE' })
+  })
+
   it('keeps interop messages opt-in and preserves their sender attribution', () => {
     const message = { role: 'user', source: { kind: 'subagent-settled', senderSessionId: 'child' }, content: [{ type: 'text', text: 'child finished' }] }
     expect(selectForwardPrompt([message])).toEqual({ kind: 'no-user-input' })

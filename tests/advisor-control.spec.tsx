@@ -29,6 +29,14 @@ function rpcWith(state: AcpAdvisorSessionState, calls: Array<{ endpoint: string;
 }
 
 describe('AdvisorControl', () => {
+  it('stays hidden on NTR conversations (the selector dock owns that switch)', async () => {
+    const localCalls: Array<{ endpoint: string; payload: unknown }> = []
+    const { store } = makeStore(rpcWith({ eligible: true, visible: false, enabled: true, configured: true, ntr: true }, localCalls))
+    const { container } = render(<AdvisorControl acp={store} sessionId="chat-1" />)
+    await act(async () => { await store.advisor.loadSession('chat-1') })
+    expect(container.textContent).toBe('')
+  })
+
   it('stays hidden when the host marks the control not visible', async () => {
     const localCalls: Array<{ endpoint: string; payload: unknown }> = []
     const { store } = makeStore(rpcWith({ eligible: true, visible: false, enabled: true, configured: true }, localCalls))

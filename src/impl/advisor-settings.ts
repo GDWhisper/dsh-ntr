@@ -23,9 +23,11 @@ import {
   ADVISOR_MAX_MAX_INTERVENTIONS,
   ADVISOR_MAX_STEPS,
   ADVISOR_MAX_TIMEOUT_MS,
+  ADVISOR_MAX_TOOL_CALLS,
   ADVISOR_MIN_MAX_INTERVENTIONS,
   ADVISOR_MIN_STEPS,
   ADVISOR_MIN_TIMEOUT_MS,
+  ADVISOR_MIN_TOOL_CALLS,
 } from '../protocol.ts'
 
 const MODEL_PART_MAX = 200
@@ -179,6 +181,13 @@ export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_pay
     }
     patch.reviewEverySteps = value
   }
+  if (body.reviewEveryToolCalls !== undefined) {
+    const value = body.reviewEveryToolCalls
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < ADVISOR_MIN_TOOL_CALLS || value > ADVISOR_MAX_TOOL_CALLS) {
+      throw new AcpError(code, `acp: advisor.reviewEveryToolCalls must be an integer in [${String(ADVISOR_MIN_TOOL_CALLS)}, ${String(ADVISOR_MAX_TOOL_CALLS)}]`)
+    }
+    patch.reviewEveryToolCalls = value
+  }
   if (body.interventionMode !== undefined) {
     if (typeof body.interventionMode !== 'string'
       || !(ADVISOR_INTERVENTION_MODES as readonly string[]).includes(body.interventionMode)) {
@@ -238,6 +247,7 @@ export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings>
     }
     for (const [key, min, max] of [
       ['reviewEverySteps', ADVISOR_MIN_STEPS, ADVISOR_MAX_STEPS],
+      ['reviewEveryToolCalls', ADVISOR_MIN_TOOL_CALLS, ADVISOR_MAX_TOOL_CALLS],
       ['timeoutMs', ADVISOR_MIN_TIMEOUT_MS, ADVISOR_MAX_TIMEOUT_MS],
       ['maxInterventions', ADVISOR_MIN_MAX_INTERVENTIONS, ADVISOR_MAX_MAX_INTERVENTIONS],
     ] as const) {

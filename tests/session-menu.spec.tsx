@@ -7,7 +7,8 @@ import type { AcpSessionSnapshot } from '../src/client/acp-ui.tsx'
 import { AcpSessionControls } from '../src/client/session-controls.tsx'
 import { AcpSessionMenu } from '../src/client/session-menu.tsx'
 import { AcpStore } from '../src/client/store.ts'
-import type { AcpAutoDefaultAnswer, AgentCatalogResult, AgentView } from '../src/protocol.ts'
+import type { AcpAdvisorSessionState, AcpAdvisorSettings, AcpAutoDefaultAnswer, AgentCatalogResult, AgentView } from '../src/protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 
 afterEach(() => {
   cleanup()
@@ -84,8 +85,16 @@ function makeSessionHook(initial: AcpSessionSnapshot) {
 }
 
 /** A store that answers the surfaces this file mounts, over the given options. */
-function makeStore(options: { autoDefault?: AcpAutoDefaultAnswer; choice?: Record<string, unknown>; defaultAgent?: string }) {
-  return new AcpStore(async (_channel: unknown, endpoint: string, _payload?: unknown) => {
+function makeStore(options: {
+  autoDefault?: AcpAutoDefaultAnswer
+  choice?: Record<string, unknown>
+  defaultAgent?: string
+  advisor?: AcpAdvisorSessionState
+  advisorSettings?: AcpAdvisorSettings
+  calls?: Array<{ endpoint: string; payload?: unknown }>
+}) {
+  return new AcpStore(async (_channel: unknown, endpoint: string, payload?: unknown) => {
+    options.calls?.push({ endpoint, payload })
     if (endpoint === 'agents/list') return { ok: true, value: { agents: [AGY] } }
     if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
     if (endpoint === 'default/agent') {
@@ -98,6 +107,16 @@ function makeStore(options: { autoDefault?: AcpAutoDefaultAnswer; choice?: Recor
     if (endpoint === 'agent/catalog') return { ok: true, value: CATALOG }
     if (endpoint === 'session/chat-list') {
       return { ok: true, value: { sessions: [], acpMode: true, ...(options.choice === undefined ? {} : { choice: options.choice }) } }
+    }
+    if (endpoint === 'ui/advisor') {
+      return { ok: true, value: { advisor: options.advisorSettings ?? DEFAULT_ADVISOR_SETTINGS } }
+    }
+    if (endpoint === 'session/advisor') {
+      return { ok: true, value: { advisor: options.advisor ?? { eligible: false, visible: false, enabled: false, configured: false } } }
+    }
+    if (endpoint === 'session/advisor-set') {
+      const enabled = (payload as { enabled: boolean }).enabled
+      return { ok: true, value: { advisor: { ...(options.advisor ?? { eligible: true, visible: false, configured: true, ntr: true as const }), enabled, recorded: true } } }
     }
     throw new Error(`unmocked ${endpoint}`)
   }, zh => zh)
@@ -241,5 +260,47 @@ describe('the composer trigger and its card describe one state', () => {
     expect(rootCells()['推理等级']).toBe('Extra')
     drill('推理等级')
     expect(checkedRow()).toBe('Extra')
+  })
+})
+
+describe('the NTR selector dock owns the advisor switch', () => {
+  it('shows the advisor cell, drills to On/Off and writes the session switch', async () => {
+    const calls: Array<{ endpoint: string; payload?: unknown }> = []
+    const advisorSettings: AcpAdvisorSettings = {
+      ...DEFAULT_ADVISOR_SETTINGS,
+      enabled: true,
+      model: { provider: 'p', model: 'm' },
+      nativeDefaultEnabled: true,
+      showNativeControl: false,
+    }
+    const store = makeStore({
+      autoDefault: AUTO,
+      advisor: { eligible: true, visible: false, enabled: true, configured: true, ntr: true },
+      advisorSettings,
+      calls,
+    })
+    await seed(store)
+    await store.advisor.loadSession('s1')
+    const session = makeSessionHook({ running: false, pendingSubmissions: [], blank: true })
+    const { container } = render(
+      <>
+        <AcpSessionControls acp={store} sessionId="s1" useSession={session.useSession} />
+        <AcpSessionMenu acp={store} sessionId="s1" useSession={session.useSession} />
+      </>,
+    )
+    const anchor = container.querySelector('[data-ntr-selector="model"]') as HTMLElement
+    act(() => { openAcpMenu('s1', 'root', anchor) })
+    expect(rootCells()['顾问']).toBe('开')
+    drill('顾问')
+    expect(checkedRow()).toBe('开')
+    const offRow = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
+      .find(row => row.textContent?.includes('关')) as HTMLElement
+    act(() => { fireEvent.click(offRow) })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(calls).toContainEqual({ endpoint: 'session/advisor-set', payload: { dshSessionId: 's1', enabled: false } })
+    // The native composer control stays absent on NTR conversations (D14).
+    expect(document.querySelector('[data-advisor]')).toBeNull()
   })
 })

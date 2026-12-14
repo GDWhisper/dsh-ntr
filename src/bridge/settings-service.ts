@@ -814,6 +814,7 @@ export class SettingsService {
     if (validated.nativeDefaultEnabled !== undefined) next.nativeDefaultEnabled = validated.nativeDefaultEnabled
     if (validated.deliveryReview !== undefined) next.deliveryReview = validated.deliveryReview
     if (validated.reviewEverySteps !== undefined) next.reviewEverySteps = validated.reviewEverySteps
+    if (validated.reviewEveryToolCalls !== undefined) next.reviewEveryToolCalls = validated.reviewEveryToolCalls
     if (validated.interventionMode !== undefined) next.interventionMode = validated.interventionMode
     if (validated.timeoutMs !== undefined) next.timeoutMs = validated.timeoutMs
     if (validated.maxInterventions !== undefined) next.maxInterventions = validated.maxInterventions

@@ -104,6 +104,7 @@ export class AdvisorService {
       if (patch.nativeDefaultEnabled !== undefined) optimistic.nativeDefaultEnabled = patch.nativeDefaultEnabled
       if (patch.deliveryReview !== undefined) optimistic.deliveryReview = patch.deliveryReview
       if (patch.reviewEverySteps !== undefined) optimistic.reviewEverySteps = patch.reviewEverySteps
+      if (patch.reviewEveryToolCalls !== undefined) optimistic.reviewEveryToolCalls = patch.reviewEveryToolCalls
       if (patch.interventionMode !== undefined) optimistic.interventionMode = patch.interventionMode
       if (patch.timeoutMs !== undefined) optimistic.timeoutMs = patch.timeoutMs
       if (patch.maxInterventions !== undefined) optimistic.maxInterventions = patch.maxInterventions
