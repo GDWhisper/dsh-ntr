@@ -126,7 +126,7 @@ describe('AcpSettingsSection editing', () => {
     expect(payloads(fixture, 'agent/save')).toEqual([])
   }, 30_000)
 
-  it('saves a custom agent, continues into the login step, and finishes from the done card', async () => {
+  it('saves a custom agent and finishes from the done card', async () => {
     const fixture = await mountPanel()
     await click(screen.getByRole('button', { name: '添加智能体' }))
     await click(screen.getByRole('button', { name: /自定义/ }))
@@ -137,11 +137,10 @@ describe('AcpSettingsSection editing', () => {
     await click(screen.getByRole('button', { name: '保存并启用' }))
     await waitFor(() => expect(payloads(fixture, 'agent/save')).toHaveLength(1))
     expect(payloads(fixture, 'agent/save')[0]).toMatchObject({ id: 'local-helper', title: '我的本地助手', command: 'local-acp', args: ['--stdio'] })
-    // Saving no longer throws the user back to the list: the wizard continues
-    // into the login step, and the list is one click away from there.
-    expect(screen.getByRole('button', { name: '下一步：登录' })).toBeDefined()
-    await click(screen.getByRole('button', { name: '下一步：登录' }))
-    await click(screen.getByRole('button', { name: '稍后登录' }))
+    // Saving no longer throws the user back to the list: it lands on the done
+    // card (login is on offer there, never pushed), and the list is one click away.
+    expect(screen.getByText('我的本地助手 已添加')).toBeDefined()
+    expect(payloads(fixture, 'agent/auth-methods')).toEqual([])
     await click(screen.getByRole('button', { name: '完成' }))
     expect(screen.getByRole('button', { name: '管理 我的本地助手' })).toBeDefined()
     expect(screen.queryByRole('button', { name: '返回智能体列表' })).toBeNull()

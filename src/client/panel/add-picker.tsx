@@ -7,6 +7,10 @@
  * (not found and no verified command — the wizard must not offer one). The
  * from-scratch「自定义」agent is the last card.
  *
+ * A card carries the name and that status, nothing else: the launch command and
+ * what happens next are step 2's to show, so nothing here reads as a button
+ * that is not one.
+ *
  * The status is read from `DetectedAgentInfo` alone; the browser never guesses
  * an installer. Search and the status filter narrow the same list the counts
  * are computed from, and an empty result says so with a way back.
@@ -14,7 +18,6 @@
 import { useMemo, useState } from 'react'
 
 import type { DetectedAgentInfo } from '../../protocol.ts'
-import { formatCommandLine } from '../acp-ui.tsx'
 import type { AcpStore } from '../store.ts'
 import { AgentAvatar } from './agent-avatar.tsx'
 
@@ -55,11 +58,6 @@ function PresetCard({ acp, info, selected, onSelect }: {
       ? acp.label('未安装', 'Not installed')
       : acp.label('需手动安装', 'Manual install')
   const statusTone = status === 'installed' ? ' dwa-badge-success' : status === 'missing' ? ' dwa-badge-warn' : ''
-  const cta = status === 'installed'
-    ? acp.label('添加', 'Add')
-    : status === 'missing'
-      ? acp.label('安装并添加', 'Install & add')
-      : acp.label('查看安装方式', 'How to install')
   return (
     <button
       type="button"
@@ -71,8 +69,6 @@ function PresetCard({ acp, info, selected, onSelect }: {
       <AgentAvatar agentId={info.id} title={info.name} />
       <span className="dwa-pick-name">{info.name}</span>
       <span className={`dwa-pick-status dwa-badge${statusTone}`}>{statusText}</span>
-      <span className="dwa-pick-command dwa-mono">{formatCommandLine(info.defaultCommand, info.defaultArgs)}</span>
-      <span className="dwa-pick-cta">{cta}</span>
     </button>
   )
 }
@@ -144,7 +140,6 @@ export function AddPicker({ acp, agents, selectedId, onSelect }: AddPickerProps)
           <span className="dwa-agent-avatar" aria-hidden>+</span>
           <span className="dwa-pick-name">{acp.label('自定义', 'Custom')}</span>
           <span className="dwa-pick-status dwa-hint">{acp.label('填写自己的 ACP 启动命令', 'Enter your own ACP launch command')}</span>
-          <span className="dwa-pick-cta">{acp.label('自定义连接', 'Custom connection')}</span>
         </button>
       </div>
     </div>

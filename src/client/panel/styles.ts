@@ -390,9 +390,8 @@ const STYLE = `
 .dwa-wiz-sessions { overflow-wrap: anywhere; }
 .dwa-wiz-log > summary { cursor: pointer; color: var(--ntr-muted); font-size: var(--ntr-font-sm); }
 .dwa-wiz-log > pre { margin: 6px 0 0; padding: 8px 10px; max-height: 150px; overflow: auto; border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-2, #f3f4f6); font: 11px/1.6 var(--ds-font-family-code, monospace); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ntr-muted); }
-.dwa-wiz-adv > summary { cursor: pointer; font-size: var(--ntr-font-sm); font-weight: 600; }
-.dwa-wiz-adv-body { display: grid; gap: 12px; padding-top: 10px; }
-.dwa-wiz-adv-body > p { margin: 0; }
+.dwa-wiz-conn { display: grid; gap: 12px; }
+.dwa-wiz-conn > p { margin: 0; }
 .dwa-wiz-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--ntr-font-sm); }
 .dwa-wiz-checklist > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; }
 .dwa-wiz-checklist > li > span:first-child { font-weight: 700; color: var(--ntr-success); }
@@ -400,12 +399,12 @@ const STYLE = `
 .dwa-wiz-checklist > li.is-todo { color: var(--ntr-muted); }
 .dwa-wiz-checklist > li.is-todo > span:first-child { color: var(--ntr-muted); }
 .dwa-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* 选择列表：每张卡说清这台机器上的状态（已安装 / 未安装 / 需手动安装）与下一步 */
+/* 选择列表：每张卡只说清这台机器上的状态（已安装 / 未安装 / 需手动安装）；启动命令与下一步在第二步 */
 .dwa-pick-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .dwa-pick-search { flex: 1 1 220px; max-width: 320px; min-height: 32px; }
 .dwa-pick-count { margin-left: 5px; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .dwa-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 12px; }
-.dwa-pick-card { display: grid; grid-template-columns: 38px minmax(0, 1fr); grid-template-areas: 'avatar name' 'avatar status' 'command command' 'cta cta'; gap: 4px 12px; align-items: center; padding: 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; border: var(--ntr-line); border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: var(--ntr-shadow); transition: border-color 0.15s ease; }
+.dwa-pick-card { display: grid; grid-template-columns: 38px minmax(0, 1fr); grid-template-areas: 'avatar name' 'avatar status'; gap: 4px 12px; align-items: center; padding: 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; border: var(--ntr-line); border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: var(--ntr-shadow); transition: border-color 0.15s ease; }
 .dwa-pick-card:hover { border-color: var(--dsw-alias-border-l1, #9ca3af); }
 .dwa-pick-card[aria-pressed="true"] { border-color: var(--ntr-accent); box-shadow: 0 0 0 1px var(--ntr-accent), var(--ntr-shadow); }
 .dwa-pick-card.is-custom { border-style: dashed; box-shadow: none; }
@@ -413,8 +412,6 @@ const STYLE = `
 .dwa-pick-card > .dwa-agent-avatar { grid-area: avatar; }
 .dwa-pick-name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
 .dwa-pick-status { grid-area: status; justify-self: start; }
-.dwa-pick-command { grid-area: command; margin-top: 6px; color: var(--ntr-muted); font-size: var(--ntr-font-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dwa-pick-cta { grid-area: cta; margin-top: 6px; color: var(--ntr-accent); font-size: var(--ntr-font-sm); font-weight: 600; }
 .dwa-chip { min-height: 30px; font: inherit; font-size: var(--ntr-font-sm); border: var(--ntr-line); border-radius: 999px; padding: 4px 12px; background: var(--dsw-alias-bg-layer-1, #fff); cursor: pointer; color: inherit; }
 .dwa-chip:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
 .dwa-chip-list { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }

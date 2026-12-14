@@ -5,17 +5,26 @@
  * that still had to be saved by hand, so "installed" never meant "added" and
  * nothing said what came next. Here the single primary button of step 2 runs
  * the whole chain — install (only when the host has a verified command, shown
- * verbatim first) → re-detect → save — and step 3 is the login the user would
- * otherwise have to discover in the roster.
+ * verbatim first) → re-detect → save — and the done card offers the login the
+ * user would otherwise have to discover in the roster.
+ *
+ * Adding and logging in are two separate things. A program already on this
+ * machine was very likely signed in from the user's own terminal long before
+ * this plugin existed, and the protocol cannot say whether it was — so a save
+ * lands on the done card and the login entry there is the user's own click.
+ * Nothing probes and nothing pushes a login form on its own. A preset that is
+ * already on the machine skips step 2's button altogether: step 1 offers 添加
+ * (the chain with default settings) and 编辑 (the same step, titled and saving
+ * as an edit).
  *
  * What this file never does: compose an install command (the host resolves it;
  * the browser echoes the line it displayed), probe login methods outside the
- * user's entry into step 3, or start anything on mount.
+ * user's click on 登录, or start anything on mount.
  */
 import { useEffect, useRef, useState } from 'react'
 
 import type { ActiveTurnView, AgentInstallResult, AgentSaveMode, DetectedAgentInfo } from '../../protocol.ts'
-import { formatCommandLine, isAbsolutePathLike, splitCommandLine } from '../acp-ui.tsx'
+import { isAbsolutePathLike, splitCommandLine } from '../acp-ui.tsx'
 import { AGENT_ID_PATTERN } from '../agent-id.ts'
 import { copyTextToClipboard } from '../clipboard.ts'
 import { LoginMethods, readingLoginMethodsLabel } from '../login-panel.tsx'
@@ -213,6 +222,10 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
   const [draft, setDraft] = useState<{ id: string; form: AgentForm } | undefined>(undefined)
   const [run, setRun] = useState<Run>({ phase: 'idle', steps: [] })
   const [stage, setStage] = useState<'login' | 'done'>('login')
+  /** Step 2 was entered through 编辑: the page is titled as an edit and its button saves, instead of the quick add's 添加. */
+  const [editMode, setEditMode] = useState(false)
+  /** The done card's 登录 was clicked and its probe has not landed yet. */
+  const [loginRequested, setLoginRequested] = useState(false)
   const [copied, setCopied] = useState<'copied' | 'denied' | undefined>(undefined)
 
   /** Bumped by every new gesture and on unmount: a late answer for an older one is dropped. */
@@ -282,13 +295,14 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
   // run any more, so the card must stop promising that it will.
   const chainPassed = run.phase === 'notfound' || run.phase === 'installed' || run.phase === 'confirm' || run.phase === 'deferred'
   const programFound = !custom && view?.live.detected === true
-  const showLaunch = !custom && view !== null && view.live.detected !== true && (status === 'manual' || chainPassed)
 
   const select = (id: string): void => {
     generation.current++
     setSelectedId(id)
     setPicked(id === '' ? NEW_AGENT_SEED : available.find(info => info.id === id))
     setDraft(undefined)
+    setEditMode(false)
+    setLoginRequested(false)
     commit({ phase: 'idle', steps: [] })
   }
 
@@ -340,6 +354,11 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
         return
       }
       commit({ ...withStep(next, 'save', 'done'), phase: 'installed' })
+      // Saved is the end of adding. The done card says what was saved and
+      // offers the login — it never pushes one, because the user may already
+      // be signed in from their own terminal.
+      setStep(3)
+      setStage('done')
     } catch (error) {
       if (!alive(token)) return
       commit({
@@ -423,10 +442,15 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
     commit({ phase: 'idle', steps: runRef.current.steps.map(step => ({ key: step.key, label: step.label, status: 'pending' })) })
   }
 
-  const enterLogin = (): void => {
-    setStep(3)
-    setStage('login')
-    // Entering the step is the gesture that probes (it can start the agent).
+  /** Step 1's 添加 for a program already on this machine: the chain (no install) with default settings, straight away. */
+  const quickAdd = (): void => {
+    setStep(2)
+    void start()
+  }
+
+  /** The done card's 登录: the click is the gesture that probes (it can start the agent). */
+  const openLogin = (): void => {
+    setLoginRequested(true)
     void acp.loadAuthMethods(agentId)
   }
 
@@ -437,6 +461,15 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
     previousAuth.current = authState
     if (flipped && step === 3 && stage === 'login') setStage('done')
   }, [authState, step, stage])
+  // The probe 登录 started has landed (whatever the newer read that owns the
+  // snapshot answered): an agent that says "already signed in" never gets a
+  // login form — the done card simply says so.
+  const probing = ui.loadingAuthMethods[agentId] === true
+  useEffect(() => {
+    if (!loginRequested || probing) return
+    setLoginRequested(false)
+    setStage(authState === 'authenticated' ? 'done' : 'login')
+  }, [loginRequested, probing, authState])
 
   const copy = async (text: string): Promise<void> => {
     const outcome = await copyTextToClipboard(text)
@@ -472,17 +505,19 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
         : ''
   const planTitle = custom
     ? acp.label('新建自定义 Agent', 'New Custom Agent')
-    : status === 'missing'
-      ? acp.label(`安装并添加 ${name}`, `Install and add ${name}`)
-      : status === 'manual'
-        ? acp.label(`${name} 的安装方式`, `How to install ${name}`)
-        : acp.label(`添加 ${name}`, `Add ${name}`)
-  const primaryLabel = custom
+    : editMode
+      ? acp.label(`编辑 ${name}`, `Edit ${name}`)
+      : status === 'missing'
+        ? acp.label(`安装并添加 ${name}`, `Install and add ${name}`)
+        : status === 'manual'
+          ? acp.label(`${name} 的安装方式`, `How to install ${name}`)
+          : acp.label(`添加 ${name}`, `Add ${name}`)
+  const primaryLabel = custom || editMode
     ? acp.label('保存并启用', 'Save & Enable')
     : needsInstall
       ? acp.label('安装并添加', 'Install & add')
       : acp.label('添加', 'Add')
-  const idleHint = custom
+  const idleHint = custom || editMode
     ? acp.label('点下方的按钮保存配置。', 'Press the button below to save the settings.')
     : needsInstall
       ? acp.label('点下方的按钮开始；安装命令只在你确认后运行。', 'Starts when you press the button below; the install command runs only after you confirm.')
@@ -511,9 +546,24 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
                 ? acp.label('请选择一个智能体', 'Pick an agent')
                 : acp.label(`已选：${selectedId === '' ? acp.label('自定义', 'Custom') : name}`, `Selected: ${selectedId === '' ? acp.label('自定义', 'Custom') : name}`)}
             </span>
-            <button type="button" className="dwa-btn dwa-btn-primary" disabled={selectedId === null} onClick={() => setStep(2)}>
-              {acp.label('下一步', 'Next')}
-            </button>
+            {/* A program already on this machine has nothing to install, so it
+                gets no 下一步: 添加 runs the chain with default settings, 编辑
+                opens the same step to change the connection settings.
+                Everything else still needs step 2 to show what it will run. */}
+            {status === 'installed' ? (
+              <>
+                <button type="button" className="dwa-btn" onClick={() => { setEditMode(true); setStep(2) }}>
+                  {acp.label('编辑', 'Edit')}
+                </button>
+                <button type="button" className="dwa-btn dwa-btn-primary" onClick={quickAdd}>
+                  {acp.label('添加', 'Add')}
+                </button>
+              </>
+            ) : selectedId !== null && (
+              <button type="button" className="dwa-btn dwa-btn-primary" onClick={() => setStep(2)}>
+                {acp.label('下一步', 'Next')}
+              </button>
+            )}
           </div>
         </>
       )}
@@ -573,39 +623,33 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
                   </div>
                 </div>
               )}
-              {showLaunch && (
-                <>
-                  <div className="dwa-hint">{acp.label('装好之后，NTR 用这条命令启动它：', 'Once installed, NTR starts it with this command:')}</div>
-                  <div className="dwa-login-command">
-                    <pre className="dwa-login-command-text">{formatCommandLine(view.live.defaultCommand, view.live.defaultArgs)}</pre>
-                  </div>
-                </>
-              )}
-              {/* The fields go away once the write has left this card: an edit
-                  there would never be written, and the roster row's「管理」is
-                  where a saved agent is changed. */}
+              {/* The connection form is always here, never behind a toggle: a
+                  disclosure that swapped a read-only command line for the form
+                  made one step read as two unrelated pages. The fields go away
+                  once the write has left this card — held, awaiting
+                  confirmation or saved: an edit there would never be written,
+                  and the roster row's「管理」is where a saved agent is
+                  changed. */}
               {!custom && !frozen && (
-                <details className="dwa-wiz-adv">
-                  <summary>{acp.label('高级设置（启动命令、工作目录）', 'Advanced settings (launch command, workspace)')}</summary>
-                  <div className="dwa-wiz-adv-body">
-                    <ConnectionFields
-                      acp={acp}
-                      form={view.form}
-                      patch={patch}
-                      custom={false}
-                      idValid={idValid}
-                      idTaken={idTaken}
-                      idDeleted={idDeleted}
-                      cwdInvalid={cwdInvalid}
-                      namePlaceholder={view.live.name}
-                      disabled={running}
-                    />
-                    <p className="dwa-hint">{acp.label('环境变量、MCP 服务器、空闲释放等更多选项，在智能体列表的「管理 → 高级」里。', 'Environment variables, MCP servers, idle release and more live under “Manage → Advanced” in the agent list.')}</p>
-                  </div>
-                </details>
+                <div className="dwa-wiz-conn">
+                  <h4 className="dwa-section-title dwa-subsection-title">{acp.label('连接设置', 'Connection settings')}</h4>
+                  <ConnectionFields
+                    acp={acp}
+                    form={view.form}
+                    patch={patch}
+                    custom={false}
+                    idValid={idValid}
+                    idTaken={idTaken}
+                    idDeleted={idDeleted}
+                    cwdInvalid={cwdInvalid}
+                    namePlaceholder={view.live.name}
+                    disabled={running}
+                  />
+                  <p className="dwa-hint">{acp.label('环境变量、MCP 服务器、空闲释放等更多选项，在智能体列表的「管理 → 高级」里。', 'Environment variables, MCP servers, idle release and more live under “Manage → Advanced” in the agent list.')}</p>
+                </div>
               )}
               {!custom && !frozen && incomplete && (
-                <p className="dwa-error" role="alert">{acp.label('请先在「高级设置」里补全启动命令或修正工作目录。', 'Complete the launch command or fix the workspace path under “Advanced settings” first.')}</p>
+                <p className="dwa-error" role="alert">{acp.label('请先补全启动命令或修正工作目录。', 'Complete the launch command or fix the workspace path first.')}</p>
               )}
             </div>
 
@@ -690,7 +734,7 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
           </div>
 
           <div className="dwa-wiz-foot">
-            <button type="button" className="dwa-btn dwa-btn-quiet" disabled={running || frozen} onClick={() => setStep(1)}>{acp.label('上一步', 'Back')}</button>
+            <button type="button" className="dwa-btn dwa-btn-quiet" disabled={running || frozen} onClick={() => { setEditMode(false); setStep(1) }}>{acp.label('上一步', 'Back')}</button>
             {run.phase === 'idle' && (
               <button type="button" className="dwa-btn dwa-btn-primary" disabled={incomplete} onClick={() => { void start() }}>{primaryLabel}</button>
             )}
@@ -703,9 +747,8 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
                     : acp.label('正在安装…', 'Installing…')}
               </button>
             )}
-            {run.phase === 'installed' && (
-              <button type="button" className="dwa-btn dwa-btn-primary" onClick={enterLogin}>{acp.label('下一步：登录', 'Next: log in')}</button>
-            )}
+            {/* A saved agent never waits on this step: the save itself moves
+                on to the done card. */}
           </div>
         </>
       )}
@@ -761,12 +804,25 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
                 <span>{authState === 'authenticated'
                   ? acp.label('已登录', 'Logged in')
                   : authState === 'unauthenticated'
-                    ? acp.label('还没登录（之后在智能体列表的「登录」里完成）', 'Not logged in yet (do it later from “Log in” in the agent list)')
-                    : acp.label('登录状态未确认（之后在智能体列表的「登录」里完成）', 'Login state unconfirmed (check later from “Log in” in the agent list)')}</span>
+                    ? acp.label('还没登录', 'Not logged in yet')
+                    : acp.label('登录状态未确认：之前在自己的终端里登录过就不用管', 'Login state unconfirmed: if you signed in from your own terminal before, there is nothing to do')}</span>
               </li>
             </ul>
             <div className="dwa-row-actions">
               <button type="button" className="dwa-btn dwa-btn-primary" onClick={onDone}>{acp.label('完成', 'Done')}</button>
+              {/* Login is an offer, never a push: the user may have signed in
+                  from their own terminal long before this plugin existed, and
+                  this click is the only thing that may probe (and spawn). */}
+              {authState !== 'authenticated' && (
+                <button
+                  type="button"
+                  className="dwa-btn"
+                  disabled={ui.loadingAuthMethods[agentId] === true}
+                  onClick={openLogin}
+                >
+                  {ui.loadingAuthMethods[agentId] === true ? readingLoginMethodsLabel(acp) : acp.label('登录', 'Log in')}
+                </button>
+              )}
               <button type="button" className="dwa-btn" disabled={ui.defaultAgent === agentId} onClick={() => { void acp.setDefaultAgent(agentId) }}>
                 {ui.defaultAgent === agentId ? acp.label('已是默认智能体', 'Already the default agent') : acp.label('设为默认智能体', 'Set as default agent')}
               </button>

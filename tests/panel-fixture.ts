@@ -87,6 +87,13 @@ export interface PanelFixtureOptions {
   agentInstallGate?: () => Promise<void>
   /** What `agent/auth-methods` answers; absent = one method of each kind. */
   authMethods?: import('../src/protocol.ts').AgentAuthMethodView[]
+  /** `true` simulates an older host half without the endpoint (the probe fails; nothing is claimed). */
+  agentAuthMethodsUnsupported?: boolean
+  /**
+   * What the agent's own status probe reports on `agent/auth-methods`
+   * (`AgentAuthMethodsResult.authState`); absent = no evidence either way.
+   */
+  agentAuthMethodsAuthState?: 'authenticated' | 'unauthenticated'
   /**
    * Hold every `agent/auth-methods` answer until the promise this returns
    * resolves. A function (not a promise) so a test can re-arm it for a second
@@ -443,6 +450,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           return ok(result)
         }
         case 'agent/auth-methods':
+          if (options.agentAuthMethodsUnsupported === true) return unsupported()
           if (options.agentAuthMethodsGate !== undefined) await options.agentAuthMethodsGate()
           return ok({
             methods: options.authMethods ?? [
@@ -457,6 +465,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             // turns the release grouping on.
             ...(options.agentAuthMethodsVersioned === undefined ? {} : { versioned: options.agentAuthMethodsVersioned }),
             ...(options.agentAuthMethodsDetectedRegion === undefined ? {} : { detectedRegion: options.agentAuthMethodsDetectedRegion }),
+            ...(options.agentAuthMethodsAuthState === undefined ? {} : { authState: options.agentAuthMethodsAuthState }),
           })
         case 'agent/authenticate': {
           const { agentId, methodId } = payload as { agentId: string; methodId: string }
