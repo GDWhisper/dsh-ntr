@@ -2,6 +2,30 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.7.1] - 2026-12-14
+
+这一版把 agent 进程的手动释放放进会话菜单，并让设置页与输入框里的智能体带上各自的品牌标识。
+
+### 新增
+
+- **ui**：添加向导、agent 列表与子智能体默认值的页头改用各家的品牌图标，认不出的自定义 agent 仍显示两字母缩写。([e90bbda](https://github.com/GDWhisper/dsh-ntr/commit/e90bbda))
+- **ui**：输入框的 agent 选择器为其余预设也画上了各自的图标。([e90bbda](https://github.com/GDWhisper/dsh-ntr/commit/e90bbda))
+- **acp**：有活动 ACP 会话的对话，会话菜单里多了「释放 ACP 进程」，不必等空闲超时就能停掉背后的 agent 进程，释放横幅标成「手动释放」，下一条消息自动恢复；agent 还在跑回合、等审批或提问、有后台任务，或它不支持恢复会话时不会释放，并说明原因。([c9ec56c](https://github.com/GDWhisper/dsh-ntr/commit/c9ec56c))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.7.0...v0.7.1
+
+---
+
+This release puts a manual release of the agent process into the session menu, and gives every agent its own brand mark in settings and in the composer.
+
+### Added
+
+- **ui**: the add-agent wizard, agent rows and the subagent defaults header now draw each tool's brand mark; unrecognized custom agents keep their two-letter initials. ([e90bbda](https://github.com/GDWhisper/dsh-ntr/commit/e90bbda))
+- **ui**: the composer's agent selector now shows its own mark for the remaining presets too. ([e90bbda](https://github.com/GDWhisper/dsh-ntr/commit/e90bbda))
+- **acp**: a conversation with a live ACP session offers "Release ACP process" in its session menu, which parks the agent process without waiting out the idle timer — the banner reads "Released manually" and your next message resumes it; an agent that is still running a turn, waiting on an approval or question, doing background work, or cannot reload sessions is refused with the reason. ([c9ec56c](https://github.com/GDWhisper/dsh-ntr/commit/c9ec56c))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.7.0...v0.7.1
+
 ## [0.7.0] - 2026-12-13
 
 这一版把「把一个 agent 装进来、登进去」补成完整的路径：预设能直接装、登录状态看得见、登录也能退出，并适配 DSH 0.3.0 宿主。
