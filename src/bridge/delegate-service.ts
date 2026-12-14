@@ -658,6 +658,30 @@ export class AcpDelegateService {
   }
 
   /**
+   * Run an arbitrary task through the same per-agent serial queue delegation
+   * uses (non-A1 agents chain on one promise; A1 runs immediately). The ACP
+   * advisor channel uses this so a review cannot overlap a delegation on the
+   * agent's shared process (R13).
+   */
+  async runSerialized<T>(
+    agentId: string,
+    command: string | undefined,
+    signal: AbortSignal,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    if (isSingleSessionProtocolAgent({ id: agentId, command })) return await task()
+    const previous = this.queues.get(agentId) ?? Promise.resolve()
+    const execution = (async () => {
+      await this.waitQueued(previous, signal)
+      return await task()
+    })()
+    const tail = execution.then(() => {}, () => {})
+    this.queues.set(agentId, tail)
+    void tail.then(() => { if (this.queues.get(agentId) === tail) this.queues.delete(agentId) })
+    return await execution
+  }
+
+  /**
    * The queue wait observes the run's signal: the budget runs from the call
    * start, so a delegation whose turn in the queue never comes leaves the
    * queue and throws instead of burning the whole budget silently.

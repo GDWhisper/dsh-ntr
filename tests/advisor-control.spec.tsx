@@ -77,11 +77,13 @@ describe('AdvisorControl', () => {
       if (endpoint === 'ui/advisor-set') {
         const patch = payload as Record<string, unknown>
         settings = { ...settings }
-        for (const key of ['showNativeControl', 'nativeDefaultEnabled', 'enabled'] as const) {
-          if (patch[key] !== undefined) settings[key] = patch[key] as boolean
+        for (const key of ['showNativeControl', 'nativeDefaultEnabled', 'enabled', 'channel'] as const) {
+          if (patch[key] !== undefined) settings[key] = patch[key] as boolean & string
         }
         if (patch.model === null) delete settings.model
         else if (patch.model !== undefined) settings.model = patch.model as { provider: string; model: string }
+        if (patch.acp === null) delete settings.acp
+        else if (patch.acp !== undefined) settings.acp = patch.acp as AcpAdvisorSettings['acp']
         return { ok: true, value: { advisor: settings } }
       }
       if (endpoint === 'session/advisor') return { ok: true, value: { advisor: sessionState } }
@@ -99,6 +101,11 @@ describe('AdvisorControl', () => {
     expect(screen.getByRole('button', { name: '顾问（未配置）' })).toBeTruthy()
     // Re-configuring a model restores the toggle.
     await act(async () => { await store.advisor.setSettings({ model: { provider: 'p', model: 'm' } }) })
+    expect(screen.getByRole('button', { name: /顾问/ }).getAttribute('aria-pressed')).toBe('true')
+    // Switching to the ACP channel with no ACP selection turns the control into the settings lead.
+    await act(async () => { await store.advisor.setSettings({ channel: 'acp' }) })
+    expect(screen.getByRole('button', { name: '顾问（未配置）' })).toBeTruthy()
+    await act(async () => { await store.advisor.setSettings({ acp: { agentId: 'cb', model: 'm1' } }) })
     expect(screen.getByRole('button', { name: /顾问/ }).getAttribute('aria-pressed')).toBe('true')
     // Hiding the control removes it entirely (D14: 关 = 控件完全不出现).
     await act(async () => { await store.advisor.setSettings({ showNativeControl: false }) })

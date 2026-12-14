@@ -1,5 +1,6 @@
 /**
- * Advisor mode host service (stage 1: native sessions × native model advisor).
+ * Advisor mode host service (stages 1–2: native sessions × native model /
+ * ACP agent advisor).
  *
  * Owns the runtime-enforced review cadence on the host's native agent loop:
  * - `agent/pre-step` (waterfall): counts completed model steps, runs a mid-work
@@ -10,9 +11,11 @@
  *   aborts any in-flight review (D9 / D12).
  * - `session/event`: compaction end / summary marks a pending re-review (D21).
  *
- * The advisor call itself is a one-shot tool-less `LlmRuntime.stream` request
- * (physical read-only, D6) with its own timeout budget, fallback chain, model
- * lock, structured logging (D17/R5) and transient overlay frames (D13/D18).
+ * Two advisor channels share this trigger core: the native model channel is a
+ * one-shot tool-less `LlmRuntime.stream` request (physical read-only, D6); the
+ * ACP channel runs a temporary ACP session on a configured agent sharing the
+ * reviewed workspace (R13 / Q11). Both use the same timeout budget, fallback
+ * chain, model lock, structured logging (D17/R5) and transient overlay frames.
  */
 
 import type {
@@ -22,83 +25,43 @@ import type {
   AcpAdvisorSessionState,
   AcpAdvisorSettings,
 } from '../protocol.ts'
-import {
-  advisorModelKey,
-} from '../protocol.ts'
+import { advisorChannelConfigured } from '../protocol.ts'
 import {
   AcpError,
   EventHub,
-  parseAdvisorVerdict,
-  resolveAdvisorEffort,
-  advisorReviewNote,
-  advisorSystemPrompt,
   buildAdvisorRelayMessage,
-  buildAdvisorTranscript,
   sessionAgentPreset,
-  type AdvisorMessageLike,
 } from '../impl.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
 import { readAdvisorSessionRecord, appendAdvisorSessionRecord } from './advisor-record.ts'
+import { AcpAdvisorAcpRunner, type AdvisorAcpPort } from './advisor-acp.ts'
+import { AcpAdvisorNativeRunner } from './advisor-native.ts'
+import type {
+  AdvisorAgentLike,
+  AdvisorLlmLike,
+  AdvisorLlmModelInfoLike,
+  AdvisorSessionLike,
+  AdvisorSessionStoreLike,
+  AdvisorState,
+  AttemptOutcome,
+  ReviewProgress,
+  ReviewResult,
+  SkipEntry,
+} from './advisor-types.ts'
+
+export type {
+  AdvisorAgentLike,
+  AdvisorLlmChunk,
+  AdvisorLlmLike,
+  AdvisorLlmModelInfoLike,
+  AdvisorSessionLike,
+  AdvisorSessionStoreLike,
+} from './advisor-types.ts'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap {
     advisor: true
   }
-}
-
-export interface AdvisorLlmUsage {
-  inputTokens?: number
-  outputTokens?: number
-}
-
-export interface AdvisorLlmChunk {
-  type?: string
-  index?: number
-  text?: string
-  block?: { type?: string; text?: string } | null
-  usage?: AdvisorLlmUsage
-  reason?: { kind?: string; failure?: { message?: string; code?: string } }
-}
-
-export interface AdvisorLlmModelInfoLike {
-  context?: { contextWindow?: number }
-  reasoning?: { efforts?: ReadonlyArray<{ id?: string } | string>; defaultEffort?: string }
-  inputModalities?: readonly string[]
-}
-
-export interface AdvisorLlmLike {
-  stream(options: {
-    provider: string
-    model: string
-    system?: string
-    messages: Array<{ role: 'user'; content: unknown[] }>
-    reasoningEffort?: string
-    signal?: AbortSignal
-    purpose?: string
-  }): AsyncIterable<AdvisorLlmChunk>
-  resolveModelInfo?(provider: string, model: string, signal?: AbortSignal): Promise<AdvisorLlmModelInfoLike>
-  listProviders?(): ReadonlyArray<{ id?: string; name?: string }>
-  listModels?(provider: string): Promise<ReadonlyArray<{ id?: string; name?: string }>>
-}
-
-export interface AdvisorSessionLike {
-  header?: { origin?: unknown; delegationDepth?: unknown; cwd?: unknown; agentPreset?: unknown }
-  id?: unknown
-  seq?: number
-  events?: readonly unknown[]
-  snapshotEvents?(): readonly unknown[]
-  readEvents?(fromSeq?: number, toSeqExclusive?: number): Promise<readonly unknown[]>
-  deriveMessages?(): readonly AdvisorMessageLike[]
-}
-
-export interface AdvisorAgentLike {
-  session?: AdvisorSessionLike
-  steer?(message: unknown): void
-  send?(message: unknown, target: 'next-turn' | 'next-step', wakeup: boolean): void
-}
-
-export interface AdvisorSessionStoreLike {
-  get?(sessionId: unknown): unknown
 }
 
 export interface AcpAdvisorHost {
@@ -113,6 +76,8 @@ export interface AcpAdvisorHost {
   sessions: () => AdvisorSessionStoreLike | undefined
   /** Bounded workspace diff capture; absent in tests without git. */
   readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
+  /** ACP agent channel port; absent = ACP channel unavailable (fail-open). */
+  acp?: AdvisorAcpPort
   now?: () => number
   newId?: () => string
   record?: {
@@ -121,58 +86,11 @@ export interface AcpAdvisorHost {
   }
 }
 
-interface AdvisorInflight {
-  controller: AbortController
-}
-
-interface AdvisorState {
-  turn?: number
-  /** Last pre-step step number observed (equals completed steps at turn-stopping). */
-  lastStepNumber: number
-  /** Completed-step cursor at the last review / reset boundary. */
-  lastReviewStep: number
-  /** Step number when the last turn-stopping review issued a steer (R1). */
-  steeredAtStep?: number
-  /** A turn-stopping steer awaits the pre-step that claims its relay message. */
-  steerPendingClaim: boolean
-  /** Host step number that claimed the steered relay (finalized at the next pre-step). */
-  steerClaimStep?: number
-  /** Completed steps excluded because they answered a delivery-review steer (R1). */
-  excludedSteps: number
-  interventionsThisTurn: number
-  /** A real user message arrived; zero the cursor precisely at the next pre-step. */
-  resetOnNextPreStep: boolean
-  /** Compaction end/summary observed; review at the next pre-step (R7). */
-  pendingCompaction: boolean
-  inflight?: AdvisorInflight
-  /** Locked model (and effort, null = model default) after a fallback success (D18). */
-  lock?: { provider: string; model: string; effort: string | null }
-}
-
 interface RecordCacheEntry {
   loaded: boolean
   value?: boolean
   loading?: Promise<boolean | undefined>
 }
-
-type ReviewResult = { kind: 'advice'; text: string } | { kind: 'none' }
-
-interface SkipEntry {
-  candidate: { provider: string; model: string }
-  outcome: 'model_unavailable' | 'provider_error'
-  reason: string
-}
-
-interface ReviewProgress {
-  lastModel?: { provider: string; model: string }
-  skips: SkipEntry[]
-}
-
-type AttemptOutcome =
-  | { kind: 'success'; advice?: string }
-  | { kind: 'full_failure'; outcome: 'model_unavailable' | 'provider_error'; lastModel?: { provider: string; model: string }; skips: SkipEntry[]; detail?: string }
-  | { kind: 'stopped' }
-  | { kind: 'cancelled' }
 
 const SOURCE_KIND = 'dsh-ntr'
 const SOURCE_FORM = 'relay'
@@ -189,6 +107,9 @@ export class AcpAdvisorService {
   private readonly eligibility = new WeakMap<object, boolean>()
   private readonly activeReviews = new Map<number, number>()
   private readonly controllers = new Set<AbortController>()
+  private readonly hiddenSessions = new Set<string>()
+  private readonly nativeRunner = new AcpAdvisorNativeRunner()
+  private readonly acpRunner = new AcpAdvisorAcpRunner()
   private nextReviewId = 1
   private reviewingActive = false
   private attached = false
@@ -197,6 +118,11 @@ export class AcpAdvisorService {
 
   private now(): number { return this.host.now?.() ?? Date.now() }
   private newId(): string { return this.host.newId?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` }
+
+  /** Whether a temporary ACP advisor session id must stay out of the browser stream (D17/R13). */
+  hidesSession(sessionId: string): boolean {
+    return this.hiddenSessions.has(sessionId)
+  }
 
   /** Register the host event listeners; returns the disposer. */
   attach(): () => void {
@@ -245,8 +171,7 @@ export class AcpAdvisorService {
     try { providers = llm.listProviders() ?? [] } catch { providers = [] }
     for (const provider of providers) {
       const providerId = typeof provider?.id === 'string' ? provider.id : ''
-      // Stage 1 is the NATIVE model advisor; the plugin's own ACP route is not
-      // a native provider (ACP advisors come through their own channel later).
+      // Native model channel only; ACP models come from `agent/catalog`.
       if (providerId === '' || providerId === 'acp') continue
       try {
         const models = await llm.listModels(providerId)
@@ -284,7 +209,7 @@ export class AcpAdvisorService {
     let session: AdvisorSessionLike | undefined
     try { session = sessions.get(dshSessionId) as AdvisorSessionLike | undefined } catch { session = undefined }
     const settings = this.host.settings()
-    const configured = settings.model !== undefined
+    const configured = advisorChannelConfigured(settings)
     if (session === undefined || session === null) return { eligible: false, visible: false, enabled: false, configured }
     const eligible = this.isEligible(session)
     const recorded = await this.sessionRecord(session)
@@ -357,8 +282,8 @@ export class AcpAdvisorService {
       if (enter === null || typeof enter !== 'object' || enter.kind !== 'enter') return decision
       if (payload.signal?.aborted === true) return decision
       if (state.inflight !== undefined) return decision
-      if (!(await this.reviewEnabled(session))) return decision
       const settings = this.host.settings()
+      if (!(await this.reviewEnabled(session, settings))) return decision
       if (!this.isWithinBudget(state, settings)) return decision
       const due = state.pendingCompaction || completed - state.lastReviewStep >= settings.reviewEverySteps
       if (!due) return decision
@@ -400,8 +325,8 @@ export class AcpAdvisorService {
       }
       if (payload?.signal?.aborted === true) return
       if (state.inflight !== undefined) return
-      if (!(await this.reviewEnabled(session))) return
       const settings = this.host.settings()
+      if (!(await this.reviewEnabled(session, settings))) return
       if (!settings.deliveryReview) return
       if (!this.isWithinBudget(state, settings)) return
       const completed = state.lastStepNumber - state.excludedSteps
@@ -511,9 +436,8 @@ export class AcpAdvisorService {
     return entry.loading ?? Promise.resolve(entry.value)
   }
 
-  private async reviewEnabled(session: AdvisorSessionLike): Promise<boolean> {
-    const settings = this.host.settings()
-    if (!settings.enabled || settings.model === undefined) return false
+  private async reviewEnabled(session: AdvisorSessionLike, settings: AcpAdvisorSettings = this.host.settings()): Promise<boolean> {
+    if (!settings.enabled || !advisorChannelConfigured(settings)) return false
     const recorded = await this.sessionRecord(session)
     return recorded ?? settings.nativeDefaultEnabled
   }
@@ -567,7 +491,7 @@ export class AcpAdvisorService {
     }
   }
 
-  // ---- Review engine -----------------------------------------------------
+  // ---- Review orchestration ----------------------------------------------
 
   private effortIds(info: AdvisorLlmModelInfoLike | undefined): string[] {
     const efforts = info?.reasoning?.efforts
@@ -578,38 +502,6 @@ export class AcpAdvisorService {
       else if (effort !== null && typeof effort === 'object' && typeof effort.id === 'string' && effort.id !== '') out.push(effort.id)
     }
     return out
-  }
-
-  private candidateChain(settings: AcpAdvisorSettings, state: AdvisorState): Array<{ provider: string; model: string }> {
-    const refs: Array<{ provider: string; model: string }> = []
-    if (settings.model !== undefined && settings.model.provider !== 'acp') {
-      refs.push({ provider: settings.model.provider, model: settings.model.model })
-    }
-    for (const ref of settings.fallbacks) {
-      if (ref.provider !== 'acp') refs.push({ provider: ref.provider, model: ref.model })
-    }
-    if (state.lock !== undefined) {
-      const lockKey = `${state.lock.provider}\u0000${state.lock.model}`
-      const index = refs.findIndex(ref => `${ref.provider}\u0000${ref.model}` === lockKey)
-      if (index >= 0) return refs.slice(index)
-      const locked = { provider: state.lock.provider, model: state.lock.model }
-      const seen = new Set([lockKey])
-      const out = [locked]
-      for (const ref of settings.fallbacks) {
-        const key = `${ref.provider}\u0000${ref.model}`
-        if (seen.has(key)) continue
-        seen.add(key)
-        out.push({ provider: ref.provider, model: ref.model })
-      }
-      return out
-    }
-    const seen = new Set<string>()
-    return refs.filter(ref => {
-      const key = `${ref.provider}\u0000${ref.model}`
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
   }
 
   private async review(opts: {
@@ -636,26 +528,72 @@ export class AcpAdvisorService {
     const reviewId = this.nextReviewId++
     this.activeReviews.set(reviewId, startedAt)
     this.broadcastReviewing()
-    const llm = this.host.getLlm()
     const progress: ReviewProgress = { skips: [] }
     // The hard bound (D12): the main loop must continue at the deadline even
-    // when an adapter ignores its AbortSignal — race the work against the
+    // when a channel ignores its abort signal — race the work against the
     // abort signal and discard whatever resolves late.
     const stoppedToken = new Promise<'stopped'>(resolve => {
       if (controller.signal.aborted) { resolve('stopped'); return }
       controller.signal.addEventListener('abort', () => { resolve('stopped') }, { once: true })
     })
+    const now = (): number => this.now()
+    const emitLog = (log: AcpAdvisorCallLog, quiet: boolean): void => { this.emitLog(log, quiet) }
     try {
-      if (llm === undefined || typeof llm.stream !== 'function') {
-        this.emitLog({
-          outcome: 'model_unavailable',
-          durationMs: Math.max(0, this.now() - startedAt),
-          detail: 'host LLM service is unavailable',
-        }, true)
-        this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() })
-        return { kind: 'none' }
+      let work: Promise<AttemptOutcome> | undefined
+      if (settings.channel === 'acp') {
+        const acp = this.host.acp
+        if (acp === undefined) {
+          this.emitLog({
+            outcome: 'model_unavailable',
+            durationMs: Math.max(0, this.now() - startedAt),
+            detail: 'host ACP channel is unavailable',
+          }, true)
+          this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() })
+          return { kind: 'none' }
+        }
+        work = this.acpRunner.execute({
+          acp,
+          session,
+          state,
+          kind,
+          settings,
+          controller,
+          ...(signal === undefined ? {} : { signal }),
+          startedAt,
+          progress,
+          now,
+          emitLog,
+          ...(this.host.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: this.host.readWorkspaceDiff }),
+          onSessionHidden: id => { this.hiddenSessions.add(id) },
+          onSessionVisible: id => { this.hiddenSessions.delete(id) },
+          onWorkspaceChanged: (summary, candidate) => { this.emitWorkspaceChanged(summary, candidate) },
+        })
+      } else {
+        const llm = this.host.getLlm()
+        if (llm === undefined || typeof llm.stream !== 'function') {
+          this.emitLog({
+            outcome: 'model_unavailable',
+            durationMs: Math.max(0, this.now() - startedAt),
+            detail: 'host LLM service is unavailable',
+          }, true)
+          this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() })
+          return { kind: 'none' }
+        }
+        work = this.nativeRunner.execute({
+          llm,
+          session,
+          state,
+          kind,
+          settings,
+          controller,
+          ...(signal === undefined ? {} : { signal }),
+          startedAt,
+          progress,
+          now,
+          emitLog,
+          ...(this.host.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: this.host.readWorkspaceDiff }),
+        })
       }
-      const work = this.executeReview({ llm, session, state, kind, settings, controller, signal, startedAt, progress })
       void work.catch(() => undefined)
       const raced = await Promise.race([
         work.then(
@@ -702,171 +640,6 @@ export class AcpAdvisorService {
     }
   }
 
-  private async executeReview(args: {
-    llm: AdvisorLlmLike
-    session: AdvisorSessionLike
-    state: AdvisorState
-    kind: 'mid' | 'final'
-    settings: AcpAdvisorSettings
-    controller: AbortController
-    signal?: AbortSignal
-    startedAt: number
-    progress: ReviewProgress
-  }): Promise<AttemptOutcome> {
-    const { llm, session, state, kind, settings, controller, signal, startedAt, progress } = args
-    const isStopped = (): boolean => this.stopped(controller.signal, signal)
-    if (isStopped()) return { kind: 'stopped' }
-    const messages = this.deriveMessages(session)
-    let diffText: string | undefined
-    if (this.host.readWorkspaceDiff !== undefined) {
-      try {
-        const cwd = typeof session.header?.cwd === 'string' ? session.header.cwd : undefined
-        diffText = await this.host.readWorkspaceDiff(cwd, controller.signal)
-      } catch { diffText = undefined }
-    }
-    if (isStopped()) return { kind: 'stopped' }
-    const chain = this.candidateChain(settings, state)
-    if (chain.length === 0) {
-      return { kind: 'full_failure', outcome: 'model_unavailable', skips: [], detail: 'no advisor model configured' }
-    }
-    let lastFailure: 'model_unavailable' | 'provider_error' = 'model_unavailable'
-    let lastModel: { provider: string; model: string } | undefined
-    for (let index = 0; index < chain.length; index += 1) {
-      if (isStopped()) return { kind: 'stopped' }
-      const candidate = chain[index]
-      lastModel = { provider: candidate.provider, model: candidate.model }
-      progress.lastModel = lastModel
-      const moreCandidates = index < chain.length - 1
-      const fromLock = state.lock !== undefined
-        && state.lock.provider === candidate.provider
-        && state.lock.model === candidate.model
-      // 1. Resolve model metadata (window, efforts, image modality).
-      let info: AdvisorLlmModelInfoLike | undefined
-      if (typeof llm.resolveModelInfo === 'function') {
-        try {
-          info = await llm.resolveModelInfo(candidate.provider, candidate.model, controller.signal)
-        } catch (error) {
-          if (isStopped()) return { kind: 'stopped' }
-          lastFailure = 'model_unavailable'
-          if (moreCandidates) {
-            progress.skips.push({ candidate, outcome: 'model_unavailable', reason: `model could not be resolved: ${this.describeError(error)}` })
-            continue
-          }
-          break
-        }
-      }
-      if (isStopped()) return { kind: 'stopped' }
-      // 2. Effort fallback (locked once chosen for a model).
-      let effort: string | undefined
-      let downgraded = false
-      if (fromLock && state.lock !== undefined) {
-        effort = state.lock.effort === null ? undefined : state.lock.effort
-      } else {
-        const resolved = resolveAdvisorEffort(settings.reasoningEffort, this.effortIds(info))
-        effort = resolved.effort
-        downgraded = resolved.downgraded
-      }
-      const seesImages = Array.isArray(info?.inputModalities) && info.inputModalities.includes('image')
-      // 3. Build the request.
-      const system = advisorSystemPrompt(settings.interventionMode, seesImages)
-      const transcript = buildAdvisorTranscript({
-        messages,
-        systemPrompt: system,
-        note: advisorReviewNote(kind),
-        seesImages,
-        contextWindow: info?.context?.contextWindow,
-        diffText,
-      })
-      const content: unknown[] = [{ type: 'text', text: transcript.text }, ...transcript.images]
-      // 4. Stream.
-      let finishKind = 'stop'
-      let failureMessage: string | undefined
-      let usageInput: number | undefined
-      let usageOutput: number | undefined
-      const deltas = new Map<number, string>()
-      const blocks = new Map<number, string>()
-      let threw: string | undefined
-      try {
-        const stream = llm.stream({
-          provider: candidate.provider,
-          model: candidate.model,
-          system,
-          messages: [{ role: 'user', content }],
-          ...(effort === undefined ? {} : { reasoningEffort: effort }),
-          signal: controller.signal,
-          purpose: 'advisor',
-        })
-        for await (const chunk of stream) {
-          if (isStopped()) break
-          if (chunk === null || typeof chunk !== 'object') continue
-          if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && typeof chunk.index === 'number') {
-            deltas.set(chunk.index, (deltas.get(chunk.index) ?? '') + chunk.text)
-          } else if (chunk.type === 'block-end' && typeof chunk.index === 'number'
-            && chunk.block !== null && typeof chunk.block === 'object'
-            && chunk.block.type === 'text' && typeof chunk.block.text === 'string') {
-            blocks.set(chunk.index, chunk.block.text)
-          } else if (chunk.type === 'usage' && chunk.usage !== undefined && chunk.usage !== null) {
-            if (typeof chunk.usage.inputTokens === 'number') usageInput = chunk.usage.inputTokens
-            if (typeof chunk.usage.outputTokens === 'number') usageOutput = chunk.usage.outputTokens
-          } else if (chunk.type === 'finish') {
-            finishKind = typeof chunk.reason?.kind === 'string' ? chunk.reason.kind : 'error'
-            failureMessage = chunk.reason?.failure?.message
-          }
-        }
-      } catch (error) {
-        threw = this.describeError(error)
-      }
-      if (isStopped()) return { kind: 'stopped' }
-      if (threw !== undefined || finishKind === 'error' || finishKind === 'aborted') {
-        lastFailure = 'provider_error'
-        if (moreCandidates) {
-          progress.skips.push({ candidate, outcome: 'provider_error', reason: threw ?? failureMessage ?? `finish: ${finishKind}` })
-          continue
-        }
-        break
-      }
-      const text = this.assembleText(blocks, deltas)
-      const verdict = parseAdvisorVerdict(text)
-      if (verdict.kind === 'empty') {
-        lastFailure = 'provider_error'
-        if (moreCandidates) {
-          progress.skips.push({ candidate, outcome: 'provider_error', reason: 'advisor returned an empty answer' })
-          continue
-        }
-        break
-      }
-      if (isStopped()) return { kind: 'stopped' }
-      // Success: skipped fallbacks become perceptible, then the quiet outcome log.
-      this.flushSkips(progress.skips, startedAt)
-      if (!fromLock && downgraded) {
-        this.emitLog({
-          outcome: verdict.kind === 'no_concerns' ? 'no_concerns' : 'advice',
-          durationMs: Math.max(0, this.now() - startedAt),
-          provider: candidate.provider,
-          model: candidate.model,
-          detail: `reasoning effort fallback: ${settings.reasoningEffort ?? ''} → ${effort ?? 'model default'}`,
-        }, false)
-      }
-      state.lock = { provider: candidate.provider, model: candidate.model, effort: effort === undefined ? null : effort }
-      this.emitLog({
-        outcome: verdict.kind === 'no_concerns' ? 'no_concerns' : 'advice',
-        durationMs: Math.max(0, this.now() - startedAt),
-        ...(usageInput === undefined ? {} : { inputTokens: usageInput }),
-        ...(usageOutput === undefined ? {} : { outputTokens: usageOutput }),
-        provider: candidate.provider,
-        model: candidate.model,
-      }, true)
-      return verdict.kind === 'advice' ? { kind: 'success', advice: verdict.text } : { kind: 'success' }
-    }
-    if (isStopped()) return { kind: 'stopped' }
-    return {
-      kind: 'full_failure',
-      outcome: lastFailure,
-      ...(lastModel === undefined ? {} : { lastModel }),
-      skips: progress.skips,
-    }
-  }
-
   private flushSkips(skips: SkipEntry[], startedAt: number): void {
     for (const skip of skips) {
       this.emitLog({
@@ -880,30 +653,16 @@ export class AcpAdvisorService {
     skips.length = 0
   }
 
-  private stopped(reviewSignal: AbortSignal, turnSignal: AbortSignal | undefined): boolean {
-    return reviewSignal.aborted || turnSignal?.aborted === true
-  }
-
-  private deriveMessages(session: AdvisorSessionLike): readonly AdvisorMessageLike[] {
+  /** R13 visibility hardening: a workspace diff between the before/after snapshots is perceptible. */
+  private emitWorkspaceChanged(summary: string, candidate: { agentId: string; model: string }): void {
     try {
-      if (typeof session.deriveMessages !== 'function') return []
-      const messages = session.deriveMessages()
-      return Array.isArray(messages) ? messages : []
-    } catch {
-      return []
-    }
-  }
-
-  private assembleText(blocks: ReadonlyMap<number, string>, deltas: ReadonlyMap<number, string>): string {
-    const indices = [...new Set([...blocks.keys(), ...deltas.keys()])].sort((a, b) => a - b)
-    let text = ''
-    for (const index of indices) text += blocks.get(index) ?? deltas.get(index) ?? ''
-    return text
-  }
-
-  private describeError(error: unknown): string {
-    if (error instanceof Error) return error.message
-    return typeof error === 'string' ? error : 'unknown error'
+      this.host.hub.broadcast({
+        type: 'agent/notice',
+        agentId: 'advisor',
+        level: 'error',
+        text: `顾问改动了工作区：${summary} [${candidate.agentId}/${candidate.model}]`,
+      })
+    } catch { /* logging must never break a review */ }
   }
 
   private broadcastReviewing(): void {

@@ -289,6 +289,15 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
     const choices = result?.catalog.model?.choices ?? []
     const currentModel = choices.find(choice => choice.value === result?.catalog.model?.currentValue)
     const title = def.title ?? def.id
+    const reasoningOf = (option: AgentProbeModelsResult['catalog']['thought'] | null | undefined) => (
+      option == null
+        ? { efforts: [] }
+        : { efforts: option.choices.map(choice => ({ id: choice.value, name: choice.name })) }
+    )
+    const reasoningByModel: Record<string, { efforts: Array<{ id: string; name: string }> }> = {}
+    for (const [value, option] of Object.entries(result?.catalog.thoughtByModel ?? {})) {
+      reasoningByModel[value] = reasoningOf(option)
+    }
     return {
       agentId, title,
       base: { id: agentId, name: currentModel === undefined ? title : `${title} · ${currentModel.name}` },
@@ -296,6 +305,10 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         id: `${agentId}@${encodeURIComponent(choice.value)}`, name: choice.name, description: choice.description,
       })),
       currentModel, probed: result != null, updatedAt: result?.updatedAt,
+      ...(result?.catalog.thought === undefined ? {} : {
+        reasoning: { efforts: result.catalog.thought.choices.map(choice => ({ id: choice.value, name: choice.name })) },
+      }),
+      ...(Object.keys(reasoningByModel).length === 0 ? {} : { reasoningByModel }),
     }
   }
 
@@ -616,12 +629,16 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         case 'ui/advisor-set': {
           if (advisor === undefined) return unsupported()
           const patch = payload as Record<string, unknown>
-          for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'reviewEverySteps', 'interventionMode', 'timeoutMs', 'maxInterventions', 'fallbacks'] as const) {
+          for (const key of ['enabled', 'channel', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'reviewEverySteps', 'interventionMode', 'timeoutMs', 'maxInterventions', 'fallbacks', 'acpFallbacks'] as const) {
             if (patch[key] !== undefined) (advisor as unknown as Record<string, unknown>)[key] = structuredClone(patch[key])
           }
           if (patch.model !== undefined) {
             if (patch.model === null) delete advisor.model
             else advisor.model = structuredClone(patch.model) as AcpAdvisorSettings['model']
+          }
+          if (patch.acp !== undefined) {
+            if (patch.acp === null) delete advisor.acp
+            else advisor.acp = structuredClone(patch.acp) as AcpAdvisorSettings['acp']
           }
           if (patch.reasoningEffort !== undefined) {
             if (patch.reasoningEffort === null) delete advisor.reasoningEffort

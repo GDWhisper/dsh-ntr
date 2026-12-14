@@ -144,6 +144,11 @@ export interface SessionView {
    * per-row host read.
    */
   dshSessionId?: string
+  /**
+   * Host-internal: a temporary advisor session. Such frames are suppressed
+   * from the browser stream and hidden sessions are omitted from `sessions/list`.
+   */
+  hidden?: true
   cwd: string
   title?: string
   modes?: { currentModeId?: string; availableModes?: Array<{ id: string; name?: string; description?: string }> }

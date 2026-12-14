@@ -190,7 +190,10 @@ export type {
 // ---- Advisor mode (native session × native model advisor) ----
 
 export type {
+  AcpAdvisorAcpConfig,
+  AcpAdvisorAcpRef,
   AcpAdvisorCallLog,
+  AcpAdvisorChannel,
   AcpAdvisorInterventionMode,
   AcpAdvisorModelInfo,
   AcpAdvisorModelInfoPayload,
@@ -209,6 +212,7 @@ export type {
   AcpAdvisorSettings,
 } from './protocol/advisor.ts'
 export {
+  ADVISOR_CHANNELS,
   ADVISOR_DEFAULT_DELIVERY_REVIEW,
   ADVISOR_DEFAULT_MAX_INTERVENTIONS,
   ADVISOR_DEFAULT_NATIVE_ENABLED,
@@ -224,6 +228,8 @@ export {
   ADVISOR_MIN_TIMEOUT_MS,
   DEFAULT_ADVISOR_SETTINGS,
   DEFAULT_ADVISOR_STEPS,
+  advisorAcpKey,
+  advisorChannelConfigured,
   advisorModelKey,
 } from './protocol/advisor.ts'
 

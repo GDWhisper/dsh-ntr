@@ -145,6 +145,11 @@ export interface LiveSession {
    */
   delegatedChild?: true
   /**
+   * Temporary advisor session (R13/D17): never surfaced in browser frames or
+   * `sessions/list`; the SSE stream suppresses it and the session list skips it.
+   */
+  hidden?: true
+  /**
    * Delegation-only session policy (`acp_delegate` external leaf and
    * `acp-local` child); absent = use the bridge-level approval knobs.
    * Local children set it before each prompt according to the current sender.

@@ -63,7 +63,11 @@ describe('advisor store service', () => {
         hostState = structuredClone(hostState)
         if (patch.reviewEverySteps !== undefined) hostState.reviewEverySteps = patch.reviewEverySteps as number
         if (patch.enabled !== undefined) hostState.enabled = patch.enabled as boolean
+        if (patch.channel !== undefined) hostState.channel = patch.channel as AcpAdvisorSettings['channel']
         if (patch.model === null) delete hostState.model
+        if (patch.acp === null) delete hostState.acp
+        else if (patch.acp !== undefined) hostState.acp = structuredClone(patch.acp) as AcpAdvisorSettings['acp']
+        if (patch.acpFallbacks !== undefined) hostState.acpFallbacks = structuredClone(patch.acpFallbacks) as AcpAdvisorSettings['acpFallbacks']
         if (patch.reasoningEffort === null) delete hostState.reasoningEffort
         return { ok: true, value: { advisor: hostState } }
       }
@@ -82,6 +86,14 @@ describe('advisor store service', () => {
     await store.advisor.setSettings({ model: null, reasoningEffort: null })
     expect(store.getSnapshot().advisor?.model).toBeUndefined()
     expect(store.getSnapshot().advisor?.reasoningEffort).toBeUndefined()
+    // ACP channel selection and fallback pairs are applied optimistically.
+    await store.advisor.setSettings({ channel: 'acp', acp: { agentId: 'cb' } })
+    expect(store.getSnapshot().advisor).toMatchObject({ channel: 'acp', acp: { agentId: 'cb' } })
+    await store.advisor.setSettings({ acp: { agentId: 'cb', model: 'm1' }, acpFallbacks: [{ agentId: 'cb2', model: 'm2' }] })
+    expect(store.getSnapshot().advisor?.acp).toEqual({ agentId: 'cb', model: 'm1' })
+    expect(store.getSnapshot().advisor?.acpFallbacks).toEqual([{ agentId: 'cb2', model: 'm2' }])
+    await store.advisor.setSettings({ acp: null })
+    expect(store.getSnapshot().advisor?.acp).toBeUndefined()
   })
 
   it('caches per-session state and writes the session switch through session/advisor-set', async () => {

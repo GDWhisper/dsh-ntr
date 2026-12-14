@@ -57,3 +57,25 @@ export async function readAdvisorWorkspaceDiff(cwd: string | undefined, signal?:
     signal?.removeEventListener('abort', onAbort)
   }
 }
+
+/**
+ * Capture `git status --porcelain` for the ACP advisor's before/after
+ * visibility check (R13). `undefined` for non-git workspaces, missing cwd or
+ * any failure — visibility is best-effort and never blocks a review.
+ */
+export async function readAdvisorWorkspaceStatus(cwd: string | undefined, signal?: AbortSignal): Promise<string | undefined> {
+  if (typeof cwd !== 'string' || cwd === '' || signal?.aborted === true) return undefined
+  const controller = new AbortController()
+  const onAbort = (): void => { controller.abort() }
+  signal?.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => { controller.abort() }, GIT_TIMEOUT_MS)
+  try {
+    const status = await runGit(['status', '--porcelain'], cwd, controller.signal)
+    return status.ok ? status.stdout : undefined
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}

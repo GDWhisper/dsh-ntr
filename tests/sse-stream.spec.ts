@@ -52,6 +52,80 @@ describe('createAcpSseStreamController', () => {
     expect(() => hub.broadcast({ type: 'hmr/settled' })).not.toThrow()
   })
 
+  it('suppresses frames the host marks hidden (temporary ACP advisor sessions)', async () => {
+    const hub = new EventHub()
+    const controller = createAcpSseStreamController({
+      hub,
+      pendingPermissionViews: () => [],
+      pendingElicitationViews: () => [],
+      isHmrDeferred: () => false,
+      keepaliveMs: 60_000,
+      suppress: event => (event as { sessionId?: string }).sessionId === 'temp-1',
+    })
+    const response = await controller.fetch({})
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+    const chunksPromise = readAllChunks(reader)
+    await Promise.resolve()
+    hub.broadcast({ type: 'session/created', sessionId: 'temp-1', session: {} as never })
+    hub.broadcast({ type: 'session/update', sessionId: 'temp-1', seq: 1, update: {} as never })
+    hub.broadcast({ type: 'turn/end', sessionId: 'temp-1', turnId: 't' })
+    hub.broadcast({ type: 'agent/notice', agentId: 'advisor', level: 'info', text: 'kept' })
+    controller.closeAll()
+    const frames = (await chunksPromise)
+      .join('')
+      .split('\n\n')
+      .filter(Boolean)
+      .map(block => JSON.parse(block.replace(/^data: /, '')))
+    expect(frames.some(frame => frame.type === 'agent/notice' && frame.text === 'kept')).toBe(true)
+    expect(frames.some(frame => frame.sessionId === 'temp-1')).toBe(false)
+  })
+
+  it('filters hidden sessions out of pending-request replays', async () => {
+    const hub = new EventHub()
+    const permission = (requestId: string, sessionId: string): PendingPermissionView => ({
+      requestId,
+      sessionId,
+      toolCall: { toolCallId: `call-${requestId}`, title: 'bash' },
+      toolName: 'bash',
+      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+      timeoutMode: 'wait',
+    })
+    const elicitation = (requestId: string, sessionId: string): PendingElicitationView => ({
+      requestId,
+      sessionId,
+      message: 'Pick one',
+      fields: [],
+    })
+    const controller = createAcpSseStreamController({
+      hub,
+      pendingPermissionViews: () => [
+        permission('perm-vis', 'sess-1'),
+        permission('perm-hidden', 'temp-1'),
+      ],
+      pendingElicitationViews: () => [
+        elicitation('elic-vis', 'sess-1'),
+        elicitation('elic-hidden', 'temp-1'),
+      ],
+      isHmrDeferred: () => false,
+      isSessionHidden: sessionId => sessionId === 'temp-1',
+      suppress: event => (event as { sessionId?: string }).sessionId === 'temp-1',
+    })
+    const response = await controller.fetch({})
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+    controller.closeAll()
+    const chunks = await readAllChunks(reader)
+    const frames = chunks.join('').split('\n\n').filter(Boolean).map(block => JSON.parse(block.replace(/^data: /, '')))
+    expect(frames.find(frame => frame.type === 'permission/synced')).toEqual({
+      type: 'permission/synced',
+      requestIds: ['perm-vis'],
+    })
+    expect(frames.find(frame => frame.type === 'elicitation/synced')).toEqual({
+      type: 'elicitation/synced',
+      requestIds: ['elic-vis'],
+    })
+    expect(JSON.stringify(frames)).not.toContain('hidden')
+  })
+
   it('replays pending permissions and elicitations alongside stream/epoch', async () => {
     const hub = new EventHub()
     const permission: PendingPermissionView = {

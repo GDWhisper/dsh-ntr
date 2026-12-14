@@ -1,6 +1,6 @@
 # 方案：顾问模式（Advisor Mode）
 
-- 状态：**阶段 1（原生会话 × 原生模型顾问）已落地**（`src/bridge/advisor-service.ts`、`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 控件 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。阶段 2–4 未开始；本文只承载「已拍板的决策」与「已核实的机制结论」，未决问题集中在 §8。前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4）；Q1 已确认并执行。
+- 状态：**阶段 1–2（原生会话 × 原生模型 / ACP agent 顾问）已落地**（`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条通道、`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 控件 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。阶段 3–4 未开始；本文只承载「已拍板的决策」与「已核实的机制结论」，未决问题集中在 §8。前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4）；Q1、Q11 已确认并执行。
 - 参照对象：一份外部实现的「顾问（Advisor）」功能（两种模式见 §1）。来源证据是它的源码调研笔记，放在 `docs/research/`（未入库、不随仓库分发）。
 - 适用范围：`dsh-ntr` 插件内，**同时覆盖原生会话与 NTR 会话**（见 §3）。
 - 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/permissions.md](../../AGENTS/permissions.md)、[docs/plan/acp-chat-subagent-delegation.md](./acp-chat-subagent-delegation.md)。
@@ -271,6 +271,7 @@
 - 不为收窄能力而独立进程：B 之下工作区与 MCP 列表都给全，独立进程只剩「与同一 agent 上其它会话并发」这一个理由；倾向沿用委派路径的共享 `{ kind: 'agent' }` 进程 + 串行队列，落地时如发现并发问题再给 `BridgeScope` 加顾问专用 scope。
 - 顾问自己的会话不审（临时会话不是 DSH agent，不触发 `agent/pre-step`）；它的 usage 与事件不转发到主会话（D17）。
 - agent 与模型都必填、兜底项是 (agent, model) 对、失败分界沿用 R11：见 §8 Q11。
+- 落地补充：临时会话在 `startSession` opts 里带 `hidden: true`（`LiveSession.hidden`；SSE 抑制它的全部帧、`sessions/list` 过滤它，D17）；非 A1 agent 经 `AcpDelegateService.runSerialized` 与委派共用 per-agent 串行队列，A1 走临时进程。
 
 ### 2.2 阶段表
 
@@ -280,7 +281,7 @@
 |---|---|---|
 | 0 规则补齐（已完成） | §2.1、§5.4、Q6 关闭 | 用户过目 |
 | 1 原生会话 × 原生模型顾问（已完成） | **1a** `agent/pre-step` + `agent/turn-stopping` 监听、步数游标、`ctx.get('llm')` 单轮无工具调用、`NO_CONCERNS` 判定、`{ kind: 'enter' }` 回注、审阅中浮层、全局开关与顾问模型。**1b** 兜底链与锁定、会话级开关与插件记录、日志三档与字段、压缩复审、diff 与图片输入、设置页分区与 `conversation.input.left` 控件 | Q1 |
-| 2 原生会话 × ACP agent 顾问 | 临时 ACP 会话通道（参照 `src/bridge/delegate-service.ts` · `AcpDelegateService.run`：只收 `agent_message_chunk`、`closeSession` + `pruneBridge`）、同一工作区 + `extraRoots`（§2.1 R13）、提示词限制与「只读靠对端自律」文案、ACP 顾问的 usage 不转发到主会话 | — |
+| 2 原生会话 × ACP agent 顾问（已完成） | 临时 ACP 会话通道（参照 `src/bridge/delegate-service.ts` · `AcpDelegateService.run`：只收 `agent_message_chunk`、`closeSession` + `pruneBridge`）、同一工作区 + `extraRoots`（§2.1 R13）、提示词限制与「只读靠对端自律」文案、ACP 顾问的 usage 不转发到主会话 | — |
 | 3 NTR 会话 × 原生模型顾问 | 工具调用计数（过滤后按 `callId` 去重、剔除 worker / 后台）、`reclaimChatPrompt` 取消重开、`acp-guard.mjs` 白名单扩 `relay`、与 `SettlementDeferral` 的时序、NTR 自己的 N | Q4 余下两条、Q10 |
 | 4 NTR 会话 × ACP agent 顾问 | 两条接缝叠加 | 阶段 2、3 的经验 |
 
@@ -490,7 +491,7 @@ ACP 是黑盒，插件收到第 N 个完成帧时对端可能已经发出第 N+1
 - 设置项「ACP 顾问 agent」+「顾问模型」都必填；模型值取自 `agent/catalog` 的 `variants`（已套 `exposedModels`），不允许手填。
 - 代价一：目录未读取（`probed: false`，只有 base 条目）时无法完成配置；设置页要给出读取目录的手势（`agent/probe-models` 按钮，AGENTS 硬约束 8 允许的四类来源之一）。
 - 代价二：只发布固定模型、没有 `category: 'model'` 选择器的 agent 没有可选模型值，**不能**当 ACP 顾问。
-- 落地：临时会话建好后按目录里 `model` 选项的 `configId` 发 `session/set_config_option` 设成所选值（与 `src/bridge/agent-bridge.ts` · `AgentBridge.setConfigOption` 同一入口）；未配全（缺 agent 或模型）时 ACP 顾问通道视为未配置，不审阅、绝不回落主模型（D18），设置页给出缺口提示。
+- 落地：临时会话建好后按目录里 `model` 选项的 `configId` 发 `session/set_config_option` 设成所选值（与 `src/bridge/agent-bridge.ts` · `AgentBridge.setConfigOption` 同一入口）；未配全（缺 agent 或模型）时 ACP 顾问通道视为未配置，不审阅、绝不回落主模型（D18），设置页给出缺口提示。实现上主选择 `acp` 允许暂存半配置（`agentId` / `model` 任一），`advisorChannelConfigured` 只在两者齐备时放行；兜底项必须成对。
 
 **已定（用户拍板）：沿用 R11，兜底项是 (agent, model)。** ACP 通道与原生通道用同一条规则：agent 未配置 / 找不到算解析失败；进程起不来、`initialize` 失败、prompt 被拒（配额 / 鉴权 / 协议错误）在预算内返回就算快速失败，沿列表试下一个；超时与用户中止不换；所有尝试共用单次审阅的 300s 预算，走到底就跳过。兜底列表是有序的 (agent, model) 列表，每项都必填；每换一次要起一个 agent 进程，列表别配太长。
 

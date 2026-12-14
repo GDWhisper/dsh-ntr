@@ -8,12 +8,16 @@
 
 import { AcpError } from './errors.ts'
 import type {
+  AcpAdvisorAcpConfig,
+  AcpAdvisorAcpRef,
+  AcpAdvisorChannel,
   AcpAdvisorInterventionMode,
   AcpAdvisorModelRef,
   AcpAdvisorPatch,
   AcpAdvisorSettings,
 } from '../protocol.ts'
 import {
+  ADVISOR_CHANNELS,
   ADVISOR_INTERVENTION_MODES,
   ADVISOR_MAX_FALLBACKS,
   ADVISOR_MAX_MAX_INTERVENTIONS,
@@ -63,6 +67,69 @@ function validateAdvisorFallbacks(raw: unknown, code: 'bad_config' | 'bad_payloa
   return list
 }
 
+function advisorPart(raw: unknown, field: string, code: 'bad_config' | 'bad_payload'): string {
+  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > MODEL_PART_MAX) {
+    throw new AcpError(code, `acp: ${field} must be a non-empty string`)
+  }
+  return raw.trim()
+}
+
+/**
+ * Validate the primary ACP advisor selection. Either half may be absent while
+ * the user is choosing; a present half must be a non-empty string, and an
+ * object naming neither half is rejected (the UI clears with `null`).
+ */
+export function validateAdvisorAcpConfig(
+  raw: unknown,
+  field: string,
+  code: 'bad_config' | 'bad_payload' = 'bad_payload',
+): AcpAdvisorAcpConfig {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AcpError(code, `acp: ${field} must be an object with agentId and/or model`)
+  }
+  const value = raw as { agentId?: unknown; model?: unknown }
+  const out: AcpAdvisorAcpConfig = {}
+  if (value.agentId !== undefined) out.agentId = advisorPart(value.agentId, `${field}.agentId`, code)
+  if (value.model !== undefined) out.model = advisorPart(value.model, `${field}.model`, code)
+  if (out.agentId === undefined && out.model === undefined) {
+    throw new AcpError(code, `acp: ${field} must name an agentId or a model`)
+  }
+  return out
+}
+
+/** Validate one complete ACP fallback entry (both halves are required, Q11). */
+export function validateAdvisorAcpRef(
+  raw: unknown,
+  field: string,
+  code: 'bad_config' | 'bad_payload' = 'bad_payload',
+): AcpAdvisorAcpRef {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AcpError(code, `acp: ${field} must be an object with agentId and model`)
+  }
+  const value = raw as { agentId?: unknown; model?: unknown }
+  return {
+    agentId: advisorPart(value.agentId, `${field}.agentId`, code),
+    model: advisorPart(value.model, `${field}.model`, code),
+  }
+}
+
+function validateAdvisorAcpFallbacks(raw: unknown, code: 'bad_config' | 'bad_payload'): AcpAdvisorAcpRef[] {
+  if (!Array.isArray(raw)) throw new AcpError(code, 'acp: advisor.acpFallbacks must be an array')
+  if (raw.length > ADVISOR_MAX_FALLBACKS) {
+    throw new AcpError(code, `acp: advisor.acpFallbacks may hold at most ${String(ADVISOR_MAX_FALLBACKS)} entries`)
+  }
+  const seen = new Set<string>()
+  const list: AcpAdvisorAcpRef[] = []
+  for (const [index, entry] of raw.entries()) {
+    const ref = validateAdvisorAcpRef(entry, `advisor.acpFallbacks[${String(index)}]`, code)
+    const key = `${ref.agentId}\u0000${ref.model}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push(ref)
+  }
+  return list
+}
+
 /** Validate a write patch; omitted keys stay absent, unknown keys are dropped. */
 export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_payload' = 'bad_payload'): AcpAdvisorPatch {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -81,6 +148,18 @@ export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_pay
   }
   if (body.fallbacks !== undefined) {
     patch.fallbacks = validateAdvisorFallbacks(body.fallbacks, code)
+  }
+  if (body.channel !== undefined) {
+    if (typeof body.channel !== 'string' || !(ADVISOR_CHANNELS as readonly string[]).includes(body.channel)) {
+      throw new AcpError(code, 'acp: advisor.channel must be native or acp')
+    }
+    patch.channel = body.channel as AcpAdvisorChannel
+  }
+  if (body.acp !== undefined) {
+    patch.acp = body.acp === null ? null : validateAdvisorAcpConfig(body.acp, 'advisor.acp', code)
+  }
+  if (body.acpFallbacks !== undefined) {
+    patch.acpFallbacks = validateAdvisorAcpFallbacks(body.acpFallbacks, code)
   }
   if (body.reasoningEffort !== undefined) {
     if (body.reasoningEffort === null) {
@@ -140,6 +219,8 @@ export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings>
     Object.assign(out, patch)
     if (patch.model === null) delete out.model
     if (patch.reasoningEffort === null) delete out.reasoningEffort
+    if (patch.acp === null) delete out.acp
+    if (patch.acpFallbacks !== undefined) out.acpFallbacks = patch.acpFallbacks.map(ref => ({ ...ref }))
   } catch {
     // Field-by-field tolerance below: one bad key must not drop its siblings.
     for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview'] as const) {
@@ -147,6 +228,11 @@ export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings>
     }
     try { out.model = validateAdvisorModelRef(body.model, 'advisor.model', 'bad_config') } catch { /* drop */ }
     try { out.fallbacks = validateAdvisorFallbacks(body.fallbacks, 'bad_config') } catch { /* drop */ }
+    if (typeof body.channel === 'string' && (ADVISOR_CHANNELS as readonly string[]).includes(body.channel)) {
+      out.channel = body.channel as AcpAdvisorChannel
+    }
+    try { out.acp = validateAdvisorAcpConfig(body.acp, 'advisor.acp', 'bad_config') } catch { /* drop */ }
+    try { out.acpFallbacks = validateAdvisorAcpFallbacks(body.acpFallbacks, 'bad_config') } catch { /* drop */ }
     if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim() !== '' && body.reasoningEffort.length <= EFFORT_MAX) {
       out.reasoningEffort = body.reasoningEffort.trim()
     }

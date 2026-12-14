@@ -21,6 +21,10 @@ export interface SseStreamHost {
   pendingPermissionViews(): PendingPermissionView[]
   pendingElicitationViews(): PendingElicitationView[]
   isHmrDeferred(): boolean
+  /** Frames that must not reach the browser (temporary ACP advisor sessions, D17/R13). */
+  suppress?(event: AcpEvent): boolean
+  /** Session ids whose pending asks must be filtered out of reconnect replays too. */
+  isSessionHidden?(sessionId: string): boolean
   keepaliveMs?: number
 }
 
@@ -74,6 +78,7 @@ export function createAcpSseStreamController(host: SseStreamHost): AcpSseStreamC
         const send = (event: AcpEvent): void => {
           if (closed) return
           try {
+            if (host.suppress?.(event) === true) return
             controller.enqueue(encoder.encode(formatSse(event)))
           } catch {
             finish()
@@ -98,9 +103,12 @@ export function createAcpSseStreamController(host: SseStreamHost): AcpSseStreamC
         try {
           // Snapshot pending asks AFTER subscribing so in-flight creations are
           // delivered both live and in replay, then advertise this hub's epoch.
+          // Hidden sessions' asks (temporary ACP advisor sessions) never appear.
+          const visiblePermissions = host.pendingPermissionViews().filter(view => host.isSessionHidden?.(view.sessionId) !== true)
+          const visibleElicitations = host.pendingElicitationViews().filter(view => host.isSessionHidden?.(view.sessionId) !== true)
           replayFrames = [
-            ...permissionReplayFrames(host.pendingPermissionViews()),
-            ...elicitationReplayFrames(host.pendingElicitationViews()),
+            ...permissionReplayFrames(visiblePermissions),
+            ...elicitationReplayFrames(visibleElicitations),
             ...(host.isHmrDeferred() ? [] : [{ type: 'hmr/settled' } as const]),
             { type: 'stream/epoch', epoch } as const,
           ]

@@ -220,6 +220,7 @@ function snapshot(session: LiveSession): SessionView {
     agentId: session.agentId,
     acpSessionId: session.acpSessionId,
     ...(session.dshSessionId === undefined ? {} : { dshSessionId: session.dshSessionId }),
+    ...(session.hidden === true ? { hidden: true as const } : {}),
     cwd: session.cwd,
     ...(session.title !== undefined ? { title: session.title } : {}),
     ...(session.modes !== undefined ? { modes: session.modes } : {}),

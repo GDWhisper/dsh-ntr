@@ -46,7 +46,21 @@ describe('advisor settings (settings layer)', () => {
     await settings.setAdvisorSettings({ model: null, reasoningEffort: null })
     expect(settings.advisorSettings().model).toBeUndefined()
     expect(settings.advisorSettings().reasoningEffort).toBeUndefined()
-    expect(calls.strict).toBe(3)
+    await settings.setAdvisorSettings({
+      channel: 'acp',
+      acp: { agentId: 'cb' },
+      acpFallbacks: [{ agentId: 'cb2', model: 'm2' }],
+    })
+    expect(settings.advisorSettings()).toMatchObject({
+      channel: 'acp',
+      acp: { agentId: 'cb' },
+      acpFallbacks: [{ agentId: 'cb2', model: 'm2' }],
+    })
+    await settings.setAdvisorSettings({ acp: { agentId: 'cb', model: 'm1' } })
+    expect(settings.advisorSettings().acp).toEqual({ agentId: 'cb', model: 'm1' })
+    await settings.setAdvisorSettings({ acp: null })
+    expect(settings.advisorSettings().acp).toBeUndefined()
+    expect(calls.strict).toBe(6)
   })
 
   it('rolls the override back when the strict persist fails', async () => {
@@ -85,5 +99,18 @@ describe('advisor settings (settings layer)', () => {
     expect(settings.advisorSettings().model).toBeUndefined()
     settings.loadPersistedSettings({})
     expect(settings.advisorSettings()).toEqual(DEFAULT_ADVISOR_SETTINGS)
+    settings.loadPersistedSettings({
+      advisor: {
+        channel: 'acp',
+        acp: { agentId: 'cb', model: 'm1' },
+        acpFallbacks: [{ agentId: 'cb2', model: 'm2' }],
+      },
+    })
+    expect(settings.advisorSettings()).toMatchObject({
+      channel: 'acp',
+      acp: { agentId: 'cb', model: 'm1' },
+      acpFallbacks: [{ agentId: 'cb2', model: 'm2' }],
+    })
+    expect(settings.persistedSettings().advisor?.acpFallbacks).toEqual([{ agentId: 'cb2', model: 'm2' }])
   })
 })

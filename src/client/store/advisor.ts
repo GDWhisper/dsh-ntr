@@ -17,7 +17,7 @@ import type {
   AcpAdvisorSettings,
   AcpEvent,
 } from '../../protocol.ts'
-import { advisorModelKey } from '../../protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS, advisorModelKey } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
 export interface AdvisorClientHost {
@@ -25,6 +25,20 @@ export interface AdvisorClientHost {
   mutate(patch: Partial<UiState>): void
   state(): UiState
   flashError(error: unknown): void
+}
+
+/** Fill fields a stage-1 host half may omit so the card never reads undefined lists. */
+function normalizeAdvisor(raw: AcpAdvisorSettings | undefined): AcpAdvisorSettings | undefined {
+  if (raw === undefined) return undefined
+  return {
+    ...DEFAULT_ADVISOR_SETTINGS,
+    ...raw,
+    channel: raw.channel === 'acp' ? 'acp' : (raw.channel === 'native' ? 'native' : DEFAULT_ADVISOR_SETTINGS.channel),
+    fallbacks: Array.isArray(raw.fallbacks) ? raw.fallbacks.map(ref => ({ ...ref })) : [],
+    acpFallbacks: Array.isArray(raw.acpFallbacks) ? raw.acpFallbacks.map(ref => ({ ...ref })) : [],
+    ...(raw.model === undefined ? {} : { model: { ...raw.model } }),
+    ...(raw.acp === undefined ? {} : { acp: { ...raw.acp } }),
+  }
 }
 
 export class AdvisorService {
@@ -37,7 +51,7 @@ export class AdvisorService {
   async refresh(): Promise<void> {
     try {
       const result = await this.host.call<AcpAdvisorResult>('ui/advisor')
-      this.host.mutate({ advisor: result.advisor })
+      this.host.mutate({ advisor: normalizeAdvisor(result.advisor) })
     } catch { /* older host half: leave the last snapshot */ }
   }
 
@@ -75,14 +89,17 @@ export class AdvisorService {
 
   /** Write one settings patch: optimistic first, the host answer is the authority. */
   async setSettings(patch: AcpAdvisorPatch): Promise<void> {
-    const previous = this.host.state().advisor
+    const previous = normalizeAdvisor(this.host.state().advisor)
     if (previous !== undefined) {
       const optimistic: AcpAdvisorSettings = {
         ...previous,
         fallbacks: previous.fallbacks.map(ref => ({ ...ref })),
+        acpFallbacks: previous.acpFallbacks.map(ref => ({ ...ref })),
         ...(previous.model === undefined ? {} : { model: { ...previous.model } }),
+        ...(previous.acp === undefined ? {} : { acp: { ...previous.acp } }),
       }
       if (patch.enabled !== undefined) optimistic.enabled = patch.enabled
+      if (patch.channel !== undefined) optimistic.channel = patch.channel
       if (patch.showNativeControl !== undefined) optimistic.showNativeControl = patch.showNativeControl
       if (patch.nativeDefaultEnabled !== undefined) optimistic.nativeDefaultEnabled = patch.nativeDefaultEnabled
       if (patch.deliveryReview !== undefined) optimistic.deliveryReview = patch.deliveryReview
@@ -95,6 +112,11 @@ export class AdvisorService {
         else optimistic.model = { ...patch.model }
       }
       if (patch.fallbacks !== undefined) optimistic.fallbacks = patch.fallbacks.map(ref => ({ ...ref }))
+      if (patch.acp !== undefined) {
+        if (patch.acp === null) delete optimistic.acp
+        else optimistic.acp = { ...patch.acp }
+      }
+      if (patch.acpFallbacks !== undefined) optimistic.acpFallbacks = patch.acpFallbacks.map(ref => ({ ...ref }))
       if (patch.reasoningEffort !== undefined) {
         if (patch.reasoningEffort === null) delete optimistic.reasoningEffort
         else optimistic.reasoningEffort = patch.reasoningEffort
@@ -103,7 +125,7 @@ export class AdvisorService {
     }
     try {
       const result = await this.host.call<AcpAdvisorResult>('ui/advisor-set', patch)
-      if (result.advisor !== undefined) this.host.mutate({ advisor: result.advisor })
+      if (result.advisor !== undefined) this.host.mutate({ advisor: normalizeAdvisor(result.advisor) })
     } catch (error) {
       this.host.mutate({ advisor: previous })
       this.host.flashError(error)

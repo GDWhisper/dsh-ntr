@@ -8,6 +8,7 @@
  */
 
 import { useEffect } from 'react'
+import { advisorChannelConfigured } from '../protocol.ts'
 import { openAcpSettingsDialog, useUi } from './acp-ui.tsx'
 import type { AcpStore } from './store.ts'
 
@@ -29,7 +30,7 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
   const live = ui.advisor
   const visible = live !== undefined ? live.showNativeControl : state.visible
   if (!visible) return null
-  const configured = live !== undefined ? live.model !== undefined : state.configured
+  const configured = live !== undefined ? advisorChannelConfigured(live) : state.configured
   const enabled = state.recorded === true ? state.enabled : (live?.nativeDefaultEnabled ?? state.enabled)
   if (!configured) {
     return (
@@ -37,7 +38,7 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
         type="button"
         className="ntr-advisor-control is-unconfigured"
         data-advisor="unconfigured"
-        title={acp.label('未配置顾问模型，点击前往设置', 'No advisor model configured — click to open settings')}
+        title={acp.label('未配置顾问，点击前往设置', 'No advisor configured — click to open settings')}
         aria-label={acp.label('顾问（未配置）', 'Advisor (not configured)')}
         onClick={() => { openAcpSettingsDialog() }}
       >

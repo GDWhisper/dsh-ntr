@@ -1,0 +1,596 @@
+/**
+ * ACP-agent advisor channel (stage 2, R13 / Q11): runs one review attempt in a
+ * temporary ACP session on a configured agent, using the reviewed session's
+ * workspace (`startSession(..., { extraRoots, alignSpawnCwd: true })`).
+ *
+ * Only `agent_message_chunk` text is collected (thought chunks dropped),
+ * `session/update` usage never reaches the reviewed session (the temp session
+ * id is tracked as hidden and its SSE frames are suppressed), permission asks
+ * are auto-answered through the session policy, and the session is always
+ * closed afterwards (`closeSession`, which prunes the bridge). Read-only is a
+ * prompt-only constraint; the before/after `git status --porcelain` snapshots
+ * only make a workspace mutation visible in the log (R13).
+ */
+
+import type {
+  AcpAdvisorCallLog,
+  AcpAdvisorSettings,
+  AcpDelegatePolicy,
+  AcpEvent,
+  AcpStartSessionOpts,
+} from '../protocol.ts'
+import {
+  advisorAcpSystemPrompt,
+  advisorReviewNote,
+  buildAdvisorTranscript,
+  extractCodebuddyUsage,
+  isAbsolutePath,
+  isChildSessionUpdate,
+  parseAdvisorVerdict,
+  parseCatalogOptions,
+  resolveAdvisorEffort,
+  summarizeAdvisorWorkspaceStatusChange,
+  type AdvisorMessageLike,
+  type DelegateLiveOptions,
+} from '../impl.ts'
+import { autoPolicyFor } from './delegate-service.ts'
+import { isSingleSessionProtocolAgent } from './identity.ts'
+import { chunkTextOf } from './turn-facts.ts'
+import type {
+  AdvisorSessionLike,
+  AdvisorState,
+  AttemptOutcome,
+  ReviewProgress,
+  SkipEntry,
+} from './advisor-types.ts'
+
+/** What the ACP advisor channel needs from the bridge (wired in `src/index.ts`). */
+export interface AdvisorAcpPort {
+  /** Configured agent definition probe (absent id = not configured). */
+  defOf?(agentId: string): { command?: string } | undefined
+  startSession(agentId: string, cwd: string | undefined, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }>
+  setPermissionPolicy(sessionId: string, policy: AcpDelegatePolicy): void
+  sessionOptions(sessionId: string): DelegateLiveOptions | undefined
+  setConfigOption(sessionId: string, configId: string, value: string): Promise<void>
+  prompt(sessionId: string, text: string): Promise<{ turnId: string }>
+  cancel(sessionId: string): Promise<void>
+  closeSession(sessionId: string): Promise<void>
+  transcript(sessionId: string, afterSeq?: number): { entries: Array<{ seq: number; update: unknown }> }
+  subscribe(sink: (event: AcpEvent) => void): () => void
+  /** `git status --porcelain` snapshot; undefined for non-git / failure. */
+  readWorkspaceStatus?(cwd: string | undefined, signal?: AbortSignal): Promise<string | undefined>
+  /**
+   * Optional shared per-agent serial queue (delegate's queue): non-A1 agents
+   * must not run overlapping ACP sessions on one shared process.
+   */
+  serialize?<T>(agentId: string, command: string | undefined, signal: AbortSignal, task: () => Promise<T>): Promise<T>
+}
+
+export interface AdvisorAcpExecuteArgs {
+  acp: AdvisorAcpPort
+  session: AdvisorSessionLike
+  state: AdvisorState
+  kind: 'mid' | 'final'
+  settings: AcpAdvisorSettings
+  controller: AbortController
+  signal?: AbortSignal
+  startedAt: number
+  progress: ReviewProgress
+  now: () => number
+  emitLog: (log: AcpAdvisorCallLog, quiet: boolean) => void
+  readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
+  /** Mark a temp session hidden from the browser SSE stream, then release it. */
+  onSessionHidden?: (sessionId: string) => void
+  onSessionVisible?: (sessionId: string) => void
+  /** Called when the before/after workspace snapshots differ (R13). */
+  onWorkspaceChanged?: (summary: string, candidate: { agentId: string; model: string }) => void
+}
+
+interface AcpCandidate {
+  agentId: string
+  model: string
+}
+
+type AcpAttemptResult =
+  | {
+    kind: 'text'
+    text: string
+    effort?: string
+    downgraded: boolean
+    usage?: { inputTokens?: number; outputTokens?: number }
+  }
+  | { kind: 'model_unavailable'; reason: string }
+  | { kind: 'provider_error'; reason: string }
+  | { kind: 'stopped' }
+
+interface AcpAttemptInput {
+  port: AdvisorAcpPort
+  candidate: AcpCandidate
+  command?: string
+  cwd: string | undefined
+  prompt: string
+  fromLock: boolean
+  lockedEffort?: string | null
+  requestedEffort?: string
+  signal: AbortSignal
+  isStopped: () => boolean
+  onSessionHidden?: (sessionId: string) => void
+  onSessionVisible?: (sessionId: string) => void
+  onWorkspaceChanged?: (summary: string) => void
+}
+
+function candidateKey(candidate: AcpCandidate): string {
+  return `${candidate.agentId}\u0000${candidate.model}`
+}
+
+export class AcpAdvisorAcpRunner {
+  private readonly queues = new Map<string, Promise<void>>()
+
+  async execute(args: AdvisorAcpExecuteArgs): Promise<AttemptOutcome> {
+    const { acp, session, state, kind, settings, controller, signal, startedAt, progress, now, emitLog } = args
+    const isStopped = (): boolean => this.stopped(controller.signal, signal)
+    if (isStopped()) return { kind: 'stopped' }
+    if (settings.acp?.agentId === undefined || settings.acp.model === undefined) {
+      return { kind: 'full_failure', outcome: 'model_unavailable', skips: [], detail: 'ACP advisor is not configured' }
+    }
+    const messages = this.deriveMessages(session)
+    const rawCwd = session.header?.cwd
+    const cwd = typeof rawCwd === 'string' && rawCwd !== '' && isAbsolutePath(rawCwd) ? rawCwd : undefined
+    let diffText: string | undefined
+    if (args.readWorkspaceDiff !== undefined) {
+      try {
+        diffText = await args.readWorkspaceDiff(cwd, controller.signal)
+      } catch { diffText = undefined }
+    }
+    if (isStopped()) return { kind: 'stopped' }
+    const system = advisorAcpSystemPrompt(settings.interventionMode)
+    const transcript = buildAdvisorTranscript({
+      messages,
+      systemPrompt: system,
+      note: advisorReviewNote(kind),
+      seesImages: false,
+      diffText,
+    })
+    const prompt = `${system}\n\n${transcript.text}`
+    const chain = this.candidateChain(settings, state)
+    if (chain.length === 0) {
+      return { kind: 'full_failure', outcome: 'model_unavailable', skips: [], detail: 'no ACP advisor configured' }
+    }
+    let lastFailure: 'model_unavailable' | 'provider_error' = 'model_unavailable'
+    let lastModel: { provider: string; model: string } | undefined
+    for (let index = 0; index < chain.length; index += 1) {
+      if (isStopped()) return { kind: 'stopped' }
+      const candidate = chain[index]
+      const candidateLog = { provider: candidate.agentId, model: candidate.model }
+      lastModel = candidateLog
+      progress.lastModel = candidateLog
+      const moreCandidates = index < chain.length - 1
+      const fromLock = state.acpLock !== undefined
+        && state.acpLock.agentId === candidate.agentId
+        && state.acpLock.model === candidate.model
+      let attempt: AcpAttemptResult
+      try {
+        attempt = await this.runAttempt({
+          port: acp,
+          candidate,
+          cwd,
+          prompt,
+          fromLock,
+          lockedEffort: fromLock ? state.acpLock?.effort : undefined,
+          requestedEffort: settings.reasoningEffort,
+          signal: controller.signal,
+          isStopped,
+          ...(args.onSessionHidden === undefined ? {} : { onSessionHidden: args.onSessionHidden }),
+          ...(args.onSessionVisible === undefined ? {} : { onSessionVisible: args.onSessionVisible }),
+          onWorkspaceChanged: summary => {
+            try { args.onWorkspaceChanged?.(summary, candidate) } catch { /* logging must not break review */ }
+          },
+        })
+      } catch (error) {
+        attempt = isStopped() ? { kind: 'stopped' } : { kind: 'provider_error', reason: this.describeError(error) }
+      }
+      if (attempt.kind === 'stopped') return { kind: 'stopped' }
+      if (attempt.kind === 'model_unavailable') {
+        lastFailure = 'model_unavailable'
+        if (moreCandidates) {
+          progress.skips.push({ candidate: candidateLog, outcome: 'model_unavailable', reason: attempt.reason })
+          continue
+        }
+        break
+      }
+      if (attempt.kind === 'provider_error') {
+        lastFailure = 'provider_error'
+        if (moreCandidates) {
+          progress.skips.push({ candidate: candidateLog, outcome: 'provider_error', reason: attempt.reason })
+          continue
+        }
+        break
+      }
+      if (isStopped()) return { kind: 'stopped' }
+      const verdict = parseAdvisorVerdict(attempt.text)
+      if (verdict.kind === 'empty') {
+        lastFailure = 'provider_error'
+        if (moreCandidates) {
+          progress.skips.push({ candidate: candidateLog, outcome: 'provider_error', reason: 'advisor returned an empty answer' })
+          continue
+        }
+        break
+      }
+      // Success: skipped fallbacks become perceptible, then the quiet outcome log.
+      this.flushSkips(progress.skips, startedAt, emitLog, now)
+      if (!fromLock && attempt.downgraded) {
+        emitLog({
+          outcome: verdict.kind === 'no_concerns' ? 'no_concerns' : 'advice',
+          durationMs: Math.max(0, now() - startedAt),
+          provider: candidate.agentId,
+          model: candidate.model,
+          detail: `reasoning effort fallback: ${settings.reasoningEffort ?? ''} → ${attempt.effort ?? 'model default'}`,
+        }, false)
+      }
+      state.acpLock = {
+        agentId: candidate.agentId,
+        model: candidate.model,
+        effort: attempt.effort === undefined ? null : attempt.effort,
+      }
+      emitLog({
+        outcome: verdict.kind === 'no_concerns' ? 'no_concerns' : 'advice',
+        durationMs: Math.max(0, now() - startedAt),
+        ...(attempt.usage?.inputTokens === undefined ? {} : { inputTokens: attempt.usage.inputTokens }),
+        ...(attempt.usage?.outputTokens === undefined ? {} : { outputTokens: attempt.usage.outputTokens }),
+        provider: candidate.agentId,
+        model: candidate.model,
+      }, true)
+      return verdict.kind === 'advice' ? { kind: 'success', advice: verdict.text } : { kind: 'success' }
+    }
+    if (isStopped()) return { kind: 'stopped' }
+    return {
+      kind: 'full_failure',
+      outcome: lastFailure,
+      ...(lastModel === undefined ? {} : { lastModel }),
+      skips: progress.skips,
+    }
+  }
+
+  private candidateChain(settings: AcpAdvisorSettings, state: AdvisorState): AcpCandidate[] {
+    const primary = settings.acp
+    if (primary?.agentId === undefined || primary.model === undefined) return []
+    const refs: AcpCandidate[] = [{ agentId: primary.agentId, model: primary.model }]
+    for (const ref of settings.acpFallbacks) refs.push({ agentId: ref.agentId, model: ref.model })
+    const seen = new Set<string>()
+    const unique = refs.filter(ref => {
+      const key = candidateKey(ref)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    if (state.acpLock !== undefined) {
+      const locked = { agentId: state.acpLock.agentId, model: state.acpLock.model }
+      const lockKey = candidateKey(locked)
+      const index = unique.findIndex(ref => candidateKey(ref) === lockKey)
+      if (index >= 0) return unique.slice(index)
+      return [locked, ...unique.filter(ref => candidateKey(ref) !== lockKey)]
+    }
+    return unique
+  }
+
+  private async runAttempt(input: AcpAttemptInput): Promise<AcpAttemptResult> {
+    const candidate = input.candidate
+    const def = input.port.defOf?.(candidate.agentId)
+    if (input.port.defOf !== undefined && def === undefined) {
+      return { kind: 'model_unavailable', reason: `agent "${candidate.agentId}" is not configured` }
+    }
+    const task = (): Promise<AcpAttemptResult> => this.attempt({ ...input, ...(def?.command === undefined ? {} : { command: def.command }) })
+    try {
+      return await this.serialize(input.port, candidate.agentId, def?.command, input.signal, task)
+    } catch (error) {
+      if (input.isStopped()) return { kind: 'stopped' }
+      return { kind: 'provider_error', reason: this.describeError(error) }
+    }
+  }
+
+  private async attempt(input: AcpAttemptInput): Promise<AcpAttemptResult> {
+    const { port, candidate, cwd, prompt } = input
+    if (input.isStopped()) return { kind: 'stopped' }
+    const beforeStatus = await this.readStatus(port, cwd)
+    if (input.isStopped()) return { kind: 'stopped' }
+    let sessionId: string | undefined
+    let hadSession = false
+    let hidden = false
+    let closed = false
+    let closedClean = false
+    let promptSent = false
+    let text = ''
+    let effort: string | undefined
+    let downgraded = false
+    const usage = new Map<string, { inputTokens: number; outputTokens: number }>()
+    let outcome = 'pending' as 'pending' | 'ended' | 'aborted' | 'failure'
+    let failureDetail: string | undefined
+    let stopReason: string | undefined
+    let turnError: string | undefined
+    let resolveEnd!: () => void
+    const endSignal = new Promise<void>(resolve => { resolveEnd = resolve })
+    const settle = (cause: 'ended' | 'aborted' | 'failure', detail?: string): void => {
+      if (outcome !== 'pending') return
+      outcome = cause
+      if (detail !== undefined) failureDetail = detail
+      resolveEnd()
+    }
+    const reveal = (): void => {
+      if (!hidden || sessionId === undefined) return
+      hidden = false
+      try { input.onSessionVisible?.(sessionId) } catch { /* ignore */ }
+    }
+    const closeVisible = async (): Promise<boolean> => {
+      if (closed) return closedClean
+      if (sessionId === undefined) return false
+      closed = true
+      if (outcome !== 'ended' && promptSent) {
+        try { await port.cancel(sessionId) } catch { /* the close below still runs */ }
+      }
+      try {
+        await port.closeSession(sessionId)
+        closedClean = true
+      } catch (error) {
+        // A session the manager already dropped is cleanly gone; any other
+        // close failure leaves the record behind, so keep it hidden.
+        if (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'unknown_session') {
+          closedClean = true
+        } else if (error instanceof Error && error.message.includes('unknown_session')) {
+          closedClean = true
+        }
+      }
+      return closedClean
+    }
+    const finishVisibility = async (): Promise<void> => {
+      const clean = await closeVisible().catch(() => false)
+      if (clean) reveal()
+      if (!hadSession || beforeStatus === undefined || cwd === undefined) return
+      const afterStatus = await this.readStatus(port, cwd)
+      if (afterStatus === undefined) return
+      const summary = summarizeAdvisorWorkspaceStatusChange(beforeStatus, afterStatus)
+      if (summary !== undefined) {
+        try { input.onWorkspaceChanged?.(summary) } catch { /* logging must not break review */ }
+      }
+    }
+    try {
+      try {
+        const started = await port.startSession(candidate.agentId, cwd, {
+          extraRoots: cwd === undefined ? [] : [cwd],
+          alignSpawnCwd: true,
+          hidden: true,
+        })
+        sessionId = started.sessionId
+        hadSession = true
+        hidden = true
+        try { input.onSessionHidden?.(sessionId) } catch { /* ignore */ }
+      } catch (error) {
+        return { kind: 'provider_error', reason: this.describeError(error) }
+      }
+      if (input.isStopped()) return { kind: 'stopped' }
+      try {
+        port.setPermissionPolicy(sessionId, autoPolicyFor(candidate.agentId, input.command))
+      } catch (error) {
+        return { kind: 'provider_error', reason: this.describeError(error) }
+      }
+      let live = port.sessionOptions(sessionId)
+      const modelSelector = parseCatalogOptions(live?.configOptions).model
+      if (modelSelector === undefined) {
+        return { kind: 'model_unavailable', reason: `agent "${candidate.agentId}" does not publish model selection` }
+      }
+      if (modelSelector.choices.length > 0 && !modelSelector.choices.some(choice => choice.value === candidate.model)) {
+        return { kind: 'model_unavailable', reason: `agent "${candidate.agentId}" does not offer model "${candidate.model}"` }
+      }
+      try {
+        await port.setConfigOption(sessionId, modelSelector.configId, candidate.model)
+      } catch (error) {
+        return { kind: 'provider_error', reason: this.describeError(error) }
+      }
+      if (input.isStopped()) return { kind: 'stopped' }
+      live = port.sessionOptions(sessionId) ?? live
+      const thoughtSelector = parseCatalogOptions(live?.configOptions).thought
+      if (input.fromLock) {
+        const locked = input.lockedEffort
+        if (locked === null || locked === undefined) {
+          effort = undefined
+        } else if (thoughtSelector !== undefined
+          && (thoughtSelector.choices.length === 0 || thoughtSelector.choices.some(choice => choice.value === locked))) {
+          effort = locked
+          try {
+            await port.setConfigOption(sessionId, thoughtSelector.configId, locked)
+          } catch (error) {
+            return { kind: 'provider_error', reason: this.describeError(error) }
+          }
+        } else {
+          // The locked level is no longer offered: fall back to the model default
+          // (and the success path clears the lock's effort).
+          effort = undefined
+        }
+      } else {
+        const resolved = resolveAdvisorEffort(input.requestedEffort, thoughtSelector?.choices.map(choice => choice.value) ?? [])
+        effort = resolved.effort
+        downgraded = resolved.downgraded
+        if (effort !== undefined) {
+          if (thoughtSelector === undefined
+            || (thoughtSelector.choices.length > 0 && !thoughtSelector.choices.some(choice => choice.value === effort))) {
+            effort = undefined
+            downgraded = true
+          } else {
+            try {
+              await port.setConfigOption(sessionId, thoughtSelector.configId, effort)
+            } catch (error) {
+              return { kind: 'provider_error', reason: this.describeError(error) }
+            }
+          }
+        }
+      }
+      if (input.isStopped()) return { kind: 'stopped' }
+      const seenSeq = new Set<number>()
+      let anonymousUsage = 0
+      const collect = (seq: number, update: unknown): void => {
+        if (seenSeq.has(seq)) return
+        seenSeq.add(seq)
+        if (update === null || typeof update !== 'object') return
+        const row = update as Record<string, unknown>
+        if (row.sessionUpdate === 'agent_message_chunk') {
+          if (isChildSessionUpdate(update)) return
+          const chunk = chunkTextOf(row.content)
+          if (chunk !== '') text += chunk
+          return
+        }
+        if (row.sessionUpdate === 'usage_update') {
+          if (isChildSessionUpdate(update)) return
+          const extracted = extractCodebuddyUsage(row)
+          if (extracted === undefined) return
+          const key = extracted.messageId ?? `#${String(++anonymousUsage)}`
+          usage.set(key, { inputTokens: extracted.usage.inputTokens, outputTokens: extracted.usage.outputTokens })
+        }
+      }
+      const unsubscribe = port.subscribe(event => {
+        if (sessionId === undefined) return
+        if (event.type === 'session/update') {
+          if (event.sessionId === sessionId) collect(event.seq, event.update)
+          return
+        }
+        if (event.type === 'turn/end') {
+          if (event.sessionId !== sessionId || outcome !== 'pending') return
+          stopReason = event.stopReason
+          turnError = event.error
+          settle('ended')
+          return
+        }
+        if (event.type === 'session/closed' && event.sessionId === sessionId) {
+          settle('failure', 'session closed')
+        }
+      })
+      const onAbort = (): void => { settle('aborted') }
+      input.signal.addEventListener('abort', onAbort, { once: true })
+      try {
+        if (input.signal.aborted) onAbort()
+        if (outcome === 'pending') {
+          promptSent = true
+          void port.prompt(sessionId, prompt).then(
+            () => {},
+            (error: unknown) => { settle('failure', this.describeError(error)) },
+          )
+        }
+        await endSignal
+      } finally {
+        unsubscribe()
+        input.signal.removeEventListener('abort', onAbort)
+      }
+      if (outcome === 'ended' && text === '') {
+        try {
+          const dump = port.transcript(sessionId, 0)
+          for (const entry of dump.entries) collect(entry.seq, entry.update)
+        } catch { /* fail-open: the verdict parser reports the empty answer */ }
+      }
+      if (input.isStopped()) return { kind: 'stopped' }
+      if (outcome === 'aborted') return { kind: 'stopped' }
+      if (outcome === 'ended') {
+        if (turnError !== undefined || stopReason === 'cancelled') {
+          return { kind: 'provider_error', reason: turnError ?? 'ACP turn cancelled' }
+        }
+        const tokens = this.usageTotals(usage)
+        return {
+          kind: 'text',
+          text,
+          ...(effort === undefined ? {} : { effort }),
+          downgraded,
+          ...(tokens === undefined ? {} : { usage: tokens }),
+        }
+      }
+      return { kind: 'provider_error', reason: failureDetail ?? 'ACP prompt failed' }
+    } finally {
+      await finishVisibility().catch(() => undefined)
+    }
+  }
+
+  private async readStatus(port: AdvisorAcpPort, cwd: string | undefined): Promise<string | undefined> {
+    if (cwd === undefined || typeof port.readWorkspaceStatus !== 'function') return undefined
+    try {
+      return await port.readWorkspaceStatus(cwd)
+    } catch {
+      return undefined
+    }
+  }
+
+  private async serialize<T>(
+    port: AdvisorAcpPort,
+    agentId: string,
+    command: string | undefined,
+    signal: AbortSignal,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    if (typeof port.serialize === 'function') return port.serialize(agentId, command, signal, task)
+    if (isSingleSessionProtocolAgent({ id: agentId, command })) return task()
+    const previous = this.queues.get(agentId) ?? Promise.resolve()
+    const execution = (async () => {
+      await this.waitQueued(previous, signal)
+      return await task()
+    })()
+    const tail = execution.then(() => {}, () => {})
+    this.queues.set(agentId, tail)
+    void tail.then(() => { if (this.queues.get(agentId) === tail) this.queues.delete(agentId) })
+    return await execution
+  }
+
+  private async waitQueued(previous: Promise<void>, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) throw new Error('acp advisor: aborted while queued')
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = (): void => { reject(new Error('acp advisor: aborted while queued')) }
+      signal.addEventListener('abort', onAbort, { once: true })
+      const done = (): void => { signal.removeEventListener('abort', onAbort); resolve() }
+      previous.then(done, done)
+    })
+  }
+
+  private usageTotals(
+    usage: Map<string, { inputTokens: number; outputTokens: number }>,
+  ): { inputTokens?: number; outputTokens?: number } | undefined {
+    if (usage.size === 0) return undefined
+    let inputTokens = 0
+    let outputTokens = 0
+    for (const entry of usage.values()) {
+      inputTokens += entry.inputTokens
+      outputTokens += entry.outputTokens
+    }
+    return { inputTokens, outputTokens }
+  }
+
+  private flushSkips(
+    skips: SkipEntry[],
+    startedAt: number,
+    emitLog: (log: AcpAdvisorCallLog, quiet: boolean) => void,
+    now: () => number,
+  ): void {
+    for (const skip of skips) {
+      emitLog({
+        outcome: skip.outcome,
+        durationMs: Math.max(0, now() - startedAt),
+        provider: skip.candidate.provider,
+        model: skip.candidate.model,
+        detail: `skipped: ${skip.reason}`,
+      }, false)
+    }
+    skips.length = 0
+  }
+
+  private stopped(reviewSignal: AbortSignal, turnSignal: AbortSignal | undefined): boolean {
+    return reviewSignal.aborted || turnSignal?.aborted === true
+  }
+
+  private deriveMessages(session: AdvisorSessionLike): readonly AdvisorMessageLike[] {
+    try {
+      if (typeof session.deriveMessages !== 'function') return []
+      const messages = session.deriveMessages()
+      return Array.isArray(messages) ? messages : []
+    } catch {
+      return []
+    }
+  }
+
+  private describeError(error: unknown): string {
+    if (error instanceof Error) return error.message
+    return typeof error === 'string' ? error : 'unknown error'
+  }
+}

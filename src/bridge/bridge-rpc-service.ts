@@ -91,7 +91,12 @@ export class BridgeRpcService {
     const bridge = this.host.bridgeRegistry.bridgeFor(agentId, scope)
     const extraRoots = opts.extraRoots ?? []
     const resolved = resolveSessionCwd(bridge.def, cwd, p => realpathSync(p), extraRoots)
-    const session = await bridge.createSession(resolved, extraRoots, opts.alignSpawnCwd === true ? resolved : undefined)
+    const session = await bridge.createSession(
+      resolved,
+      extraRoots,
+      opts.alignSpawnCwd === true ? resolved : undefined,
+      opts.hidden === true ? { hidden: true } : undefined,
+    )
     return { sessionId: session.sessionId, cwd: session.cwd }
   }
 
@@ -371,6 +376,7 @@ export class BridgeRpcService {
   }
 
   sessions(): unknown[] {
-    return [...this.host.bridgeRegistry.bridges.values()].flatMap(b => [...b.sessionList, ...b.releasedList].map(snapshot))
+    const visible = (list: LiveSession[]): LiveSession[] => list.filter(session => session.hidden !== true)
+    return [...this.host.bridgeRegistry.bridges.values()].flatMap(b => [...visible(b.sessionList), ...visible(b.releasedList)].map(snapshot))
   }
 }

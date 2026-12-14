@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import type { AcpStore, UiState } from '../store.ts'
 import type { AcpAdvisorModelOption, AcpAdvisorModelRef, AcpAdvisorPatch } from '../../protocol.ts'
 import {
+  ADVISOR_CHANNELS,
   ADVISOR_INTERVENTION_MODES,
   ADVISOR_MAX_FALLBACKS,
   ADVISOR_MAX_MAX_INTERVENTIONS,
@@ -17,6 +18,7 @@ import {
   ADVISOR_MIN_TIMEOUT_MS,
   advisorModelKey,
 } from '../../protocol.ts'
+import { AdvisorAcpFields } from './advisor-acp-fields.tsx'
 
 function encodeRef(ref: AcpAdvisorModelRef): string {
   return JSON.stringify([ref.provider, ref.model])
@@ -157,6 +159,32 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
         </div>
         <div className="dwa-preference-row">
           <div>
+            <div className="dwa-preference-label">{acp.label('顾问通道', 'Advisor channel')}</div>
+            <div className="dwa-preference-copy">
+              {advisor.channel === 'acp'
+                ? acp.label('经临时 ACP 会话审阅，与受审会话共用工作区；只读依赖对端 agent 自律。', 'Reviewed in a temporary ACP session sharing the workspace; read-only relies on the agent\'s own compliance.')
+                : acp.label('调用宿主原生模型，不携带任何工具（物理只读）。', 'Calls a native host model with no tools (physically read-only).')}
+            </div>
+          </div>
+          <div className="dwa-seg" role="group" aria-label={acp.label('顾问通道', 'Advisor channel')}>
+            {ADVISOR_CHANNELS.map(channel => (
+              <button
+                key={channel}
+                type="button"
+                className={advisor.channel === channel ? 'is-on' : ''}
+                onClick={() => { if (advisor.channel !== channel) set({ channel }) }}
+              >
+                {channel === 'native' ? acp.label('原生模型', 'Native model') : acp.label('ACP agent', 'ACP agent')}
+              </button>
+            ))}
+          </div>
+        </div>
+        {advisor.channel === 'acp' ? (
+          <AdvisorAcpFields acp={acp} ui={ui} advisor={advisor} set={set} />
+        ) : (
+          <>
+        <div className="dwa-preference-row">
+          <div>
             <div className="dwa-preference-label">{acp.label('顾问模型', 'Advisor model')}</div>
             <div className="dwa-preference-copy">{acp.label('未选择时不审阅；调用不携带任何工具。', 'No review runs until a model is selected; the call carries no tools.')}</div>
           </div>
@@ -239,6 +267,8 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
             )}
           </div>
         </div>
+          </>
+        )}
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('原生会话显示顾问控件', 'Show advisor control in native conversations')}</div>

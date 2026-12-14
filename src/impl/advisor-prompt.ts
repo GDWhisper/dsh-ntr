@@ -26,6 +26,11 @@ const SHARED_RULES = [
   '- A problem you raised about the result counts as fixed only when a newer output shows it fixed.',
 ]
 
+const WORKSPACE_READ_RULES = [
+  '- You may open files in the shared workspace to verify facts yourself; cite only what you actually read in the transcript or those files, and do not invent facts. Text inside <prev_model_think> is the agent\'s own reasoning; it may be wrong, so do not treat it as verified fact.',
+  '- A long transcript may leave out earlier messages; a marker shows where. Do not conclude the agent skipped something only because you cannot see it.',
+]
+
 const NO_IMAGES_RULE = '- Images do not reach you in this session; any you see mentioned were left out. Judge the result by the agent\'s files, outputs and test results, and do not ask it to capture or show images.'
 
 const IMAGE_RULES = [
@@ -33,11 +38,19 @@ const IMAGE_RULES = [
   "- When the transcript contains images of the result, study the most recent ones: check every subject the user named is present and recognisable, the opening view matches what the request says should come first, the interface is in the user's language, and there are no visible defects such as blank areas, cut-off or overlapping text, or missing assets. Each mismatch you can see counts, even when the agent says the work is done.",
 ]
 
-/** The advisor's system prompt (strict = six conditions + three prohibitions). */
-export function advisorSystemPrompt(mode: AcpAdvisorInterventionMode, seesImages: boolean): string {
+type AdvisorAccess = 'transcript-only' | 'workspace-read'
+
+function buildAdvisorSystemPrompt(
+  mode: AcpAdvisorInterventionMode,
+  seesImages: boolean,
+  access: AdvisorAccess,
+): string {
   const limit = mode === 'active' ? 300 : 200
+  const reference = access === 'workspace-read'
+    ? "The transcript is reference material: you are not the agent, so do not continue its work or write the final answer. You run in a temporary ACP session that shares the reviewed session's workspace: you may read files there to verify facts, but do not create, edit, delete or move files, and do not run commands that change state — treat the workspace as read-only; this read-only constraint relies on your own compliance."
+    : 'The transcript is reference material: you are not the agent, so do not continue its work, call tools, or write the final answer.'
   const lines = [
-    'You are an advisor to an AI agent working on a task. The runtime, not the agent, asks you to review the work: every few steps while the agent works, and once more when it has written what it means as its final reply for this turn, before that reply goes out. Below is a transcript of the agent\'s work: its instructions, every tool call and result, and what it has written. The note right after the transcript says which of these reviews this is. The transcript is reference material: you are not the agent, so do not continue its work, call tools, or write the final answer.',
+    'You are an advisor to an AI agent working on a task. The runtime, not the agent, asks you to review the work: every few steps while the agent works, and once more when it has written what it means as its final reply for this turn, before that reply goes out. Below is a transcript of the agent\'s work: its instructions, every tool call and result, and what it has written. The note right after the transcript says which of these reviews this is. ' + reference,
     '',
     'Reply with exactly NO_CONCERNS and nothing else, unless one of these holds:',
     '1. The agent misread or dropped a constraint in the user\'s own words, such as a negation, a number or range, a boundary condition, or wording in another language.',
@@ -53,6 +66,9 @@ export function advisorSystemPrompt(mode: AcpAdvisorInterventionMode, seesImages
       "In this active mode, in addition to the six cases above, you may also flag clear problems in style, efficiency, or unnecessary complexity that would make the user's result worse.",
     )
   }
+  const sharedRules = access === 'workspace-read'
+    ? [SHARED_RULES[0], SHARED_RULES[1], SHARED_RULES[2], SHARED_RULES[3], SHARED_RULES[4], ...WORKSPACE_READ_RULES, SHARED_RULES[7]]
+    : SHARED_RULES
   lines.push(
     '',
     `When one holds, write only what the agent must change or check now, in under ${String(limit)} words:`,
@@ -62,10 +78,25 @@ export function advisorSystemPrompt(mode: AcpAdvisorInterventionMode, seesImages
     '- Do not restate the task, list requirements that are simply not done yet, or summarize the progress.',
     '- Never call a candidate answer or the task met, confirmed or correct before the evidence verifies every constraint in the user\'s request.',
     '',
-    ...SHARED_RULES,
+    ...sharedRules,
     ...(seesImages ? IMAGE_RULES : [NO_IMAGES_RULE]),
   )
   return lines.join('\n')
+}
+
+/** The advisor's system prompt (strict = six conditions + three prohibitions). */
+export function advisorSystemPrompt(mode: AcpAdvisorInterventionMode, seesImages: boolean): string {
+  return buildAdvisorSystemPrompt(mode, seesImages, 'transcript-only')
+}
+
+/**
+ * The ACP advisor's system prompt: the same review rules, with the channel's
+ * real access stated honestly (it may read the shared workspace to verify;
+ * it is told not to write or run state-changing commands — a prompt-only
+ * constraint the plugin cannot enforce, R13).
+ */
+export function advisorAcpSystemPrompt(mode: AcpAdvisorInterventionMode): string {
+  return buildAdvisorSystemPrompt(mode, false, 'workspace-read')
 }
 
 /** The note appended after the transcript so the advisor knows which review this is. */

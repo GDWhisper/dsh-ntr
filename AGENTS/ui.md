@@ -192,7 +192,7 @@ DSH 0.3 的 sidebar 会话行把右键与行尾「…」交给同一个 `context
 
 ## 14. 顾问控件与审阅浮层
 
-- **composer 控件（`conversation.input.left`，id `acp-advisor-control`，order 20）**：`AdvisorControl`（`src/client/advisor-control.tsx`）常驻原生会话输入栏工具行；可见性由宿主 `session/advisor` 回答的 `visible`（根原生会话 + `showNativeControl`）判定，不可见时 `return null`。未配置主顾问模型（`configured === false`）仍显示（`data-advisor="unconfigured"`，文案「顾问（未配置）」），点击调 `openAcpSettingsDialog()` 引导到设置页；已配置时就地开关本会话（`session/advisor-set`，`aria-pressed`，带「开 / 关」文本）。`AcpStore.advisor`（`src/client/store/advisor.ts` · `AdvisorService`）按 `dshSessionId` 缓存 `advisorSessions`，同一会话 `loadSession` 只读一次。
+- **composer 控件（`conversation.input.left`，id `acp-advisor-control`，order 20）**：`AdvisorControl`（`src/client/advisor-control.tsx`）常驻原生会话输入栏工具行；可见性由宿主 `session/advisor` 回答的 `visible`（根原生会话 + `showNativeControl`）判定，不可见时 `return null`。未配置当前通道（`configured === false`，按 `advisorChannelConfigured` 由后端活设置在渲染期派生：native 看 `model`，acp 看 `acp.agentId` + `acp.model`）仍显示（`data-advisor="unconfigured"`，文案「顾问（未配置）」），点击调 `openAcpSettingsDialog()` 引导到设置页；已配置时就地开关本会话（`session/advisor-set`，`aria-pressed`，带「开 / 关」文本）。`AcpStore.advisor`（`src/client/store/advisor.ts` · `AdvisorService`）按 `dshSessionId` 缓存 `advisorSessions`，同一会话 `loadSession` 只读一次。
 - **审阅浮层（`shell.overlay`，id `acp-advisor-overlay`，order 45）**：`AdvisorReviewOverlay`（`src/client/advisor-overlay.tsx`）读 `ui.advisorReview` / `ui.advisorNotice`，两者皆无时 `return null`。审阅中是瞬态指示（不写持久消息，D3/D4）；耗时秒数 15s 后才显示、35s 后追加上限与「停止本轮对话可中止审阅」提示（`advisorOverlayCopy`，阈值 `ADVISOR_ELAPSED_VISIBLE_MS` / `ADVISOR_CEILING_HINT_MS`）；`chain_failed` 是失败瞬态 alert，8s 后 `dismissNotice`。
 
 ## 代码索引

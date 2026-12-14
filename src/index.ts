@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpAdvisorService, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readAdvisorWorkspaceDiff, readHostMcpSources, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpAdvisorService, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -511,9 +511,10 @@ export function apply(ctx: Context, config?: unknown): void {
     routeBinder.dispose()
     childPolicy.dispose()
   }, 'dsh-ntr: acp local continuable children')
-  // Advisor mode (stage 1: native sessions × native model advisor). The
-  // service listens to the host's agent loop events, calls `ctx.get('llm')`
-  // as a one-shot tool-less model request, and owns the per-session plugin
+  // Advisor mode (stages 1–2: native sessions × native model / ACP agent
+  // advisor). The service listens to the host's agent loop events, runs the
+  // native channel through `ctx.get('llm')` or the ACP channel through a
+  // temporary ACP session on the manager, and owns the per-session plugin
   // record. Settings stay in the manager/SettingsService; the service reads
   // them live on every review, so a settings write needs no restart.
   const advisor = new AcpAdvisorService({
@@ -527,6 +528,20 @@ export function apply(ctx: Context, config?: unknown): void {
       try { return (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined) as never } catch { return undefined }
     },
     readWorkspaceDiff: readAdvisorWorkspaceDiff,
+    acp: {
+      defOf: agentId => manager.defOf(agentId),
+      startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
+      setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
+      sessionOptions: sessionId => manager.sessionOptions(sessionId),
+      setConfigOption: (sessionId, configId, value) => manager.setConfigOption(sessionId, configId, value),
+      prompt: (sessionId, text) => manager.prompt(sessionId, text),
+      cancel: sessionId => manager.cancel(sessionId),
+      closeSession: sessionId => manager.closeSession(sessionId),
+      transcript: (sessionId, afterSeq) => manager.transcript(sessionId, afterSeq),
+      subscribe: sink => hub.subscribe(sink),
+      readWorkspaceStatus: readAdvisorWorkspaceStatus,
+      serialize: (agentId, command, signal, task) => delegateService.runSerialized(agentId, command, signal, task),
+    },
   })
   manager.advisor = {
     settings: () => manager.advisorSettings(),
@@ -892,6 +907,12 @@ export function apply(ctx: Context, config?: unknown): void {
     pendingPermissionViews: () => manager.pendingPermissionViews(),
     pendingElicitationViews: () => manager.pendingElicitationViews(),
     isHmrDeferred: () => hmrDeferred,
+    suppress: event => {
+      if (event.type === 'session/created' && event.session.hidden === true) return true
+      const sessionId = (event as { sessionId?: unknown }).sessionId
+      return typeof sessionId === 'string' && advisor.hidesSession(sessionId)
+    },
+    isSessionHidden: sessionId => advisor.hidesSession(sessionId),
   })
 
   ctx.effect(

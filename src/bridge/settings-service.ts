@@ -786,7 +786,9 @@ export class SettingsService {
     return {
       ...source,
       fallbacks: source.fallbacks.map(ref => ({ ...ref })),
+      acpFallbacks: source.acpFallbacks.map(ref => ({ ...ref })),
       ...(source.model === undefined ? {} : { model: { ...source.model } }),
+      ...(source.acp === undefined ? {} : { acp: { ...source.acp } }),
     }
   }
 
@@ -802,9 +804,12 @@ export class SettingsService {
     const next: AcpAdvisorSettings = {
       ...current,
       fallbacks: current.fallbacks.map(ref => ({ ...ref })),
+      acpFallbacks: current.acpFallbacks.map(ref => ({ ...ref })),
       ...(current.model === undefined ? {} : { model: { ...current.model } }),
+      ...(current.acp === undefined ? {} : { acp: { ...current.acp } }),
     }
     if (validated.enabled !== undefined) next.enabled = validated.enabled
+    if (validated.channel !== undefined) next.channel = validated.channel
     if (validated.showNativeControl !== undefined) next.showNativeControl = validated.showNativeControl
     if (validated.nativeDefaultEnabled !== undefined) next.nativeDefaultEnabled = validated.nativeDefaultEnabled
     if (validated.deliveryReview !== undefined) next.deliveryReview = validated.deliveryReview
@@ -817,6 +822,11 @@ export class SettingsService {
       else next.model = { ...validated.model }
     }
     if (validated.fallbacks !== undefined) next.fallbacks = validated.fallbacks.map(ref => ({ ...ref }))
+    if (validated.acp !== undefined) {
+      if (validated.acp === null) delete next.acp
+      else next.acp = { ...validated.acp }
+    }
+    if (validated.acpFallbacks !== undefined) next.acpFallbacks = validated.acpFallbacks.map(ref => ({ ...ref }))
     if (validated.reasoningEffort !== undefined) {
       if (validated.reasoningEffort === null) delete next.reasoningEffort
       else next.reasoningEffort = validated.reasoningEffort
@@ -980,7 +990,9 @@ export class SettingsService {
         ...DEFAULT_ADVISOR_SETTINGS,
         ...storedAdvisor,
         fallbacks: (storedAdvisor.fallbacks ?? DEFAULT_ADVISOR_SETTINGS.fallbacks).map(ref => ({ ...ref })),
+        acpFallbacks: (storedAdvisor.acpFallbacks ?? DEFAULT_ADVISOR_SETTINGS.acpFallbacks).map(ref => ({ ...ref })),
         ...(storedAdvisor.model === undefined ? {} : { model: { ...storedAdvisor.model } }),
+        ...(storedAdvisor.acp === undefined ? {} : { acp: { ...storedAdvisor.acp } }),
       }
     // The settings page's delegate picks. Re-validated per key on every boot
     // because the state file is user- and version-editable: an out-of-range or

@@ -97,6 +97,29 @@ describe('handleBridgeElicitationRequest', () => {
     expect(events.some(e => e.type === 'elicitation/resolved' && e.requestId === req!.requestId && e.action === 'accept')).toBe(true)
   })
 
+  it('cancels immediately for a hidden temporary advisor session without a card', async () => {
+    const hub = new EventHub()
+    const elicitations = new ElicitationLedger()
+    const events: AcpEvent[] = []
+    hub.subscribe(e => { events.push(e) })
+    const session = fakeSession({ hidden: true })
+    const result = await handleBridgeElicitationRequest(
+      { agentId: 'advisor-agent', elicitationTimeoutMs: 0, hub, elicitations, sessionByAcpId: () => session, touch: () => undefined },
+      {
+        mode: 'form',
+        sessionId: 'acp-s1',
+        message: 'Question from an advisor session',
+        requestedSchema: { type: 'object', properties: { answer: { type: 'string' } } },
+      },
+    )
+    expect(result).toEqual({ action: 'cancel' })
+    expect(elicitations.pendingViews()).toHaveLength(0)
+    expect(events.some(e => e.type === 'elicitation/request')).toBe(false)
+    const notice = events.find((e): e is Extract<AcpEvent, { type: 'agent/notice' }> => e.type === 'agent/notice')
+    expect(notice?.quiet).toBe(true)
+    expect(notice?.text).toContain('hidden temporary session')
+  })
+
   it('applies a rewritten form-question deadline to the next ask only', async () => {
     const hub = new EventHub()
     const elicitations = new ElicitationLedger()

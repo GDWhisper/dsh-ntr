@@ -1,0 +1,129 @@
+/**
+ * Shared host-side advisor types (stage 1 + stage 2).
+ *
+ * The two advisor channels (native LLM vs ACP agent) and the trigger service
+ * that owns cadence, timeout budget, overlay frames and logging share these
+ * shapes. Kept out of `advisor-service.ts` so both channel implementations can
+ * import them without a cycle.
+ */
+
+import type { AdvisorMessageLike } from '../impl.ts'
+
+export interface AdvisorLlmUsage {
+  inputTokens?: number
+  outputTokens?: number
+}
+
+export interface AdvisorLlmChunk {
+  type?: string
+  index?: number
+  text?: string
+  block?: { type?: string; text?: string } | null
+  usage?: AdvisorLlmUsage
+  reason?: { kind?: string; failure?: { message?: string; code?: string } }
+}
+
+export interface AdvisorLlmModelInfoLike {
+  context?: { contextWindow?: number }
+  reasoning?: { efforts?: ReadonlyArray<{ id?: string } | string>; defaultEffort?: string }
+  inputModalities?: readonly string[]
+}
+
+export interface AdvisorLlmLike {
+  stream(options: {
+    provider: string
+    model: string
+    system?: string
+    messages: Array<{ role: 'user'; content: unknown[] }>
+    reasoningEffort?: string
+    signal?: AbortSignal
+    purpose?: string
+  }): AsyncIterable<AdvisorLlmChunk>
+  resolveModelInfo?(provider: string, model: string, signal?: AbortSignal): Promise<AdvisorLlmModelInfoLike>
+  listProviders?(): ReadonlyArray<{ id?: string; name?: string }>
+  listModels?(provider: string): Promise<ReadonlyArray<{ id?: string; name?: string }>>
+}
+
+export interface AdvisorSessionLike {
+  header?: { origin?: unknown; delegationDepth?: unknown; cwd?: unknown; agentPreset?: unknown }
+  id?: unknown
+  seq?: number
+  events?: readonly unknown[]
+  snapshotEvents?(): readonly unknown[]
+  readEvents?(fromSeq?: number, toSeqExclusive?: number): Promise<readonly unknown[]>
+  deriveMessages?(): readonly AdvisorMessageLike[]
+}
+
+export interface AdvisorAgentLike {
+  session?: AdvisorSessionLike
+  steer?(message: unknown): void
+  send?(message: unknown, target: 'next-turn' | 'next-step', wakeup: boolean): void
+}
+
+export interface AdvisorSessionStoreLike {
+  get?(sessionId: unknown): unknown
+}
+
+/** Lock for the native model channel (D18): first success sticks for the session. */
+export interface AdvisorNativeLock {
+  provider: string
+  model: string
+  effort: string | null
+}
+
+/** Lock for the ACP agent channel (D18 / Q11): first successful pair sticks. */
+export interface AdvisorAcpLock {
+  agentId: string
+  model: string
+  effort: string | null
+}
+
+export interface AdvisorInflight {
+  controller: AbortController
+}
+
+export interface AdvisorState {
+  turn?: number
+  /** Last pre-step step number observed (equals completed steps at turn-stopping). */
+  lastStepNumber: number
+  /** Completed-step cursor at the last review / reset boundary. */
+  lastReviewStep: number
+  /** Step number when the last turn-stopping review issued a steer (R1). */
+  steeredAtStep?: number
+  /** A turn-stopping steer awaits the pre-step that claims its relay message. */
+  steerPendingClaim: boolean
+  /** Host step number that claimed the steered relay (finalized at the next pre-step). */
+  steerClaimStep?: number
+  /** Completed steps excluded because they answered a delivery-review steer (R1). */
+  excludedSteps: number
+  interventionsThisTurn: number
+  /** A real user message arrived; zero the cursor precisely at the next pre-step. */
+  resetOnNextPreStep: boolean
+  /** Compaction end/summary observed; review at the next pre-step (R7). */
+  pendingCompaction: boolean
+  inflight?: AdvisorInflight
+  /** Locked native model (and effort, null = model default) after a fallback success (D18). */
+  lock?: AdvisorNativeLock
+  /** Locked ACP (agent, model, effort) after a success (D18 / Q11). */
+  acpLock?: AdvisorAcpLock
+}
+
+/** One skipped candidate, buffered until the chain's outcome is known. */
+export interface SkipEntry {
+  candidate: { provider: string; model: string }
+  outcome: 'model_unavailable' | 'provider_error'
+  reason: string
+}
+
+export interface ReviewProgress {
+  lastModel?: { provider: string; model: string }
+  skips: SkipEntry[]
+}
+
+export type AttemptOutcome =
+  | { kind: 'success'; advice?: string }
+  | { kind: 'full_failure'; outcome: 'model_unavailable' | 'provider_error'; lastModel?: { provider: string; model: string }; skips: SkipEntry[]; detail?: string }
+  | { kind: 'stopped' }
+  | { kind: 'cancelled' }
+
+export type ReviewResult = { kind: 'advice'; text: string } | { kind: 'none' }

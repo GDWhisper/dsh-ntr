@@ -12,6 +12,27 @@ export interface AcpAdvisorModelRef {
   model: string
 }
 
+/** Which backend answers the advisor's review request (D6). */
+export type AcpAdvisorChannel = 'native' | 'acp'
+export const ADVISOR_CHANNELS: readonly AcpAdvisorChannel[] = ['native', 'acp']
+
+/**
+ * Primary ACP advisor selection: an agent id plus one of its model VALUES
+ * (the config-option value picked from `agent/catalog` variants, Q11). Either
+ * half may be absent while the user is still choosing; an incomplete selection
+ * is not configured and runs no review.
+ */
+export interface AcpAdvisorAcpConfig {
+  agentId?: string
+  model?: string
+}
+
+/** One complete ACP advisor fallback pair (both required, Q11). */
+export interface AcpAdvisorAcpRef {
+  agentId: string
+  model: string
+}
+
 /** How readily the advisor is allowed to intervene (D11). */
 export type AcpAdvisorInterventionMode = 'strict' | 'active'
 export const ADVISOR_INTERVENTION_MODES: readonly AcpAdvisorInterventionMode[] = ['strict', 'active']
@@ -44,10 +65,16 @@ export const ADVISOR_DEFAULT_DELIVERY_REVIEW = true
  */
 export interface AcpAdvisorSettings {
   enabled: boolean
-  /** Primary advisor model; absent = not configured, no review runs. */
+  /** Which channel answers reviews: native model (stage 1) or ACP agent (stage 2). */
+  channel: AcpAdvisorChannel
+  /** Primary native advisor model; absent = not configured, no review runs. */
   model?: AcpAdvisorModelRef
-  /** Ordered fallback models tried after the primary (D18). */
+  /** Ordered native fallback models tried after the primary (D18). */
   fallbacks: AcpAdvisorModelRef[]
+  /** Primary ACP advisor agent + model value (Q11); incomplete = not configured. */
+  acp?: AcpAdvisorAcpConfig
+  /** Ordered ACP fallback (agent, model) pairs tried after the primary (Q11). */
+  acpFallbacks: AcpAdvisorAcpRef[]
   /** Reasoning effort requested for the advisor; absent = model default (D16). */
   reasoningEffort?: string
   /** Whether the native-session composer control is rendered at all (D14). */
@@ -68,7 +95,9 @@ export interface AcpAdvisorSettings {
 
 export const DEFAULT_ADVISOR_SETTINGS: AcpAdvisorSettings = {
   enabled: false,
+  channel: 'native',
   fallbacks: [],
+  acpFallbacks: [],
   showNativeControl: ADVISOR_DEFAULT_SHOW_CONTROL,
   nativeDefaultEnabled: ADVISOR_DEFAULT_NATIVE_ENABLED,
   reviewEverySteps: DEFAULT_ADVISOR_STEPS,
@@ -81,10 +110,15 @@ export const DEFAULT_ADVISOR_SETTINGS: AcpAdvisorSettings = {
 /** One write to the advisor settings; omitted keys keep their value. */
 export interface AcpAdvisorPatch {
   enabled?: boolean
+  channel?: AcpAdvisorChannel
   /** `null` clears the selected primary model. */
   model?: AcpAdvisorModelRef | null
   /** Whole-list replacement. */
   fallbacks?: AcpAdvisorModelRef[]
+  /** `null` clears the ACP advisor selection; an object replaces it. */
+  acp?: AcpAdvisorAcpConfig | null
+  /** Whole-list replacement of complete (agent, model) fallback pairs. */
+  acpFallbacks?: AcpAdvisorAcpRef[]
   /** `null` clears the requested effort (follow the model default). */
   reasoningEffort?: string | null
   showNativeControl?: boolean
@@ -158,7 +192,7 @@ export interface AcpAdvisorSessionState {
   enabled: boolean
   /** An explicit session plugin record exists. */
   recorded?: boolean
-  /** A primary advisor model is configured. */
+  /** Active channel is fully configured (native model, or ACP agent + model). */
   configured: boolean
 }
 
@@ -174,6 +208,23 @@ export interface AcpAdvisorSessionSetPayload {
 /** Stable map key for one model ref. */
 export function advisorModelKey(ref: AcpAdvisorModelRef): string {
   return `${ref.provider}\u0000${ref.model}`
+}
+
+/** Stable key for one ACP (agent, model) pair, partial selections allowed. */
+export function advisorAcpKey(ref: AcpAdvisorAcpConfig): string {
+  return `${ref.agentId ?? ''}\u0000${ref.model ?? ''}`
+}
+
+/** Whether the ACTIVE channel has everything it needs to run a review. */
+export function advisorChannelConfigured(
+  settings: Pick<AcpAdvisorSettings, 'channel' | 'model' | 'acp'>,
+): boolean {
+  if (settings.channel === 'acp') {
+    const acp = settings.acp
+    return typeof acp?.agentId === 'string' && acp.agentId !== ''
+      && typeof acp?.model === 'string' && acp.model !== ''
+  }
+  return settings.model !== undefined
 }
 
 /**

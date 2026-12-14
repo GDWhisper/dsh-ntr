@@ -424,7 +424,7 @@ export class AgentBridge {
         }
         : undefined,
       agentCapabilities: this.initResult?.agentCapabilities,
-      liveSessions: [...this.sessions.keys()],
+      liveSessions: [...this.sessions.values()].filter(session => session.hidden !== true).map(session => session.sessionId),
       idleTimeoutMs: this.idle.idleTimeoutMs,
     }
   }
@@ -882,7 +882,7 @@ export class AgentBridge {
     cwd: string | undefined,
     extraRoots: readonly string[] = [],
     spawnCwd?: string,
-    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean },
+    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean; hidden?: boolean },
   ): Promise<LiveSession> {
     // Readiness (and its possible restart into `spawnCwd`, see `ensureReady`)
     // comes FIRST: `isQuiet` must not count THIS call's in-flight `session/new`
@@ -911,7 +911,7 @@ export class AgentBridge {
   private async openSession(
     cwd: string | undefined,
     extraRoots: readonly string[],
-    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean },
+    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean; hidden?: boolean },
   ): Promise<LiveSession> {
     const conn = this.conn
     if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
@@ -941,6 +941,7 @@ export class AgentBridge {
         transcript: new Transcript(this.transcriptMax),
         ...(sessionMeta?.dshSessionId === undefined ? {} : { dshSessionId: sessionMeta.dshSessionId }),
         ...(sessionMeta?.delegatedChild === true ? { delegatedChild: true as const } : {}),
+        ...(sessionMeta?.hidden === true ? { hidden: true as const } : {}),
         ...(result.modes !== undefined && result.modes !== null
           ? {
             modes: {

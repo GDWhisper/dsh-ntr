@@ -9,6 +9,8 @@ import {
   ADVISOR_NO_CONCERNS,
   ADVISOR_OMITTED_MARKER,
   ADVISOR_TOOL_RESULT_MAX_CHARS,
+  ADVISOR_WORKSPACE_FILES_MAX,
+  advisorAcpSystemPrompt,
   advisorContextBudgetTokens,
   advisorReviewNote,
   advisorSystemPrompt,
@@ -22,10 +24,13 @@ import {
   parseAdvisorVerdict,
   parsePersistedAdvisor,
   resolveAdvisorEffort,
+  summarizeAdvisorWorkspaceStatusChange,
+  validateAdvisorAcpConfig,
+  validateAdvisorAcpRef,
   validateAdvisorModelRef,
   validateAdvisorPatch,
 } from '../../src/impl.ts'
-import { DEFAULT_ADVISOR_SETTINGS } from '../../src/protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured } from '../../src/protocol.ts'
 
 describe('advisor verdict', () => {
   it('recognises the bare and markdown-decorated pass constant', () => {
@@ -97,11 +102,55 @@ describe('advisor settings validation', () => {
 
   it('ships the documented defaults', () => {
     expect(DEFAULT_ADVISOR_SETTINGS.enabled).toBe(false)
+    expect(DEFAULT_ADVISOR_SETTINGS.channel).toBe('native')
+    expect(DEFAULT_ADVISOR_SETTINGS.acpFallbacks).toEqual([])
     expect(DEFAULT_ADVISOR_SETTINGS.reviewEverySteps).toBe(10)
     expect(DEFAULT_ADVISOR_SETTINGS.timeoutMs).toBe(300_000)
     expect(DEFAULT_ADVISOR_SETTINGS.maxInterventions).toBe(5)
     expect(DEFAULT_ADVISOR_SETTINGS.interventionMode).toBe('strict')
     expect(DEFAULT_ADVISOR_SETTINGS.deliveryReview).toBe(true)
+  })
+
+  it('validates ACP channel selections and fallback pairs', () => {
+    expect(validateAdvisorAcpConfig({ agentId: ' cb ' }, 'acp')).toEqual({ agentId: 'cb' })
+    expect(validateAdvisorAcpConfig({ agentId: 'cb', model: ' m1 ' }, 'acp')).toEqual({ agentId: 'cb', model: 'm1' })
+    expect(validateAdvisorAcpConfig({ model: 'm1' }, 'acp')).toEqual({ model: 'm1' })
+    expect(() => validateAdvisorAcpConfig({}, 'acp')).toThrow()
+    expect(() => validateAdvisorAcpConfig({ agentId: '' }, 'acp')).toThrow()
+    expect(() => validateAdvisorAcpConfig(null, 'acp')).toThrow()
+    expect(validateAdvisorAcpRef({ agentId: 'cb', model: 'm1' }, 'ref')).toEqual({ agentId: 'cb', model: 'm1' })
+    expect(() => validateAdvisorAcpRef({ agentId: 'cb' }, 'ref')).toThrow()
+    expect(validateAdvisorPatch({ channel: 'acp', acp: null })).toEqual({ channel: 'acp', acp: null })
+    expect(validateAdvisorPatch({
+      channel: 'acp',
+      acp: { agentId: 'cb', model: 'm1' },
+      acpFallbacks: [{ agentId: 'cb', model: 'm2' }, { agentId: 'cb', model: 'm2' }],
+    })).toEqual({
+      channel: 'acp',
+      acp: { agentId: 'cb', model: 'm1' },
+      acpFallbacks: [{ agentId: 'cb', model: 'm2' }],
+    })
+    expect(() => validateAdvisorPatch({ channel: 'other' })).toThrow()
+    expect(() => validateAdvisorPatch({ acpFallbacks: [{ agentId: 'cb' }] })).toThrow()
+    expect(validateAdvisorPatch({ acp: { agentId: 'cb' } })).toEqual({ acp: { agentId: 'cb' } })
+  })
+
+  it('parses persisted ACP advisor blocks and checks active-channel completeness', () => {
+    expect(parsePersistedAdvisor({
+      channel: 'acp',
+      acp: { agentId: 'cb', model: 'm1' },
+      acpFallbacks: [{ agentId: 'cb2', model: 'm2' }],
+    })).toEqual({
+      channel: 'acp',
+      acp: { agentId: 'cb', model: 'm1' },
+      acpFallbacks: [{ agentId: 'cb2', model: 'm2' }],
+    })
+    expect(parsePersistedAdvisor({ channel: 'bogus', acp: { agentId: '' } })).toBeUndefined()
+    expect(parsePersistedAdvisor({ acp: { agentId: 'cb' } })).toEqual({ acp: { agentId: 'cb' } })
+    expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'acp', acp: { agentId: 'cb' } })).toBe(false)
+    expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } })).toBe(true)
+    expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'native', model: { provider: 'p', model: 'm' } })).toBe(true)
+    expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'native' })).toBe(false)
   })
 })
 
@@ -135,6 +184,30 @@ describe('advisor prompts and relay', () => {
     expect(active).not.toContain('Images do not reach you')
     expect(advisorReviewNote('mid')).toContain('check partway through')
     expect(advisorReviewNote('final')).toContain('before the final delivery')
+  })
+
+  it('states the ACP channel read-only constraint honestly (R13)', () => {
+    const acp = advisorAcpSystemPrompt('strict')
+    expect(acp).toContain('Reply with exactly NO_CONCERNS')
+    expect(acp).toContain('may read files there to verify facts')
+    expect(acp).toContain('do not create, edit, delete or move files')
+    expect(acp).toContain('do not run commands that change state')
+    expect(acp).toContain('treat the workspace as read-only')
+    expect(acp).toContain('relies on your own compliance')
+    expect(acp).not.toContain('call tools, or write the final answer')
+    expect(acp).toContain('Images do not reach you')
+    // Every shared rule survives the workspace-read variant (regression: an
+    // off-by-one slice dropped the final rule and injected undefined).
+    for (const rule of [
+      'Take requirements only from the user\'s own messages',
+      'Do not add process steps the request does not ask for',
+      'Suggest asking the user only when the transcript says the agent can ask',
+      'Address the agent directly and be concrete',
+      'counts as fixed only when a newer output shows it fixed',
+    ]) {
+      expect(acp).toContain(rule)
+    }
+    expect(acp).not.toContain('undefined')
   })
 
   it('escapes pseudo runtime tags inside advice and frames the relay text', () => {
@@ -290,5 +363,26 @@ describe('advisor transcript', () => {
     const budget = advisorContextBudgetTokens(10_000, 'sys')
     expect(budget).toBeLessThan(10_000 - 1024 - 4096)
     expect(advisorContextBudgetTokens(undefined, '')).toBe(64_000 - 1024 - 6400)
+  })
+})
+
+describe('advisor workspace status summary (R13)', () => {
+  it('returns undefined when the before/after snapshots match', () => {
+    expect(summarizeAdvisorWorkspaceStatusChange(' M a.txt\n', ' M a.txt\n')).toBeUndefined()
+    expect(summarizeAdvisorWorkspaceStatusChange('', '')).toBeUndefined()
+  })
+
+  it('names added, removed and changed files with bounded output', () => {
+    expect(summarizeAdvisorWorkspaceStatusChange('', '?? new.txt\n')).toBe('new.txt')
+    expect(summarizeAdvisorWorkspaceStatusChange(' M gone.txt\n', '')).toBe('gone.txt')
+    expect(summarizeAdvisorWorkspaceStatusChange(' M a.txt\n', ' M a.txt\n?? b.txt\n')).toBe('b.txt')
+    const many = Array.from({ length: ADVISOR_WORKSPACE_FILES_MAX + 3 }, (_, i) => `?? f${String(i)}.txt`).join('\n')
+    const summary = summarizeAdvisorWorkspaceStatusChange('', many)
+    expect(summary).toContain('f0.txt')
+    expect(summary).toContain('(+3)')
+    expect(summary).not.toContain('f10.txt')
+    const long = summarizeAdvisorWorkspaceStatusChange('', `?? ${'x'.repeat(500)}.txt\n`)
+    expect((long ?? '').length).toBeLessThanOrEqual(400)
+    expect(long?.endsWith('…')).toBe(true)
   })
 })

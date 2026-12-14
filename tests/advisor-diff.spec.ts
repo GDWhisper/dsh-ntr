@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readAdvisorWorkspaceDiff } from '../src/bridge.ts'
+import { readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus } from '../src/bridge.ts'
 
 const dirs: string[] = []
 function git(cwd: string, args: string[]): void {
@@ -46,5 +46,26 @@ describe('advisor workspace diff', () => {
     const controller = new AbortController()
     controller.abort()
     expect(await readAdvisorWorkspaceDiff(plain, controller.signal)).toBeUndefined()
+  }, 15_000)
+
+  it('captures git status --porcelain for the before/after visibility check (R13)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-advisor-status-'))
+    dirs.push(dir)
+    git(dir, ['init'])
+    git(dir, ['config', 'user.email', 'test@example.com'])
+    git(dir, ['config', 'user.name', 'Test'])
+    writeFileSync(join(dir, 'tracked.txt'), 'one\n')
+    git(dir, ['add', 'tracked.txt'])
+    git(dir, ['commit', '-m', 'init'])
+    expect(await readAdvisorWorkspaceStatus(dir)).toBe('')
+    writeFileSync(join(dir, 'tracked.txt'), 'two\n')
+    writeFileSync(join(dir, 'new.txt'), 'hi\n')
+    const status = await readAdvisorWorkspaceStatus(dir)
+    expect(status).toContain(' M tracked.txt')
+    expect(status).toContain('?? new.txt')
+    const plain = mkdtempSync(join(tmpdir(), 'dsh-ntr-advisor-status-plain-'))
+    dirs.push(plain)
+    expect(await readAdvisorWorkspaceStatus(plain)).toBeUndefined()
+    expect(await readAdvisorWorkspaceStatus(undefined)).toBeUndefined()
   }, 15_000)
 })

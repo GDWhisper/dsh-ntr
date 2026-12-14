@@ -312,6 +312,12 @@ export interface AcpDelegatePolicy { mode: PermissionTimeoutMode; windowMs: numb
 export interface AcpStartSessionOpts {
   extraRoots?: readonly string[]
   alignSpawnCwd?: boolean
+  /**
+   * Host-internal: a temporary advisor session. It never appears in browser
+   * frames or `sessions/list` (D17 / R13); the advisor reads it over the
+   * manager port only.
+   */
+  hidden?: boolean
 }
 
 /** Built-in default: off — no deployment's request header changes by default. */

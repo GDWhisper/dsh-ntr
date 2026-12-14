@@ -74,6 +74,18 @@ export async function handleBridgeElicitationRequest(
     droppedAskNotice(host, `acp: ${host.agentId} asked "${noticeLabel(form.title, form.message)}" on ACP session "${form.acpSessionId}" which is no longer live; answered cancel`)
     return { action: 'cancel' }
   }
+  if (session.hidden === true) {
+    // A temporary advisor session has no browser surface (D17/R13): answer
+    // immediately instead of holding the review open on an unanswerable card.
+    host.hub.broadcast({
+      type: 'agent/notice',
+      agentId: host.agentId,
+      level: 'info',
+      text: `acp: ${host.agentId} asked "${noticeLabel(form.title, form.message)}" in a hidden temporary session; answered cancel`,
+      quiet: true,
+    })
+    return { action: 'cancel' }
+  }
 
   // An elicitation ask is the agent speaking, not silence.
   session.lastAgentActivityAt = Date.now()

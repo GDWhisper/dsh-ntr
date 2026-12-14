@@ -252,6 +252,8 @@ export { ADVISOR_NO_CONCERNS, parseAdvisorVerdict, stripAdvisorMarkers } from '.
 export {
   parsePersistedAdvisor,
   resolveAdvisorEffort,
+  validateAdvisorAcpConfig,
+  validateAdvisorAcpRef,
   validateAdvisorModelRef,
   validateAdvisorPatch,
 } from './impl/advisor-settings.ts'
@@ -260,6 +262,7 @@ export type { AdvisorRelayMessage, AdvisorReviewKind } from './impl/advisor-prom
 export {
   ADVISOR_SOURCE_FORM,
   ADVISOR_SOURCE_KIND,
+  advisorAcpSystemPrompt,
   advisorRelayPreamble,
   advisorReviewNote,
   advisorSystemPrompt,
@@ -267,6 +270,12 @@ export {
   buildAdvisorRelayText,
   escapeAdvisorAdvice,
 } from './impl/advisor-prompt.ts'
+
+export {
+  ADVISOR_WORKSPACE_FILES_MAX,
+  ADVISOR_WORKSPACE_SUMMARY_MAX_CHARS,
+  summarizeAdvisorWorkspaceStatusChange,
+} from './impl/advisor-workspace.ts'
 
 export type {
   AdvisorBlockLike,
