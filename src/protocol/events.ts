@@ -11,7 +11,7 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk'
 import type { SubagentRecord } from '../protocol-subagent.ts'
 import type { ElicitationFieldView } from './elicitation.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
-import type { AcpAdvisorCallLog } from './advisor.ts'
+import type { AcpAdvisorCallLog, AcpAdvisorReviewPhase, AcpAdvisorTrigger } from './advisor.ts'
 import type { SaveGateStatus } from './save-gate.ts'
 import type { AcpReleaseCause, AgentProcessState, AgentView, SessionView } from './views.ts'
 
@@ -41,12 +41,18 @@ export type AcpEvent =
     advisor?: AcpAdvisorCallLog
   }
   /** Transient "advisor reviewing" indicator state for the global overlay (D13). */
-  | { type: 'advisor/reviewing'; active: boolean; startedAt?: number }
+  | { type: 'advisor/reviewing'; active: boolean; startedAt?: number; reviewId?: string; dshSessionId?: string; phase?: AcpAdvisorReviewPhase; trigger?: AcpAdvisorTrigger }
   /** Transient full-chain-failure notice for the global overlay (D18). */
   | { type: 'advisor/notice'; kind: 'chain_failed'; at: number }
   | { type: 'session/created'; sessionId: string; session: SessionView }
   | { type: 'session/meta'; sessionId: string; session: SessionView }
-  | { type: 'session/closed'; sessionId: string; reason: 'closed' | 'agent-stopped' | 'agent-died' }
+  | {
+    type: 'session/closed'
+    sessionId: string
+    reason: 'closed' | 'agent-stopped' | 'agent-died'
+    /** The DSH conversation this ACP session serves; absent for hidden/standalone sessions. */
+    dshSessionId?: string
+  }
   | {
     /** The agent process died: the session is kept resumable, not destroyed. */
     type: 'session/released'

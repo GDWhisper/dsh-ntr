@@ -192,8 +192,11 @@ export type {
 export type {
   AcpAdvisorAcpConfig,
   AcpAdvisorAcpRef,
+  AcpAdvisorActivity,
   AcpAdvisorCallLog,
   AcpAdvisorChannel,
+  AcpAdvisorDeliveryStatus,
+  AcpAdvisorDeliveryTiming,
   AcpAdvisorInterventionMode,
   AcpAdvisorModelInfo,
   AcpAdvisorModelInfoPayload,
@@ -204,12 +207,15 @@ export type {
   AcpAdvisorOutcome,
   AcpAdvisorPatch,
   AcpAdvisorResult,
+  AcpAdvisorReviewPhase,
   AcpAdvisorRpcFace,
   AcpAdvisorSessionResult,
   AcpAdvisorSessionSetPayload,
   AcpAdvisorSessionState,
   AcpAdvisorSetPayload,
   AcpAdvisorSettings,
+  AcpAdvisorTestResult,
+  AcpAdvisorTrigger,
 } from './protocol/advisor.ts'
 export {
   ADVISOR_CHANNELS,

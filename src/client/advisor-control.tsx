@@ -32,8 +32,8 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
   sessionRef.current = sessionId
   const panelId = `ntr-advisor-${useId().replaceAll(':', '')}`
   useEffect(() => {
-    if (sessionId !== '') void acp.advisor.loadSession(sessionId)
-  }, [acp, sessionId])
+    if (sessionId !== '') void acp.advisor.loadSession(sessionId, openFor === sessionId)
+  }, [acp, sessionId, openFor, ui.advisorReview])
   useEffect(() => { setOpenFor(undefined) }, [sessionId])
   const state = ui.advisorSessions[sessionId]
   const live = ui.advisor
@@ -72,7 +72,7 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
         ? acp.label('本会话已启用顾问，点击查看开关', 'Advisor on for this conversation — click to see the switch')
         : acp.label('本会话未启用顾问，点击查看开关', 'Advisor off for this conversation — click to see the switch')
 
-  const setSession = (next: boolean): void => {
+  const setSession = (next: boolean | null): void => {
     if (savingRef.current.has(sessionId)) return
     savingRef.current.add(sessionId)
     setSavingIds(previous => {

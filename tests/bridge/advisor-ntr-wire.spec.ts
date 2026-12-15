@@ -44,7 +44,9 @@ class AdvisorFakeAdapter extends LlmAdapter {
     this.calls.push(options)
     if (options.purpose === 'advisor') this.onAdvisorCall?.()
     const hold = options.purpose === 'advisor' ? this.hold : undefined
-    const text = 'Restore the requested range.'
+    const text = options.purpose === 'advisor'
+      ? JSON.stringify({ verdict: 'advice', advice: 'Restore the requested range.' })
+      : 'final answer'
     return (async function* (): AsyncIterable<StreamChunk> {
       if (hold !== undefined) await hold
       yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -274,7 +276,7 @@ describe('NTR advisor wiring (real host loop + mock ACP agent)', () => {
       deliveryReview: false,
       timeoutMs: 10_000,
     }
-    await mountAdvisor(harness, adapter, settings)
+    const service = await mountAdvisor(harness, adapter, settings)
 
     harness.root.followup(createUserMessage({
       content: [{ type: 'text', text: 'TRIGGER Q10END please keep it correct.' }],
@@ -318,20 +320,37 @@ describe('NTR advisor wiring (real host loop + mock ACP agent)', () => {
     expect(readPrompts()).toHaveLength(1)
 
     releaseHold()
+    let pendingReviewId: string | undefined
+    for (let attempt = 0; attempt < 250; attempt += 1) {
+      const state = await service.sessionState(String(harness.root.id))
+      const pending = state?.activity?.find(item => item.delivery === 'pending_confirmation')
+      if (pending !== undefined) { pendingReviewId = pending.reviewId; break }
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    expect(pendingReviewId).toBeDefined()
+    // Parked settlement notice is restored as soon as the late advice waits
+    // for confirmation; it must not wait behind the unconfirmed advice.
+    for (let attempt = 0; attempt < 250; attempt += 1) {
+      if (readPrompts().length >= 2 && harness.root.status === 'idle') break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    expect(readPrompts()).toHaveLength(2)
+    expect(readPrompts()[1]).toBe('SETTLEMENT-AFTER-END')
+    await service.settleAdvice(String(harness.root.id), pendingReviewId!, true)
     for (let attempt = 0; attempt < 250; attempt += 1) {
       if (readPrompts().length >= 3 && harness.root.status === 'idle') break
       await new Promise(resolve => setTimeout(resolve, 20))
     }
     await Promise.race([
       harness.root.whenIdle(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('late advice turn did not finish')), 15_000)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('confirmed advice turn did not finish')), 15_000)),
     ])
     const prompts = readPrompts()
     expect(prompts).toHaveLength(3)
     expect(prompts[0]).toContain('TRIGGER Q10END please keep it correct.')
-    expect(prompts[1]).toContain('<advisor-review>')
-    expect(prompts[1]).toContain('Restore the requested range.')
-    expect(prompts[1]).not.toContain('SETTLEMENT-AFTER-END')
-    expect(prompts[2]).toBe('SETTLEMENT-AFTER-END')
+    const relayPrompt = prompts.find(prompt => prompt.includes('<advisor-review>'))
+    expect(relayPrompt).toContain('Restore the requested range.')
+    expect(relayPrompt).not.toContain('SETTLEMENT-AFTER-END')
+    expect(prompts.filter(prompt => prompt === 'SETTLEMENT-AFTER-END')).toHaveLength(1)
   }, 30_000)
 })

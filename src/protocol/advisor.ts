@@ -188,6 +188,30 @@ export type AcpAdvisorOutcome =
   | 'cancelled'
   | 'model_unavailable'
   | 'provider_error'
+  | 'protocol_error'
+
+export type AcpAdvisorReviewPhase = 'mid' | 'final'
+export type AcpAdvisorTrigger = 'step-cadence' | 'tool-cadence' | 'compaction'
+export type AcpAdvisorDeliveryStatus = 'produced' | 'pending_confirmation' | 'injected' | 'failed' | 'dropped'
+
+/** Bounded session-local activity; no full transcript, system prompt or diff body. */
+export interface AcpAdvisorActivity extends AcpAdvisorCallLog {
+  id: string
+  reviewId: string
+  sessionId: string
+  at: number
+  phase: AcpAdvisorReviewPhase
+  trigger: AcpAdvisorTrigger
+  sessionKind: 'native' | 'ntr'
+  delivery: AcpAdvisorDeliveryStatus
+  advice?: string
+  effort?: string
+  cadenceCompleted?: number
+  cadenceTarget?: number
+  input?: { included: number; omitted: number; diffIncluded: boolean; imagesIncluded: number; imagesOmitted: number }
+}
+
+export type AcpAdvisorDeliveryTiming = 'mid-turn' | 'final-turn'
 
 /** Structured advisor facts carried by one runtime-log line (D17). */
 export interface AcpAdvisorCallLog {
@@ -197,6 +221,20 @@ export interface AcpAdvisorCallLog {
   outputTokens?: number
   model?: string
   provider?: string
+  /** Why the review ran: cadence, tool cadence or post-compaction. */
+  trigger?: AcpAdvisorTrigger
+  /** Mid-work vs pre-delivery review phase. */
+  phase?: AcpAdvisorReviewPhase
+  /** Intended delivery timing for produced advice (audit timeline field). */
+  delivery?: AcpAdvisorDeliveryTiming | AcpAdvisorDeliveryStatus
+  /** Actual delivery receipt: produced / injected / failed / dropped (pending_confirmation). */
+  deliveryStatus?: AcpAdvisorDeliveryStatus
+  /** Advice text when a structured advice verdict was produced. */
+  advice?: string
+  /** Why advice was not injected (failed / dropped) or why a review errored. */
+  failureReason?: string
+  sessionId?: string
+  reviewId?: string
   /** Optional human-readable detail (downgrade, skip reason, chain exhausted). */
   detail?: string
 }
@@ -211,6 +249,16 @@ export interface AcpAdvisorSessionState {
   enabled: boolean
   /** An explicit session plugin record exists. */
   recorded?: boolean
+  /** Explicit switch in force; absent means follow the global default. */
+  sessionEnabled?: boolean
+  /** Currently active review, if any. */
+  review?: { reviewId: string; startedAt: number; phase: AcpAdvisorReviewPhase; trigger: AcpAdvisorTrigger }
+  /** Most recent first; bounded in memory and local to this browser session. */
+  activity?: AcpAdvisorActivity[]
+  cadenceCompleted?: number
+  cadenceTarget?: number
+  /** Identity used by activity actions; unavailable on older host answers. */
+  sessionId?: string
   /** Active channel is fully configured (native model, or ACP agent + model). */
   configured: boolean
   /** Global master switch (`settings.enabled`); absent on an older host = treated as on. */
@@ -223,9 +271,14 @@ export interface AcpAdvisorSessionState {
 export type AcpAdvisorSessionResult = { advisor?: AcpAdvisorSessionState }
 
 /** `session/advisor-set` payload. */
+export type AcpAdvisorTestResult =
+  | { ok: true; outcome: 'no_concerns' | 'advice'; durationMs: number; provider?: string; model?: string; inputTokens?: number; outputTokens?: number }
+  | { ok: false; outcome: 'model_unavailable' | 'provider_error' | 'protocol_error' | 'timed_out'; durationMs: number; detail: string; provider?: string; model?: string }
+
 export interface AcpAdvisorSessionSetPayload {
   dshSessionId: string
-  enabled: boolean
+  /** null restores following the global default. */
+  enabled: boolean | null
 }
 
 /** Stable map key for one model ref. */
@@ -289,6 +342,9 @@ export interface AcpAdvisorRpcFace {
   setSettings(patch: AcpAdvisorPatch): Promise<void>
   models(): Promise<AcpAdvisorModelsResult>
   modelInfo(provider: string, model: string): Promise<AcpAdvisorModelInfo | undefined>
+  test(): Promise<AcpAdvisorTestResult>
   sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined>
-  setSession(dshSessionId: string, enabled: boolean): Promise<AcpAdvisorSessionState | undefined>
+  setSession(dshSessionId: string, enabled: boolean | null): Promise<AcpAdvisorSessionState | undefined>
+  stopReview(dshSessionId: string): Promise<void>
+  settleAdvice(dshSessionId: string, reviewId: string, accept: boolean): Promise<AcpAdvisorSessionState | undefined>
 }

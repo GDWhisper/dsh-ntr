@@ -110,7 +110,7 @@ class FakeAcpPort implements AdvisorAcpPort {
         seq: 1,
         update: {
           sessionUpdate: 'agent_message_chunk',
-          content: { type: 'text', text: behavior.text ?? 'Please check the requested range.' },
+          content: { type: 'text', text: JSON.stringify({ verdict: 'advice', advice: behavior.text ?? 'Please check the requested range.' }) },
         } as never,
       })
     } else if (behavior.kind === 'no_concerns') {
@@ -409,7 +409,7 @@ describe('AcpAdvisorService — NTR sessions × ACP agent channel', () => {
     harness.dispose()
   })
 
-  it('steers late ACP advice as a final-framed continuation after a normal turn end (Q10)', async () => {
+  it('holds late ACP advice for confirmation and steers a final-framed continuation after confirmation (Q10)', async () => {
     let release!: () => void
     const hold = new Promise<void>(resolve => { release = resolve })
     const harness = makeHarness({ behaviors: { cb: { kind: 'advice', text: 'Late ACP advice.', hold } } })
@@ -424,14 +424,16 @@ describe('AcpAdvisorService — NTR sessions × ACP agent channel', () => {
     expect(agent.steered).toEqual([])
 
     release()
+    await until(() => advisorLogs(harness.events).some(log => log.advisor?.deliveryStatus === 'pending_confirmation'))
+    expect(agent.steered).toEqual([])
+    const pending = advisorLogs(harness.events).find(log => log.advisor?.deliveryStatus === 'pending_confirmation')
+    await harness.service.settleAdvice(session.id, String(pending?.advisor?.reviewId ?? ''), true)
     await until(() => agent.steered.length === 1)
     const relay = agent.steered[0] as { source: Record<string, unknown>; content: Array<{ text: string }> }
     expect(relay.source).toEqual({ kind: 'dsh-ntr', form: 'relay' })
     expect(relay.content[0].text).toBe(buildAdvisorRelayText('Late ACP advice.', 'final'))
     const logs = advisorLogs(harness.events)
-    expect(logs).toHaveLength(1)
-    expect(logs[0].quiet).toBe(true)
-    expect(logs[0].advisor?.outcome).toBe('advice')
+    expect(logs.some(log => log.quiet === true && log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'injected')).toBe(true)
     harness.dispose()
   })
 

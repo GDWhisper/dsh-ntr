@@ -1,6 +1,6 @@
 # 方案：顾问模式（Advisor Mode）
 
-- 状态：**阶段 1–4（原生会话 / NTR 会话 × 原生模型 / ACP agent 顾问）已落地**（`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 顾问控件 / 会话顾问卡片 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。四格全部落地，Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，阶段 4 复用同一时序，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4）；Q1、Q11 已确认并执行。
+- 状态：**阶段 1–4 已落地；2026-12-15 UX 审计后的可控性改造已按 §10 执行并完成验收**（验收记录与已知非阻断残留见 [docs/audits/advisor-ux-audit-2026-12-15.md](../audits/advisor-ux-audit-2026-12-15.md) 的返工状态；`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 顾问控件 / 会话顾问卡片 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。四格全部落地，Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，阶段 4 复用同一时序，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4），最终验收在宿主 `0.3.0-rc.2` 做了界面冒烟；Q1、Q11 已确认并执行。
 - 参照对象：一份外部实现的「顾问（Advisor）」功能（两种模式见 §1）。来源证据是它的源码调研笔记，放在 `docs/research/`（未入库、不随仓库分发）。
 - 适用范围：`dsh-ntr` 插件内，**同时覆盖原生会话与 NTR 会话**（见 §3）。
 - 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/permissions.md](../../AGENTS/permissions.md)、[docs/plan/acp-chat-subagent-delegation.md](./acp-chat-subagent-delegation.md)。
@@ -113,12 +113,12 @@
   三条禁止：不复述任务、不列「还没做」的项、不在证据齐备前说「满足 / 确认 / 正确」。
 - **积极**：六条之外，风格、效率、可简化之处也允许介入。
 
-顾问输出必须是结构化结论（显式 verdict 字段）；「通过」用机器可判的 `NO_CONCERNS` 常量，匹配时先剥掉 Markdown 强调与代码标记再比对；建议正文不超过 200–300 词。
+**2026-12-15 更新（UX 审计后已确认，替代自由文本兼容）**：顾问回答只接受结构化 `{ verdict: 'no_concerns' }` 或 `{ verdict: 'advice', advice: string }`；空输出、格式错误、未知 verdict、缺建议正文都是协议错误，fail-open、不注入、必须留痕，不自动重试。旧自由文本不再默许为建议，仍可在 provider 包装层兼容精确 `NO_CONCERNS`，但运行契约以结构化 verdict 为准。建议正文不超过 200–300 词。
 
 ### D12 预算与超时行为
 
 - 单次审阅超时默认 **300s**，单回合最多介入 **5 次**，均可配置。
-- 超时**硬中止**（`AbortSignal` 联动回合 `signal`）：丢弃半截顾问输出、主循环立即继续、不重试。
+- 超时**硬中止**（`AbortSignal` 联动回合 `signal`）：丢弃半截顾问输出、主循环立即继续、不重试。关闭会话开关、关闭总开关、会话删除也必须中止在飞审阅，投递前再次校验，迟到结果绝不复活介入。
 - 结局收敛为有限集合：`advice` / `no_concerns` / `timed_out` / `cancelled` / `model_unavailable` / `provider_error`。除 `advice` 外一律 fail-open：不注入；预算内返回的失败沿 D18 的兜底列表试下一个，超时与用户中止不换，所有尝试共用单次审阅的 300s 预算（§2.1 R11）；每种结局都按 D9 重计。
 - `cancelled`（回合被停止）不记告警；超时与错误记一条日志（设置页「日志」分区）。全链失败与 effort 降级必须可感知（见 D18），其余不产生用户可见消息。
 - 用户真实输入（steering）到达时中止正在进行的审阅。
@@ -133,7 +133,7 @@
 
 ### D14 配置入口
 
-- 设置页「顾问」分区：开关、顾问模型、兜底顾问模型列表、推理强度、**原生会话是否显示顾问控件**（关 = 控件完全不出现）、**原生会话默认是否启用顾问**、计数单位与 N、介入方式、**交付前审阅**（默认开）、超时、单回合上限。
+- 设置页「顾问」分区：开关、顾问模型、兜底顾问模型列表、推理强度、**原生会话是否显示顾问控件**（关 = 控件完全不出现）、**默认是否启用顾问**、计数单位与 N、介入方式、**原生会话交付前审阅**（默认开；NTR 不支持该同名机制，不得误称生效）、超时、单回合上限。
 - 原生会话与 NTR 会话共用：`conversation.input.left` 的常驻小控件（与 access mode / plan / attach 同排）。**未配置顾问模型时也出现**，点击打开锚定小卡片（本会话开 / 关、当前通道 / 模型摘要、顾问设置入口）；未配置 / 总开关关闭时卡片说明缺口并只给设置入口。NTR 会话不再在多合一选择器里重复放开关。**不替换**原生模型底座。
 
 ### D15 收尾步在 `turn-stopping` 补审
@@ -373,6 +373,7 @@
 | 压缩事件 | `SessionEventMap` | `compaction/start`、`compaction/summary`、`compaction/end`、`compaction/prune`；`start` / `end` 的 `turn` 可为 `null`，`end` 带 `error?` |
 | 会话插件记录 | `@deepseek-ai/dsh-session` · `PluginRecordMap` / `PluginRecordType`；`@deepseek-ai/dsh-session-store` · `appendPluginRecord` / `pluginRecordOf` | 类型可增补、`plugin:dsh-ntr/advisor` 合语法；写记录的提交入口模块私有 |
 | 消息 source / form | `@deepseek-ai/dsh-llm` · `MessageSourceMap` / `ContextForm` | `kind` 可扩展（各生产者自己声明）；`form` 是闭集，未知值按 opaque content 呈现 |
+| 会话销毁 / 删除 | `@deepseek-ai/dsh-session` · `Events['session/disposed']`；`@deepseek-ai/dsh-agent` · `agent/disposed`（payload `{ agent }`） | 真实 DSH 会话从 `ctx.sessions` 移除时派发 `session/disposed`（`api-session/removed` 也由它派生），`agent/disposed` 在 agent 离开注册表时配对派发；插件 hub 的 `session/closed` 是 ACP 侧帧，`sessionId` 是插件 ACP 会话 id，`sessionClosedEvent` 追加的 `dshSessionId` 才是 DSH 对话 id。顾问在飞审阅与待确认建议经这两个宿主事件立即撤销（2026-12-15 实测源码核对） |
 | UI 接缝 | `@deepseek-ai/dsh-client-ui-conversation` · `conversation.input.left`（list / session）；`src/client/index.tsx` · `shell.overlay` / `settings.section` | 设置页在宿主设置壳里、原生会话可达；宿主设置壳没有编程式打开入口，引导要开 `acp-settings-dialog` |
 | 复验结论 | — | §5.1–§5.3 的原有结论在 `0.3.0-rc.1` 上仍成立：`acp-guard.mjs` 白名单、`isBackgroundWakeMessage`、`selectForwardPrompt`、`noteToolRecord` / `activeToolCalls` 的陷阱均未变 |
 
@@ -481,11 +482,16 @@ ACP 是黑盒，插件收到第 N 个完成帧时对端可能已经发出第 N+1
 
 对端 `end_turn` 之后审阅才返回建议：丢弃，还是再起一轮把建议交给 agent？
 
-**已定（用户拍板）：正常结束且用户未发新消息则续一轮；其余丢弃。**
+**2026-12-15 更新（UX 审计后已确认，替代自动续轮）**：正常结束后的迟到建议先进入会话顾问活动，状态为 `pending_confirmation`；只有用户明确确认，才在同一条 ACP 会话上注入 final relay 续一轮。拒绝、关闭顾问、用户新输入、新回合开始均使旧建议失效；回合被停止 / 出错结束不留下待确认续轮。
 
-- 对端正常 `end_turn` 收口之后审阅才返回建议，且用户此后没有发新消息：在同一条 ACP 会话上以 D19 的运行时审阅框架把建议作为新 wake 注入，续一轮交给 agent 自己权衡修正（不杀进程、保留上下文；计入单回合介入预算并照常记日志）。
+- 进行中回合的建议仍由 Runtime 自动介入；只有回合已经结束的建议需要确认。
+- 确认后的续轮不杀进程、保留上下文，计入单回合介入预算并照常记日志。
+- 活动记录明确显示「已结束回合的建议，尚未执行」，杜绝看似已经完成却悄悄重启工作。
+- 已暂存的 `subagent-settled` 通知在建议得出后立即恢复；待用户确认期间不 park 宿主队列。
+
+- 旧自动续轮路径退役：正常 `end_turn` 后建议不再直接 `steer`，先等待确认；执行时仍走同一条 ACP 会话与 D19 relay。
 - 回合被停止 / 出错结束，或用户已开始新对话：丢弃本次建议，不新起回合（用户打断优先）。
-- 代价（用户已知情接受）：用户会看到「agent 说完了，顾问又让它改一遍」——仅在审阅确实发现问题且发生这种时序竞态时出现。
+- 用户可在活动记录里看到「建议未执行」；确认前顾问不再改变主会话。
 
 ### Q11 ~~ACP 顾问用哪个 agent、哪个模型？兜底链怎么解释？~~（已关闭）
 
@@ -504,4 +510,23 @@ ACP 是黑盒，插件收到第 N 个完成帧时对端可能已经发出第 N+1
 
 ## §9 一句话总结
 
-**做一个「Runtime 强制、按配置节奏审阅（原生按模型步、NTR 按工具调用）、没问题就静默通过、有问题才介入」的顾问机制。`dsh-ntr` 能同时覆盖原生会话与 NTR 会话；原生会话用 `agent/pre-step` 实现无感插入，是首选起点；前两格都在原生会话上（先原生模型顾问，再 ACP agent 顾问），NTR 两格在后。**
+**做一个「Runtime 强制、按配置节奏审阅（原生按模型步、NTR 按工具调用）、通过不打扰聊天但活动可查、回合内有据介入、回合结束后经用户确认再续轮」的顾问机制；原生按模型步、NTR 按工具完成计数。**
+
+---
+
+## §10 UX 审计后已确认的执行决策（2026-12-15）
+
+本节已获用户确认，是 §2 / §8 的更新口径；冲突处以本节为准。
+
+1. **介入边界**：回合内继续 Runtime 自动介入；回合正常结束后的迟到建议必须经用户确认才续轮，详见 Q10。
+2. **设置语义**：「交付前审阅」改名「原生会话交付前审阅」，NTR 明确不支持；后续若做 NTR「结束后复审」另立机制，不混称。
+3. **严格输出**：结构化 verdict + advice；协议错误 fail-open、不介入、有日志、不自动重试，详见 D11。
+4. **低噪声可查询**：聊天流仍不增加通过消息；会话顾问入口提供有界活动摘要，记录触发原因、实际模型 / effort、耗时、输入裁剪摘要、结果与投递状态。默认不保存完整转录、系统提示词或 diff 正文。
+5. **用户控制**：浮层提供独立「停止本次审阅」，不停止主任务；关闭会话或总开关立即取消并撤销迟到建议。
+6. **设置一致性**：浏览器设置写采用 latest-request-wins，旧成功响应和旧失败回滚都不得覆盖较新操作；会话开关有「跟随默认」第三态。
+7. **NTR 计数**：关闭期间不累计工具完成数，重新开启从零开始。
+8. **投递回执**：建议已产生、已排队 / 已注入、投递失败、用户取消 / 拒绝是不同事实；日志不得用 `advice` 冒充已注入。
+9. **记录保留**：第一版保留会话内有界活动，不承诺跨重启历史；不把完整转录 / diff 复制到通用日志。
+10. **ACP 信任**：继续明示共享工作区、非强制只读与自动权限放行的真实边界；物理只读隔离另立技术任务，本轮不宣称实现。
+11. **通路测试**：用户主动触发的「测试顾问」只验证配置与实际调用、返回延迟 / token / 通路结果，不注入主会话；不自动消耗真实任务。
+12. **验收**：审计 Mock 转绿，既有顾问测试与 `npm run verify` 通过；界面覆盖 runtime smoke，不能用 jsdom 代替真实宿主验收。

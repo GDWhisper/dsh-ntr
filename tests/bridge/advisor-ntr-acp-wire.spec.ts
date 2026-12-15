@@ -64,8 +64,8 @@ async function handlePrompt(msg) {
   if (isAdvisor) {
     await sleep(60)
     const advice = text.includes('OUTPUT-3') && text.includes('TRIGGER')
-      ? 'ACP advisor: restore the requested range.'
-      : 'NO_CONCERNS'
+      ? JSON.stringify({ verdict: 'advice', advice: 'ACP advisor: restore the requested range.' })
+      : JSON.stringify({ verdict: 'no_concerns' })
     await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: advice } })
     respond({ stopReason: 'end_turn' })
     return

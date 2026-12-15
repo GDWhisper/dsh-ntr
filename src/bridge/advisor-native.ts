@@ -42,6 +42,8 @@ export interface AdvisorNativeExecuteArgs {
   readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
   /** Pre-built messages (NTR: host-derived history + live ACP tail); absent = session.deriveMessages(). */
   messages?: readonly AdvisorMessageLike[]
+  /** Explicit user-initiated connectivity check: skip workspace snapshots. */
+  probe?: boolean
 }
 
 export class AcpAdvisorNativeRunner {
@@ -51,7 +53,7 @@ export class AcpAdvisorNativeRunner {
     if (isStopped()) return { kind: 'stopped' }
     const messages = args.messages ?? this.deriveMessages(session)
     let diffText: string | undefined
-    if (args.readWorkspaceDiff !== undefined) {
+    if (args.readWorkspaceDiff !== undefined && args.probe !== true) {
       try {
         const cwd = typeof session.header?.cwd === 'string' ? session.header.cwd : undefined
         diffText = await args.readWorkspaceDiff(cwd, controller.signal)
@@ -111,6 +113,7 @@ export class AcpAdvisorNativeRunner {
         diffText,
       })
       const content: unknown[] = [{ type: 'text', text: transcript.text }, ...transcript.images]
+      const input = { included: transcript.included, omitted: transcript.omitted, diffIncluded: transcript.diffIncluded, imagesIncluded: transcript.imagesIncluded, imagesOmitted: transcript.imagesOmitted }
       // 4. Stream.
       let finishKind = 'stop'
       let failureMessage: string | undefined
@@ -160,16 +163,20 @@ export class AcpAdvisorNativeRunner {
       }
       const text = this.assembleText(blocks, deltas)
       const verdict = parseAdvisorVerdict(text)
-      if (verdict.kind === 'empty') {
-        lastFailure = 'provider_error'
-        if (moreCandidates) {
-          progress.skips.push({ candidate, outcome: 'provider_error', reason: 'advisor returned an empty answer' })
-          continue
+      if (verdict.kind === 'empty' || verdict.kind === 'malformed') {
+        // Strict verdict protocol: protocol errors fail open, are logged,
+        // never injected and never auto-retried on another candidate.
+        return {
+          kind: 'full_failure',
+          outcome: 'protocol_error',
+          ...(lastModel === undefined ? {} : { lastModel }),
+          skips: progress.skips,
+          detail: verdict.kind === 'empty' ? 'protocol error: empty answer' : `protocol error: ${verdict.reason}`,
         }
-        break
       }
       if (isStopped()) return { kind: 'stopped' }
-      // Success: skipped fallbacks become perceptible, then the quiet outcome log.
+      // Success: skipped fallbacks become perceptible, then the outcome log
+      // (advice delivery is logged only after the service actually delivers it).
       this.flushSkips(progress.skips, startedAt, emitLog, now)
       if (!fromLock && downgraded) {
         emitLog({
@@ -181,15 +188,42 @@ export class AcpAdvisorNativeRunner {
         }, false)
       }
       state.lock = { provider: candidate.provider, model: candidate.model, effort: effort === undefined ? null : effort }
-      emitLog({
-        outcome: verdict.kind === 'no_concerns' ? 'no_concerns' : 'advice',
-        durationMs: Math.max(0, now() - startedAt),
-        ...(usageInput === undefined ? {} : { inputTokens: usageInput }),
-        ...(usageOutput === undefined ? {} : { outputTokens: usageOutput }),
-        provider: candidate.provider,
-        model: candidate.model,
-      }, true)
-      return verdict.kind === 'advice' ? { kind: 'success', advice: verdict.text } : { kind: 'success' }
+      const durationMs = Math.max(0, now() - startedAt)
+      if (verdict.kind === 'no_concerns') {
+        emitLog({
+          outcome: 'no_concerns',
+          durationMs,
+          ...(usageInput === undefined ? {} : { inputTokens: usageInput }),
+          ...(usageOutput === undefined ? {} : { outputTokens: usageOutput }),
+          provider: candidate.provider,
+          model: candidate.model,
+        }, true)
+        return {
+          kind: 'success',
+          meta: {
+            provider: candidate.provider,
+            model: candidate.model,
+            durationMs,
+            ...(usageInput === undefined ? {} : { inputTokens: usageInput }),
+            ...(usageOutput === undefined ? {} : { outputTokens: usageOutput }),
+            ...(effort === undefined ? {} : { effort }),
+            input,
+          },
+        }
+      }
+      return {
+        kind: 'success',
+        advice: verdict.text,
+        meta: {
+          provider: candidate.provider,
+          model: candidate.model,
+          durationMs,
+          ...(usageInput === undefined ? {} : { inputTokens: usageInput }),
+          ...(usageOutput === undefined ? {} : { outputTokens: usageOutput }),
+          ...(effort === undefined ? {} : { effort }),
+          input,
+        },
+      }
     }
     if (isStopped()) return { kind: 'stopped' }
     return {

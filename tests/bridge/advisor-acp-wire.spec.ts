@@ -81,8 +81,8 @@ const app = agent({ name: 'advisor-mock' })
     await new Promise(resolve => setTimeout(resolve, 300))
     await send({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hidden thought' } })
     const advice = text.includes('Keep the range 3-50.')
-      ? 'ACP advisor: restore the requested range.'
-      : 'NO_CONCERNS'
+      ? JSON.stringify({ verdict: 'advice', advice: 'ACP advisor: restore the requested range.' })
+      : JSON.stringify({ verdict: 'no_concerns' })
     await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: advice } })
     log({ kind: 'prompt-done', sessionId })
     return { stopReason: 'end_turn' }

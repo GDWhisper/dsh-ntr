@@ -19,6 +19,7 @@ export interface AdvisorOverlayCopy {
   title: string
   elapsed?: string
   detail?: string
+  stop?: string
 }
 
 /** Pure copy builder for the reviewing indicator (exported for tests). */
@@ -26,19 +27,29 @@ export function advisorOverlayCopy(
   elapsedMs: number,
   timeoutMs: number,
   label: (zh: string, en: string) => string,
+  phase?: 'mid' | 'final',
+  trigger?: 'step-cadence' | 'tool-cadence' | 'compaction',
 ): AdvisorOverlayCopy {
-  const title = label('顾问审阅中…', 'Advisor reviewing…')
-  if (!Number.isFinite(elapsedMs) || elapsedMs < ADVISOR_ELAPSED_VISIBLE_MS) return { title }
+  const title = trigger === 'tool-cadence'
+    ? label('NTR 顾问后台审阅中…（主任务可继续）', 'NTR advisor reviewing in background… (main task may continue)')
+    : phase === 'final'
+      ? label('顾问交付前审阅中…（回复暂待）', 'Advisor delivery review… (reply on hold)')
+      : trigger === 'compaction'
+        ? label('顾问压缩后复审中…', 'Advisor post-compaction review…')
+        : label('顾问审阅中…', 'Advisor reviewing…')
+  const stop = label('仅停止本次审阅', 'Stop this review only')
+  if (!Number.isFinite(elapsedMs) || elapsedMs < ADVISOR_ELAPSED_VISIBLE_MS) return { title, stop }
   const seconds = Math.max(0, Math.floor(elapsedMs / 1000))
   const elapsed = label(`${String(seconds)}s`, `${String(seconds)}s`)
-  if (elapsedMs < ADVISOR_CEILING_HINT_MS) return { title, elapsed }
+  if (elapsedMs < ADVISOR_CEILING_HINT_MS) return { title, elapsed, stop }
   const limit = Math.max(1, Math.round(timeoutMs / 1000))
   return {
     title,
     elapsed,
+    stop,
     detail: label(
-      `已等待 ${String(seconds)}s（上限 ${String(limit)}s），停止本轮对话可中止审阅。`,
-      `Waiting ${String(seconds)}s (limit ${String(limit)}s). Stop the turn to interrupt.`,
+      `已等待 ${String(seconds)}s（上限 ${String(limit)}s）。可仅停止本次审阅，不影响主任务。`,
+      `Waiting ${String(seconds)}s (limit ${String(limit)}s). Stop only this review without stopping the main task.`,
     ),
   }
 }
@@ -51,6 +62,8 @@ export function AdvisorReviewOverlay({ acp }: { acp: AcpStore }) {
   const active = review !== undefined && review.active === true
   const startedAt = review?.startedAt
   const [now, setNow] = useState(() => Date.now())
+  const [stopping, setStopping] = useState(false)
+  const [stopError, setStopError] = useState<string>()
 
   useEffect(() => {
     if (!active) return
@@ -68,7 +81,14 @@ export function AdvisorReviewOverlay({ acp }: { acp: AcpStore }) {
 
   if (!active && notice === undefined) return null
   const elapsedMs = active && startedAt !== undefined ? Math.max(0, now - startedAt) : 0
-  const copy = advisorOverlayCopy(elapsedMs, ui.advisor?.timeoutMs ?? 300_000, (zh, en) => acp.label(zh, en))
+  const copy = advisorOverlayCopy(elapsedMs, ui.advisor?.timeoutMs ?? 300_000, (zh, en) => acp.label(zh, en), review?.phase, review?.trigger)
+  const stop = async (): Promise<void> => {
+    const id = review?.dshSessionId
+    if (id === undefined || stopping) return
+    setStopping(true)
+    setStopError(undefined)
+    try { await acp.advisor.stopReview(id) } catch (error) { setStopError(error instanceof Error ? error.message : String(error)) } finally { setStopping(false) }
+  }
 
   return (
     <div
@@ -82,7 +102,7 @@ export function AdvisorReviewOverlay({ acp }: { acp: AcpStore }) {
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
-        pointerEvents: 'none',
+        pointerEvents: 'auto',
         maxWidth: 'min(420px, calc(100vw - 40px))',
       }}
     >
@@ -98,6 +118,12 @@ export function AdvisorReviewOverlay({ acp }: { acp: AcpStore }) {
             {copy.elapsed !== undefined && <span className="ntr-advisor-elapsed">{` ${copy.elapsed}`}</span>}
           </div>
           {copy.detail !== undefined && <div className="ntr-save-guard-body">{copy.detail}</div>}
+          {review?.dshSessionId !== undefined && (
+            <button type="button" className="dwa-btn dwa-btn-quiet ntr-advisor-stop" disabled={stopping} onClick={() => { void stop() }}>
+              {stopping ? acp.label('正在停止…', 'Stopping…') : copy.stop}
+            </button>
+          )}
+          {stopError !== undefined && <div role="alert" className="ntr-advisor-pop-error">{stopError}</div>}
         </div>
       )}
       {notice !== undefined && (

@@ -119,7 +119,7 @@ class FakeAcpPort implements AdvisorAcpPort {
     if (behavior.kind === 'advice') {
       this.emitUpdate(sessionId, session, {
         sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text: behavior.text ?? 'Please check the requested range.' },
+        content: { type: 'text', text: JSON.stringify({ verdict: 'advice', advice: behavior.text ?? 'Please check the requested range.' }) },
       })
     } else if (behavior.kind === 'no_concerns') {
       this.emitUpdate(sessionId, session, {
@@ -298,7 +298,8 @@ describe('AcpAdvisorService — ACP channel review', () => {
     expect(harness.port.calls.configs[0]).toMatchObject({ configId: 'model', value: 'm1' })
     expect(harness.port.calls.prompts).toHaveLength(1)
     const promptText = harness.port.calls.prompts[0].text
-    expect(promptText).toContain('NO_CONCERNS')
+    expect(promptText).toContain('"verdict":"no_concerns"')
+    expect(promptText).toContain('"verdict":"advice"')
     expect(promptText).toContain('may read files')
     expect(promptText).toContain('workspace as read-only')
     expect(promptText).toContain('Keep the range 3-50.')
@@ -594,5 +595,24 @@ describe('AcpAdvisorService — ACP workspace visibility', () => {
     const agentB = makeAgent(makeSession())
     for (let step = 1; step <= 4; step += 1) await preStep(plain, agentB, 1, step)
     expect(notices(plain.events).some(entry => entry.text.includes('顾问改动了工作区'))).toBe(false)
+  })
+})
+
+describe('AcpAdvisorService — explicit ACP connectivity test', () => {
+  it('hides the temporary session during the probe and skips workspace status probing', async () => {
+    const harness = makeHarness({
+      behaviors: { 'cb/m1': { kind: 'no_concerns', delayMs: 30 } },
+      statuses: [' M first\n', ' M second\n'],
+    })
+    const testing = harness.service.test()
+    await until(() => harness.port.calls.starts.length === 1)
+    expect(harness.port.calls.starts[0]?.opts?.hidden).toBe(true)
+    expect(harness.service.hidesSession('temp-1')).toBe(true)
+    const result = await testing
+    expect(result).toMatchObject({ ok: true, outcome: 'no_concerns' })
+    expect(harness.service.hidesSession('temp-1')).toBe(false)
+    // Test mode must not read (or report on) the default workspace's git status.
+    expect(harness.port.calls.statuses).toHaveLength(0)
+    expect(notices(harness.events).some(entry => entry.text.includes('顾问改动了工作区'))).toBe(false)
   })
 })

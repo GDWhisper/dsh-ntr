@@ -131,8 +131,6 @@ export interface AdvisorState {
   ntrParkedSettlements?: unknown[]
   /** Host turn that carries only settlement notices parked away from a late-review continuation. */
   ntrSettlementTurn?: number
-  /** Late advice resolved while that no-op settlement turn was on air. */
-  ntrDeferredAdvice?: { message: unknown; userEpoch: number }
   /** A real user message arrived; zero the cursor precisely at the next pre-step. */
   resetOnNextPreStep: boolean
   /** Compaction end/summary observed; review at the next pre-step (R7). */
@@ -154,12 +152,24 @@ export interface SkipEntry {
 export interface ReviewProgress {
   lastModel?: { provider: string; model: string }
   skips: SkipEntry[]
+  elapsedMs?: number
+}
+
+export interface AdviceReceipt {
+  provider: string
+  model: string
+  durationMs: number
+  inputTokens?: number
+  outputTokens?: number
+  reviewId?: string
+  effort?: string
+  input?: { included: number; omitted: number; diffIncluded: boolean; imagesIncluded: number; imagesOmitted: number }
 }
 
 export type AttemptOutcome =
-  | { kind: 'success'; advice?: string }
-  | { kind: 'full_failure'; outcome: 'model_unavailable' | 'provider_error'; lastModel?: { provider: string; model: string }; skips: SkipEntry[]; detail?: string }
+  | { kind: 'success'; advice?: string; meta?: AdviceReceipt }
+  | { kind: 'full_failure'; outcome: 'model_unavailable' | 'provider_error' | 'protocol_error'; lastModel?: { provider: string; model: string }; skips: SkipEntry[]; detail?: string }
   | { kind: 'stopped' }
   | { kind: 'cancelled' }
 
-export type ReviewResult = { kind: 'advice'; text: string } | { kind: 'none' }
+export type ReviewResult = { kind: 'advice'; text: string; meta: AdviceReceipt } | { kind: 'none' }

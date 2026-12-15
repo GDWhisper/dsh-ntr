@@ -18,6 +18,7 @@ import {
   ADVISOR_MIN_STEPS,
   ADVISOR_MIN_TIMEOUT_MS,
   ADVISOR_MIN_TOOL_CALLS,
+  advisorChannelConfigured,
   advisorModelKey,
   advisorModelStale,
 } from '../../protocol.ts'
@@ -110,6 +111,9 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
     if (model !== undefined) void acp.advisor.ensureModelInfo(model.provider, model.model)
   }, [acp, model?.provider, model?.model])
   const [fallbackPick, setFallbackPick] = useState('')
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<import('../../protocol.ts').AcpAdvisorTestResult>()
+  const [testError, setTestError] = useState<string>()
   if (advisor === undefined) return null
 
   const models = ui.advisorModels ?? []
@@ -187,6 +191,19 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
     if (picked !== undefined) set({ model: { provider: picked.provider, model: picked.model } })
   }
 
+  const runTest = async (): Promise<void> => {
+    if (testing) return
+    setTesting(true)
+    setTestError(undefined)
+    setTestResult(undefined)
+    try { setTestResult(await acp.advisor.test()) } catch (error) { setTestError(error instanceof Error ? error.message : String(error)) } finally { setTesting(false) }
+  }
+
+  const testTokenCopy = testResult !== undefined && testResult.ok
+    && (testResult.inputTokens !== undefined || testResult.outputTokens !== undefined)
+    ? ` · ${String(testResult.inputTokens ?? '?')}→${String(testResult.outputTokens ?? '?')} ${acp.label('token', 'tokens')}`
+    : ''
+
   return (
     <section className="dwa-section" aria-label={acp.label('顾问', 'Advisor')}>
       <div className="dwa-section-heading">
@@ -196,6 +213,22 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
             {acp.label('由另一个模型按节奏审阅对话；通过时静默，发现问题才介入。', 'A second model reviews the conversation on a cadence — silent when all is well, heard only when something is wrong.')}
           </p>
         </div>
+      </div>
+      <div className="dwa-card" data-advisor-test="ready">
+        <div className="dwa-preference-copy">{acp.label('测试只验证所选顾问的通路与结构化响应，不审阅真实任务、不注入会话。', 'Tests only connectivity and structured responses. It does not review a real task or inject into a conversation.')}</div>
+        <div className="dwa-row-actions">
+          <button type="button" className="dwa-btn" disabled={testing || !advisorChannelConfigured(advisor)} onClick={() => { void runTest() }}>
+            {testing ? acp.label('测试中…', 'Testing…') : acp.label('测试顾问', 'Test advisor')}
+          </button>
+        </div>
+        {testResult !== undefined && (
+          <div className={testResult.ok ? 'dwa-hint' : 'dwa-error'} role="status" data-advisor-test-result={testResult.ok ? 'ok' : 'error'}>
+            {testResult.ok
+              ? acp.label(`通路正常：${testResult.model ?? '已选模型'} · ${String(testResult.durationMs)}ms${testTokenCopy}；结构化响应可解析。`, `Connected: ${testResult.model ?? 'selected model'} · ${String(testResult.durationMs)}ms${testTokenCopy}; structured response parsed.`)
+              : `${acp.label('测试失败', 'Test failed')} · ${testResult.outcome} · ${testResult.detail}`}
+          </div>
+        )}
+        {testError !== undefined && <div className="dwa-error" role="alert">{testError}</div>}
       </div>
       <div className="dwa-preferences">
         <div className="dwa-preference-row">
@@ -376,10 +409,10 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         </div>
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('交付前审阅', 'Delivery-time review')}</div>
-            <div className="dwa-preference-copy">{acp.label('回合结束前再确认最终回复。', 'Check the final reply before the turn closes.')}</div>
+            <div className="dwa-preference-label">{acp.label('原生会话交付前审阅', 'Native delivery-time review')}</div>
+            <div className="dwa-preference-copy">{acp.label('原生会话回合结束前再确认最终回复；NTR 会话不适用。', 'Check the final reply before a native turn closes; not applicable to NTR conversations.')}</div>
           </div>
-          <OnOff acp={acp} value={advisor.deliveryReview} label={acp.label('交付前审阅', 'Delivery-time review')} onChange={value => set({ deliveryReview: value })} />
+          <OnOff acp={acp} value={advisor.deliveryReview} label={acp.label('原生会话交付前审阅', 'Native delivery-time review')} onChange={value => set({ deliveryReview: value })} />
         </div>
         <div className="dwa-preference-row">
           <div>

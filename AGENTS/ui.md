@@ -197,6 +197,8 @@ DSH 0.3 的 sidebar 会话行把右键与行尾「…」交给同一个 `context
 - **NTR 选择器不再放顾问开关**：旧 `AcpMenuKind 'advisor'` 格、`advisorSelectorView` / `advisorSection` 与 `session-menu.tsx` 的 `sectionId === 'advisor'` 写路径已删除；NTR 会话的开关归 composer 控件（`showNativeControl` 仍只影响原生）。`session/advisor` 协议不变，浏览器对 NTR 用 `eligible` 决定控件显示。
 - **审阅浮层（`shell.overlay`，id `acp-advisor-overlay`，order 45）**：`AdvisorReviewOverlay`（`src/client/advisor-overlay.tsx`）读 `ui.advisorReview` / `ui.advisorNotice`，两者皆无时 `return null`。审阅中是瞬态指示（不写持久消息，D3/D4）；耗时秒数 15s 后才显示、35s 后追加上限与「停止本轮对话可中止审阅」提示（`advisorOverlayCopy`，阈值 `ADVISOR_ELAPSED_VISIBLE_MS` / `ADVISOR_CEILING_HINT_MS`）；`chain_failed` 是失败瞬态 alert，8s 后 `dismissNotice`。
 
+- **2026-12-15 可控性 UX**：会话开关为「开 / 关 / 跟随默认」三态，恢复默认真正清除显式记录；NTR 卡片说明回合内取消重发成本与结束后建议必须确认。卡片展示节奏进度、实际模型 / effort、触发原因、输入裁剪 / 图片省略、耗时、投递去向与失败原因，并可展开最多 20 条会话活动摘要；不展示完整转录 / diff。浮层可「仅停止本次审阅」，不影响主任务；待确认建议提供「确认后续修正 / 忽略此建议」，按会话 + reviewId 处置且一次性生效。设置页的交付前开关明确写「原生会话交付前审阅」；「测试顾问」只验证所选通路与结构化响应，不审阅真实任务或回注会话，结果行展示实际模型、延迟与 token 用量（上报了用量时）。浏览器状态写入为 latest-request-wins（按字段 / 会话），`refresh` / `loadSession` 只丢弃「读取开始后又有新写入」的旧响应，写后读取照常生效；只能缓存的 `loadSession` 在强制重读（`force`）时可越过在途首读，且 `refresh` / `loadSession` 应用宿主快照后清理已结算写操作，失败回滚不会回到刷新前的旧值；`advisor/reviewing` 结束帧带 `dshSessionId` 时 `AdvisorService.foldEvent` 强制重读该会话快照，审阅结束后卡片即时刷新。
+
 ## 代码索引
 
 | 主题 | 位置 |

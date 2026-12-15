@@ -39,6 +39,7 @@ import {
 } from '../impl.ts'
 import { autoPolicyFor } from './delegate-service.ts'
 import { isSingleSessionProtocolAgent } from './identity.ts'
+import { ensureDefaultWorkspace } from './state-paths.ts'
 import { chunkTextOf } from './turn-facts.ts'
 import type {
   AdvisorSessionLike,
@@ -90,6 +91,8 @@ export interface AdvisorAcpExecuteArgs {
   onWorkspaceChanged?: (summary: string, candidate: { agentId: string; model: string }) => void
   /** Pre-built messages (NTR: host-derived history + live ACP tail); absent = session.deriveMessages(). */
   messages?: readonly AdvisorMessageLike[]
+  /** Explicit user-initiated connectivity check: no shared-workspace probing. */
+  probe?: boolean
 }
 
 interface AcpCandidate {
@@ -123,6 +126,8 @@ interface AcpAttemptInput {
   onSessionHidden?: (sessionId: string) => void
   onSessionVisible?: (sessionId: string) => void
   onWorkspaceChanged?: (summary: string) => void
+  /** Explicit connectivity probe: no shared-workspace status or diff reads. */
+  probe?: boolean
 }
 
 function candidateKey(candidate: AcpCandidate): string {
@@ -140,10 +145,10 @@ export class AcpAdvisorAcpRunner {
       return { kind: 'full_failure', outcome: 'model_unavailable', skips: [], detail: 'ACP advisor is not configured' }
     }
     const messages = args.messages ?? this.deriveMessages(session)
-    const rawCwd = session.header?.cwd
+    const rawCwd = args.probe === true ? ensureDefaultWorkspace() : session.header?.cwd
     const cwd = typeof rawCwd === 'string' && rawCwd !== '' && isAbsolutePath(rawCwd) ? rawCwd : undefined
     let diffText: string | undefined
-    if (args.readWorkspaceDiff !== undefined) {
+    if (args.readWorkspaceDiff !== undefined && args.probe !== true) {
       try {
         diffText = await args.readWorkspaceDiff(cwd, controller.signal)
       } catch { diffText = undefined }
@@ -158,6 +163,7 @@ export class AcpAdvisorAcpRunner {
       diffText,
     })
     const prompt = `${system}\n\n${transcript.text}`
+    const input = { included: transcript.included, omitted: transcript.omitted, diffIncluded: transcript.diffIncluded, imagesIncluded: transcript.imagesIncluded, imagesOmitted: transcript.imagesOmitted }
     const chain = this.candidateChain(settings, state)
     if (chain.length === 0) {
       return { kind: 'full_failure', outcome: 'model_unavailable', skips: [], detail: 'no ACP advisor configured' }
@@ -191,6 +197,7 @@ export class AcpAdvisorAcpRunner {
           onWorkspaceChanged: summary => {
             try { args.onWorkspaceChanged?.(summary, candidate) } catch { /* logging must not break review */ }
           },
+          ...(args.probe === true ? { probe: true } : {}),
         })
       } catch (error) {
         attempt = isStopped() ? { kind: 'stopped' } : { kind: 'provider_error', reason: this.describeError(error) }
@@ -214,15 +221,19 @@ export class AcpAdvisorAcpRunner {
       }
       if (isStopped()) return { kind: 'stopped' }
       const verdict = parseAdvisorVerdict(attempt.text)
-      if (verdict.kind === 'empty') {
-        lastFailure = 'provider_error'
-        if (moreCandidates) {
-          progress.skips.push({ candidate: candidateLog, outcome: 'provider_error', reason: 'advisor returned an empty answer' })
-          continue
+      if (verdict.kind === 'empty' || verdict.kind === 'malformed') {
+        // Strict verdict protocol: protocol errors fail open, are logged,
+        // never injected and never auto-retried on another candidate.
+        return {
+          kind: 'full_failure',
+          outcome: 'protocol_error',
+          ...(lastModel === undefined ? {} : { lastModel }),
+          skips: progress.skips,
+          detail: verdict.kind === 'empty' ? 'protocol error: empty answer' : `protocol error: ${verdict.reason}`,
         }
-        break
       }
-      // Success: skipped fallbacks become perceptible, then the quiet outcome log.
+      // Success: skipped fallbacks become perceptible, then the outcome log
+      // (advice delivery is logged only after the service actually delivers it).
       this.flushSkips(progress.skips, startedAt, emitLog, now)
       if (!fromLock && attempt.downgraded) {
         emitLog({
@@ -238,15 +249,42 @@ export class AcpAdvisorAcpRunner {
         model: candidate.model,
         effort: attempt.effort === undefined ? null : attempt.effort,
       }
-      emitLog({
-        outcome: verdict.kind === 'no_concerns' ? 'no_concerns' : 'advice',
-        durationMs: Math.max(0, now() - startedAt),
-        ...(attempt.usage?.inputTokens === undefined ? {} : { inputTokens: attempt.usage.inputTokens }),
-        ...(attempt.usage?.outputTokens === undefined ? {} : { outputTokens: attempt.usage.outputTokens }),
-        provider: candidate.agentId,
-        model: candidate.model,
-      }, true)
-      return verdict.kind === 'advice' ? { kind: 'success', advice: verdict.text } : { kind: 'success' }
+      const durationMs = Math.max(0, now() - startedAt)
+      if (verdict.kind === 'no_concerns') {
+        emitLog({
+          outcome: 'no_concerns',
+          durationMs,
+          ...(attempt.usage?.inputTokens === undefined ? {} : { inputTokens: attempt.usage.inputTokens }),
+          ...(attempt.usage?.outputTokens === undefined ? {} : { outputTokens: attempt.usage.outputTokens }),
+          provider: candidate.agentId,
+          model: candidate.model,
+        }, true)
+        return {
+          kind: 'success',
+          meta: {
+            provider: candidate.agentId,
+            model: candidate.model,
+            durationMs,
+            ...(attempt.usage?.inputTokens === undefined ? {} : { inputTokens: attempt.usage.inputTokens }),
+            ...(attempt.usage?.outputTokens === undefined ? {} : { outputTokens: attempt.usage.outputTokens }),
+            ...(attempt.effort === undefined ? {} : { effort: attempt.effort }),
+            input,
+          },
+        }
+      }
+      return {
+        kind: 'success',
+        advice: verdict.text,
+        meta: {
+          provider: candidate.agentId,
+          model: candidate.model,
+          durationMs,
+          ...(attempt.usage?.inputTokens === undefined ? {} : { inputTokens: attempt.usage.inputTokens }),
+          ...(attempt.usage?.outputTokens === undefined ? {} : { outputTokens: attempt.usage.outputTokens }),
+          ...(attempt.effort === undefined ? {} : { effort: attempt.effort }),
+          input,
+        },
+      }
     }
     if (isStopped()) return { kind: 'stopped' }
     return {
@@ -297,7 +335,7 @@ export class AcpAdvisorAcpRunner {
   private async attempt(input: AcpAttemptInput): Promise<AcpAttemptResult> {
     const { port, candidate, cwd, prompt } = input
     if (input.isStopped()) return { kind: 'stopped' }
-    const beforeStatus = await this.readStatus(port, cwd)
+    const beforeStatus = input.probe === true ? undefined : await this.readStatus(port, cwd)
     if (input.isStopped()) return { kind: 'stopped' }
     let sessionId: string | undefined
     let hadSession = false

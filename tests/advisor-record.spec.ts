@@ -44,13 +44,21 @@ describe('advisor session plugin record', () => {
       // A fork inherits the parent's switch when it has no record of its own.
       const child = { id: 'session-2', header: { parentSession: 'session-1' }, snapshotEvents: () => [] }
       expect(await readAdvisorSessionSwitch(child)).toBe(true)
-      // An explicit log record wins over the fallback file.
+      // Resetting the fork to "follow the default" must not inherit the parent again.
+      expect(await appendAdvisorSessionSwitch(child, null)).toBe(true)
+      expect(await readAdvisorSessionSwitch(child)).toBeUndefined()
+      expect(await readAdvisorSessionSwitch(session)).toBe(true)
+      // A log record wins over the fallback file, and a session log with only
+      // an explicit tombstone reads as "follow the default", not the parent value.
       const logged = {
         id: 'session-1',
         header: {},
         snapshotEvents: () => [recordEvent(false, 0)],
       }
       expect(await readAdvisorSessionSwitch(logged)).toBe(false)
+      const cleared = { id: 'session-2', header: { parentSession: 'session-1' }, snapshotEvents: () => [{ type: 'plugin:dsh-ntr/advisor', seq: 2, time: 2, ignorable: true, data: { enabled: null } }] }
+      expect(await readAdvisorSessionRecord(cleared)).toBeUndefined()
+      expect(await readAdvisorSessionSwitch(cleared)).toBeUndefined()
       // A session without an id cannot use the file fallback.
       expect(await readAdvisorSessionSwitch({ snapshotEvents: () => [] })).toBeUndefined()
     } finally {

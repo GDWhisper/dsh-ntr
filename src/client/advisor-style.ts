@@ -179,6 +179,35 @@ export const ADVISOR_STYLE = `
     background: var(--dsw-alias-interactive-bg-hover, #0000000d);
   }
 }
+.ntr-advisor-stop {
+  align-self: flex-start;
+  margin-top: 6px;
+  min-height: 28px;
+}
+.ntr-advisor-activity {
+  margin-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2, #e5e7eb);
+  padding-top: 8px;
+}
+.ntr-advisor-activity-title,
+.ntr-advisor-activity-outcome {
+  font-size: 12px;
+  font-weight: 550;
+}
+.ntr-advisor-activity-copy {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+.ntr-advisor-activity-actions {
+  display: flex;
+  gap: 6px;
+}
+.ntr-advisor-activity-actions > button {
+  flex: 1;
+}
 .ntr-advisor-pop-action-hint {
   color: var(--dsw-alias-label-caption, #9ca3af);
   font-size: 18px;

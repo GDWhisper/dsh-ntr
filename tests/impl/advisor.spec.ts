@@ -40,16 +40,32 @@ describe('advisor verdict', () => {
     expect(parseAdvisorVerdict('_NO_CONCERNS_')).toEqual({ kind: 'no_concerns' })
   })
 
-  it('treats empty output separately and any other text as advice', () => {
-    expect(parseAdvisorVerdict('   ')).toEqual({ kind: 'empty' })
-    expect(parseAdvisorVerdict('Please fix the failing test first.')).toEqual({
+  it('accepts only the structured verdict protocol plus the exact legacy pass constant', () => {
+    expect(parseAdvisorVerdict('NO_CONCERNS')).toEqual({ kind: 'no_concerns' })
+    expect(parseAdvisorVerdict('`NO_CONCERNS`.')).toEqual({ kind: 'no_concerns' })
+    expect(parseAdvisorVerdict('{"verdict":"no_concerns"}')).toEqual({ kind: 'no_concerns' })
+    expect(parseAdvisorVerdict('```json\n{"verdict":"no_concerns"}\n```')).toEqual({ kind: 'no_concerns' })
+    expect(parseAdvisorVerdict('{"verdict":"advice","advice":"Please fix the failing test first."}')).toEqual({
       kind: 'advice',
       text: 'Please fix the failing test first.',
     })
-    expect(parseAdvisorVerdict('NO_CONCERNS — but check the edge case')).toEqual({
+    expect(parseAdvisorVerdict(' ```\n{"verdict":"advice","advice":"Check the range."}\n``` ')).toEqual({
       kind: 'advice',
-      text: 'NO_CONCERNS — but check the edge case',
+      text: 'Check the range.',
     })
+  })
+
+  it('rejects empty, free-text and broken verdict answers as distinguishable protocol errors', () => {
+    expect(parseAdvisorVerdict('   ')).toEqual({ kind: 'empty' })
+    expect(parseAdvisorVerdict('I think everything is fine.')).toMatchObject({ kind: 'malformed' })
+    expect(parseAdvisorVerdict('Please fix the failing test first.')).toMatchObject({ kind: 'malformed' })
+    expect(parseAdvisorVerdict('NO_CONCERNS — but check the edge case')).toMatchObject({ kind: 'malformed' })
+    expect(parseAdvisorVerdict('{broken')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('invalid JSON') })
+    expect(parseAdvisorVerdict('[]')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('JSON object') })
+    expect(parseAdvisorVerdict('{"verdict":"maybe"}')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('unknown verdict') })
+    expect(parseAdvisorVerdict('{}')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('verdict field') })
+    expect(parseAdvisorVerdict('{"verdict":"advice"}')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('advice') })
+    expect(parseAdvisorVerdict('{"verdict":"advice","advice":"   "}')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('advice') })
   })
 })
 
@@ -190,7 +206,8 @@ describe('advisor effort fallback', () => {
 describe('advisor prompts and relay', () => {
   it('builds strict and active prompts with the image rule chosen by modality', () => {
     const strict = advisorSystemPrompt('strict', false)
-    expect(strict).toContain('Reply with exactly NO_CONCERNS')
+    expect(strict).toContain('Reply with exactly the JSON object {"verdict":"no_concerns"}')
+    expect(strict).toContain('{"verdict":"advice","advice":"<text>"}')
     expect(strict).toContain('under 200 words')
     expect(strict).toContain('Images do not reach you')
     const active = advisorSystemPrompt('active', true)
@@ -204,7 +221,7 @@ describe('advisor prompts and relay', () => {
 
   it('states the ACP channel read-only constraint honestly (R13)', () => {
     const acp = advisorAcpSystemPrompt('strict')
-    expect(acp).toContain('Reply with exactly NO_CONCERNS')
+    expect(acp).toContain('Reply with exactly the JSON object {"verdict":"no_concerns"}')
     expect(acp).toContain('may read files there to verify facts')
     expect(acp).toContain('do not create, edit, delete or move files')
     expect(acp).toContain('do not run commands that change state')

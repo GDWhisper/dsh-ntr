@@ -140,6 +140,199 @@ describe('advisor store service', () => {
     expect(calls.filter(entry => entry.endpoint === 'session/advisor')).toHaveLength(1)
   })
 
+  it('applies a settings refresh after an earlier settings write completed', async () => {
+    let hostState: AcpAdvisorSettings = structuredClone(base)
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: hostState } }
+      if (endpoint === 'ui/advisor-set') {
+        const patch = payload as { enabled?: boolean }
+        if (patch.enabled !== undefined) hostState = { ...hostState, enabled: patch.enabled }
+        return { ok: true, value: { advisor: hostState } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.setSettings({ enabled: false })
+    expect(store.getSnapshot().advisor?.enabled).toBe(false)
+    // Another window changed the host settings; the refresh after the write
+    // must still land instead of being discarded forever.
+    hostState = { ...hostState, enabled: true, reviewEverySteps: 17 }
+    await store.advisor.refresh()
+    expect(store.getSnapshot().advisor).toMatchObject({ enabled: true, reviewEverySteps: 17 })
+  })
+
+  it('applies a refresh started while an earlier settings write was still in flight', async () => {
+    let releaseWrite!: (value: { ok: true; value: unknown }) => void
+    let releaseRead!: (value: { ok: true; value: unknown }) => void
+    const { store } = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor-set') return await new Promise(resolve => { releaseWrite = resolve })
+      if (endpoint === 'ui/advisor') return await new Promise(resolve => { releaseRead = resolve })
+      return { ok: true, value: {} }
+    })
+    const writing = store.advisor.setSettings({ enabled: false })
+    const reading = store.advisor.refresh()
+    const snapshot = { ...base, enabled: false, reviewEverySteps: 21 }
+    releaseRead({ ok: true, value: { advisor: snapshot } })
+    await reading
+    releaseWrite({ ok: true, value: { advisor: snapshot } })
+    await writing
+    expect(store.getSnapshot().advisor).toMatchObject({ enabled: false, reviewEverySteps: 21 })
+  })
+
+  it('applies a forced session reload after an earlier switch write completed', async () => {
+    let hostState: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, configured: true }
+    const { store, calls } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: hostState } }
+      if (endpoint === 'session/advisor-set') {
+        const enabled = (payload as { enabled: boolean | null }).enabled
+        hostState = enabled === null
+          ? { ...hostState, enabled: true }
+          : { ...hostState, enabled, recorded: true, sessionEnabled: enabled }
+        return { ok: true, value: { advisor: hostState } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.loadSession('chat-1')
+    await store.advisor.setSession('chat-1', false)
+    expect(store.getSnapshot().advisorSessions['chat-1']?.enabled).toBe(false)
+    // A new review pending confirmation arrives after the switch; the forced
+    // reload must replace the cached snapshot instead of being dropped.
+    hostState = {
+      ...hostState,
+      activity: [{
+        id: 'act-1', reviewId: '7', sessionId: 'chat-1', at: 100,
+        outcome: 'advice', durationMs: 5, phase: 'final', trigger: 'tool-cadence',
+        sessionKind: 'ntr', delivery: 'pending_confirmation', advice: 'Check the count.',
+      }],
+    }
+    await store.advisor.loadSession('chat-1', true)
+    expect(calls.filter(entry => entry.endpoint === 'session/advisor')).toHaveLength(2)
+    expect(store.getSnapshot().advisorSessions['chat-1']?.activity).toHaveLength(1)
+    expect(store.getSnapshot().advisorSessions['chat-1']?.enabled).toBe(false)
+  })
+
+  it('lets a forced session reload supersede an in-flight read', async () => {
+    let releaseFirst!: (value: { ok: true; value: unknown }) => void
+    let releaseSecond!: (value: { ok: true; value: unknown }) => void
+    let reads = 0
+    const { store, calls } = makeStore(async endpoint => {
+      if (endpoint !== 'session/advisor') return { ok: true, value: {} }
+      reads += 1
+      if (reads === 1) return await new Promise(resolve => { releaseFirst = resolve })
+      return await new Promise(resolve => { releaseSecond = resolve })
+    })
+    const first = store.advisor.loadSession('chat-1')
+    const second = store.advisor.loadSession('chat-1', true)
+    await Promise.resolve()
+    expect(calls.filter(entry => entry.endpoint === 'session/advisor')).toHaveLength(2)
+    releaseSecond({ ok: true, value: { advisor: { eligible: true, visible: true, enabled: false, configured: true } } })
+    await second
+    releaseFirst({ ok: true, value: { advisor: { eligible: true, visible: true, enabled: true, configured: true } } })
+    await first
+    expect(store.getSnapshot().advisorSessions['chat-1']?.enabled).toBe(false)
+  })
+
+  it('clears the in-flight load lock when a review action supersedes the read', async () => {
+    let releaseLoad!: (value: { ok: true; value: unknown }) => void
+    let loads = 0
+    const { store, calls } = makeStore(async endpoint => {
+      if (endpoint === 'session/advisor') {
+        loads += 1
+        if (loads === 1) return await new Promise(resolve => { releaseLoad = resolve })
+        return { ok: true, value: { advisor: { eligible: true, visible: true, enabled: true, configured: true } } }
+      }
+      if (endpoint === 'session/advisor-stop') return { ok: true, value: {} }
+      return { ok: true, value: {} }
+    })
+    const loading = store.advisor.loadSession('chat-1')
+    await store.advisor.stopReview('chat-1')
+    releaseLoad({ ok: true, value: { advisor: { eligible: true, visible: true, enabled: false, configured: true } } })
+    await loading
+    await store.advisor.loadSession('chat-1')
+    expect(calls.filter(entry => entry.endpoint === 'session/advisor')).toHaveLength(2)
+    expect(store.getSnapshot().advisorSessions['chat-1']?.enabled).toBe(true)
+  })
+
+  it('rolls back a failed settings write to the refreshed host value', async () => {
+    let hostState: AcpAdvisorSettings = structuredClone(base)
+    let failNext = false
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: hostState } }
+      if (endpoint === 'ui/advisor-set') {
+        if (failNext) return { ok: false, error: { code: 'persist_failed', message: 'no disk' } }
+        const patch = payload as { enabled?: boolean }
+        if (patch.enabled !== undefined) hostState = { ...hostState, enabled: patch.enabled }
+        return { ok: true, value: { advisor: hostState } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.setSettings({ enabled: true })
+    // Another window turned the advisor off; refresh adopts that snapshot.
+    hostState = { ...hostState, enabled: false }
+    await store.advisor.refresh()
+    expect(store.getSnapshot().advisor?.enabled).toBe(false)
+    // A later failed write rolls back to the refreshed value, not the stale
+    // value confirmed by the earlier successful write.
+    failNext = true
+    await store.advisor.setSettings({ enabled: true })
+    expect(store.getSnapshot().advisor?.enabled).toBe(false)
+  })
+
+  it('rolls back a failed session switch to the reloaded host value', async () => {
+    let hostState: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, configured: true }
+    let failNext = false
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: hostState } }
+      if (endpoint === 'session/advisor-set') {
+        if (failNext) return { ok: false, error: { code: 'persist_failed', message: 'no disk' } }
+        const enabled = (payload as { enabled: boolean | null }).enabled
+        hostState = enabled === null
+          ? { ...hostState, enabled: true, recorded: true, sessionEnabled: true }
+          : { ...hostState, enabled, recorded: true, sessionEnabled: enabled }
+        return { ok: true, value: { advisor: hostState } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.loadSession('chat-1')
+    await store.advisor.setSession('chat-1', false)
+    // Another window switched it back on; the forced reload adopts that.
+    hostState = { ...hostState, enabled: true, recorded: true, sessionEnabled: true }
+    await store.advisor.loadSession('chat-1', true)
+    expect(store.getSnapshot().advisorSessions['chat-1']?.enabled).toBe(true)
+    failNext = true
+    await expect(store.advisor.setSession('chat-1', false)).rejects.toMatchObject({ message: 'no disk' })
+    expect(store.getSnapshot().advisorSessions['chat-1']?.enabled).toBe(true)
+  })
+
+  it('does not let an older session read overwrite a newer switch', async () => {
+    let releaseRead!: (value: { ok: true; value: unknown }) => void
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'session/advisor') return await new Promise(resolve => { releaseRead = resolve })
+      if (endpoint === 'session/advisor-set') return { ok: true, value: { advisor: { eligible: true, visible: true, enabled: (payload as { enabled: boolean }).enabled, sessionEnabled: (payload as { enabled: boolean }).enabled, recorded: true, configured: true } } }
+      return { ok: true, value: {} }
+    })
+    const reading = store.advisor.loadSession('chat-1', true)
+    await store.advisor.setSession('chat-1', false)
+    releaseRead({ ok: true, value: { advisor: { eligible: true, visible: true, enabled: true, recorded: true, configured: true } } })
+    await reading
+    expect(store.getSnapshot().advisorSessions['chat-1']?.enabled).toBe(false)
+  })
+
+  it('does not let an older settings refresh overwrite a pending change', async () => {
+    let releaseRead!: (value: { ok: true; value: unknown }) => void
+    const { store } = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor') return await new Promise(resolve => { releaseRead = resolve })
+      if (endpoint === 'ui/advisor-set') return { ok: true, value: { advisor: { ...base, enabled: false } } }
+      return { ok: true, value: {} }
+    })
+    const reading = store.advisor.refresh()
+    await store.advisor.setSettings({ enabled: false })
+    releaseRead({ ok: true, value: { advisor: base } })
+    await reading
+    expect(store.getSnapshot().advisor?.enabled).toBe(false)
+  })
+
   it('rolls back and rejects when the session switch write fails', async () => {
     const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, configured: true }
     const { store } = makeStore(async (endpoint) => {

@@ -16,6 +16,8 @@ interface FakeSession extends AdvisorSessionLike {
   header: { origin?: unknown; delegationDepth?: unknown; cwd?: unknown; agentPreset?: unknown }
 }
 
+const advice = (text: string): string => JSON.stringify({ verdict: 'advice', advice: text })
+
 function makeSession(options: {
   origin?: unknown
   delegationDepth?: unknown
@@ -211,7 +213,7 @@ function reviewingFrames(events: readonly AcpEvent[]): Array<{ active: boolean; 
 
 describe('AcpAdvisorService — mid-work review cadence', () => {
   it('reviews after N completed steps and injects advice through enter messages', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'Fix the failing test first.', usage: { inputTokens: 120, outputTokens: 30 } } } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: advice('Fix the failing test first.'), usage: { inputTokens: 120, outputTokens: 30 } } } })
     const harness = makeHarness({ llm, settings: { deliveryReview: false } })
     const agent = makeAgent(makeSession())
     for (let step = 1; step <= 3; step += 1) {
@@ -227,7 +229,7 @@ describe('AcpAdvisorService — mid-work review cadence', () => {
     expect(call.purpose).toBe('advisor')
     expect(call.tools).toBeUndefined()
     expect(call.sessionId).toBeUndefined()
-    expect(String(call.system)).toContain('Reply with exactly NO_CONCERNS')
+    expect(String(call.system)).toContain('Reply with exactly the JSON object {"verdict":"no_concerns"}')
     const relay = decision.messages[0]
     expect(relay.role).toBe('user')
     expect(relay.source).toEqual({ kind: 'dsh-ntr', form: 'relay' })
@@ -273,7 +275,7 @@ describe('AcpAdvisorService — mid-work review cadence', () => {
   })
 
   it('stops reviewing after the per-turn intervention cap is reached', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'Please re-check the constraint.' } } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: advice('Please re-check the constraint.') } } })
     const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3, maxInterventions: 1 } })
     const agent = makeAgent(makeSession())
     for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
@@ -288,7 +290,7 @@ describe('AcpAdvisorService — delivery review (turn-stopping)', () => {
     const { llm, script } = makeLlm({
       behaviors: {
         'p1/m1': [
-          { kind: 'text', text: 'The reply misses the requested range.' },
+          { kind: 'text', text: advice('The reply misses the requested range.') },
           { kind: 'text', text: 'NO_CONCERNS' },
         ],
       },
@@ -314,7 +316,7 @@ describe('AcpAdvisorService — delivery review (turn-stopping)', () => {
     const { llm, script } = makeLlm({
       behaviors: {
         'p1/m1': [
-          { kind: 'text', text: 'Check the edge case.' },
+          { kind: 'text', text: advice('Check the edge case.') },
           { kind: 'text', text: 'NO_CONCERNS' },
         ],
       },
@@ -333,7 +335,7 @@ describe('AcpAdvisorService — delivery review (turn-stopping)', () => {
   })
 
   it('skips the delivery review when deliveryReview is off', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'advice' } } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: advice('advice') } } })
     const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 10 } })
     const agent = makeAgent(makeSession())
     await preStep(harness, agent, 1, 1)
@@ -344,7 +346,7 @@ describe('AcpAdvisorService — delivery review (turn-stopping)', () => {
 
 describe('AcpAdvisorService — user input, timeout and cancellation', () => {
   it('aborts an in-flight review on real user input and resets the cursor', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': [{ kind: 'hang' }, { kind: 'text', text: 'advice' }] } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': [{ kind: 'hang' }, { kind: 'text', text: advice('advice') }] } })
     const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
     const agent = makeAgent(makeSession())
     for (let step = 1; step <= 3; step += 1) await preStep(harness, agent, 1, step)
@@ -366,7 +368,7 @@ describe('AcpAdvisorService — user input, timeout and cancellation', () => {
   })
 
   it('ignores its own relay message in the inbox (no reset, no abort)', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': [{ kind: 'text', text: 'advice' }, { kind: 'text', text: 'advice2' }] } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': [{ kind: 'text', text: advice('advice') }, { kind: 'text', text: advice('advice2') }] } })
     const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
     const agent = makeAgent(makeSession())
     for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
@@ -378,7 +380,7 @@ describe('AcpAdvisorService — user input, timeout and cancellation', () => {
   })
 
   it('times out fail-open with a perceptible log and never falls through to the next model', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'hang' }, 'p1/m2': { kind: 'text', text: 'advice' } } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'hang' }, 'p1/m2': { kind: 'text', text: advice('advice') } } })
     const harness = makeHarness({
       llm,
       settings: { deliveryReview: false, reviewEverySteps: 3, timeoutMs: 30, fallbacks: [{ provider: 'p1', model: 'm2' }] },
@@ -513,7 +515,7 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
   })
 
   it('does not review subagent sessions, deep delegates or ACP-preset sessions', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'advice' } } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: advice('advice') } } })
     const harness = makeHarness({ llm, settings: { deliveryReview: true, reviewEverySteps: 1 } })
     for (const session of [
       makeSession({ origin: 'subagent' }),
@@ -528,7 +530,7 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
   })
 
   it('respects the session record, the native default and the global switch/model', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'advice' } } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: advice('advice') } } })
     const offHarness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3, nativeDefaultEnabled: true }, record: false })
     const offAgent = makeAgent(makeSession())
     for (let step = 1; step <= 4; step += 1) await preStep(offHarness, offAgent, 1, step)
@@ -626,7 +628,7 @@ describe('AcpAdvisorService — review regressions from audit', () => {
     const { llm, script } = makeLlm({
       behaviors: {
         'p1/m1': [
-          { kind: 'text', text: 'Please recheck.' },
+          { kind: 'text', text: advice('Please recheck.') },
           { kind: 'text', text: 'NO_CONCERNS' },
         ],
       },
@@ -708,6 +710,7 @@ describe('AcpAdvisorService — review regressions from audit', () => {
 describe('advisor prompt helpers are consistent with the service', () => {
   it('uses the shared prompt helpers for the mid/final notes', () => {
     expect(advisorReviewNote('mid')).toContain('check partway through')
-    expect(buildAdvisorRelayText('x', 'mid')).toContain(advisorSystemPrompt('strict', false).includes('NO_CONCERNS') ? 'not from the user' : '')
+    expect(buildAdvisorRelayText('x', 'mid')).toContain('not from the user')
+    expect(advisorSystemPrompt('strict', false)).toContain('"verdict":"no_concerns"')
   })
 })

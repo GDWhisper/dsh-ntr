@@ -39,7 +39,7 @@ class AdvisorLoopAdapter extends LlmAdapter {
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     if (options.purpose === 'advisor') {
       this.advisorCalls.push(options)
-      const text = 'Please double-check the requested range.'
+      const text = JSON.stringify({ verdict: 'advice', advice: 'Please double-check the requested range.' })
       return (async function* (): AsyncIterable<StreamChunk> {
         yield { type: 'block-start', index: 0, blockType: 'text' }
         yield { type: 'text-delta', index: 0, text }

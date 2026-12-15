@@ -5,6 +5,9 @@
  * settings write (optimistic then host-authoritative), the model catalog and
  * per-model effort metadata, the per-session switch cache, and the two
  * transient overlay frames.
+ *
+ * Writes are latest-request-wins per field: both stale success snapshots and
+ * stale failure rollbacks must never overwrite a newer operation (ADV-C02).
  */
 
 import type {
@@ -12,9 +15,12 @@ import type {
   AcpAdvisorModelOption,
   AcpAdvisorPatch,
   AcpAdvisorResult,
+  AcpAdvisorReviewPhase,
   AcpAdvisorSessionResult,
   AcpAdvisorSessionState,
   AcpAdvisorSettings,
+  AcpAdvisorTestResult,
+  AcpAdvisorTrigger,
   AcpEvent,
 } from '../../protocol.ts'
 import { DEFAULT_ADVISOR_SETTINGS, advisorModelKey } from '../../protocol.ts'
@@ -41,17 +47,111 @@ function normalizeAdvisor(raw: AcpAdvisorSettings | undefined): AcpAdvisorSettin
   }
 }
 
+function cloneAdvisor(settings: AcpAdvisorSettings): AcpAdvisorSettings {
+  return {
+    ...settings,
+    fallbacks: settings.fallbacks.map(ref => ({ ...ref })),
+    acpFallbacks: settings.acpFallbacks.map(ref => ({ ...ref })),
+    ...(settings.model === undefined ? {} : { model: { ...settings.model } }),
+    ...(settings.acp === undefined ? {} : { acp: { ...settings.acp } }),
+  }
+}
+
+function cloneSessionState(state: AcpAdvisorSessionState): AcpAdvisorSessionState {
+  return structuredClone(state)
+}
+
+type AdvisorSettingKey = keyof AcpAdvisorSettings & keyof AcpAdvisorPatch
+
+const SETTINGS_PATCH_KEYS: readonly AdvisorSettingKey[] = [
+  'enabled',
+  'channel',
+  'model',
+  'fallbacks',
+  'acp',
+  'acpFallbacks',
+  'reasoningEffort',
+  'showNativeControl',
+  'nativeDefaultEnabled',
+  'reviewEverySteps',
+  'reviewEveryToolCalls',
+  'interventionMode',
+  'deliveryReview',
+  'timeoutMs',
+  'maxInterventions',
+]
+
+function cloneSettingValue(key: AdvisorSettingKey, value: unknown): unknown {
+  if (value === undefined || value === null) return undefined
+  if (key === 'model' || key === 'acp') return { ...(value as Record<string, unknown>) }
+  if (key === 'fallbacks' || key === 'acpFallbacks') {
+    return Array.isArray(value) ? value.map(item => (item !== null && typeof item === 'object' ? { ...(item as Record<string, unknown>) } : item)) : []
+  }
+  return value
+}
+
+function readSetting(settings: AcpAdvisorSettings | undefined, key: AdvisorSettingKey): unknown {
+  if (settings === undefined) return undefined
+  return cloneSettingValue(key, (settings as unknown as Record<string, unknown>)[key])
+}
+
+function writeSetting(settings: AcpAdvisorSettings, key: AdvisorSettingKey, value: unknown): void {
+  const row = settings as unknown as Record<string, unknown>
+  if (value === undefined) delete row[key]
+  else row[key] = cloneSettingValue(key, value)
+}
+
+function normalizePatchValue(key: AdvisorSettingKey, raw: unknown): unknown {
+  if (raw === null) return undefined
+  return cloneSettingValue(key, raw)
+}
+
+interface SettingsFieldOp {
+  seq: number
+  key: AdvisorSettingKey
+  status: 'pending' | 'succeeded' | 'failed'
+  value: unknown
+  previous: unknown
+  confirmed?: unknown
+  confirmedSet: boolean
+}
+
+interface SessionSwitchOp {
+  seq: number
+  status: 'pending' | 'succeeded' | 'failed'
+  optimistic?: AcpAdvisorSessionState
+  previous?: AcpAdvisorSessionState
+  confirmed?: AcpAdvisorSessionState
+}
+
 export class AdvisorService {
   private readonly sessionLoading = new Set<string>()
+  private readonly sessionLoadSeq = new Map<string, number>()
   private readonly modelInfoLoading = new Set<string>()
+  private settingsSeq = 0
+  private sessionSeq = 0
+  private settingsReadSeq = 0
+  private settingsWriteStartedSeq = 0
+  private readonly sessionReadSeq = new Map<string, number>()
+  private readonly sessionWriteStartedSeq = new Map<string, number>()
+  private readonly settingsFields = new Map<AdvisorSettingKey, SettingsFieldOp[]>()
+  private readonly sessionOps = new Map<string, SessionSwitchOp[]>()
 
   constructor(private readonly host: AdvisorClientHost) {}
 
   /** Re-read the advisor settings snapshot (called on resync / reconnect). */
   async refresh(): Promise<void> {
+    const readSeq = ++this.settingsReadSeq
+    const writeAtStart = this.settingsWriteStartedSeq
     try {
       const result = await this.host.call<AcpAdvisorResult>('ui/advisor')
-      this.host.mutate({ advisor: normalizeAdvisor(result.advisor) })
+      if (readSeq !== this.settingsReadSeq || this.settingsWriteStartedSeq > writeAtStart) return
+      const snapshot = normalizeAdvisor(result.advisor)
+      this.host.mutate({ advisor: snapshot })
+      // The snapshot is now authoritative for every settled field; keeping
+      // older confirmed ops would make a later failed write roll back to a
+      // value the host no longer has.
+      if (snapshot !== undefined) this.pruneSettledSettingsOps()
     } catch { /* older host half: leave the last snapshot */ }
   }
 
@@ -59,6 +159,7 @@ export class AdvisorService {
   foldEvent(event: AcpEvent): boolean {
     if (event.type === 'advisor/reviewing') {
       this.applyReviewing(event)
+      if (!event.active && event.dshSessionId !== undefined) void this.loadSession(event.dshSessionId, true)
       return true
     }
     if (event.type === 'advisor/notice') {
@@ -68,10 +169,24 @@ export class AdvisorService {
     return false
   }
 
-  applyReviewing(event: { active: boolean; startedAt?: number }): void {
+  applyReviewing(event: {
+    active: boolean
+    startedAt?: number
+    reviewId?: string
+    dshSessionId?: string
+    phase?: AcpAdvisorReviewPhase
+    trigger?: AcpAdvisorTrigger
+  }): void {
     this.host.mutate({
       advisorReview: event.active
-        ? { active: true, ...(event.startedAt === undefined ? {} : { startedAt: event.startedAt }) }
+        ? {
+          active: true,
+          ...(event.startedAt === undefined ? {} : { startedAt: event.startedAt }),
+          ...(event.reviewId === undefined ? {} : { reviewId: event.reviewId }),
+          ...(event.dshSessionId === undefined ? {} : { dshSessionId: event.dshSessionId }),
+          ...(event.phase === undefined ? {} : { phase: event.phase }),
+          ...(event.trigger === undefined ? {} : { trigger: event.trigger }),
+        }
         : undefined,
     })
   }
@@ -87,50 +202,110 @@ export class AdvisorService {
     this.host.mutate({ advisorNotice: undefined })
   }
 
-  /** Write one settings patch: optimistic first, the host answer is the authority. */
+  private findSettingsOp(seq: number, key: AdvisorSettingKey): SettingsFieldOp | undefined {
+    const ops = this.settingsFields.get(key)
+    if (ops === undefined) return undefined
+    for (let index = ops.length - 1; index >= 0; index -= 1) {
+      if (ops[index].seq === seq) return ops[index]
+    }
+    return undefined
+  }
+
+  private effectiveSettingField(key: AdvisorSettingKey): { present: boolean; value: unknown } {
+    const ops = this.settingsFields.get(key)
+    if (ops === undefined || ops.length === 0) return { present: false, value: undefined }
+    for (let index = ops.length - 1; index >= 0; index -= 1) {
+      const op = ops[index]
+      if (op.status === 'failed') continue
+      if (op.status === 'succeeded' && op.confirmedSet) {
+        return { present: op.confirmed !== undefined, value: op.confirmed }
+      }
+      return { present: op.value !== undefined, value: op.value }
+    }
+    const first = ops[0]
+    return { present: first.previous !== undefined, value: first.previous }
+  }
+
+  private pruneSettledSettingsOps(): void {
+    for (const [key, ops] of [...this.settingsFields.entries()]) {
+      if (ops.some(op => op.status === 'pending')) continue
+      this.settingsFields.delete(key)
+    }
+  }
+
+  private pruneSettledSessionOps(sessionId: string): void {
+    const ops = this.sessionOps.get(sessionId)
+    if (ops === undefined || ops.some(op => op.status === 'pending')) return
+    this.sessionOps.delete(sessionId)
+  }
+
+  private syncSettingsFields(keys: readonly AdvisorSettingKey[], snapshot?: AcpAdvisorSettings): void {
+    const current = normalizeAdvisor(this.host.state().advisor) ?? snapshot
+    if (current === undefined) return
+    const next = cloneAdvisor(current)
+    for (const key of keys) {
+      const effective = this.effectiveSettingField(key)
+      writeSetting(next, key, effective.present ? effective.value : undefined)
+    }
+    this.host.mutate({ advisor: next })
+  }
+
+  /** Write one settings patch: optimistic first, latest request wins per field. */
   async setSettings(patch: AcpAdvisorPatch): Promise<void> {
     const previous = normalizeAdvisor(this.host.state().advisor)
+    const keys = SETTINGS_PATCH_KEYS.filter(key => patch[key] !== undefined)
+    const seq = ++this.settingsSeq
+    this.settingsWriteStartedSeq = seq
     if (previous !== undefined) {
-      const optimistic: AcpAdvisorSettings = {
-        ...previous,
-        fallbacks: previous.fallbacks.map(ref => ({ ...ref })),
-        acpFallbacks: previous.acpFallbacks.map(ref => ({ ...ref })),
-        ...(previous.model === undefined ? {} : { model: { ...previous.model } }),
-        ...(previous.acp === undefined ? {} : { acp: { ...previous.acp } }),
-      }
-      if (patch.enabled !== undefined) optimistic.enabled = patch.enabled
-      if (patch.channel !== undefined) optimistic.channel = patch.channel
-      if (patch.showNativeControl !== undefined) optimistic.showNativeControl = patch.showNativeControl
-      if (patch.nativeDefaultEnabled !== undefined) optimistic.nativeDefaultEnabled = patch.nativeDefaultEnabled
-      if (patch.deliveryReview !== undefined) optimistic.deliveryReview = patch.deliveryReview
-      if (patch.reviewEverySteps !== undefined) optimistic.reviewEverySteps = patch.reviewEverySteps
-      if (patch.reviewEveryToolCalls !== undefined) optimistic.reviewEveryToolCalls = patch.reviewEveryToolCalls
-      if (patch.interventionMode !== undefined) optimistic.interventionMode = patch.interventionMode
-      if (patch.timeoutMs !== undefined) optimistic.timeoutMs = patch.timeoutMs
-      if (patch.maxInterventions !== undefined) optimistic.maxInterventions = patch.maxInterventions
-      if (patch.model !== undefined) {
-        if (patch.model === null) delete optimistic.model
-        else optimistic.model = { ...patch.model }
-      }
-      if (patch.fallbacks !== undefined) optimistic.fallbacks = patch.fallbacks.map(ref => ({ ...ref }))
-      if (patch.acp !== undefined) {
-        if (patch.acp === null) delete optimistic.acp
-        else optimistic.acp = { ...patch.acp }
-      }
-      if (patch.acpFallbacks !== undefined) optimistic.acpFallbacks = patch.acpFallbacks.map(ref => ({ ...ref }))
-      if (patch.reasoningEffort !== undefined) {
-        if (patch.reasoningEffort === null) delete optimistic.reasoningEffort
-        else optimistic.reasoningEffort = patch.reasoningEffort
+      const optimistic = cloneAdvisor(previous)
+      for (const key of keys) {
+        const raw = patch[key]
+        writeSetting(optimistic, key, normalizePatchValue(key, raw))
       }
       this.host.mutate({ advisor: optimistic })
     }
+    for (const key of keys) {
+      const ops = this.settingsFields.get(key) ?? []
+      ops.push({
+        seq,
+        key,
+        status: 'pending',
+        value: normalizePatchValue(key, patch[key]),
+        previous: readSetting(previous, key),
+        confirmedSet: false,
+      })
+      this.settingsFields.set(key, ops)
+    }
     try {
       const result = await this.host.call<AcpAdvisorResult>('ui/advisor-set', patch)
-      if (result.advisor !== undefined) this.host.mutate({ advisor: normalizeAdvisor(result.advisor) })
+      const snapshot = normalizeAdvisor(result.advisor)
+      for (const key of keys) {
+        const op = this.findSettingsOp(seq, key)
+        if (op === undefined) continue
+        op.status = 'succeeded'
+        if (snapshot !== undefined) {
+          op.confirmed = readSetting(snapshot, key)
+          op.confirmedSet = true
+        }
+      }
+      if (keys.length === 0) {
+        if (snapshot !== undefined) this.host.mutate({ advisor: snapshot })
+        return
+      }
+      this.syncSettingsFields(keys, snapshot)
     } catch (error) {
-      this.host.mutate({ advisor: previous })
+      for (const key of keys) {
+        const op = this.findSettingsOp(seq, key)
+        if (op !== undefined) op.status = 'failed'
+      }
+      if (keys.length > 0) this.syncSettingsFields(keys)
       this.host.flashError(error)
     }
+  }
+
+  async test(): Promise<AcpAdvisorTestResult> {
+    const answer = await this.host.call<{ result: AcpAdvisorTestResult }>('ui/advisor-test')
+    return answer.result
   }
 
   async refreshModels(): Promise<void> {
@@ -163,44 +338,130 @@ export class AdvisorService {
     }
   }
 
-  async loadSession(sessionId: string): Promise<void> {
-    if (this.host.state().advisorSessions[sessionId] !== undefined || this.sessionLoading.has(sessionId)) return
+  async loadSession(sessionId: string, force = false): Promise<void> {
+    if (!force && (this.host.state().advisorSessions[sessionId] !== undefined || this.sessionLoading.has(sessionId))) return
+    // A forced reload supersedes an in-flight non-forced read instead of being
+    // dropped; `sessionReadSeq` keeps the older response from overwriting it.
+    // The loading lock is keyed to the load generation (not `sessionReadSeq`,
+    // which `stopReview` / `settleAdvice` also advance).
     this.sessionLoading.add(sessionId)
+    const readSeq = (this.sessionReadSeq.get(sessionId) ?? 0) + 1
+    const loadSeq = (this.sessionLoadSeq.get(sessionId) ?? 0) + 1
+    const writeAtStart = this.sessionWriteStartedSeq.get(sessionId) ?? 0
+    this.sessionReadSeq.set(sessionId, readSeq)
+    this.sessionLoadSeq.set(sessionId, loadSeq)
     try {
       const result = await this.host.call<AcpAdvisorSessionResult>('session/advisor', { dshSessionId: sessionId })
+      if (this.sessionReadSeq.get(sessionId) !== readSeq || (this.sessionWriteStartedSeq.get(sessionId) ?? 0) > writeAtStart) return
       if (result.advisor !== undefined) {
         this.host.mutate({
           advisorSessions: { ...this.host.state().advisorSessions, [sessionId]: result.advisor },
         })
+        this.pruneSettledSessionOps(sessionId)
       }
     } catch { /* older host or cold session: the composer control stays hidden */ } finally {
-      this.sessionLoading.delete(sessionId)
+      if (this.sessionLoadSeq.get(sessionId) === loadSeq) this.sessionLoading.delete(sessionId)
     }
   }
 
-  async setSession(sessionId: string, enabled: boolean): Promise<void> {
-    const previous = this.host.state().advisorSessions[sessionId]
-    if (previous !== undefined) {
-      // Mark the optimistic write as an explicit session record so the
-      // composer control (which prefers `recorded` state over the live default)
-      // flips immediately; a failure restores the previous entry below.
-      this.host.mutate({
-        advisorSessions: { ...this.host.state().advisorSessions, [sessionId]: { ...previous, enabled, recorded: true } },
-      })
+  private applyEffectiveSession(sessionId: string): void {
+    const ops = this.sessionOps.get(sessionId)
+    const current = this.host.state().advisorSessions
+    const has = Object.prototype.hasOwnProperty.call(current, sessionId)
+    if (ops === undefined || ops.length === 0) return
+    let effective: AcpAdvisorSessionState | undefined
+    let resolved = false
+    for (let index = ops.length - 1; index >= 0; index -= 1) {
+      const op = ops[index]
+      if (op.status === 'failed') continue
+      if (op.status === 'succeeded') {
+        if (op.confirmed !== undefined) { effective = op.confirmed; resolved = true; break }
+        if (op.optimistic !== undefined) { effective = op.optimistic; resolved = true; break }
+        continue
+      }
+      if (op.optimistic !== undefined) { effective = op.optimistic; resolved = true; break }
     }
+    if (!resolved) effective = ops[0].previous
+    if (effective === undefined) {
+      if (!has) return
+      const next = { ...current }
+      delete next[sessionId]
+      this.host.mutate({ advisorSessions: next })
+      return
+    }
+    this.host.mutate({
+      advisorSessions: { ...current, [sessionId]: cloneSessionState(effective) },
+    })
+  }
+
+  private beginSessionRead(sessionId: string): void {
+    this.sessionReadSeq.set(sessionId, (this.sessionReadSeq.get(sessionId) ?? 0) + 1)
+  }
+
+  async stopReview(sessionId: string): Promise<void> {
+    this.beginSessionRead(sessionId)
     try {
-      const result = await this.host.call<AcpAdvisorSessionResult>('session/advisor-set', { dshSessionId: sessionId, enabled })
+      const result = await this.host.call<AcpAdvisorSessionResult>('session/advisor-stop', { dshSessionId: sessionId })
       if (result.advisor !== undefined) {
         this.host.mutate({
           advisorSessions: { ...this.host.state().advisorSessions, [sessionId]: result.advisor },
         })
       }
     } catch (error) {
-      if (previous !== undefined) {
+      this.host.flashError(error)
+      throw error
+    }
+  }
+
+  async settleAdvice(sessionId: string, reviewId: string, accept: boolean): Promise<void> {
+    this.beginSessionRead(sessionId)
+    try {
+      const result = await this.host.call<AcpAdvisorSessionResult>('session/advisor-settle', { dshSessionId: sessionId, reviewId, accept })
+      if (result.advisor !== undefined) {
         this.host.mutate({
-          advisorSessions: { ...this.host.state().advisorSessions, [sessionId]: previous },
+          advisorSessions: { ...this.host.state().advisorSessions, [sessionId]: result.advisor },
         })
       }
+    } catch (error) {
+      this.host.flashError(error)
+      throw error
+    }
+  }
+
+  async setSession(sessionId: string, enabled: boolean | null): Promise<void> {
+    const previousRaw = this.host.state().advisorSessions[sessionId]
+    const previous = previousRaw === undefined ? undefined : cloneSessionState(previousRaw)
+    const defaultEnabled = this.host.state().advisor?.nativeDefaultEnabled ?? true
+    const optimistic = previous === undefined ? undefined : enabled === null
+      ? { ...cloneSessionState(previous), enabled: defaultEnabled, recorded: undefined, sessionEnabled: undefined }
+      : { ...cloneSessionState(previous), enabled, recorded: true, sessionEnabled: enabled }
+    if (optimistic !== undefined) {
+      // Mark the optimistic write as an explicit session record so the
+      // composer control (which prefers `recorded` state over the live default)
+      // flips immediately; effective state resolves latest-request-wins below.
+      this.host.mutate({
+        advisorSessions: { ...this.host.state().advisorSessions, [sessionId]: optimistic },
+      })
+    }
+    const seq = ++this.sessionSeq
+    this.sessionWriteStartedSeq.set(sessionId, seq)
+    const ops = this.sessionOps.get(sessionId) ?? []
+    const op: SessionSwitchOp = {
+      seq,
+      status: 'pending',
+      ...(optimistic === undefined ? {} : { optimistic: cloneSessionState(optimistic) }),
+      ...(previous === undefined ? {} : { previous: cloneSessionState(previous) }),
+    }
+    ops.push(op)
+    this.sessionOps.set(sessionId, ops)
+    try {
+      const result = await this.host.call<AcpAdvisorSessionResult>('session/advisor-set', { dshSessionId: sessionId, enabled })
+      op.status = 'succeeded'
+      if (result.advisor !== undefined) op.confirmed = cloneSessionState(result.advisor)
+      this.applyEffectiveSession(sessionId)
+    } catch (error) {
+      op.status = 'failed'
+      this.applyEffectiveSession(sessionId)
       this.host.flashError(error)
       throw error
     }

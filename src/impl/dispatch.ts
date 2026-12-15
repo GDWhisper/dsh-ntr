@@ -972,6 +972,9 @@ export async function dispatchRpc(
       }
       case 'ui/advisor-models':
         return ok((await manager.advisor?.models()) ?? { models: [], complete: false })
+      case 'ui/advisor-test':
+        if (manager.advisor === undefined) throw new AcpError('unsupported', 'acp: advisor test is unavailable')
+        return ok({ result: await manager.advisor.test() })
       case 'ui/advisor-model-info': {
         const ref = validateAdvisorModelRef({ provider: body.provider, model: body.model }, 'advisorModel', 'bad_payload')
         return ok({ info: await manager.advisor?.modelInfo(ref.provider, ref.model) })
@@ -982,10 +985,21 @@ export async function dispatchRpc(
       }
       case 'session/advisor-set': {
         const dshSessionId = str(body, 'dshSessionId', 256)
-        if (typeof body.enabled !== 'boolean') {
-          throw new AcpError('bad_payload', 'acp: enabled must be boolean')
+        if (typeof body.enabled !== 'boolean' && body.enabled !== null) {
+          throw new AcpError('bad_payload', 'acp: enabled must be boolean or null')
         }
         return ok({ advisor: await manager.advisor?.setSession(dshSessionId, body.enabled) })
+      }
+      case 'session/advisor-stop': {
+        const dshSessionId = str(body, 'dshSessionId', 256)
+        await manager.advisor?.stopReview(dshSessionId)
+        return ok({ advisor: await manager.advisor?.sessionState(dshSessionId) })
+      }
+      case 'session/advisor-settle': {
+        const dshSessionId = str(body, 'dshSessionId', 256)
+        const reviewId = str(body, 'reviewId', 256)
+        if (typeof body.accept !== 'boolean') throw new AcpError('bad_payload', 'acp: accept must be boolean')
+        return ok({ advisor: await manager.advisor?.settleAdvice(dshSessionId, reviewId, body.accept) })
       }
       case 'agent/set-exposed-models': {
         const agentId = str(body, 'agentId', 64)

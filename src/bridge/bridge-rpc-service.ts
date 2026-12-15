@@ -25,6 +25,7 @@ import {
   type AgyStoreContext,
 } from './agy-failure.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
+import { sessionClosedEvent } from './session-events.ts'
 import type { LiveSession } from './turn-stream.ts'
 import type { TurnWatchdogService } from './turn-watchdog-service.ts'
 
@@ -269,8 +270,10 @@ export class BridgeRpcService {
     }
     // A released session has no process left to close; just drop the record.
     for (const [key, bridge] of this.host.bridgeRegistry.bridges) {
+      const released = bridge.hasReleased(sessionId)
+      if (released === undefined) continue
       if (bridge.dropReleased(sessionId)) {
-        this.host.hub.broadcast({ type: 'session/closed', sessionId, reason: 'closed' })
+        this.host.hub.broadcast(sessionClosedEvent({ sessionId, dshSessionId: released.dshSessionId }, 'closed'))
         this.host.bridgeRegistry.pruneBridge(key)
         return
       }

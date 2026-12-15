@@ -562,11 +562,17 @@ export function apply(ctx: Context, config?: unknown): void {
   })
   manager.advisor = {
     settings: () => manager.advisorSettings(),
-    setSettings: patch => manager.setAdvisorSettings(patch),
+    setSettings: async patch => {
+      await manager.setAdvisorSettings(patch)
+      advisor.onSettingsChanged()
+    },
     models: () => advisor.models(),
     modelInfo: (provider, model) => advisor.modelInfo(provider, model),
+    test: () => advisor.test(),
     sessionState: dshSessionId => advisor.sessionState(dshSessionId),
     setSession: (dshSessionId, enabled) => advisor.setSession(dshSessionId, enabled),
+    stopReview: dshSessionId => advisor.stopReview(dshSessionId),
+    settleAdvice: (dshSessionId, reviewId, accept) => advisor.settleAdvice(dshSessionId, reviewId, accept),
   }
   ctx.effect(() => {
     const dispose = advisor.attach()

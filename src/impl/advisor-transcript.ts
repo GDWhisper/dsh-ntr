@@ -57,6 +57,10 @@ export interface AdvisorTranscriptResult {
   included: number
   /** Estimated tokens of the composed text (diagnostics / tests). */
   estimatedTokens: number
+  /** Image facts for the bounded activity summary; actual blocks are not retained. */
+  imagesIncluded: number
+  imagesOmitted: number
+  diffIncluded: boolean
 }
 
 export const ADVISOR_DEFAULT_CONTEXT_WINDOW = 64_000
@@ -295,6 +299,9 @@ export function buildAdvisorTranscript(input: AdvisorTranscriptInput): AdvisorTr
     omitted,
     included,
     estimatedTokens: estimateAdvisorTokens(text),
+    imagesIncluded: images.length,
+    imagesOmitted: entries.reduce((count, entry) => count + entry.parts.filter(part => part.kind === 'image-omitted').length, 0),
+    diffIncluded: diffText !== '',
   }
 }
 

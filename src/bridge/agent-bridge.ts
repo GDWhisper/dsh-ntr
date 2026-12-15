@@ -21,6 +21,7 @@ import {
 import { PLUGIN_VERSION, isSingleSessionProtocolAgent, perSessionLaunchArgs, perSessionLaunchEnv, type BridgeScope } from './identity.ts'
 import type { BridgeState, BridgeTuning, SessionWorkspaceResolver, StartAttempt } from './types.ts'
 import { chatWorkspaceRoot, safeSpawnCwd } from './state-paths.ts'
+import { sessionClosedEvent } from './session-events.ts'
 import { disposeChild, ensureAgentExecutable, findExecutable, trackAgentChild, waitForChildExit, windowsShimLaunch } from './process.ts'
 import { handleBridgeElicitationRequest } from './elicitation-bridge.ts'
 import { codebuddyClientCapabilities, type AgentRequest } from './codebuddy-ask.ts'
@@ -1650,7 +1651,7 @@ export class AgentBridge {
     }
     this.sessions.delete(session.sessionId)
     this.acpIndex.delete(session.acpSessionId)
-    this.hub.broadcast({ type: 'session/closed', sessionId: session.sessionId, reason })
+    this.hub.broadcast(sessionClosedEvent(session, reason))
   }
 
   get sessionList(): LiveSession[] {
@@ -1713,7 +1714,7 @@ export class AgentBridge {
       clearAmbientState(session)
       this.sessions.delete(session.sessionId)
       this.acpIndex.delete(session.acpSessionId)
-      this.hub.broadcast({ type: 'session/closed', sessionId: session.sessionId, reason })
+      this.hub.broadcast(sessionClosedEvent(session, reason))
     }
     this.conn?.close()
     this.conn = undefined

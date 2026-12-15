@@ -4,7 +4,7 @@
  * (split plan P3a), which re-exports it unchanged.
  */
 
-import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorSessionState, AcpAdvisorSettings, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
+import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
 import type { PendingPermission } from "./permission.ts"
@@ -275,7 +275,7 @@ export interface UiState {
   /** Resolved per-model effort metadata, keyed by `advisorModelKey`. */
   advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
   /** Transient global "advisor reviewing" state (D13). */
-  advisorReview?: { active: boolean; startedAt?: number }
+  advisorReview?: { active: boolean; startedAt?: number; reviewId?: string; dshSessionId?: string; phase?: 'mid' | 'final'; trigger?: 'step-cadence' | 'tool-cadence' | 'compaction' }
   /** Transient full-chain-failure notice for the global overlay (D18). */
   advisorNotice?: { kind: 'chain_failed'; at: number }
   /** Effective advisor state per conversation, cached by the composer control. */

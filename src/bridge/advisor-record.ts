@@ -16,7 +16,7 @@ import { pluginStateDir, stateDirExplicit } from './state-paths.ts'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
-    'plugin:dsh-ntr/advisor': { enabled: boolean }
+    'plugin:dsh-ntr/advisor': { enabled: boolean | null }
   }
 }
 
@@ -72,7 +72,8 @@ export async function readAdvisorSessionRecord(session: AdvisorRecordSessionLike
     try { record = store.pluginRecordOf(event) } catch { record = undefined }
     if (record?.type !== ADVISOR_RECORD_TYPE) continue
     const data = record.data as { enabled?: unknown } | undefined
-    if (typeof data?.enabled === 'boolean') enabled = data.enabled
+    if (data?.enabled === null) enabled = undefined
+    else if (typeof data?.enabled === 'boolean') enabled = data.enabled
   }
   return enabled
 }
@@ -104,8 +105,10 @@ function advisorSessionsPath(): string | undefined {
   }
 }
 
-/** Read the fallback switch map; a missing or malformed file reads as empty. */
-function readStoredSwitches(): Record<string, boolean> {
+/** Read the fallback switch map; a missing or malformed file reads as empty.
+ *  A `null` value is an explicit "follow the default" tombstone for a forked
+ *  session, distinct from an absent key (which may inherit the parent). */
+function readStoredSwitches(): Record<string, boolean | null> {
   const path = advisorSessionsPath()
   if (path === undefined || !existsSync(path)) return {}
   try {
@@ -114,9 +117,9 @@ function readStoredSwitches(): Record<string, boolean> {
       ? ((parsed as { sessions?: unknown }).sessions ?? parsed)
       : undefined
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
-    const out: Record<string, boolean> = {}
+    const out: Record<string, boolean | null> = {}
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-      if (key !== '' && typeof value === 'boolean') out[key] = value
+      if (key !== '' && (typeof value === 'boolean' || value === null)) out[key] = value
     }
     return out
   } catch {
@@ -124,7 +127,7 @@ function readStoredSwitches(): Record<string, boolean> {
   }
 }
 
-function writeStoredSwitch(sessionId: string, enabled: boolean): boolean {
+function writeStoredSwitch(sessionId: string, enabled: boolean | null): boolean {
   const path = advisorSessionsPath()
   if (path === undefined) return false
   try {
@@ -167,10 +170,14 @@ export async function readAdvisorSessionSwitch(session: unknown): Promise<boolea
   const id = sessionIdOf(session)
   if (id === undefined) return undefined
   const stored = readStoredSwitches()
-  if (Object.prototype.hasOwnProperty.call(stored, id)) return stored[id]
+  if (Object.prototype.hasOwnProperty.call(stored, id)) {
+    const own = stored[id]
+    return own === null ? undefined : own
+  }
   const parent = parentSessionIdOf(session)
   if (parent !== undefined && parent !== id && Object.prototype.hasOwnProperty.call(stored, parent)) {
-    return stored[parent]
+    const inherited = stored[parent]
+    return inherited === null ? undefined : inherited
   }
   return undefined
 }
@@ -180,9 +187,48 @@ export async function readAdvisorSessionSwitch(session: unknown): Promise<boolea
  * fall back to the plugin-side file when the host API refuses the cross-copy
  * Session instance (or the package is absent). `false` means neither path took.
  */
-export async function appendAdvisorSessionSwitch(session: unknown, enabled: boolean): Promise<boolean> {
+export async function appendAdvisorSessionSwitch(session: unknown, enabled: boolean | null): Promise<boolean> {
+  if (enabled === null) {
+    const id = sessionIdOf(session)
+    if (id === undefined) return false
+    const logRemoved = await clearAdvisorSessionRecord(session)
+    // A forked session with a stored parent switch needs an explicit tombstone:
+    // deleting its own key would make the next read inherit the parent again.
+    const parent = parentSessionIdOf(session)
+    const stored = readStoredSwitches()
+    const inheritsParent = parent !== undefined && parent !== id
+      && Object.prototype.hasOwnProperty.call(stored, parent) && stored[parent] !== null
+    const fileRemoved = inheritsParent ? writeStoredSwitch(id, null) : removeStoredSwitch(id)
+    return logRemoved || fileRemoved
+  }
   if (await appendAdvisorSessionRecord(session, enabled)) return true
   const id = sessionIdOf(session)
   if (id === undefined) return false
   return writeStoredSwitch(id, enabled)
+}
+
+async function clearAdvisorSessionRecord(session: unknown): Promise<boolean> {
+  if (session === undefined || session === null) return false
+  const store = await loadSessionStore()
+  if (typeof store?.appendPluginRecord !== 'function') return false
+  try {
+    store.appendPluginRecord(session as Session, ADVISOR_RECORD_TYPE, { enabled: null })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function removeStoredSwitch(sessionId: string): boolean {
+  const path = advisorSessionsPath()
+  if (path === undefined) return false
+  try {
+    const sessions = readStoredSwitches()
+    delete sessions[sessionId]
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, JSON.stringify({ version: ADVISOR_SESSIONS_VERSION, sessions }, null, 2), 'utf-8')
+    return true
+  } catch {
+    return false
+  }
 }

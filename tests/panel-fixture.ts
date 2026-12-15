@@ -3,6 +3,7 @@ import type {
   AcpAdvisorModelInfo,
   AcpAdvisorModelOption,
   AcpAdvisorSettings,
+  AcpAdvisorTestResult,
   AcpAgentDef,
   AcpApprovalDeadlines,
   AcpEvent,
@@ -146,6 +147,8 @@ export interface PanelFixtureOptions {
   /** Whether the fake `ui/advisor-models` read is complete; default true. */
   advisorModelsComplete?: boolean
   advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
+  /** Answer for the explicit advisor connectivity test; absent = unsupported host. */
+  advisorTest?: AcpAdvisorTestResult
 }
 
 export interface PanelFixture {
@@ -661,6 +664,8 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           const info = options.advisorModelInfo?.[`${provider}/${model}`] ?? { efforts: ['low', 'medium', 'high'] }
           return ok({ info })
         }
+        case 'ui/advisor-test':
+          return options.advisorTest === undefined ? unsupported() : ok({ result: options.advisorTest })
         case 'ui/approval-deadlines':
           return options.approvalDeadlines === null ? unsupported() : ok({ deadlines: approvalDeadlines() })
         case 'ui/approval-deadlines-set': {

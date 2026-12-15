@@ -8,7 +8,7 @@
  * and docked to its trigger so the composer card never clips it.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { AcpAdvisorSessionState, AcpAdvisorSettings, AgentCatalogResult } from '../protocol.ts'
@@ -122,7 +122,7 @@ export interface AdvisorPopoverProps {
   saving: boolean
   /** Failure of the last switch write for this session, shown in-card. */
   error?: string
-  onSetEnabled(enabled: boolean): void
+  onSetEnabled(enabled: boolean | null): void
   onClose(): void
 }
 
@@ -141,6 +141,8 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const view = advisorControlState(state, live)
   const { menuRef, position } = useAnchoredPopup(true, anchor, 'start')
   const focused = useRef(false)
+  const [settling, setSettling] = useState(false)
+  const [settleError, setSettleError] = useState<string>()
   const acpAgentId = live?.channel === 'acp' ? live.acp?.agentId : undefined
   const acpCatalog = acpAgentId === undefined ? undefined : ui.seatCatalogs[acpAgentId]
 
@@ -202,6 +204,15 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
     openAcpSettingsDialog('advisor')
   }
   const summary = live === undefined ? undefined : advisorChannelSummary(acp.label, live, ui)
+  const [activityExpanded, setActivityExpanded] = useState(false)
+  const latest = state.activity?.[0]
+  const pending = state.activity?.find(item => item.delivery === 'pending_confirmation' && item.advice !== undefined)
+  const settle = async (accept: boolean): Promise<void> => {
+    if (pending === undefined || settling) return
+    setSettling(true)
+    setSettleError(undefined)
+    try { await acp.advisor.settleAdvice(state.sessionId ?? '', pending.reviewId, accept) } catch (error) { setSettleError(error instanceof Error ? error.message : String(error)) } finally { setSettling(false) }
+  }
 
   return createPortal(
     <div
@@ -240,29 +251,35 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
             role="group"
             aria-label={acp.label('本会话顾问开关', "This conversation's advisor switch")}
           >
-            <button
-              type="button"
-              className={view.enabled ? 'is-on' : ''}
-              aria-pressed={view.enabled}
-              aria-disabled={saving || undefined}
-              onClick={() => { if (!saving && view.enabled !== true) onSetEnabled(true) }}
-            >
-              {acp.label('开', 'On')}
-            </button>
-            <button
-              type="button"
-              className={view.enabled ? '' : 'is-on'}
-              aria-pressed={!view.enabled}
-              aria-disabled={saving || undefined}
-              onClick={() => { if (!saving && view.enabled !== false) onSetEnabled(false) }}
-            >
-              {acp.label('关', 'Off')}
-            </button>
+            {([true, false, null] as const).map(value => (
+              <button
+                key={String(value)}
+                type="button"
+                className={(state.recorded === true ? (state.sessionEnabled ?? view.enabled) : null) === value ? 'is-on' : ''}
+                aria-pressed={(state.recorded === true ? (state.sessionEnabled ?? view.enabled) : null) === value}
+                aria-disabled={saving || undefined}
+                onClick={() => { if (!saving && (state.recorded === true ? (state.sessionEnabled ?? view.enabled) : null) !== value) onSetEnabled(value) }}
+              >
+                {value === true ? acp.label('开', 'On') : value === false ? acp.label('关', 'Off') : acp.label('跟随默认', 'Default')}
+              </button>
+            ))}
           </div>
         </div>
       )}
       {error !== undefined && (
         <div className="ntr-advisor-pop-error" role="alert">{error}</div>
+      )}
+      {state.cadenceTarget !== undefined && view.status === 'on' && (
+        <div className="ntr-advisor-pop-note">
+          {state.ntr === true
+            ? acp.label(`距下次工具节奏审阅：已完成 ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} 次工具调用。`, `Tool-cadence progress: ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} completed tool calls.`)
+            : acp.label(`模型步节奏：已观察 ${String(state.cadenceCompleted ?? 0)} 步，每 ${String(state.cadenceTarget)} 步审阅一次；交付前审阅${live?.deliveryReview === false ? '已关闭' : '已开启'}。`, `Model-step cadence: ${String(state.cadenceCompleted ?? 0)} observed; review every ${String(state.cadenceTarget)}. Delivery review is ${live?.deliveryReview === false ? 'off' : 'on'}.`)}
+        </div>
+      )}
+      {state.ntr === true && (
+        <div className="ntr-advisor-pop-note">
+          {acp.label('回合内建议可能取消并重发当前 ACP 回合，下一次请求已开始时可能多消耗一次调用。回合结束后的建议必须由你确认，绝不会自动续轮。', 'Mid-turn advice may cancel and resend the ACP turn; an already-started request may be wasted. Advice arriving after the turn ends requires your confirmation and never auto-continues.')}
+        </div>
       )}
       {summary !== undefined && (
         <div className="ntr-advisor-pop-summary">
@@ -297,6 +314,54 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
             'Some fallback models are stale: the host no longer offers them. Review them in Advisor settings.',
           )}
         </div>
+      )}
+      {latest !== undefined && (
+        <div className="ntr-advisor-activity" aria-label={acp.label('最近顾问审阅', 'Latest advisor review')}>
+          <div className="ntr-advisor-activity-title">{acp.label('最近审阅', 'Latest review')}</div>
+          <div className="ntr-advisor-activity-outcome">
+            {latest.outcome === 'no_concerns' ? acp.label('通过 · 未介入', 'Passed · no intervention') : latest.outcome === 'advice' ? acp.label('顾问提出了建议', 'Advisor suggested a change') : acp.label('审阅未完成', 'Review did not complete')}
+          </div>
+          <div className="dwa-hint">
+            {latest.phase === 'final' ? acp.label('交付前', 'Delivery') : acp.label('回合内', 'Mid-turn')}
+            {' · '}{latest.trigger === 'tool-cadence' ? acp.label('工具节奏', 'Tool cadence') : latest.trigger === 'compaction' ? acp.label('压缩复审', 'Compaction') : acp.label('模型步节奏', 'Step cadence')}
+            {' · '}{latest.model ?? acp.label('模型未报告', 'Model not reported')}
+            {latest.effort !== undefined ? ` · ${latest.effort}` : ''}{' · '}{`${String(latest.durationMs)}ms`}
+          </div>
+          {latest.input !== undefined && (
+            <div className="dwa-hint">{acp.label(`输入：保留 ${String(latest.input.included)} 条，省略 ${String(latest.input.omitted)} 条；图片 ${String(latest.input.imagesIncluded)} 张已传入 / ${String(latest.input.imagesOmitted)} 张省略；${latest.input.diffIncluded ? '含工作区 diff' : '不含工作区 diff'}。`, `Input: ${String(latest.input.included)} kept, ${String(latest.input.omitted)} omitted; images ${String(latest.input.imagesIncluded)} included / ${String(latest.input.imagesOmitted)} omitted; ${latest.input.diffIncluded ? 'workspace diff included' : 'no workspace diff'}.`)}</div>
+          )}
+          {(latest.failureReason ?? latest.detail) !== undefined && <div className="dwa-hint">{latest.failureReason ?? latest.detail}</div>}
+          <div className="dwa-hint">
+            {latest.delivery === 'injected' ? acp.label('建议已注入主会话', 'Advice injected into the conversation') : latest.delivery === 'pending_confirmation' ? acp.label('建议尚未执行，等待你的确认', 'Advice not applied; awaiting confirmation') : latest.delivery === 'failed' ? acp.label('建议投递失败', 'Advice delivery failed') : latest.delivery === 'dropped' ? acp.label('建议未执行', 'Advice not applied') : acp.label('未产生介入', 'No intervention produced')}
+          </div>
+        </div>
+      )}
+      {pending !== undefined && (
+        <div className="ntr-advisor-activity" role="alert">
+          <div className="ntr-advisor-activity-title">{acp.label('回合结束后的顾问建议', 'Advice after the turn ended')}</div>
+          <div className="ntr-advisor-activity-copy">{pending.advice}</div>
+          <div className="dwa-hint">{acp.label('尚未执行。确认后才会在原 ACP 会话开启一次后续修正；可以安全忽略。', 'Not applied. Confirm to start one follow-up on the original ACP session, or safely ignore it.')}</div>
+          <div className="ntr-advisor-activity-actions">
+            <button type="button" className="dwa-btn dwa-btn-primary" disabled={settling || state.sessionId === undefined} onClick={() => { void settle(true) }}>{acp.label('确认后续修正', 'Apply follow-up')}</button>
+            <button type="button" className="dwa-btn" disabled={settling || state.sessionId === undefined} onClick={() => { void settle(false) }}>{acp.label('忽略此建议', 'Dismiss advice')}</button>
+          </div>
+        </div>
+      )}
+      {settleError !== undefined && <div className="ntr-advisor-pop-error" role="alert">{settleError}</div>}
+      {(state.activity?.length ?? 0) > 1 && (
+        <button type="button" className="ntr-advisor-pop-action" aria-expanded={activityExpanded} onClick={() => { setActivityExpanded(value => !value) }}>
+          {acp.label(`顾问活动（${String(state.activity?.length ?? 0)}）`, `Advisor activity (${String(state.activity?.length ?? 0)})`)}
+        </button>
+      )}
+      {activityExpanded && (
+        <ol className="ntr-advisor-activity" aria-label={acp.label('顾问活动记录', 'Advisor activity history')}>
+          {state.activity?.map(item => (
+            <li key={item.id}>
+              <div className="dwa-hint">{new Date(item.at).toLocaleTimeString()} · {item.outcome} · {item.delivery}</div>
+              {item.advice !== undefined && <div className="ntr-advisor-activity-copy">{item.advice}</div>}
+            </li>
+          ))}
+        </ol>
       )}
       <button type="button" className="ntr-advisor-pop-action" onClick={openSettings}>
         <span>{view.configured ? acp.label('顾问设置', 'Advisor settings') : acp.label('配置顾问', 'Configure advisor')}</span>

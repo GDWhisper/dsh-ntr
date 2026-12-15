@@ -108,7 +108,7 @@ describe('advisor settings card', () => {
     const modeGroup = within(section).getByRole('group', { name: '介入方式' })
     await click(within(modeGroup).getByRole('button', { name: '积极' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ interventionMode: 'active' })
-    const deliveryGroup = within(section).getByRole('group', { name: '交付前审阅' })
+    const deliveryGroup = within(section).getByRole('group', { name: '原生会话交付前审阅' })
     await click(within(deliveryGroup).getByRole('button', { name: '关闭' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ deliveryReview: false })
   })
@@ -216,6 +216,25 @@ describe('advisor settings card', () => {
     const section = screen.getByRole('region', { name: '顾问' })
     expect(within(section).getByRole('button', { name: /^顾问模型/ }).textContent).not.toContain('已失效')
     expect(within(section).queryByText(/所选模型已失效/)).toBeNull()
+  })
+
+  it('runs the explicit advisor test and shows path, latency and tokens', async () => {
+    await mountPanel({
+      advisor: { ...advisor, enabled: true, model: { provider: 'deepseek', model: 'deepseek-v4' } },
+      advisorTest: {
+        ok: true, outcome: 'no_concerns', durationMs: 321,
+        provider: 'deepseek', model: 'deepseek-v4', inputTokens: 120, outputTokens: 9,
+      },
+    })
+    stubPopupGeometry()
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    await click(within(section).getByRole('button', { name: '测试顾问' }))
+    const status = await within(section).findByRole('status')
+    expect(status.getAttribute('data-advisor-test-result')).toBe('ok')
+    expect(status.textContent).toContain('deepseek-v4')
+    expect(status.textContent).toContain('321ms')
+    expect(status.textContent).toContain('120→9 token')
   })
 
   it('opens the in-conversation dialog directly on the advisor tab when deep-linked', async () => {

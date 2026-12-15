@@ -144,9 +144,10 @@ describe('AdvisorControl card', () => {
     const group = within(card).getByRole('group', { name: '本会话顾问开关' })
     const onButton = within(group).getByRole('button', { name: '开' })
     const offButton = within(group).getByRole('button', { name: '关' })
-    expect(onButton.getAttribute('aria-pressed')).toBe('true')
+    expect(onButton.getAttribute('aria-pressed')).toBe('false')
+    expect(within(group).getByRole('button', { name: '跟随默认' }).getAttribute('aria-pressed')).toBe('true')
     expect(offButton.getAttribute('aria-pressed')).toBe('false')
-    expect(document.activeElement).toBe(onButton)
+    expect(document.activeElement).toBe(within(group).getByRole('button', { name: '跟随默认' }))
 
     await act(async () => { fireEvent.click(offButton) })
     expect(calls).toContainEqual({ endpoint: 'session/advisor-set', payload: { dshSessionId: 'chat-1', enabled: false } })
@@ -173,6 +174,19 @@ describe('AdvisorControl card', () => {
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '开' })) })
     expect(calls).toContainEqual({ endpoint: 'session/advisor-set', payload: { dshSessionId: 'chat-1', enabled: true } })
     expect(trigger.getAttribute('data-advisor')).toBe('on')
+  })
+
+  it('confirms or dismisses a late suggestion once through its review id', async () => {
+    const activity = {
+      id: 'event-1', reviewId: '7', sessionId: 'chat-1', at: 1, phase: 'final' as const,
+      trigger: 'tool-cadence' as const, sessionKind: 'ntr' as const, outcome: 'advice' as const,
+      durationMs: 12, delivery: 'pending_confirmation' as const, advice: 'Restore the range.',
+    }
+    const state = { eligible: true, visible: true, enabled: true, configured: true, recorded: true, sessionEnabled: true, sessionId: 'chat-1', ntr: true as const, activity: [activity] }
+    const { calls } = await mount(state)
+    fireEvent.click(screen.getByRole('button', { name: /顾问/ }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认后续修正' })) })
+    expect(calls).toContainEqual({ endpoint: 'session/advisor-settle', payload: { dshSessionId: 'chat-1', reviewId: '7', accept: true } })
   })
 
   it('opens the advisor settings tab from the card and closes the card', async () => {

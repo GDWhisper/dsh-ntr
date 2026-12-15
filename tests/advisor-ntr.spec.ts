@@ -116,6 +116,7 @@ function makeHarness(options: {
   settings?: Partial<AcpAdvisorSettings>
   tail?: Array<Record<string, unknown>>
   record?: boolean
+  recordRead?: () => Promise<boolean | undefined>
 } = {}) {
   const settings: AcpAdvisorSettings = {
     ...DEFAULT_ADVISOR_SETTINGS,
@@ -155,7 +156,7 @@ function makeHarness(options: {
     ntrAgent: id => agentMap.get(id),
     newId: () => `relay-${String(++idSeq)}`,
     record: {
-      read: async () => recordValue,
+      read: options.recordRead ?? (async () => recordValue),
       append: async (_session, enabled) => { recordValue = enabled; return true },
     },
   }
@@ -196,6 +197,8 @@ function makeHarness(options: {
     hostEvent,
     sessionEvent,
     preStep,
+    removeSession: (dshSessionId: string) => { sessionMap.delete(dshSessionId) },
+    removeAgent: (dshSessionId: string) => { agentMap.delete(dshSessionId) },
     emitTool: (dshSessionId: string) => { toolSink?.(dshSessionId) },
     turnStart: (session: FakeSession, turn: number) => sessionEvent(session, { type: 'turn/start', data: { turn } }),
     turnEnd: (session: FakeSession, turn: number, reason: unknown) => sessionEvent(session, { type: 'turn/end', data: { turn, reason } }),
@@ -206,6 +209,17 @@ function makeHarness(options: {
 
 function advisorLogs(events: readonly AcpEvent[]): Array<{ text: string; quiet?: boolean; advisor?: AcpAdvisorCallLog }> {
   return events.filter((event): event is Extract<AcpEvent, { type: 'agent/notice' }> => event.type === 'agent/notice' && event.advisor !== undefined)
+}
+
+const advice = (text: string): string => JSON.stringify({ verdict: 'advice', advice: text })
+
+async function confirmLatestPending(
+  harness: { events: readonly AcpEvent[]; service: AcpAdvisorService },
+  session: { id: string },
+): Promise<void> {
+  await until(() => advisorLogs(harness.events).some(log => log.advisor?.deliveryStatus === 'pending_confirmation'))
+  const log = [...advisorLogs(harness.events)].reverse().find(entry => entry.advisor?.deliveryStatus === 'pending_confirmation')
+  await harness.service.settleAdvice(session.id, String(log?.advisor?.reviewId ?? ''), true)
 }
 
 function reviewingFrames(events: readonly AcpEvent[]): Array<{ active: boolean }> {
@@ -238,7 +252,7 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     expect(transcript).toContain('Keep the range 3-50.')
     expect(transcript).toContain('TAIL-EVIDENCE')
 
-    harness.llm.calls[0].respond('Restore the requested range.')
+    harness.llm.calls[0].respond(advice('Restore the requested range.'))
     await until(() => agent.steered.length === 1)
     const relay = agent.steered[0] as { role: string; source: Record<string, unknown>; content: Array<{ text: string }> }
     expect(relay.role).toBe('user')
@@ -344,7 +358,7 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     harness.turnStart(session, 1)
     for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
     await until(() => harness.llm.calls.length === 1)
-    harness.llm.calls[0].respond('Fix it.')
+    harness.llm.calls[0].respond(advice('Fix it.'))
     await until(() => agent.steered.length === 1)
     // The host emits inbox/inserted for the steered relay; it must not abort/reset.
     harness.hostEvent('agent/inbox/inserted', { agent, message: { source: { kind: 'dsh-ntr', form: 'relay' } } })
@@ -365,7 +379,7 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     expect(advisorLogs(harness.events)).toEqual([])
   })
 
-  it('delivers late advice as a final-framed continuation turn after a normal turn end (Q10)', async () => {
+  it('holds late advice for confirmation and delivers a final-framed continuation after the normal turn end (Q10)', async () => {
     const harness = makeHarness()
     const session = makeSession()
     const agent = harness.add(session)
@@ -375,7 +389,11 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     harness.turnEnd(session, 1, { kind: 'completed' })
     agent.status = 'idle'
     await flush()
-    harness.llm.calls[0].respond('Still missing a boundary check.')
+    harness.llm.calls[0].respond(advice('Still missing a boundary check.'))
+    await until(() => advisorLogs(harness.events).some(log => log.advisor?.deliveryStatus === 'pending_confirmation'))
+    // Late advice must not touch the main conversation before the user confirms.
+    expect(agent.steered).toEqual([])
+    await confirmLatestPending(harness, session)
     await until(() => agent.steered.length === 1)
     const relay = agent.steered[0] as { source: Record<string, unknown>; content: Array<{ text: string }> }
     expect(relay.source).toEqual({ kind: 'dsh-ntr', form: 'relay' })
@@ -404,12 +422,13 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     newTurnHarness.turnEnd(newSession, 1, { kind: 'completed' })
     newTurnHarness.turnStart(newSession, 2)
     await flush()
-    newTurnHarness.llm.calls[0].respond('Too late now.')
+    newTurnHarness.llm.calls[0].respond(advice('Too late now.'))
     await flush()
     expect(newAgent.steered).toEqual([])
+    expect(advisorLogs(newTurnHarness.events).some(log => log.advisor?.outcome === 'advice')).toBe(false)
   })
 
-  it('parks deferred settlement notices across a normal end while reviewing, then restores them after the advice (Q4-b/Q10)', async () => {
+  it('parks deferred settlement notices across a normal end while reviewing, restores them when late advice needs confirmation (Q4-b/Q10)', async () => {
     const harness = makeHarness()
     const session = makeSession()
     const agent = harness.add(session)
@@ -439,15 +458,18 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     harness.turnEnd(session, 1, { kind: 'completed' })
     agent.status = 'idle'
     expect(nextTurn).toEqual([])
-    harness.llm.calls[0].respond('Fix after delivery.')
-    await until(() => agent.steered.length === 1)
+    harness.llm.calls[0].respond(advice('Fix after delivery.'))
+    await until(() => advisorLogs(harness.events).some(log => log.advisor?.deliveryStatus === 'pending_confirmation'))
     await flush()
+    expect(agent.steered).toEqual([])
     expect(agent.sent).toContainEqual({
       message: { id: 'settle-1', source: { kind: 'subagent-settled' } },
       target: 'next-turn',
       wakeup: true,
     })
     expect(nextTurn.some(message => message.id === 'settle-1')).toBe(true)
+    await confirmLatestPending(harness, session)
+    await until(() => agent.steered.length === 1)
   })
 
   it('parks settlement notices that arrive after a normal turn end while the late review is still in flight', async () => {
@@ -490,12 +512,16 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     harness.turnEnd(session, 2, { kind: 'completed' })
     await flush()
     expect(agent.steered).toEqual([])
-    harness.llm.calls[0].respond('Late advice still wins.')
-    await until(() => agent.steered.length === 1)
+    harness.llm.calls[0].respond(advice('Late advice needs confirmation.'))
+    await until(() => advisorLogs(harness.events).some(log => log.advisor?.deliveryStatus === 'pending_confirmation'))
     await flush()
-    expect((agent.steered[0] as { content: Array<{ text: string }> }).content[0].text)
-      .toBe(buildAdvisorRelayText('Late advice still wins.', 'final'))
+    // Parked settlements are restored immediately while late advice waits for confirmation.
     expect(agent.sent).toContainEqual({ message: settlement, target: 'next-turn', wakeup: true })
+    expect(agent.steered).toEqual([])
+    await confirmLatestPending(harness, session)
+    await until(() => agent.steered.length === 1)
+    expect((agent.steered[0] as { content: Array<{ text: string }> }).content[0].text)
+      .toBe(buildAdvisorRelayText('Late advice needs confirmation.', 'final'))
   })
 
   it('drops deferred advice when the user speaks during the synthetic settlement turn', async () => {
@@ -527,16 +553,17 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     nextTurn.length = 0
     await harness.preStep(agent, 2, 1, [settlement])
     // The review resolves while the synthetic settlement turn is still active:
-    // advice is deferred, not injected yet.
-    harness.llm.calls[0].respond('Deferred stale advice.')
+    // late advice waits for confirmation and is not injected automatically.
+    harness.llm.calls[0].respond(advice('Deferred stale advice.'))
     await flush()
     expect(agent.steered).toEqual([])
-    // The user speaks: the deferred advice must be dropped (Q10 user priority).
+    // The user speaks: the pending advice must be dropped (Q10 user priority).
     harness.userInput(agent)
     agent.status = 'idle'
     harness.turnEnd(session, 2, { kind: 'completed' })
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(agent.steered).toEqual([])
+    expect(advisorLogs(harness.events).some(log => log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'dropped')).toBe(true)
     expect(agent.sent).toContainEqual({ message: settlement, target: 'next-turn', wakeup: true })
   })
 
@@ -575,7 +602,7 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     })
   })
 
-  it('keeps a deferred settlement notice queued when the turn ends while there are no notices to park', async () => {
+  it('keeps a late advice pending when the turn ends while there are no notices to park', async () => {
     const harness = makeHarness()
     const session = makeSession()
     const agent = harness.add(session)
@@ -584,7 +611,11 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     await until(() => harness.llm.calls.length === 1)
     harness.turnEnd(session, 1, { kind: 'completed' })
     agent.status = 'idle'
-    harness.llm.calls[0].respond('Advice after end.')
+    harness.llm.calls[0].respond(advice('Advice after end.'))
+    await until(() => advisorLogs(harness.events).some(log => log.advisor?.deliveryStatus === 'pending_confirmation'))
+    expect(agent.steered).toEqual([])
+    expect(agent.sent).toEqual([])
+    await confirmLatestPending(harness, session)
     await until(() => agent.steered.length === 1)
     expect(agent.sent).toEqual([])
   })
@@ -596,7 +627,7 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     harness.turnStart(session, 1)
     for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
     await until(() => harness.llm.calls.length === 1)
-    harness.llm.calls[0].respond('First fix.')
+    harness.llm.calls[0].respond(advice('First fix.'))
     await until(() => agent.steered.length === 1)
     for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
     await flush()
@@ -627,5 +658,375 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     subHarness.emitTool(sub.id)
     await flush()
     expect(subHarness.llm.calls).toHaveLength(0)
+  })
+})
+
+describe('AcpAdvisorService — NTR hardening mutations', () => {
+  const settlement = (id = 'settle-1'): { id: string; source: { kind: string } } => ({ id, source: { kind: 'subagent-settled' } })
+
+  function wireInbox(agent: FakeAgent) {
+    const nextTurn: Array<{ id?: unknown; source?: { kind?: unknown } }> = []
+    const nextStep: unknown[] = []
+    agent.inbox = {
+      nextTurn,
+      nextStep,
+      remove(id: string) {
+        const index = nextTurn.findIndex(message => message.id === id)
+        if (index < 0) return false
+        nextTurn.splice(index, 1)
+        return true
+      },
+      append(target: 'next-turn' | 'next-step', message: unknown) {
+        if (target === 'next-turn') nextTurn.push(message as { id?: unknown })
+        else nextStep.push(message)
+      },
+    }
+    return { nextTurn, nextStep }
+  }
+
+  async function createPendingAdvice(
+    harness: ReturnType<typeof makeHarness>,
+    session: FakeSession,
+    agent: FakeAgent,
+    text = 'Late advice.',
+  ): Promise<string> {
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    harness.turnEnd(session, 1, { kind: 'completed' })
+    agent.status = 'idle'
+    await flush()
+    harness.llm.calls[0].respond(advice(text))
+    await until(() => advisorLogs(harness.events).some(log => log.advisor?.deliveryStatus === 'pending_confirmation'))
+    const log = [...advisorLogs(harness.events)].reverse().find(entry => entry.advisor?.deliveryStatus === 'pending_confirmation')
+    return String(log?.advisor?.reviewId ?? '')
+  }
+
+  it('falls back to inbox.append when agent.send throws while restoring parked settlements', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const inbox = wireInbox(agent)
+    const notice = settlement()
+    inbox.nextTurn.push(notice)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    harness.turnEnd(session, 1, { kind: 'completed' })
+    expect(inbox.nextTurn).toEqual([])
+    agent.send = () => { throw new Error('send failed') }
+    harness.llm.calls[0].respond('NO_CONCERNS')
+    await flush()
+    expect(inbox.nextTurn).toContainEqual(notice)
+  })
+
+  it('retains parked settlements when send and inbox.append both fail, then retries on a later review', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const inbox = wireInbox(agent)
+    const notice = settlement()
+    inbox.nextTurn.push(notice)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    harness.turnEnd(session, 1, { kind: 'completed' })
+    let fail = true
+    const sent: Array<{ message: unknown; target: string; wakeup: boolean }> = []
+    const append = agent.inbox!.append.bind(agent.inbox)
+    agent.send = (message, target, wakeup) => {
+      if (fail) throw new Error('send failed')
+      sent.push({ message, target, wakeup })
+    }
+    agent.inbox!.append = (target, message) => {
+      if (fail) throw new Error('append failed')
+      append(target, message)
+    }
+    harness.llm.calls[0].respond('NO_CONCERNS')
+    await flush()
+    expect(sent).toEqual([])
+    expect(inbox.nextTurn).toEqual([])
+
+    fail = false
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 2)
+    harness.llm.calls[1].respond('NO_CONCERNS')
+    await flush()
+    expect(sent).toContainEqual({ message: notice, target: 'next-turn', wakeup: true })
+  })
+
+  it('clears pending confirmation when a settlement turn ends abnormally', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const reviewId = await createPendingAdvice(harness, session, agent)
+    const inbox = wireInbox(agent)
+    inbox.nextTurn.push(settlement())
+    harness.turnStart(session, 2)
+    harness.turnEnd(session, 2, { kind: 'error', error: { message: 'boom', code: 'X' } })
+    await flush()
+    await harness.service.settleAdvice(session.id, reviewId, true)
+    await flush()
+    expect(agent.steered).toEqual([])
+    expect(advisorLogs(harness.events).some(log => log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'dropped')).toBe(true)
+  })
+
+  it('aborts an in-flight review when a settlement turn ends abnormally', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const inbox = wireInbox(agent)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    const signal = (harness.llm.calls[0].request as { signal?: AbortSignal }).signal
+    harness.turnEnd(session, 1, { kind: 'completed' })
+    agent.status = 'idle'
+    inbox.nextTurn.push(settlement())
+    harness.turnStart(session, 2)
+    harness.turnEnd(session, 2, { kind: 'aborted', reason: { kind: 'user' } })
+    await flush()
+    expect(signal?.aborted).toBe(true)
+    expect((await harness.service.sessionState(session.id))?.review).toBeUndefined()
+  })
+
+  it('treats advice resolved during a live settlement turn as new advice instead of the old turn', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const oldReviewId = await createPendingAdvice(harness, session, agent, 'Late old advice.')
+    expect(oldReviewId).not.toBe('')
+    const inbox = wireInbox(agent)
+    inbox.nextTurn.push(settlement())
+    agent.status = 'running'
+    harness.turnStart(session, 2)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 2)
+    agent.status = 'idle'
+    harness.turnEnd(session, 2, { kind: 'completed' })
+    await flush()
+    harness.llm.calls[1].respond(advice('New settlement advice.'))
+    await until(() => advisorLogs(harness.events).some(log =>
+      log.advisor?.deliveryStatus === 'pending_confirmation' && log.advisor.advice === 'New settlement advice.'))
+    expect(agent.steered).toEqual([])
+  })
+
+  it('does not treat a context-only settlement batch as real user input', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const inbox = wireInbox(agent)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    const signal = (harness.llm.calls[0].request as { signal?: AbortSignal }).signal
+    harness.turnEnd(session, 1, { kind: 'completed' })
+    agent.status = 'idle'
+    inbox.nextTurn.push(settlement())
+    harness.turnStart(session, 2)
+    await harness.preStep(agent, 2, 1, [
+      { role: 'user', source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'ctx' }] },
+      { role: 'user', source: { kind: 'dsh-ntr', form: 'relay' }, content: [{ type: 'text', text: 'relay' }] },
+    ])
+    expect(signal?.aborted).toBe(false)
+  })
+
+  it('drops advice if the session disappears from the live store before delivery', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    harness.removeSession(session.id)
+    harness.llm.calls[0].respond(advice('Should not arrive.'))
+    await flush()
+    expect(agent.steered).toEqual([])
+    expect(advisorLogs(harness.events).some(log =>
+      log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'dropped' && String(log.advisor.failureReason).includes('closed')))
+      .toBe(true)
+  })
+
+  it('revokes pending confirmation when the host disposes the DSH session', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const reviewId = await createPendingAdvice(harness, session, agent)
+    harness.hostEvent('session/disposed', session)
+    await harness.service.settleAdvice(session.id, reviewId, true)
+    await flush()
+    expect(agent.steered).toEqual([])
+    expect(advisorLogs(harness.events).some(log =>
+      log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'dropped' && String(log.advisor.failureReason).includes('closed')))
+      .toBe(true)
+  })
+
+  it('aborts an in-flight review and clears the overlay when the host disposes the DSH session', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    const signal = (harness.llm.calls[0].request as { signal?: AbortSignal }).signal
+    harness.hostEvent('session/disposed', session)
+    await flush()
+    expect(signal?.aborted).toBe(true)
+    expect(reviewingFrames(harness.events).at(-1)).toMatchObject({ active: false, dshSessionId: session.id })
+    harness.llm.calls[0].respond(advice('Should not arrive.'))
+    await flush()
+    expect(agent.steered).toEqual([])
+  })
+
+  it('aborts an in-flight review when the host disposes the agent whose session is reviewed', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    const signal = (harness.llm.calls[0].request as { signal?: AbortSignal }).signal
+    harness.hostEvent('agent/disposed', { agent })
+    await flush()
+    expect(signal?.aborted).toBe(true)
+    expect(reviewingFrames(harness.events).at(-1)).toMatchObject({ active: false, dshSessionId: session.id })
+  })
+
+  it('revokes pending confirmation when the plugin hub closes a DSH-bound session', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const reviewId = await createPendingAdvice(harness, session, agent)
+    harness.hub.broadcast({ type: 'session/closed', sessionId: 'acp-1', dshSessionId: session.id, reason: 'closed' })
+    await harness.service.settleAdvice(session.id, reviewId, true)
+    await flush()
+    expect(agent.steered).toEqual([])
+    expect(advisorLogs(harness.events).some(log =>
+      log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'dropped' && String(log.advisor.failureReason).includes('closed')))
+      .toBe(true)
+  })
+
+  it('aborts an in-flight review when the plugin hub closes a DSH-bound session', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    harness.add(session)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    const signal = (harness.llm.calls[0].request as { signal?: AbortSignal }).signal
+    harness.hub.broadcast({ type: 'session/closed', sessionId: 'acp-1', dshSessionId: session.id, reason: 'closed' })
+    await flush()
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('does not treat the ACP session id in hub session/closed as a DSH session id', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    harness.add(session)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    const signal = (harness.llm.calls[0].request as { signal?: AbortSignal }).signal
+    harness.hub.broadcast({ type: 'session/closed', sessionId: session.id, reason: 'closed' })
+    await flush()
+    expect(signal?.aborted).toBe(false)
+    harness.llm.calls[0].respond('NO_CONCERNS')
+    await flush()
+  })
+
+  it('cancels default-off session work when onSettingsChanged runs', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    const signal = (harness.llm.calls[0].request as { signal?: AbortSignal }).signal
+    harness.settings.nativeDefaultEnabled = false
+    harness.service.onSettingsChanged()
+    await flush()
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('cancels default-off pending advice when onSettingsChanged runs', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const reviewId = await createPendingAdvice(harness, session, agent)
+    harness.settings.nativeDefaultEnabled = false
+    harness.service.onSettingsChanged()
+    const state = await harness.service.sessionState(session.id)
+    expect(state?.activity?.some(item => item.delivery === 'pending_confirmation')).toBe(false)
+    expect(state?.activity?.some(item => item.delivery === 'dropped')).toBe(true)
+    await harness.service.settleAdvice(session.id, reviewId, true)
+    await flush()
+    expect(agent.steered).toEqual([])
+  })
+
+  it('cancels work when the active channel becomes unconfigured', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    harness.turnStart(session, 1)
+    for (let i = 0; i < 3; i += 1) harness.emitTool(session.id)
+    await until(() => harness.llm.calls.length === 1)
+    const signal = (harness.llm.calls[0].request as { signal?: AbortSignal }).signal
+    delete harness.settings.model
+    harness.service.onSettingsChanged()
+    await flush()
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('re-checks switches after the awaited record read before counting a tool completion', async () => {
+    let resolveRead!: (value: boolean | undefined) => void
+    const gate = new Promise<boolean | undefined>(resolve => { resolveRead = resolve })
+    const harness = makeHarness({ recordRead: () => gate })
+    const session = makeSession()
+    harness.add(session)
+    harness.turnStart(session, 1)
+    harness.emitTool(session.id)
+    await flush()
+    harness.settings.enabled = false
+    resolveRead(undefined)
+    await flush()
+    expect((await harness.service.sessionState(session.id))?.cadenceCompleted).toBe(0)
+    harness.settings.enabled = true
+    harness.emitTool(session.id)
+    harness.emitTool(session.id)
+    await flush()
+    expect(harness.llm.calls).toHaveLength(0)
+  })
+
+  it('duplicate settle with accept=false clears pending and a later accept never steers', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const reviewId = await createPendingAdvice(harness, session, agent)
+    await harness.service.settleAdvice(session.id, reviewId, false)
+    await harness.service.settleAdvice(session.id, reviewId, false)
+    await harness.service.settleAdvice(session.id, reviewId, true)
+    await flush()
+    expect(agent.steered).toEqual([])
+    expect(advisorLogs(harness.events).some(log =>
+      log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'dropped' && log.advisor.failureReason === 'rejected by user'))
+      .toBe(true)
+    expect(advisorLogs(harness.events).some(log =>
+      log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'injected')).toBe(false)
+  })
+
+  it('duplicate settle calls with accept=true steer only once', async () => {
+    const harness = makeHarness()
+    const session = makeSession()
+    const agent = harness.add(session)
+    const reviewId = await createPendingAdvice(harness, session, agent)
+    await Promise.all([
+      harness.service.settleAdvice(session.id, reviewId, true),
+      harness.service.settleAdvice(session.id, reviewId, true),
+    ])
+    await harness.service.settleAdvice(session.id, reviewId, true)
+    await flush()
+    expect(agent.steered).toHaveLength(1)
+    expect(advisorLogs(harness.events).filter(log =>
+      log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'injected')).toHaveLength(1)
   })
 })
