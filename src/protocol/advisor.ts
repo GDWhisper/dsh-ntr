@@ -197,7 +197,7 @@ export interface AcpAdvisorCallLog {
 export interface AcpAdvisorSessionState {
   /** Root conversation the advisor could review. */
   eligible: boolean
-  /** Whether the composer control should render (`eligible && showNativeControl`). */
+  /** Whether the native composer control should render (`eligible && showNativeControl`); NTR always false. */
   visible: boolean
   /** Effective per-session switch (explicit record ?? `nativeDefaultEnabled`). */
   enabled: boolean
@@ -207,7 +207,7 @@ export interface AcpAdvisorSessionState {
   configured: boolean
   /** Global master switch (`settings.enabled`); absent on an older host = treated as on. */
   masterEnabled?: boolean
-  /** Present on NTR conversations: the selector dock owns the switch, not the native composer control. */
+  /** Present on NTR conversations: the browser shows the composer advisor control on `eligible` (not `showNativeControl`). */
   ntr?: true
 }
 

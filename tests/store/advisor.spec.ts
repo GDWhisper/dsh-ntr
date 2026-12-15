@@ -115,4 +115,17 @@ describe('advisor store service', () => {
     await store.advisor.loadSession('chat-1')
     expect(calls.filter(entry => entry.endpoint === 'session/advisor')).toHaveLength(1)
   })
+
+  it('rolls back and rejects when the session switch write fails', async () => {
+    const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, configured: true }
+    const { store } = makeStore(async (endpoint) => {
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'session/advisor-set') return { ok: false, error: { code: 'persist_failed', message: 'no disk' } }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.loadSession('chat-1')
+    await expect(store.advisor.setSession('chat-1', false)).rejects.toMatchObject({ message: 'no disk' })
+    expect(store.getSnapshot().advisorSessions['chat-1']).toEqual(state)
+    expect(store.getSnapshot().notice).toBe('no disk')
+  })
 })

@@ -33,6 +33,7 @@ import { CONTEXT_METER_STYLE } from './context-meter-style.ts'
 import { TAG_AFFORDANCE_STYLE } from './agent-tag-affordance.ts'
 import { ELICITATION_STYLE } from './elicitation-style.ts'
 import { PLAN_DOCK_STYLE } from './plan-dock-style.ts'
+import { ADVISOR_STYLE } from './advisor-style.ts'
 import { NATIVE_SELECT_STYLE } from './native-select-style.ts'
 import { useSyncExternalStore } from 'react'
 import type { AcpStore, UiState } from './store.ts'
@@ -439,7 +440,7 @@ export interface SessionListSource {
 // ---- The one open menu (composer overlay slot) ----
 
 /** One drilled picker pane. */
-export type AcpMenuKind = 'agent' | 'model' | 'thought' | 'advanced' | 'advisor'
+export type AcpMenuKind = 'agent' | 'model' | 'thought' | 'advanced'
 
 /**
  * What the composer overlay is showing: the selector's root pane (the native
@@ -1384,7 +1385,7 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remove rating"] {
 .ntr-tool-diff-text { overflow-x: auto; }
 .ntr-tool-inspect { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; margin: 4px 0 2px 4px; padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; cursor: pointer; }
 .ntr-tool-inspect:hover { background: var(--dsw-alias-interactive-bg-hover-solid); color: var(--dsw-alias-label-primary); }
-${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}${CONTEXT_METER_STYLE}${PLAN_DOCK_STYLE}
+${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}${CONTEXT_METER_STYLE}${PLAN_DOCK_STYLE}${ADVISOR_STYLE}
 `
 
 let styleMounted = false

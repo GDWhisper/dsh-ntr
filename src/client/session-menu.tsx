@@ -16,7 +16,7 @@ import {
 } from './acp-ui.tsx'
 import type { AcpClusterProps } from './session-controls.tsx'
 import {
-  OPEN_SETTINGS_ITEM, REFRESH_CATALOG_ITEM, advancedOptions, advisorSelectorView, boundSession,
+  OPEN_SETTINGS_ITEM, REFRESH_CATALOG_ITEM, advancedOptions, boundSession,
   describeRoute, lockedAgentOf, menuFor, missingProgramAgents, routeAgentId, selectorView,
 } from './session-controls.tsx'
 import { displayedChoice, effectiveDefault } from './route-reasoning.ts'
@@ -57,10 +57,6 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   useEffect(() => {
     if (menu !== null && served && agentId !== undefined) void acp.loadAgentCatalog(agentId)
   }, [acp, menu, served, agentId])
-  const acpMode = ui.acpMode[sessionId]
-  useEffect(() => {
-    if (menu !== null && acpMode === true) void acp.advisor?.loadSession?.(sessionId)
-  }, [acp, menu, sessionId, acpMode])
   // Closing (or switching sessions) returns the next opening to the root; a
   // drilled pane is a property of one open popup, not of the menu store.
   useEffect(() => {
@@ -86,7 +82,6 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   )
   const agentListed = agentId !== undefined && agents.some(agent => agent.id === agentId)
   const extras = advancedOptions(catalog, choice)
-  const advisor = advisorSelectorView(ui.advisorSessions?.[sessionId], ui.advisor)
   const selector = selectorView({
     acp,
     route,
@@ -95,7 +90,6 @@ export function AcpSessionMenu(props: AcpClusterProps) {
     ...lockedTo === undefined ? {} : { lockedTo },
     rosterLoaded: ui.agentsLoaded,
     extras,
-    advisor,
   })
   // A root that lost every cell (roster removed mid-open) has nothing to
   // show; closing is the only honest state.
@@ -120,7 +114,6 @@ export function AcpSessionMenu(props: AcpClusterProps) {
         ...choice === undefined ? {} : { choice },
         ...probing ? { probing: true } : {},
         ...menuError === undefined ? {} : { error: menuError },
-        ...advisor.show ? { advisor: { enabled: advisor.enabled, configured: advisor.configured, masterEnabled: advisor.masterEnabled } } : {},
       })
     } catch (error) {
       return {
@@ -157,14 +150,6 @@ export function AcpSessionMenu(props: AcpClusterProps) {
         closeAcpMenu()
         openAcpSettingsDialog()
         return
-      }
-      if (sectionId === 'advisor') {
-        if (itemId === OPEN_SETTINGS_ITEM) {
-          closeAcpMenu()
-          openAcpSettingsDialog('advisor')
-          return
-        }
-        if (itemId === 'on' || itemId === 'off') await acp.advisor.setSession(sessionId, itemId === 'on')
       } else if (sectionId === 'agent') {
         await acp.bindChatAgent(sessionId, itemId)
       } else if (sectionId === 'model') {

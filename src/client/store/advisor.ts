@@ -197,6 +197,7 @@ export class AdvisorService {
         })
       }
       this.host.flashError(error)
+      throw error
     }
   }
 }

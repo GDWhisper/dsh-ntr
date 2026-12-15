@@ -361,9 +361,9 @@ export function apply(ctx: Context): void {
     inject: () => ({ acp: store }),
   }, AdvisorReviewOverlay as unknown as SlotComponent<any>)), 'dsh-ntr: advisor overlay')
 
-  // Advisor mode's native-conversation composer switch (D14): a compact
-  // resident control in the composer tool row. The host answers visibility per
-  // session (root native session + showNativeControl), and the component hides
+  // Advisor mode's composer switch (D14): the one in-conversation entry for
+  // both native and NTR conversations. The host answers eligibility per session
+  // (root sessions); clicking opens the advisor card. The component hides
   // itself otherwise.
   ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left',

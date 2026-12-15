@@ -1,6 +1,6 @@
 # 方案：顾问模式（Advisor Mode）
 
-- 状态：**阶段 1–4（原生会话 / NTR 会话 × 原生模型 / ACP agent 顾问）已落地**（`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 控件 / NTR 选择器顾问开关 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。四格全部落地，Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，阶段 4 复用同一时序，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4）；Q1、Q11 已确认并执行。
+- 状态：**阶段 1–4（原生会话 / NTR 会话 × 原生模型 / ACP agent 顾问）已落地**（`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 顾问控件 / 会话顾问卡片 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。四格全部落地，Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，阶段 4 复用同一时序，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4）；Q1、Q11 已确认并执行。
 - 参照对象：一份外部实现的「顾问（Advisor）」功能（两种模式见 §1）。来源证据是它的源码调研笔记，放在 `docs/research/`（未入库、不随仓库分发）。
 - 适用范围：`dsh-ntr` 插件内，**同时覆盖原生会话与 NTR 会话**（见 §3）。
 - 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/permissions.md](../../AGENTS/permissions.md)、[docs/plan/acp-chat-subagent-delegation.md](./acp-chat-subagent-delegation.md)。
@@ -134,8 +134,7 @@
 ### D14 配置入口
 
 - 设置页「顾问」分区：开关、顾问模型、兜底顾问模型列表、推理强度、**原生会话是否显示顾问控件**（关 = 控件完全不出现）、**原生会话默认是否启用顾问**、计数单位与 N、介入方式、**交付前审阅**（默认开）、超时、单回合上限。
-- 原生会话：`conversation.input.left` 的常驻小控件（与 access mode / plan / attach 同排）。**未配置顾问模型时也出现**，点击引导到设置页；已配置时就地开关本会话顾问。**不替换**原生模型底座。
-- NTR 会话：插件多合一选择器底座里的顾问开关。
+- 原生会话与 NTR 会话共用：`conversation.input.left` 的常驻小控件（与 access mode / plan / attach 同排）。**未配置顾问模型时也出现**，点击打开锚定小卡片（本会话开 / 关、当前通道 / 模型摘要、顾问设置入口）；未配置 / 总开关关闭时卡片说明缺口并只给设置入口。NTR 会话不再在多合一选择器里重复放开关。**不替换**原生模型底座。
 
 ### D15 收尾步在 `turn-stopping` 补审
 
@@ -283,7 +282,7 @@
 | 1 原生会话 × 原生模型顾问（已完成） | **1a** `agent/pre-step` + `agent/turn-stopping` 监听、步数游标、`ctx.get('llm')` 单轮无工具调用、`NO_CONCERNS` 判定、`{ kind: 'enter' }` 回注、审阅中浮层、全局开关与顾问模型。**1b** 兜底链与锁定、会话级开关与插件记录、日志三档与字段、压缩复审、diff 与图片输入、设置页分区与 `conversation.input.left` 控件 | Q1 |
 | 2 原生会话 × ACP agent 顾问（已完成） | 临时 ACP 会话通道（参照 `src/bridge/delegate-service.ts` · `AcpDelegateService.run`：只收 `agent_message_chunk`、`closeSession` + `pruneBridge`）、同一工作区 + `extraRoots`（§2.1 R13）、提示词限制与「只读靠对端自律」文案、ACP 顾问的 usage 不转发到主会话 | — |
 | 3 NTR 会话 × 原生模型顾问（已完成） | 工具调用计数（过滤后按 `callId` 去重、剔除 worker / 后台）、`reclaimChatPrompt` 取消重开、`acp-guard.mjs` 白名单扩 `relay`、与 `SettlementDeferral` 的时序、NTR 自己的 N | 无（Q4 余下两条、Q10 已定） |
-| 4 NTR 会话 × ACP agent 顾问（已完成） | 两条接缝叠加：阶段 3 的 NTR 触发 / 尾段 / 回注 / Q4·Q10 时序接入阶段 2 的 `AcpAdvisorAcpRunner`（`messages` 覆盖传入尾段转录、隐藏临时会话、候选链 / `acpLock`、串行队列）；NTR 的 `configured` 与选择器对两通道同判 | — |
+| 4 NTR 会话 × ACP agent 顾问（已完成） | 两条接缝叠加：阶段 3 的 NTR 触发 / 尾段 / 回注 / Q4·Q10 时序接入阶段 2 的 `AcpAdvisorAcpRunner`（`messages` 覆盖传入尾段转录、隐藏临时会话、候选链 / `acpLock`、串行队列）；NTR 的 `configured` 与会话顾问控件状态对两通道同判 | — |
 
 每阶段验收沿用 `docs/todo.md` 的五条：到点确实触发、通过时无任何可见或持久痕迹、发现问题结论进主上下文、审阅中有可见状态、单次时长与次数上限生效。
 
@@ -414,7 +413,7 @@ D8 已定前两格为「原生会话 × 原生模型顾问」→「原生会话 
 
 ### Q2 ~~配置入口放哪？~~（已关闭 → D14）
 
-已定：设置页「顾问」分区；原生会话用 `conversation.input.left` 的常驻控件（不替换原生模型底座），NTR 会话用插件自己的多合一选择器底座。
+已定：设置页「顾问」分区；原生与 NTR 会话都用 `conversation.input.left` 的常驻控件，点击打开锚定小卡片（不替换原生模型底座；NTR 会话不再在多合一选择器里重复放开关）。
 
 ### Q3 ~~NTR 侧「浪费一次 API 调用」如何对用户交代？~~（已关闭）
 

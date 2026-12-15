@@ -74,8 +74,6 @@ import type {
   AcpChatInjected, AcpMenuKind, AcpMenuItem, AcpMenuSection, AcpSessionHook,
 } from './acp-ui.tsx'
 import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView, DetectedAgentInfo } from '../protocol.ts'
-import type { AcpAdvisorSessionState, AcpAdvisorSettings } from '../protocol.ts'
-import { advisorChannelConfigured, advisorMasterEnabled, advisorSessionEnabled } from '../protocol.ts'
 import { displayedChoice, effectiveDefault, reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
@@ -473,22 +471,6 @@ export interface SelectorViewInput {
   extras: readonly AdvancedOption[]
   /** Keep the agent base on screen through the lock hand-off's shatter half. */
   keepAgentBase?: boolean
-  /** NTR conversation advisor switch (D14); absent = no advisor cell. */
-  advisor?: { show: boolean; enabled: boolean; configured: boolean; masterEnabled?: boolean }
-}
-
-/** Project the host advisor session state + live settings into the selector cell/pane view. */
-export function advisorSelectorView(
-  state: AcpAdvisorSessionState | undefined,
-  live: AcpAdvisorSettings | undefined,
-): { show: boolean; enabled: boolean; configured: boolean; masterEnabled: boolean } {
-  if (state === undefined || state.eligible !== true || state.ntr !== true) {
-    return { show: false, enabled: false, configured: false, masterEnabled: false }
-  }
-  const configured = live !== undefined ? advisorChannelConfigured(live) : state.configured
-  const enabled = advisorSessionEnabled(state, live)
-  const masterEnabled = advisorMasterEnabled(state, live)
-  return { show: true, enabled, configured, masterEnabled }
 }
 
 /**
@@ -512,7 +494,6 @@ export function selectorView(input: SelectorViewInput): {
   showModel: boolean
   showThought: boolean
   showAdvanced: boolean
-  showAdvisor: boolean
 } {
   const { acp, route, agents, agentListed, lockedTo, extras } = input
   const routed = route.agentId !== undefined
@@ -520,8 +501,6 @@ export function selectorView(input: SelectorViewInput): {
   const showModel = agentListed && routed && route.modelLabel !== undefined
   const showThought = agentListed && routed && (route.efforts.length > 0 || route.thoughtUnknown !== undefined)
   const showAdvanced = agentListed && routed && extras.length > 0
-  const advisorView = input.advisor
-  const showAdvisor = advisorView?.show === true
   const agentBase = agentBaseChip(route, routed, acp, agents.length === 0)
   const thought = thoughtChip(route, acp)
   const effort = effortValue(route, acp)
@@ -554,21 +533,6 @@ export function selectorView(input: SelectorViewInput): {
       title: advancedTitle,
     })
   }
-  if (showAdvisor) {
-    const value = advisorView?.configured !== true
-      ? acp.label('未配置', 'Not configured')
-      : advisorView.masterEnabled === false
-        ? acp.label('未启用', 'Off')
-        : advisorView.enabled
-          ? acp.label('开', 'On')
-          : acp.label('关', 'Off')
-    cells.push({
-      kind: 'advisor',
-      label: acp.label('顾问', 'Advisor'),
-      value,
-      title: acp.label('本会话的顾问开关', 'Advisor switch for this conversation'),
-    })
-  }
   let label: string
   let title: string
   if (showModel) {
@@ -587,7 +551,7 @@ export function selectorView(input: SelectorViewInput): {
   const caption = showModel && showThought ? effort : undefined
   return {
     cells, label, title, ...caption === undefined ? {} : { caption },
-    showAgentBase, showModel, showThought, showAdvanced, showAdvisor,
+    showAgentBase, showModel, showThought, showAdvanced,
   }
 }
 
@@ -711,10 +675,6 @@ export function AcpSessionControls(props: AcpClusterProps) {
   useEffect(() => {
     void acp.loadChatSessions(sessionId)
   }, [acp, sessionId, running])
-  const acpMode = ui.acpMode[sessionId]
-  useEffect(() => {
-    if (acpMode === true) void acp.advisor?.loadSession?.(sessionId)
-  }, [acp, sessionId, acpMode])
   const bound = boundSession(ui, sessionId)
   const agents = ui.agents
   // The lock is resolved BEFORE the agent route: a locked conversation belongs
@@ -804,7 +764,6 @@ export function AcpSessionControls(props: AcpClusterProps) {
     rosterLoaded: ui.agentsLoaded,
     extras,
     keepAgentBase: shattering,
-    advisor: advisorSelectorView(ui.advisorSessions?.[sessionId], ui.advisor),
   })
   // Nothing left to show: the seat stays claimed (the claim owns it), but this
   // occupant renders nothing rather than a bare wrapper.
@@ -853,8 +812,6 @@ export interface MenuContext {
   /** A `agent/probe-models` request for this agent is in flight. */
   probing?: boolean
   error?: string
-  /** NTR advisor switch state for the advisor pane. */
-  advisor?: { enabled: boolean; configured: boolean; masterEnabled?: boolean }
 }
 
 /**
@@ -1058,43 +1015,6 @@ function modelSection(context: MenuContext): AcpMenuSection | undefined {
   }
 }
 
-/** The NTR conversation's advisor switch (D14): On/Off, or a way into settings when unconfigured. */
-function advisorSection(context: MenuContext): AcpMenuSection {
-  const { acp, advisor } = context
-  if (advisor === undefined || !advisor.configured) {
-    return {
-      id: 'advisor',
-      items: [{
-        id: OPEN_SETTINGS_ITEM,
-        label: acp.label('配置顾问', 'Configure advisor'),
-        detail: acp.label('尚未配置顾问，前往设置', 'No advisor configured yet — open settings'),
-      }],
-    }
-  }
-  if (advisor.masterEnabled === false) {
-    return {
-      id: 'advisor',
-      items: [{
-        id: OPEN_SETTINGS_ITEM,
-        label: acp.label('前往设置启用顾问', 'Enable advisor in settings'),
-        detail: acp.label('顾问总开关已关闭', 'The advisor master switch is off'),
-      }],
-    }
-  }
-  return {
-    id: 'advisor',
-    items: [
-      { id: 'on', label: acp.label('开', 'On'), active: advisor.enabled },
-      { id: 'off', label: acp.label('关', 'Off'), active: !advisor.enabled },
-      {
-        id: OPEN_SETTINGS_ITEM,
-        label: acp.label('顾问设置', 'Advisor settings'),
-        detail: acp.label('打开顾问设置', 'Open advisor settings'),
-        pinned: true,
-      },
-    ],
-  }
-}
 /** The advanced base's sections: one per extra config option (ids carry `config:`). */
 function advancedSections(context: MenuContext): AcpMenuSection[] {
   return advancedOptions(context.catalog, context.choice).map(option => {
@@ -1183,10 +1103,6 @@ export function menuFor(kind: AcpMenuKind, context: MenuContext): {
       ),
       sections: advancedSections(context), ...errorField,
     }
-  }
-
-  if (kind === 'advisor') {
-    return { title: acp.label('顾问', 'Advisor'), sections: [advisorSection(context)], ...errorField }
   }
 
   return { title: acp.label('NTR', 'NTR'), sections: [], ...errorField }
