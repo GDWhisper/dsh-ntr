@@ -1,7 +1,7 @@
 /**
  * Advisor mode contracts shared by the host half and the browser half.
  *
- * The advisor reviews a native conversation on a runtime-enforced cadence and
+ * The advisor reviews a root conversation on a runtime-enforced cadence and
  * speaks only when it finds a problem. Everything here is pure types, constants
  * and tiny helpers so both bundles can import it.
  */
@@ -70,7 +70,7 @@ export const ADVISOR_DEFAULT_DELIVERY_REVIEW = true
  */
 export interface AcpAdvisorSettings {
   enabled: boolean
-  /** Which channel answers reviews: native model (stage 1) or ACP agent (stage 2). */
+  /** Which channel answers reviews: native model or ACP agent (shared by native and NTR sessions). */
   channel: AcpAdvisorChannel
   /** Primary native advisor model; absent = not configured, no review runs. */
   model?: AcpAdvisorModelRef

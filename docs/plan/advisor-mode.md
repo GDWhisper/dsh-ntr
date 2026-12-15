@@ -1,6 +1,6 @@
 # 方案：顾问模式（Advisor Mode）
 
-- 状态：**阶段 1–3（原生会话 × 原生模型 / ACP agent 顾问，NTR 会话 × 原生模型顾问）已落地**（`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 控件 / NTR 选择器顾问开关 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。阶段 4 未开始；Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4）；Q1、Q11 已确认并执行。
+- 状态：**阶段 1–4（原生会话 / NTR 会话 × 原生模型 / ACP agent 顾问）已落地**（`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 控件 / NTR 选择器顾问开关 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。四格全部落地，Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，阶段 4 复用同一时序，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4）；Q1、Q11 已确认并执行。
 - 参照对象：一份外部实现的「顾问（Advisor）」功能（两种模式见 §1）。来源证据是它的源码调研笔记，放在 `docs/research/`（未入库、不随仓库分发）。
 - 适用范围：`dsh-ntr` 插件内，**同时覆盖原生会话与 NTR 会话**（见 §3）。
 - 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/permissions.md](../../AGENTS/permissions.md)、[docs/plan/acp-chat-subagent-delegation.md](./acp-chat-subagent-delegation.md)。
@@ -267,7 +267,7 @@
 
 - 临时会话拿**主会话的同一工作区**：走 `src/bridge/bridge-rpc-service.ts` · `BridgeRpcService.startSession(agentId, cwd, { extraRoots, alignSpawnCwd: true })`——与 `src/bridge/delegate-service.ts` · `AcpDelegateService.run` 同一条路径，cwd 仍过 `resolveSessionCwd` 围栏。顾问可以自己打开文件核实。
 - **只读只有提示词这一道**：顾问提示词写明「可以读文件核实，不要写文件、不要跑会改动状态的命令」；UI 文案写「依赖对端 agent 自律的只读约束」（§6），**不得**声称只读。插件拦不住它写（`src/protocol/ui.ts` · `AcpDelegatePolicy` 没有工具维度，`autoPolicyFor` 是自动放行）。
-- **可见性加固**：审阅前后各取一次 `git status --porcelain`（前一次可复用 R8 为 diff 已算的快照），有差异就记一条可感知档日志「顾问改动了工作区：<文件列表，截断>」（R5）；非 git 工作区跳过。这只是可见性，拦不住写入。
+- **可见性加固**：审阅前后各取一次 `git status --porcelain`（前一次可复用 R8 为 diff 已算的快照），有差异就记一条可感知档日志「顾问改动了工作区：<文件列表，截断>」（R5，阶段 4 NTR 落地补充：NTR 审阅与被审 ACP 回合并发，只有审阅窗口内被审会话无并发活动时才报告，避免误归因，见 `AcpAdvisorService` · `ntrWorkspaceQuiet`）；非 git 工作区跳过。这只是可见性，拦不住写入。
 - 不为收窄能力而独立进程：B 之下工作区与 MCP 列表都给全，独立进程只剩「与同一 agent 上其它会话并发」这一个理由；倾向沿用委派路径的共享 `{ kind: 'agent' }` 进程 + 串行队列，落地时如发现并发问题再给 `BridgeScope` 加顾问专用 scope。
 - 顾问自己的会话不审（临时会话不是 DSH agent，不触发 `agent/pre-step`）；它的 usage 与事件不转发到主会话（D17）。
 - agent 与模型都必填、兜底项是 (agent, model) 对、失败分界沿用 R11：见 §8 Q11。
@@ -283,7 +283,7 @@
 | 1 原生会话 × 原生模型顾问（已完成） | **1a** `agent/pre-step` + `agent/turn-stopping` 监听、步数游标、`ctx.get('llm')` 单轮无工具调用、`NO_CONCERNS` 判定、`{ kind: 'enter' }` 回注、审阅中浮层、全局开关与顾问模型。**1b** 兜底链与锁定、会话级开关与插件记录、日志三档与字段、压缩复审、diff 与图片输入、设置页分区与 `conversation.input.left` 控件 | Q1 |
 | 2 原生会话 × ACP agent 顾问（已完成） | 临时 ACP 会话通道（参照 `src/bridge/delegate-service.ts` · `AcpDelegateService.run`：只收 `agent_message_chunk`、`closeSession` + `pruneBridge`）、同一工作区 + `extraRoots`（§2.1 R13）、提示词限制与「只读靠对端自律」文案、ACP 顾问的 usage 不转发到主会话 | — |
 | 3 NTR 会话 × 原生模型顾问（已完成） | 工具调用计数（过滤后按 `callId` 去重、剔除 worker / 后台）、`reclaimChatPrompt` 取消重开、`acp-guard.mjs` 白名单扩 `relay`、与 `SettlementDeferral` 的时序、NTR 自己的 N | 无（Q4 余下两条、Q10 已定） |
-| 4 NTR 会话 × ACP agent 顾问 | 两条接缝叠加 | 阶段 2、3 的经验 |
+| 4 NTR 会话 × ACP agent 顾问（已完成） | 两条接缝叠加：阶段 3 的 NTR 触发 / 尾段 / 回注 / Q4·Q10 时序接入阶段 2 的 `AcpAdvisorAcpRunner`（`messages` 覆盖传入尾段转录、隐藏临时会话、候选链 / `acpLock`、串行队列）；NTR 的 `configured` 与选择器对两通道同判 | — |
 
 每阶段验收沿用 `docs/todo.md` 的五条：到点确实触发、通过时无任何可见或持久痕迹、发现问题结论进主上下文、审阅中有可见状态、单次时长与次数上限生效。
 
@@ -406,7 +406,7 @@
 
 ## §8 问题与关闭结论
 
-> §2 的 D1–D24 已拍板，**不要再重新论证**。此处记录各问题的关闭结论：Q1–Q11 均已关闭，其中 Q4 的 NTR 打断时序余下两条与 Q10 已由用户拍板，阶段 3–4 开工前不再有待决项。前两格的实施口径见 §2.1，阶段顺序见 §2.2，已核实的机制见 §5。
+> §2 的 D1–D24 已拍板，**不要再重新论证**。此处记录各问题的关闭结论：Q1–Q11 均已关闭，其中 Q4 的 NTR 打断时序余下两条与 Q10 已由用户拍板并在阶段 3 落地、阶段 4 沿用，四格之间不再有待决项。前两格的实施口径见 §2.1，阶段顺序见 §2.2，已核实的机制见 §5。
 
 ### Q1 ~~是否按前两格（原生会话 × 两种顾问）开工？~~（已关闭：已确认开工，阶段 1–2 已落地）
 

@@ -1,6 +1,6 @@
 /**
- * Advisor mode host service (stages 1–2: native sessions × native model /
- * ACP agent advisor).
+ * Advisor mode host service (stages 1–4: native and NTR root sessions ×
+ * native model / ACP agent advisor).
  *
  * Owns the runtime-enforced review cadence on the host's native agent loop:
  * - `agent/pre-step` (waterfall): counts completed model steps, runs a mid-work
@@ -235,7 +235,7 @@ export class AcpAdvisorService {
       visible: eligible && kind === 'native' && settings.showNativeControl,
       enabled,
       ...(recorded === undefined ? {} : { recorded: true }),
-      configured: kind === 'ntr' ? settings.channel === 'native' && configured : configured,
+      configured,
       ...(kind === 'ntr' ? { ntr: true as const } : {}),
     }
   }
@@ -626,7 +626,7 @@ export class AcpAdvisorService {
     }
   }
 
-  // ---- NTR trigger and advice delivery (stage 3) -------------------------
+  // ---- NTR trigger and advice delivery (stages 3–4) ----------------------
 
   private handleNtrToolCompleted(dshSessionId: string): void {
     const sessions = this.host.sessions()
@@ -647,7 +647,7 @@ export class AcpAdvisorService {
     try {
       if (state.inflight !== undefined) return
       const settings = this.host.settings()
-      if (!settings.enabled || settings.channel !== 'native' || !advisorChannelConfigured(settings)) return
+      if (!settings.enabled || !advisorChannelConfigured(settings)) return
       if ((state.ntrTools ?? 0) < settings.reviewEveryToolCalls) return
       if (!this.isWithinBudget(state, settings)) return
       if (!(await this.reviewEnabled(session, settings))) return
@@ -848,6 +848,19 @@ export class AcpAdvisorService {
           this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() })
           return { kind: 'none' }
         }
+        // R13 visibility is only informative when nothing else could have
+        // written the workspace. During an NTR turn the reviewed agent keeps
+        // running while the advisor reviews, so its own writes must not be
+        // reported as the advisor's; a quiet window (no turn/tool/user-input
+        // progress since the attempt began) still reports.
+        const ntrGuard = this.sessionKind(session) === 'ntr'
+          ? {
+            tools: state.ntrTools ?? 0,
+            epoch: state.ntrUserEpoch ?? 0,
+            lastEndTurn: state.ntrLastEnd?.turn,
+            lastEndKind: state.ntrLastEnd?.kind,
+          }
+          : undefined
         work = this.acpRunner.execute({
           acp,
           session,
@@ -861,9 +874,13 @@ export class AcpAdvisorService {
           now,
           emitLog,
           ...(this.host.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: this.host.readWorkspaceDiff }),
+          ...(opts.messages === undefined ? {} : { messages: opts.messages }),
           onSessionHidden: id => { this.hiddenSessions.add(id) },
           onSessionVisible: id => { this.hiddenSessions.delete(id) },
-          onWorkspaceChanged: (summary, candidate) => { this.emitWorkspaceChanged(summary, candidate) },
+          onWorkspaceChanged: (summary, candidate) => {
+            if (ntrGuard !== undefined && !this.ntrWorkspaceQuiet(state, ntrGuard)) return
+            this.emitWorkspaceChanged(summary, candidate)
+          },
         })
       } else {
         const llm = this.host.getLlm()
@@ -949,6 +966,18 @@ export class AcpAdvisorService {
       }, false)
     }
     skips.length = 0
+  }
+
+  /** NTR: the reviewed session had no concurrent activity since the ACP attempt began. */
+  private ntrWorkspaceQuiet(
+    state: AdvisorState,
+    snapshot: { tools: number; epoch: number; lastEndTurn?: number; lastEndKind?: 'completed' | 'other' },
+  ): boolean {
+    return state.ntrActiveTurn === undefined
+      && (state.ntrTools ?? 0) === snapshot.tools
+      && (state.ntrUserEpoch ?? 0) === snapshot.epoch
+      && state.ntrLastEnd?.turn === snapshot.lastEndTurn
+      && state.ntrLastEnd?.kind === snapshot.lastEndKind
   }
 
   /** R13 visibility hardening: a workspace diff between the before/after snapshots is perceptible. */

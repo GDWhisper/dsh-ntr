@@ -1,7 +1,11 @@
 /**
- * ACP-agent advisor channel (stage 2, R13 / Q11): runs one review attempt in a
- * temporary ACP session on a configured agent, using the reviewed session's
- * workspace (`startSession(..., { extraRoots, alignSpawnCwd: true })`).
+ * ACP-agent advisor channel (stages 2 and 4, R13 / Q11): runs one review
+ * attempt in a temporary ACP session on a configured agent, using the reviewed
+ * session's workspace (`startSession(..., { extraRoots, alignSpawnCwd: true })`).
+ *
+ * Shared by native and NTR reviewed sessions: the trigger service supplies the
+ * reviewed messages (NTR adds its uncommitted ACP transcript tail), while this
+ * runner owns the candidate chain, hidden temp session and workspace snapshots.
  *
  * Only `agent_message_chunk` text is collected (thought chunks dropped),
  * `session/update` usage never reaches the reviewed session (the temp session
@@ -84,6 +88,8 @@ export interface AdvisorAcpExecuteArgs {
   onSessionVisible?: (sessionId: string) => void
   /** Called when the before/after workspace snapshots differ (R13). */
   onWorkspaceChanged?: (summary: string, candidate: { agentId: string; model: string }) => void
+  /** Pre-built messages (NTR: host-derived history + live ACP tail); absent = session.deriveMessages(). */
+  messages?: readonly AdvisorMessageLike[]
 }
 
 interface AcpCandidate {
@@ -133,7 +139,7 @@ export class AcpAdvisorAcpRunner {
     if (settings.acp?.agentId === undefined || settings.acp.model === undefined) {
       return { kind: 'full_failure', outcome: 'model_unavailable', skips: [], detail: 'ACP advisor is not configured' }
     }
-    const messages = this.deriveMessages(session)
+    const messages = args.messages ?? this.deriveMessages(session)
     const rawCwd = session.header?.cwd
     const cwd = typeof rawCwd === 'string' && rawCwd !== '' && isAbsolutePath(rawCwd) ? rawCwd : undefined
     let diffText: string | undefined

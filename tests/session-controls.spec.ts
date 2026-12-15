@@ -344,8 +344,11 @@ describe('the NTR selector exposes the advisor switch', () => {
       acp, route: emptyRoute, agents: [], agentListed: false, rosterLoaded: true, extras: [], advisor: unconfigured,
     })
     expect(unconfiguredSelector.cells.find(cell => cell.kind === 'advisor')).toMatchObject({ value: '未配置' })
-    // Stage 3 only runs native-model reviews on NTR; the ACP channel is stage 4.
+    // Both advisor channels serve NTR conversations: a complete ACP selection
+    // is configured, a partial one is not.
     expect(advisorSelectorView(ntrState, { ...live, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } }))
+      .toEqual({ show: true, enabled: false, configured: true })
+    expect(advisorSelectorView(ntrState, { ...live, channel: 'acp', acp: { agentId: 'cb' } }))
       .toEqual({ show: true, enabled: false, configured: false })
   })
 

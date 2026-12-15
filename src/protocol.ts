@@ -187,7 +187,7 @@ export type {
   AcpDelegateErrorOutput,
 } from './protocol/delegate.ts'
 
-// ---- Advisor mode (native session × native model advisor) ----
+// ---- Advisor mode (native and NTR sessions × native model / ACP agent advisor) ----
 
 export type {
   AcpAdvisorAcpConfig,

@@ -511,13 +511,13 @@ export function apply(ctx: Context, config?: unknown): void {
     routeBinder.dispose()
     childPolicy.dispose()
   }, 'dsh-ntr: acp local continuable children')
-  // Advisor mode (stages 1–3: native sessions × native model / ACP agent
-  // advisor, NTR sessions × native model advisor). The service listens to the
-  // host's agent loop events, runs the native channel through `ctx.get('llm')`
-  // or the ACP channel through a temporary ACP session on the manager, and owns
-  // the per-session plugin record. Settings stay in the manager/SettingsService;
-  // the service reads them live on every review, so a settings write needs no
-  // restart.
+  // Advisor mode (stages 1–4: native/NTR root sessions × native model / ACP
+  // agent advisor). The service listens to the host's agent loop events (and
+  // the manager's filtered NTR tool-completion seam), runs the native channel
+  // through `ctx.get('llm')` or the ACP channel through a temporary ACP session
+  // on the manager, and owns the per-session plugin record. Settings stay in
+  // the manager/SettingsService; the service reads them live on every review,
+  // so a settings write needs no restart.
   const hostAgentFor = (dshSessionId: string): AdvisorAgentLike | undefined => {
     try {
       const agents = (typeof ctx.get === 'function' ? ctx.get('agents') : undefined) as AgentRegistryLike | undefined

@@ -485,9 +485,7 @@ export function advisorSelectorView(
   if (state === undefined || state.eligible !== true || state.ntr !== true) {
     return { show: false, enabled: false, configured: false }
   }
-  const configured = live !== undefined
-    ? live.channel === 'native' && advisorChannelConfigured(live)
-    : state.configured
+  const configured = live !== undefined ? advisorChannelConfigured(live) : state.configured
   const enabled = state.recorded === true ? state.enabled : (live?.nativeDefaultEnabled ?? state.enabled)
   return { show: true, enabled, configured }
 }
@@ -1032,7 +1030,7 @@ function advisorSection(context: MenuContext): AcpMenuSection {
       items: [{
         id: OPEN_SETTINGS_ITEM,
         label: acp.label('配置顾问', 'Configure advisor'),
-        detail: acp.label('尚未配置顾问模型，前往设置', 'No advisor configured yet — open settings'),
+        detail: acp.label('尚未配置顾问，前往设置', 'No advisor configured yet — open settings'),
       }],
     }
   }

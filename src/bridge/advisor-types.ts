@@ -1,5 +1,5 @@
 /**
- * Shared host-side advisor types (stage 1 + stage 2).
+ * Shared host-side advisor types (stages 1–4).
  *
  * The two advisor channels (native LLM vs ACP agent) and the trigger service
  * that owns cadence, timeout budget, overlay frames and logging share these

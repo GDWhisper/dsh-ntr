@@ -1,8 +1,8 @@
 /**
  * NTR advisor trigger specs (stage 3): tool-call cadence, advice steering,
  * user-priority cancellation, late advice after a normal turn end (Q10),
- * per-turn budget and channel gating — driven through host events and a fake
- * LLM runtime (no subprocess).
+ * per-turn budget and unconfigured-channel gating — driven through host events
+ * and a fake LLM runtime (no subprocess).
  */
 import { describe, expect, it } from 'vitest'
 import { AcpAdvisorService } from '../src/bridge.ts'
@@ -607,9 +607,9 @@ describe('AcpAdvisorService — NTR tool-call trigger and advice steering', () =
     await until(() => harness.llm.calls.length === 2)
   })
 
-  it('skips NTR reviews when the active channel is ACP (stage 4 seam) and ignores non-root sessions', async () => {
+  it('skips NTR reviews when the active channel is unconfigured and ignores non-root sessions', async () => {
     const acpHarness = makeHarness({
-      settings: { channel: 'acp', acp: { agentId: 'agent', model: 'm' } },
+      settings: { channel: 'acp' },
     })
     const acpSession = makeSession()
     acpHarness.add(acpSession)
