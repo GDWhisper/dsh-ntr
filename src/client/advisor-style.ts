@@ -138,6 +138,11 @@ export const ADVISOR_STYLE = `
   font-size: 11px;
   line-height: 16px;
 }
+.ntr-advisor-pop-summary-model.is-stale,
+.ntr-advisor-pop-summary-fallback.is-stale,
+.ntr-advisor-pop-note.is-stale {
+  color: var(--dsw-alias-state-warn-label, #b45309);
+}
 .ntr-advisor-pop-error {
   padding: 6px 8px;
   border-radius: var(--dsw-radius-md, 8px);

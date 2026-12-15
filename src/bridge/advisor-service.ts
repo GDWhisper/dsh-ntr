@@ -22,6 +22,7 @@ import type {
   AcpAdvisorCallLog,
   AcpAdvisorModelInfo,
   AcpAdvisorModelOption,
+  AcpAdvisorModelsResult,
   AcpAdvisorSessionState,
   AcpAdvisorSettings,
 } from '../protocol.ts'
@@ -178,12 +179,19 @@ export class AcpAdvisorService {
 
   // ---- RPC helpers -------------------------------------------------------
 
-  async models(): Promise<AcpAdvisorModelOption[]> {
+  async models(): Promise<AcpAdvisorModelsResult> {
     const llm = this.host.getLlm()
-    if (llm === undefined || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') return []
+    if (llm === undefined || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') {
+      return { models: [], complete: false }
+    }
     const out: AcpAdvisorModelOption[] = []
-    let providers: ReadonlyArray<{ id?: string; name?: string }> = []
-    try { providers = llm.listProviders() ?? [] } catch { providers = [] }
+    let providers: ReadonlyArray<{ id?: string; name?: string }>
+    try {
+      providers = llm.listProviders() ?? []
+    } catch {
+      return { models: [], complete: false }
+    }
+    let complete = true
     for (const provider of providers) {
       const providerId = typeof provider?.id === 'string' ? provider.id : ''
       const providerName = typeof provider?.name === 'string' && provider.name !== '' ? provider.name : undefined
@@ -201,9 +209,13 @@ export class AcpAdvisorService {
             })
           }
         }
-      } catch { /* one broken provider must not hide the rest */ }
+      } catch {
+        // One broken provider must not hide the rest, but makes this snapshot
+        // incomplete so the browser never calls saved models stale from it.
+        complete = false
+      }
     }
-    return out
+    return { models: out, complete }
   }
 
   async modelInfo(provider: string, model: string): Promise<AcpAdvisorModelInfo | undefined> {

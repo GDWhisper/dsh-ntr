@@ -265,8 +265,13 @@ export interface UiState {
   saveGate: SaveGateStatus
   /** Advisor settings in force; absent on an older host half (hides the tab/control). */
   advisor?: AcpAdvisorSettings
-  /** Native models the advisor settings card can pick from (fetched on tab open). */
+  /**
+   * Native models the advisor settings card can pick from; `undefined` = never
+   * read (no staleness evidence), `[]` = read with none available.
+   */
   advisorModels?: AcpAdvisorModelOption[]
+  /** Whether the last `ui/advisor-models` read covered every provider (only then can a saved model be stale). */
+  advisorModelsComplete?: boolean
   /** Resolved per-model effort metadata, keyed by `advisorModelKey`. */
   advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
   /** Transient global "advisor reviewing" state (D13). */

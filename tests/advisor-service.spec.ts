@@ -587,15 +587,37 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
       behaviors: {},
     })
     const harness = makeHarness({ llm })
-    expect(await harness.service.models()).toEqual([
-      { provider: 'p1', providerName: 'Provider One', model: 'm1', name: 'Model One' },
-      { provider: 'p1', providerName: 'Provider One', model: 'm2', name: 'Model Two' },
-    ])
+    expect(await harness.service.models()).toEqual({
+      models: [
+        { provider: 'p1', providerName: 'Provider One', model: 'm1', name: 'Model One' },
+        { provider: 'p1', providerName: 'Provider One', model: 'm2', name: 'Model Two' },
+      ],
+      complete: true,
+    })
     expect(await harness.service.modelInfo('p1', 'm1')).toEqual({
       efforts: ['low', 'high'],
       contextWindow: 128_000,
       inputModalities: ['text'],
     })
+  })
+
+  it('marks the catalog incomplete when the LLM service or any provider cannot be read', async () => {
+    expect(await makeHarness({}).service.models()).toEqual({ models: [], complete: false })
+    const { llm } = makeLlm({
+      behaviors: {},
+      providers: [{ id: 'p1' }, { id: 'p2' }],
+    })
+    llm.listModels = async provider => {
+      if (provider === 'p2') throw new Error('provider p2 unavailable')
+      return [{ id: 'm1', name: 'Model One' }]
+    }
+    expect(await makeHarness({ llm }).service.models()).toEqual({
+      models: [{ provider: 'p1', model: 'm1', name: 'Model One' }],
+      complete: false,
+    })
+    const { llm: listThrow } = makeLlm({ behaviors: {} })
+    listThrow.listProviders = () => { throw new Error('provider registry unavailable') }
+    expect(await makeHarness({ llm: listThrow }).service.models()).toEqual({ models: [], complete: false })
   })
 })
 

@@ -155,6 +155,39 @@ describe('advisor settings card', () => {
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ model: null })
   })
 
+  it('marks a native model and fallback absent from the host catalog as stale', async () => {
+    const fixture = await mountPanel({
+      advisor: {
+        ...advisor,
+        model: { provider: 'gone', model: 'lost' },
+        fallbacks: [
+          { provider: 'deepseek', model: 'deepseek-v4' },
+          { provider: 'gone2', model: 'lost2' },
+        ],
+      },
+      advisorModels: [
+        { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4', name: 'DeepSeek V4' },
+      ],
+    })
+    stubPopupGeometry()
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    const modelButton = within(section).getByRole('button', { name: /^顾问模型/ })
+    expect(modelButton.textContent).toContain('gone/lost（已失效）')
+    expect(within(section).getByText(/所选模型已失效/)).toBeTruthy()
+    expect(within(section).getByText('DeepSeek V4 (deepseek/deepseek-v4)')).toBeTruthy()
+    expect(within(section).getByText('（已失效）', { selector: 'span.dwa-error' })).toBeTruthy()
+    expect(within(section).getByText(/标记为已失效的兜底模型/)).toBeTruthy()
+    await click(modelButton)
+    const menu = screen.getByRole('menu', { name: '顾问模型' })
+    const staleOption = within(menu).getByRole('menuitemradio', { name: /gone\/lost（已失效）/ })
+    expect(staleOption.textContent).toContain('宿主已不再提供该模型')
+    await click(within(menu).getByRole('menuitemradio', { name: 'DeepSeek V4' }))
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ model: { provider: 'deepseek', model: 'deepseek-v4' } })
+    expect(within(section).getByRole('button', { name: /^顾问模型/ }).textContent).toContain('DeepSeek V4')
+    expect(within(section).queryByText(/所选模型已失效/)).toBeNull()
+  })
+
   it('renders structured advisor fields in the log section', async () => {
     const fixture = await mountPanel({ advisor })
     await fixture.applyEvent({
@@ -170,6 +203,19 @@ describe('advisor settings card', () => {
     expect(row?.textContent).toContain('100→20 tok')
     expect(row?.className).toContain('is-quiet')
     expect(fixture.store.getSnapshot().logUnread).toBe(0)
+  })
+
+  it('does not mark a model stale when the host catalog read is incomplete', async () => {
+    await mountPanel({
+      advisor: { ...advisor, model: { provider: 'gone', model: 'lost' } },
+      advisorModels: [{ provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4', name: 'DeepSeek V4' }],
+      advisorModelsComplete: false,
+    })
+    stubPopupGeometry()
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    expect(within(section).getByRole('button', { name: /^顾问模型/ }).textContent).not.toContain('已失效')
+    expect(within(section).queryByText(/所选模型已失效/)).toBeNull()
   })
 
   it('opens the in-conversation dialog directly on the advisor tab when deep-linked', async () => {

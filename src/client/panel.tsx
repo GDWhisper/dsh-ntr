@@ -303,7 +303,7 @@ export function AcpSettingsSection(props: WithStore) {
       <div hidden={page !== 'approvals'}><ApprovalDeadlinesCard acp={acp} ui={ui} /></div>
       <div hidden={page !== 'processes'}><IdleReleaseCard acp={acp} ui={ui} /></div>
       <div hidden={page !== 'subagents'}><SubagentCard acp={acp} ui={ui} /></div>
-      <div hidden={page !== 'advisor'}><AdvisorCard acp={acp} ui={ui} /></div>
+      <div hidden={page !== 'advisor'}><AdvisorCard acp={acp} ui={ui} active={page === 'advisor'} /></div>
 
       <section className="dwa-section" hidden={page !== 'appearance'} aria-label={acp.label('对话外观', 'Appearance')}>
         <div className="dwa-section-heading">

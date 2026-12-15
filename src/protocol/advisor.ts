@@ -152,7 +152,15 @@ export interface AcpAdvisorModelOption {
 }
 
 /** `ui/advisor-models` answer. */
-export type AcpAdvisorModelsResult = { models: AcpAdvisorModelOption[] }
+export type AcpAdvisorModelsResult = {
+  models: AcpAdvisorModelOption[]
+  /**
+   * Whether every provider was read successfully. `false` means the list is
+   * partial (or empty) because the host LLM service / a provider failed, so a
+   * missing saved model is not evidence that it was removed.
+   */
+  complete: boolean
+}
 
 /** Exact model metadata the settings page needs for the effort selector. */
 export interface AcpAdvisorModelInfo {
@@ -230,6 +238,20 @@ export function advisorAcpKey(ref: AcpAdvisorAcpConfig): string {
   return `${ref.agentId ?? ''}\u0000${ref.model ?? ''}`
 }
 
+/**
+ * Whether a saved native model ref is absent from a LOADED host catalog.
+ * `undefined` means the catalog was never read (no evidence of staleness), so
+ * the ref stays plain rather than being flagged by a failed read.
+ */
+export function advisorModelStale(
+  ref: Pick<AcpAdvisorModelRef, 'provider' | 'model'>,
+  models: readonly AcpAdvisorModelOption[] | undefined,
+  complete?: boolean,
+): boolean {
+  if (models === undefined || complete === false) return false
+  return !models.some(option => option.provider === ref.provider && option.model === ref.model)
+}
+
 /** Whether the ACTIVE channel has everything it needs to run a review. */
 export function advisorChannelConfigured(
   settings: Pick<AcpAdvisorSettings, 'channel' | 'model' | 'acp'>,
@@ -265,7 +287,7 @@ export function advisorSessionEnabled(
 export interface AcpAdvisorRpcFace {
   settings(): AcpAdvisorSettings
   setSettings(patch: AcpAdvisorPatch): Promise<void>
-  models(): Promise<AcpAdvisorModelOption[]>
+  models(): Promise<AcpAdvisorModelsResult>
   modelInfo(provider: string, model: string): Promise<AcpAdvisorModelInfo | undefined>
   sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined>
   setSession(dshSessionId: string, enabled: boolean): Promise<AcpAdvisorSessionState | undefined>

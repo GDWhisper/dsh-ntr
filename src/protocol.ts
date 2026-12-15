@@ -235,6 +235,7 @@ export {
   advisorChannelConfigured,
   advisorMasterEnabled,
   advisorModelKey,
+  advisorModelStale,
   advisorSessionEnabled,
 } from './protocol/advisor.ts'
 

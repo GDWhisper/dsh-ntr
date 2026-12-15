@@ -30,7 +30,7 @@ import {
   validateAdvisorModelRef,
   validateAdvisorPatch,
 } from '../../src/impl.ts'
-import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured } from '../../src/protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured, advisorModelStale } from '../../src/protocol.ts'
 
 describe('advisor verdict', () => {
   it('recognises the bare and markdown-decorated pass constant', () => {
@@ -157,6 +157,16 @@ describe('advisor settings validation', () => {
     expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } })).toBe(true)
     expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'native', model: { provider: 'p', model: 'm' } })).toBe(true)
     expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'native' })).toBe(false)
+  })
+
+  it('marks a native model stale only against a loaded host catalog', () => {
+    const models = [{ provider: 'p', model: 'm', name: 'M' }]
+    expect(advisorModelStale({ provider: 'p', model: 'm' }, models)).toBe(false)
+    expect(advisorModelStale({ provider: 'p', model: 'other' }, models)).toBe(true)
+    expect(advisorModelStale({ provider: 'x', model: 'm' }, models)).toBe(true)
+    expect(advisorModelStale({ provider: 'p', model: 'm' }, [])).toBe(true)
+    expect(advisorModelStale({ provider: 'p', model: 'm' }, [], false)).toBe(false)
+    expect(advisorModelStale({ provider: 'p', model: 'm' }, undefined)).toBe(false)
   })
 })
 

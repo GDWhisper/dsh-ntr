@@ -14,7 +14,7 @@ function face(overrides: Partial<AcpAdvisorRpcFace> = {}) {
   const rpc: AcpAdvisorRpcFace = {
     settings: () => { calls.push(['settings', undefined]); return settings },
     setSettings: async patch => { calls.push(['setSettings', patch]) },
-    models: async () => { calls.push(['models', undefined]); return [{ provider: 'p', model: 'm', name: 'M' }] },
+    models: async () => { calls.push(['models', undefined]); return { models: [{ provider: 'p', model: 'm', name: 'M' }], complete: true } },
     modelInfo: async (provider, model) => { calls.push(['modelInfo', { provider, model }]); return { efforts: ['low'] } },
     sessionState: async id => { calls.push(['sessionState', id]); return { eligible: true, visible: true, enabled: true, configured: true } },
     setSession: async (id, enabled) => { calls.push(['setSession', { id, enabled }]); return { eligible: true, visible: true, enabled, configured: true, recorded: true } },
@@ -27,12 +27,18 @@ describe('advisor RPC dispatch', () => {
   it('reads settings and models; an absent face answers undefined/empty', async () => {
     const manager = { ...fakeManager(), advisor: face().rpc }
     await expect(dispatchRpc(manager, 'ui/advisor', {})).resolves.toMatchObject({ ok: true, value: { advisor: { enabled: true } } })
-    await expect(dispatchRpc(manager, 'ui/advisor-models', {})).resolves.toEqual({ ok: true, value: { models: [{ provider: 'p', model: 'm', name: 'M' }] } })
+    await expect(dispatchRpc(manager, 'ui/advisor-models', {})).resolves.toEqual({
+      ok: true,
+      value: { models: [{ provider: 'p', model: 'm', name: 'M' }], complete: true },
+    })
     await expect(dispatchRpc(manager, 'ui/advisor-model-info', { provider: 'p', model: 'm' }))
       .resolves.toEqual({ ok: true, value: { info: { efforts: ['low'] } } })
     const bare = fakeManager()
     await expect(dispatchRpc(bare, 'ui/advisor', {})).resolves.toEqual({ ok: true, value: { advisor: undefined } })
-    await expect(dispatchRpc(bare, 'ui/advisor-models', {})).resolves.toEqual({ ok: true, value: { models: [] } })
+    await expect(dispatchRpc(bare, 'ui/advisor-models', {})).resolves.toEqual({
+      ok: true,
+      value: { models: [], complete: false },
+    })
   })
 
   it('validates advisor-setting patches before calling the face', async () => {

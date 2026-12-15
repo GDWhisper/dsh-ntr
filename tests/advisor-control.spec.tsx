@@ -55,10 +55,14 @@ function rpcWith(
     model: { provider: 'p', model: 'm' },
     showNativeControl: true,
   },
+  models?: Array<{ provider: string; model: string; name: string }>,
 ) {
   return async (endpoint: string, payload: unknown) => {
     calls.push({ endpoint, payload })
     if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: settings } }
+    if (endpoint === 'ui/advisor-models') {
+      return { ok: true, value: models === undefined ? {} : { models, complete: true } }
+    }
     if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
     if (endpoint === 'session/advisor-set') {
       const enabled = (payload as { enabled: boolean }).enabled
@@ -179,6 +183,37 @@ describe('AdvisorControl card', () => {
     expect(acpSettingsDialogIsOpen()).toBe(true)
     expect(acpSettingsDialogPage()).toBe('advisor')
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('marks a native advisor model missing from the host catalog as stale in the card', async () => {
+    const settings: AcpAdvisorSettings = {
+      ...DEFAULT_ADVISOR_SETTINGS,
+      enabled: true,
+      model: { provider: 'gone', model: 'lost' },
+      fallbacks: [
+        { provider: 'p', model: 'm' },
+        { provider: 'gone2', model: 'lost2' },
+      ],
+      showNativeControl: true,
+    }
+    const calls: Array<{ endpoint: string; payload: unknown }> = []
+    const { store } = makeStore(rpcWith(
+      { eligible: true, visible: true, enabled: true, configured: true },
+      calls,
+      settings,
+      [{ provider: 'p', model: 'm', name: 'Model M' }],
+    ))
+    await act(async () => {
+      await store.advisor.refresh()
+      await store.advisor.loadSession('chat-1')
+    })
+    render(<AdvisorControl acp={store} sessionId="chat-1" />)
+    await act(async () => {})
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /顾问/ })) })
+    const card = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(card).getByText(/gone \/ lost（已失效）/)).toBeTruthy()
+    expect(within(card).getByText(/所选模型已失效/)).toBeTruthy()
+    expect(within(card).getByText('另有 2 个兜底（1 个已失效）')).toBeTruthy()
   })
 
   it('explains an unconfigured advisor and leads to settings without a switch', async () => {
@@ -358,10 +393,56 @@ describe('advisorChannelSummary', () => {
       {
         agents: [],
         seatCatalogs: {},
-        advisorModels: [{ provider: 'p', model: 'm', name: 'Model M' }],
+        advisorModels: [
+          { provider: 'p', model: 'm', name: 'Model M' },
+          { provider: 'p2', model: 'm2', name: 'Model M2' },
+        ],
       },
     )
     expect(summary).toEqual({ channel: '原生模型', model: 'Model M', fallback: '另有 1 个兜底' })
+  })
+
+  it('marks a native model and fallbacks missing from a loaded catalog as stale', () => {
+    const summary = advisorChannelSummary(
+      label,
+      {
+        ...DEFAULT_ADVISOR_SETTINGS,
+        enabled: true,
+        model: { provider: 'gone', model: 'lost' },
+        fallbacks: [
+          { provider: 'p2', model: 'm2' },
+          { provider: 'gone2', model: 'lost2' },
+        ],
+      },
+      {
+        agents: [],
+        seatCatalogs: {},
+        advisorModels: [{ provider: 'p2', model: 'm2', name: 'Model M2' }],
+      },
+    )
+    expect(summary).toEqual({
+      channel: '原生模型',
+      model: 'gone / lost',
+      fallback: '另有 2 个兜底',
+      stale: true,
+      staleFallbacks: 1,
+    })
+    // An unread or incomplete catalog is no staleness evidence: the saved ref stays plain.
+    expect(advisorChannelSummary(
+      label,
+      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'gone', model: 'lost' } },
+      { agents: [], seatCatalogs: {}, advisorModels: undefined },
+    )).toEqual({ channel: '原生模型', model: 'gone / lost' })
+    expect(advisorChannelSummary(
+      label,
+      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'gone', model: 'lost' } },
+      {
+        agents: [],
+        seatCatalogs: {},
+        advisorModels: [{ provider: 'p2', model: 'm2', name: 'Model M2' }],
+        advisorModelsComplete: false,
+      },
+    )).toEqual({ channel: '原生模型', model: 'gone / lost' })
   })
 
   it('summarizes the ACP channel with the agent title and catalog variant name', () => {

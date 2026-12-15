@@ -52,6 +52,30 @@ describe('advisor store service', () => {
     expect(store.getSnapshot().logUnread).toBe(1)
   })
 
+  it('keeps the advisor model catalog unknown/unchanged when a refresh fails', async () => {
+    let fail = true
+    let complete = true
+    const { store } = makeStore(async endpoint => {
+      if (endpoint !== 'ui/advisor-models') return { ok: true, value: {} }
+      if (fail) return { ok: false, error: { code: 'boom', message: 'no' } }
+      return { ok: true, value: { models: [{ provider: 'p', model: 'm', name: 'M' }], complete } }
+    })
+    await store.advisor.refreshModels()
+    expect(store.getSnapshot().advisorModels).toBeUndefined()
+    expect(store.getSnapshot().advisorModelsComplete).toBeUndefined()
+    fail = false
+    await store.advisor.refreshModels()
+    expect(store.getSnapshot().advisorModels).toEqual([{ provider: 'p', model: 'm', name: 'M' }])
+    expect(store.getSnapshot().advisorModelsComplete).toBe(true)
+    fail = true
+    await store.advisor.refreshModels()
+    expect(store.getSnapshot().advisorModels).toEqual([{ provider: 'p', model: 'm', name: 'M' }])
+    complete = false
+    fail = false
+    await store.advisor.refreshModels()
+    expect(store.getSnapshot().advisorModelsComplete).toBe(false)
+  })
+
   it('writes settings optimistically, commits the host answer and rolls back on failure', async () => {
     let hostState: AcpAdvisorSettings = structuredClone(base)
     let fail = false

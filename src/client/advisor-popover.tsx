@@ -15,6 +15,7 @@ import type { AcpAdvisorSessionState, AcpAdvisorSettings, AgentCatalogResult } f
 import {
   advisorChannelConfigured,
   advisorMasterEnabled,
+  advisorModelStale,
   advisorSessionEnabled,
 } from '../protocol.ts'
 import { openAcpSettingsDialog, splitAcpModelId } from './acp-ui.tsx'
@@ -52,6 +53,10 @@ export interface AdvisorChannelSummary {
   channel: string
   model?: string
   fallback?: string
+  /** Native primary model absent from a loaded host model catalog. */
+  stale?: true
+  /** Native fallback models absent from a loaded host model catalog. */
+  staleFallbacks?: number
 }
 
 function variantModelName(catalog: AgentCatalogResult | undefined, model: string): string | undefined {
@@ -69,7 +74,7 @@ function variantModelName(catalog: AgentCatalogResult | undefined, model: string
 export function advisorChannelSummary(
   label: (zh: string, en: string) => string,
   live: AcpAdvisorSettings,
-  ui: Pick<UiState, 'agents' | 'seatCatalogs' | 'advisorModels'>,
+  ui: Pick<UiState, 'agents' | 'seatCatalogs' | 'advisorModels' | 'advisorModelsComplete'>,
 ): AdvisorChannelSummary {
   if (live.channel === 'acp') {
     const agentId = live.acp?.agentId
@@ -94,12 +99,16 @@ export function advisorChannelSummary(
   const option = ref === undefined
     ? undefined
     : ui.advisorModels?.find(entry => entry.provider === ref.provider && entry.model === ref.model)
+  const stale = ref !== undefined && advisorModelStale(ref, ui.advisorModels, ui.advisorModelsComplete)
+  const staleFallbacks = live.fallbacks.filter(entry => advisorModelStale(entry, ui.advisorModels, ui.advisorModelsComplete)).length
   return {
     channel: label('原生模型', 'Native model'),
     ...(ref === undefined ? {} : { model: option?.name ?? `${ref.provider} / ${ref.model}` }),
+    ...(stale ? { stale: true as const } : {}),
     ...(live.fallbacks.length > 0
       ? { fallback: label(`另有 ${String(live.fallbacks.length)} 个兜底`, `${String(live.fallbacks.length)} fallback(s)`) }
       : {}),
+    ...(staleFallbacks > 0 ? { staleFallbacks } : {}),
   }
 }
 
@@ -139,15 +148,21 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   // is the other place that names the configured model, so load the same list
   // once here too. The native channel needs `advisorModels` for its display
   // name; the ACP channel needs the selected agent's catalog instead. Both
-  // reads are cached and a failed read leaves the raw value rather than
-  // retrying on every open (or on another agent's catalog change).
+  // reads are cached in the store, and a failed read keeps the last snapshot
+  // (or "unknown") rather than claiming saved models are stale.
   useEffect(() => {
-    if (live?.channel === 'acp') {
-      if (acpAgentId !== undefined && acpCatalog === undefined) void acp.loadAgentCatalog(acpAgentId)
-      return
-    }
-    if (ui.advisorModels === undefined) void acp.advisor.refreshModels()
-  }, [acp, ui.advisorModels, acpAgentId, acpCatalog, live?.channel])
+    if (live?.channel !== 'acp') return
+    if (acpAgentId !== undefined && acpCatalog === undefined) void acp.loadAgentCatalog(acpAgentId)
+  }, [acp, acpAgentId, acpCatalog, live?.channel])
+
+  // The card is mounted fresh on every open: re-read the native catalog so a
+  // model removed from the host is flagged stale instead of showing a cached
+  // name. This effect deliberately does NOT depend on `ui.advisorModels` —
+  // re-running after the answer would refetch in a loop.
+  useEffect(() => {
+    if (live?.channel !== 'native') return
+    void acp.advisor.refreshModels()
+  }, [acp, live?.channel])
 
   // Move focus into the card once placement has made it visible. jsdom (and
   // the first browser frame) has no placed box yet, so focus lands only after
@@ -252,11 +267,34 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       {summary !== undefined && (
         <div className="ntr-advisor-pop-summary">
           <div className="ntr-advisor-pop-summary-channel">{summary.channel}</div>
-          <div className="ntr-advisor-pop-summary-model">
+          <div className={`ntr-advisor-pop-summary-model${summary.stale === true ? ' is-stale' : ''}`}>
             {summary.model ?? acp.label('模型未配置', 'Model not configured')}
+            {summary.stale === true && acp.label('（已失效）', ' (stale)')}
           </div>
           {summary.fallback !== undefined && (
-            <div className="ntr-advisor-pop-summary-fallback">{summary.fallback}</div>
+            <div className={`ntr-advisor-pop-summary-fallback${summary.staleFallbacks !== undefined ? ' is-stale' : ''}`}>
+              {summary.fallback}
+              {summary.staleFallbacks !== undefined && acp.label(
+                `（${String(summary.staleFallbacks)} 个已失效）`,
+                ` (${String(summary.staleFallbacks)} stale)`,
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {summary?.stale === true && (
+        <div className="ntr-advisor-pop-note is-stale" role="status">
+          {acp.label(
+            '所选模型已失效：宿主已不再提供该模型，请到「顾问设置」重新选择。',
+            'The selected model is stale: the host no longer offers it. Pick another one in Advisor settings.',
+          )}
+        </div>
+      )}
+      {summary?.stale !== true && summary?.staleFallbacks !== undefined && (
+        <div className="ntr-advisor-pop-note is-stale" role="status">
+          {acp.label(
+            '部分兜底模型已失效：宿主已不再提供，请到「顾问设置」调整。',
+            'Some fallback models are stale: the host no longer offers them. Review them in Advisor settings.',
           )}
         </div>
       )}

@@ -143,6 +143,8 @@ export interface PanelFixtureOptions {
   /** Advisor settings in force; absent/null simulates an older host without the endpoint. */
   advisor?: AcpAdvisorSettings | null
   advisorModels?: AcpAdvisorModelOption[]
+  /** Whether the fake `ui/advisor-models` read is complete; default true. */
+  advisorModelsComplete?: boolean
   advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
 }
 
@@ -648,6 +650,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         }
         case 'ui/advisor-models':
           return ok({
+            complete: options.advisorModelsComplete !== false,
             models: options.advisorModels ?? [
               { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4', name: 'DeepSeek V4' },
               { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },

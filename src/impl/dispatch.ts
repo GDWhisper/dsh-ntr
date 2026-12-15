@@ -971,7 +971,7 @@ export async function dispatchRpc(
         return ok({ advisor: manager.advisor?.settings() })
       }
       case 'ui/advisor-models':
-        return ok({ models: (await manager.advisor?.models()) ?? [] })
+        return ok((await manager.advisor?.models()) ?? { models: [], complete: false })
       case 'ui/advisor-model-info': {
         const ref = validateAdvisorModelRef({ provider: body.provider, model: body.model }, 'advisorModel', 'bad_payload')
         return ok({ info: await manager.advisor?.modelInfo(ref.provider, ref.model) })

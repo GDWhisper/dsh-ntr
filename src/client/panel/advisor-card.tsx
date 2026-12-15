@@ -19,6 +19,7 @@ import {
   ADVISOR_MIN_TIMEOUT_MS,
   ADVISOR_MIN_TOOL_CALLS,
   advisorModelKey,
+  advisorModelStale,
 } from '../../protocol.ts'
 import { AdvisorAcpFields } from './advisor-acp-fields.tsx'
 import { SearchableSelect } from './searchable-select.tsx'
@@ -93,14 +94,18 @@ function NumberDraft(props: {
   )
 }
 
-export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
+export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolean }) {
   const { acp, ui } = props
   const advisor = ui.advisor
   const hasAdvisor = advisor !== undefined
+  const active = props.active !== false
   const model = advisor?.model
   useEffect(() => {
-    if (hasAdvisor) void acp.advisor.refreshModels()
-  }, [acp, hasAdvisor])
+    // Re-read the host native catalog whenever the advisor tab is shown so a
+    // model removed from the host is marked stale instead of keeping a cached
+    // name from an earlier visit.
+    if (hasAdvisor && active) void acp.advisor.refreshModels()
+  }, [acp, hasAdvisor, active])
   useEffect(() => {
     if (model !== undefined) void acp.advisor.ensureModelInfo(model.provider, model.model)
   }, [acp, model?.provider, model?.model])
@@ -110,6 +115,21 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
   const models = ui.advisorModels ?? []
   const set = (patch: AcpAdvisorPatch): void => { void acp.advisor.setSettings(patch) }
   const modelInfo = model === undefined ? undefined : ui.advisorModelInfo?.[advisorModelKey(model)]
+  const modelStale = model !== undefined && advisorModelStale(model, ui.advisorModels, ui.advisorModelsComplete)
+  const fallbackStale = advisor.fallbacks.map(ref => advisorModelStale(ref, ui.advisorModels, ui.advisorModelsComplete))
+  const staleSuffix = acp.label('（已失效）', ' (stale)')
+  const staleModelCopy = acp.label(
+    '所选模型已失效：宿主已不再提供该模型，请重新选择；否则审阅可能失败。',
+    'The selected model is stale: the host no longer offers it. Pick another one; reviews may fail otherwise.',
+  )
+  const staleModelDetail = acp.label(
+    '宿主已不再提供该模型，请重新选择。',
+    'The host no longer offers this model; pick another one.',
+  )
+  const staleFallbackCopy = acp.label(
+    '标记为已失效的兜底模型已不在宿主模型目录中，请移除后重新添加。',
+    'Fallback models marked stale are no longer in the host model catalog; remove and re-add them.',
+  )
   const labelOf = (ref: AcpAdvisorModelRef): string => {
     const found = models.find(option => option.provider === ref.provider && option.model === ref.model)
     return found === undefined ? `${ref.provider}/${ref.model}` : optionLabel(found)
@@ -125,7 +145,15 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
   const addOptions = models.filter(option => !usedKeys.has(advisorModelKey({ provider: option.provider, model: option.model })))
   const modelSelectOptions = [
     { id: '', label: acp.label('未选择', 'Not selected') },
-    ...primaryOptions.map(option => ({ id: encodeRef(option), label: option.name, group: optionGroup(option) })),
+    ...primaryOptions.map(option => {
+      const stale = advisorModelStale(option, ui.advisorModels, ui.advisorModelsComplete)
+      return {
+        id: encodeRef(option),
+        label: stale ? `${option.name}${staleSuffix}` : option.name,
+        group: optionGroup(option),
+        ...(stale ? { detail: staleModelDetail } : {}),
+      }
+    }),
   ]
   const fallbackSelectOptions = [
     { id: '', label: acp.label('选择要添加的模型', 'Pick a model to add') },
@@ -207,6 +235,9 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
           <div>
             <div className="dwa-preference-label">{acp.label('顾问模型', 'Advisor model')}</div>
             <div className="dwa-preference-copy">{acp.label('未选择时不审阅；调用不携带任何工具。', 'No review runs until a model is selected; the call carries no tools.')}</div>
+            {modelStale && (
+              <div className="dwa-error" data-advisor-native="stale" role="status">{staleModelCopy}</div>
+            )}
           </div>
           <SearchableSelect
             acp={acp}
@@ -246,14 +277,23 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
             {advisor.fallbacks.length === 0 && (
               <span className="dwa-hint">{acp.label('未设置兜底模型。', 'No fallback models.')}</span>
             )}
-            {advisor.fallbacks.map((ref, index) => (
-              <div key={encodeRef(ref)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{labelOf(ref)}</span>
-                <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === 0} aria-label={acp.label('上移', 'Move up')} onClick={() => moveFallback(index, -1)}>↑</button>
-                <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === advisor.fallbacks.length - 1} aria-label={acp.label('下移', 'Move down')} onClick={() => moveFallback(index, 1)}>↓</button>
-                <button type="button" className="dwa-btn dwa-btn-quiet" aria-label={acp.label('移除', 'Remove')} onClick={() => removeFallback(index)}>✕</button>
-              </div>
-            ))}
+            {advisor.fallbacks.map((ref, index) => {
+              const stale = fallbackStale[index] === true
+              return (
+                <div key={encodeRef(ref)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={stale ? staleFallbackCopy : undefined}>
+                    {labelOf(ref)}
+                    {stale && <span className="dwa-error">{staleSuffix}</span>}
+                  </span>
+                  <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === 0} aria-label={acp.label('上移', 'Move up')} onClick={() => moveFallback(index, -1)}>↑</button>
+                  <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === advisor.fallbacks.length - 1} aria-label={acp.label('下移', 'Move down')} onClick={() => moveFallback(index, 1)}>↓</button>
+                  <button type="button" className="dwa-btn dwa-btn-quiet" aria-label={acp.label('移除', 'Remove')} onClick={() => removeFallback(index)}>✕</button>
+                </div>
+              )
+            })}
+            {advisor.fallbacks.some((_, index) => fallbackStale[index] === true) && (
+              <span className="dwa-error" data-advisor-native="stale-fallback" role="status">{staleFallbackCopy}</span>
+            )}
             {advisor.fallbacks.length < ADVISOR_MAX_FALLBACKS && addOptions.length > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <SearchableSelect

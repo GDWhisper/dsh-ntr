@@ -135,11 +135,16 @@ export class AdvisorService {
 
   async refreshModels(): Promise<void> {
     try {
-      const result = await this.host.call<{ models?: AcpAdvisorModelOption[] }>('ui/advisor-models')
-      this.host.mutate({ advisorModels: Array.isArray(result.models) ? result.models : [] })
-    } catch {
-      this.host.mutate({ advisorModels: [] })
-    }
+      const result = await this.host.call<{ models?: AcpAdvisorModelOption[]; complete?: boolean }>('ui/advisor-models')
+      // Keep `undefined` as "never read": a malformed/older answer is no
+      // evidence that saved models disappeared. A complete empty array is.
+      if (Array.isArray(result.models)) {
+        this.host.mutate({
+          advisorModels: result.models,
+          advisorModelsComplete: result.complete === true,
+        })
+      }
+    } catch { /* keep the last known catalog (or unknown); a failed read must not mark models stale */ }
   }
 
   async ensureModelInfo(provider: string, model: string): Promise<void> {
