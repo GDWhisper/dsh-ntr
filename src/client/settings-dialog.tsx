@@ -21,6 +21,7 @@ import {
   closeAcpSettingsDialog,
   ensureAcpStyle,
   useAcpSettingsDialogOpen,
+  useAcpSettingsDialogPage,
 } from './acp-ui.tsx'
 import type { AcpStore } from './store.ts'
 
@@ -34,6 +35,7 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
   ensureAcpStyle()
   const { acp } = props
   const open = useAcpSettingsDialogOpen()
+  const page = useAcpSettingsDialogPage()
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent): void => {
@@ -65,7 +67,7 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
           </button>
         </div>
         <div className="ntr-acp-dialog-body">
-          <AcpSettingsSection acp={acp} />
+          <AcpSettingsSection acp={acp} initialPage={page} />
         </div>
       </div>
     </div>

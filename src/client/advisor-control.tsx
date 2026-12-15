@@ -40,7 +40,7 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
         data-advisor="unconfigured"
         title={acp.label('未配置顾问，点击前往设置', 'No advisor configured — click to open settings')}
         aria-label={acp.label('顾问（未配置）', 'Advisor (not configured)')}
-        onClick={() => { openAcpSettingsDialog() }}
+        onClick={() => { openAcpSettingsDialog('advisor') }}
       >
         <span className="ntr-advisor-control-dot" aria-hidden="true" />
         {acp.label('顾问', 'Advisor')}

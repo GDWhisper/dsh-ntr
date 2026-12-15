@@ -23,6 +23,7 @@
 import { useEffect, useState } from 'react'
 import { LOG_MAX_ENTRIES } from './store.ts'
 import type { AcpStore } from './store.ts'
+import type { AcpSettingsPage } from './acp-ui.tsx'
 import { AddWizard } from './panel/add-wizard.tsx'
 import { AdvisorCard } from './panel/advisor-card.tsx'
 import { ApprovalDeadlinesCard } from './panel/approval-deadlines-card.tsx'
@@ -37,9 +38,7 @@ import { SkillsMcpPreference } from './skills-mcp-preference.tsx'
 import { SharedMcpPreference } from './shared-mcp-preference.tsx'
 import { SubagentCard } from './panel/subagent-card.tsx'
 
-interface WithStore { acp: AcpStore }
-
-type SettingsPage = 'agents' | 'mcp' | 'skills' | 'add' | 'approvals' | 'processes' | 'subagents' | 'advisor' | 'appearance' | 'logs' | 'diagnostics'
+interface WithStore { acp: AcpStore; initialPage?: AcpSettingsPage }
 
 /**
  * Local wall-clock `HH:MM:SS` for one runtime-log line. Hand-built on purpose:
@@ -57,7 +56,10 @@ export function AcpSettingsSection(props: WithStore) {
   const acp = props.acp
   ensureStyle()
   const ui = useUi(acp)
-  const [page, setPage] = useState<SettingsPage>('agents')
+  const [page, setPage] = useState<AcpSettingsPage>(props.initialPage ?? 'agents')
+  useEffect(() => {
+    if (props.initialPage !== undefined) setPage(props.initialPage)
+  }, [props.initialPage])
   const [addOpen, setAddOpen] = useState(false)
   const [updateOpen, setUpdateOpen] = useState(false)
   // A turn changes the derived default (`lastUsedAgent`), and the host pushes no

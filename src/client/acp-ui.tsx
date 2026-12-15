@@ -503,6 +503,9 @@ export function useAcpMenu(): MenuState | null {
 
 // ---- The NTR settings dialog ----
 
+/** Top-level page of the settings surface; a conversation entry can deep-link one. */
+export type AcpSettingsPage = 'agents' | 'mcp' | 'skills' | 'add' | 'approvals' | 'processes' | 'subagents' | 'advisor' | 'appearance' | 'logs' | 'diagnostics'
+
 /**
  * Open state of the frame-wide NTR settings dialog (`settings-dialog.tsx`).
  *
@@ -513,16 +516,18 @@ export function useAcpMenu(): MenuState | null {
  * uses above.
  */
 let settingsDialogOpen = false
+let settingsDialogPage: AcpSettingsPage = 'agents'
 const settingsDialogListeners = new Set<() => void>()
 
 function emitSettingsDialog(): void {
   for (const listener of [...settingsDialogListeners]) listener()
 }
 
-/** Open the NTR settings dialog (the empty agent roster's way forward). */
-export function openAcpSettingsDialog(): void {
-  if (settingsDialogOpen) return
+/** Open the NTR settings dialog, optionally landing on one page. */
+export function openAcpSettingsDialog(page: AcpSettingsPage = 'agents'): void {
+  if (settingsDialogOpen && settingsDialogPage === page) return
   settingsDialogOpen = true
+  settingsDialogPage = page
   emitSettingsDialog()
 }
 
@@ -530,12 +535,18 @@ export function openAcpSettingsDialog(): void {
 export function closeAcpSettingsDialog(): void {
   if (!settingsDialogOpen) return
   settingsDialogOpen = false
+  settingsDialogPage = 'agents'
   emitSettingsDialog()
 }
 
 /** Current dialog state, for tests and non-React readers. */
 export function acpSettingsDialogIsOpen(): boolean {
   return settingsDialogOpen
+}
+
+/** Current requested page, for tests and non-React readers. */
+export function acpSettingsDialogPage(): AcpSettingsPage {
+  return settingsDialogPage
 }
 
 /** Subscribe to the dialog state (the root overlay entry reads it). */
@@ -546,6 +557,17 @@ export function useAcpSettingsDialogOpen(): boolean {
       return () => { settingsDialogListeners.delete(cb) }
     },
     acpSettingsDialogIsOpen,
+  )
+}
+
+/** Subscribe to the requested page (the dialog hands it to `AcpSettingsSection`). */
+export function useAcpSettingsDialogPage(): AcpSettingsPage {
+  return useSyncExternalStore(
+    cb => {
+      settingsDialogListeners.add(cb)
+      return () => { settingsDialogListeners.delete(cb) }
+    },
+    acpSettingsDialogPage,
   )
 }
 

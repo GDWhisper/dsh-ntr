@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { closeAcpMenu, openAcpMenu } from '../src/client/acp-ui.tsx'
+import { acpSettingsDialogIsOpen, acpSettingsDialogPage, closeAcpMenu, closeAcpSettingsDialog, openAcpMenu } from '../src/client/acp-ui.tsx'
 import type { AcpSessionSnapshot } from '../src/client/acp-ui.tsx'
 import { AcpSessionControls } from '../src/client/session-controls.tsx'
 import { AcpSessionMenu } from '../src/client/session-menu.tsx'
@@ -12,10 +12,11 @@ import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 
 afterEach(() => {
   cleanup()
-  // The open-picker state is module-level (`acp-ui.tsx`), so it outlives a
-  // mounted tree: leaving it open makes the next test's `openAcpMenu` a TOGGLE
-  // that closes the card instead of opening it.
+  // The open-picker and settings-dialog states are module-level (`acp-ui.tsx`),
+  // so they outlive a mounted tree: leaving the picker open makes the next
+  // test's `openAcpMenu` a TOGGLE that closes the card instead of opening it.
   closeAcpMenu()
+  closeAcpSettingsDialog()
 })
 
 /**
@@ -302,5 +303,31 @@ describe('the NTR selector dock owns the advisor switch', () => {
     expect(calls).toContainEqual({ endpoint: 'session/advisor-set', payload: { dshSessionId: 's1', enabled: false } })
     // The native composer control stays absent on NTR conversations (D14).
     expect(document.querySelector('[data-advisor]')).toBeNull()
+  })
+
+  it('leads an unconfigured advisor to the advisor settings tab', async () => {
+    const store = makeStore({
+      autoDefault: AUTO,
+      advisor: { eligible: true, visible: false, enabled: false, configured: false, ntr: true },
+      advisorSettings: { ...DEFAULT_ADVISOR_SETTINGS },
+    })
+    await seed(store)
+    await store.advisor.loadSession('s1')
+    const session = makeSessionHook({ running: false, pendingSubmissions: [], blank: true })
+    const { container } = render(
+      <>
+        <AcpSessionControls acp={store} sessionId="s1" useSession={session.useSession} />
+        <AcpSessionMenu acp={store} sessionId="s1" useSession={session.useSession} />
+      </>,
+    )
+    const anchor = container.querySelector('[data-ntr-selector="model"]') as HTMLElement
+    act(() => { openAcpMenu('s1', 'root', anchor) })
+    expect(rootCells()['顾问']).toBe('未配置')
+    drill('顾问')
+    const configure = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
+      .find(row => row.textContent?.includes('配置顾问')) as HTMLElement
+    act(() => { fireEvent.click(configure) })
+    expect(acpSettingsDialogIsOpen()).toBe(true)
+    expect(acpSettingsDialogPage()).toBe('advisor')
   })
 })

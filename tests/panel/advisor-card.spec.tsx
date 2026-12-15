@@ -4,13 +4,20 @@
  * controls write through ui/advisor-set with optimistic authority, and the log
  * section renders the structured advisor fields.
  */
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { createElement } from 'react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mountPanel, category, click, payloads } from './harness.ts'
+import { createPanelFixture } from '../panel-fixture.ts'
+import { closeAcpSettingsDialog, openAcpSettingsDialog } from '../../src/client/acp-ui.tsx'
+import { AcpSettingsDialog } from '../../src/client/settings-dialog.tsx'
 import { DEFAULT_ADVISOR_SETTINGS } from '../../src/protocol.ts'
 import type { AcpAdvisorSettings } from '../../src/protocol.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  closeAcpSettingsDialog()
+})
 
 const advisor: AcpAdvisorSettings = {
   ...DEFAULT_ADVISOR_SETTINGS,
@@ -103,5 +110,16 @@ describe('advisor settings card', () => {
     expect(row?.textContent).toContain('100→20 tok')
     expect(row?.className).toContain('is-quiet')
     expect(fixture.store.getSnapshot().logUnread).toBe(0)
+  })
+
+  it('opens the in-conversation dialog directly on the advisor tab when deep-linked', async () => {
+    const fixture = createPanelFixture({ advisor })
+    await fixture.ready
+    openAcpSettingsDialog('advisor')
+    render(createElement(AcpSettingsDialog, { acp: fixture.store }))
+    const nav = screen.getByRole('navigation', { name: 'NTR 设置分类' })
+    expect(within(nav).getByRole('button', { name: '顾问', pressed: true })).toBeTruthy()
+    expect(within(nav).getByRole('button', { name: '智能体', pressed: false })).toBeTruthy()
+    expect(screen.getByRole('region', { name: '顾问' })).toBeTruthy()
   })
 })

@@ -21,6 +21,7 @@ import { describe, expect, it } from 'vitest'
 import { agentModeTitle, agentModeVisible, modeGlyphName, modeInForce } from '../src/client/composer-mode.tsx'
 import {
   acpSettingsDialogIsOpen,
+  acpSettingsDialogPage,
   closeAcpSettingsDialog,
   openAcpSettingsDialog,
 } from '../src/client/acp-ui.tsx'
@@ -410,10 +411,15 @@ describe('an empty agent roster keeps the base and offers the settings entry', (
   it('opens and closes the frame-wide settings dialog', () => {
     closeAcpSettingsDialog()
     expect(acpSettingsDialogIsOpen()).toBe(false)
-    openAcpSettingsDialog()
+    openAcpSettingsDialog('advisor')
     expect(acpSettingsDialogIsOpen()).toBe(true)
+    expect(acpSettingsDialogPage()).toBe('advisor')
     closeAcpSettingsDialog()
     expect(acpSettingsDialogIsOpen()).toBe(false)
+    expect(acpSettingsDialogPage()).toBe('agents')
+    openAcpSettingsDialog()
+    expect(acpSettingsDialogPage()).toBe('agents')
+    closeAcpSettingsDialog()
   })
 })
 

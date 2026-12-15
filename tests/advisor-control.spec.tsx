@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AdvisorControl } from '../src/client/advisor-control.tsx'
-import { acpSettingsDialogIsOpen, closeAcpSettingsDialog } from '../src/client/acp-ui.tsx'
+import { acpSettingsDialogIsOpen, acpSettingsDialogPage, closeAcpSettingsDialog } from '../src/client/acp-ui.tsx'
 import type { AcpAdvisorSessionState, AcpAdvisorSettings } from '../src/protocol.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 import { makeStore } from './store/harness.ts'
@@ -54,6 +54,7 @@ describe('AdvisorControl', () => {
     expect(button.getAttribute('data-advisor')).toBe('unconfigured')
     await act(async () => { fireEvent.click(button) })
     expect(acpSettingsDialogIsOpen()).toBe(true)
+    expect(acpSettingsDialogPage()).toBe('advisor')
     expect(localCalls.some(call => call.endpoint === 'session/advisor-set')).toBe(false)
   })
 

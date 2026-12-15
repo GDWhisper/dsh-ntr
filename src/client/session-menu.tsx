@@ -159,7 +159,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
       if (sectionId === 'advisor') {
         if (itemId === OPEN_SETTINGS_ITEM) {
           closeAcpMenu()
-          openAcpSettingsDialog()
+          openAcpSettingsDialog('advisor')
           return
         }
         if (itemId === 'on' || itemId === 'off') await acp.advisor.setSession(sessionId, itemId === 'on')
