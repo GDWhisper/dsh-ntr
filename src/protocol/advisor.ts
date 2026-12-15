@@ -205,6 +205,8 @@ export interface AcpAdvisorSessionState {
   recorded?: boolean
   /** Active channel is fully configured (native model, or ACP agent + model). */
   configured: boolean
+  /** Global master switch (`settings.enabled`); absent on an older host = treated as on. */
+  masterEnabled?: boolean
   /** Present on NTR conversations: the selector dock owns the switch, not the native composer control. */
   ntr?: true
 }
@@ -238,6 +240,22 @@ export function advisorChannelConfigured(
       && typeof acp?.model === 'string' && acp.model !== ''
   }
   return settings.model !== undefined
+}
+
+/** Whether the global master switch is on (live settings win; absent host field = on). */
+export function advisorMasterEnabled(
+  state: Pick<AcpAdvisorSessionState, 'masterEnabled'>,
+  live?: Pick<AcpAdvisorSettings, 'enabled'>,
+): boolean {
+  return live !== undefined ? live.enabled : (state.masterEnabled ?? true)
+}
+
+/** Whether this conversation's own switch is on (explicit record ?? the default). */
+export function advisorSessionEnabled(
+  state: Pick<AcpAdvisorSessionState, 'enabled' | 'recorded'>,
+  live?: Pick<AcpAdvisorSettings, 'nativeDefaultEnabled'>,
+): boolean {
+  return state.recorded === true ? state.enabled : (live?.nativeDefaultEnabled ?? state.enabled)
 }
 
 /**

@@ -42,6 +42,7 @@ export type { AcpAdvisorHost, AdvisorAgentLike, AdvisorLlmChunk, AdvisorLlmLike,
 export type { AdvisorAcpPort } from './bridge/advisor-acp.ts'
 export { commitNtrAdvisorTail, notifyNtrAdvisorToolCompleted, ntrAdvisorMessages, resetNtrAdvisorTail, setNtrAdvisorToolObserver } from './bridge/advisor-ntr.ts'
 export { readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus } from './bridge/advisor-diff.ts'
+export { appendAdvisorSessionRecord, appendAdvisorSessionSwitch, readAdvisorSessionRecord, readAdvisorSessionSwitch } from './bridge/advisor-record.ts'
 export type { AcpDelegateHost, AcpDelegatePolicy, AcpDelegateResult, AcpDelegateExecute, AcpDelegateActivationExecute, AcpDelegateExecContext, AcpDelegateResolved, AcpDelegateRunHandle, AcpDelegateSettlement } from './bridge/delegate-service.ts'
 export { ACP_SUBAGENT_PROVIDER, AcpSubagentProvider, acpDelegateActivationExecute, delegateCwdFence } from './bridge/delegate-provider.ts'
 export type { DelegateSubagentsLike } from './bridge/delegate-provider.ts'

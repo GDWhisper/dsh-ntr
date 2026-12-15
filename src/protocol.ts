@@ -233,7 +233,9 @@ export {
   DEFAULT_ADVISOR_TOOL_CALLS,
   advisorAcpKey,
   advisorChannelConfigured,
+  advisorMasterEnabled,
   advisorModelKey,
+  advisorSessionEnabled,
 } from './protocol/advisor.ts'
 
 export type {

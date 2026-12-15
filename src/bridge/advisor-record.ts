@@ -10,6 +10,9 @@
  */
 
 import type { Session } from '@deepseek-ai/dsh-session'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { pluginStateDir, stateDirExplicit } from './state-paths.ts'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
@@ -21,6 +24,7 @@ export const ADVISOR_RECORD_TYPE = 'plugin:dsh-ntr/advisor' as const
 
 /** The slice of a live host session the record reader/writer touches. */
 export interface AdvisorRecordSessionLike {
+  id?: unknown
   header?: unknown
   seq?: number
   events?: readonly unknown[]
@@ -84,4 +88,101 @@ export async function appendAdvisorSessionRecord(session: unknown, enabled: bool
   } catch {
     return false
   }
+}
+
+const ADVISOR_SESSIONS_FILE = 'advisor-sessions.json'
+const ADVISOR_SESSIONS_VERSION = 1
+
+function advisorSessionsPath(): string | undefined {
+  if (!stateDirExplicit() && (process.env.VITEST !== undefined || process.env.NODE_ENV === 'test')) {
+    return undefined
+  }
+  try {
+    return join(pluginStateDir(), ADVISOR_SESSIONS_FILE)
+  } catch {
+    return undefined
+  }
+}
+
+/** Read the fallback switch map; a missing or malformed file reads as empty. */
+function readStoredSwitches(): Record<string, boolean> {
+  const path = advisorSessionsPath()
+  if (path === undefined || !existsSync(path)) return {}
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf-8')) as unknown
+    const raw = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? ((parsed as { sessions?: unknown }).sessions ?? parsed)
+      : undefined
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const out: Record<string, boolean> = {}
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (key !== '' && typeof value === 'boolean') out[key] = value
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function writeStoredSwitch(sessionId: string, enabled: boolean): boolean {
+  const path = advisorSessionsPath()
+  if (path === undefined) return false
+  try {
+    const sessions = readStoredSwitches()
+    sessions[sessionId] = enabled
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, JSON.stringify({ version: ADVISOR_SESSIONS_VERSION, sessions }, null, 2), 'utf-8')
+    return true
+  } catch {
+    return false
+  }
+}
+
+function sessionIdOf(session: unknown): string | undefined {
+  if (session === null || typeof session !== 'object') return undefined
+  const id = (session as { id?: unknown }).id
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
+function parentSessionIdOf(session: unknown): string | undefined {
+  if (session === null || typeof session !== 'object') return undefined
+  const header = (session as { header?: unknown }).header
+  if (header === null || typeof header !== 'object') return undefined
+  const parent = (header as { parentSession?: unknown }).parentSession
+  return typeof parent === 'string' && parent !== '' ? parent : undefined
+}
+
+/**
+ * Read the newest advisor switch for one session: the session log record
+ * first, then the plugin-side fallback file. `undefined` means no record.
+ *
+ * The fallback exists because `appendPluginRecord` requires the host's exact
+ * Session class; a linked/installed plugin resolves its own copy of
+ * `@deepseek-ai/dsh-session-store`, so a write from the plugin copy throws on
+ * the host's Session instance. Reading records stays pure and works on either.
+ */
+export async function readAdvisorSessionSwitch(session: unknown): Promise<boolean | undefined> {
+  const recorded = await readAdvisorSessionRecord(session as AdvisorRecordSessionLike | undefined)
+  if (recorded !== undefined) return recorded
+  const id = sessionIdOf(session)
+  if (id === undefined) return undefined
+  const stored = readStoredSwitches()
+  if (Object.prototype.hasOwnProperty.call(stored, id)) return stored[id]
+  const parent = parentSessionIdOf(session)
+  if (parent !== undefined && parent !== id && Object.prototype.hasOwnProperty.call(stored, parent)) {
+    return stored[parent]
+  }
+  return undefined
+}
+
+/**
+ * Write one advisor switch: try the host session plugin record first, then
+ * fall back to the plugin-side file when the host API refuses the cross-copy
+ * Session instance (or the package is absent). `false` means neither path took.
+ */
+export async function appendAdvisorSessionSwitch(session: unknown, enabled: boolean): Promise<boolean> {
+  if (await appendAdvisorSessionRecord(session, enabled)) return true
+  const id = sessionIdOf(session)
+  if (id === undefined) return false
+  return writeStoredSwitch(id, enabled)
 }

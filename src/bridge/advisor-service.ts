@@ -35,7 +35,7 @@ import {
 } from '../impl.ts'
 import type { AdvisorMessageLike } from '../impl.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
-import { readAdvisorSessionRecord, appendAdvisorSessionRecord } from './advisor-record.ts'
+import { readAdvisorSessionSwitch, appendAdvisorSessionSwitch } from './advisor-record.ts'
 import { AcpAdvisorAcpRunner, type AdvisorAcpPort } from './advisor-acp.ts'
 import { AcpAdvisorNativeRunner } from './advisor-native.ts'
 import type {
@@ -242,6 +242,7 @@ export class AcpAdvisorService {
       enabled,
       ...(recorded === undefined ? {} : { recorded: true }),
       configured,
+      masterEnabled: settings.enabled,
       ...(kind === 'ntr' ? { ntr: true as const } : {}),
     }
   }
@@ -253,7 +254,7 @@ export class AcpAdvisorService {
     try { session = sessions.get(dshSessionId) as AdvisorSessionLike | undefined } catch { session = undefined }
     if (session === undefined || session === null) throw new AcpError('session_missing', 'acp: session is not live')
     if (this.sessionKind(session) === 'none') throw new AcpError('advisor_unavailable', 'acp: advisor applies only to root conversations')
-    const append = this.host.record?.append ?? appendAdvisorSessionRecord
+    const append = this.host.record?.append ?? appendAdvisorSessionSwitch
     const ok = await append(session, enabled)
     if (!ok) throw new AcpError('persist_failed', 'acp: advisor session switch could not be saved')
     this.records.set(session as object, { loaded: true, value: enabled })
@@ -560,7 +561,7 @@ export class AcpAdvisorService {
     }
     if (entry.loaded) return Promise.resolve(entry.value)
     if (entry.loading === undefined) {
-      const read = this.host.record?.read ?? readAdvisorSessionRecord
+      const read = this.host.record?.read ?? readAdvisorSessionSwitch
       const current = entry
       current.loading = Promise.resolve()
         .then(() => read(session))

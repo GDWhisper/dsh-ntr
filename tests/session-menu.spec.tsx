@@ -330,4 +330,37 @@ describe('the NTR selector dock owns the advisor switch', () => {
     expect(acpSettingsDialogIsOpen()).toBe(true)
     expect(acpSettingsDialogPage()).toBe('advisor')
   })
+
+  it('reads 未启用 while the master switch is off and routes to advisor settings', async () => {
+    const store = makeStore({
+      autoDefault: AUTO,
+      advisor: { eligible: true, visible: false, enabled: true, configured: true, ntr: true, masterEnabled: false },
+      advisorSettings: {
+        ...DEFAULT_ADVISOR_SETTINGS,
+        enabled: false,
+        model: { provider: 'p', model: 'm' },
+        nativeDefaultEnabled: true,
+        showNativeControl: false,
+      },
+    })
+    await seed(store)
+    await store.advisor.loadSession('s1')
+    const session = makeSessionHook({ running: false, pendingSubmissions: [], blank: true })
+    const { container } = render(
+      <>
+        <AcpSessionControls acp={store} sessionId="s1" useSession={session.useSession} />
+        <AcpSessionMenu acp={store} sessionId="s1" useSession={session.useSession} />
+      </>,
+    )
+    const anchor = container.querySelector('[data-ntr-selector="model"]') as HTMLElement
+    act(() => { openAcpMenu('s1', 'root', anchor) })
+    expect(rootCells()['顾问']).toBe('未启用')
+    drill('顾问')
+    const settingsRow = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
+      .find(row => row.textContent?.includes('前往设置启用顾问')) as HTMLElement
+    expect(settingsRow).toBeDefined()
+    act(() => { fireEvent.click(settingsRow) })
+    expect(acpSettingsDialogIsOpen()).toBe(true)
+    expect(acpSettingsDialogPage()).toBe('advisor')
+  })
 })

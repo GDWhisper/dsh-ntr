@@ -327,7 +327,7 @@ describe('the NTR selector exposes the advisor switch', () => {
 
   it('shows the advisor cell for NTR sessions only, following live settings', () => {
     const off = advisorSelectorView(ntrState, live)
-    expect(off).toEqual({ show: true, enabled: false, configured: true })
+    expect(off).toEqual({ show: true, enabled: false, configured: true, masterEnabled: true })
     const offSelector = selectorView({
       acp, route: emptyRoute, agents: [], agentListed: false, rosterLoaded: true, extras: [], advisor: off,
     })
@@ -340,7 +340,7 @@ describe('the NTR selector exposes the advisor switch', () => {
     })
     expect(onSelector.cells.find(cell => cell.kind === 'advisor')).toMatchObject({ value: '开' })
     const unconfigured = advisorSelectorView(ntrState, { ...live, model: undefined })
-    expect(unconfigured).toEqual({ show: true, enabled: false, configured: false })
+    expect(unconfigured).toEqual({ show: true, enabled: false, configured: false, masterEnabled: true })
     const unconfiguredSelector = selectorView({
       acp, route: emptyRoute, agents: [], agentListed: false, rosterLoaded: true, extras: [], advisor: unconfigured,
     })
@@ -348,21 +348,32 @@ describe('the NTR selector exposes the advisor switch', () => {
     // Both advisor channels serve NTR conversations: a complete ACP selection
     // is configured, a partial one is not.
     expect(advisorSelectorView(ntrState, { ...live, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } }))
-      .toEqual({ show: true, enabled: false, configured: true })
+      .toEqual({ show: true, enabled: false, configured: true, masterEnabled: true })
     expect(advisorSelectorView(ntrState, { ...live, channel: 'acp', acp: { agentId: 'cb' } }))
-      .toEqual({ show: true, enabled: false, configured: false })
+      .toEqual({ show: true, enabled: false, configured: false, masterEnabled: true })
+    // The global master switch off turns a configured cell into 未启用 instead
+    // of claiming the conversation is on.
+    const disabled = advisorSelectorView({ ...ntrState, enabled: true }, { ...live, enabled: false, nativeDefaultEnabled: true })
+    expect(disabled).toEqual({ show: true, enabled: true, configured: true, masterEnabled: false })
+    const disabledSelector = selectorView({
+      acp, route: emptyRoute, agents: [], agentListed: false, rosterLoaded: true, extras: [], advisor: disabled,
+    })
+    expect(disabledSelector.cells.find(cell => cell.kind === 'advisor')).toMatchObject({ value: '未启用' })
   })
 
   it('builds the advisor pane with On/Off or a settings lead when unconfigured', () => {
     const route = describeRoute([], undefined, undefined)
     const configured = menuFor('advisor', { acp, agents: [], route, advisor: { enabled: true, configured: true } })
     expect(configured.title).toBe('顾问')
-    expect(configured.sections[0]?.items.map(item => [item.id, item.active === true])).toEqual([
+    expect(configured.sections[0]?.items.slice(0, 2).map(item => [item.id, item.active === true])).toEqual([
       ['on', true],
       ['off', false],
     ])
+    expect(configured.sections[0]?.items[2]).toMatchObject({ id: OPEN_SETTINGS_ITEM, pinned: true })
     const missing = menuFor('advisor', { acp, agents: [], route, advisor: { enabled: false, configured: false } })
     expect(missing.sections[0]?.items[0]).toMatchObject({ id: OPEN_SETTINGS_ITEM, label: '配置顾问' })
+    const masterOff = menuFor('advisor', { acp, agents: [], route, advisor: { enabled: true, configured: true, masterEnabled: false } })
+    expect(masterOff.sections[0]?.items[0]).toMatchObject({ id: OPEN_SETTINGS_ITEM, label: '前往设置启用顾问' })
   })
 
   it('keeps native conversations off the NTR advisor cell', () => {

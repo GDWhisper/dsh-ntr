@@ -8,7 +8,7 @@
  */
 
 import { useEffect } from 'react'
-import { advisorChannelConfigured } from '../protocol.ts'
+import { advisorChannelConfigured, advisorMasterEnabled, advisorSessionEnabled } from '../protocol.ts'
 import { openAcpSettingsDialog, useUi } from './acp-ui.tsx'
 import type { AcpStore } from './store.ts'
 
@@ -31,7 +31,6 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
   const visible = live !== undefined ? live.showNativeControl : state.visible
   if (!visible) return null
   const configured = live !== undefined ? advisorChannelConfigured(live) : state.configured
-  const enabled = state.recorded === true ? state.enabled : (live?.nativeDefaultEnabled ?? state.enabled)
   if (!configured) {
     return (
       <button
@@ -47,7 +46,22 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
       </button>
     )
   }
-  const on = enabled
+  if (!advisorMasterEnabled(state, live)) {
+    return (
+      <button
+        type="button"
+        className="ntr-advisor-control"
+        data-advisor="disabled"
+        title={acp.label('顾问总开关已关闭，点击前往设置开启', 'Advisor is switched off globally — click to open settings')}
+        onClick={() => { openAcpSettingsDialog('advisor') }}
+      >
+        <span className="ntr-advisor-control-dot" aria-hidden="true" />
+        {acp.label('顾问', 'Advisor')}
+        <span className="ntr-advisor-control-state">{acp.label('未启用', 'Off')}</span>
+      </button>
+    )
+  }
+  const on = advisorSessionEnabled(state, live)
   return (
     <button
       type="button"

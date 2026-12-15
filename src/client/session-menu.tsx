@@ -118,7 +118,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
         ...choice === undefined ? {} : { choice },
         ...probing ? { probing: true } : {},
         ...menuError === undefined ? {} : { error: menuError },
-        ...advisor.show ? { advisor: { enabled: advisor.enabled, configured: advisor.configured } } : {},
+        ...advisor.show ? { advisor: { enabled: advisor.enabled, configured: advisor.configured, masterEnabled: advisor.masterEnabled } } : {},
       })
     } catch (error) {
       return {

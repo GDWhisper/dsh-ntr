@@ -8,6 +8,7 @@ import { AcpAdvisorService } from '../src/bridge.ts'
 import type { AcpAdvisorHost, AdvisorAgentLike, AdvisorLlmChunk, AdvisorLlmLike, AdvisorSessionLike } from '../src/bridge.ts'
 import { EventHub, advisorSystemPrompt, advisorReviewNote, buildAdvisorRelayText } from '../src/impl.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
+import { isolateStateDir } from './state-dir.ts'
 import type { AcpAdvisorCallLog, AcpAdvisorSettings, AcpEvent } from '../src/protocol.ts'
 
 interface FakeSession extends AdvisorSessionLike {
@@ -547,7 +548,7 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
     const sessions = new Map<string, unknown>([['s1', session]])
     const harness = makeHarness({ llm: makeLlm({ behaviors: {} }).llm, sessions })
     const state = await harness.service.sessionState('s1')
-    expect(state).toEqual({ eligible: true, visible: true, enabled: true, configured: true })
+    expect(state).toEqual({ eligible: true, visible: true, enabled: true, configured: true, masterEnabled: true })
     const next = await harness.service.setSession('s1', false)
     expect(harness.records).toEqual([false])
     expect(next?.enabled).toBe(false)
@@ -556,6 +557,28 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
     const subagent = makeSession({ origin: 'subagent' })
     sessions.set('s2', subagent)
     await expect(harness.service.setSession('s2', true)).rejects.toMatchObject({ code: 'advisor_unavailable' })
+  })
+
+  it('falls back to the plugin state file when the host session log rejects a plugin record', async () => {
+    const restore = isolateStateDir()
+    try {
+      const session = { ...makeSession(), id: 'session-fallback' }
+      const sessions = new Map<string, unknown>([['session-fallback', session]])
+      const hub = new EventHub()
+      const service = new AcpAdvisorService({
+        hub,
+        settings: () => ({ ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'p1', model: 'm1' } }),
+        getLlm: () => undefined,
+        onEvent: () => () => {},
+        sessions: () => ({ get: (id: unknown) => sessions.get(String(id)) }),
+      })
+      expect(await service.sessionState('session-fallback')).toMatchObject({ enabled: true, masterEnabled: true })
+      const next = await service.setSession('session-fallback', false)
+      expect(next).toMatchObject({ enabled: false, recorded: true })
+      expect(await service.sessionState('session-fallback')).toMatchObject({ enabled: false, recorded: true })
+    } finally {
+      restore()
+    }
   })
 
   it('lists native models and resolves effort metadata', async () => {

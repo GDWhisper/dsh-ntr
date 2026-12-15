@@ -194,7 +194,7 @@
 
 ### D24 会话级顾问开关的存储与继承
 
-每个会话持久化的只有「本会话是否启用顾问」一个布尔值，存为会话插件记录（`appendPluginRecord` / `pluginRecordOf`，`PluginRecordMap` 增补 `plugin:dsh-ntr/advisor`），fork / resume 自动继承，读不到就按设置页默认值。模型、兜底列表等全局设置落 `agents.json` 的新顶层键 `advisor`（与 `approvalDeadlines` / `idleRelease` 同级，硬约束 28：一切运行时落盘只在 `~/.dsh/dsh-ntr/`）；D18 的锁定游标只活在内存，会话结束即弃。
+每个会话持久化的只有「本会话是否启用顾问」一个布尔值，存为会话插件记录（`appendPluginRecord` / `pluginRecordOf`，`PluginRecordMap` 增补 `plugin:dsh-ntr/advisor`），fork / resume 自动继承，读不到就按设置页默认值；宿主跨包副本调用 `appendPluginRecord` 失败时回落插件状态目录的 `advisor-sessions.json`（详见 [AGENTS/state.md](../../AGENTS/state.md)），fork 经 `header.parentSession` 继承。模型、兜底列表等全局设置落 `agents.json` 的新顶层键 `advisor`（与 `approvalDeadlines` / `idleRelease` 同级，硬约束 28：一切运行时落盘只在 `~/.dsh/dsh-ntr/`）；D18 的锁定游标只活在内存，会话结束即弃。
 
 ### 2.1 前两格实施口径（规则缺口已钉死）
 

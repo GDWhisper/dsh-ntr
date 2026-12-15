@@ -3,7 +3,8 @@
  * session that cannot take appends degrade to "no record".
  */
 import { describe, expect, it } from 'vitest'
-import { appendAdvisorSessionRecord, readAdvisorSessionRecord } from '../src/bridge/advisor-record.ts'
+import { appendAdvisorSessionRecord, appendAdvisorSessionSwitch, readAdvisorSessionRecord, readAdvisorSessionSwitch } from '../src/bridge/advisor-record.ts'
+import { isolateStateDir } from './state-dir.ts'
 
 function recordEvent(enabled: boolean, seq = 0): Record<string, unknown> {
   return { type: 'plugin:dsh-ntr/advisor', seq, time: 1, ignorable: true, data: { enabled } }
@@ -28,5 +29,32 @@ describe('advisor session plugin record', () => {
   it('reports a failed append without throwing', async () => {
     expect(await appendAdvisorSessionRecord(undefined, true)).toBe(false)
     expect(await appendAdvisorSessionRecord({}, true)).toBe(false)
+  })
+
+  it('falls back to the plugin state file when the host log cannot take a record', async () => {
+    const restore = isolateStateDir()
+    try {
+      const session = { id: 'session-1', header: { isSeeded: false }, snapshotEvents: () => [] }
+      // Not a host Session class instance: appendPluginRecord rejects it, the
+      // file fallback persists the switch instead.
+      expect(await appendAdvisorSessionSwitch(session, false)).toBe(true)
+      expect(await readAdvisorSessionSwitch(session)).toBe(false)
+      expect(await appendAdvisorSessionSwitch(session, true)).toBe(true)
+      expect(await readAdvisorSessionSwitch(session)).toBe(true)
+      // A fork inherits the parent's switch when it has no record of its own.
+      const child = { id: 'session-2', header: { parentSession: 'session-1' }, snapshotEvents: () => [] }
+      expect(await readAdvisorSessionSwitch(child)).toBe(true)
+      // An explicit log record wins over the fallback file.
+      const logged = {
+        id: 'session-1',
+        header: {},
+        snapshotEvents: () => [recordEvent(false, 0)],
+      }
+      expect(await readAdvisorSessionSwitch(logged)).toBe(false)
+      // A session without an id cannot use the file fallback.
+      expect(await readAdvisorSessionSwitch({ snapshotEvents: () => [] })).toBeUndefined()
+    } finally {
+      restore()
+    }
   })
 })

@@ -72,6 +72,35 @@ describe('AdvisorControl', () => {
     expect(screen.getByRole('button', { name: /顾问/ }).textContent).toContain('关')
   })
 
+  it('shows 未启用 and leads to settings while the master switch is off', async () => {
+    const settings: AcpAdvisorSettings = {
+      ...DEFAULT_ADVISOR_SETTINGS,
+      enabled: false,
+      model: { provider: 'p', model: 'm' },
+      nativeDefaultEnabled: true,
+    }
+    const localCalls: Array<{ endpoint: string; payload: unknown }> = []
+    const { store } = makeStore(async (endpoint, payload) => {
+      localCalls.push({ endpoint, payload })
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: settings } }
+      if (endpoint === 'session/advisor') {
+        return { ok: true, value: { advisor: { eligible: true, visible: true, enabled: true, configured: true, masterEnabled: false } } }
+      }
+      return { ok: true, value: {} }
+    })
+    await act(async () => { await store.advisor.refresh() })
+    render(<AdvisorControl acp={store} sessionId="chat-1" />)
+    await act(async () => { await store.advisor.loadSession('chat-1') })
+    const button = screen.getByRole('button', { name: /顾问/ })
+    expect(button.getAttribute('data-advisor')).toBe('disabled')
+    expect(button.textContent).toContain('未启用')
+    expect(button.getAttribute('aria-pressed')).toBeNull()
+    await act(async () => { fireEvent.click(button) })
+    expect(acpSettingsDialogIsOpen()).toBe(true)
+    expect(acpSettingsDialogPage()).toBe('advisor')
+    expect(localCalls.some(call => call.endpoint === 'session/advisor-set')).toBe(false)
+  })
+
   it('derives visibility, configured and default state from live settings changes', async () => {
     let settings: AcpAdvisorSettings = {
       ...DEFAULT_ADVISOR_SETTINGS,
