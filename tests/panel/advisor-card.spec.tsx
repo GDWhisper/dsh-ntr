@@ -54,16 +54,16 @@ describe('advisor settings card', () => {
     expect(search).toBeTruthy()
     fireEvent.change(search, { target: { value: 'flash' } })
     expect(screen.getAllByRole('menuitemradio').map(row => row.textContent))
-      .toEqual(['DeepSeek V4 Flash (deepseek/deepseek-v4-flash)'])
+      .toEqual(['DeepSeek V4 Flash'])
     fireEvent.change(search, { target: { value: 'zzz' } })
     expect(screen.getByText('没有匹配项')).toBeTruthy()
     fireEvent.change(search, { target: { value: '' } })
-    await click(screen.getByRole('menuitemradio', { name: 'DeepSeek V4 (deepseek/deepseek-v4)' }))
+    await click(screen.getByRole('menuitemradio', { name: 'DeepSeek V4' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ model: { provider: 'deepseek', model: 'deepseek-v4' } })
     expect(fixture.store.getSnapshot().advisor?.model).toEqual({ provider: 'deepseek', model: 'deepseek-v4' })
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(within(section).getByRole('button', { name: /^顾问模型/ }).textContent)
-      .toContain('DeepSeek V4 (deepseek/deepseek-v4)')
+      .toContain('DeepSeek V4')
 
     // Effort select appears from resolved model metadata.
     await act(async () => { await fixture.store.advisor.ensureModelInfo('deepseek', 'deepseek-v4') })
@@ -76,9 +76,9 @@ describe('advisor settings card', () => {
     const addButton = within(section).getByRole('button', { name: /^添加兜底模型/ })
     expect(addButton.textContent).toContain('选择要添加的模型')
     await click(addButton)
-    await click(screen.getByRole('menuitemradio', { name: 'DeepSeek V4 Flash (deepseek/deepseek-v4-flash)' }))
+    await click(screen.getByRole('menuitemradio', { name: 'DeepSeek V4 Flash' }))
     expect(within(section).getByRole('button', { name: /^添加兜底模型/ }).textContent)
-      .toContain('DeepSeek V4 Flash (deepseek/deepseek-v4-flash)')
+      .toContain('DeepSeek V4 Flash')
     await click(within(section).getByRole('button', { name: '添加' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ fallbacks: [{ provider: 'deepseek', model: 'deepseek-v4-flash' }] })
     await click(within(section).getByRole('button', { name: '移除' }))
@@ -111,6 +111,33 @@ describe('advisor settings card', () => {
     const deliveryGroup = within(section).getByRole('group', { name: '交付前审阅' })
     await click(within(deliveryGroup).getByRole('button', { name: '关闭' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ deliveryReview: false })
+  })
+
+  it('groups advisor models by provider and searches provider names', async () => {
+    const fixture = await mountPanel({
+      advisor,
+      advisorModels: [
+        { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4', name: 'DeepSeek V4' },
+        { provider: 'ant', providerName: 'Anthropic', model: 'claude-sonnet-4', name: 'Claude Sonnet 4' },
+        { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
+      ],
+    })
+    stubPopupGeometry()
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    await click(within(section).getByRole('button', { name: /^顾问模型/ }))
+    const menu = screen.getByRole('menu', { name: '顾问模型' })
+    const groups = within(menu).getAllByRole('group')
+    expect(groups.map(group => group.getAttribute('aria-label'))).toEqual(['DeepSeek', 'Anthropic'])
+    expect(within(groups[0]).getAllByRole('menuitemradio').map(row => row.textContent))
+      .toEqual(['DeepSeek V4', 'DeepSeek V4 Flash'])
+    expect(within(groups[1]).getAllByRole('menuitemradio').map(row => row.textContent))
+      .toEqual(['Claude Sonnet 4'])
+    // Searching the provider's display name keeps only that provider's group.
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索菜单项' }), { target: { value: 'anthropic' } })
+    expect(within(menu).getAllByRole('menuitemradio').map(row => row.textContent))
+      .toEqual(['Claude Sonnet 4'])
+    expect(within(menu).queryByRole('group', { name: 'DeepSeek' })).toBeNull()
   })
 
   it('clears the advisor model through the searchable picker', async () => {

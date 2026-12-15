@@ -12,12 +12,14 @@ import type { ReactNode } from 'react'
 import type { AcpStore } from '../store.ts'
 import { AcpMenu } from '../acp-menu.tsx'
 import { ensureAcpStyle } from '../acp-ui.tsx'
-import type { AcpMenuItem } from '../acp-ui.tsx'
+import type { AcpMenuItem, AcpMenuSection } from '../acp-ui.tsx'
 
 export interface SearchableSelectOption {
   id: string
   label: string
   detail?: string
+  /** Group heading (provider / agent name); options keep their first-seen group order. */
+  group?: string
 }
 
 export interface SearchableSelectProps {
@@ -42,19 +44,37 @@ export function SearchableSelect(props: SearchableSelectProps): ReactNode {
   // The empty-id row is the "clear / not selected" action: pinned to the
   // footer so it never matches the search or becomes Enter's first pick, and
   // omitted while already empty (the trigger already reads as unselected).
-  const menuItems: AcpMenuItem[] = []
+  const sections: AcpMenuSection[] = []
+  const grouped = new Map<string, AcpMenuItem[]>()
+  const order: Array<{ key: string; title?: string }> = []
+  let clear: AcpMenuItem | undefined
   for (const option of options) {
     if (option.id === '') {
-      if (option.id !== value) menuItems.push({ id: option.id, label: option.label, pinned: true })
+      if (option.id !== value) clear = { id: option.id, label: option.label, pinned: true }
       continue
     }
-    menuItems.push({
+    const key = option.group ?? ''
+    let items = grouped.get(key)
+    if (items === undefined) {
+      items = []
+      grouped.set(key, items)
+      order.push({ key, ...(key === '' ? {} : { title: key }) })
+    }
+    items.push({
       id: option.id,
       label: option.label,
       ...(option.detail === undefined ? {} : { detail: option.detail }),
       active: option.id === value,
     })
   }
+  order.forEach((entry, index) => {
+    sections.push({
+      id: `group-${String(index)}`,
+      ...(entry.title === undefined ? {} : { title: entry.title }),
+      items: grouped.get(entry.key) ?? [],
+    })
+  })
+  if (clear !== undefined) sections.push({ id: 'clear', items: [clear] })
   return (
     <>
       <button
@@ -76,10 +96,7 @@ export function SearchableSelect(props: SearchableSelectProps): ReactNode {
         <AcpMenu
           model={{
             title: label,
-            sections: [{
-              id: 'value',
-              items: menuItems,
-            }],
+            sections,
           }}
           anchor={anchor}
           searchable

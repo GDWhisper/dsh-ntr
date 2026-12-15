@@ -145,6 +145,8 @@ export type AcpAdvisorSetPayload = AcpAdvisorPatch
 /** One native model the advisor settings page can select. */
 export interface AcpAdvisorModelOption {
   provider: string
+  /** Provider display name from `llm.listProviders()`; grouping falls back to `provider`. */
+  providerName?: string
   model: string
   name: string
 }

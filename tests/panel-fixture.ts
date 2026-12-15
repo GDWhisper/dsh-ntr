@@ -649,8 +649,8 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         case 'ui/advisor-models':
           return ok({
             models: options.advisorModels ?? [
-              { provider: 'deepseek', model: 'deepseek-v4', name: 'DeepSeek V4' },
-              { provider: 'deepseek', model: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
+              { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4', name: 'DeepSeek V4' },
+              { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
             ],
           })
         case 'ui/advisor-model-info': {

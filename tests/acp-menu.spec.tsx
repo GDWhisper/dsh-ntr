@@ -88,6 +88,10 @@ describe('filterMenuSections', () => {
     expect(filterMenuSections([first, second], 'needle')[0]?.items.map(item => item.id)).toEqual(['needle-id'])
     expect(filterMenuSections([first, second], 'alpha 2')[0]?.items.map(item => item.id)).toEqual(['a-2'])
     expect(filterMenuSections([first, second], 'zzz')).toHaveLength(0)
+    // A section-title match keeps every row of that group.
+    const byTitle = filterMenuSections([first, second], 'first')
+    expect(byTitle).toHaveLength(1)
+    expect(byTitle[0]?.items.map(item => item.id)).toEqual(['a-0', 'a-1', 'a-2'])
   })
 
   it('leaves pinned rows out of matching and returns the list unchanged for a blank query', () => {

@@ -107,7 +107,8 @@ export function filterMenuSections(
   if (needle === '') return sections
   const kept: AcpMenuSection[] = []
   for (const section of sections) {
-    const items = section.items.filter(item => item.pinned === true || matches(item, needle))
+    const sectionMatches = section.title !== undefined && section.title.toLowerCase().includes(needle)
+    const items = section.items.filter(item => item.pinned === true || sectionMatches || matches(item, needle))
     if (items.length === 0) continue
     kept.push({ ...section, items })
   }

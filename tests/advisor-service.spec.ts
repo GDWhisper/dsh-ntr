@@ -565,8 +565,8 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
     })
     const harness = makeHarness({ llm })
     expect(await harness.service.models()).toEqual([
-      { provider: 'p1', model: 'm1', name: 'Model One' },
-      { provider: 'p1', model: 'm2', name: 'Model Two' },
+      { provider: 'p1', providerName: 'Provider One', model: 'm1', name: 'Model One' },
+      { provider: 'p1', providerName: 'Provider One', model: 'm2', name: 'Model Two' },
     ])
     expect(await harness.service.modelInfo('p1', 'm1')).toEqual({
       efforts: ['low', 'high'],

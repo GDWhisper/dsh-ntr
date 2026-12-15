@@ -31,6 +31,10 @@ function optionLabel(option: AcpAdvisorModelOption): string {
   return `${option.name} (${option.provider}/${option.model})`
 }
 
+function optionGroup(option: AcpAdvisorModelOption): string {
+  return option.providerName ?? option.provider
+}
+
 function OnOff(props: { acp: AcpStore; value: boolean; label: string; onChange: (value: boolean) => void }) {
   const { acp, value, label, onChange } = props
   return (
@@ -121,11 +125,11 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
   const addOptions = models.filter(option => !usedKeys.has(advisorModelKey({ provider: option.provider, model: option.model })))
   const modelSelectOptions = [
     { id: '', label: acp.label('未选择', 'Not selected') },
-    ...primaryOptions.map(option => ({ id: encodeRef(option), label: optionLabel(option) })),
+    ...primaryOptions.map(option => ({ id: encodeRef(option), label: option.name, group: optionGroup(option) })),
   ]
   const fallbackSelectOptions = [
     { id: '', label: acp.label('选择要添加的模型', 'Pick a model to add') },
-    ...addOptions.map(option => ({ id: encodeRef(option), label: optionLabel(option) })),
+    ...addOptions.map(option => ({ id: encodeRef(option), label: option.name, group: optionGroup(option) })),
   ]
   const efforts = modelInfo?.efforts ?? []
   const effortValue = advisor.reasoningEffort ?? ''

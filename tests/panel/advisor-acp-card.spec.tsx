@@ -61,8 +61,8 @@ describe('advisor settings card — ACP channel', () => {
 
     // Ordered (agent, model) fallback list.
     await click(within(section).getByRole('button', { name: /^添加 ACP 兜底顾问/ }))
-    expect(screen.getByRole('menuitemradio', { name: 'pi · GPT-5' })).toBeTruthy()
-    await click(screen.getByRole('menuitemradio', { name: 'pi · GPT-5' }))
+    expect(screen.getByRole('menuitemradio', { name: 'GPT-5' })).toBeTruthy()
+    await click(screen.getByRole('menuitemradio', { name: 'GPT-5' }))
     await click(within(section).getByRole('button', { name: '添加' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ acpFallbacks: [{ agentId: 'pi', model: 'gpt-5' }] })
     expect(fixture.store.getSnapshot().advisor?.acpFallbacks).toEqual([{ agentId: 'pi', model: 'gpt-5' }])

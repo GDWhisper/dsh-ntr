@@ -186,13 +186,19 @@ export class AcpAdvisorService {
     try { providers = llm.listProviders() ?? [] } catch { providers = [] }
     for (const provider of providers) {
       const providerId = typeof provider?.id === 'string' ? provider.id : ''
+      const providerName = typeof provider?.name === 'string' && provider.name !== '' ? provider.name : undefined
       // Native model channel only; ACP models come from `agent/catalog`.
       if (providerId === '' || providerId === 'acp') continue
       try {
         const models = await llm.listModels(providerId)
         for (const model of models) {
           if (typeof model?.id === 'string' && model.id !== '') {
-            out.push({ provider: providerId, model: model.id, name: typeof model.name === 'string' && model.name !== '' ? model.name : model.id })
+            out.push({
+              provider: providerId,
+              ...(providerName === undefined ? {} : { providerName }),
+              model: model.id,
+              name: typeof model.name === 'string' && model.name !== '' ? model.name : model.id,
+            })
           }
         }
       } catch { /* one broken provider must not hide the rest */ }

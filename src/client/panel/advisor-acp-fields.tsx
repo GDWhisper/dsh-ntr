@@ -78,18 +78,29 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
     { id: '', label: acp.label('未选择', 'Not selected') },
     ...(agentId === undefined
       ? []
-      : modelOptions.map(choice => ({ id: encodePair(agentId, choice.model), label: choice.label }))),
+      : modelOptions.map(choice => ({
+        id: encodePair(agentId, choice.model),
+        label: choice.label,
+        group: selectedAgent === undefined ? agentId : selectedAgent.title ?? selectedAgent.id,
+      }))),
   ]
   const efforts = effortIdsOf(catalog, model)
   const effortValue = advisor.reasoningEffort ?? ''
   const effortChoices = effortValue !== '' && !efforts.includes(effortValue) ? [...efforts, effortValue] : [...efforts]
 
-  const allPairs: Array<{ agentId: string; model: string; label: string }> = []
+  const allPairs: Array<{ agentId: string; model: string; label: string; modelLabel: string; group: string }> = []
   for (const agent of agents) {
     const agentCatalog = ui.seatCatalogs[agent.id]
     if (agentCatalog?.probed !== true) continue
+    const group = agent.title ?? agent.id
     for (const choice of variantChoices(agentCatalog)) {
-      allPairs.push({ agentId: agent.id, model: choice.model, label: `${agent.title ?? agent.id} · ${choice.label}` })
+      allPairs.push({
+        agentId: agent.id,
+        model: choice.model,
+        label: `${group} · ${choice.label}`,
+        modelLabel: choice.label,
+        group,
+      })
     }
   }
   const labelOf = (ref: AcpAdvisorAcpRef): string => {
@@ -103,7 +114,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   const addOptions = allPairs.filter(pair => !usedKeys.has(pairKey(pair.agentId, pair.model)))
   const fallbackSelectOptions = [
     { id: '', label: acp.label('选择要添加的 agent 与模型', 'Pick an agent and model to add') },
-    ...addOptions.map(pair => ({ id: encodePair(pair.agentId, pair.model), label: pair.label })),
+    ...addOptions.map(pair => ({ id: encodePair(pair.agentId, pair.model), label: pair.modelLabel, group: pair.group })),
   ]
 
   const changeAgent = (nextAgent: string): void => {
