@@ -2,7 +2,7 @@
 // fixture store and drive it the way a keyboard user would.
 import { createElement } from 'react'
 import { act, fireEvent, isInaccessible, render, screen, within } from '@testing-library/react'
-import { expect } from 'vitest'
+import { expect, vi } from 'vitest'
 import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import { AcpStore, type RpcCall } from '../../src/client/store.ts'
 import type { AcpAgentDef, AcpDelegateSettings, AgentProbeModelsResult, DelegateSetPayload } from '../../src/protocol.ts'
@@ -13,6 +13,16 @@ export async function mountPanel(options: PanelFixtureOptions = {}): Promise<Pan
   await fixture.ready
   render(createElement(AcpSettingsSection, { acp: fixture.store }))
   return fixture
+}
+
+/** jsdom has no layout: give triggers and portaled menus real boxes for placement. */
+export function stubPopupGeometry(): void {
+  const box = (width: number, height: number, top: number): DOMRect => ({
+    width, height, top, left: 0, right: width, bottom: top + height, x: 0, y: top, toJSON: () => ({}),
+  }) as DOMRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('ntr-nselect-menu') ? box(240, 320, 200) : box(120, 28, 300)
+  })
 }
 
 export async function click(element: HTMLElement): Promise<void> {

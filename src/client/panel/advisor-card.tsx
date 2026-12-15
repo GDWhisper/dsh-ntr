@@ -21,6 +21,7 @@ import {
   advisorModelKey,
 } from '../../protocol.ts'
 import { AdvisorAcpFields } from './advisor-acp-fields.tsx'
+import { SearchableSelect } from './searchable-select.tsx'
 
 function encodeRef(ref: AcpAdvisorModelRef): string {
   return JSON.stringify([ref.provider, ref.model])
@@ -118,6 +119,14 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
     ...advisor.fallbacks.map(ref => advisorModelKey(ref)),
   ])
   const addOptions = models.filter(option => !usedKeys.has(advisorModelKey({ provider: option.provider, model: option.model })))
+  const modelSelectOptions = [
+    { id: '', label: acp.label('未选择', 'Not selected') },
+    ...primaryOptions.map(option => ({ id: encodeRef(option), label: optionLabel(option) })),
+  ]
+  const fallbackSelectOptions = [
+    { id: '', label: acp.label('选择要添加的模型', 'Pick a model to add') },
+    ...addOptions.map(option => ({ id: encodeRef(option), label: optionLabel(option) })),
+  ]
   const efforts = modelInfo?.efforts ?? []
   const effortValue = advisor.reasoningEffort ?? ''
   const effortChoices = effortValue !== '' && !efforts.includes(effortValue) ? [...efforts, effortValue] : [...efforts]
@@ -139,6 +148,11 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
     if (picked === undefined) return
     set({ fallbacks: [...advisor.fallbacks.map(ref => ({ ...ref })), { provider: picked.provider, model: picked.model }] })
     setFallbackPick('')
+  }
+  const pickModel = (raw: string): void => {
+    if (raw === '') { set({ model: null }); return }
+    const picked = primaryOptions.find(option => encodeRef(option) === raw)
+    if (picked !== undefined) set({ model: { provider: picked.provider, model: picked.model } })
   }
 
   return (
@@ -190,24 +204,13 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
             <div className="dwa-preference-label">{acp.label('顾问模型', 'Advisor model')}</div>
             <div className="dwa-preference-copy">{acp.label('未选择时不审阅；调用不携带任何工具。', 'No review runs until a model is selected; the call carries no tools.')}</div>
           </div>
-          <select
-            className="dwa-select"
-            aria-label={acp.label('顾问模型', 'Advisor model')}
+          <SearchableSelect
+            acp={acp}
+            label={acp.label('顾问模型', 'Advisor model')}
             value={model === undefined ? '' : encodeRef(model)}
-            onChange={event => {
-              const raw = event.target.value
-              if (raw === '') { set({ model: null }); return }
-              const picked = primaryOptions.find(option => encodeRef(option) === raw)
-              if (picked !== undefined) set({ model: { provider: picked.provider, model: picked.model } })
-            }}
-          >
-            <option value="">{acp.label('未选择', 'Not selected')}</option>
-            {primaryOptions.map(option => (
-              <option key={advisorModelKey({ provider: option.provider, model: option.model })} value={encodeRef(option)}>
-                {optionLabel(option)}
-              </option>
-            ))}
-          </select>
+            options={modelSelectOptions}
+            onPick={pickModel}
+          />
         </div>
         <div className="dwa-preference-row">
           <div>
@@ -249,19 +252,13 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState }) {
             ))}
             {advisor.fallbacks.length < ADVISOR_MAX_FALLBACKS && addOptions.length > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <select
-                  className="dwa-select"
-                  aria-label={acp.label('添加兜底模型', 'Add fallback model')}
+                <SearchableSelect
+                  acp={acp}
+                  label={acp.label('添加兜底模型', 'Add fallback model')}
                   value={fallbackPick}
-                  onChange={event => setFallbackPick(event.target.value)}
-                >
-                  <option value="">{acp.label('选择要添加的模型', 'Pick a model to add')}</option>
-                  {addOptions.map(option => (
-                    <option key={advisorModelKey({ provider: option.provider, model: option.model })} value={encodeRef(option)}>
-                      {optionLabel(option)}
-                    </option>
-                  ))}
-                </select>
+                  options={fallbackSelectOptions}
+                  onPick={id => { setFallbackPick(id) }}
+                />
                 <button type="button" className="dwa-btn" disabled={fallbackPick === ''} onClick={addFallback}>
                   {acp.label('添加', 'Add')}
                 </button>

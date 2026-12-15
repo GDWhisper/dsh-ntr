@@ -16,6 +16,7 @@
  */
 
 import { useEffect } from 'react'
+import { acpMenuOpen } from './acp-menu.tsx'
 import { AcpSettingsSection } from './panel.tsx'
 import {
   closeAcpSettingsDialog,
@@ -40,6 +41,9 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
     if (!open) return
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
+      // A picker inside the dialog owns the first Escape; its own capture
+      // listener closes the surface. Only the next Escape closes the dialog.
+      if (acpMenuOpen()) return
       event.preventDefault()
       event.stopPropagation()
       closeAcpSettingsDialog()

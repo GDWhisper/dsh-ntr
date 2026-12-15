@@ -5,12 +5,15 @@
  * `(agent, model)` fallback pairs and the honest read-only copy.
  */
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { mountPanel, category, click, payloads } from './harness.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mountPanel, category, click, payloads, stubPopupGeometry } from './harness.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../../src/protocol.ts'
 import type { AcpAdvisorSettings, AcpAgentDef } from '../../src/protocol.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 const acpAdvisor: AcpAdvisorSettings = {
   ...DEFAULT_ADVISOR_SETTINGS,
@@ -22,6 +25,7 @@ const acpAdvisor: AcpAdvisorSettings = {
 describe('advisor settings card — ACP channel', () => {
   it('picks agent/model from the catalog, edits effort and fallbacks, and states the read-only limit', async () => {
     const fixture = await mountPanel({ advisor: acpAdvisor })
+    stubPopupGeometry()
     await category('顾问')
     const section = screen.getByRole('region', { name: '顾问' })
 
@@ -38,11 +42,14 @@ describe('advisor settings card — ACP channel', () => {
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ acp: { agentId: 'codebuddy' } })
     expect(fixture.store.getSnapshot().advisor?.acp).toEqual({ agentId: 'codebuddy' })
 
-    // Model picker appears from the exposed catalog variants.
-    const modelSelect = await screen.findByRole('combobox', { name: 'ACP 顾问模型' }) as HTMLSelectElement
-    expect(within(modelSelect).getByRole('option', { name: 'DeepSeek V3' })).toBeTruthy()
-    expect(within(modelSelect).queryByRole('option', { name: 'Claude Sonnet 4' })).toBeNull()
-    await act(async () => { fireEvent.change(modelSelect, { target: { value: JSON.stringify(['codebuddy', 'deepseek-v3']) } }) })
+    // Model picker appears from the exposed catalog variants as a searchable menu.
+    const modelButton = await screen.findByRole('button', { name: /^ACP 顾问模型/ })
+    await click(modelButton)
+    expect(screen.getByRole('searchbox', { name: '搜索菜单项' })).toBeTruthy()
+    const modelRows = screen.getAllByRole('menuitemradio').map(row => row.textContent)
+    expect(modelRows).toContain('DeepSeek V3')
+    expect(modelRows).not.toContain('Claude Sonnet 4')
+    await click(screen.getByRole('menuitemradio', { name: 'DeepSeek V3' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ acp: { agentId: 'codebuddy', model: 'deepseek-v3' } })
     expect(within(section).queryByText(/ACP 顾问尚未配全/)).toBeNull()
 
@@ -53,9 +60,9 @@ describe('advisor settings card — ACP channel', () => {
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ reasoningEffort: 'high' })
 
     // Ordered (agent, model) fallback list.
-    const addSelect = within(section).getByRole('combobox', { name: '添加 ACP 兜底顾问' }) as HTMLSelectElement
-    expect(within(addSelect).getByRole('option', { name: 'pi · GPT-5' })).toBeTruthy()
-    await act(async () => { fireEvent.change(addSelect, { target: { value: JSON.stringify(['pi', 'gpt-5']) } }) })
+    await click(within(section).getByRole('button', { name: /^添加 ACP 兜底顾问/ }))
+    expect(screen.getByRole('menuitemradio', { name: 'pi · GPT-5' })).toBeTruthy()
+    await click(screen.getByRole('menuitemradio', { name: 'pi · GPT-5' }))
     await click(within(section).getByRole('button', { name: '添加' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ acpFallbacks: [{ agentId: 'pi', model: 'gpt-5' }] })
     expect(fixture.store.getSnapshot().advisor?.acpFallbacks).toEqual([{ agentId: 'pi', model: 'gpt-5' }])
@@ -66,7 +73,7 @@ describe('advisor settings card — ACP channel', () => {
     const channelGroup = within(section).getByRole('group', { name: '顾问通道' })
     await click(within(channelGroup).getByRole('button', { name: '原生模型' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ channel: 'native' })
-    expect(within(section).getByRole('combobox', { name: '顾问模型' })).toBeTruthy()
+    expect(within(section).getByRole('button', { name: /^顾问模型/ })).toBeTruthy()
     expect(within(section).queryByRole('combobox', { name: 'ACP 顾问 agent' })).toBeNull()
   })
 
@@ -88,6 +95,6 @@ describe('advisor settings card — ACP channel', () => {
     expect(payloads(fixture, 'agent/probe-models')).toContainEqual({ agentId: 'fixed' })
     // After probing an agent with no model option, the gap explains why it cannot serve.
     expect(await screen.findByText(/该 agent 未发布模型选择/)).toBeTruthy()
-    expect(within(section).queryByRole('combobox', { name: 'ACP 顾问模型' })).toBeNull()
+    expect(within(section).queryByRole('button', { name: /^ACP 顾问模型/ })).toBeNull()
   })
 })

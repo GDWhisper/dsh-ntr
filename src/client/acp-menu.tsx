@@ -30,6 +30,13 @@ import { placePopup } from './popup-placement.ts'
 /** Row count above which a single-pane picker grows its search box. */
 export const MENU_SEARCH_THRESHOLD = 30
 
+let openMenus = 0
+
+/** Whether any picker surface is mounted; overlays yield Escape while one is open. */
+export function acpMenuOpen(): boolean {
+  return openMenus > 0
+}
+
 /** Compatibility export for the geometry tests: the pure placement rule. */
 export { placePopup as placeMenu }
 
@@ -134,6 +141,10 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
   // the root focus pass can hand the keyboard back to it.
   const backTo = useRef<AcpMenuKind | null>(null)
   const { menuRef, position } = useAnchoredPopup(true, props.anchor ?? undefined)
+  useEffect(() => {
+    openMenus += 1
+    return () => { openMenus -= 1 }
+  }, [])
 
   const root = props.root
   const model = props.model

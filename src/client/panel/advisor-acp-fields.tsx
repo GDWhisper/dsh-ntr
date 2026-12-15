@@ -9,6 +9,7 @@ import type { AcpAdvisorAcpRef, AcpAdvisorPatch, AcpAdvisorSettings, AgentCatalo
 import { ADVISOR_MAX_FALLBACKS } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
 import { splitAcpModelId } from '../acp-ui.tsx'
+import { SearchableSelect } from './searchable-select.tsx'
 
 function encodePair(agentId: string, model: string): string {
   return JSON.stringify([agentId, model])
@@ -73,6 +74,12 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   if (model !== undefined && !modelOptions.some(choice => choice.model === model)) {
     modelOptions.unshift({ model, label: model })
   }
+  const modelSelectOptions = [
+    { id: '', label: acp.label('未选择', 'Not selected') },
+    ...(agentId === undefined
+      ? []
+      : modelOptions.map(choice => ({ id: encodePair(agentId, choice.model), label: choice.label }))),
+  ]
   const efforts = effortIdsOf(catalog, model)
   const effortValue = advisor.reasoningEffort ?? ''
   const effortChoices = effortValue !== '' && !efforts.includes(effortValue) ? [...efforts, effortValue] : [...efforts]
@@ -94,6 +101,10 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
     ...advisor.acpFallbacks.map(ref => pairKey(ref.agentId, ref.model)),
   ])
   const addOptions = allPairs.filter(pair => !usedKeys.has(pairKey(pair.agentId, pair.model)))
+  const fallbackSelectOptions = [
+    { id: '', label: acp.label('选择要添加的 agent 与模型', 'Pick an agent and model to add') },
+    ...addOptions.map(pair => ({ id: encodePair(pair.agentId, pair.model), label: pair.label })),
+  ]
 
   const changeAgent = (nextAgent: string): void => {
     if (nextAgent === '') { set({ acp: null }); return }
@@ -183,17 +194,13 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
               </div>
             ) : null}
             {probed && choices.length > 0 && (
-              <select
-                className="dwa-select"
-                aria-label={acp.label('ACP 顾问模型', 'ACP advisor model')}
+              <SearchableSelect
+                acp={acp}
+                label={acp.label('ACP 顾问模型', 'ACP advisor model')}
                 value={model === undefined ? '' : encodePair(agentId, model)}
-                onChange={event => { changeModel(event.target.value) }}
-              >
-                <option value="">{acp.label('未选择', 'Not selected')}</option>
-                {modelOptions.map(choice => (
-                  <option key={choice.model} value={encodePair(agentId, choice.model)}>{choice.label}</option>
-                ))}
-              </select>
+                options={modelSelectOptions}
+                onPick={changeModel}
+              />
             )}
           </div>
           {selectedAgent !== undefined && (
@@ -253,19 +260,13 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
           ))}
           {advisor.acpFallbacks.length < ADVISOR_MAX_FALLBACKS && addOptions.length > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <select
-                className="dwa-select"
-                aria-label={acp.label('添加 ACP 兜底顾问', 'Add fallback ACP advisor')}
+              <SearchableSelect
+                acp={acp}
+                label={acp.label('添加 ACP 兜底顾问', 'Add fallback ACP advisor')}
                 value={fallbackPick}
-                onChange={event => { setFallbackPick(event.target.value) }}
-              >
-                <option value="">{acp.label('选择要添加的 agent 与模型', 'Pick an agent and model to add')}</option>
-                {addOptions.map(pair => (
-                  <option key={pairKey(pair.agentId, pair.model)} value={encodePair(pair.agentId, pair.model)}>
-                    {pair.label}
-                  </option>
-                ))}
-              </select>
+                options={fallbackSelectOptions}
+                onPick={id => { setFallbackPick(id) }}
+              />
               <button type="button" className="dwa-btn" disabled={fallbackPick === ''} onClick={addFallback}>
                 {acp.label('添加', 'Add')}
               </button>
