@@ -24,6 +24,7 @@ import {
 } from '../../protocol.ts'
 import { AdvisorAcpFields } from './advisor-acp-fields.tsx'
 import { SearchableSelect } from './searchable-select.tsx'
+import { PillSwitch } from '../skills-mcp-preference.tsx'
 
 function encodeRef(ref: AcpAdvisorModelRef): string {
   return JSON.stringify([ref.provider, ref.model])
@@ -35,24 +36,6 @@ function optionLabel(option: AcpAdvisorModelOption): string {
 
 function optionGroup(option: AcpAdvisorModelOption): string {
   return option.providerName ?? option.provider
-}
-
-function OnOff(props: { acp: AcpStore; value: boolean; label: string; onChange: (value: boolean) => void }) {
-  const { acp, value, label, onChange } = props
-  return (
-    <div className="dwa-seg" role="group" aria-label={label}>
-      {([true, false] as const).map(flag => (
-        <button
-          key={String(flag)}
-          type="button"
-          className={value === flag ? 'is-on' : ''}
-          onClick={() => { if (value !== flag) onChange(flag) }}
-        >
-          {flag ? acp.label('开启', 'On') : acp.label('关闭', 'Off')}
-        </button>
-      ))}
-    </div>
-  )
 }
 
 /**
@@ -236,7 +219,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
             <div className="dwa-preference-label">{acp.label('启用顾问', 'Enable advisor')}</div>
             <div className="dwa-preference-copy">{acp.label('总开关；关闭后任何会话都不审阅。', 'Master switch; off means no conversation is reviewed.')}</div>
           </div>
-          <OnOff acp={acp} value={advisor.enabled} label={acp.label('启用顾问', 'Enable advisor')} onChange={value => set({ enabled: value })} />
+          <PillSwitch checked={advisor.enabled} label={acp.label('启用顾问', 'Enable advisor')} onChange={value => set({ enabled: value })} />
         </div>
         <div className="dwa-preference-row">
           <div>
@@ -350,14 +333,14 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
             <div className="dwa-preference-label">{acp.label('原生会话显示顾问控件', 'Show advisor control in native conversations')}</div>
             <div className="dwa-preference-copy">{acp.label('关闭后输入栏不再出现顾问开关。', 'Off hides the advisor switch from native composers.')}</div>
           </div>
-          <OnOff acp={acp} value={advisor.showNativeControl} label={acp.label('原生会话显示顾问控件', 'Show advisor control in native conversations')} onChange={value => set({ showNativeControl: value })} />
+          <PillSwitch checked={advisor.showNativeControl} label={acp.label('原生会话显示顾问控件', 'Show advisor control in native conversations')} onChange={value => set({ showNativeControl: value })} />
         </div>
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('默认启用顾问', 'Advisor on by default')}</div>
             <div className="dwa-preference-copy">{acp.label('会话没有单独记录时采用该默认值（原生与 NTR 会话均适用）。', 'Used when a conversation has no explicit record (native and NTR).')}</div>
           </div>
-          <OnOff acp={acp} value={advisor.nativeDefaultEnabled} label={acp.label('默认启用顾问', 'Advisor on by default')} onChange={value => set({ nativeDefaultEnabled: value })} />
+          <PillSwitch checked={advisor.nativeDefaultEnabled} label={acp.label('默认启用顾问', 'Advisor on by default')} onChange={value => set({ nativeDefaultEnabled: value })} />
         </div>
         <div className="dwa-preference-row">
           <div>
@@ -412,7 +395,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
             <div className="dwa-preference-label">{acp.label('原生会话交付前审阅', 'Native delivery-time review')}</div>
             <div className="dwa-preference-copy">{acp.label('原生会话回合结束前再确认最终回复；NTR 会话不适用。', 'Check the final reply before a native turn closes; not applicable to NTR conversations.')}</div>
           </div>
-          <OnOff acp={acp} value={advisor.deliveryReview} label={acp.label('原生会话交付前审阅', 'Native delivery-time review')} onChange={value => set({ deliveryReview: value })} />
+          <PillSwitch checked={advisor.deliveryReview} label={acp.label('原生会话交付前审阅', 'Native delivery-time review')} onChange={value => set({ deliveryReview: value })} />
         </div>
         <div className="dwa-preference-row">
           <div>

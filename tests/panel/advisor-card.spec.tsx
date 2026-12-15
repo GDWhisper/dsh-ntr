@@ -40,11 +40,13 @@ describe('advisor settings card', () => {
     const section = screen.getByRole('region', { name: '顾问' })
     expect(within(section).getByText('启用顾问')).toBeTruthy()
 
-    // Master switch: segmented On/Off.
-    const enableGroup = within(section).getByRole('group', { name: '启用顾问' })
-    await click(within(enableGroup).getByRole('button', { name: '开启' }))
+    // Master switch: capsule switch (a real checkbox).
+    const enableSwitch = within(section).getByRole('checkbox', { name: '启用顾问' }) as HTMLInputElement
+    expect(enableSwitch.checked).toBe(false)
+    await click(enableSwitch)
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ enabled: true })
     expect(fixture.store.getSnapshot().advisor?.enabled).toBe(true)
+    expect((within(section).getByRole('checkbox', { name: '启用顾问' }) as HTMLInputElement).checked).toBe(true)
 
     // Primary model picker: the NTR searchable menu, not a native select.
     const modelButton = within(section).getByRole('button', { name: /^顾问模型/ })
@@ -108,9 +110,11 @@ describe('advisor settings card', () => {
     const modeGroup = within(section).getByRole('group', { name: '介入方式' })
     await click(within(modeGroup).getByRole('button', { name: '积极' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ interventionMode: 'active' })
-    const deliveryGroup = within(section).getByRole('group', { name: '原生会话交付前审阅' })
-    await click(within(deliveryGroup).getByRole('button', { name: '关闭' }))
+    const deliverySwitch = within(section).getByRole('checkbox', { name: '原生会话交付前审阅' }) as HTMLInputElement
+    expect(deliverySwitch.checked).toBe(true)
+    await click(deliverySwitch)
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ deliveryReview: false })
+    expect((within(section).getByRole('checkbox', { name: '原生会话交付前审阅' }) as HTMLInputElement).checked).toBe(false)
   })
 
   it('groups advisor models by provider and searches provider names', async () => {
