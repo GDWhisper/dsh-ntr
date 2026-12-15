@@ -73,7 +73,7 @@ import { useTagAffordance } from './agent-tag-affordance.ts'
 import type {
   AcpChatInjected, AcpMenuKind, AcpMenuItem, AcpMenuSection, AcpSessionHook,
 } from './acp-ui.tsx'
-import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView } from '../protocol.ts'
+import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView, DetectedAgentInfo } from '../protocol.ts'
 import type { AcpAdvisorSessionState, AcpAdvisorSettings } from '../protocol.ts'
 import { advisorChannelConfigured, advisorMasterEnabled, advisorSessionEnabled } from '../protocol.ts'
 import { displayedChoice, effectiveDefault, reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
@@ -840,6 +840,11 @@ export function AcpSessionControls(props: AcpClusterProps) {
 export interface MenuContext {
   acp: AcpChatInjected['acp']
   agents: readonly AgentView[]
+  /**
+   * Configured agents whose launch program the last detection pass did not
+   * find (`missingProgramAgents`). Their picker rows stay visible but inert.
+   */
+  missingPrograms?: ReadonlySet<string>
   route: RouteInfo
   /** The bound agent's own model surface (`agent/catalog`), if it has loaded. */
   catalog?: AgentCatalogResult
@@ -869,17 +874,46 @@ export const REFRESH_CATALOG_ITEM = '__refresh-catalog__'
  */
 export const OPEN_SETTINGS_ITEM = '__open-settings__'
 
+/**
+ * Configured agents whose launch program the last host detection pass did not
+ * find. Only a real detection entry for a configured agent carries
+ * `currentConfig`; the client's preset fallback has none, so an unanswered
+ * detection must never grey the whole roster.
+ */
+export function missingProgramAgents(
+  agents: readonly AgentView[],
+  detectedAgents: readonly DetectedAgentInfo[],
+): ReadonlySet<string> {
+  const listed = new Set(agents.map(agent => agent.id))
+  const missing = new Set<string>()
+  for (const info of detectedAgents) {
+    if (info.detected || info.currentConfig === undefined || !listed.has(info.id)) continue
+    missing.add(info.id)
+  }
+  return missing
+}
+
 /** The agent roster rows: one row per configured ACP agent, current one marked. */
 function agentSection(context: MenuContext): AcpMenuSection {
   const { acp, route } = context
-  const items: AcpMenuItem[] = context.agents.map(agent => ({
-    id: agent.id,
-    label: agent.title ?? agent.id,
-    icon: <AgentIcon agentId={agent.id} title={agent.title} size={16} />,
-    detail: agentStateText(acp, agent.state),
-    dot: STATE_COLORS[agent.state],
-    active: route.agentId === agent.id,
-  }))
+  const missingExplanation = acp.label(
+    '未找到启动程序（可能已卸载，或不在 PATH 中）。打开「NTR 设置」查看、重新检测或安装。',
+    'Its launch program was not found (uninstalled, or not on PATH). Open NTR settings to check, re-detect, or install it.',
+  )
+  const items: AcpMenuItem[] = context.agents.map(agent => {
+    const missing = context.missingPrograms?.has(agent.id) === true
+    return {
+      id: agent.id,
+      label: agent.title ?? agent.id,
+      icon: <AgentIcon agentId={agent.id} title={agent.title} size={16} />,
+      detail: missing ? acp.label('未找到程序', 'Program not found') : agentStateText(acp, agent.state),
+      dot: missing ? STATE_COLORS.stopped : STATE_COLORS[agent.state],
+      active: route.agentId === agent.id,
+      // A missing program cannot start a session: keep the row visible but
+      // inert, and put the cause + the way to settings on hover.
+      ...(missing ? { disabled: true, title: missingExplanation } : {}),
+    }
+  })
   if (items.length === 0) {
     // The base stays on an empty roster (see `agentBaseHasData`), so this menu
     // is the setup surface: a status row that says what is missing.

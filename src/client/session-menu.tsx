@@ -17,7 +17,7 @@ import {
 import type { AcpClusterProps } from './session-controls.tsx'
 import {
   OPEN_SETTINGS_ITEM, REFRESH_CATALOG_ITEM, advancedOptions, advisorSelectorView, boundSession,
-  describeRoute, lockedAgentOf, menuFor, routeAgentId, selectorView,
+  describeRoute, lockedAgentOf, menuFor, missingProgramAgents, routeAgentId, selectorView,
 } from './session-controls.tsx'
 import { displayedChoice, effectiveDefault } from './route-reasoning.ts'
 import { FETCH_THOUGHT_ITEM } from './thought-card.ts'
@@ -41,6 +41,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
   const [busy, setBusy] = useState(false)
   const bound = boundSession(ui, sessionId)
   const agents = ui.agents
+  const missingPrograms = missingProgramAgents(agents, ui.detectedAgents)
   // Same lock rule as the selector: a locked conversation belongs to its agent
   // even when the host's bound-agent mirror or the plugin default says
   // otherwise — the menu must list ITS extras, not a stranger's.
@@ -113,6 +114,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
       return menuFor(kind, {
         acp,
         agents,
+        missingPrograms,
         route,
         ...catalog === undefined ? {} : { catalog },
         ...choice === undefined ? {} : { choice },

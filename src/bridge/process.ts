@@ -525,15 +525,23 @@ export function detectHostAgents(configuredDefs: readonly AcpAgentDef[]): Detect
     return plan === undefined ? {} : { install: { kind: plan.kind, command: plan.command } }
   }
   const presetEntries = AGENT_PRESETS.map(preset => {
+    const current = configuredDefs.find(d => d.id === preset.id)
     let detectedPath: string | undefined
-    for (const exe of preset.executables) {
-      const found = findExecutable(exe)
-      if (found !== undefined) {
-        detectedPath = found
-        break
+    if (current !== undefined) {
+      // A configured agent launches its OWN command: probing the preset's
+      // default executable names would report a working custom wrapper as
+      // missing (and a missing custom command could hide behind a preset
+      // binary that is on PATH).
+      detectedPath = findExecutable(current.command)
+    } else {
+      for (const exe of preset.executables) {
+        const found = findExecutable(exe)
+        if (found !== undefined) {
+          detectedPath = found
+          break
+        }
       }
     }
-    const current = configuredDefs.find(d => d.id === preset.id)
     return {
       id: preset.id,
       name: preset.name,

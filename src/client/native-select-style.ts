@@ -220,15 +220,16 @@ export const NATIVE_SELECT_STYLE = `
   cursor: pointer;
 }
 .ntr-nselect-option:focus-visible,
-.ntr-nselect-option.is-active:not(:disabled) {
+.ntr-nselect-option.is-active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-interactive-bg-hover, #0000000d);
 }
 @media (hover: hover) {
-  .ntr-nselect-option:hover:not(:disabled) {
+  .ntr-nselect-option:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--dsw-alias-interactive-bg-hover, #0000000d);
   }
 }
-.ntr-nselect-option:disabled {
+.ntr-nselect-option:disabled,
+.ntr-nselect-option[aria-disabled="true"] {
   color: var(--dsw-alias-label-dimmed, #9ca3af);
   cursor: default;
 }
@@ -301,11 +302,12 @@ export const NATIVE_SELECT_STYLE = `
   text-align: left;
   cursor: pointer;
 }
-.ntr-nselect-action:hover:not(:disabled),
+.ntr-nselect-action:hover:not(:disabled):not([aria-disabled="true"]),
 .ntr-nselect-action:focus-visible {
   background: var(--dsw-alias-interactive-bg-hover, #0000000d);
 }
-.ntr-nselect-action:disabled {
+.ntr-nselect-action:disabled,
+.ntr-nselect-action[aria-disabled="true"] {
   color: var(--dsw-alias-label-dimmed, #9ca3af);
   cursor: default;
 }

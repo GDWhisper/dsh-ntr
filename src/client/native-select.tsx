@@ -287,16 +287,21 @@ export function NativeMenuOption(props: {
   onClick: () => void
   onFocus?: () => void
 }): ReactNode {
+  const unavailable = props.disabled === true
   return (
     <button
       type="button"
       id={props.id}
       role={props.checkbox === true ? 'menuitemcheckbox' : 'menuitemradio'}
       aria-checked={props.active === true}
+      // `aria-disabled`, not the disabled attribute: a native-disabled button
+      // drops hover and focus, taking the row's only explanation (title/detail)
+      // with it, and it would leave keyboard users unable to learn why the row
+      // is inert. The click guard keeps activation a no-op.
+      aria-disabled={unavailable || undefined}
       className={cx('ntr-nselect-option', props.active === true && 'is-active')}
       title={props.title}
-      disabled={props.disabled === true}
-      onClick={props.onClick}
+      onClick={unavailable ? undefined : props.onClick}
       onFocus={props.onFocus}
     >
       {props.icon !== undefined && <span className="ntr-nselect-option-icon" aria-hidden>{props.icon}</span>}
@@ -320,15 +325,16 @@ export function NativeMenuAction(props: {
   title?: string
   onClick: () => void
 }): ReactNode {
+  const unavailable = props.disabled === true
   return (
     <button
       type="button"
       role="menuitem"
       className="ntr-nselect-action"
       aria-label={typeof props.label === 'string' ? props.label : undefined}
+      aria-disabled={unavailable || undefined}
       title={props.title}
-      disabled={props.disabled === true}
-      onClick={props.onClick}
+      onClick={unavailable ? undefined : props.onClick}
     >
       <span className="ntr-nselect-option-copy">
         <span className="ntr-nselect-option-label">{props.label}</span>

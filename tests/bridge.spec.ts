@@ -877,6 +877,32 @@ describe('ACP bridge over stdio (mock agent)', () => {
     expect(detected.filter(d => d.id === 'pi')).toHaveLength(1)
   })
 
+  it('detects a configured preset by its configured command, not the preset default', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'dsh-ntr-detect-'))
+    const saved = { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+    try {
+      // An empty PATH (and home, so the well-known extra install dirs are empty
+      // too) proves the hit comes from the configured command, not preset names.
+      process.env.PATH = ''
+      process.env.HOME = empty
+      process.env.USERPROFILE = empty
+      expect(detectHostAgents([]).find(entry => entry.id === 'pi')?.detected).toBe(false)
+      const configured = detectHostAgents([{ id: 'pi', command: process.execPath }])
+        .find(entry => entry.id === 'pi')
+      expect(configured?.currentConfig).toMatchObject({ id: 'pi', command: process.execPath })
+      expect(configured?.detected).toBe(true)
+      expect(configured?.executablePath).toBeDefined()
+    } finally {
+      if (saved.PATH === undefined) delete process.env.PATH
+      else process.env.PATH = saved.PATH
+      if (saved.HOME === undefined) delete process.env.HOME
+      else process.env.HOME = saved.HOME
+      if (saved.USERPROFILE === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = saved.USERPROFILE
+      rmSync(empty, { recursive: true, force: true })
+    }
+  })
+
   it('ensureAgentExecutable resolves PATH first, installs on miss, and never rewrites a bare miss', async () => {
     // Resolvable command: no install, absolute path pinned.
     const installs: string[] = []

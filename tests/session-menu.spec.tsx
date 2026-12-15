@@ -7,7 +7,7 @@ import type { AcpSessionSnapshot } from '../src/client/acp-ui.tsx'
 import { AcpSessionControls } from '../src/client/session-controls.tsx'
 import { AcpSessionMenu } from '../src/client/session-menu.tsx'
 import { AcpStore } from '../src/client/store.ts'
-import type { AcpAdvisorSessionState, AcpAdvisorSettings, AcpAutoDefaultAnswer, AgentCatalogResult, AgentView } from '../src/protocol.ts'
+import type { AcpAdvisorSessionState, AcpAdvisorSettings, AcpAutoDefaultAnswer, AgentCatalogResult, AgentView, DetectedAgentInfo } from '../src/protocol.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 
 afterEach(() => {
@@ -92,6 +92,7 @@ function makeStore(options: {
   defaultAgent?: string
   advisor?: AcpAdvisorSessionState
   advisorSettings?: AcpAdvisorSettings
+  detectedAgents?: DetectedAgentInfo[]
   calls?: Array<{ endpoint: string; payload?: unknown }>
 }) {
   return new AcpStore(async (_channel: unknown, endpoint: string, payload?: unknown) => {
@@ -104,7 +105,7 @@ function makeStore(options: {
     if (endpoint === 'default/agent-auto') {
       return { ok: true, value: options.autoDefault === undefined ? {} : { auto: options.autoDefault } }
     }
-    if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+    if (endpoint === 'agents/detect') return { ok: true, value: { agents: options.detectedAgents ?? [] } }
     if (endpoint === 'agent/catalog') return { ok: true, value: CATALOG }
     if (endpoint === 'session/chat-list') {
       return { ok: true, value: { sessions: [], acpMode: true, ...(options.choice === undefined ? {} : { choice: options.choice }) } }
@@ -261,6 +262,35 @@ describe('the composer trigger and its card describe one state', () => {
     expect(rootCells()['推理等级']).toBe('Extra')
     drill('推理等级')
     expect(checkedRow()).toBe('Extra')
+  })
+})
+
+describe('the conversation agent list meets an uninstalled program', () => {
+  it('greys the configured agent, says why, and points at NTR settings on hover', async () => {
+    const store = makeStore({
+      autoDefault: AUTO,
+      detectedAgents: [{
+        id: 'agy', name: 'Antigravity CLI', detected: false, defaultCommand: 'agy', defaultArgs: [],
+        currentConfig: { id: 'agy', title: 'Antigravity CLI', command: 'agy', args: [] },
+      }],
+    })
+    await seed(store)
+    const session = makeSessionHook({ running: false, pendingSubmissions: [], blank: true })
+    const { container } = render(
+      <>
+        <AcpSessionControls acp={store} sessionId="s1" useSession={session.useSession} />
+        <AcpSessionMenu acp={store} sessionId="s1" useSession={session.useSession} />
+      </>,
+    )
+    const anchor = container.querySelector('[data-ntr-selector="model"]') as HTMLElement
+    act(() => { openAcpMenu('s1', 'root', anchor) })
+    drill('智能体')
+    const row = document.querySelector('[role="menuitemradio"]') as HTMLButtonElement
+    expect(row.textContent).toContain('Antigravity CLI')
+    expect(row.textContent).toContain('未找到程序')
+    expect(row.getAttribute('aria-disabled')).toBe('true')
+    expect(row.hasAttribute('disabled')).toBe(false)
+    expect(row.getAttribute('title')).toContain('NTR 设置')
   })
 })
 

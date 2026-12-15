@@ -304,7 +304,7 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
                   key={`${sectionId}/${item.id}`}
                   label={item.label}
                   detail={item.detail}
-                  title={item.detail}
+                  title={item.title ?? item.detail}
                   disabled={item.disabled === true}
                   onClick={() => { props.onPick(item.id, sectionId) }}
                 />
@@ -327,7 +327,7 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
                       checkbox={item.checkbox}
                       disabled={item.disabled === true}
                       dot={item.dot}
-                      title={item.detail}
+                      title={item.title ?? item.detail}
                       onClick={() => { props.onPick(item.id, section.id) }}
                     />
                   ))}

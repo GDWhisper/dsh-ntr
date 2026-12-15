@@ -635,8 +635,14 @@ export interface AcpMenuItem {
   /** Optional leading mark (an agent brand or a permission glyph). */
   icon?: ReactNode
   detail?: string
+  /**
+   * Hover explanation when the visible {@link detail} cannot say enough on its
+   * own (a disabled row has no click to explain itself). Falls back to detail.
+   */
+  title?: string
   /** Current value (rendered with the accent + a check). */
   active?: boolean
+  /** Rendered with `aria-disabled` (still focusable/hoverable); activation is a no-op. */
   disabled?: boolean
   /** Leading status dot color (agent process state). */
   dot?: string

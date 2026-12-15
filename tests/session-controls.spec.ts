@@ -40,6 +40,7 @@ import {
   describeRoute,
   lockedAgentOf,
   menuFor,
+  missingProgramAgents,
   OPEN_SETTINGS_ITEM,
   REFRESH_CATALOG_ITEM,
   selectorView,
@@ -47,7 +48,7 @@ import {
 import { autoChoice, displayedChoice, effectiveDefault } from '../src/client/route-reasoning.ts'
 import { AcpStore } from '../src/client/store.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip } from '../src/client/thought-card.ts'
-import type { AcpConversationChoice, AcpAdvisorSessionState, AgentCatalogResult, AgentView, ChatSessionView } from '../src/protocol.ts'
+import type { AcpConversationChoice, AcpAdvisorSessionState, AgentCatalogResult, AgentView, ChatSessionView, DetectedAgentInfo } from '../src/protocol.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 
 describe('the agent base chip names only an agent that serves the conversation', () => {
@@ -310,6 +311,54 @@ describe('the agent base chip names only an agent that serves the conversation',
     const menu = menuFor('agent', { acp, agents: roster, route: describeRoute(roster, bound, undefined, catalog) })
     expect(menu.sections[0]?.items.find(item => item.id === OPEN_SETTINGS_ITEM))
       .toMatchObject({ label: '打开 NTR 设置', pinned: true })
+  })
+})
+
+describe('a configured agent whose program is missing stays listed but inert', () => {
+  const acp = new AcpStore(async () => ({ ok: true, value: {} }), zh => zh)
+  const pi: AgentView = {
+    id: 'pi', title: 'Pi', command: 'pi-acp', args: [],
+    allowedCwdRoots: [], state: 'ready', liveSessions: [],
+  }
+  const omp: AgentView = { ...pi, id: 'omp', title: 'Omp', command: 'omp' }
+  const roster = [pi, omp]
+  const missing: DetectedAgentInfo = {
+    id: 'pi', name: 'Pi', detected: false, defaultCommand: 'pi-acp', defaultArgs: [],
+    currentConfig: { id: 'pi', command: 'pi-acp' },
+  }
+
+  it('only marks a configured agent from a real detection answer', () => {
+    expect([...missingProgramAgents(roster, [missing])]).toEqual(['pi'])
+    // A detected program is fine, and an entry for an agent with no row is moot.
+    expect(missingProgramAgents(roster, [{ ...missing, detected: true }]).size).toBe(0)
+    expect(missingProgramAgents(roster, [{ ...missing, id: 'ghost', currentConfig: { id: 'ghost', command: 'ghost' } }]).size).toBe(0)
+    // The client's preset fallback carries no `currentConfig` (no host answer):
+    // it must not grey configured agents the host never checked.
+    expect(missingProgramAgents(roster, [{ id: 'omp', name: 'Omp', detected: false, defaultCommand: 'omp', defaultArgs: [] }]).size).toBe(0)
+  })
+
+  it('disables the row with the cause and a settings lead on hover', () => {
+    const route = describeRoute(roster, undefined, 'pi')
+    const menu = menuFor('agent', { acp, agents: roster, route, missingPrograms: new Set(['pi']) })
+    const items = menu.sections[0]?.items ?? []
+    const missingRow = items.find(item => item.id === 'pi')
+    const healthyRow = items.find(item => item.id === 'omp')
+    expect(missingRow).toMatchObject({ disabled: true, detail: '未找到程序' })
+    expect(missingRow?.title).toContain('未找到启动程序')
+    expect(missingRow?.title).toContain('NTR 设置')
+    // The row in force keeps its check mark; a healthy sibling stays selectable.
+    expect(missingRow?.active).toBe(true)
+    expect(healthyRow?.disabled).toBeUndefined()
+    expect(healthyRow?.detail).toBe('已连接')
+    // The settings action the hover points at is still offered.
+    expect(items.find(item => item.id === OPEN_SETTINGS_ITEM)).toMatchObject({ label: '打开 NTR 设置' })
+  })
+
+  it('leaves the roster untouched when no program is missing', () => {
+    const route = describeRoute(roster, undefined, 'pi')
+    const menu = menuFor('agent', { acp, agents: roster, route })
+    expect(menu.sections[0]?.items.filter(item => !item.pinned).map(item => [item.id, item.disabled === true]))
+      .toEqual([['pi', false], ['omp', false]])
   })
 })
 

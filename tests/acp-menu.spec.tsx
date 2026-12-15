@@ -168,14 +168,46 @@ describe('AcpMenu pinned actions', () => {
     expect(onPick).toHaveBeenCalledWith('refresh', 's')
   })
 
-  it('renders a probing pinned action as a disabled button', () => {
-    renderMenu([section('s', [{ ...pinned, disabled: true }])])
-    expect(screen.getByRole('menuitem', { name: 'Refresh list' }).hasAttribute('disabled')).toBe(true)
+  it('renders a probing pinned action as an aria-disabled action that cannot fire', () => {
+    const onPick = vi.fn()
+    renderMenu([section('s', [{ ...pinned, disabled: true }])], onPick)
+    const button = screen.getByRole('menuitem', { name: 'Refresh list' })
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    expect(button.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(button)
+    expect(onPick).not.toHaveBeenCalled()
   })
 
   it('draws no footer when there is neither a pinned action nor a hint', () => {
     renderMenu([section('s', items(3))])
     expect(document.querySelector('.ntr-nselect-footer')).toBeNull()
+  })
+})
+
+describe('AcpMenu row explanations', () => {
+  it('lets an item title explain an unavailable row on hover while its detail stays visible', () => {
+    const onPick = vi.fn()
+    renderMenu([section('s', [{
+      id: 'pi', label: 'Pi', detail: '未找到程序', title: '未找到启动程序。打开 NTR 设置查看。', disabled: true,
+    }])], onPick)
+    const row = screen.getByRole('menuitemradio', { name: /Pi/ })
+    expect(row.textContent).toContain('未找到程序')
+    expect(row.getAttribute('title')).toBe('未找到启动程序。打开 NTR 设置查看。')
+    // Focusable/hoverable rather than native-disabled; activation is guarded.
+    expect(row.hasAttribute('disabled')).toBe(false)
+    expect(row.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(row)
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('Enter skips an unavailable row and picks the first available one', () => {
+    const onPick = vi.fn()
+    renderMenu([section('s', [
+      { id: 'missing', label: 'Missing', disabled: true },
+      ...items(1),
+    ])], onPick, vi.fn(), true)
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
+    expect(onPick).toHaveBeenCalledWith('m-0', 's')
   })
 })
 
