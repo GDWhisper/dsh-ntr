@@ -280,7 +280,28 @@ describe('AcpAdvisorService — ACP channel review', () => {
   it('runs one ACP review in a temp session on cadence, sets the model and injects advice', async () => {
     const harness = makeHarness({
       settings: { deliveryReview: false },
-      behaviors: { 'cb/m1': { kind: 'advice', text: 'Fix the failing constraint.' } },
+      behaviors: {
+        'cb/m1': {
+          kind: 'advice',
+          text: 'Fix the failing constraint.',
+          usage: [
+            {
+              sessionUpdate: 'usage_update',
+              _meta: {
+                'codebuddy.ai/messageId': 'm-cache-1',
+                usage: { inputTokens: 300, outputTokens: 25, cacheReadTokens: 240, cacheWriteTokens: 10 },
+              },
+            },
+            {
+              sessionUpdate: 'usage_update',
+              _meta: {
+                'codebuddy.ai/messageId': 'm-cache-2',
+                usage: { inputTokens: 100, outputTokens: 5, cacheReadTokens: 80, cacheWriteTokens: 0 },
+              },
+            },
+          ],
+        },
+      },
       readWorkspaceDiff: async () => 'diff --git a/x b/x',
     })
     const session = makeSession('/workspace')
@@ -313,7 +334,15 @@ describe('AcpAdvisorService — ACP channel review', () => {
     expect((relay.content as Array<{ text: string }>)[0].text).toContain('Fix the failing constraint.')
     const log = notices(harness.events).find(entry => entry.advisor !== undefined)
     expect(log?.quiet).toBe(true)
-    expect(log?.advisor).toMatchObject({ outcome: 'advice', provider: 'cb', model: 'm1' })
+    expect(log?.advisor).toMatchObject({
+      outcome: 'advice',
+      provider: 'cb',
+      model: 'm1',
+      inputTokens: 400,
+      outputTokens: 30,
+      cacheReadTokens: 320,
+      cacheWriteTokens: 10,
+    })
     expect(harness.events.some(event => event.type === 'advisor/reviewing' && event.active === true)).toBe(true)
   })
 

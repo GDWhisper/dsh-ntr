@@ -230,8 +230,11 @@ export type AcpAdvisorDeliveryTiming = 'mid-turn' | 'final-turn' | 'tool-result'
 export interface AcpAdvisorCallLog {
   outcome: AcpAdvisorOutcome
   durationMs: number
+  /** DSH TokenUsage semantics: inputTokens is the uncached input; cache counts are separate. */
   inputTokens?: number
   outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
   model?: string
   provider?: string
   /** Why the review ran: cadence, tool cadence or post-compaction. */

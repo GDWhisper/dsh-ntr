@@ -131,7 +131,10 @@ function tailMessages(session: LiveSession, fromSeq: number): AdvisorMessageLike
   }
   for (const item of items) {
     if (item.kind === 'prose') {
-      blocks.push({ type: item.role === 'reasoning' ? 'reasoning' : 'text', text: item.text })
+      const type = item.role === 'reasoning' ? 'reasoning' : 'text'
+      const last = blocks[blocks.length - 1]
+      if (last !== undefined && last.type === type) last.text += item.text
+      else blocks.push({ type, text: item.text })
       continue
     }
     flush()

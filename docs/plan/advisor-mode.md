@@ -148,7 +148,7 @@
 
 ### D17 顾问用量隔离
 
-顾问调用的 token、耗时与结局只进插件日志（设置页「日志」分区，字段 `outcome / durationMs / inputTokens / outputTokens / model`），**不写**受审会话的 usage / 上下文占用；ACP 顾问临时会话的 `usage_update` 不得转发到主会话。原生模型顾问经 `ctx.get('llm')` 独立调用，与 `TurnUsageLedger` 无关。
+顾问调用的 token、耗时与结局只进插件日志（设置页「日志」分区，字段 `outcome / durationMs / inputTokens / outputTokens / cacheReadTokens / cacheWriteTokens / model`），**不写**受审会话的 usage / 上下文占用；ACP 顾问临时会话的 `usage_update` 不得转发到主会话。原生模型顾问经 `ctx.get('llm')` 独立调用，与 `TurnUsageLedger` 无关。
 
 ### D18 顾问模型兜底链与锁定
 
@@ -225,7 +225,7 @@
 - **静默档**（`no_concerns` / `advice` 等正常结局）：不点亮设置页「日志」的未读圆点，不留任何用户可见痕迹。
 - **可感知档**（`timed_out` / `provider_error` / `model_unavailable` / effort 降级）：记一条日志，可点亮未读圆点。
 - **全链失败**按 D18 单独一档：全局浮层一条瞬态提示 + 日志一条，**不点**圆点（浮层已经让人看见了）。`cancelled`（回合被停止）按 D12 不记。
-- 现状是 `src/client/store/log.ts` · `patch` 每条都 `logUnread + 1`、`src/client/store/state.ts` · `AcpLogEntry` 只有 `id / at / level / text / agentId`：落地要给条目加 `quiet` 标记（`patch` 对它不递增 `logUnread`）与结构化 `advisor` 字段（`outcome / durationMs / inputTokens / outputTokens / model`），设置页「日志」分区按字段渲染。
+- 现状是 `src/client/store/log.ts` · `patch` 每条都 `logUnread + 1`、`src/client/store/state.ts` · `AcpLogEntry` 只有 `id / at / level / text / agentId`：落地要给条目加 `quiet` 标记（`patch` 对它不递增 `logUnread`）与结构化 `advisor` 字段（`outcome / durationMs / inputTokens / outputTokens / cacheReadTokens / cacheWriteTokens / model`），设置页「日志」分区按字段渲染。
 
 **R6 `purpose: 'advisor'` 的类型（对应 D20）**
 

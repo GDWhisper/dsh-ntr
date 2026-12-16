@@ -12,6 +12,8 @@ import type { AdvisorMessageLike } from '../impl.ts'
 export interface AdvisorLlmUsage {
   inputTokens?: number
   outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
 }
 
 export interface AdvisorLlmChunk {
@@ -163,6 +165,8 @@ export interface AdviceReceipt {
   durationMs: number
   inputTokens?: number
   outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
   reviewId?: string
   effort?: string
   input?: { included: number; omitted: number; diffIncluded: boolean; imagesIncluded: number; imagesOmitted: number }

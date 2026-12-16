@@ -21,6 +21,8 @@ export interface AdvisorActivityInput {
   model?: string
   inputTokens?: number
   outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
   advice?: string
   effort?: string
   cadenceCompleted?: number
@@ -64,6 +66,8 @@ export class AdvisorActivityStore {
       ...(input.model === undefined ? {} : { model: input.model }),
       ...(input.inputTokens === undefined ? {} : { inputTokens: input.inputTokens }),
       ...(input.outputTokens === undefined ? {} : { outputTokens: input.outputTokens }),
+      ...(input.cacheReadTokens === undefined ? {} : { cacheReadTokens: input.cacheReadTokens }),
+      ...(input.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: input.cacheWriteTokens }),
       ...(input.advice === undefined ? {} : { advice: input.advice }),
       ...(input.effort === undefined ? {} : { effort: input.effort }),
       ...(input.cadenceCompleted === undefined ? {} : { cadenceCompleted: input.cadenceCompleted }),

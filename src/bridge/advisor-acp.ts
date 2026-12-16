@@ -103,13 +103,20 @@ interface AcpCandidate {
   model: string
 }
 
+type AcpAttemptUsage = {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+}
+
 type AcpAttemptResult =
   | {
     kind: 'text'
     text: string
     effort?: string
     downgraded: boolean
-    usage?: { inputTokens?: number; outputTokens?: number }
+    usage?: AcpAttemptUsage
   }
   | { kind: 'model_unavailable'; reason: string }
   | { kind: 'provider_error'; reason: string }
@@ -271,6 +278,8 @@ export class AcpAdvisorAcpRunner {
           durationMs,
           ...(attempt.usage?.inputTokens === undefined ? {} : { inputTokens: attempt.usage.inputTokens }),
           ...(attempt.usage?.outputTokens === undefined ? {} : { outputTokens: attempt.usage.outputTokens }),
+          ...(attempt.usage?.cacheReadTokens === undefined ? {} : { cacheReadTokens: attempt.usage.cacheReadTokens }),
+          ...(attempt.usage?.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: attempt.usage.cacheWriteTokens }),
           provider: candidate.agentId,
           model: candidate.model,
         }, true)
@@ -282,6 +291,8 @@ export class AcpAdvisorAcpRunner {
             durationMs,
             ...(attempt.usage?.inputTokens === undefined ? {} : { inputTokens: attempt.usage.inputTokens }),
             ...(attempt.usage?.outputTokens === undefined ? {} : { outputTokens: attempt.usage.outputTokens }),
+            ...(attempt.usage?.cacheReadTokens === undefined ? {} : { cacheReadTokens: attempt.usage.cacheReadTokens }),
+            ...(attempt.usage?.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: attempt.usage.cacheWriteTokens }),
             ...(attempt.effort === undefined ? {} : { effort: attempt.effort }),
             input,
           },
@@ -296,6 +307,8 @@ export class AcpAdvisorAcpRunner {
           durationMs,
           ...(attempt.usage?.inputTokens === undefined ? {} : { inputTokens: attempt.usage.inputTokens }),
           ...(attempt.usage?.outputTokens === undefined ? {} : { outputTokens: attempt.usage.outputTokens }),
+          ...(attempt.usage?.cacheReadTokens === undefined ? {} : { cacheReadTokens: attempt.usage.cacheReadTokens }),
+          ...(attempt.usage?.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: attempt.usage.cacheWriteTokens }),
           ...(attempt.effort === undefined ? {} : { effort: attempt.effort }),
           input,
         },
@@ -361,7 +374,7 @@ export class AcpAdvisorAcpRunner {
     let text = ''
     let effort: string | undefined
     let downgraded = false
-    const usage = new Map<string, { inputTokens: number; outputTokens: number }>()
+    const usage = new Map<string, AcpAttemptUsage>()
     let outcome = 'pending' as 'pending' | 'ended' | 'aborted' | 'failure'
     let failureDetail: string | undefined
     let stopReason: string | undefined
@@ -501,7 +514,12 @@ export class AcpAdvisorAcpRunner {
           const extracted = extractCodebuddyUsage(row)
           if (extracted === undefined) return
           const key = extracted.messageId ?? `#${String(++anonymousUsage)}`
-          usage.set(key, { inputTokens: extracted.usage.inputTokens, outputTokens: extracted.usage.outputTokens })
+          usage.set(key, {
+            inputTokens: extracted.usage.inputTokens,
+            outputTokens: extracted.usage.outputTokens,
+            ...(extracted.usage.cacheReadTokens === undefined ? {} : { cacheReadTokens: extracted.usage.cacheReadTokens }),
+            ...(extracted.usage.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: extracted.usage.cacheWriteTokens }),
+          })
         }
       }
       const unsubscribe = port.subscribe(event => {
@@ -604,16 +622,25 @@ export class AcpAdvisorAcpRunner {
   }
 
   private usageTotals(
-    usage: Map<string, { inputTokens: number; outputTokens: number }>,
-  ): { inputTokens?: number; outputTokens?: number } | undefined {
+    usage: Map<string, AcpAttemptUsage>,
+  ): AcpAttemptUsage | undefined {
     if (usage.size === 0) return undefined
     let inputTokens = 0
     let outputTokens = 0
+    let cacheReadTokens: number | undefined
+    let cacheWriteTokens: number | undefined
     for (const entry of usage.values()) {
       inputTokens += entry.inputTokens
       outputTokens += entry.outputTokens
+      if (entry.cacheReadTokens !== undefined) cacheReadTokens = (cacheReadTokens ?? 0) + entry.cacheReadTokens
+      if (entry.cacheWriteTokens !== undefined) cacheWriteTokens = (cacheWriteTokens ?? 0) + entry.cacheWriteTokens
     }
-    return { inputTokens, outputTokens }
+    return {
+      inputTokens,
+      outputTokens,
+      ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+      ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+    }
   }
 
   private flushSkips(

@@ -125,6 +125,8 @@ export class AcpAdvisorNativeRunner {
       let failureMessage: string | undefined
       let usageInput: number | undefined
       let usageOutput: number | undefined
+      let usageCacheRead: number | undefined
+      let usageCacheWrite: number | undefined
       const deltas = new Map<number, string>()
       const blocks = new Map<number, string>()
       let threw: string | undefined
@@ -150,6 +152,8 @@ export class AcpAdvisorNativeRunner {
           } else if (chunk.type === 'usage' && chunk.usage !== undefined && chunk.usage !== null) {
             if (typeof chunk.usage.inputTokens === 'number') usageInput = chunk.usage.inputTokens
             if (typeof chunk.usage.outputTokens === 'number') usageOutput = chunk.usage.outputTokens
+            if (typeof chunk.usage.cacheReadTokens === 'number') usageCacheRead = chunk.usage.cacheReadTokens
+            if (typeof chunk.usage.cacheWriteTokens === 'number') usageCacheWrite = chunk.usage.cacheWriteTokens
           } else if (chunk.type === 'finish') {
             finishKind = typeof chunk.reason?.kind === 'string' ? chunk.reason.kind : 'error'
             failureMessage = chunk.reason?.failure?.message
@@ -210,6 +214,8 @@ export class AcpAdvisorNativeRunner {
           durationMs,
           ...(usageInput === undefined ? {} : { inputTokens: usageInput }),
           ...(usageOutput === undefined ? {} : { outputTokens: usageOutput }),
+          ...(usageCacheRead === undefined ? {} : { cacheReadTokens: usageCacheRead }),
+          ...(usageCacheWrite === undefined ? {} : { cacheWriteTokens: usageCacheWrite }),
           provider: candidate.provider,
           model: candidate.model,
         }, true)
@@ -221,6 +227,8 @@ export class AcpAdvisorNativeRunner {
             durationMs,
             ...(usageInput === undefined ? {} : { inputTokens: usageInput }),
             ...(usageOutput === undefined ? {} : { outputTokens: usageOutput }),
+            ...(usageCacheRead === undefined ? {} : { cacheReadTokens: usageCacheRead }),
+            ...(usageCacheWrite === undefined ? {} : { cacheWriteTokens: usageCacheWrite }),
             ...(effort === undefined ? {} : { effort }),
             input,
           },
@@ -235,6 +243,8 @@ export class AcpAdvisorNativeRunner {
           durationMs,
           ...(usageInput === undefined ? {} : { inputTokens: usageInput }),
           ...(usageOutput === undefined ? {} : { outputTokens: usageOutput }),
+          ...(usageCacheRead === undefined ? {} : { cacheReadTokens: usageCacheRead }),
+          ...(usageCacheWrite === undefined ? {} : { cacheWriteTokens: usageCacheWrite }),
           ...(effort === undefined ? {} : { effort }),
           input,
         },

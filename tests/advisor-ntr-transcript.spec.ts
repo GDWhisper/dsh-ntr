@@ -118,6 +118,23 @@ describe('ntrAdvisorMessages', () => {
     expect(ntrAdvisorMessages(manager, 'dsh-1', base)).toEqual(base)
   })
 
+  it('merges adjacent streamed prose chunks so the uncommitted tail keeps the committed text', () => {
+    const session = fakeSession()
+    const manager = fakeManager(session)
+    resetNtrAdvisorTail(session, session.transcript.head)
+    session.transcript.append({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'think ' } })
+    session.transcript.append({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'more' } })
+    session.transcript.append({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Run ' } })
+    session.transcript.append({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'tests.' } })
+    expect(ntrAdvisorMessages(manager, 'dsh-1', [])).toEqual([{
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'think more' },
+        { type: 'text', text: 'Run tests.' },
+      ],
+    }])
+  })
+
   it('marks a failed tool result as an error and returns the base when no live turn exists', () => {
     const session = fakeSession()
     const manager = fakeManager(session)

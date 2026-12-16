@@ -47,7 +47,7 @@ function makeAgent(session: FakeSession): AdvisorAgentLike & { steered: unknown[
 }
 
 type StreamBehavior =
-  | { kind: 'text'; text: string; usage?: { inputTokens: number; outputTokens: number } }
+  | { kind: 'text'; text: string; usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } }
   | { kind: 'error'; message?: string }
   | { kind: 'empty' }
   | { kind: 'hang' }
@@ -214,7 +214,7 @@ function reviewingFrames(events: readonly AcpEvent[]): Array<{ active: boolean; 
 
 describe('AcpAdvisorService — on-demand tool mode', () => {
   it('returns the tool-style advice as plain text and logs a returned consultation', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'Requirements: ...\nRisks: ...', usage: { inputTokens: 40, outputTokens: 8 } } } })
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'Requirements: ...\nRisks: ...', usage: { inputTokens: 40, outputTokens: 8, cacheReadTokens: 32, cacheWriteTokens: 4 } } } })
     const session = makeSession()
     const sessions = new Map<string, unknown>([['s1', session]])
     const harness = makeHarness({ llm, sessions, settings: { mode: 'tool', deliveryReview: false } })
@@ -235,12 +235,26 @@ describe('AcpAdvisorService — on-demand tool mode', () => {
       phase: 'consult',
       deliveryStatus: 'returned',
       advice: 'Requirements: ...\nRisks: ...',
+      inputTokens: 40,
+      outputTokens: 8,
+      cacheReadTokens: 32,
+      cacheWriteTokens: 4,
       provider: 'p1',
       model: 'm1',
     })
+    expect(logs[0].text).toContain('(40→8 tokens, cache read 32, cache write 4)')
     const state = await harness.service.sessionState('s1')
     expect(state?.mode).toBe('tool')
-    expect(state?.activity?.[0]).toMatchObject({ trigger: 'tool-request', phase: 'consult', delivery: 'returned', outcome: 'advice' })
+    expect(state?.activity?.[0]).toMatchObject({
+      trigger: 'tool-request',
+      phase: 'consult',
+      delivery: 'returned',
+      outcome: 'advice',
+      inputTokens: 40,
+      outputTokens: 8,
+      cacheReadTokens: 32,
+      cacheWriteTokens: 4,
+    })
   })
 
   it('does not run cadence reviews in tool mode and refuses consultations in proactive mode', async () => {
@@ -330,9 +344,10 @@ describe('AcpAdvisorService — on-demand tool mode', () => {
 
 describe('AcpAdvisorService — mid-work review cadence', () => {
   it('reviews after N completed steps and injects advice through enter messages', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: advice('Fix the failing test first.'), usage: { inputTokens: 120, outputTokens: 30 } } } })
-    const harness = makeHarness({ llm, settings: { deliveryReview: false } })
-    const agent = makeAgent(makeSession())
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: advice('Fix the failing test first.'), usage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 90, cacheWriteTokens: 6 } } } })
+    const session = makeSession()
+    const harness = makeHarness({ llm, settings: { deliveryReview: false }, sessions: new Map<string, unknown>([['s1', session]]) })
+    const agent = makeAgent(session)
     for (let step = 1; step <= 3; step += 1) {
       const decision = await preStep(harness, agent, 1, step)
       expect(decision.messages).toEqual([])
@@ -359,14 +374,31 @@ describe('AcpAdvisorService — mid-work review cadence', () => {
     expect(frames[1]).toEqual({ type: 'advisor/reviewing', active: false })
     const log = notices(harness.events).find(entry => entry.advisor !== undefined)
     expect(log?.quiet).toBe(true)
-    expect(log?.advisor).toMatchObject({ outcome: 'advice', inputTokens: 120, outputTokens: 30, provider: 'p1', model: 'm1' })
+    expect(log?.advisor).toMatchObject({
+      outcome: 'advice',
+      inputTokens: 120,
+      outputTokens: 30,
+      cacheReadTokens: 90,
+      cacheWriteTokens: 6,
+      provider: 'p1',
+      model: 'm1',
+    })
+    const state = await harness.service.sessionState('s1')
+    expect(state?.activity?.[0]).toMatchObject({
+      outcome: 'advice',
+      inputTokens: 120,
+      outputTokens: 30,
+      cacheReadTokens: 90,
+      cacheWriteTokens: 6,
+    })
     expect(harness.service).toBeDefined()
   })
 
   it('treats NO_CONCERNS (even markdown-wrapped) as silent: decision untouched, quiet log only', async () => {
-    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': [{ kind: 'text', text: '**NO_CONCERNS**' }, { kind: 'text', text: 'NO_CONCERNS' }] } })
-    const harness = makeHarness({ llm, settings: { deliveryReview: false } })
-    const agent = makeAgent(makeSession())
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': [{ kind: 'text', text: '**NO_CONCERNS**', usage: { inputTokens: 60, outputTokens: 7, cacheReadTokens: 50, cacheWriteTokens: 0 } }, { kind: 'text', text: 'NO_CONCERNS' }] } })
+    const session = makeSession()
+    const harness = makeHarness({ llm, settings: { deliveryReview: false }, sessions: new Map<string, unknown>([['s1', session]]) })
+    const agent = makeAgent(session)
     for (let step = 1; step <= 4; step += 1) {
       const decision = await preStep(harness, agent, 1, step)
       expect(decision.messages).toEqual([])
@@ -376,7 +408,21 @@ describe('AcpAdvisorService — mid-work review cadence', () => {
     const logs = notices(harness.events).filter(entry => entry.advisor !== undefined)
     expect(logs).toHaveLength(1)
     expect(logs[0].quiet).toBe(true)
-    expect(logs[0].advisor?.outcome).toBe('no_concerns')
+    expect(logs[0].advisor).toMatchObject({
+      outcome: 'no_concerns',
+      inputTokens: 60,
+      outputTokens: 7,
+      cacheReadTokens: 50,
+      cacheWriteTokens: 0,
+    })
+    const state = await harness.service.sessionState('s1')
+    expect(state?.activity?.[0]).toMatchObject({
+      outcome: 'no_concerns',
+      inputTokens: 60,
+      outputTokens: 7,
+      cacheReadTokens: 50,
+      cacheWriteTokens: 0,
+    })
   })
 
   it('restarts the count after every review', async () => {

@@ -8,9 +8,13 @@ import type { AcpAdvisorCallLog, AcpAdvisorReviewPhase, AcpAdvisorTrigger, AcpEv
 export function formatAdvisorLogText(log: AcpAdvisorCallLog): string {
   const model = log.model === undefined ? '' : (log.provider === undefined ? log.model : `${log.provider}/${log.model}`)
   const detail = log.detail === undefined ? '' : ` — ${log.detail}`
-  const tokenPart = log.inputTokens === undefined && log.outputTokens === undefined
-    ? ''
-    : ` (${String(log.inputTokens ?? '?')}→${String(log.outputTokens ?? '?')} tokens)`
+  const tokenParts: string[] = []
+  if (log.inputTokens !== undefined || log.outputTokens !== undefined) {
+    tokenParts.push(`${String(log.inputTokens ?? '?')}→${String(log.outputTokens ?? '?')} tokens`)
+  }
+  if (log.cacheReadTokens !== undefined) tokenParts.push(`cache read ${String(log.cacheReadTokens)}`)
+  if (log.cacheWriteTokens !== undefined) tokenParts.push(`cache write ${String(log.cacheWriteTokens)}`)
+  const tokenPart = tokenParts.length === 0 ? '' : ` (${tokenParts.join(', ')})`
   return `advisor: ${log.outcome}${detail}${model === '' ? '' : ` [${model}]`}${tokenPart} (${String(log.durationMs)}ms)`
 }
 
