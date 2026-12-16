@@ -14,7 +14,7 @@ import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.
 import type { SessionActivityLike } from './archive-release.ts'
 import { AcpSaveGate } from './save-gate.ts'
 import { installHmrReconcileGuard } from './hmr-guard.ts'
-import { createAcpSseStreamController } from './sse-stream.ts'
+import { createAcpSseStreamController, registerAcpSseRoute } from './sse-stream.ts'
 import type { ApprovalDeadlineKey } from './protocol.ts'
 import { advisorToolActive } from './protocol.ts'
 import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
@@ -1009,12 +1009,7 @@ export function apply(ctx: Context, config?: unknown): void {
 
   ctx.effect(
     () => {
-      const unregister = ctx.connection.fetch.register({
-        path: '/api/acp/stream',
-        methods: ['GET'],
-        requestBody: 'buffered',
-        fetch: request => sseStreams.fetch(request),
-      })
+      const unregister = registerAcpSseRoute(ctx, sseStreams)
       return () => {
         if (typeof unregister === 'function') unregister()
         sseStreams.closeAll()

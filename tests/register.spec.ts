@@ -5,11 +5,12 @@ import { ACP_TOOL_CALL_NAME, acpToolCallFromUpdate } from '../src/impl.ts'
 function fakeCtx() {
   const listeners: Record<string, Array<(...args: unknown[]) => unknown>> = {}
   return {
-    webServer: {},
+    webServer: { register: vi.fn(() => () => Promise.resolve()) },
     connection: {
       rpc: { handle: vi.fn(() => () => Promise.resolve()) },
       fetch: { register: vi.fn(() => () => Promise.resolve()) },
     },
+    logger: { warn: vi.fn() },
     effect: vi.fn((fn: unknown) => {
       if (typeof fn === 'function') (fn as () => unknown)()
       return fn
@@ -20,8 +21,9 @@ function fakeCtx() {
     }),
     listeners,
   } as unknown as {
-    webServer: object
+    webServer: { register: ReturnType<typeof vi.fn> }
     connection: { rpc: { handle: ReturnType<typeof vi.fn> }; fetch: { register: ReturnType<typeof vi.fn> } }
+    logger: { warn: ReturnType<typeof vi.fn> }
     effect: ReturnType<typeof vi.fn>
     on: ReturnType<typeof vi.fn>
     listeners: Record<string, Array<(...args: unknown[]) => unknown>>
@@ -35,15 +37,39 @@ describe('host plugin contract', () => {
     expect(typeof apply).toBe('function')
   })
 
-  it('mounts the /acp rpc channel and the SSE fetch route from valid config', () => {
+  it('mounts the /acp rpc channel and the SSE route as an exact webServer route', () => {
+    // The SSE must NOT live on the host's `/api` prefix route: that route runs
+    // the `connection/request` waterfall and only settles when the response
+    // body ends, so the desktop's update lock (which drains the requests that
+    // waterfall accepted) would wait for this never-ending stream — and the
+    // window close that would end it is scheduled after that drain returns.
+    // An exact webServer route is matched before the `/api` prefix route, so
+    // the stream never enters that waterfall.
     const ctx = fakeCtx()
     apply(ctx as never, { agents: [{ id: 'a', command: 'x' }] })
     expect(ctx.connection.rpc.handle).toHaveBeenCalledWith('/acp', expect.any(Function))
+    expect(ctx.webServer.register).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'exact',
+      path: '/api/acp/stream',
+      auth: 'required',
+      resource: expect.any(Function),
+    }))
+    expect(ctx.connection.fetch.register).not.toHaveBeenCalled()
+    expect(ctx.effect).toHaveBeenCalled()
+  })
+
+  it('falls back to the /api prefix route, out loud, when the exact route is refused', () => {
+    // A host whose route table already owns the path would otherwise take the
+    // whole stream down with it. The fallback keeps the panel alive — and the
+    // log says that the desktop update drain waits for this stream again.
+    const ctx = fakeCtx()
+    ctx.webServer.register.mockImplementation(() => { throw new Error('webserver: duplicate exact route "/api/acp/stream"') })
+    apply(ctx as never, { agents: [{ id: 'a', command: 'x' }] })
     expect(ctx.connection.fetch.register).toHaveBeenCalledWith(expect.objectContaining({
       path: '/api/acp/stream',
       methods: ['GET'],
     }))
-    expect(ctx.effect).toHaveBeenCalled()
+    expect(ctx.logger.warn).toHaveBeenCalled()
   })
 
   it('wires archive admission and archive writes as event listeners, never polling', () => {
@@ -189,13 +215,13 @@ describe('host plugin contract', () => {
     // (tests/impl.spec.ts) and `pendingPermissionViews` (tests/bridge.spec.ts).
     const ctx = fakeCtx()
     apply(ctx as never, { agents: [{ id: 'a', command: 'x' }] })
-    const descriptor = ctx.connection.fetch.register.mock.calls.at(-1)?.[0] as {
-      fetch: (request: { signal: AbortSignal }) => Promise<Response>
+    const descriptor = ctx.webServer.register.mock.calls.at(-1)?.[0] as {
+      resource: (request: Request) => Promise<Response>
     } | undefined
     expect(descriptor).toBeDefined()
 
     const controller = new AbortController()
-    const response = await descriptor!.fetch({ signal: controller.signal })
+    const response = await descriptor!.resource(new Request('http://127.0.0.1/api/acp/stream', { signal: controller.signal }))
     expect(response.headers.get('content-type')).toContain('text/event-stream')
     const reader = (response.body as ReadableStream<Uint8Array>).getReader()
     const decoder = new TextDecoder()
@@ -233,10 +259,10 @@ describe('host plugin contract', () => {
     })
 
     apply(ctx as never, { agents: [{ id: 'a', command: 'x' }] })
-    const descriptor = ctx.connection.fetch.register.mock.calls.at(-1)?.[0] as {
-      fetch: (request: { signal?: AbortSignal }) => Promise<Response>
+    const descriptor = ctx.webServer.register.mock.calls.at(-1)?.[0] as {
+      resource: (request: Request) => Promise<Response>
     }
-    const response = await descriptor.fetch({})
+    const response = await descriptor.resource(new Request('http://127.0.0.1/api/acp/stream'))
     const reader = (response.body as ReadableStream<Uint8Array>).getReader()
 
     // Drain initial replay frames so the stream stays parked on keepalive/events.

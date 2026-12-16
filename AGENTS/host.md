@@ -19,6 +19,17 @@
 
 诊断路径：`transport failure … HTTP 405` ⇒ frontend-static fallback ⇒ `/acp` prefix 路由未注册 ⇒ 宿主日志 `dsh-ntr: cannot get property "webServer" without inject`。
 
+### 1.1 `/api/acp/stream` SSE 路由
+
+SSE **不走** `ctx.connection.fetch.register`，走 `ctx.webServer.register({ kind: 'exact', path: '/api/acp/stream', auth: 'required', resource })`（`src/sse-stream.ts` · `registerAcpSseRoute`）。
+
+- **为什么**：宿主 `dsh-client-connection` 把 `/api` 注册成 webServer 的 **prefix** 路由，其 handler 先跑 `connection/request` 瀑布、再由 `bridge()` 把响应体读完才结算。fetch 路由（`ctx.connection.fetch.register`）都挂在这条前缀下，于是这条永不结束的 SSE 会一直占着一笔「在途请求」。桌面版安装更新前要 lock 宿主，lock 等的正是这批请求排空，而**能结束 SSE 的关窗口 / 断连排在 lock 返回之后**——互相等，10s 后报 `desktop update: task inspection timed out`（宿主 issue #51）。
+- **exact 路由优先于 `/api` 前缀**（`WebServer.responderFor` 先查 exact 再查最长 prefix），请求因此根本进不了 `connection/request` 瀑布，不进那本账。
+- `resource` 形态可用：`serveResource` → `writeResponse` 是 `body.getReader()` 边读边写、首块前 `flushHeaders()`，真 SSE 流式不被缓冲；`request.signal` 绑在连接关闭上，`closeAll()` 语义原样保留。
+- `auth: 'required'` 与原 `/api` 前缀路由一致，不改鉴权语义。
+- 宿主路由表拒绝这次注册（路径被占）时**回落** `connection.fetch.register` 并 `ctx.logger.warn` 明说——面板不能因为路由冲突一起死，但回落后桌面更新排空又会等这条流。
+- 卸载只删路由、不关已打开的响应流：effect disposer 里必须 `closeAll()`，否则热重载后旧流一直发 `: keepalive`，把未刷新的窗口钉在假绿灯上（见 [permissions.md](./permissions.md)）。
+
 ## 2. agent preset 声明
 
 NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.patch` 列出的 patch 里那条 `preset-<id>` 声明（当前为 `presets/acp/acp.patch.yml` 的 `preset-acp` 行），内容为 `name: '@deepseek-ai/dsh-agent-preset'` + `config.{id,name,description,order,plugins}`。
@@ -67,7 +78,7 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
 | # | 植入点 | 依赖的宿主契约 | 我们这一侧 |
 |---|---|---|---|
 | 1 | bundle patch / preset | `dsh.bundle.patch`；`@deepseek-ai/dsh-agent-preset` 的 `config.{id,name,description,order,plugins}`；`persona` 的 `complete` / `includeRuntimeContext`；插件名按 profile 基准解析 | `package.json`、`presets/acp/acp.patch.yml` |
-| 2 | Cordis 入口与服务 | 具名 `name` / `inject` / `apply`；`ctx.connection.register(owner, '/acp', …)`；`ctx.connection.fetch.register({ path, methods, fetch })`，path 必须是 `/api/…` 完整路径；可选服务 `ctx.get` / `ctx.inject` | `src/index.ts` |
+| 2 | Cordis 入口与服务 | 具名 `name` / `inject` / `apply`；`ctx.connection.register(owner, '/acp', …)`；SSE 走 `ctx.webServer.register({ kind: 'exact', path: '/api/acp/stream', auth: 'required', resource })`（**不是** `ctx.connection.fetch.register`，见 §1.1）；可选服务 `ctx.get` / `ctx.inject` | `src/index.ts` |
 | 3 | LLM adapter | `ctx.llm.registerAdapter(['acp'], …)`；`LlmAdapter` 的 `providerInfo` / `providerRetryPolicy` / `imageRequestPricing` / `listModels` / `resolveModel` / `prepareCall` / `stream`（前三个在注册 / 计费路径被无条件调用）；`GenerateOptions`（`sessionId` / `messages` / `model` / `purpose` / `signal`）；`StreamChunk` 词表 | `src/bridge/adapter.ts` · `AcpLlmAdapter`；`src/bridge/manager.ts` · `streamPrompt` |
 | 4 | 路由与步进 seam | `agent.model.select/current`；`agent/inbox/inserted` / `claimed` 与 `preStep` 取路由的先后；`agent/request` waterfall（仅老宿主）；`agent/pre-step` 的 decision 形状与 waterfall 顺序；**`decision.messages` 只是本步 inbox 认领 + loop 自己的 runtime-context 投影，不是请求消息**（adapter 拿到的 `GenerateOptions.messages` 来自 `session.deriveMessages()`，即整份 transcript）；工具结果**不进** next-step inbox（loop 只 stage 工具自己的 `additionalContexts`）；`step()` 无条件追加自己那份 runtime-context 投影，闸门剥不掉它，只能决定它的位置 | `presets/acp/acp-guard.mjs` · `selectBoundRoute` / 闸门 / 改写 |
 | 5 | 工具卡执行 | `tools/execute` 的 `{ name, agent, callId }`；`ctx.tools.get(name, agent)` / `register(def, { when })` / `resolve`；`message.source.kind === 'tool'` 与 `callId`。**0.3.0 registry plane**：`register` 只收 `tool`（`{ when }` 被静默忽略）、没有 `resolve`，`get` / `getAll` 经选定根注册表读（未选定时抛 `ToolRegistryUnavailableError`），`include(source)` / `restrict({ deny })`（`deny` 接受尚不存在的名字）/ `ToolStep.capture` 在步前冻结声明、`ToolStep.declares` 按身份比对；插件按 `src/bridge/tools-plane.ts` · `isRegistryToolsPlane`（`include` 在场、`resolve` 缺席）分叉 | `presets/acp/acp-guard.mjs`；`src/bridge/virtual-tool-registration.ts`；`src/bridge/tools-plane.ts` |
@@ -88,7 +99,8 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
 | 首轮报 `agent/request proposed … after step preparation fixed …` | 宿主 `dsh-agent-loop` 的 `preStep` / `prepareRequest`；guard 的 `fixesRouteBeforeRequest` / `selectBoundRoute` | 路由固定得更早，或选择 API / 写入时点改名 |
 | NTR 模式从选择器消失 / roster 行带 `broken` 诊断 | preset 行 schema、`persona` 字段、插件名解析 | preset config 改名、包名子路径不再可解析 |
 | 所有 `POST /acp/*` 返 405 | `connection.register` 探测 | 入口 / 围栏变化，回落到 `rpc.handle` 也失败 |
-| 实时面全静默（transcript 不增量、审批卡 / 释放与限流横幅不出现，但 RPC 可用） | `ctx.connection.fetch.register` 的 `/api/…` 路径校验与 SSE 响应形态 | 路由表或流式响应契约变化 |
+| 实时面全静默（transcript 不增量、审批卡 / 释放与限流横幅不出现，但 RPC 可用） | `ctx.webServer.register` 的 exact 路由与 SSE 响应形态（§1.1） | 路由表或流式响应契约变化 |
+| 桌面版「安装更新并重启」报 `desktop update: task inspection timed out` | SSE 是否被挂回 `/api` 前缀路由（`ctx.connection.fetch.register`） | 常驻 `/api` 请求被桌面版的更新 lock 当成在途请求排空，而结束它的关窗口排在 lock 之后（宿主 issue #51） |
 | 启动即报 adapter 无效 / NTR 完全没有服务 | `LlmAdapter` 注册期成员（`providerInfo`、`providerRetryPolicy`） | 注册期必调成员新增或改名 |
 | NTR 会话被宿主模型回答（没进 ACP） | `agent.model.select` 是否存在；`inbox/inserted` / `claimed` 是否仍早于路由读取 | 选择写入没生效，路由落到部署默认 |
 | 回合以 `blocked` 收尾 / 工具续跑断 | 宿主 `turn()` 里 `preStep` 的 `reject` 分支（`blocked` 记在 `step/start` **之前**：日志里没有第二个 `step/start` 就是这条路）；guard 闸门的保留白名单 | 闸门把宿主新增的注入种类当成「外来批次」拒了——0.3.8 之前是 `runtime-context`，0.3.9 之前是 `dsh-mnemon`；改成白名单后不再依赖种类清单 |

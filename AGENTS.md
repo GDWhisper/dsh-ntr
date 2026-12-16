@@ -31,7 +31,7 @@
 
 1. **浏览器 Bundle 必须是 CJS 工厂函数**：`tsdown.config.mjs` 保持 `format: 'cjs'`，banner/footer 用 `window.__ModuleLoader__.load({ id: 'dsh-ntr', factory: (require) => { … } })` 包裹；DSH 前端微内核靠惰性 CJS 模块表供依赖，裸 ESM 在运行时解析失败。
 2. **`src/index.ts` 必须具名导出 `name` / `inject` / `apply`**：Cordis 靠具名导出提取插件元数据，`export default` 会让加载静默失效。
-3. **路由必须注册完整路径**：SSE 写 `path: '/api/acp/stream'`。WebServer 注册只查重、不校验绝对路径，相对路径不报错但永远命不中，请求落入 SPA fallback、SSE 静默 404。
+3. **SSE 必须挂 webServer 的 exact 路由，路径写全**：`ctx.webServer.register({ kind: 'exact', path: '/api/acp/stream', auth: 'required', resource })`——**严禁**改回 `ctx.connection.fetch.register`：fetch 路由都落在宿主 `/api` 前缀路由里，那条路由跑 `connection/request` 瀑布、等响应体读完才结算，而桌面版更新前的 lock 正在排空这批请求（能结束 SSE 的关窗口排在 lock 之后 → 互等 10s → `desktop update: task inspection timed out`）；exact 路由优先于 `/api` 前缀，绕开那本账。WebServer 注册只查重、不校验绝对路径，相对路径不报错但永远命不中，请求落入 SPA fallback、SSE 静默 404。
 4. **`session/set_config_option` 响应必须反哺本地快照**：提取权威 `configOptions` 并广播 `session/meta`，不能只等事件（部分 agent 更新后不再推 `config_option_update`）。→ [protocol.md §1](./AGENTS/protocol.md)
 5. **ACP 错误必须优先解析 `error.data`**：`-32603` 的 `billing_error` / `rate_limit` / `auth_error` 在 `data` 里，只读 message 会丢原因（`describeError`）。→ [protocol.md §1](./AGENTS/protocol.md)
 6. **相对导入必须写 `.ts` / `.tsx` 后缀**：`rewriteRelativeImportExtensions` 只改写已带后缀的导入，无后缀在 `type: module` 的 `lib/` 产物里运行时报 `ERR_MODULE_NOT_FOUND`。
