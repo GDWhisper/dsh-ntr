@@ -57,6 +57,31 @@ function fakeCtx(roster: Array<{ id: string }>, opts: { agents?: boolean; restri
   }
 }
 
+/**
+ * Cordis hands `agent.ctx.tools` out as a traceable proxy: every method reads
+ * the use-site ctx through `this`, so it only works when CALLED ON the proxy.
+ * A detached call (`const f = tools.restrict; f(...)`) reaches the host with
+ * `this === undefined` and throws "Cannot read properties of undefined
+ * (reading 'ctx')" — the plain fake objects below cannot catch that, so the
+ * receiver-sensitive cases wrap their tools face in this proxy.
+ */
+function receiverBound<T extends object>(tools: T): T {
+  let proxy: T
+  proxy = new Proxy(tools, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver)
+      if (typeof value !== 'function') return value
+      return new Proxy(value, {
+        apply(fn, thisArg, args) {
+          if (thisArg !== proxy) throw new TypeError("Cannot read properties of undefined (reading 'ctx')")
+          return Reflect.apply(fn, proxy, args)
+        },
+      })
+    },
+  })
+  return proxy
+}
+
 describe('acp_delegate force mask', () => {
   it('masks all three native delegation tools on a standard agent, keeps the control plane', () => {
     const standard = fakeAgent('std', [...NATIVE_DELEGATION, ...CONTROL_PLANE])
@@ -130,6 +155,21 @@ describe('acp_delegate force mask', () => {
     expect(notify).toHaveBeenCalledTimes(1)
     expect(notify.mock.calls[0][0]).toContain('broken')
     expect(healthy.state.denyCalls).toEqual([NATIVE_DELEGATION])
+  })
+
+  it('masks through a receiver-sensitive scoped tools proxy (Cordis traceable proxy)', () => {
+    const standard = fakeAgent('std', [...NATIVE_DELEGATION, ...CONTROL_PLANE])
+    standard.agent.ctx.tools = receiverBound(standard.agent.ctx.tools)
+    const { ctx } = fakeCtx([standard.agent])
+    const notify = vi.fn()
+    const mask = new AcpDelegateForceMask({ ctx, notify })
+    expect(() => mask.apply()).not.toThrow()
+    // Neither the legacy intersection probe (`get`) nor `restrict` may be
+    // detached from the proxy: both read the agent ctx through `this`.
+    expect(notify).not.toHaveBeenCalled()
+    expect(standard.state.denyCalls).toEqual([NATIVE_DELEGATION])
+    mask.clear()
+    expect(standard.state.disposerCalls).toBe(1)
   })
 
   it('available=false (no agents service or no restrict) makes apply a silent no-op', () => {
@@ -224,6 +264,17 @@ describe('acp_delegate force mask (DSH 0.3.0 registry plane)', () => {
     const late = registryAgent('late', [])
     emit('agent/created', late.agent)
     expect(late.state.denyCalls).toEqual([NATIVE_DELEGATION])
+  })
+
+  it('calls restrict with the receiver-sensitive scoped proxy as `this`', () => {
+    const standard = registryAgent('std', [...NATIVE_DELEGATION, ...CONTROL_PLANE])
+    standard.agent.ctx.tools = receiverBound(standard.agent.ctx.tools)
+    const { ctx } = registryCtx([standard.agent])
+    const notify = vi.fn()
+    const mask = new AcpDelegateForceMask({ ctx, notify })
+    expect(() => mask.apply()).not.toThrow()
+    expect(notify).not.toHaveBeenCalled()
+    expect(standard.state.denyCalls).toEqual([NATIVE_DELEGATION])
   })
 
   it('reads the plane from the agent face when the global face does not show it', () => {
