@@ -3,7 +3,7 @@
 - 状态：**阶段 1–4 已落地；2026-12-15 UX 审计后的可控性改造已按 §10 执行并完成验收**（验收记录与已知非阻断残留见 [docs/audits/advisor-ux-audit-2026-12-15.md](../audits/advisor-ux-audit-2026-12-15.md) 的返工状态；`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 顾问控件 / 会话顾问卡片 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。四格全部落地，Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，阶段 4 复用同一时序，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4），最终验收在宿主 `0.3.0-rc.2` 做了界面冒烟；Q1、Q11 已确认并执行。**2026-12-16 更新：按需（工具）模式另行拍板，见 [advisor-tool-mode.md](./advisor-tool-mode.md)；本文的「强制节奏」决策（D1 等）只约束主动模式。**
 - 参照对象：一份外部实现的「顾问（Advisor）」功能（两种模式见 §1）。来源证据是它的源码调研笔记，放在 `docs/research/`（未入库、不随仓库分发）。
 - 适用范围：`dsh-ntr` 插件内，**同时覆盖原生会话与 NTR 会话**（见 §3）。
-- 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/permissions.md](../../AGENTS/permissions.md)、[docs/plan/acp-chat-subagent-delegation.md](./acp-chat-subagent-delegation.md)。
+- 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/permissions.md](../../AGENTS/permissions.md)、[docs/plan/acp-chat-subagent-delegation.md](./acp-chat-subagent-delegation.md)、[docs/plan/advisor-cache.md](./advisor-cache.md)。
 
 ---
 
@@ -15,6 +15,7 @@
 2. 对照 **§5 已核实机制**（含 §5.4 宿主 `0.3.0-rc.1` 复验补充）——这些是代码事实，可在 HEAD 上复验，不要凭记忆推翻。
 3. **§8** 记录 Q1–Q11 的关闭结论（阶段 3–4 已无待决项）；若出现新缺口，再与用户对齐并补入。
 4. 文档纪律：引用代码位置一律用「文件 + 符号名」，不写行号。
+5. 上下文缓存的现状、证据与 MiniMax Code 待观察事项见 [advisor-cache.md](./advisor-cache.md)；不要把「缺固定对话 id」当成修复方向。
 
 ---
 
