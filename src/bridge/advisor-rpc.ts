@@ -125,8 +125,14 @@ export class AdvisorRpcSurface {
     const progress: ReviewProgress = { skips: [] }
     const messages: AdvisorMessageLike[] = [{
       role: 'user', source: { kind: 'user' },
-      content: [{ type: 'text', text: 'Connectivity check: this is a synthetic request, not a real task. Reply with the required no-concerns verdict.' }],
+      content: [{
+        type: 'text',
+        text: settings.mode === 'tool'
+          ? 'Connectivity check: this is a synthetic request, not a real task. Reply with a short confirmation that the advisor path works.'
+          : 'Connectivity check: this is a synthetic request, not a real task. Reply with the required no-concerns verdict.',
+      }],
     }]
+    const kind = settings.mode === 'tool' ? 'consult' : 'mid'
     const state = this.deps.stateFor({})
     const stopped = new Promise<AttemptOutcome>(resolve => {
       controller.signal.addEventListener('abort', () => { resolve({ kind: 'stopped' }) }, { once: true })
@@ -136,14 +142,14 @@ export class AdvisorRpcSurface {
         const llm = this.deps.getLlm()
         if (llm === undefined) return { ok: false, outcome: 'model_unavailable', durationMs: this.deps.now() - startedAt, detail: 'host LLM service is unavailable' }
         const result = await Promise.race([this.deps.nativeRunner.execute({
-          llm, session: {}, state, kind: 'mid', settings, controller, startedAt, progress, now: () => this.deps.now(), emitLog: () => {}, messages, probe: true,
+          llm, session: {}, state, kind, settings, controller, startedAt, progress, now: () => this.deps.now(), emitLog: () => {}, messages, probe: true,
         }), stopped])
         return this.testResult(result, this.deps.now() - startedAt)
       }
       const acp = this.deps.acp()
       if (acp === undefined) return { ok: false, outcome: 'model_unavailable', durationMs: this.deps.now() - startedAt, detail: 'host ACP channel is unavailable' }
       const result = await Promise.race([this.deps.acpRunner.execute({
-        acp, session: {}, state, kind: 'mid', settings, controller, startedAt, progress, now: () => this.deps.now(), emitLog: () => {}, messages, probe: true,
+        acp, session: {}, state, kind, settings, controller, startedAt, progress, now: () => this.deps.now(), emitLog: () => {}, messages, probe: true,
         ...(this.deps.onSessionHidden === undefined ? {} : { onSessionHidden: this.deps.onSessionHidden }),
         ...(this.deps.onSessionVisible === undefined ? {} : { onSessionVisible: this.deps.onSessionVisible }),
       }), stopped])
@@ -181,6 +187,7 @@ export class AdvisorRpcSurface {
     const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : undefined
     return {
       eligible,
+      mode: settings.mode,
       visible: eligible && kind === 'native' && settings.showNativeControl,
       enabled,
       ...(recorded === undefined ? {} : { recorded: true, sessionEnabled: recorded }),

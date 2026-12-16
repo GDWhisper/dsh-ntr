@@ -121,6 +121,7 @@ function makeHarness(options: {
   const settings: AcpAdvisorSettings = {
     ...DEFAULT_ADVISOR_SETTINGS,
     enabled: true,
+    mode: 'proactive',
     model: { provider: 'p1', model: 'm1' },
     reviewEveryToolCalls: 3,
     deliveryReview: false,
@@ -1028,5 +1029,27 @@ describe('AcpAdvisorService — NTR hardening mutations', () => {
     expect(agent.steered).toHaveLength(1)
     expect(advisorLogs(harness.events).filter(log =>
       log.advisor?.outcome === 'advice' && log.advisor.deliveryStatus === 'injected')).toHaveLength(1)
+  })
+})
+
+describe('NTR advisor on-demand consultation (tool mode)', () => {
+  it('feeds the uncommitted ACP transcript tail into the consultation prompt', async () => {
+    const harness = makeHarness({
+      settings: { mode: 'tool' },
+      tail: [{ role: 'assistant', content: [{ type: 'text', text: 'LIVE-TAIL-EVIDENCE' }] }],
+    })
+    const session = makeSession('ntr-tool')
+    const agent = harness.add(session)
+    const pending = harness.service.consult(session)
+    await until(() => harness.llm.calls.length === 1)
+    const request = harness.llm.calls[0].request
+    expect(String(request.system)).toContain('Write your advice in this order:')
+    const serialized = JSON.stringify(request.messages)
+    expect(serialized).toContain('LIVE-TAIL-EVIDENCE')
+    expect(serialized).toContain('Keep the range 3-50.')
+    harness.llm.calls[0].respond('Requirements: keep the range.\nRisks: none.\nEarlier advice: none.')
+    await expect(pending).resolves.toBe('Requirements: keep the range.\nRisks: none.\nEarlier advice: none.')
+    expect(agent.steered).toEqual([])
+    expect(harness.llm.calls).toHaveLength(1)
   })
 })

@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState } from 'react'
+import type { AcpAdvisorReviewPhase, AcpAdvisorTrigger } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import type { AcpStore } from './store.ts'
 
@@ -27,10 +28,12 @@ export function advisorOverlayCopy(
   elapsedMs: number,
   timeoutMs: number,
   label: (zh: string, en: string) => string,
-  phase?: 'mid' | 'final',
-  trigger?: 'step-cadence' | 'tool-cadence' | 'compaction',
+  phase?: AcpAdvisorReviewPhase,
+  trigger?: AcpAdvisorTrigger,
 ): AdvisorOverlayCopy {
-  const title = trigger === 'tool-cadence'
+  const title = trigger === 'tool-request' || phase === 'consult'
+    ? label('顾问思考中…', 'Advisor thinking…')
+    : trigger === 'tool-cadence'
     ? label('NTR 顾问后台审阅中…（主任务可继续）', 'NTR advisor reviewing in background… (main task may continue)')
     : phase === 'final'
       ? label('顾问交付前审阅中…（回复暂待）', 'Advisor delivery review… (reply on hold)')

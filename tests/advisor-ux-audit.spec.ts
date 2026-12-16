@@ -189,6 +189,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
       deliveryReview: false,
@@ -207,6 +208,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
       nativeDefaultEnabled: false,
@@ -226,6 +228,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
       deliveryReview: false,
@@ -241,6 +244,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
       deliveryReview: false,
@@ -289,7 +293,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
       hub,
       settings: () => ({
         ...DEFAULT_ADVISOR_SETTINGS,
-        enabled: true, model: { provider: 'p', model: 'm' }, deliveryReview: true,
+        enabled: true, mode: 'proactive', model: { provider: 'p', model: 'm' }, deliveryReview: true,
       }),
       getLlm: () => llm,
       onEvent: (name, listener) => { listeners.set(name, listener); return () => {} },
@@ -315,6 +319,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
       deliveryReview: false,
@@ -339,6 +344,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
       deliveryReview: false,
@@ -365,6 +371,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
   it('tests advisor connectivity without injecting into a real session', async () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
+      mode: 'proactive',
       model: { provider: 'p', model: 'm' },
     })
     const testing = mock.service.test()
@@ -383,6 +390,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
       deliveryReview: false,

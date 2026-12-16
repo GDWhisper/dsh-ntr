@@ -8,12 +8,18 @@ import {
   ADVISOR_IMAGE_OMITTED,
   ADVISOR_NO_CONCERNS,
   ADVISOR_OMITTED_MARKER,
+  ADVISOR_TOOL_GUIDANCE,
+  ADVISOR_TOOL_MCP_DESCRIPTION,
+  ADVISOR_TOOL_NAME,
   ADVISOR_TOOL_RESULT_MAX_CHARS,
   ADVISOR_WORKSPACE_FILES_MAX,
   advisorAcpSystemPrompt,
+  advisorConsultNote,
   advisorContextBudgetTokens,
   advisorReviewNote,
   advisorSystemPrompt,
+  advisorToolFailureText,
+  advisorToolSystemPrompt,
   buildAdvisorRelayMessage,
   buildAdvisorRelayText,
   buildAdvisorTranscript,
@@ -30,7 +36,7 @@ import {
   validateAdvisorModelRef,
   validateAdvisorPatch,
 } from '../../src/impl.ts'
-import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured, advisorModelStale } from '../../src/protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured, advisorModelStale, advisorToolActive } from '../../src/protocol.ts'
 
 describe('advisor verdict', () => {
   it('recognises the bare and markdown-decorated pass constant', () => {
@@ -81,6 +87,8 @@ describe('advisor settings validation', () => {
       enabled: true,
       reviewEverySteps: 12,
     })
+    expect(validateAdvisorPatch({ mode: 'proactive' })).toEqual({ mode: 'proactive' })
+    expect(() => validateAdvisorPatch({ mode: 'auto' })).toThrow()
     expect(validateAdvisorPatch({ model: null, reasoningEffort: '  ' })).toEqual({ model: null, reasoningEffort: null })
     expect(validateAdvisorPatch({ fallbacks: [{ provider: 'p', model: 'm' }, { provider: 'p', model: 'm' }] })).toEqual({
       fallbacks: [{ provider: 'p', model: 'm' }],
@@ -123,6 +131,7 @@ describe('advisor settings validation', () => {
 
   it('ships the documented defaults', () => {
     expect(DEFAULT_ADVISOR_SETTINGS.enabled).toBe(false)
+    expect(DEFAULT_ADVISOR_SETTINGS.mode).toBe('tool')
     expect(DEFAULT_ADVISOR_SETTINGS.channel).toBe('native')
     expect(DEFAULT_ADVISOR_SETTINGS.acpFallbacks).toEqual([])
     expect(DEFAULT_ADVISOR_SETTINGS.reviewEverySteps).toBe(10)
@@ -241,6 +250,43 @@ describe('advisor prompts and relay', () => {
       expect(acp).toContain(rule)
     }
     expect(acp).not.toContain('undefined')
+  })
+
+  it('keeps the tool-mode consultation prompt separate from the review prompt', () => {
+    const tool = advisorToolSystemPrompt(false)
+    expect(tool).toContain('Write your advice in this order:')
+    expect(tool).toContain('1. Requirements.')
+    expect(tool).toContain('2. Risks.')
+    expect(tool).toContain('3. Earlier advice.')
+    expect(tool).toContain('under 300 words')
+    expect(tool).not.toContain('{"verdict"')
+    expect(tool).not.toContain('NO_CONCERNS')
+    expect(tool.split('Rules:')).toHaveLength(2)
+    expect(tool).not.toContain('undefined')
+    expect(advisorConsultNote()).toContain('asked for your advice now')
+    const acpTool = advisorToolSystemPrompt(false, 'workspace-read')
+    expect(acpTool).toContain('Address the agent directly and be concrete')
+    expect(acpTool).toContain('relies on your own compliance')
+    expect(acpTool).not.toContain('{"verdict"')
+    expect(acpTool).not.toContain('undefined')
+    expect(ADVISOR_TOOL_NAME).toBe('advisor')
+    expect(ADVISOR_TOOL_GUIDANCE).toContain('Call advisor BEFORE substantive work')
+    expect(ADVISOR_TOOL_MCP_DESCRIPTION).toContain(ADVISOR_TOOL_GUIDANCE)
+    for (const reason of ['disabled', 'busy', 'timed_out', 'cancelled', 'model_unavailable', 'provider_error', 'protocol_error'] as const) {
+      expect(advisorToolFailureText(reason)).toContain('Continue with your own judgement')
+    }
+    expect(advisorToolFailureText('cancelled')).toContain('cancelled')
+    expect(advisorToolFailureText('timed_out')).toContain('did not answer in time')
+  })
+
+  it('gates the on-demand tool on enabled + tool mode + a configured channel', () => {
+    const base = { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'p', model: 'm' } }
+    expect(advisorToolActive(base)).toBe(true)
+    expect(advisorToolActive({ ...base, mode: 'proactive' })).toBe(false)
+    expect(advisorToolActive({ ...base, enabled: false })).toBe(false)
+    expect(advisorToolActive({ ...base, model: undefined })).toBe(false)
+    expect(advisorToolActive({ ...base, channel: 'acp', acp: { agentId: 'cb' } })).toBe(false)
+    expect(advisorToolActive({ ...base, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } })).toBe(true)
   })
 
   it('escapes pseudo runtime tags inside advice and frames the relay text', () => {

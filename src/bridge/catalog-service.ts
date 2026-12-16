@@ -106,6 +106,8 @@ export interface CatalogHost {
   releaseProbe(agentId: string): void
   /** A live `initialize`'s fork verdict, or `undefined` when no process is up. */
   liveForkCapability(agentId: string): boolean | undefined
+  /** Whether isolated chat/probe processes make `session/fork` unavailable right now. */
+  advisorToolActive?(): boolean
   /**
    * The login surface's observed state for one agent (memory-only; see
    * `AuthService`). Optional seam: a catalog built without it simply never
@@ -362,6 +364,7 @@ export class ModelCatalogService {
     // `allowChatDelegate`): there is no shared connection to fork on.
     if (isSingleSessionProtocolAgent(this.host.defOf(agentId) ?? { id: agentId })) return false
     if (this.host.defOf(agentId)?.allowChatDelegate === true) return false
+    if (this.host.advisorToolActive?.() === true) return false
     const live = this.host.liveForkCapability(agentId)
     if (live !== undefined) return live
     return this.forkCaps.get(agentId) === true

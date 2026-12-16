@@ -36,7 +36,11 @@ export function mergeSessionMcpContext(
   return { ...(live ?? { skills: false }), interop }
 }
 
-/** Issue a scoped caller token ONLY when `scope` is an isolated root `{ kind: 'chat' }` with `allowChatDelegate`. */
+/**
+ * Issue a scoped caller token ONLY when `scope` is an isolated root `{ kind: 'chat' }`
+ * and either chat delegation is enabled or the on-demand advisor tool needs its
+ * loopback server injected.
+ */
 export async function prepareRootInteropMcp(
   def: Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
   scope: BridgeScope,
@@ -45,7 +49,8 @@ export async function prepareRootInteropMcp(
   dshSessionId: string | undefined,
   delegatedChild: boolean | undefined,
 ): Promise<{ target?: InteropMcpLiveTarget; issuedTokenHash?: string }> {
-  if (seam === undefined || scope.kind !== 'chat' || delegatedChild === true || def.allowChatDelegate !== true) return {}
+  if (seam === undefined || scope.kind !== 'chat' || delegatedChild === true) return {}
+  if (def.allowChatDelegate !== true && seam.advisorToolActive?.() !== true) return {}
   if (typeof dshSessionId !== 'string' || dshSessionId === '') return {}
   const url = await seam.ensureUrl()
   if (url === undefined) return {}

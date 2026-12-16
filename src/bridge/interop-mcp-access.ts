@@ -58,6 +58,8 @@ export interface InteropMcpAccessHost {
   readonly tokens: InteropTokenStore
   defOf(agentId: string): Pick<AcpAgentDef, 'id' | 'allowChatDelegate'> | undefined
   getAgent(dshSessionId: string): InteropCallerAgentLike | undefined
+  /** Live on-demand advisor flag for a token's bound chat session. */
+  advisorActive?(binding: InteropCallerBinding): boolean
   isRootAgent?(agent: InteropCallerAgentLike): boolean
   resolveName?(callerAgent: InteropCallerAgentLike, targetName: string, signal: AbortSignal): Promise<string>
   listDescendants?(callerAgentId: string, signal?: AbortSignal): Promise<readonly InteropDescendantEntry[]>
@@ -84,18 +86,22 @@ export class InteropMcpAccessGate {
   authenticateToken(rawToken: string | undefined): boolean {
     const binding = this.host.tokens.resolve(rawToken)
     if (binding === undefined) return false
-    return this.host.defOf(binding.agentId)?.allowChatDelegate === true
+    if (this.host.defOf(binding.agentId)?.allowChatDelegate === true) return true
+    return this.host.advisorActive?.(binding) === true
   }
 
-  /** Full real-time authorization check for one MCP tool call. */
-  authorizeCall(rawToken: string | undefined, requireRoot = false): InteropAccessResult {
+  /**
+   * Real-time caller authorization shared by every tool (token, live root
+   * agent, ACP preset, optional root-tree check); feature gates such as
+   * `allowChatDelegate` or advisor mode are checked by the caller/tool.
+   */
+  authorizeCaller(rawToken: string | undefined, requireRoot = false): InteropAccessResult {
     const binding = this.host.tokens.resolve(rawToken)
     if (binding === undefined) {
       return { ok: false, code: 'unauthorized', reason: 'interop: caller token is missing, expired, or revoked' }
     }
-    const def = this.host.defOf(binding.agentId)
-    if (def === undefined || def.allowChatDelegate !== true) {
-      return { ok: false, code: 'delegate_disabled', reason: `interop: chat delegation is disabled for agent "${binding.agentId}"` }
+    if (this.host.defOf(binding.agentId) === undefined) {
+      return { ok: false, code: 'delegate_disabled', reason: `interop: agent "${binding.agentId}" is not configured` }
     }
     const callerAgent = this.host.getAgent(binding.callerDshSessionId)
     if (callerAgent === undefined || callerAgent.disposed === true) {
@@ -112,6 +118,16 @@ export class InteropMcpAccessGate {
       return { ok: false, code: 'not_root', reason: 'interop: caller agent is not the root of a session tree' }
     }
     return { ok: true, binding, callerAgent }
+  }
+
+  /** Full delegate-tool authorization (kept for the delegate tools' own gate). */
+  authorizeCall(rawToken: string | undefined, requireRoot = false): InteropAccessResult {
+    const result = this.authorizeCaller(rawToken, requireRoot)
+    if (!result.ok) return result
+    if (this.host.defOf(result.binding.agentId)?.allowChatDelegate !== true) {
+      return { ok: false, code: 'delegate_disabled', reason: `interop: chat delegation is disabled for agent "${result.binding.agentId}"` }
+    }
+    return result
   }
 
   /**
@@ -151,6 +167,8 @@ export interface InteropAccessContextHost {
   readonly tokens: InteropTokenStore
   defOf(agentId: string): Pick<AcpAgentDef, 'id' | 'allowChatDelegate'> | undefined
   getCtxService(name: string): unknown
+  /** Live on-demand advisor flag for a token's bound chat session. */
+  advisorActive?(binding: InteropCallerBinding): boolean
   probeSubagents(): {
     rootOf?(caller: unknown): unknown
     resolveName?(caller: unknown, targetName: string, signal?: AbortSignal): Promise<string>
@@ -163,6 +181,7 @@ export function createInteropAccessGate(host: InteropAccessContextHost): Interop
   return new InteropMcpAccessGate({
     tokens: host.tokens,
     defOf: agentId => host.defOf(agentId),
+    ...(host.advisorActive === undefined ? {} : { advisorActive: binding => host.advisorActive?.(binding) === true }),
     getAgent: dshSessionId => {
       const agents = host.getCtxService('agents') as { get?(id: string): unknown } | undefined
       return agents?.get?.(dshSessionId) as InteropCallerAgentLike | undefined

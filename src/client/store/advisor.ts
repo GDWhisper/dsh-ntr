@@ -39,6 +39,7 @@ function normalizeAdvisor(raw: AcpAdvisorSettings | undefined): AcpAdvisorSettin
   return {
     ...DEFAULT_ADVISOR_SETTINGS,
     ...raw,
+    mode: raw.mode === 'tool' ? 'tool' : 'proactive',
     channel: raw.channel === 'acp' ? 'acp' : (raw.channel === 'native' ? 'native' : DEFAULT_ADVISOR_SETTINGS.channel),
     fallbacks: Array.isArray(raw.fallbacks) ? raw.fallbacks.map(ref => ({ ...ref })) : [],
     acpFallbacks: Array.isArray(raw.acpFallbacks) ? raw.acpFallbacks.map(ref => ({ ...ref })) : [],
@@ -65,6 +66,7 @@ type AdvisorSettingKey = keyof AcpAdvisorSettings & keyof AcpAdvisorPatch
 
 const SETTINGS_PATCH_KEYS: readonly AdvisorSettingKey[] = [
   'enabled',
+  'mode',
   'channel',
   'model',
   'fallbacks',

@@ -3,7 +3,7 @@
  * reviewing overlay frame. Kept out of the service so both stay readable.
  */
 
-import type { AcpAdvisorCallLog, AcpEvent } from '../protocol.ts'
+import type { AcpAdvisorCallLog, AcpAdvisorReviewPhase, AcpAdvisorTrigger, AcpEvent } from '../protocol.ts'
 
 export function formatAdvisorLogText(log: AcpAdvisorCallLog): string {
   const model = log.model === undefined ? '' : (log.provider === undefined ? log.model : `${log.provider}/${log.model}`)
@@ -34,7 +34,7 @@ export function advisorNoticeEvent(log: AcpAdvisorCallLog, quiet: boolean): Extr
 }
 
 export function advisorReviewingActiveEvent(
-  entry: { reviewId: number; startedAt: number; phase: 'mid' | 'final'; trigger: 'step-cadence' | 'tool-cadence' | 'compaction'; sessionId?: string } | undefined,
+  entry: { reviewId: number; startedAt: number; phase: AcpAdvisorReviewPhase; trigger: AcpAdvisorTrigger; sessionId?: string } | undefined,
   now: number,
 ): Extract<AcpEvent, { type: 'advisor/reviewing' }> {
   return {

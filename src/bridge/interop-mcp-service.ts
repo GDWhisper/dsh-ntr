@@ -13,7 +13,7 @@ import type { AcpDelegateResolved } from './delegate-service.ts'
 import type { AcpDelegateSettings, AgentView } from '../protocol.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
 import { ACP_LOCAL_SUBAGENT_PROVIDER, acpLocalDelegateLabel } from './acp-local-provider.ts'
-import { agentIdFromDelegateLabel, delegateAgentDocs, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
+import { agentIdFromDelegateLabel, advisorToolFailureText, delegateAgentDocs, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
 import { localChildRegistry } from './registries.ts'
 import type {
   InteropCallerAgentLike,
@@ -110,6 +110,12 @@ export interface InteropMcpServiceHost {
   ): Promise<string>
   listDescendants?(rootSessionId: string, signal?: AbortSignal): Promise<readonly InteropDescendantEntry[]>
   interrupt?(targetSessionId: string, authority: { kind: 'ancestor'; agent: InteropCallerAgentLike }): void
+  /** Whether the delegate tools are live for this caller (absent = legacy always-on). */
+  delegateAvailable?(callerAgentId: string | undefined): boolean
+  /** Whether the on-demand advisor tool is live for this chat session. */
+  advisorAvailable?(dshSessionId: string): Promise<boolean> | boolean
+  /** Run one on-demand advisor consultation for the caller chat session. */
+  advisorConsult?(callerAgent: InteropCallerAgentLike, signal: AbortSignal): Promise<string>
 }
 
 function okJson(payload: Record<string, unknown>): InteropMcpToolResult {
@@ -210,12 +216,27 @@ export class InteropMcpService {
     callerSessionId?: string,
     signal?: AbortSignal,
   ): Promise<readonly Record<string, unknown>[]> {
+    const delegate = this.host.delegateAvailable === undefined || this.host.delegateAvailable(callerAgentId) === true
+    let advisor = false
+    if (callerSessionId !== undefined && this.host.advisorAvailable !== undefined) {
+      try { advisor = await this.host.advisorAvailable(callerSessionId) } catch { advisor = false }
+    }
+    if (!delegate) {
+      return advisor
+        ? buildInteropToolSchemas('', { includeDelegate: false, includeControl: false, includeAdvisor: true })
+        : []
+    }
     const views = this.host.agentViews()
     const settings = this.host.delegateSettings()
     const docs = delegateAgentDocs(views, settings?.agentDefaults, callerAgentId)
     if (docs.length === 0) {
       const hasChildren = await this.hasExistingChildren(callerSessionId, signal)
-      return hasChildren ? buildInteropToolSchemas('', { includeDelegate: false }) : []
+      if (!hasChildren) {
+        return advisor
+          ? buildInteropToolSchemas('', { includeDelegate: false, includeControl: false, includeAdvisor: true })
+          : []
+      }
+      return buildInteropToolSchemas('', { includeDelegate: false, includeAdvisor: advisor })
     }
     const roster = delegateRosterText(docs)
     const defaultTarget = resolveDelegateAgentTarget({
@@ -228,7 +249,7 @@ export class InteropMcpService {
     const agentDesc = defaultTarget.ok
       ? `Optional target ACP agent id (defaults to "${defaultTarget.agentId}").\n${roster}`
       : `Target ACP agent id.\n${roster}`
-    return buildInteropToolSchemas(agentDesc, { agentRequired: !defaultTarget.ok, guidance: settings?.guidance })
+    return buildInteropToolSchemas(agentDesc, { agentRequired: !defaultTarget.ok, guidance: settings?.guidance, includeAdvisor: advisor })
   }
 
   private async hasExistingChildren(callerSessionId: string | undefined, signal?: AbortSignal): Promise<boolean> {
@@ -315,6 +336,9 @@ export class InteropMcpService {
     signal: AbortSignal,
     callerAgentId?: string,
   ): Promise<InteropMcpToolResult> {
+    if (name === 'advisor') return await this.handleAdvisor(callerAgent, signal)
+    const delegate = this.host.delegateAvailable === undefined || this.host.delegateAvailable(callerAgentId) === true
+    if (!delegate) return errText('interop: chat delegation is disabled for this session')
     switch (name) {
       case 'delegate_task': return await this.handleDelegateTask(callerAgent, args, signal, callerAgentId)
       case 'wait_task': return await this.handleWaitTask(callerAgent, args, signal)
@@ -322,6 +346,21 @@ export class InteropMcpService {
       case 'list_agents': return await this.handleListAgents(callerAgent, signal)
       case 'interrupt_agent': return await this.handleInterruptAgent(callerAgent, args, signal)
       default: return errText(`interop: unknown tool "${name}"`)
+    }
+  }
+
+  private async handleAdvisor(
+    callerAgent: InteropCallerAgentLike,
+    signal: AbortSignal,
+  ): Promise<InteropMcpToolResult> {
+    if (this.host.advisorConsult === undefined) {
+      return { content: [{ type: 'text', text: advisorToolFailureText('disabled') }] }
+    }
+    try {
+      const text = await this.host.advisorConsult(callerAgent, signal)
+      return { content: [{ type: 'text', text: typeof text === 'string' && text !== '' ? text : advisorToolFailureText('protocol_error') }] }
+    } catch {
+      return { content: [{ type: 'text', text: advisorToolFailureText('provider_error') }] }
     }
   }
 

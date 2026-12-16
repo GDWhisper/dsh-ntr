@@ -12,9 +12,18 @@ export interface AcpAdvisorModelRef {
   model: string
 }
 
-/** Which backend answers the advisor's review request (D6). */
+/** Which backend answers the advisor's request (D6). */
 export type AcpAdvisorChannel = 'native' | 'acp'
 export const ADVISOR_CHANNELS: readonly AcpAdvisorChannel[] = ['native', 'acp']
+
+/**
+ * The advisor's mutually exclusive role (MiniMax parity): `tool` lets the main
+ * model consult the advisor on demand; `proactive` runs the runtime review on a
+ * cadence and never shows the main model an advisor tool.
+ */
+export type AcpAdvisorMode = 'tool' | 'proactive'
+export const ADVISOR_MODES: readonly AcpAdvisorMode[] = ['tool', 'proactive']
+export const DEFAULT_ADVISOR_MODE: AcpAdvisorMode = 'tool'
 
 /**
  * Primary ACP advisor selection: an agent id plus one of its model VALUES
@@ -70,6 +79,8 @@ export const ADVISOR_DEFAULT_DELIVERY_REVIEW = true
  */
 export interface AcpAdvisorSettings {
   enabled: boolean
+  /** Which role runs: on-demand tool or runtime-enforced proactive review. */
+  mode: AcpAdvisorMode
   /** Which channel answers reviews: native model or ACP agent (shared by native and NTR sessions). */
   channel: AcpAdvisorChannel
   /** Primary native advisor model; absent = not configured, no review runs. */
@@ -102,6 +113,7 @@ export interface AcpAdvisorSettings {
 
 export const DEFAULT_ADVISOR_SETTINGS: AcpAdvisorSettings = {
   enabled: false,
+  mode: DEFAULT_ADVISOR_MODE,
   channel: 'native',
   fallbacks: [],
   acpFallbacks: [],
@@ -118,6 +130,7 @@ export const DEFAULT_ADVISOR_SETTINGS: AcpAdvisorSettings = {
 /** One write to the advisor settings; omitted keys keep their value. */
 export interface AcpAdvisorPatch {
   enabled?: boolean
+  mode?: AcpAdvisorMode
   channel?: AcpAdvisorChannel
   /** `null` clears the selected primary model. */
   model?: AcpAdvisorModelRef | null
@@ -190,9 +203,9 @@ export type AcpAdvisorOutcome =
   | 'provider_error'
   | 'protocol_error'
 
-export type AcpAdvisorReviewPhase = 'mid' | 'final'
-export type AcpAdvisorTrigger = 'step-cadence' | 'tool-cadence' | 'compaction'
-export type AcpAdvisorDeliveryStatus = 'produced' | 'pending_confirmation' | 'injected' | 'failed' | 'dropped'
+export type AcpAdvisorReviewPhase = 'mid' | 'final' | 'consult'
+export type AcpAdvisorTrigger = 'step-cadence' | 'tool-cadence' | 'compaction' | 'tool-request'
+export type AcpAdvisorDeliveryStatus = 'produced' | 'pending_confirmation' | 'injected' | 'returned' | 'failed' | 'dropped'
 
 /** Bounded session-local activity; no full transcript, system prompt or diff body. */
 export interface AcpAdvisorActivity extends AcpAdvisorCallLog {
@@ -211,7 +224,7 @@ export interface AcpAdvisorActivity extends AcpAdvisorCallLog {
   input?: { included: number; omitted: number; diffIncluded: boolean; imagesIncluded: number; imagesOmitted: number }
 }
 
-export type AcpAdvisorDeliveryTiming = 'mid-turn' | 'final-turn'
+export type AcpAdvisorDeliveryTiming = 'mid-turn' | 'final-turn' | 'tool-result'
 
 /** Structured advisor facts carried by one runtime-log line (D17). */
 export interface AcpAdvisorCallLog {
@@ -243,6 +256,8 @@ export interface AcpAdvisorCallLog {
 export interface AcpAdvisorSessionState {
   /** Root conversation the advisor could review. */
   eligible: boolean
+  /** Active global role, so the composer card can describe what the switch controls (older host: absent). */
+  mode?: AcpAdvisorMode
   /** Whether the native composer control should render (`eligible && showNativeControl`); NTR always false. */
   visible: boolean
   /** Effective per-session switch (explicit record ?? `nativeDefaultEnabled`). */
@@ -315,6 +330,13 @@ export function advisorChannelConfigured(
       && typeof acp?.model === 'string' && acp.model !== ''
   }
   return settings.model !== undefined
+}
+
+/** Whether the on-demand advisor tool should exist at all for the live global settings. */
+export function advisorToolActive(
+  settings: Pick<AcpAdvisorSettings, 'enabled' | 'mode' | 'channel' | 'model' | 'acp'>,
+): boolean {
+  return settings.enabled && settings.mode === 'tool' && advisorChannelConfigured(settings)
 }
 
 /** Whether the global master switch is on (live settings win; absent host field = on). */

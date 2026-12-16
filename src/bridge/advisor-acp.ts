@@ -25,7 +25,9 @@ import type {
 } from '../protocol.ts'
 import {
   advisorAcpSystemPrompt,
+  advisorConsultNote,
   advisorReviewNote,
+  advisorToolSystemPrompt,
   buildAdvisorTranscript,
   extractCodebuddyUsage,
   isAbsolutePath,
@@ -35,6 +37,7 @@ import {
   resolveAdvisorEffort,
   summarizeAdvisorWorkspaceStatusChange,
   type AdvisorMessageLike,
+  type AdvisorRunKind,
   type DelegateLiveOptions,
 } from '../impl.ts'
 import { autoPolicyFor } from './delegate-service.ts'
@@ -75,7 +78,7 @@ export interface AdvisorAcpExecuteArgs {
   acp: AdvisorAcpPort
   session: AdvisorSessionLike
   state: AdvisorState
-  kind: 'mid' | 'final'
+  kind: AdvisorRunKind
   settings: AcpAdvisorSettings
   controller: AbortController
   signal?: AbortSignal
@@ -154,11 +157,14 @@ export class AcpAdvisorAcpRunner {
       } catch { diffText = undefined }
     }
     if (isStopped()) return { kind: 'stopped' }
-    const system = advisorAcpSystemPrompt(settings.interventionMode)
+    const isConsult = kind === 'consult'
+    const system = isConsult
+      ? advisorToolSystemPrompt(false, 'workspace-read')
+      : advisorAcpSystemPrompt(settings.interventionMode)
     const transcript = buildAdvisorTranscript({
       messages,
       systemPrompt: system,
-      note: advisorReviewNote(kind),
+      note: isConsult ? advisorConsultNote() : advisorReviewNote(kind),
       seesImages: false,
       diffText,
     })
@@ -220,8 +226,8 @@ export class AcpAdvisorAcpRunner {
         break
       }
       if (isStopped()) return { kind: 'stopped' }
-      const verdict = parseAdvisorVerdict(attempt.text)
-      if (verdict.kind === 'empty' || verdict.kind === 'malformed') {
+      const verdict = isConsult ? undefined : parseAdvisorVerdict(attempt.text)
+      if (verdict !== undefined && (verdict.kind === 'empty' || verdict.kind === 'malformed')) {
         // Strict verdict protocol: protocol errors fail open, are logged,
         // never injected and never auto-retried on another candidate.
         return {
@@ -232,12 +238,21 @@ export class AcpAdvisorAcpRunner {
           detail: verdict.kind === 'empty' ? 'protocol error: empty answer' : `protocol error: ${verdict.reason}`,
         }
       }
+      if (isConsult && attempt.text.trim() === '') {
+        return {
+          kind: 'full_failure',
+          outcome: 'protocol_error',
+          ...(lastModel === undefined ? {} : { lastModel }),
+          skips: progress.skips,
+          detail: 'protocol error: empty answer',
+        }
+      }
       // Success: skipped fallbacks become perceptible, then the outcome log
       // (advice delivery is logged only after the service actually delivers it).
       this.flushSkips(progress.skips, startedAt, emitLog, now)
       if (!fromLock && attempt.downgraded) {
         emitLog({
-          outcome: verdict.kind === 'no_concerns' ? 'no_concerns' : 'advice',
+          outcome: verdict?.kind === 'no_concerns' ? 'no_concerns' : 'advice',
           durationMs: Math.max(0, now() - startedAt),
           provider: candidate.agentId,
           model: candidate.model,
@@ -250,7 +265,7 @@ export class AcpAdvisorAcpRunner {
         effort: attempt.effort === undefined ? null : attempt.effort,
       }
       const durationMs = Math.max(0, now() - startedAt)
-      if (verdict.kind === 'no_concerns') {
+      if (verdict?.kind === 'no_concerns') {
         emitLog({
           outcome: 'no_concerns',
           durationMs,
@@ -274,7 +289,7 @@ export class AcpAdvisorAcpRunner {
       }
       return {
         kind: 'success',
-        advice: verdict.text,
+        advice: verdict === undefined ? attempt.text.trim() : verdict.text,
         meta: {
           provider: candidate.agentId,
           model: candidate.model,

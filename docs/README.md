@@ -80,9 +80,13 @@
 - [方案：Antigravity 后台结果补发（transcript 方案）（已完成 / 已归档）](./plan/archive/antigravity-late-output.md)
   - 状态：已完成 / 已归档；细节见文内
 - [方案：顾问模式（Advisor Mode，阶段 1–4 已落地）](./plan/advisor-mode.md)
-  - 为什么：工具模式（主模型自觉调用顾问）等于现有 `delegate_task` 已能做到的事；让这个功能有价值的只有 **Runtime 强制节奏**——用户已明确「没有每 N 次工具调用强制审阅的机制就没意义」
-  - 怎么做：触发点是第 N 次工具调用**完成之后**（不是发起时）；**没问题就静默通过**、发现才介入；回注只给最终结论；顾问模型与被审者双通道（原生模型 `/` ACP agent × 原生会话 `/` NTR 会话），原生会话两格与 NTR 两格均已落地
-  - 状态：阶段 1–4（原生会话 / NTR 会话 × 原生模型 / ACP agent 顾问）已落地；Q1–Q11 全部拍板（含 Q4 余下两条、Q10）；已核实机制（原生 `agent/pre-step` 可零浪费拦截、`ctx.get('llm')` 是完整 `LlmRuntime`、NTR 侧只能 `reclaimChatPrompt` 取消重开）、明确排除的路径与各问题关闭结论见文内
+  - 为什么：阶段 1–4 只做 **Runtime 强制节奏**的主动模式——按第 N 步 / 第 N 次工具完成触发，**没问题就静默通过**、发现才介入，回注只给最终结论；顾问模型与被审者双通道（原生模型 `/` ACP agent × 原生会话 `/` NTR 会话）
+  - 怎么做：原生会话按模型步、NTR 会话按工具调用完成计数；两条通道共用兜底链、锁定、超时与日志；时机与注入规则见文内 R1–R13
+  - 状态：阶段 1–4 已落地；Q1–Q11 全部拍板（含 Q4 余下两条、Q10）；「强制节奏是核心」只约束主动模式，按需模式的决策见下一条
+- [方案：顾问按需（工具）模式（原生 + NTR，已落地）](./plan/advisor-tool-mode.md)
+  - 为什么：对齐 MiniMax Code——按需询问由主模型在实质工作前 / 卡住 / 换方向 / 完成时调用，proactive 仍是定期自动审查；两套 prompt 分开，工具模式不照抄清单式审阅 prompt
+  - 怎么做：新增互斥模式轴 `tool` / `proactive`（默认 `tool`）；原生会话注册零参数宿主 `advisor` 工具（`guidance` 系统提示 + per-agent 遮蔽，NTR 预设 deny）；NTR 会话经内置回环 MCP 服务注入 `advisor` 工具（工具模式激活时 chat / probe 进程隔离）；咨询复用两条既有顾问通道，失败只回中性文本
+  - 状态：已落地；原生与 NTR 一次到位
 - [待办清单](./todo.md)
   - 本仓唯一的待办清单：只留尚未落地的项，用户确认完结即删（结论并入 AGENTS.md 对应约束，不留「已落地」历史）
   - 当前清单：DSH `0.3.0-rc.1` 宿主适配升级、巨型文件拆分第二轮（方案见 [docs/plan/file-size-split.md](./plan/file-size-split.md)）。另有暂缓方案在 [backlog](./plan/backlog/README.md)，不进待办清单

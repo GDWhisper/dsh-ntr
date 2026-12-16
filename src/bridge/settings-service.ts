@@ -809,6 +809,7 @@ export class SettingsService {
       ...(current.acp === undefined ? {} : { acp: { ...current.acp } }),
     }
     if (validated.enabled !== undefined) next.enabled = validated.enabled
+    if (validated.mode !== undefined) next.mode = validated.mode
     if (validated.channel !== undefined) next.channel = validated.channel
     if (validated.showNativeControl !== undefined) next.showNativeControl = validated.showNativeControl
     if (validated.nativeDefaultEnabled !== undefined) next.nativeDefaultEnabled = validated.nativeDefaultEnabled

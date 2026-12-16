@@ -22,6 +22,7 @@ import type {
   AcpAdvisorCallLog,
   AcpAdvisorDeliveryStatus,
   AcpAdvisorDeliveryTiming,
+  AcpAdvisorMode,
   AcpAdvisorModelInfo,
   AcpAdvisorModelsResult,
   AcpAdvisorReviewPhase,
@@ -30,23 +31,24 @@ import type {
   AcpAdvisorTestResult,
   AcpAdvisorTrigger,
 } from '../protocol.ts'
-import { advisorChannelConfigured } from '../protocol.ts'
+import { advisorChannelConfigured, advisorToolActive } from '../protocol.ts'
 import {
   AcpError,
   EventHub,
   buildAdvisorRelayMessage,
   isAdvisorRelaySource,
-  sessionAgentPreset,
 } from '../impl.ts'
 import type { AdvisorMessageLike } from '../impl.ts'
-import { ACP_PRESET_ID } from './state-paths.ts'
-import { readAdvisorSessionSwitch, appendAdvisorSessionSwitch } from './advisor-record.ts'
+import { appendAdvisorSessionSwitch } from './advisor-record.ts'
+import { AdvisorSessionCache } from './advisor-session-cache.ts'
 import { AcpAdvisorAcpRunner, type AdvisorAcpPort } from './advisor-acp.ts'
 import { AcpAdvisorNativeRunner } from './advisor-native.ts'
 import { AdvisorActivityStore, type AdvisorActivityInput } from './advisor-activity.ts'
+import { AdvisorConsultSurface } from './advisor-consult.ts'
 import { advisorNoticeEvent, advisorReviewingActiveEvent } from './advisor-events.ts'
 import { describeAdvisorError, toolCallAfterLastRelay } from './advisor-session-facts.ts'
 import { AdvisorNtrController } from './advisor-ntr-controller.ts'
+import { emitAdvisorWorkspaceChanged, ntrWorkspaceQuiet } from './advisor-workspace.ts'
 import { AdvisorRpcSurface, type AdvisorActiveReviewEntry } from './advisor-rpc.ts'
 import type {
   AdviceReceipt,
@@ -62,6 +64,7 @@ import type {
   ReviewResult,
   SkipEntry,
 } from './advisor-types.ts'
+import { syncAdvisorEpoch } from './advisor-types.ts'
 
 export type {
   AdvisorAgentLike,
@@ -103,12 +106,10 @@ export interface AcpAdvisorHost {
     read: (session: unknown) => Promise<boolean | undefined>
     append: (session: unknown, enabled: boolean | null) => Promise<boolean>
   }
-}
-
-interface RecordCacheEntry {
-  loaded: boolean
-  value?: boolean
-  loading?: Promise<boolean | undefined>
+  /** The per-session advisor switch changed; wake any native tool-visibility reconciliation. */
+  onSessionSwitchChanged?: (session: AdvisorSessionLike) => void
+  /** The session's preset changed (native <-> NTR); wake tool-visibility reconciliation too. */
+  onSessionKindChanged?: (session: AdvisorSessionLike) => void
 }
 
 function isAdvisorRelayMessage(message: unknown): boolean {
@@ -116,26 +117,27 @@ function isAdvisorRelayMessage(message: unknown): boolean {
   return isAdvisorRelaySource((message as { source?: unknown }).source)
 }
 
-type SessionKind = 'native' | 'ntr' | 'none'
-
 export class AcpAdvisorService {
   private readonly states = new WeakMap<object, AdvisorState>()
-  private readonly records = new WeakMap<object, RecordCacheEntry>()
-  private readonly kinds = new WeakMap<object, SessionKind>()
+  private readonly sessionCache: AdvisorSessionCache
   private readonly activeReviews = new Map<number, AdvisorActiveReviewEntry>()
   private readonly controllers = new Set<AbortController>()
   private readonly controllerOwners = new Map<AbortController, AdvisorSessionLike>()
   private readonly activityStore = new AdvisorActivityStore()
   private readonly ntrController: AdvisorNtrController
   private readonly rpc: AdvisorRpcSurface
+  private readonly consultSurface: AdvisorConsultSurface
   private readonly hiddenSessions = new Set<string>()
   private readonly nativeRunner = new AcpAdvisorNativeRunner()
   private readonly acpRunner = new AcpAdvisorAcpRunner()
   private nextReviewId = 1
   private reviewingActive = false
   private attached = false
+  private lastMode: AcpAdvisorMode | undefined
+  private modeEpoch = 0
 
   constructor(private readonly host: AcpAdvisorHost) {
+    this.sessionCache = new AdvisorSessionCache({ read: this.host.record?.read })
     this.ntrController = new AdvisorNtrController({
       settings: () => this.host.settings(),
       getSession: dshSessionId => this.liveSession(dshSessionId),
@@ -144,9 +146,9 @@ export class AcpAdvisorService {
         ntrMessages: (dshSessionId: string, base: readonly AdvisorMessageLike[]) => this.host.ntr!.messages(dshSessionId, base),
       }),
       stateFor: session => this.stateFor(session),
-      isNtr: session => this.sessionKind(session) === 'ntr',
-      reviewEnabled: (session, settings) => this.reviewEnabled(session, settings),
-      recordedSwitch: session => this.recordedSwitch(session),
+      isNtr: session => this.sessionCache.kindOf(session) === 'ntr',
+      reviewEnabled: (session, settings) => this.proactiveEnabled(session, settings),
+      recordedSwitch: session => this.sessionCache.recorded(session),
       review: opts => this.review(opts),
       emitAdviceLog: (session, result, opts) => { this.emitAdviceLog(session, result, opts) },
       now: () => this.now(),
@@ -160,8 +162,8 @@ export class AcpAdvisorService {
       now: () => this.now(),
       stateFor: session => this.stateFor(session),
       stateOf: session => this.states.get(session as object),
-      sessionKind: session => this.sessionKind(session),
-      sessionRecord: session => this.sessionRecord(session),
+      sessionKind: session => this.sessionCache.kindOf(session),
+      sessionRecord: session => this.sessionCache.record(session),
       activitySnapshot: session => this.activityStore.snapshot(session as object),
       activeReviews: () => this.activeReviews,
       nativeRunner: this.nativeRunner,
@@ -169,6 +171,38 @@ export class AcpAdvisorService {
       onSessionHidden: id => { this.hiddenSessions.add(id) },
       onSessionVisible: id => { this.hiddenSessions.delete(id) },
     })
+    this.consultSurface = new AdvisorConsultSurface({
+      settings: () => this.host.settings(),
+      getLlm: () => this.host.getLlm(),
+      acp: () => this.host.acp,
+      sessionEnabled: (session, settings) => this.reviewEnabled(session, settings),
+      stateFor: session => this.stateFor(session),
+      sessionKind: session => this.sessionCache.kindOf(session),
+      ...(this.host.ntr === undefined ? {} : {
+        ntrMessages: (dshSessionId: string, base: readonly AdvisorMessageLike[]) => this.host.ntr!.messages(dshSessionId, base),
+      }),
+      nativeRunner: this.nativeRunner,
+      acpRunner: this.acpRunner,
+      now: () => this.now(),
+      newId: () => this.newId(),
+      addController: (controller, session) => {
+        this.controllers.add(controller)
+        this.controllerOwners.set(controller, session)
+      },
+      removeController: controller => {
+        this.controllers.delete(controller)
+        this.controllerOwners.delete(controller)
+      },
+      recordActivity: (session, reviewId, phase, trigger, entry) => {
+        this.recordActivity(session, reviewId, phase, trigger, entry)
+      },
+      emitLog: (log, quiet) => { this.emitLog(log, quiet) },
+      ...(this.host.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: this.host.readWorkspaceDiff }),
+      onSessionHidden: id => { this.hiddenSessions.add(id) },
+      onSessionVisible: id => { this.hiddenSessions.delete(id) },
+      emitWorkspaceChanged: (summary, candidate) => { emitAdvisorWorkspaceChanged(this.host.hub, summary, candidate) },
+    })
+    try { this.lastMode = this.host.settings().mode } catch { this.lastMode = undefined }
   }
 
   private isAborted(signal: AbortSignal | undefined): boolean {
@@ -257,6 +291,21 @@ export class AcpAdvisorService {
 
   async test(): Promise<AcpAdvisorTestResult> { return this.rpc.test() }
 
+  /** Run one on-demand (tool mode) consultation; always resolves with advice or a neutral sentence. */
+  async consult(session: AdvisorSessionLike | undefined, signal?: AbortSignal): Promise<string> {
+    return await this.consultSurface.consult(session, signal)
+  }
+
+  /** Whether the on-demand tool may be used for this live root conversation. */
+  async toolEligible(session: AdvisorSessionLike, kind?: 'native' | 'ntr'): Promise<boolean> {
+    const settings = this.host.settings()
+    if (!advisorToolActive(settings)) return false
+    const sessionKind = this.sessionCache.kindOf(session)
+    if (sessionKind === 'none') return false
+    if (kind !== undefined && sessionKind !== kind) return false
+    return await this.reviewEnabled(session, settings)
+  }
+
   async sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined> {
     return this.rpc.sessionState(dshSessionId)
   }
@@ -269,7 +318,7 @@ export class AcpAdvisorService {
     entry: AdvisorActivityInput,
   ): void {
     const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : ''
-    const sessionKind = this.sessionKind(session) === 'ntr' ? 'ntr' : 'native'
+    const sessionKind = this.sessionCache.kindOf(session) === 'ntr' ? 'ntr' : 'native'
     this.activityStore.record(session as object, {
       id: this.newId(), now: this.now(), reviewId, sessionId, phase, trigger, sessionKind, entry,
     })
@@ -281,12 +330,11 @@ export class AcpAdvisorService {
     let session: AdvisorSessionLike | undefined
     try { session = sessions.get(dshSessionId) as AdvisorSessionLike | undefined } catch { session = undefined }
     if (session === undefined || session === null) throw new AcpError('session_missing', 'acp: session is not live')
-    if (this.sessionKind(session) === 'none') throw new AcpError('advisor_unavailable', 'acp: advisor applies only to root conversations')
+    if (this.sessionCache.kindOf(session) === 'none') throw new AcpError('advisor_unavailable', 'acp: advisor applies only to root conversations')
     const append = this.host.record?.append ?? appendAdvisorSessionSwitch
     const ok = await append(session, enabled)
     if (!ok) throw new AcpError('persist_failed', 'acp: advisor session switch could not be saved')
-    if (enabled === null) this.records.set(session as object, { loaded: true })
-    else this.records.set(session as object, { loaded: true, value: enabled })
+    this.sessionCache.setRecord(session, enabled === null ? undefined : enabled)
     const settings = this.host.settings()
     const effectiveEnabled = (enabled === null ? settings.nativeDefaultEnabled : enabled)
     const state = this.states.get(session as object)
@@ -301,6 +349,7 @@ export class AcpAdvisorService {
         }
       }
     }
+    try { this.host.onSessionSwitchChanged?.(session) } catch { /* exposure sync must not fail the RPC */ }
     return this.sessionState(dshSessionId)
   }
 
@@ -312,6 +361,21 @@ export class AcpAdvisorService {
   onSettingsChanged(): void {
     let settings: AcpAdvisorSettings | undefined
     try { settings = this.host.settings() } catch { settings = undefined }
+    const modeChanged = settings !== undefined && this.lastMode !== undefined && settings.mode !== this.lastMode
+    if (settings !== undefined) this.lastMode = settings.mode
+    if (modeChanged) {
+      this.modeEpoch += 1
+      for (const controller of this.controllers) {
+        const session = this.controllerOwners.get(controller)
+        if (session !== undefined) {
+          const state = this.states.get(session as object)
+          if (state?.inflight?.controller === controller) state.inflight = undefined
+          if (state !== undefined) state.ntrScheduled = false
+        }
+        try { controller.abort() } catch { /* ignore */ }
+      }
+      this.ntrController.clearAllPending('advisor mode changed')
+    }
     if (settings === undefined || !settings.enabled || !advisorChannelConfigured(settings)) {
       for (const controller of this.controllers) {
         const session = this.controllerOwners.get(controller)
@@ -327,12 +391,12 @@ export class AcpAdvisorService {
     }
     if (settings.nativeDefaultEnabled !== true) {
       for (const [controller, session] of [...this.controllerOwners.entries()]) {
-        if (this.recordedSwitch(session) === true) continue
+        if (this.sessionCache.recorded(session) === true) continue
         try { controller.abort() } catch { /* ignore */ }
         const state = this.states.get(session as object)
         if (state?.inflight?.controller === controller) state.inflight = undefined
       }
-      this.ntrController.clearAllPending('advisor disabled', session => this.recordedSwitch(session) !== true)
+      this.ntrController.clearAllPending('advisor disabled', session => this.sessionCache.recorded(session) !== true)
     }
   }
 
@@ -375,9 +439,12 @@ export class AcpAdvisorService {
       const turn = typeof payload?.turn === 'number' ? payload.turn : undefined
       const step = typeof payload?.step === 'number' ? payload.step : undefined
       if (agent === undefined || session === undefined || turn === undefined || step === undefined) return decision
-      const sessionType = this.sessionKind(session)
+      const sessionType = this.sessionCache.kindOf(session)
+      const mode = this.host.settings().mode
       if (sessionType === 'ntr') {
         const ntrState = this.stateFor(session)
+        syncAdvisorEpoch(ntrState, this.modeEpoch)
+        if (mode !== 'proactive') return decision
         if (ntrState.ntrSettlementTurn === turn && decision !== null && typeof decision === 'object'
           && (decision as { kind?: unknown }).kind === 'enter') {
           const enter = decision as { messages?: unknown[] }
@@ -416,6 +483,8 @@ export class AcpAdvisorService {
       }
       if (sessionType !== 'native') return decision
       const state = this.stateFor(session)
+      syncAdvisorEpoch(state, this.modeEpoch)
+      if (mode !== 'proactive') return decision
       if (state.turn !== turn) {
         state.turn = turn
         state.lastReviewStep = 0
@@ -449,7 +518,7 @@ export class AcpAdvisorService {
       if (payload.signal?.aborted === true) return decision
       if (state.inflight !== undefined) return decision
       const settings = this.host.settings()
-      if (!(await this.reviewEnabled(session, settings))) return decision
+      if (!(await this.proactiveEnabled(session, settings))) return decision
       if (!this.isWithinBudget(state, settings)) return decision
       const due = state.pendingCompaction || completed - state.lastReviewStep >= settings.reviewEverySteps
       if (!due) return decision
@@ -468,7 +537,7 @@ export class AcpAdvisorService {
           return decision
         }
         const liveSettings = this.host.settings()
-        if (!liveSettings.enabled || !advisorChannelConfigured(liveSettings) || !(await this.reviewEnabled(session, liveSettings))) {
+        if (!liveSettings.enabled || !advisorChannelConfigured(liveSettings) || !(await this.proactiveEnabled(session, liveSettings))) {
           this.emitAdviceLog(session, result, { trigger, phase: 'mid', delivery: 'mid-turn', deliveryStatus: 'dropped', failureReason: 'advisor disabled' })
           return decision
         }
@@ -494,8 +563,11 @@ export class AcpAdvisorService {
       const agent = payload?.agent
       const session = agent?.session
       if (agent === undefined || session === undefined) return
-      if (this.sessionKind(session) !== 'native') return
+      if (this.sessionCache.kindOf(session) !== 'native') return
+      const mode = this.host.settings().mode
+      if (mode !== 'proactive') return
       const state = this.stateFor(session)
+      syncAdvisorEpoch(state, this.modeEpoch)
       const turn = typeof payload?.turn === 'number' ? payload.turn : undefined
       if (turn !== undefined && state.turn !== turn) {
         state.turn = turn
@@ -511,7 +583,7 @@ export class AcpAdvisorService {
       if (payload?.signal?.aborted === true) return
       if (state.inflight !== undefined) return
       const settings = this.host.settings()
-      if (!(await this.reviewEnabled(session, settings))) return
+      if (!(await this.proactiveEnabled(session, settings))) return
       if (!settings.deliveryReview) return
       if (!this.isWithinBudget(state, settings)) return
       const completed = state.lastStepNumber - state.excludedSteps
@@ -531,7 +603,7 @@ export class AcpAdvisorService {
           return
         }
         const liveSettings = this.host.settings()
-        if (!liveSettings.enabled || !advisorChannelConfigured(liveSettings) || !(await this.reviewEnabled(session, liveSettings))) {
+        if (!liveSettings.enabled || !advisorChannelConfigured(liveSettings) || !(await this.proactiveEnabled(session, liveSettings))) {
           this.emitAdviceLog(session, result, { trigger, phase: 'final', delivery: 'final-turn', deliveryStatus: 'dropped', failureReason: 'advisor disabled' })
           return
         }
@@ -557,7 +629,7 @@ export class AcpAdvisorService {
     const payload = raw as { agent?: AdvisorAgentLike; message?: { source?: { kind?: unknown; form?: unknown } } }
     const session = payload?.agent?.session
     if (session === undefined) return
-    const itemKind = this.sessionKind(session)
+    const itemKind = this.sessionCache.kindOf(session)
     const source = payload.message?.source
     const sourceKind = source?.kind
     // Real user input only (source absent counts as the person — R2). Our own
@@ -594,7 +666,11 @@ export class AcpAdvisorService {
       const event = rawEvent as { type?: unknown; data?: unknown } | undefined
       if (event === undefined || event === null) return
       const session = rawSession as AdvisorSessionLike
-      const sessionType = this.sessionKind(session)
+      if (event.type === 'agent-preset/selected') {
+        this.sessionCache.invalidateKind(session)
+        try { this.host.onSessionKindChanged?.(session) } catch { /* observer failures stay contained */ }
+      }
+      const sessionType = this.sessionCache.kindOf(session)
       if (sessionType === 'ntr') {
         this.ntrController.handleSessionEvent(session, event)
         return
@@ -605,6 +681,7 @@ export class AcpAdvisorService {
         const data = event.data as { error?: unknown } | undefined
         if (data !== undefined && data !== null && data.error !== undefined && data.error !== null) return
       }
+      if (this.host.settings().mode !== 'proactive') return
       const state = this.stateFor(session)
       state.pendingCompaction = true
     } catch { /* observer failures stay contained */ }
@@ -655,60 +732,14 @@ export class AcpAdvisorService {
 
   // ---- Eligibility / session switch --------------------------------------
 
-  /** Root native, root NTR (ACP preset) or ineligible (`none`). */
-  private sessionKind(session: AdvisorSessionLike | undefined): SessionKind {
-    if (session === undefined || session === null || typeof session !== 'object') return 'none'
-    const cached = this.kinds.get(session)
-    if (cached !== undefined) return cached
-    let kind: SessionKind = 'none'
-    try {
-      const header = session.header
-      if (header !== null && typeof header === 'object') {
-        const depth = typeof header.delegationDepth === 'number' ? header.delegationDepth : 0
-        if (header.origin !== 'subagent' && depth <= 0) {
-          kind = sessionAgentPreset(session as never) === ACP_PRESET_ID ? 'ntr' : 'native'
-        }
-      }
-    } catch {
-      kind = 'none'
-    }
-    this.kinds.set(session, kind)
-    return kind
-  }
-
-  private sessionRecord(session: AdvisorSessionLike): Promise<boolean | undefined> {
-    const key = session as object
-    let entry = this.records.get(key)
-    if (entry === undefined) {
-      entry = { loaded: false }
-      this.records.set(key, entry)
-    }
-    if (entry.loaded) return Promise.resolve(entry.value)
-    if (entry.loading === undefined) {
-      const read = this.host.record?.read ?? readAdvisorSessionSwitch
-      const current = entry
-      current.loading = Promise.resolve()
-        .then(() => read(session))
-        .catch(() => undefined)
-        .then(value => {
-          current.value = value
-          current.loaded = true
-          current.loading = undefined
-          return value
-        })
-    }
-    return entry.loading ?? Promise.resolve(entry.value)
-  }
-
-  private recordedSwitch(session: AdvisorSessionLike): boolean | undefined {
-    const entry = this.records.get(session as object)
-    return entry !== undefined && entry.loaded ? entry.value : undefined
-  }
-
   private async reviewEnabled(session: AdvisorSessionLike, settings: AcpAdvisorSettings = this.host.settings()): Promise<boolean> {
     if (!settings.enabled || !advisorChannelConfigured(settings)) return false
-    const recorded = await this.sessionRecord(session)
+    const recorded = await this.sessionCache.record(session)
     return recorded ?? settings.nativeDefaultEnabled
+  }
+
+  private async proactiveEnabled(session: AdvisorSessionLike, settings: AcpAdvisorSettings = this.host.settings()): Promise<boolean> {
+    return settings.mode === 'proactive' && await this.reviewEnabled(session, settings)
   }
 
   private isWithinBudget(state: AdvisorState, settings: AcpAdvisorSettings): boolean {
@@ -720,6 +751,7 @@ export class AcpAdvisorService {
     let state = this.states.get(key)
     if (state === undefined) {
       state = {
+        modeEpoch: this.modeEpoch,
         lastStepNumber: 0,
         lastReviewStep: 0,
         steerPendingClaim: false,
@@ -732,6 +764,7 @@ export class AcpAdvisorService {
       }
       this.states.set(key, state)
     }
+    syncAdvisorEpoch(state, this.modeEpoch)
     return state
   }
 
@@ -858,7 +891,7 @@ export class AcpAdvisorService {
         // running while the advisor reviews, so its own writes must not be
         // reported as the advisor's; a quiet window (no turn/tool/user-input
         // progress since the attempt began) still reports.
-        const ntrGuard = this.sessionKind(session) === 'ntr'
+        const ntrGuard = this.sessionCache.kindOf(session) === 'ntr'
           ? {
             tools: state.ntrTools ?? 0,
             epoch: state.ntrUserEpoch ?? 0,
@@ -883,8 +916,8 @@ export class AcpAdvisorService {
           onSessionHidden: id => { this.hiddenSessions.add(id) },
           onSessionVisible: id => { this.hiddenSessions.delete(id) },
           onWorkspaceChanged: (summary, candidate) => {
-            if (ntrGuard !== undefined && !this.ntrWorkspaceQuiet(state, ntrGuard)) return
-            this.emitWorkspaceChanged(summary, candidate)
+            if (ntrGuard !== undefined && !ntrWorkspaceQuiet(state, ntrGuard)) return
+            emitAdvisorWorkspaceChanged(this.host.hub, summary, candidate)
           },
         })
       } else {
@@ -1055,30 +1088,6 @@ export class AcpAdvisorService {
       }, false)
     }
     skips.length = 0
-  }
-
-  /** NTR: the reviewed session had no concurrent activity since the ACP attempt began. */
-  private ntrWorkspaceQuiet(
-    state: AdvisorState,
-    snapshot: { tools: number; epoch: number; lastEndTurn?: number; lastEndKind?: 'completed' | 'other' },
-  ): boolean {
-    return state.ntrActiveTurn === undefined
-      && (state.ntrTools ?? 0) === snapshot.tools
-      && (state.ntrUserEpoch ?? 0) === snapshot.epoch
-      && state.ntrLastEnd?.turn === snapshot.lastEndTurn
-      && state.ntrLastEnd?.kind === snapshot.lastEndKind
-  }
-
-  /** R13 visibility hardening: a workspace diff between the before/after snapshots is perceptible. */
-  private emitWorkspaceChanged(summary: string, candidate: { agentId: string; model: string }): void {
-    try {
-      this.host.hub.broadcast({
-        type: 'agent/notice',
-        agentId: 'advisor',
-        level: 'error',
-        text: `顾问改动了工作区：${summary} [${candidate.agentId}/${candidate.model}]`,
-      })
-    } catch { /* logging must never break a review */ }
   }
 
   private broadcastReviewing(endedSessionId?: string): void {

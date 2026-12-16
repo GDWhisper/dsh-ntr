@@ -70,6 +70,7 @@ describe('advisor with the real host agent loop', () => {
       const settings: AcpAdvisorSettings = {
         ...DEFAULT_ADVISOR_SETTINGS,
         enabled: true,
+        mode: 'proactive',
         model: { provider: 'test', model: 'advisor' },
         reviewEverySteps: 10,
         deliveryReview: true,

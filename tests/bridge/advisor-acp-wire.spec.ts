@@ -134,6 +134,7 @@ describe('ACP advisor channel wiring (real BridgeManager + mock agent)', () => {
     const settings: AcpAdvisorSettings = {
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       channel: 'acp',
       acp: { agentId: def.id, model: 'm-a' },
       reviewEverySteps: 1,

@@ -1,6 +1,6 @@
 # 方案：顾问模式（Advisor Mode）
 
-- 状态：**阶段 1–4 已落地；2026-12-15 UX 审计后的可控性改造已按 §10 执行并完成验收**（验收记录与已知非阻断残留见 [docs/audits/advisor-ux-audit-2026-12-15.md](../audits/advisor-ux-audit-2026-12-15.md) 的返工状态；`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 顾问控件 / 会话顾问卡片 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。四格全部落地，Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，阶段 4 复用同一时序，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4），最终验收在宿主 `0.3.0-rc.2` 做了界面冒烟；Q1、Q11 已确认并执行。
+- 状态：**阶段 1–4 已落地；2026-12-15 UX 审计后的可控性改造已按 §10 执行并完成验收**（验收记录与已知非阻断残留见 [docs/audits/advisor-ux-audit-2026-12-15.md](../audits/advisor-ux-audit-2026-12-15.md) 的返工状态；`src/bridge/advisor-service.ts` 触发核心 + `advisor-native.ts` / `advisor-acp.ts` 两条顾问通道 + `advisor-ntr.ts` 的 NTR 工具完成观察与 transcript 尾段，`src/impl/advisor-*.ts`、设置页「顾问」分区与 composer 顾问控件 / 会话顾问卡片 / 全局浮层；约束与索引见 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。四格全部落地，Q1–Q11 均已关闭（Q4 余下两条、Q10 已由用户拍板并在阶段 3 落地，阶段 4 复用同一时序，见 §8）。本文只承载「已拍板的决策」与「已核实的机制结论」，前两格的实施口径见 §2.1，阶段顺序见 §2.2，机制结论已在宿主 `0.3.0-rc.1` 上复验（§5.4），最终验收在宿主 `0.3.0-rc.2` 做了界面冒烟；Q1、Q11 已确认并执行。**2026-12-16 更新：按需（工具）模式另行拍板，见 [advisor-tool-mode.md](./advisor-tool-mode.md)；本文的「强制节奏」决策（D1 等）只约束主动模式。**
 - 参照对象：一份外部实现的「顾问（Advisor）」功能（两种模式见 §1）。来源证据是它的源码调研笔记，放在 `docs/research/`（未入库、不随仓库分发）。
 - 适用范围：`dsh-ntr` 插件内，**同时覆盖原生会话与 NTR 会话**（见 §3）。
 - 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/permissions.md](../../AGENTS/permissions.md)、[docs/plan/acp-chat-subagent-delegation.md](./acp-chat-subagent-delegation.md)。
@@ -38,7 +38,7 @@
 - 顾问**只读**：不读文件、不跑命令，只看对话内容。
 - 上下文超限时，顾问只看到「系统提示词 + 第一条消息 + 最近消息」，中间省略并标明。
 
-> **关键判断**：让这个功能有价值的不是「有个模型能评」，而是 **Runtime 强制、跳过主模型自觉**。工具模式下主模型自信时不调用，等于没有——这一点用户已明确指出，并要求本方案必须以「强制节奏」为核心，否则不做。
+> **关键判断**：让这个功能有价值的不是「有个模型能评」，而是 **Runtime 强制、跳过主模型自觉**。工具模式下主模型自信时不调用，等于没有——这一点用户已明确指出，并要求本方案必须以「强制节奏」为核心，否则不做。（2026-12-16 更新：按需（工具）模式已另行拍板回归，默认 `tool`；本条只约束主动模式，见 [advisor-tool-mode.md](./advisor-tool-mode.md)。）
 
 ---
 
@@ -46,9 +46,9 @@
 
 各条的落地写法集中在 §2.1；与条目原文有出入处以 §2.1 为准（D15 / D19 / D21 / D22 / D23 已在条目内同步改写）。
 
-### D1 强制节奏是核心，不是可选项
+### D1 强制节奏是主动模式的核心（2026-12-16 更新：模式轴二选一，默认 tool）
 
-没有「每 N 次工具调用后强制审阅」的机制，本功能没有存在意义。放弃该机制等于退回「用户手动派个子代理去问」，而那是现有 `delegate_task` 已经能做的事。
+在主动模式下，没有「每 N 步 / 每 N 次工具调用后强制审阅」的机制就没有意义。放弃该机制等于退回「用户手动派个子代理去问」，而那是现有 `delegate_task` 已经能做的事。按需（工具）模式另行拍板，见 [advisor-tool-mode.md](./advisor-tool-mode.md)。
 
 ### D2 触发点是「第 N 次工具调用**完成之后**」，不是刚发起时
 

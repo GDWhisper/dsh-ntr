@@ -103,6 +103,8 @@ export interface AdvisorInflight {
 }
 
 export interface AdvisorState {
+  /** Mode epoch this session's cadence state was reconciled under (lazy reset on a mode switch). */
+  modeEpoch?: number
   turn?: number
   /** Last pre-step step number observed (equals completed steps at turn-stopping). */
   lastStepNumber: number
@@ -173,3 +175,22 @@ export type AttemptOutcome =
   | { kind: 'cancelled' }
 
 export type ReviewResult = { kind: 'advice'; text: string; meta: AdviceReceipt } | { kind: 'none' }
+
+/** Reconcile a session's cadence state with the service mode epoch; a mode switch always restarts from zero. */
+export function syncAdvisorEpoch(state: AdvisorState, epoch: number): boolean {
+  if (state.modeEpoch === epoch) return false
+  state.modeEpoch = epoch
+  state.turn = undefined
+  state.lastStepNumber = 0
+  state.lastReviewStep = 0
+  state.steeredAtStep = undefined
+  state.steerPendingClaim = false
+  state.steerClaimStep = undefined
+  state.excludedSteps = 0
+  state.interventionsThisTurn = 0
+  state.ntrTools = 0
+  state.ntrScheduled = false
+  state.pendingCompaction = false
+  state.resetOnNextPreStep = false
+  return true
+}

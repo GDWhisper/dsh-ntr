@@ -18,6 +18,7 @@ import {
   ADVISOR_MIN_STEPS,
   ADVISOR_MIN_TIMEOUT_MS,
   ADVISOR_MIN_TOOL_CALLS,
+  ADVISOR_MODES,
   advisorChannelConfigured,
   advisorModelKey,
   advisorModelStale,
@@ -193,12 +194,14 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         <div>
           <h3 className="dwa-section-title">{acp.label('顾问', 'Advisor')}</h3>
           <p className="dwa-section-copy">
-            {acp.label('由另一个模型按节奏审阅对话；通过时静默，发现问题才介入。', 'A second model reviews the conversation on a cadence — silent when all is well, heard only when something is wrong.')}
+            {advisor.mode === 'proactive'
+              ? acp.label('由另一个模型按节奏审阅对话；通过时静默，发现问题才介入。', 'A second model reviews the conversation on a cadence — silent when all is well, heard only when something is wrong.')
+              : acp.label('另一个模型在主模型需要时提供建议，不自动介入对话。', 'A second model gives advice when the main model asks; it never interrupts on its own.')}
           </p>
         </div>
       </div>
       <div className="dwa-card" data-advisor-test="ready">
-        <div className="dwa-preference-copy">{acp.label('测试只验证所选顾问的通路与结构化响应，不审阅真实任务、不注入会话。', 'Tests only connectivity and structured responses. It does not review a real task or inject into a conversation.')}</div>
+        <div className="dwa-preference-copy">{acp.label('测试只验证所选顾问的通路与响应，不处理真实任务、不注入会话。', 'Tests only the connection and response. It does not touch a real task or inject into a conversation.')}</div>
         <div className="dwa-row-actions">
           <button type="button" className="dwa-btn" disabled={testing || !advisorChannelConfigured(advisor)} onClick={() => { void runTest() }}>
             {testing ? acp.label('测试中…', 'Testing…') : acp.label('测试顾问', 'Test advisor')}
@@ -207,7 +210,9 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         {testResult !== undefined && (
           <div className={testResult.ok ? 'dwa-hint' : 'dwa-error'} role="status" data-advisor-test-result={testResult.ok ? 'ok' : 'error'}>
             {testResult.ok
-              ? acp.label(`通路正常：${testResult.model ?? '已选模型'} · ${String(testResult.durationMs)}ms${testTokenCopy}；结构化响应可解析。`, `Connected: ${testResult.model ?? 'selected model'} · ${String(testResult.durationMs)}ms${testTokenCopy}; structured response parsed.`)
+              ? (advisor.mode === 'proactive'
+                ? acp.label(`通路正常：${testResult.model ?? '已选模型'} · ${String(testResult.durationMs)}ms${testTokenCopy}；结构化响应可解析。`, `Connected: ${testResult.model ?? 'selected model'} · ${String(testResult.durationMs)}ms${testTokenCopy}; structured response parsed.`)
+                : acp.label(`通路正常：${testResult.model ?? '已选模型'} · ${String(testResult.durationMs)}ms${testTokenCopy}；响应可用。`, `Connected: ${testResult.model ?? 'selected model'} · ${String(testResult.durationMs)}ms${testTokenCopy}; response received.`))
               : `${acp.label('测试失败', 'Test failed')} · ${testResult.outcome} · ${testResult.detail}`}
           </div>
         )}
@@ -217,16 +222,34 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('启用顾问', 'Enable advisor')}</div>
-            <div className="dwa-preference-copy">{acp.label('总开关；关闭后任何会话都不审阅。', 'Master switch; off means no conversation is reviewed.')}</div>
+            <div className="dwa-preference-copy">{acp.label('总开关；关闭后任何会话都不使用顾问。', 'Master switch; off means no conversation uses the advisor.')}</div>
           </div>
           <PillSwitch checked={advisor.enabled} label={acp.label('启用顾问', 'Enable advisor')} onChange={value => set({ enabled: value })} />
+        </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('顾问模式', 'Advisor mode')}</div>
+            <div className="dwa-preference-copy">{acp.label('按需询问：主模型需要时调用，NTR 会话需新开对话后生效；自动审查：按节奏检查，发现问题才介入。', 'On demand: the main model asks when needed (NTR conversations take effect in new chats). Automatic review: checks on a cadence and speaks only on problems.')}</div>
+          </div>
+          <div className="dwa-seg" role="group" aria-label={acp.label('顾问模式', 'Advisor mode')}>
+            {ADVISOR_MODES.map(mode => (
+              <button
+                key={mode}
+                type="button"
+                className={advisor.mode === mode ? 'is-on' : ''}
+                onClick={() => { if (advisor.mode !== mode) set({ mode }) }}
+              >
+                {mode === 'tool' ? acp.label('按需询问', 'On demand') : acp.label('自动审查', 'Automatic review')}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('顾问通道', 'Advisor channel')}</div>
             <div className="dwa-preference-copy">
               {advisor.channel === 'acp'
-                ? acp.label('经临时 ACP 会话审阅，与受审会话共用工作区；只读依赖对端 agent 自律。', 'Reviewed in a temporary ACP session sharing the workspace; read-only relies on the agent\'s own compliance.')
+                ? acp.label('经临时 ACP 会话回答顾问请求，与主会话共用工作区；只读依赖对端 agent 自律。', 'Answered in a temporary ACP session sharing the workspace; read-only relies on the agent\'s own compliance.')
                 : acp.label('调用宿主原生模型，不携带任何工具（物理只读）。', 'Calls a native host model with no tools (physically read-only).')}
             </div>
           </div>
@@ -250,7 +273,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('顾问模型', 'Advisor model')}</div>
-            <div className="dwa-preference-copy">{acp.label('未选择时不审阅；调用不携带任何工具。', 'No review runs until a model is selected; the call carries no tools.')}</div>
+            <div className="dwa-preference-copy">{acp.label('未选择时不调用顾问；调用不携带任何工具。', 'No advisor call runs until a model is selected; the call carries no tools.')}</div>
             {modelStale && (
               <div className="dwa-error" data-advisor-native="stale" role="status">{staleModelCopy}</div>
             )}
@@ -342,6 +365,8 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
           </div>
           <PillSwitch checked={advisor.nativeDefaultEnabled} label={acp.label('默认启用顾问', 'Advisor on by default')} onChange={value => set({ nativeDefaultEnabled: value })} />
         </div>
+        {advisor.mode === 'proactive' && (
+          <>
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('审阅间隔（模型步）', 'Review every N model steps')}</div>
@@ -397,20 +422,23 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
           </div>
           <PillSwitch checked={advisor.deliveryReview} label={acp.label('原生会话交付前审阅', 'Native delivery-time review')} onChange={value => set({ deliveryReview: value })} />
         </div>
+          </>
+        )}
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('单次审阅超时（秒）', 'Review timeout (seconds)')}</div>
-            <div className="dwa-preference-copy">{acp.label('超时立即放弃本次审阅，不重试。', 'Abandon the review when this elapses; no retry.')}</div>
+            <div className="dwa-preference-label">{acp.label('顾问调用超时（秒）', 'Advisor call timeout (seconds)')}</div>
+            <div className="dwa-preference-copy">{acp.label('超时后放弃本次调用，不重试。', 'Abandon the call when this elapses; no retry.')}</div>
           </div>
           <NumberDraft
             value={advisor.timeoutMs}
             min={ADVISOR_MIN_TIMEOUT_MS}
             max={ADVISOR_MAX_TIMEOUT_MS}
             factor={1000}
-            label={acp.label('单次审阅超时（秒）', 'Review timeout (seconds)')}
+            label={acp.label('顾问调用超时（秒）', 'Advisor call timeout (seconds)')}
             onCommit={next => set({ timeoutMs: next })}
           />
         </div>
+        {advisor.mode === 'proactive' && (
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('单回合介入上限', 'Interventions per turn')}</div>
@@ -424,6 +452,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
             onCommit={next => set({ maxInterventions: next })}
           />
         </div>
+        )}
       </div>
     </section>
   )

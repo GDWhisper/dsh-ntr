@@ -21,6 +21,8 @@ export function isAdvisorRelaySource(source: unknown): boolean {
 }
 
 export type AdvisorReviewKind = 'mid' | 'final'
+/** Every request kind: proactive mid/final reviews or an on-demand tool consultation. */
+export type AdvisorRunKind = AdvisorReviewKind | 'consult'
 
 const SHARED_RULES = [
   'Rules:',
@@ -45,7 +47,7 @@ const IMAGE_RULES = [
   "- When the transcript contains images of the result, study the most recent ones: check every subject the user named is present and recognisable, the opening view matches what the request says should come first, the interface is in the user's language, and there are no visible defects such as blank areas, cut-off or overlapping text, or missing assets. Each mismatch you can see counts, even when the agent says the work is done.",
 ]
 
-type AdvisorAccess = 'transcript-only' | 'workspace-read'
+export type AdvisorAccess = 'transcript-only' | 'workspace-read'
 
 function buildAdvisorSystemPrompt(
   mode: AcpAdvisorInterventionMode,
@@ -104,6 +106,91 @@ export function advisorSystemPrompt(mode: AcpAdvisorInterventionMode, seesImages
  */
 export function advisorAcpSystemPrompt(mode: AcpAdvisorInterventionMode): string {
   return buildAdvisorSystemPrompt(mode, false, 'workspace-read')
+}
+
+/**
+ * The on-demand (tool mode) advisor prompt: a consultation, not a silent-first
+ * review. It deliberately differs from the review prompt (MiniMax parity: the
+ * requirements checklist makes a mid-work reviewer almost never silent).
+ */
+export function advisorToolSystemPrompt(seesImages: boolean, access: AdvisorAccess = 'transcript-only'): string {
+  const reference = access === 'workspace-read'
+    ? "The transcript is reference material: you are not the agent, so do not continue its work or write the final answer. You run in a temporary ACP session that shares the reviewed session's workspace: you may read files there to verify facts, but do not create, edit, delete or move files, and do not run commands that change state — treat the workspace as read-only; this read-only constraint relies on your own compliance."
+    : 'The transcript is reference material. You are not the agent: do not continue its work, do not call tools, and do not write the final answer for the user.'
+  const rules = access === 'workspace-read'
+    ? [SHARED_RULES[1], SHARED_RULES[2], SHARED_RULES[3], SHARED_RULES[4], ...WORKSPACE_READ_RULES]
+    : SHARED_RULES.slice(1, 7)
+  return [
+    'You are an advisor to a coding agent. Below is a transcript of the agent\'s work so far: its instructions, every tool call and result, and what it has written. The agent, not the runtime, asks for your advice now; its latest message may contain the question it wants answered. ' + reference,
+    '',
+    'Write your advice in this order:',
+    '1. Requirements. List what the user asked for as numbered items. In each item, quote the key words of the original request, then say whether the agent\'s work so far meets it, does not meet it yet, or contradicts it, and point to the evidence.',
+    '2. Risks. Name what could still make the result wrong: a misread requirement, an edge case, a caller or file the agent has not checked, a claim it has not verified. For each, say how the agent can check it now: a command to run, a test, a file to read.',
+    '3. Earlier advice. If the transcript contains earlier advisor results, go through their points and say for each whether the agent acted on it, rejected it with a reason, or dropped it. Skip this part when there are none.',
+    '',
+    'If the agent is on track, say so after the list in one sentence and stop.',
+    '',
+    'Rules:',
+    ...rules,
+    ...(seesImages ? IMAGE_RULES : [NO_IMAGES_RULE]),
+    '- Keep the advice under 300 words unless the situation genuinely needs more.',
+  ].join('\n')
+}
+
+/** The transcript note for an on-demand consultation. */
+export function advisorConsultNote(): string {
+  return 'The agent has asked for your advice now. Give the agent your advice in the format above.'
+}
+
+/**
+ * The native tool's system-prompt guidance (only rendered while the `advisor`
+ * tool is visible in that agent's scope). NTR carries the same guidance in the
+ * MCP tool description because the external agent's system prompt is not ours.
+ */
+export const ADVISOR_TOOL_NAME = 'advisor'
+
+export const ADVISOR_TOOL_GUIDANCE = [
+  '<advisor>',
+  'The advisor tool is on in this session. Calling it hands your whole conversation so far to a stronger reviewer model and returns its advice. It takes no parameters; to ask about something specific, write the question in your reply right before the call.',
+  '',
+  'Call advisor BEFORE substantive work: before writing, before committing to an interpretation, before building on an assumption. If the task needs orientation first (finding files, reading code), do that, then call advisor. Orientation is not substantive work; writing, editing and declaring an answer are.',
+  '',
+  'Also call advisor:',
+  '- When you believe the task is complete. Before this call, make your deliverable durable: write the file, save the result. If the user will look at the result, look at it yourself first, the way the user will; use the tools you have to inspect it. If you cannot inspect the result, say so in your reply.',
+  '- When stuck: errors recurring, approach not converging.',
+  '- When considering a change of approach.',
+  '',
+  'On short reactive tasks where the next action is dictated by tool output you just read, you do not need to call it.',
+  '',
+  'Give the advice serious weight. If a step fails empirically, or you have primary-source evidence that contradicts a specific claim, adapt. If your evidence points one way and the advisor points another, do not silently switch: state the conflict in your reply and call advisor once more.',
+  '</advisor>',
+].join('\n')
+
+export const ADVISOR_TOOL_DESCRIPTION = 'Ask the advisor — a stronger reviewer model — for advice on the work so far. It takes no parameters; write any specific question in your reply right before calling it.'
+
+/** NTR MCP tool description: the external agent gets no separate system-prompt guidance. */
+export const ADVISOR_TOOL_MCP_DESCRIPTION = `${ADVISOR_TOOL_DESCRIPTION}\n\n${ADVISOR_TOOL_GUIDANCE}`
+
+export type AdvisorToolFailure =
+  | 'disabled'
+  | 'busy'
+  | 'timed_out'
+  | 'cancelled'
+  | 'model_unavailable'
+  | 'provider_error'
+  | 'protocol_error'
+
+/** Neutral text for every failed on-demand consultation; it never steers the main model beyond its own judgement. */
+export function advisorToolFailureText(reason: AdvisorToolFailure): string {
+  switch (reason) {
+    case 'disabled': return 'The advisor is not enabled for this conversation. Continue with your own judgement.'
+    case 'busy': return 'The advisor is already answering another request. Continue with your own judgement.'
+    case 'timed_out': return 'The advisor did not answer in time. Continue with your own judgement.'
+    case 'cancelled': return 'The advisor request was cancelled. Continue with your own judgement.'
+    case 'model_unavailable': return 'The advisor model selected for this conversation is currently unavailable. Continue with your own judgement.'
+    case 'provider_error': return 'The advisor returned no advice because its provider failed. Continue with your own judgement.'
+    case 'protocol_error': return 'The advisor gave no usable advice. Continue with your own judgement.'
+  }
 }
 
 /** The note appended after the transcript so the advisor knows which review this is. */

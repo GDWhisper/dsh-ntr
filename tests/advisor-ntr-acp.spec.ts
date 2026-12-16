@@ -219,6 +219,7 @@ function makeHarness(options: {
   const settings: AcpAdvisorSettings = {
     ...DEFAULT_ADVISOR_SETTINGS,
     enabled: true,
+    mode: 'proactive',
     channel: 'acp',
     acp: { agentId: 'cb', model: 'm1' },
     reviewEveryToolCalls: 3,

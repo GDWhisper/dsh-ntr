@@ -275,7 +275,7 @@ export interface UiState {
   /** Resolved per-model effort metadata, keyed by `advisorModelKey`. */
   advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
   /** Transient global "advisor reviewing" state (D13). */
-  advisorReview?: { active: boolean; startedAt?: number; reviewId?: string; dshSessionId?: string; phase?: 'mid' | 'final'; trigger?: 'step-cadence' | 'tool-cadence' | 'compaction' }
+  advisorReview?: { active: boolean; startedAt?: number; reviewId?: string; dshSessionId?: string; phase?: AcpAdvisorReviewPhase; trigger?: AcpAdvisorTrigger }
   /** Transient full-chain-failure notice for the global overlay (D18). */
   advisorNotice?: { kind: 'chain_failed'; at: number }
   /** Effective advisor state per conversation, cached by the composer control. */

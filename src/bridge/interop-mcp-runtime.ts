@@ -4,6 +4,7 @@
  * Cordis host events (`subagent/start`, `subagent/end`, `agent/inbox/inserted`).
  */
 import type { AcpDelegateSettings, AgentView, DelegateGuidance } from '../protocol.ts'
+import { ADVISOR_TOOL_MCP_DESCRIPTION, ADVISOR_TOOL_NAME } from '../impl.ts'
 import { CONTINUABLE_GUIDANCE_PREFIX } from './delegate-service.ts'
 import {
   createInteropAccessGate,
@@ -23,7 +24,13 @@ import { SettlementDeferral } from './settlement-deferral.ts'
 /** JSON Schemas for the built-in `dsh-acp-subagents` tools. */
 export function buildInteropToolSchemas(
   agentDesc: string,
-  opts?: { readonly agentRequired?: boolean; readonly includeDelegate?: boolean; readonly guidance?: DelegateGuidance },
+  opts?: {
+    readonly agentRequired?: boolean
+    readonly includeDelegate?: boolean
+    readonly includeControl?: boolean
+    readonly includeAdvisor?: boolean
+    readonly guidance?: DelegateGuidance
+  },
 ): readonly Record<string, unknown>[] {
   // The MCP surface is caller-facing exactly like `acp_delegate`: enhanced and
   // force prepend the same MUST sentence so a non-DSH caller (OpenCode and
@@ -89,7 +96,17 @@ export function buildInteropToolSchemas(
       },
     },
   ]
-  return opts?.includeDelegate === false ? controlSchemas : [delegateSchema, ...controlSchemas]
+  const tools: Record<string, unknown>[] = []
+  if (opts?.includeDelegate !== false) tools.push(delegateSchema)
+  if (opts?.includeControl !== false) tools.push(...controlSchemas)
+  if (opts?.includeAdvisor === true) {
+    tools.push({
+      name: ADVISOR_TOOL_NAME,
+      description: ADVISOR_TOOL_MCP_DESCRIPTION,
+      inputSchema: { type: 'object', properties: {} },
+    })
+  }
+  return tools
 }
 
 export interface InteropRuntimeDeps {
@@ -104,6 +121,14 @@ export interface InteropRuntimeDeps {
   readonly childTurnBusy: (dshSessionId: string, agentId: string) => boolean
   readonly canReplaceLocalChildTurn: (dshSessionId: string, agentId: string) => boolean
   readonly isTurnActive: (dshSessionId: string) => boolean
+  /** Live on-demand advisor flag (checked on every HTTP request). */
+  readonly advisorToolActive?: (dshSessionId: string) => boolean
+  /** Live per-session advisor availability for tools/list. */
+  readonly advisorAvailable?: (dshSessionId: string) => Promise<boolean>
+  /** On-demand advisor consultation for the `advisor` MCP tool. */
+  readonly advisorConsult?: (callerAgent: InteropCallerAgentLike, signal: AbortSignal) => Promise<string>
+  /** Whether delegate tools are live for the token's agent (absent = always-on legacy tests). */
+  readonly delegateAvailable?: (callerAgentId: string | undefined) => boolean
   readonly setInteropMcpUrl: (ensurer: (() => Promise<string | undefined>) | undefined) => void
   readonly getCtxService: (name: string) => unknown
   readonly onEvent: (event: string, listener: (payload: unknown) => unknown) => unknown
@@ -133,6 +158,9 @@ export function createInteropMcpRuntime(deps: InteropRuntimeDeps): {
     defOf: deps.defOf,
     getCtxService: deps.getCtxService,
     probeSubagents: deps.probeSubagents,
+    ...(deps.advisorToolActive === undefined ? {} : {
+      advisorActive: binding => deps.advisorToolActive!(binding.callerDshSessionId) === true,
+    }),
   })
   const service = new InteropMcpService({
     continuableAvailable: deps.continuableAvailable,
@@ -166,6 +194,9 @@ export function createInteropMcpRuntime(deps: InteropRuntimeDeps): {
     interrupt: (targetSessionId, authority) => {
       deps.probeSubagents()?.interrupt?.(targetSessionId, authority)
     },
+    ...(deps.delegateAvailable === undefined ? {} : { delegateAvailable: deps.delegateAvailable }),
+    ...(deps.advisorAvailable === undefined ? {} : { advisorAvailable: deps.advisorAvailable }),
+    ...(deps.advisorConsult === undefined ? {} : { advisorConsult: deps.advisorConsult }),
   })
   const deferral = new SettlementDeferral({
     consumeWaiting: (parentId, childId, message) => service.consumeWaiting(parentId, childId, message),
@@ -176,11 +207,11 @@ export function createInteropMcpRuntime(deps: InteropRuntimeDeps): {
     serverInfo: { name: DSH_ACP_SUBAGENTS_MCP_NAME, version: deps.serverVersion },
     authenticateToken: token => access.authenticateToken(token),
     listTools: (token, signal) => {
-      const verdict = access.authorizeCall(token, false)
+      const verdict = access.authorizeCaller(token, false)
       return verdict.ok ? service.listTools(verdict.binding.agentId, verdict.binding.callerDshSessionId, signal) : []
     },
     callTool: async (token, params, signal) => {
-      const verdict = access.authorizeCall(token, true)
+      const verdict = access.authorizeCaller(token, true)
       if (!verdict.ok) return { content: [{ type: 'text', text: verdict.reason }], isError: true }
       return await service.callTool(verdict.callerAgent, params.name, params.arguments, signal, verdict.binding.agentId)
     },

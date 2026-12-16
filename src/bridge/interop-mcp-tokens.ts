@@ -116,11 +116,14 @@ export interface InteropMcpBridgeSeam {
   issueToken(callerDshSessionId: string, agentId: string): { readonly token: string; readonly tokenHash: string }
   revokeTokenHash(tokenHash: string): void
   revokeSession(callerDshSessionId: string): void
+  /** Whether the runtime tool-mode advisor currently needs this server injected. */
+  advisorToolActive?(): boolean
 }
 
 export function createInteropBridgeSeam(
   tokens: InteropTokenStore,
   getUrlEnsurer: () => (() => Promise<string | undefined>) | undefined,
+  advisorToolActive?: () => boolean,
 ): InteropMcpBridgeSeam {
   return {
     ensureUrl: () => getUrlEnsurer()?.() ?? Promise.resolve(undefined),
@@ -130,5 +133,6 @@ export function createInteropBridgeSeam(
     },
     revokeTokenHash: tokenHash => { tokens.revokeTokenHash(tokenHash) },
     revokeSession: callerDshSessionId => { tokens.revokeSession(callerDshSessionId) },
+    ...(advisorToolActive === undefined ? {} : { advisorToolActive }),
   }
 }

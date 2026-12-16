@@ -23,10 +23,24 @@ afterEach(() => {
 const advisor: AcpAdvisorSettings = {
   ...DEFAULT_ADVISOR_SETTINGS,
   enabled: false,
+  mode: 'proactive',
   fallbacks: [],
 }
 
 describe('advisor settings card', () => {
+  it('switches advisor mode and hides proactive-only controls in tool mode', async () => {
+    const fixture = await mountPanel({ advisor: { ...advisor, mode: 'tool' } })
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    expect(within(section).queryByRole('spinbutton', { name: '审阅间隔（模型步）' })).toBeNull()
+    expect(within(section).queryByRole('spinbutton', { name: '单回合介入上限' })).toBeNull()
+    const modeGroup = within(section).getByRole('group', { name: '顾问模式' })
+    expect(within(modeGroup).getByRole('button', { name: '按需询问' }).className).toContain('is-on')
+    await click(within(modeGroup).getByRole('button', { name: '自动审查' }))
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ mode: 'proactive' })
+    expect(within(section).getByRole('spinbutton', { name: '审阅间隔（模型步）' })).toBeTruthy()
+  })
+
   it('hides the tab on a host without ui/advisor', async () => {
     await mountPanel()
     const nav = screen.getByRole('navigation', { name: 'NTR 设置分类' })
@@ -99,7 +113,7 @@ describe('advisor settings card', () => {
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ reviewEveryToolCalls: 8 })
 
     // Timeout in seconds and per-turn cap.
-    const timeout = within(section).getByRole('spinbutton', { name: '单次审阅超时（秒）' }) as HTMLInputElement
+    const timeout = within(section).getByRole('spinbutton', { name: '顾问调用超时（秒）' }) as HTMLInputElement
     await act(async () => { fireEvent.change(timeout, { target: { value: '120' } }); fireEvent.blur(timeout) })
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ timeoutMs: 120_000 })
     const cap = within(section).getByRole('spinbutton', { name: '单回合介入上限' }) as HTMLInputElement

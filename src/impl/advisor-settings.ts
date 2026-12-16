@@ -12,6 +12,7 @@ import type {
   AcpAdvisorAcpRef,
   AcpAdvisorChannel,
   AcpAdvisorInterventionMode,
+  AcpAdvisorMode,
   AcpAdvisorModelRef,
   AcpAdvisorPatch,
   AcpAdvisorSettings,
@@ -28,6 +29,7 @@ import {
   ADVISOR_MIN_STEPS,
   ADVISOR_MIN_TIMEOUT_MS,
   ADVISOR_MIN_TOOL_CALLS,
+  ADVISOR_MODES,
 } from '../protocol.ts'
 
 const MODEL_PART_MAX = 200
@@ -151,6 +153,12 @@ export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_pay
   if (body.fallbacks !== undefined) {
     patch.fallbacks = validateAdvisorFallbacks(body.fallbacks, code)
   }
+  if (body.mode !== undefined) {
+    if (typeof body.mode !== 'string' || !(ADVISOR_MODES as readonly string[]).includes(body.mode)) {
+      throw new AcpError(code, 'acp: advisor.mode must be tool or proactive')
+    }
+    patch.mode = body.mode as AcpAdvisorMode
+  }
   if (body.channel !== undefined) {
     if (typeof body.channel !== 'string' || !(ADVISOR_CHANNELS as readonly string[]).includes(body.channel)) {
       throw new AcpError(code, 'acp: advisor.channel must be native or acp')
@@ -237,6 +245,9 @@ export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings>
     }
     try { out.model = validateAdvisorModelRef(body.model, 'advisor.model', 'bad_config') } catch { /* drop */ }
     try { out.fallbacks = validateAdvisorFallbacks(body.fallbacks, 'bad_config') } catch { /* drop */ }
+    if (typeof body.mode === 'string' && (ADVISOR_MODES as readonly string[]).includes(body.mode)) {
+      out.mode = body.mode as AcpAdvisorMode
+    }
     if (typeof body.channel === 'string' && (ADVISOR_CHANNELS as readonly string[]).includes(body.channel)) {
       out.channel = body.channel as AcpAdvisorChannel
     }

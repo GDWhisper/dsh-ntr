@@ -201,6 +201,7 @@ describe('NTR × ACP advisor wiring (real host loop + shared mock ACP process)',
     const settings: AcpAdvisorSettings = {
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       channel: 'acp',
       acp: { agentId: 'mock', model: 'm1' },
       reviewEveryToolCalls: 3,

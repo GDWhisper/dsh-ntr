@@ -1,0 +1,116 @@
+/**
+ * NTR on-demand advisor through the built-in loopback MCP server: process
+ * isolation flag, token issuance, access gate, tool listing and the neutral
+ * consultation result. No real subprocess is needed here.
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  InteropMcpAccessGate,
+  InteropMcpService,
+  InteropTokenStore,
+  bridgeKey,
+  createInteropBridgeSeam,
+  shouldIsolateScope,
+} from '../src/bridge.ts'
+import type { InteropCallerAgentLike, InteropMcpServiceHost } from '../src/bridge.ts'
+import { prepareRootInteropMcp } from '../src/bridge/mcp.ts'
+import { buildInteropToolSchemas } from '../src/bridge/interop-mcp-runtime.ts'
+import { advisorToolFailureText } from '../src/impl.ts'
+
+describe('advisor MCP scope and credentials', () => {
+  const def = { id: 'mock', command: 'mock', allowChatDelegate: undefined }
+  const chat = { kind: 'chat' as const, dshSessionId: 's1' }
+
+  it('isolates chat and probe processes only while the advisor tool is active', () => {
+    expect(shouldIsolateScope(def, chat)).toBe(false)
+    expect(shouldIsolateScope(def, chat, { advisorTool: true })).toBe(true)
+    expect(shouldIsolateScope(def, { kind: 'probe' }, { advisorTool: true })).toBe(true)
+    expect(shouldIsolateScope(def, { kind: 'agent' }, { advisorTool: true })).toBe(false)
+    expect(bridgeKey(def, chat, { advisorTool: true })).toBe('mock\u0000chat:s1')
+    expect(bridgeKey(def, chat, { advisorTool: false })).toBe('mock')
+  })
+
+  it('issues a scoped token for an advisor-only root chat and nothing else', async () => {
+    const tokens = new InteropTokenStore()
+    const seam = createInteropBridgeSeam(tokens, () => async () => 'http://127.0.0.1:9999/mcp', () => true)
+    const result = await prepareRootInteropMcp({ id: 'mock' }, chat, undefined, seam, 's1', false)
+    expect(result.target?.url).toBe('http://127.0.0.1:9999/mcp')
+    expect(tokens.activeCount).toBe(1)
+    expect(await prepareRootInteropMcp({ id: 'mock' }, { kind: 'agent' }, undefined, seam, 's2', false)).toEqual({})
+    expect(await prepareRootInteropMcp({ id: 'mock' }, chat, undefined, seam, 's1', true)).toEqual({})
+    const off = createInteropBridgeSeam(tokens, () => async () => 'http://127.0.0.1:9999/mcp', () => false)
+    expect(await prepareRootInteropMcp({ id: 'mock' }, { kind: 'chat', dshSessionId: 's3' }, undefined, off, 's3', false)).toEqual({})
+    expect(tokens.activeCount).toBe(1)
+  })
+
+  it('accepts an advisor-only token at the gate and keeps delegate tools gated by allowChatDelegate', () => {
+    const tokens = new InteropTokenStore()
+    const { token } = tokens.issue('root-1', 'mock')
+    let advisor = true
+    const agent = { id: 'root-1', session: { id: 'root-1', header: { origin: 'user', agentPreset: 'acp' } } }
+    const gate = new InteropMcpAccessGate({
+      tokens,
+      defOf: agentId => (agentId === 'mock' ? { id: 'mock' } : undefined),
+      getAgent: id => (id === 'root-1' ? agent : undefined),
+      advisorActive: () => advisor,
+      isRootAgent: () => true,
+    })
+    expect(gate.authenticateToken(token)).toBe(true)
+    expect(gate.authorizeCaller(token, true)).toMatchObject({ ok: true })
+    expect(gate.authorizeCall(token, true)).toMatchObject({ ok: false, code: 'delegate_disabled' })
+    advisor = false
+    expect(gate.authenticateToken(token)).toBe(false)
+  })
+})
+
+describe('advisor MCP tool schema and service', () => {
+  function host(overrides: Partial<InteropMcpServiceHost> = {}): InteropMcpServiceHost {
+    return {
+      continuableAvailable: () => false,
+      agentViews: () => [],
+      delegateSettings: () => undefined,
+      resolveDelegate: () => { throw new Error('unused') },
+      validateLocalCwd: () => {},
+      childTurnBusy: () => false,
+      canReplaceLocalChildTurn: () => false,
+      getAgent: () => undefined,
+      resolveOwnedChild: async () => ({ ok: false, reason: 'unused' }),
+      delegateAvailable: () => false,
+      advisorAvailable: async sessionId => sessionId === 's1',
+      advisorConsult: async () => 'Requirements: check.\nRisks: none.',
+      ...overrides,
+    }
+  }
+  const caller = { id: 's1', session: { id: 's1' } } as unknown as InteropCallerAgentLike
+  const signal = new AbortController().signal
+
+  it('builds a zero-parameter advisor schema that carries the call guidance', () => {
+    const schemas = buildInteropToolSchemas('', { includeDelegate: false, includeControl: false, includeAdvisor: true })
+    expect(schemas.map(row => row.name)).toEqual(['advisor'])
+    expect(schemas[0].inputSchema).toEqual({ type: 'object', properties: {} })
+    expect(String(schemas[0].description)).toContain('Call advisor BEFORE substantive work')
+  })
+
+  it('lists only live advisor tools and returns consultation text without an error flag', async () => {
+    const service = new InteropMcpService(host())
+    expect((await service.listTools('mock', 's1')).map(row => row.name)).toEqual(['advisor'])
+    expect(await service.listTools('mock', 's2')).toEqual([])
+    expect(await service.callTool(caller, 'advisor', {}, signal, 'mock')).toEqual({
+      content: [{ type: 'text', text: 'Requirements: check.\nRisks: none.' }],
+    })
+    await expect(service.callTool(caller, 'delegate_task', { task: 'x' }, signal, 'mock')).resolves.toMatchObject({
+      isError: true,
+    })
+  })
+
+  it('folds a throwing or missing advisor consultation into the neutral text', async () => {
+    const throwing = new InteropMcpService(host({ advisorConsult: async () => { throw new Error('boom') } }))
+    await expect(throwing.callTool(caller, 'advisor', {}, signal, 'mock')).resolves.toEqual({
+      content: [{ type: 'text', text: advisorToolFailureText('provider_error') }],
+    })
+    const missing = new InteropMcpService(host({ advisorConsult: undefined }))
+    await expect(missing.callTool(caller, 'advisor', {}, signal, 'mock')).resolves.toEqual({
+      content: [{ type: 'text', text: advisorToolFailureText('disabled') }],
+    })
+  })
+})

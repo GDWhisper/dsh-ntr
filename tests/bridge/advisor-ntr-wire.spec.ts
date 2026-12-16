@@ -204,6 +204,7 @@ describe('NTR advisor wiring (real host loop + mock ACP agent)', () => {
     const settings: AcpAdvisorSettings = {
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       channel: 'native',
       model: { provider: 'advtest', model: 'advisor' },
       reviewEveryToolCalls: 3,
@@ -270,6 +271,7 @@ describe('NTR advisor wiring (real host loop + mock ACP agent)', () => {
     const settings: AcpAdvisorSettings = {
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      mode: 'proactive',
       channel: 'native',
       model: { provider: 'advtest', model: 'advisor' },
       reviewEveryToolCalls: 3,

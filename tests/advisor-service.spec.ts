@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { AcpAdvisorService } from '../src/bridge.ts'
 import type { AcpAdvisorHost, AdvisorAgentLike, AdvisorLlmChunk, AdvisorLlmLike, AdvisorSessionLike } from '../src/bridge.ts'
-import { EventHub, advisorSystemPrompt, advisorReviewNote, buildAdvisorRelayText } from '../src/impl.ts'
+import { EventHub, advisorSystemPrompt, advisorReviewNote, advisorToolFailureText, buildAdvisorRelayText } from '../src/impl.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 import { isolateStateDir } from './state-dir.ts'
 import type { AcpAdvisorCallLog, AcpAdvisorSettings, AcpEvent } from '../src/protocol.ts'
@@ -127,6 +127,7 @@ function makeHarness(options: {
   const settings: AcpAdvisorSettings = {
     ...DEFAULT_ADVISOR_SETTINGS,
     enabled: true,
+    mode: 'proactive',
     model: { provider: 'p1', model: 'm1' },
     reviewEverySteps: 3,
     ...options.settings,
@@ -210,6 +211,122 @@ function notices(events: readonly AcpEvent[]): Array<{ text: string; quiet?: boo
 function reviewingFrames(events: readonly AcpEvent[]): Array<{ active: boolean; startedAt?: number }> {
   return events.filter((event): event is Extract<AcpEvent, { type: 'advisor/reviewing' }> => event.type === 'advisor/reviewing')
 }
+
+describe('AcpAdvisorService — on-demand tool mode', () => {
+  it('returns the tool-style advice as plain text and logs a returned consultation', async () => {
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'Requirements: ...\nRisks: ...', usage: { inputTokens: 40, outputTokens: 8 } } } })
+    const session = makeSession()
+    const sessions = new Map<string, unknown>([['s1', session]])
+    const harness = makeHarness({ llm, sessions, settings: { mode: 'tool', deliveryReview: false } })
+    const text = await harness.service.consult(session)
+    expect(text).toBe('Requirements: ...\nRisks: ...')
+    expect(script.streamCalls).toHaveLength(1)
+    const call = script.streamCalls[0]
+    expect(String(call.system)).toContain('Write your advice in this order:')
+    expect(String(call.system)).not.toContain('{"verdict"')
+    expect(call.tools).toBeUndefined()
+    expect(session.messages).toEqual([])
+    const logs = notices(harness.events).filter(entry => entry.advisor !== undefined)
+    expect(logs).toHaveLength(1)
+    expect(logs[0].quiet).toBe(true)
+    expect(logs[0].advisor).toMatchObject({
+      outcome: 'advice',
+      trigger: 'tool-request',
+      phase: 'consult',
+      deliveryStatus: 'returned',
+      advice: 'Requirements: ...\nRisks: ...',
+      provider: 'p1',
+      model: 'm1',
+    })
+    const state = await harness.service.sessionState('s1')
+    expect(state?.mode).toBe('tool')
+    expect(state?.activity?.[0]).toMatchObject({ trigger: 'tool-request', phase: 'consult', delivery: 'returned', outcome: 'advice' })
+  })
+
+  it('does not run cadence reviews in tool mode and refuses consultations in proactive mode', async () => {
+    const scripted = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'Requirement check.' } } })
+    const toolHarness = makeHarness({ llm: scripted.llm, settings: { mode: 'tool', deliveryReview: true } })
+    const toolAgent = makeAgent(makeSession())
+    for (let step = 1; step <= 4; step += 1) await preStep(toolHarness, toolAgent, 1, step)
+    await turnStopping(toolHarness, toolAgent, 1)
+    expect(scripted.script.streamCalls).toHaveLength(0)
+    expect(toolAgent.steered).toEqual([])
+
+    const proactive = makeHarness({ llm: scripted.llm, settings: { mode: 'proactive' } })
+    const text = await proactive.service.consult(makeSession())
+    expect(text).toBe(advisorToolFailureText('disabled'))
+    expect(scripted.script.streamCalls).toHaveLength(0)
+  })
+
+  it('aborts an in-flight consultation when the mode changes', async () => {
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'hang' } } })
+    const harness = makeHarness({ llm, settings: { mode: 'tool' } })
+    const pending = harness.service.consult(makeSession())
+    while (script.streamCalls.length === 0) await new Promise(resolve => setTimeout(resolve, 0))
+    harness.settings.mode = 'proactive'
+    harness.service.onSettingsChanged()
+    expect(await pending).toBe(advisorToolFailureText('cancelled'))
+  })
+
+  it('restarts proactive cadence from zero after a mode round-trip', async () => {
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'NO_CONCERNS' } } })
+    const harness = makeHarness({ llm, settings: { mode: 'proactive', deliveryReview: false } })
+    const agent = makeAgent(makeSession())
+    for (let step = 1; step <= 3; step += 1) await preStep(harness, agent, 1, step)
+    expect(script.streamCalls).toHaveLength(0)
+    harness.settings.mode = 'tool'
+    harness.service.onSettingsChanged()
+    for (let step = 4; step <= 5; step += 1) await preStep(harness, agent, 2, step)
+    expect(script.streamCalls).toHaveLength(0)
+    harness.settings.mode = 'proactive'
+    harness.service.onSettingsChanged()
+    for (let step = 1; step <= 3; step += 1) await preStep(harness, agent, 3, step)
+    expect(script.streamCalls).toHaveLength(0)
+    await preStep(harness, agent, 3, 4)
+    expect(script.streamCalls).toHaveLength(1)
+  })
+
+  it('maps an empty answer to the neutral protocol-error text with a perceptible log', async () => {
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'empty' } } })
+    const harness = makeHarness({ llm, settings: { mode: 'tool' } })
+    const text = await harness.service.consult(makeSession())
+    expect(text).toBe(advisorToolFailureText('protocol_error'))
+    expect(script.streamCalls).toHaveLength(1)
+    const logs = notices(harness.events).filter(entry => entry.advisor !== undefined)
+    expect(logs.at(-1)?.advisor?.outcome).toBe('protocol_error')
+    expect(logs.at(-1)?.quiet).toBeUndefined()
+  })
+
+  it('refuses a session whose own switch is off and a non-tool-mode call', async () => {
+    const { llm, script } = makeLlm({ behaviors: {} })
+    const harness = makeHarness({ llm, settings: { mode: 'tool', nativeDefaultEnabled: false } })
+    expect(await harness.service.consult(makeSession())).toBe(advisorToolFailureText('disabled'))
+    expect(script.streamCalls).toHaveLength(0)
+  })
+
+  it('reports tool eligibility for native root sessions only', async () => {
+    const { llm } = makeLlm({ behaviors: {} })
+    const harness = makeHarness({ llm, settings: { mode: 'tool' } })
+    expect(await harness.service.toolEligible(makeSession(), 'native')).toBe(true)
+    expect(await harness.service.toolEligible(makeSession(), 'ntr')).toBe(false)
+    expect(await harness.service.toolEligible(makeSession({ origin: 'subagent' }), 'native')).toBe(false)
+    harness.settings.mode = 'proactive'
+    expect(await harness.service.toolEligible(makeSession(), 'native')).toBe(false)
+  })
+
+  it('invalidates the cached session kind when a blank session switches its preset', async () => {
+    const { llm } = makeLlm({ behaviors: {} })
+    const presetEvents: unknown[] = []
+    const session = makeSession({ presetEvents })
+    const harness = makeHarness({ llm, settings: { mode: 'tool' } })
+    expect(await harness.service.toolEligible(session, 'native')).toBe(true)
+    const selected = { type: 'agent-preset/selected', data: { agentPreset: 'acp' } }
+    presetEvents.push(selected)
+    sessionEvent(harness, session, selected)
+    expect(await harness.service.toolEligible(session, 'native')).toBe(false)
+    expect(await harness.service.toolEligible(session, 'ntr')).toBe(true)
+  })
+})
 
 describe('AcpAdvisorService — mid-work review cadence', () => {
   it('reviews after N completed steps and injects advice through enter messages', async () => {
@@ -550,7 +667,7 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
     const sessions = new Map<string, unknown>([['s1', session]])
     const harness = makeHarness({ llm: makeLlm({ behaviors: {} }).llm, sessions })
     const state = await harness.service.sessionState('s1')
-    expect(state).toEqual({ eligible: true, visible: true, enabled: true, configured: true, masterEnabled: true })
+    expect(state).toEqual({ eligible: true, mode: 'proactive', visible: true, enabled: true, configured: true, masterEnabled: true })
     const next = await harness.service.setSession('s1', false)
     expect(harness.records).toEqual([false])
     expect(next?.enabled).toBe(false)

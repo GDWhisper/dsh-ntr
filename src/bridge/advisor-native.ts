@@ -10,12 +10,15 @@
 
 import type { AcpAdvisorCallLog, AcpAdvisorSettings } from '../protocol.ts'
 import {
+  advisorConsultNote,
   advisorReviewNote,
   advisorSystemPrompt,
+  advisorToolSystemPrompt,
   buildAdvisorTranscript,
   parseAdvisorVerdict,
   resolveAdvisorEffort,
   type AdvisorMessageLike,
+  type AdvisorRunKind,
 } from '../impl.ts'
 import type {
   AdvisorLlmLike,
@@ -31,7 +34,7 @@ export interface AdvisorNativeExecuteArgs {
   llm: AdvisorLlmLike
   session: AdvisorSessionLike
   state: AdvisorState
-  kind: 'mid' | 'final'
+  kind: AdvisorRunKind
   settings: AcpAdvisorSettings
   controller: AbortController
   signal?: AbortSignal
@@ -102,12 +105,15 @@ export class AcpAdvisorNativeRunner {
         downgraded = resolved.downgraded
       }
       const seesImages = Array.isArray(info?.inputModalities) && info.inputModalities.includes('image')
+      const isConsult = kind === 'consult'
       // 3. Build the request.
-      const system = advisorSystemPrompt(settings.interventionMode, seesImages)
+      const system = isConsult
+        ? advisorToolSystemPrompt(seesImages)
+        : advisorSystemPrompt(settings.interventionMode, seesImages)
       const transcript = buildAdvisorTranscript({
         messages,
         systemPrompt: system,
-        note: advisorReviewNote(kind),
+        note: isConsult ? advisorConsultNote() : advisorReviewNote(kind),
         seesImages,
         contextWindow: info?.context?.contextWindow,
         diffText,
@@ -162,8 +168,8 @@ export class AcpAdvisorNativeRunner {
         break
       }
       const text = this.assembleText(blocks, deltas)
-      const verdict = parseAdvisorVerdict(text)
-      if (verdict.kind === 'empty' || verdict.kind === 'malformed') {
+      const verdict = isConsult ? undefined : parseAdvisorVerdict(text)
+      if (verdict !== undefined && (verdict.kind === 'empty' || verdict.kind === 'malformed')) {
         // Strict verdict protocol: protocol errors fail open, are logged,
         // never injected and never auto-retried on another candidate.
         return {
@@ -174,13 +180,22 @@ export class AcpAdvisorNativeRunner {
           detail: verdict.kind === 'empty' ? 'protocol error: empty answer' : `protocol error: ${verdict.reason}`,
         }
       }
+      if (isConsult && text.trim() === '') {
+        return {
+          kind: 'full_failure',
+          outcome: 'protocol_error',
+          ...(lastModel === undefined ? {} : { lastModel }),
+          skips: progress.skips,
+          detail: 'protocol error: empty answer',
+        }
+      }
       if (isStopped()) return { kind: 'stopped' }
       // Success: skipped fallbacks become perceptible, then the outcome log
       // (advice delivery is logged only after the service actually delivers it).
       this.flushSkips(progress.skips, startedAt, emitLog, now)
       if (!fromLock && downgraded) {
         emitLog({
-          outcome: verdict.kind === 'no_concerns' ? 'no_concerns' : 'advice',
+          outcome: verdict?.kind === 'no_concerns' ? 'no_concerns' : 'advice',
           durationMs: Math.max(0, now() - startedAt),
           provider: candidate.provider,
           model: candidate.model,
@@ -189,7 +204,7 @@ export class AcpAdvisorNativeRunner {
       }
       state.lock = { provider: candidate.provider, model: candidate.model, effort: effort === undefined ? null : effort }
       const durationMs = Math.max(0, now() - startedAt)
-      if (verdict.kind === 'no_concerns') {
+      if (verdict?.kind === 'no_concerns') {
         emitLog({
           outcome: 'no_concerns',
           durationMs,
@@ -213,7 +228,7 @@ export class AcpAdvisorNativeRunner {
       }
       return {
         kind: 'success',
-        advice: verdict.text,
+        advice: verdict === undefined ? text.trim() : verdict.text,
         meta: {
           provider: candidate.provider,
           model: candidate.model,

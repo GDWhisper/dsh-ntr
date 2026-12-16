@@ -139,6 +139,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const { acp, ui, state, panelId, anchor, saving, error, onSetEnabled, onClose } = props
   const live = ui.advisor
   const view = advisorControlState(state, live)
+  const mode = live?.mode ?? state.mode ?? 'proactive'
   const { menuRef, position } = useAnchoredPopup(true, anchor, 'start')
   const focused = useRef(false)
   const [settling, setSettling] = useState(false)
@@ -239,6 +240,13 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
         </div>
       )}
       {view.status !== 'unconfigured' && view.status !== 'disabled' && (
+        <div className="ntr-advisor-pop-note">
+          {mode === 'tool'
+            ? acp.label('按需询问：主模型需要时调用顾问，不自动介入。', 'On demand: the main model asks when needed; it never interrupts on its own.')
+            : acp.label('自动审查：按节奏审阅，通过时静默。', 'Automatic review: checks on a cadence, silent when all is well.')}
+        </div>
+      )}
+      {view.status !== 'unconfigured' && view.status !== 'disabled' && (
         <div className="ntr-advisor-pop-row">
           <div>
             <div className="ntr-advisor-pop-label">{acp.label('本会话', 'This conversation')}</div>
@@ -269,7 +277,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       {error !== undefined && (
         <div className="ntr-advisor-pop-error" role="alert">{error}</div>
       )}
-      {state.cadenceTarget !== undefined && view.status === 'on' && (
+      {state.cadenceTarget !== undefined && view.status === 'on' && mode === 'proactive' && (
         <div className="ntr-advisor-pop-note">
           {state.ntr === true
             ? acp.label(`距下次工具节奏审阅：已完成 ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} 次工具调用。`, `Tool-cadence progress: ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} completed tool calls.`)
@@ -278,7 +286,9 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       )}
       {state.ntr === true && (
         <div className="ntr-advisor-pop-note">
-          {acp.label('回合内建议可能取消并重发当前 ACP 回合，下一次请求已开始时可能多消耗一次调用。回合结束后的建议必须由你确认，绝不会自动续轮。', 'Mid-turn advice may cancel and resend the ACP turn; an already-started request may be wasted. Advice arriving after the turn ends requires your confirmation and never auto-continues.')}
+          {mode === 'proactive'
+            ? acp.label('回合内建议可能取消并重发当前 ACP 回合，下一次请求已开始时可能多消耗一次调用。回合结束后的建议必须由你确认，绝不会自动续轮。', 'Mid-turn advice may cancel and resend the ACP turn; an already-started request may be wasted. Advice arriving after the turn ends requires your confirmation and never auto-continues.')
+            : acp.label('NTR 会话的按需模式需新开对话后生效；已开启的会话下次新开时可用。', 'On-demand mode takes effect in new NTR conversations; an already-open conversation gains it on a new chat.')}
         </div>
       )}
       {summary !== undefined && (
@@ -316,14 +326,14 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
         </div>
       )}
       {latest !== undefined && (
-        <div className="ntr-advisor-activity" aria-label={acp.label('最近顾问审阅', 'Latest advisor review')}>
-          <div className="ntr-advisor-activity-title">{acp.label('最近审阅', 'Latest review')}</div>
+        <div className="ntr-advisor-activity" aria-label={acp.label('最近顾问活动', 'Latest advisor activity')}>
+          <div className="ntr-advisor-activity-title">{mode === 'tool' ? acp.label('最近咨询', 'Latest consultation') : acp.label('最近审阅', 'Latest review')}</div>
           <div className="ntr-advisor-activity-outcome">
-            {latest.outcome === 'no_concerns' ? acp.label('通过 · 未介入', 'Passed · no intervention') : latest.outcome === 'advice' ? acp.label('顾问提出了建议', 'Advisor suggested a change') : acp.label('审阅未完成', 'Review did not complete')}
+            {latest.outcome === 'no_concerns' ? acp.label('通过 · 未介入', 'Passed · no intervention') : latest.outcome === 'advice' ? acp.label('顾问提出了建议', 'Advisor suggested a change') : mode === 'tool' ? acp.label('咨询未完成', 'Consultation did not complete') : acp.label('审阅未完成', 'Review did not complete')}
           </div>
           <div className="dwa-hint">
-            {latest.phase === 'final' ? acp.label('交付前', 'Delivery') : acp.label('回合内', 'Mid-turn')}
-            {' · '}{latest.trigger === 'tool-cadence' ? acp.label('工具节奏', 'Tool cadence') : latest.trigger === 'compaction' ? acp.label('压缩复审', 'Compaction') : acp.label('模型步节奏', 'Step cadence')}
+            {latest.phase === 'consult' ? acp.label('按需询问', 'On demand') : latest.phase === 'final' ? acp.label('交付前', 'Delivery') : acp.label('回合内', 'Mid-turn')}
+            {' · '}{latest.trigger === 'tool-request' ? acp.label('主模型调用', 'Model request') : latest.trigger === 'tool-cadence' ? acp.label('工具节奏', 'Tool cadence') : latest.trigger === 'compaction' ? acp.label('压缩复审', 'Compaction') : acp.label('模型步节奏', 'Step cadence')}
             {' · '}{latest.model ?? acp.label('模型未报告', 'Model not reported')}
             {latest.effort !== undefined ? ` · ${latest.effort}` : ''}{' · '}{`${String(latest.durationMs)}ms`}
           </div>
@@ -332,7 +342,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
           )}
           {(latest.failureReason ?? latest.detail) !== undefined && <div className="dwa-hint">{latest.failureReason ?? latest.detail}</div>}
           <div className="dwa-hint">
-            {latest.delivery === 'injected' ? acp.label('建议已注入主会话', 'Advice injected into the conversation') : latest.delivery === 'pending_confirmation' ? acp.label('建议尚未执行，等待你的确认', 'Advice not applied; awaiting confirmation') : latest.delivery === 'failed' ? acp.label('建议投递失败', 'Advice delivery failed') : latest.delivery === 'dropped' ? acp.label('建议未执行', 'Advice not applied') : acp.label('未产生介入', 'No intervention produced')}
+            {latest.delivery === 'injected' ? acp.label('建议已注入主会话', 'Advice injected into the conversation') : latest.delivery === 'returned' ? acp.label('建议已作为工具结果返回', 'Advice returned as the tool result') : latest.delivery === 'pending_confirmation' ? acp.label('建议尚未执行，等待你的确认', 'Advice not applied; awaiting confirmation') : latest.delivery === 'failed' ? acp.label('建议投递失败', 'Advice delivery failed') : latest.delivery === 'dropped' ? acp.label('建议未执行', 'Advice not applied') : acp.label('未产生介入', 'No intervention produced')}
           </div>
         </div>
       )}

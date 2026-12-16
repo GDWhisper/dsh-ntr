@@ -204,6 +204,7 @@ export type {
   AcpAdvisorModelOption,
   AcpAdvisorModelRef,
   AcpAdvisorModelsResult,
+  AcpAdvisorMode,
   AcpAdvisorOutcome,
   AcpAdvisorPatch,
   AcpAdvisorResult,
@@ -225,6 +226,7 @@ export {
   ADVISOR_DEFAULT_SHOW_CONTROL,
   ADVISOR_DEFAULT_TIMEOUT_MS,
   ADVISOR_INTERVENTION_MODES,
+  ADVISOR_MODES,
   ADVISOR_MAX_FALLBACKS,
   ADVISOR_MAX_MAX_INTERVENTIONS,
   ADVISOR_MAX_STEPS,
@@ -234,6 +236,7 @@ export {
   ADVISOR_MIN_STEPS,
   ADVISOR_MIN_TIMEOUT_MS,
   ADVISOR_MIN_TOOL_CALLS,
+  DEFAULT_ADVISOR_MODE,
   DEFAULT_ADVISOR_STEPS,
   DEFAULT_ADVISOR_SETTINGS,
   DEFAULT_ADVISOR_TOOL_CALLS,
@@ -243,6 +246,7 @@ export {
   advisorModelKey,
   advisorModelStale,
   advisorSessionEnabled,
+  advisorToolActive,
 } from './protocol/advisor.ts'
 
 export type {

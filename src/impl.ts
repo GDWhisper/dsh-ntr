@@ -258,14 +258,21 @@ export {
   validateAdvisorPatch,
 } from './impl/advisor-settings.ts'
 
-export type { AdvisorRelayMessage, AdvisorReviewKind } from './impl/advisor-prompt.ts'
+export type { AdvisorAccess, AdvisorRelayMessage, AdvisorReviewKind, AdvisorRunKind, AdvisorToolFailure } from './impl/advisor-prompt.ts'
 export {
   ADVISOR_SOURCE_FORM,
   ADVISOR_SOURCE_KIND,
+  ADVISOR_TOOL_DESCRIPTION,
+  ADVISOR_TOOL_GUIDANCE,
+  ADVISOR_TOOL_MCP_DESCRIPTION,
+  ADVISOR_TOOL_NAME,
   advisorAcpSystemPrompt,
+  advisorConsultNote,
   advisorRelayPreamble,
   advisorReviewNote,
   advisorSystemPrompt,
+  advisorToolFailureText,
+  advisorToolSystemPrompt,
   buildAdvisorRelayMessage,
   buildAdvisorRelayText,
   escapeAdvisorAdvice,

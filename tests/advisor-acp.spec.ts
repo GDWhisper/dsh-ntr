@@ -202,6 +202,7 @@ function makeHarness(options: {
   const settings: AcpAdvisorSettings = {
     ...DEFAULT_ADVISOR_SETTINGS,
     enabled: true,
+    mode: 'proactive',
     channel: 'acp',
     acp: { agentId: 'cb', model: 'm1' },
     reviewEverySteps: 3,
@@ -314,6 +315,33 @@ describe('AcpAdvisorService — ACP channel review', () => {
     expect(log?.quiet).toBe(true)
     expect(log?.advisor).toMatchObject({ outcome: 'advice', provider: 'cb', model: 'm1' })
     expect(harness.events.some(event => event.type === 'advisor/reviewing' && event.active === true)).toBe(true)
+  })
+
+  it('runs a tool-mode consultation over the ACP channel with plain advice', async () => {
+    const harness = makeHarness({
+      settings: { mode: 'tool' },
+      behaviors: { 'cb/m1': { kind: 'no_concerns', text: 'Ask the ACP advisor once.' } },
+      readWorkspaceDiff: async () => 'diff --git a/y b/y',
+    })
+    const session = makeSession('/workspace')
+    session.messages.push({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'What should I check?' }] })
+    const agent = makeAgent(session)
+    const text = await harness.service.consult(session)
+    expect(text).toBe('Ask the ACP advisor once.')
+    const promptText = harness.port.calls.prompts[0].text
+    expect(promptText).toContain('Write your advice in this order:')
+    expect(promptText).not.toContain('"verdict"')
+    expect(promptText).toContain('What should I check?')
+    expect(promptText).toContain('diff --git a/y b/y')
+    expect(agent.steered).toEqual([])
+    expect(session.messages).toHaveLength(1)
+    const log = notices(harness.events).find(entry => entry.advisor !== undefined)
+    expect(log?.advisor).toMatchObject({
+      outcome: 'advice',
+      trigger: 'tool-request',
+      phase: 'consult',
+      deliveryStatus: 'returned',
+    })
   })
 
   it('treats NO_CONCERNS as silent and keeps the temp session hidden until cleanup', async () => {

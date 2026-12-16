@@ -600,7 +600,7 @@ describe('acp-guard DSH 0.3.0 tool plane', () => {
   })
 
   it('denies the plugin delegation tools for this preset scope, and only on the registry plane', async () => {
-    const { acpDelegateToolDefinition, acpReleaseToolDefinition } = await import('../src/bridge.ts')
+    const { acpDelegateToolDefinition, acpReleaseToolDefinition, advisorToolDefinition } = await import('../src/bridge.ts')
     // The hand-copied names are the definitions' own names.
     expect(acpDelegateToolDefinition({
       guidance: 'on',
@@ -610,13 +610,14 @@ describe('acp-guard DSH 0.3.0 tool plane', () => {
       roster: [],
     }).name).toBe('acp_delegate')
     expect(acpReleaseToolDefinition({ agents: () => [], release: async () => ({ released: [], skipped: [] }) }).name).toBe('acp_release')
+    expect(advisorToolDefinition({ consult: async () => '' }).name).toBe('advisor')
 
     const ctx = planeCtx()
     const tools = registryPlaneTools()
     ctx.setTools(tools)
     await applyTo(ctx)
     expect(tools.restrict).toHaveBeenCalledTimes(1)
-    expect(tools.restrict).toHaveBeenCalledWith({ deny: ['acp_delegate', 'acp_release'] })
+    expect(tools.restrict).toHaveBeenCalledWith({ deny: ['acp_delegate', 'acp_release', 'advisor'] })
 
     // DSH 0.2.2: `when` still excludes NTR sessions, and a hard-coded deny
     // would throw `unknown tool` there.
@@ -665,7 +666,7 @@ describe('acp-guard DSH 0.3.0 tool plane', () => {
       // A repeated delivery must not stack a second identical restriction.
       for (const row of ctx.injected) row.callback(ctx)
       expect(tools.restrict).toHaveBeenCalledTimes(1)
-      expect(tools.restrict).toHaveBeenCalledWith({ deny: ['acp_delegate', 'acp_release'] })
+      expect(tools.restrict).toHaveBeenCalledWith({ deny: ['acp_delegate', 'acp_release', 'advisor'] })
       // The reservation still waits for a root: `get()` throws on this double.
       expect(tools.register).not.toHaveBeenCalled()
       expect(ctx.listenerCount('tools/change')).toBe(1)

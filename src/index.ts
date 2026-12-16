@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpAdvisorService, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpAdvisorService, AcpAdvisorToolRegistration, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -16,6 +16,7 @@ import { AcpSaveGate } from './save-gate.ts'
 import { installHmrReconcileGuard } from './hmr-guard.ts'
 import { createAcpSseStreamController } from './sse-stream.ts'
 import type { ApprovalDeadlineKey } from './protocol.ts'
+import { advisorToolActive } from './protocol.ts'
 import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
 import type { UpdateManagerLike } from './update.ts'
@@ -529,9 +530,12 @@ export function apply(ctx: Context, config?: unknown): void {
     } catch { /* optional host seam */ }
     return undefined
   }
+  let advisorToolRegistration: AcpAdvisorToolRegistration | undefined
   const advisor = new AcpAdvisorService({
     hub,
     settings: () => manager.advisorSettings(),
+    onSessionSwitchChanged: () => { advisorToolRegistration?.sync() },
+    onSessionKindChanged: () => { advisorToolRegistration?.sync() },
     getLlm: () => {
       try { return (typeof ctx.get === 'function' ? ctx.get('llm') : undefined) as unknown as AdvisorLlmLike | undefined } catch { return undefined }
     },
@@ -565,6 +569,7 @@ export function apply(ctx: Context, config?: unknown): void {
     setSettings: async patch => {
       await manager.setAdvisorSettings(patch)
       advisor.onSettingsChanged()
+      advisorToolRegistration?.sync()
     },
     models: () => advisor.models(),
     modelInfo: (provider, model) => advisor.modelInfo(provider, model),
@@ -581,6 +586,30 @@ export function apply(ctx: Context, config?: unknown): void {
       dispose()
     }
   }, 'dsh-ntr: advisor mode')
+  const advisorToolInject = typeof ctx.inject === 'function'
+    ? ctx.inject.bind(ctx) as unknown as (names: string[], callback: () => void) => unknown
+    : undefined
+  advisorToolRegistration = new AcpAdvisorToolRegistration({
+    ctx: {
+      get: (name: string) => {
+        try { return typeof ctx.get === 'function' ? ctx.get(name) : undefined } catch { return undefined }
+      },
+      on: (event: string, listener: (payload: unknown) => void) =>
+        onEvent(event, listener as (...args: never[]) => unknown),
+      ...(advisorToolInject === undefined ? {} : { inject: advisorToolInject }),
+    },
+    settings: () => manager.advisorSettings(),
+    eligible: session => advisor.toolEligible(session, 'native'),
+    consult: (session, signal) => advisor.consult(session, signal),
+    notify: delegateNotify,
+  })
+  ctx.effect(() => {
+    advisorToolRegistration?.sync()
+    return () => {
+      advisorToolRegistration?.dispose()
+      advisorToolRegistration = undefined
+    }
+  }, 'dsh-ntr: advisor native tool')
   const interopRuntime = createInteropMcpRuntime({
     tokens: manager.interopTokens,
     serverVersion: PLUGIN_VERSION || '0.0.0',
@@ -606,6 +635,14 @@ export function apply(ctx: Context, config?: unknown): void {
     getCtxService: name => { try { return typeof ctx.get === 'function' ? ctx.get(name as never) : undefined } catch { return undefined } },
     onEvent: (event, listener) => onEvent(event, listener as (...args: never[]) => unknown),
     probeSubagents: () => probeSubagents() as ReturnType<Parameters<typeof createInteropMcpRuntime>[0]['probeSubagents']>,
+    advisorToolActive: () => {
+      try { return advisorToolActive(manager.advisorSettings()) } catch { return false }
+    },
+    advisorAvailable: async () => {
+      try { return advisorToolActive(manager.advisorSettings()) } catch { return false }
+    },
+    advisorConsult: (callerAgent, signal) => advisor.consult(callerAgent.session, signal),
+    delegateAvailable: agentId => agentId !== undefined && manager.defOf(agentId)?.allowChatDelegate === true,
   })
 
   ctx.effect(() => () => interopRuntime.dispose(), 'dsh-ntr: acp chat-interop mcp server')

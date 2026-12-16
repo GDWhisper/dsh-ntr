@@ -76,6 +76,8 @@ export interface BridgeRegistryHost {
   disposeTurnStreamsOf(match: (controller: TurnStreamController) => boolean): void
   /** Clear the stall watchdog's scan timer (host shutdown only). */
   disarmStallTimer(): void
+  /** Whether the on-demand advisor tool's per-session MCP server is active (forces chat/probe isolation). */
+  advisorToolActive?(): boolean
   /** Revoke all chat-interop caller tokens bound to `agentId`. */
   revokeInteropAgent?(agentId: string): void
   /** Revoke all chat-interop caller tokens (host shutdown). */
@@ -145,8 +147,9 @@ export class BridgeRegistryService {
     if (this.stoppingAgents.has(agentId)) {
       throw this.stoppingError(agentId)
     }
-    const key = bridgeKey(def, scope)
-    const effectiveScope: BridgeScope = shouldIsolateScope(def, scope) ? scope : { kind: 'agent' }
+    const scopeOptions = this.host.advisorToolActive?.() === true ? { advisorTool: true } : undefined
+    const key = bridgeKey(def, scope, scopeOptions)
+    const effectiveScope: BridgeScope = shouldIsolateScope(def, scope, scopeOptions) ? scope : { kind: 'agent' }
     let bridge = this.bridges.get(key)
     if (bridge === undefined) {
       bridge = this.host.makeBridge(def, (b, reason) => {

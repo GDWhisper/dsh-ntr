@@ -176,6 +176,7 @@ const ACP_TOOL_CALL_NAME = 'dsh_ntr__acp_tool_call'
  */
 const ACP_DELEGATE_TOOL_NAME = 'acp_delegate'
 const ACP_RELEASE_TOOL_NAME = 'acp_release'
+const ADVISOR_TOOL_NAME = 'advisor'
 
 /**
  * Whether a tools service is DSH 0.3.0's registry plane. Same structural rule
@@ -632,7 +633,7 @@ function denyDelegateTools(from) {
     const tools = typeof from?.get === 'function' ? from.get('tools') : undefined
     if (tools === undefined) return false
     if (typeof tools.restrict !== 'function' || !isRegistryToolsPlane(tools)) return true
-    tools.restrict({ deny: [ACP_DELEGATE_TOOL_NAME, ACP_RELEASE_TOOL_NAME] })
+    tools.restrict({ deny: [ACP_DELEGATE_TOOL_NAME, ACP_RELEASE_TOOL_NAME, ADVISOR_TOOL_NAME] })
     return true
   } catch (error) {
     // A throw here is deterministic (an unscoped ctx, a disposed fiber): warn

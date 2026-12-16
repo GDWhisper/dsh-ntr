@@ -15,7 +15,7 @@ import type {
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
   SubagentDetailResult, SubagentRecord,
 } from '../protocol.ts'
-import { SESSION_TITLE_PREFIX } from '../protocol.ts'
+import { SESSION_TITLE_PREFIX, advisorToolActive } from '../protocol.ts'
 import type { AcpSaveGate } from '../save-gate.ts'
 import type { UpdateService } from '../update.ts'; import type { HostMcpSnapshot } from './host-mcp.ts'
 import {
@@ -275,6 +275,7 @@ export class BridgeManager {
       isAgentDeleted: agentId => this.admin.isAgentDeleted(agentId),
       bridgeForProbe: agentId => this.bridgeFor(agentId, { kind: 'probe' }),
       releaseProbe: agentId => this.pruneProbeBridge(agentId),
+      advisorToolActive: () => advisorToolActive(this.settings.advisorSettings()),
       liveForkCapability: agentId => {
         for (const bridge of this.bridgesOf(agentId)) {
           if (bridge.initResult !== undefined) {
@@ -362,6 +363,7 @@ export class BridgeManager {
       hub: this.hub,
       defOf: agentId => this.defOf(agentId),
       defs: () => this.defsMap.values(),
+      advisorToolActive: () => advisorToolActive(this.settings.advisorSettings()),
       makeBridge: (def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope, onAuthMethods) =>
         this.makeBridge(def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope, onAuthMethods),
       catalog: this.catalog,
@@ -666,7 +668,7 @@ export class BridgeManager {
       this.subagents.terminalizeSessionDispatches(session, status)
     }, (session, update) => {
       this.subagents.trackFactDispatch(session, this.defsMap.get(session.agentId), update)
-    }, () => this.settings.sessionMcpContext(), scope, createInteropBridgeSeam(this.interopTokens, () => this.interopUrlEnsurer))
+    }, () => this.settings.sessionMcpContext(), scope, createInteropBridgeSeam(this.interopTokens, () => this.interopUrlEnsurer, () => advisorToolActive(this.settings.advisorSettings())))
   }
 
   /** Configured agent definition by id (used by `InteropMcpAccessGate`). */
@@ -1109,7 +1111,7 @@ export class BridgeManager {
   private pruneProbeBridge(agentId: string): void {
     const def = this.defsMap.get(agentId)
     if (def === undefined) this.pruneBridge(agentId)
-    else this.pruneBridge(bridgeKey(def, { kind: 'probe' }))
+    else this.pruneBridge(bridgeKey(def, { kind: 'probe' }, { advisorTool: advisorToolActive(this.settings.advisorSettings()) }))
     this.pruneBridge(`${agentId}\u0000probe`)
   }
   private async locateOrResume(sessionId: string): Promise<{ bridge: AgentBridge; session: LiveSession }> { return this.bridgeRegistry.locateOrResume(sessionId) }

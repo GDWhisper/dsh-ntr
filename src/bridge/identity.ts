@@ -90,15 +90,20 @@ export type BridgeScope =
 
 /**
  * Whether `agent + scope` must run in its own isolated child process instead of
- * folding onto the shared `agentId` slot.
+ * folding onto the shared `agentId` slot. `advisorTool` is the runtime flag
+ * used while the on-demand advisor mode injects its loopback MCP server: an
+ * MCP server list belongs to the whole agent process, so a chat that may see
+ * the per-session advisor tool must not share that process with other chats.
  */
 export function shouldIsolateScope(
   def: Pick<AcpAgentDef, 'id' | 'command' | 'allowChatDelegate'>,
   scope: BridgeScope,
+  options?: { advisorTool?: boolean },
 ): boolean {
   if (isSingleSessionProtocolAgent(def)) return true
   if (scope.kind === 'child') return true
   if (def.allowChatDelegate === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
+  if (options?.advisorTool === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
   return false
 }
 
@@ -115,9 +120,10 @@ export function shouldIsolateScope(
 export function bridgeKey(
   def: Pick<AcpAgentDef, 'id' | 'command' | 'allowChatDelegate'>,
   scope: BridgeScope,
+  options?: { advisorTool?: boolean },
 ): string {
   const agentId = def.id
-  if (!shouldIsolateScope(def, scope)) return agentId
+  if (!shouldIsolateScope(def, scope, options)) return agentId
   switch (scope.kind) {
     case 'agent': return `${agentId}\u0000agent`
     case 'chat': return `${agentId}\u0000chat:${scope.dshSessionId}`
