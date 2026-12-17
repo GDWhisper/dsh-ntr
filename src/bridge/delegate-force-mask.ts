@@ -85,12 +85,18 @@ export class AcpDelegateForceMask {
     if (id === undefined || this.disposers.has(id)) return
     const tools = row.ctx?.tools
     if (tools === undefined || typeof tools.get !== 'function' || typeof tools.restrict !== 'function') return
+    // `agent.ctx.tools` is a Cordis traceable proxy: its methods read the
+    // use-site ctx through `this`. Detaching one (`const f = tools.restrict;
+    // f(...)`) calls it with `this === undefined` and the host throws
+    // "Cannot read properties of undefined (reading 'ctx')" — so both methods
+    // are invoked WITH `tools` as the receiver.
     const restrict = tools.restrict as (filter: { deny: string[] }) => unknown
-    const deny = this.denyListFor(tools, tools.get as (name: string) => unknown)
+    const get = (name: string) => (tools.get as (toolName: string) => unknown).call(tools, name)
+    const deny = this.denyListFor(tools, get)
     // Empty intersection (NTR on 0.2.2): nothing to mask, skip without throwing.
     if (deny.length === 0) return
     try {
-      const outcome = restrict({ deny })
+      const outcome = restrict.call(tools, { deny })
       // A host without a precise disposer keeps the mask until the agent's
       // own ctx unwinds; record a no-op so apply stays idempotent.
       this.disposers.set(id, typeof outcome === 'function' ? outcome as () => void : () => {})
