@@ -876,7 +876,7 @@ describe('the ACP-mode gate hands the permission seat back when the conversation
         // re-entering itself through its own `slots/changed`. Without it the
         // failure mode is an unbounded loop (the test hangs) instead of a
         // readable one.
-        registrations += 1
+        if (options.id !== 'acp-advisor-panel') registrations += 1
         if (registrations > 8) throw new Error('runaway registration: the gate re-entered itself')
         const rank = --counter
         const entry: Entry = {
@@ -985,7 +985,10 @@ describe('the ACP-mode gate hands the permission seat back when the conversation
       ctx,
       /** The cell's current head — the same winner view the renderer's outlet reads. */
       head(key: string) { return slots.entriesOfSlot(key)[0] },
-      count(key: string) { return (cells.get(key) ?? []).length },
+      count(key: string, id?: string) {
+        const entries = cells.get(key) ?? []
+        return id === undefined ? entries.length : entries.filter(entry => entry.options.id === id).length
+      },
       isNative(key: string, native: unknown) { return slots.entriesOfSlot(key)[0]?.component === native },
       activityHead() { return slots.entriesOfSlot('conversation.composer.dock').find(entry => entry.options.id === 'activity') },
       catalogHead() { return slots.entriesOfSlot(SUBAGENT_CATALOG_SLOT).find(entry => entry.options.id === SUBAGENT_CATALOG_ENTRY_ID) },
@@ -1092,11 +1095,13 @@ describe('the ACP-mode gate hands the permission seat back when the conversation
     const host = makeHost({ catalogHost: true })
     apply(host.ctx as never)
     host.stage('s1', { agentPreset: ACP_PRESET_ID })
-    expect(host.count(SUBAGENT_CATALOG_SLOT)).toBe(2) // host + shadow
+    expect(host.count(SUBAGENT_CATALOG_SLOT, SUBAGENT_CATALOG_ENTRY_ID)).toBe(2) // host + shadow
+    expect(host.count(SUBAGENT_CATALOG_SLOT, 'acp-advisor-panel')).toBe(1)
     expect(host.catalogHead()?.component).not.toBe(host.nativeCatalog)
 
     host.stage('s1', { agentPreset: 'standard' })
-    expect(host.count(SUBAGENT_CATALOG_SLOT)).toBe(1) // host only
+    expect(host.count(SUBAGENT_CATALOG_SLOT, SUBAGENT_CATALOG_ENTRY_ID)).toBe(1) // host only
+    expect(host.count(SUBAGENT_CATALOG_SLOT, 'acp-advisor-panel')).toBe(1)
     expect(host.catalogHead()?.component).toBe(host.nativeCatalog)
   })
 

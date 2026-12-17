@@ -38,6 +38,7 @@ export interface SessionBootHost {
   readonly watchdog: TurnWatchdogService
   /** Rewrite `agents.json` after a create / resume refreshed the record. */
   persistAgents(): void
+  prepareAdvisorSession?(dshSessionId: string): Promise<unknown> | undefined
   /** The host's live workspace resolver (the sidebar's selection). */
   workspaceResolver(): SessionWorkspaceResolver | undefined
   /** Verified local-child working directory, which outranks the parent header. */
@@ -74,6 +75,8 @@ export class SessionBootService {
       throw new AcpError('unknown_session', `acp: no ACP session is bound to chat session ${dshSessionId}`)
     }
     if (lifecycleOf(target) !== 'parked') return
+    await this.host.prepareAdvisorSession?.(dshSessionId)
+    if (lifecycleOf(target) !== 'parked') return
     // Acquisition, not a read: a stop owns the agent until its teardown lands.
     if (this.host.bridgeRegistry.isStopping(target.agentId)) {
       throw new AcpError('agent_stopping', `acp: agent "${target.agentId}" is stopping; send again once it has stopped`)
@@ -85,8 +88,7 @@ export class SessionBootService {
     if (this.host.workspaceOverride?.(dshSessionId) !== undefined || localChildRegistry().has(dshSessionId)) {
       target.delegatedChild = true
     }
-    // The parked record belongs to the holder it was parked on; resuming on
-    // any other process would open the same session twice.
+    // Live and in-flight holders stay put; parked shared records may need a chat scope.
     const bridge = this.host.bridgeRegistry.bridgeForSession(target)
     const resumed = await bridge.resumeSession(target)
     // Chat-side rebind + pick re-application, verbatim the lazy path's: the
@@ -118,6 +120,7 @@ export class SessionBootService {
         )
       }
     }
+    if (dshSessionId !== undefined) await this.host.prepareAdvisorSession?.(dshSessionId)
     if (this.host.bridgeRegistry.isStopping(agentId)) {
       throw new AcpError('agent_stopping', `acp: agent "${agentId}" is stopping; send again once it has stopped`)
     }
@@ -163,18 +166,10 @@ export class SessionBootService {
       if (dshSessionId !== undefined && (this.host.workspaceOverride?.(dshSessionId) !== undefined || localChildRegistry().has(dshSessionId))) {
         existing.delegatedChild = true
       }
-      const fallbackScope: BridgeScope | undefined = dshSessionId === undefined
-        ? undefined
-        : existing.delegatedChild === true
-          ? { kind: 'child', dshSessionId }
-          : { kind: 'chat', dshSessionId }
-      // The bridge that parked this record owns the resume; a chat or child
-      // conversation falls back to its own scope. Without a DSH id the old
-      // anonymous bucket stays as it was.
-      const resumeBridge = this.host.bridgeRegistry.bridgeOwning(agentId, existing.sessionId)
-        ?? (fallbackScope === undefined
-          ? this.host.bridgeRegistry.bridge(agentId)
-          : this.host.bridgeRegistry.bridgeFor(agentId, fallbackScope))
+      if (dshSessionId !== undefined) existing.dshSessionId = dshSessionId
+      const resumeBridge = dshSessionId === undefined
+        ? this.host.bridgeRegistry.bridgeOwning(agentId, existing.sessionId) ?? this.host.bridgeRegistry.bridge(agentId)
+        : this.host.bridgeRegistry.bridgeForSession(existing)
       const resumed = await resumeBridge.resumeSession(existing)
       // Rebind explicitly: a resume keeps the record's identity, but the chat
       // session id is what the conversation's permission card addresses.

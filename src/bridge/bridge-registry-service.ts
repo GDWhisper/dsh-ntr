@@ -77,7 +77,8 @@ export interface BridgeRegistryHost {
   /** Clear the stall watchdog's scan timer (host shutdown only). */
   disarmStallTimer(): void
   /** Whether the on-demand advisor tool's per-session MCP server is active (forces chat/probe isolation). */
-  advisorToolActive?(): boolean
+  advisorToolActive?(scope?: BridgeScope): boolean
+  prepareAdvisorSession?(dshSessionId: string): Promise<unknown> | undefined
   /** Revoke all chat-interop caller tokens bound to `agentId`. */
   revokeInteropAgent?(agentId: string): void
   /** Revoke all chat-interop caller tokens (host shutdown). */
@@ -147,7 +148,7 @@ export class BridgeRegistryService {
     if (this.stoppingAgents.has(agentId)) {
       throw this.stoppingError(agentId)
     }
-    const scopeOptions = this.host.advisorToolActive?.() === true ? { advisorTool: true } : undefined
+    const scopeOptions = this.host.advisorToolActive?.(scope) === true ? { advisorTool: true } : undefined
     const key = bridgeKey(def, scope, scopeOptions)
     const effectiveScope: BridgeScope = shouldIsolateScope(def, scope, scopeOptions) ? scope : { kind: 'agent' }
     let bridge = this.bridges.get(key)
@@ -252,20 +253,22 @@ export class BridgeRegistryService {
     return undefined
   }
 
-  /**
-   * The bridge a session belongs to. Ownership by session id wins (live or
-   * parked); a chat session then falls back to the scope its DSH id names, and
-   * anything else is an error — a session must never be routed by `agentId`
-   * alone, which is the shared-`currentSession` bug A1 removes.
-   */
+  // Cold boot parks records before advisor wiring; upgrade only parked shared holders.
   bridgeForSession(session: LiveSession): AgentBridge {
     const owning = this.bridgeOwning(session.agentId, session.sessionId)
-    if (owning !== undefined) return owning
+    if (owning !== undefined && (owning.scope.kind !== 'agent' || lifecycleOf(session) !== 'parked'
+      || owning.inflightResume(session.sessionId) !== undefined || session.dshSessionId === undefined)) return owning
     if (session.dshSessionId !== undefined) {
       const scope: BridgeScope = session.delegatedChild === true || localChildRegistry().has(session.dshSessionId)
         ? { kind: 'child', dshSessionId: session.dshSessionId }
         : { kind: 'chat', dshSessionId: session.dshSessionId }
-      return this.bridgeFor(session.agentId, scope)
+      if (owning !== undefined && (scope.kind !== 'chat' || this.host.advisorToolActive?.(scope) !== true)) return owning
+      const target = this.bridgeFor(session.agentId, scope)
+      if (owning !== undefined && target !== owning) {
+        owning.takeReleased(session.sessionId)
+        target.parkReleased(session)
+      }
+      return target
     }
     throw new AcpError('unknown_session', `acp: no bridge owns session ${session.sessionId}`)
   }
@@ -291,6 +294,13 @@ export class BridgeRegistryService {
     if (bridge.state !== 'stopped') {
       void bridge.stop('agent-stopped').catch(() => { /* already gone */ })
     }
+  }
+
+  pruneProbeBridge(agentId: string): void {
+    const def = this.host.defOf(agentId)
+    if (def === undefined) this.pruneBridge(agentId)
+    else this.pruneBridge(bridgeKey(def, { kind: 'probe' }, { advisorTool: this.host.advisorToolActive?.({ kind: 'probe' }) === true }))
+    this.pruneBridge(`${agentId}\u0000probe`)
   }
 
   find(sessionId: string): { bridge: AgentBridge; session: LiveSession } {
@@ -330,10 +340,13 @@ export class BridgeRegistryService {
         // The row was kept by `stopAgent(keepReleased)`, but the process that
         // parked it is mid-teardown: lending it would resume into a doomed
         // connection. Refuse with the same gate as a fresh acquisition.
+        if (released.dshSessionId !== undefined) await this.host.prepareAdvisorSession?.(released.dshSessionId)
         if (this.stoppingAgents.has(bridge.def.id)) throw this.stoppingError(bridge.def.id)
-        bridge.takeReleased(sessionId)
-        const session = await bridge.resumeSession(released)
-        return { bridge, session }
+        if (lifecycleOf(released) !== 'parked') return this.locateOrResume(sessionId)
+        const owner = this.bridgeForSession(released)
+        owner.takeReleased(sessionId)
+        const session = await owner.resumeSession(released)
+        return { bridge: owner, session }
       }
       const inflight = bridge.inflightResume(sessionId)
       if (inflight !== undefined) {

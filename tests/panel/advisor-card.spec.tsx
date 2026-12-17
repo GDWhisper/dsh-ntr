@@ -52,18 +52,47 @@ describe('advisor settings card', () => {
     stubPopupGeometry()
     await category('顾问')
     const section = screen.getByRole('region', { name: '顾问' })
-    expect(within(section).getByText('启用顾问')).toBeTruthy()
+    // The old separate show-control / native-default rows are gone: the three-level
+    // default state is the only place that decides hidden / off / on globally.
+    expect(within(section).queryByText('原生会话显示顾问控件')).toBeNull()
+    expect(within(section).queryByText('默认启用顾问')).toBeNull()
+    expect(within(section).queryByRole('checkbox', { name: '启用顾问' })).toBeNull()
+    expect(within(section).queryByRole('checkbox', { name: '原生会话显示顾问控件' })).toBeNull()
+    expect(within(section).queryByRole('checkbox', { name: '默认启用顾问' })).toBeNull()
+    expect(within(section).getByText('默认顾问状态')).toBeTruthy()
+    expect(within(section).getByText(/隐藏不显示也不运行/)).toBeTruthy()
+    expect(within(section).getByText(/关闭\/开启仅设默认，会话可单独切换/)).toBeTruthy()
 
-    // Master switch: capsule switch (a real checkbox).
-    const enableSwitch = within(section).getByRole('checkbox', { name: '启用顾问' }) as HTMLInputElement
-    expect(enableSwitch.checked).toBe(false)
-    await click(enableSwitch)
-    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ enabled: true })
-    expect(fixture.store.getSnapshot().advisor?.enabled).toBe(true)
-    expect((within(section).getByRole('checkbox', { name: '启用顾问' }) as HTMLInputElement).checked).toBe(true)
+    // Three-level default state: mutually exclusive pressed buttons in a group.
+    const stateGroup = within(section).getByRole('group', { name: '默认顾问状态' })
+    const hiddenButton = within(stateGroup).getByRole('button', { name: '隐藏' })
+    const offButton = within(stateGroup).getByRole('button', { name: '关闭' })
+    const onButton = within(stateGroup).getByRole('button', { name: '开启' })
+    expect(hiddenButton.getAttribute('aria-pressed')).toBe('true')
+    expect(offButton.getAttribute('aria-pressed')).toBe('false')
+    expect(onButton.getAttribute('aria-pressed')).toBe('false')
+    await click(offButton)
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({
+      enabled: true, showNativeControl: true, nativeDefaultEnabled: false,
+    })
+    expect(within(stateGroup).getByRole('button', { name: '关闭' }).getAttribute('aria-pressed')).toBe('true')
+    await click(within(stateGroup).getByRole('button', { name: '开启' }))
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({
+      enabled: true, showNativeControl: true, nativeDefaultEnabled: true,
+    })
+    expect(within(stateGroup).getByRole('button', { name: '开启' }).getAttribute('aria-pressed')).toBe('true')
+    await click(within(stateGroup).getByRole('button', { name: '隐藏' }))
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({
+      enabled: false, showNativeControl: false, nativeDefaultEnabled: false,
+    })
+    expect(within(stateGroup).getByRole('button', { name: '隐藏' }).getAttribute('aria-pressed')).toBe('true')
+
+    // Channel/model copy states they are defaults the session card can override.
+    expect(within(section).getByText(/全局默认，可在会话覆盖/)).toBeTruthy()
+    expect(within(section).getByText(/全局默认，会话可单独选择顾问模型/)).toBeTruthy()
 
     // Primary model picker: the NTR searchable menu, not a native select.
-    const modelButton = within(section).getByRole('button', { name: /^顾问模型/ })
+    const modelButton = within(section).getByRole('button', { name: /^默认顾问模型/ })
     expect(modelButton.textContent).toContain('未选择')
     await click(modelButton)
     const search = screen.getByRole('searchbox', { name: '搜索菜单项' })
@@ -78,7 +107,7 @@ describe('advisor settings card', () => {
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ model: { provider: 'deepseek', model: 'deepseek-v4' } })
     expect(fixture.store.getSnapshot().advisor?.model).toEqual({ provider: 'deepseek', model: 'deepseek-v4' })
     expect(screen.queryByRole('searchbox')).toBeNull()
-    expect(within(section).getByRole('button', { name: /^顾问模型/ }).textContent)
+    expect(within(section).getByRole('button', { name: /^默认顾问模型/ }).textContent)
       .toContain('DeepSeek V4')
 
     // Effort select appears from resolved model metadata.
@@ -143,8 +172,8 @@ describe('advisor settings card', () => {
     stubPopupGeometry()
     await category('顾问')
     const section = screen.getByRole('region', { name: '顾问' })
-    await click(within(section).getByRole('button', { name: /^顾问模型/ }))
-    const menu = screen.getByRole('menu', { name: '顾问模型' })
+    await click(within(section).getByRole('button', { name: /^默认顾问模型/ }))
+    const menu = screen.getByRole('menu', { name: '默认顾问模型' })
     const groups = within(menu).getAllByRole('group')
     expect(groups.map(group => group.getAttribute('aria-label'))).toEqual(['DeepSeek', 'Anthropic'])
     expect(within(groups[0]).getAllByRole('menuitemradio').map(row => row.textContent))
@@ -163,7 +192,7 @@ describe('advisor settings card', () => {
     stubPopupGeometry()
     await category('顾问')
     const section = screen.getByRole('region', { name: '顾问' })
-    const modelButton = () => within(section).getByRole('button', { name: /^顾问模型/ })
+    const modelButton = () => within(section).getByRole('button', { name: /^默认顾问模型/ })
     await click(modelButton())
     // Enter picks the first real model row, never the pinned clear action.
     fireEvent.keyDown(screen.getByRole('searchbox', { name: '搜索菜单项' }), { key: 'Enter' })
@@ -190,19 +219,19 @@ describe('advisor settings card', () => {
     stubPopupGeometry()
     await category('顾问')
     const section = screen.getByRole('region', { name: '顾问' })
-    const modelButton = within(section).getByRole('button', { name: /^顾问模型/ })
+    const modelButton = within(section).getByRole('button', { name: /^默认顾问模型/ })
     expect(modelButton.textContent).toContain('gone/lost（已失效）')
     expect(within(section).getByText(/所选模型已失效/)).toBeTruthy()
     expect(within(section).getByText('DeepSeek V4 (deepseek/deepseek-v4)')).toBeTruthy()
     expect(within(section).getByText('（已失效）', { selector: 'span.dwa-error' })).toBeTruthy()
     expect(within(section).getByText(/标记为已失效的兜底模型/)).toBeTruthy()
     await click(modelButton)
-    const menu = screen.getByRole('menu', { name: '顾问模型' })
+    const menu = screen.getByRole('menu', { name: '默认顾问模型' })
     const staleOption = within(menu).getByRole('menuitemradio', { name: /gone\/lost（已失效）/ })
     expect(staleOption.textContent).toContain('宿主已不再提供该模型')
     await click(within(menu).getByRole('menuitemradio', { name: 'DeepSeek V4' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ model: { provider: 'deepseek', model: 'deepseek-v4' } })
-    expect(within(section).getByRole('button', { name: /^顾问模型/ }).textContent).toContain('DeepSeek V4')
+    expect(within(section).getByRole('button', { name: /^默认顾问模型/ }).textContent).toContain('DeepSeek V4')
     expect(within(section).queryByText(/所选模型已失效/)).toBeNull()
   })
 
@@ -232,7 +261,7 @@ describe('advisor settings card', () => {
     stubPopupGeometry()
     await category('顾问')
     const section = screen.getByRole('region', { name: '顾问' })
-    expect(within(section).getByRole('button', { name: /^顾问模型/ }).textContent).not.toContain('已失效')
+    expect(within(section).getByRole('button', { name: /^默认顾问模型/ }).textContent).not.toContain('已失效')
     expect(within(section).queryByText(/所选模型已失效/)).toBeNull()
   })
 
@@ -267,7 +296,7 @@ describe('advisor settings card', () => {
     const section = screen.getByRole('region', { name: '顾问' })
     expect(section).toBeTruthy()
     // A picker inside the dialog owns the first Escape; the next one closes the dialog.
-    await click(within(section).getByRole('button', { name: /^顾问模型/ }))
+    await click(within(section).getByRole('button', { name: /^默认顾问模型/ }))
     expect(screen.getByRole('searchbox', { name: '搜索菜单项' })).toBeTruthy()
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(screen.queryByRole('searchbox')).toBeNull()

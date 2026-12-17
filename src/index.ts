@@ -16,7 +16,6 @@ import { AcpSaveGate } from './save-gate.ts'
 import { installHmrReconcileGuard } from './hmr-guard.ts'
 import { createAcpSseStreamController, registerAcpSseRoute } from './sse-stream.ts'
 import type { ApprovalDeadlineKey } from './protocol.ts'
-import { advisorToolActive } from './protocol.ts'
 import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
 import type { UpdateManagerLike } from './update.ts'
@@ -575,7 +574,9 @@ export function apply(ctx: Context, config?: unknown): void {
     modelInfo: (provider, model) => advisor.modelInfo(provider, model),
     test: () => advisor.test(),
     sessionState: dshSessionId => advisor.sessionState(dshSessionId),
-    setSession: (dshSessionId, enabled) => advisor.setSession(dshSessionId, enabled),
+    prepareSession: dshSessionId => advisor.prepareSession(dshSessionId),
+    sessionToolActive: dshSessionId => advisor.sessionToolActive(dshSessionId),
+    setSession: (dshSessionId, enabled, route) => advisor.setSession(dshSessionId, enabled, route),
     stopReview: dshSessionId => advisor.stopReview(dshSessionId),
     settleAdvice: (dshSessionId, reviewId, accept) => advisor.settleAdvice(dshSessionId, reviewId, accept),
   }
@@ -635,11 +636,13 @@ export function apply(ctx: Context, config?: unknown): void {
     getCtxService: name => { try { return typeof ctx.get === 'function' ? ctx.get(name as never) : undefined } catch { return undefined } },
     onEvent: (event, listener) => onEvent(event, listener as (...args: never[]) => unknown),
     probeSubagents: () => probeSubagents() as ReturnType<Parameters<typeof createInteropMcpRuntime>[0]['probeSubagents']>,
-    advisorToolActive: () => {
-      try { return advisorToolActive(manager.advisorSettings()) } catch { return false }
+    // Keep issued chat connections reachable while the advisor route is edited.
+    advisorToolActive: dshSessionId => {
+      try { return advisor.sessionToolAvailable(dshSessionId) } catch { return false }
     },
-    advisorAvailable: async () => {
-      try { return advisorToolActive(manager.advisorSettings()) } catch { return false }
+    advisorAvailable: async dshSessionId => {
+      const state = await advisor.sessionState(dshSessionId)
+      return state?.ntr === true && state.mode === 'tool' && state.masterEnabled === true && state.configured
     },
     advisorConsult: (callerAgent, signal) => advisor.consult(callerAgent.session, signal),
     delegateAvailable: agentId => agentId !== undefined && manager.defOf(agentId)?.allowChatDelegate === true,

@@ -44,6 +44,7 @@ export type AcpEvent =
   | { type: 'advisor/reviewing'; active: boolean; startedAt?: number; reviewId?: string; dshSessionId?: string; phase?: AcpAdvisorReviewPhase; trigger?: AcpAdvisorTrigger }
   /** Transient full-chain-failure notice for the global overlay (D18). */
   | { type: 'advisor/notice'; kind: 'chain_failed'; at: number }
+  | { type: 'advisor/session-updated'; dshSessionId: string }
   | { type: 'session/created'; sessionId: string; session: SessionView }
   | { type: 'session/meta'; sessionId: string; session: SessionView }
   | {

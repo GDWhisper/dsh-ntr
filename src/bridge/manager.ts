@@ -15,13 +15,10 @@ import type {
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
   SubagentDetailResult, SubagentRecord,
 } from '../protocol.ts'
-import { SESSION_TITLE_PREFIX, advisorToolActive } from '../protocol.ts'
+import { SESSION_TITLE_PREFIX, advisorToolActive, advisorToolAvailable } from '../protocol.ts'
 import type { AcpSaveGate } from '../save-gate.ts'
 import type { UpdateService } from '../update.ts'; import type { HostMcpSnapshot } from './host-mcp.ts'
-import {
-  bridgeKey,
-  type BridgeScope,
-} from './identity.ts'
+import type { BridgeScope } from './identity.ts'
 
 import type {
   AcpModeResolver,
@@ -274,7 +271,7 @@ export class BridgeManager {
       defOf: agentId => this.defOf(agentId),
       isAgentDeleted: agentId => this.admin.isAgentDeleted(agentId),
       bridgeForProbe: agentId => this.bridgeFor(agentId, { kind: 'probe' }),
-      releaseProbe: agentId => this.pruneProbeBridge(agentId),
+      releaseProbe: agentId => this.bridgeRegistry.pruneProbeBridge(agentId),
       advisorToolActive: () => advisorToolActive(this.settings.advisorSettings()),
       liveForkCapability: agentId => {
         for (const bridge of this.bridgesOf(agentId)) {
@@ -363,7 +360,9 @@ export class BridgeManager {
       hub: this.hub,
       defOf: agentId => this.defOf(agentId),
       defs: () => this.defsMap.values(),
-      advisorToolActive: () => advisorToolActive(this.settings.advisorSettings()),
+      advisorToolActive: scope => advisorToolActive(this.settings.advisorSettings())
+        || (scope?.kind === 'chat' && this.advisor?.sessionToolActive?.(scope.dshSessionId) === true),
+      prepareAdvisorSession: id => advisorToolAvailable(this.settings.advisorSettings()) ? this.advisor?.prepareSession?.(id) : undefined,
       makeBridge: (def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope, onAuthMethods) =>
         this.makeBridge(def, onConnectionLost, onCatalog, onCommands, onSessionsDirty, onForkCapability, scope, onAuthMethods),
       catalog: this.catalog,
@@ -510,6 +509,7 @@ export class BridgeManager {
       choices: this.choices,
       watchdog: this.watchdog,
       persistAgents: () => this.persistence.persistAgents(),
+      prepareAdvisorSession: id => advisorToolAvailable(this.settings.advisorSettings()) ? this.advisor?.prepareSession?.(id) : undefined,
       workspaceResolver: () => this.sessionWorkspaceResolver,
       workspaceOverride: dshSessionId => dshSessionId === undefined ? undefined : localChildRegistry().get(dshSessionId)?.workspaceRoot,
       initLateOutputState: session => this.initLateOutputState(session),
@@ -583,7 +583,7 @@ export class BridgeManager {
       defOf: agentId => this.defOf(agentId),
       bridges: agentId => this.bridgesOf(agentId),
       probeBridge: agentId => this.bridgeFor(agentId, { kind: 'probe' }),
-      releaseProbe: agentId => this.pruneProbeBridge(agentId),
+      releaseProbe: agentId => this.bridgeRegistry.pruneProbeBridge(agentId),
       persistAgents: (strict = false) => { this.persistence.persistAgents(strict) },
       publishCatalog: agentId => { this.catalog.broadcastExposure(agentId) },
     })
@@ -668,7 +668,11 @@ export class BridgeManager {
       this.subagents.terminalizeSessionDispatches(session, status)
     }, (session, update) => {
       this.subagents.trackFactDispatch(session, this.defsMap.get(session.agentId), update)
-    }, () => this.settings.sessionMcpContext(), scope, createInteropBridgeSeam(this.interopTokens, () => this.interopUrlEnsurer, () => advisorToolActive(this.settings.advisorSettings())))
+    }, () => this.settings.sessionMcpContext(), scope, createInteropBridgeSeam(
+      this.interopTokens, () => this.interopUrlEnsurer,
+      () => advisorToolActive(this.settings.advisorSettings())
+        || (scope.kind === 'chat' && this.advisor?.sessionToolActive?.(scope.dshSessionId) === true),
+    ))
   }
 
   /** Configured agent definition by id (used by `InteropMcpAccessGate`). */
@@ -1097,23 +1101,6 @@ export class BridgeManager {
   private bridgeForSession(session: LiveSession): AgentBridge { return this.bridgeRegistry.bridgeForSession(session) }
   private pruneBridge(key: string): void { this.bridgeRegistry.pruneBridge(key) }
 
-  /**
-   * Release one agent's probe-scope bridge (the catalog probe and the login
-   * probe share this shape): prune the scoped key, then sweep the bare
-   * `${agentId}\u0000probe` key in case `allowChatDelegate` was toggled
-   * mid-probe and the holder was registered under the other keying.
-   *
-   * A deleted definition has no `command` left to key from, so the shared-slot
-   * key (a probe on a non-isolated agent folds onto the bare id) and the
-   * isolated probe key are both swept by name — the two possibilities the
-   * definition would have chosen between.
-   */
-  private pruneProbeBridge(agentId: string): void {
-    const def = this.defsMap.get(agentId)
-    if (def === undefined) this.pruneBridge(agentId)
-    else this.pruneBridge(bridgeKey(def, { kind: 'probe' }, { advisorTool: advisorToolActive(this.settings.advisorSettings()) }))
-    this.pruneBridge(`${agentId}\u0000probe`)
-  }
   private async locateOrResume(sessionId: string): Promise<{ bridge: AgentBridge; session: LiveSession }> { return this.bridgeRegistry.locateOrResume(sessionId) }
 
   agentViews(): AgentView[] {

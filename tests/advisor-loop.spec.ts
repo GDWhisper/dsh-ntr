@@ -73,6 +73,7 @@ describe('advisor with the real host agent loop', () => {
         mode: 'proactive',
         model: { provider: 'test', model: 'advisor' },
         reviewEverySteps: 10,
+        nativeDefaultEnabled: true,
         deliveryReview: true,
       }
       const hub = new EventHub()

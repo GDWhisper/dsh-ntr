@@ -36,6 +36,7 @@ describe('advisor tool over the real host agent loop', () => {
         ...DEFAULT_ADVISOR_SETTINGS,
         enabled: true,
         mode: 'tool',
+        nativeDefaultEnabled: true,
         model: { provider: 'test', model: 'advisor' },
       }
       const eligibleId = SessionId('advisor-tool-eligible')

@@ -30,13 +30,14 @@ import {
   parseAdvisorVerdict,
   parsePersistedAdvisor,
   resolveAdvisorEffort,
+  validateAdvisorSessionRoute,
   summarizeAdvisorWorkspaceStatusChange,
   validateAdvisorAcpConfig,
   validateAdvisorAcpRef,
   validateAdvisorModelRef,
   validateAdvisorPatch,
 } from '../../src/impl.ts'
-import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured, advisorModelStale, advisorToolActive } from '../../src/protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured, advisorModelStale, advisorToolActive, advisorToolAvailable } from '../../src/protocol.ts'
 
 describe('advisor verdict', () => {
   it('recognises the bare and markdown-decorated pass constant', () => {
@@ -130,7 +131,9 @@ describe('advisor settings validation', () => {
   })
 
   it('ships the documented defaults', () => {
-    expect(DEFAULT_ADVISOR_SETTINGS.enabled).toBe(false)
+    expect(DEFAULT_ADVISOR_SETTINGS.enabled).toBe(true)
+    expect(DEFAULT_ADVISOR_SETTINGS.showNativeControl).toBe(true)
+    expect(DEFAULT_ADVISOR_SETTINGS.nativeDefaultEnabled).toBe(false)
     expect(DEFAULT_ADVISOR_SETTINGS.mode).toBe('tool')
     expect(DEFAULT_ADVISOR_SETTINGS.channel).toBe('native')
     expect(DEFAULT_ADVISOR_SETTINGS.acpFallbacks).toEqual([])
@@ -279,14 +282,34 @@ describe('advisor prompts and relay', () => {
     expect(advisorToolFailureText('timed_out')).toContain('did not answer in time')
   })
 
-  it('gates the on-demand tool on enabled + tool mode + a configured channel', () => {
-    const base = { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'p', model: 'm' } }
+  it('validates per-session advisor routes', () => {
+    expect(validateAdvisorSessionRoute({ channel: 'native', model: { provider: ' p ', model: ' m ' } })).toEqual({
+      channel: 'native', model: { provider: 'p', model: 'm' },
+    })
+    expect(validateAdvisorSessionRoute({ channel: 'acp', acp: { agentId: ' cb ', model: ' m1 ' } })).toEqual({
+      channel: 'acp', acp: { agentId: 'cb', model: 'm1' },
+    })
+    expect(validateAdvisorSessionRoute({ channel: 'native', model: null, acp: null })).toEqual({ channel: 'native' })
+    expect(validateAdvisorSessionRoute({ channel: 'native', model: undefined, acp: {} })).toEqual({ channel: 'native' })
+    expect(validateAdvisorSessionRoute({ channel: 'acp', acp: {} })).toEqual({ channel: 'acp' })
+    expect(() => validateAdvisorSessionRoute({ channel: 'bogus' })).toThrow()
+    expect(() => validateAdvisorSessionRoute({ channel: 'native', model: { provider: '', model: 'm' } })).toThrow()
+    expect(() => validateAdvisorSessionRoute({ channel: 'acp', acp: { agentId: '  ' } })).toThrow()
+    expect(() => validateAdvisorSessionRoute({ channel: 'acp', acp: [] as never })).toThrow()
+    expect(() => validateAdvisorSessionRoute(null)).toThrow()
+  })
+
+  it('separates visible tool availability from configured MCP activation', () => {
+    const base = { ...DEFAULT_ADVISOR_SETTINGS, model: { provider: 'p', model: 'm' } }
+    expect(advisorToolAvailable(DEFAULT_ADVISOR_SETTINGS)).toBe(true)
+    expect(advisorToolActive(DEFAULT_ADVISOR_SETTINGS)).toBe(false)
     expect(advisorToolActive(base)).toBe(true)
     expect(advisorToolActive({ ...base, mode: 'proactive' })).toBe(false)
     expect(advisorToolActive({ ...base, enabled: false })).toBe(false)
+    expect(advisorToolActive({ ...base, showNativeControl: false })).toBe(false)
     expect(advisorToolActive({ ...base, model: undefined })).toBe(false)
     expect(advisorToolActive({ ...base, channel: 'acp', acp: { agentId: 'cb' } })).toBe(false)
-    expect(advisorToolActive({ ...base, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } })).toBe(true)
+    expect(advisorToolActive({ ...base, channel: 'acp', acp: { agentId: 'cb', model: 'm' } })).toBe(true)
   })
 
   it('escapes pseudo runtime tags inside advice and frames the relay text', () => {

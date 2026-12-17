@@ -10,31 +10,37 @@ import type {
   AcpAdvisorModelOption,
   AcpAdvisorModelsResult,
   AcpAdvisorReviewPhase,
+  AcpAdvisorSessionConfig,
   AcpAdvisorSessionState,
   AcpAdvisorSettings,
   AcpAdvisorTestResult,
   AcpAdvisorTrigger,
 } from '../protocol.ts'
-import { advisorChannelConfigured } from '../protocol.ts'
+import { advisorAvailable, advisorChannelConfigured, advisorSessionSettings } from '../protocol.ts'
 import type { AdvisorMessageLike } from '../impl.ts'
 import type { AcpAdvisorAcpRunner, AdvisorAcpPort } from './advisor-acp.ts'
 import type { AcpAdvisorNativeRunner } from './advisor-native.ts'
 import { describeAdvisorError } from './advisor-session-facts.ts'
-import type {
-  AdvisorLlmLike,
-  AdvisorLlmModelInfoLike,
-  AdvisorSessionLike,
-  AdvisorState,
-  AttemptOutcome,
-  ReviewProgress,
+import {
+  advisorEffectiveRoute,
+  cloneAdvisorSessionRoute,
+  type AdvisorLlmLike,
+  type AdvisorLlmModelInfoLike,
+  type AdvisorSessionLike,
+  type AdvisorState,
+  type AttemptOutcome,
+  type ReviewProgress,
 } from './advisor-types.ts'
 
 export interface AdvisorActiveReviewEntry {
-  reviewId: number
+  reviewId: string
   startedAt: number
   phase: AcpAdvisorReviewPhase
   trigger: AcpAdvisorTrigger
   sessionId?: string
+  turn?: number
+  step?: number
+  toolCalls?: number
 }
 
 export interface AdvisorRpcDeps {
@@ -46,9 +52,9 @@ export interface AdvisorRpcDeps {
   stateFor(session: AdvisorSessionLike): AdvisorState
   stateOf(session: AdvisorSessionLike): AdvisorState | undefined
   sessionKind(session: AdvisorSessionLike): 'native' | 'ntr' | 'none'
-  sessionRecord(session: AdvisorSessionLike): Promise<boolean | undefined>
+  sessionRecord(session: AdvisorSessionLike): Promise<AcpAdvisorSessionConfig>
   activitySnapshot(session: AdvisorSessionLike): AcpAdvisorActivity[] | undefined
-  activeReviews(): ReadonlyMap<number, AdvisorActiveReviewEntry>
+  activeReviews(): ReadonlyMap<string, AdvisorActiveReviewEntry>
   nativeRunner: AcpAdvisorNativeRunner
   acpRunner: AcpAdvisorAcpRunner
   /** Register a temporary ACP session as hidden from the browser SSE stream. */
@@ -175,11 +181,13 @@ export class AdvisorRpcSurface {
     let session: AdvisorSessionLike | undefined
     try { session = sessions.get(dshSessionId) as AdvisorSessionLike | undefined } catch { session = undefined }
     const settings = this.deps.settings()
-    const configured = advisorChannelConfigured(settings)
+    const configured = advisorChannelConfigured(advisorSessionSettings(settings))
     if (session === undefined || session === null) return { eligible: false, visible: false, enabled: false, configured }
     const kind = this.deps.sessionKind(session)
     const eligible = kind !== 'none'
-    const recorded = await this.deps.sessionRecord(session)
+    const config = await this.deps.sessionRecord(session)
+    const effective = advisorSessionSettings(settings, config.route)
+    const recorded = config.enabled
     const enabled = eligible ? (recorded ?? settings.nativeDefaultEnabled) : false
     const state = this.deps.stateOf(session)
     const active = eligible ? this.activeReviewFor(session) : undefined
@@ -188,18 +196,20 @@ export class AdvisorRpcSurface {
     return {
       eligible,
       mode: settings.mode,
-      visible: eligible && kind === 'native' && settings.showNativeControl,
+      visible: eligible && advisorAvailable(settings),
       enabled,
       ...(recorded === undefined ? {} : { recorded: true, sessionEnabled: recorded }),
+      ...(config.route === undefined ? {} : { sessionRoute: cloneAdvisorSessionRoute(config.route) }),
+      route: advisorEffectiveRoute(effective),
       ...(active === undefined ? {} : { review: active }),
       ...(activity === undefined ? {} : { activity }),
       ...(state === undefined ? {} : {
         cadenceCompleted: kind === 'ntr' ? (state.ntrTools ?? 0) : state.lastStepNumber - state.excludedSteps,
-        cadenceTarget: kind === 'ntr' ? settings.reviewEveryToolCalls : settings.reviewEverySteps,
+        cadenceTarget: kind === 'ntr' ? effective.reviewEveryToolCalls : effective.reviewEverySteps,
       }),
       ...(sessionId === undefined ? {} : { sessionId }),
-      configured,
-      masterEnabled: settings.enabled,
+      configured: advisorChannelConfigured(effective),
+      masterEnabled: advisorAvailable(settings),
       ...(kind === 'ntr' ? { ntr: true as const } : {}),
     }
   }
@@ -209,10 +219,13 @@ export class AdvisorRpcSurface {
     for (const entry of this.deps.activeReviews().values()) {
       if (sessionId !== undefined ? entry.sessionId === sessionId : entry.sessionId === undefined) {
         return {
-          reviewId: String(entry.reviewId),
+          reviewId: entry.reviewId,
           startedAt: entry.startedAt,
           phase: entry.phase,
           trigger: entry.trigger,
+          ...(entry.turn === undefined ? {} : { turn: entry.turn }),
+          ...(entry.step === undefined ? {} : { step: entry.step }),
+          ...(entry.toolCalls === undefined ? {} : { toolCalls: entry.toolCalls }),
         }
       }
     }

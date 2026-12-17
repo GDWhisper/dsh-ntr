@@ -9,7 +9,7 @@ import type { AcpAdvisorHost, AdvisorAgentLike, AdvisorLlmChunk, AdvisorLlmLike,
 import { EventHub, advisorSystemPrompt, advisorReviewNote, advisorToolFailureText, buildAdvisorRelayText } from '../src/impl.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 import { isolateStateDir } from './state-dir.ts'
-import type { AcpAdvisorCallLog, AcpAdvisorSettings, AcpEvent } from '../src/protocol.ts'
+import type { AcpAdvisorCallLog, AcpAdvisorSessionConfig, AcpAdvisorSessionPatch, AcpAdvisorSettings, AcpEvent } from '../src/protocol.ts'
 
 interface FakeSession extends AdvisorSessionLike {
   messages: Array<Record<string, unknown>>
@@ -120,7 +120,7 @@ function makeLlm(options: {
 function makeHarness(options: {
   settings?: Partial<AcpAdvisorSettings>
   llm?: AdvisorLlmLike
-  record?: boolean | undefined
+  record?: boolean | null | AcpAdvisorSessionConfig | undefined
   sessions?: Map<string, unknown>
   readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
 } = {}) {
@@ -129,6 +129,7 @@ function makeHarness(options: {
     enabled: true,
     mode: 'proactive',
     model: { provider: 'p1', model: 'm1' },
+    nativeDefaultEnabled: true,
     reviewEverySteps: 3,
     ...options.settings,
   }
@@ -136,8 +137,10 @@ function makeHarness(options: {
   const events: AcpEvent[] = []
   hub.subscribe(event => { events.push(event) })
   const listeners = new Map<string, (...args: never[]) => unknown>()
-  const records: boolean[] = []
-  let recordValue = options.record
+  const records: AcpAdvisorSessionPatch[] = []
+  let recordValue: AcpAdvisorSessionConfig | undefined = typeof options.record === 'boolean' || options.record === null
+    ? { enabled: options.record }
+    : options.record === undefined ? undefined : { ...options.record }
   const sessionStore = options.sessions ?? new Map<string, unknown>()
   let idSeq = 0
   const host: AcpAdvisorHost = {
@@ -153,19 +156,35 @@ function makeHarness(options: {
     newId: () => `relay-${String(++idSeq)}`,
     record: {
       read: async () => recordValue,
-      append: async (_session, enabled) => { records.push(enabled); recordValue = enabled; return true },
+      append: async (_session, patch) => {
+        records.push(patch)
+        const next = { ...(recordValue ?? {}) }
+        if (patch.enabled !== undefined) {
+          if (patch.enabled === null) delete next.enabled
+          else next.enabled = patch.enabled
+        }
+        if (patch.route !== undefined) {
+          if (patch.route === null) delete next.route
+          else next.route = patch.route
+        }
+        recordValue = next
+        return true
+      },
     },
   }
   const service = new AcpAdvisorService(host)
   const dispose = service.attach()
   return {
     service,
+    host,
     settings,
     hub,
     events,
     listeners,
     records,
-    setRecord: (value: boolean | undefined) => { recordValue = value },
+    setRecord: (value: boolean | null | AcpAdvisorSessionConfig | undefined) => {
+      recordValue = typeof value === 'boolean' || value === null ? { enabled: value } : value
+    },
     dispose,
   }
 }
@@ -713,9 +732,12 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
     const sessions = new Map<string, unknown>([['s1', session]])
     const harness = makeHarness({ llm: makeLlm({ behaviors: {} }).llm, sessions })
     const state = await harness.service.sessionState('s1')
-    expect(state).toEqual({ eligible: true, mode: 'proactive', visible: true, enabled: true, configured: true, masterEnabled: true })
+    expect(state).toMatchObject({
+      eligible: true, mode: 'proactive', visible: true, enabled: true, configured: true, masterEnabled: true,
+      route: { channel: 'native', model: { provider: 'p1', model: 'm1' } },
+    })
     const next = await harness.service.setSession('s1', false)
-    expect(harness.records).toEqual([false])
+    expect(harness.records).toEqual([{ enabled: false }])
     expect(next?.enabled).toBe(false)
     expect(next?.recorded).toBe(true)
     await expect(harness.service.setSession('missing', true)).rejects.toMatchObject({ code: 'session_missing' })
@@ -732,7 +754,7 @@ describe('AcpAdvisorService — compaction, eligibility and switches', () => {
       const hub = new EventHub()
       const service = new AcpAdvisorService({
         hub,
-        settings: () => ({ ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'p1', model: 'm1' } }),
+        settings: () => ({ ...DEFAULT_ADVISOR_SETTINGS, enabled: true, nativeDefaultEnabled: true, model: { provider: 'p1', model: 'm1' } }),
         getLlm: () => undefined,
         onEvent: () => () => {},
         sessions: () => ({ get: (id: unknown) => sessions.get(String(id)) }),
@@ -867,6 +889,157 @@ describe('AcpAdvisorService — review regressions from audit', () => {
     expect(await harness.service.modelInfo('p1', 'missing')).toBeUndefined()
     const bare = makeHarness({ llm: { stream() { return (async function* (): AsyncIterable<AdvisorLlmChunk> {})() } } })
     expect(await bare.service.modelInfo('p1', 'm1')).toBeUndefined()
+  })
+})
+
+describe('AcpAdvisorService — independent conversation configuration', () => {
+  it('runs a selected session model with the global default off and no global model', async () => {
+    const { llm, script } = makeLlm({ behaviors: { 'p2/chosen': { kind: 'text', text: 'Session advice' } } })
+    const session = makeSession()
+    session.id = 'custom'
+    const harness = makeHarness({ llm, settings: { mode: 'tool', model: undefined, nativeDefaultEnabled: false }, sessions: new Map([['custom', session]]) })
+    await harness.service.setSession('custom', true, { channel: 'native', model: { provider: 'p2', model: 'chosen' } })
+    expect(await harness.service.consult(session)).toBe('Session advice')
+    expect(script.streamCalls.map(call => call.model)).toEqual(['chosen'])
+    expect(harness.settings.model).toBeUndefined()
+    expect((await harness.service.sessionState('custom'))?.activity?.[0]).toMatchObject({ outcome: 'advice', phase: 'consult', delivery: 'returned' })
+    harness.dispose()
+  })
+
+  it('blocks explicit session enablement when the global advisor is hidden', async () => {
+    const { llm, script } = makeLlm({ behaviors: {} })
+    const session = makeSession()
+    session.id = 'hidden'
+    const harness = makeHarness({ llm, settings: { mode: 'tool', enabled: false }, sessions: new Map([['hidden', session]]) })
+    await harness.service.setSession('hidden', true, { channel: 'native', model: { provider: 'p2', model: 'chosen' } })
+    expect(await harness.service.toolEligible(session)).toBe(false)
+    expect(await harness.service.consult(session)).toBe(advisorToolFailureText('disabled'))
+    expect((await harness.service.sessionState('hidden'))?.visible).toBe(false)
+    expect(script.streamCalls).toEqual([])
+    harness.dispose()
+  })
+
+  it('serializes concurrent switch and route writes before merging the session cache', async () => {
+    const session = makeSession()
+    session.id = 'concurrent'
+    const harness = makeHarness({ record: {}, sessions: new Map([['concurrent', session]]) })
+    const append = harness.host.record!.append
+    const started: AcpAdvisorSessionPatch[] = []
+    let release: (() => void) | undefined
+    harness.host.record!.append = async (target, patch) => {
+      started.push(patch)
+      if (started.length === 1) await new Promise<void>(resolve => { release = resolve })
+      return append(target, patch)
+    }
+    const switchWrite = harness.service.setSession('concurrent', false)
+    await expect.poll(() => started.length).toBe(1)
+    const route = { channel: 'native' as const, model: { provider: 'p2', model: 'chosen' } }
+    const routeWrite = harness.service.setSession('concurrent', undefined, route)
+    await Promise.resolve()
+    expect(started).toEqual([{ enabled: false }])
+    release!()
+    await Promise.all([switchWrite, routeWrite])
+    expect(await harness.service.sessionState('concurrent')).toMatchObject({ enabled: false, sessionEnabled: false, recorded: true, sessionRoute: route })
+    expect(harness.records).toEqual([{ enabled: false }, { route }])
+    harness.dispose()
+  })
+
+  it('continues queued configuration writes after a persistence failure', async () => {
+    const session = makeSession()
+    session.id = 'failed-write'
+    const harness = makeHarness({ record: { enabled: true }, sessions: new Map([['failed-write', session]]) })
+    const append = harness.host.record!.append
+    let attempts = 0
+    harness.host.record!.append = async (target, patch) => ++attempts === 1 ? false : append(target, patch)
+    const route = { channel: 'native' as const, model: { provider: 'p2', model: 'chosen' } }
+    const results = await Promise.allSettled([
+      harness.service.setSession('failed-write', false),
+      harness.service.setSession('failed-write', undefined, route),
+    ])
+    expect(results.map(result => result.status)).toEqual(['rejected', 'fulfilled'])
+    expect(await harness.service.sessionState('failed-write')).toMatchObject({ enabled: true, sessionEnabled: true, sessionRoute: route })
+    harness.dispose()
+  })
+
+  it('keeps two session routes independent when global defaults are unconfigured', async () => {
+    const one = makeSession()
+    one.id = 'one'
+    const two = makeSession()
+    two.id = 'two'
+    const sessions = new Map([['one', one], ['two', two]])
+    const records = new Map<unknown, AcpAdvisorSessionConfig>([
+      [one, { enabled: true, route: { channel: 'native', model: { provider: 'p', model: 'one' } } }],
+      [two, { enabled: true, route: { channel: 'native', model: { provider: 'p', model: 'two' } } }],
+    ])
+    const { llm, script } = makeLlm({ behaviors: { 'p/one': { kind: 'text', text: 'One advice' }, 'p/two': { kind: 'text', text: 'Two advice' } } })
+    const service = new AcpAdvisorService({
+      hub: new EventHub(), settings: () => ({ ...DEFAULT_ADVISOR_SETTINGS, mode: 'tool' }),
+      getLlm: () => llm, onEvent: () => undefined, sessions: () => ({ get: id => sessions.get(String(id)) }),
+      record: { read: async session => records.get(session), append: async () => true },
+    })
+    expect(await Promise.all([service.consult(one), service.consult(two)])).toEqual(['One advice', 'Two advice'])
+    expect(script.streamCalls.map(call => call.model).sort()).toEqual(['one', 'two'])
+    expect((await service.sessionState('one'))?.activity?.[0].model).toBe('one')
+    expect((await service.sessionState('two'))?.activity?.[0].model).toBe('two')
+    service.dispose()
+  })
+
+  it('freezes a review step before later model steps are observed', async () => {
+    let finish: (() => void) | undefined
+    const llm: AdvisorLlmLike = {
+      resolveModelInfo: async () => ({}),
+      stream: () => (async function* () {
+        await new Promise<void>(resolve => { finish = resolve })
+        yield { type: 'text-delta', index: 0, text: JSON.stringify({ verdict: 'no_concerns' }) }
+      })(),
+    }
+    const session = makeSession()
+    session.id = 'position'
+    const harness = makeHarness({ llm, sessions: new Map([['position', session]]) })
+    const agent = makeAgent(session)
+    const reviewing = preStep(harness, agent, 2, 4)
+    await expect.poll(() => finish !== undefined).toBe(true)
+    expect((await harness.service.sessionState('position'))?.review).toMatchObject({ turn: 2, step: 3 })
+    await preStep(harness, agent, 2, 5)
+    finish!()
+    await reviewing
+    expect((await harness.service.sessionState('position'))?.activity?.[0]).toMatchObject({ turn: 2, step: 3, outcome: 'no_concerns' })
+    harness.dispose()
+  })
+
+  it('retains only the latest twenty completed consultations', async () => {
+    const { llm } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: 'Advice' } } })
+    const session = makeSession()
+    session.id = 'history'
+    const harness = makeHarness({ llm, settings: { mode: 'tool' }, sessions: new Map([['history', session]]) })
+    await harness.service.consult(session)
+    const firstReviewId = (await harness.service.sessionState('history'))?.activity?.[0].reviewId
+    for (let call = 1; call < 25; call += 1) await harness.service.consult(session)
+    const activity = (await harness.service.sessionState('history'))?.activity
+    expect(activity).toHaveLength(20)
+    expect(activity?.some(entry => entry.reviewId === firstReviewId)).toBe(false)
+    harness.dispose()
+  })
+
+  it('records a cancelled consultation once and clears its active review without unread noise', async () => {
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'hang' } } })
+    const session = makeSession()
+    session.id = 'cancelled'
+    const harness = makeHarness({ llm, settings: { mode: 'tool' }, sessions: new Map([['cancelled', session]]) })
+    await preStep(harness, makeAgent(session), 2, 5)
+    const controller = new AbortController()
+    const consulting = harness.service.consult(session, controller.signal)
+    await expect.poll(() => script.streamCalls.length).toBe(1)
+    expect((await harness.service.sessionState('cancelled'))?.review).toMatchObject({ phase: 'consult', turn: 2, step: 4 })
+    controller.abort()
+    expect(await consulting).toBe(advisorToolFailureText('cancelled'))
+    const state = await harness.service.sessionState('cancelled')
+    expect(state?.review).toBeUndefined()
+    expect(state?.activity).toHaveLength(1)
+    expect(state?.activity?.[0]).toMatchObject({ outcome: 'cancelled', phase: 'consult', turn: 2, step: 4 })
+    expect(notices(harness.events).filter(event => event.advisor?.outcome === 'cancelled')).toMatchObject([{ quiet: true }])
+    expect(harness.events.filter(event => event.type === 'advisor/session-updated')).not.toHaveLength(0)
+    harness.dispose()
   })
 })
 

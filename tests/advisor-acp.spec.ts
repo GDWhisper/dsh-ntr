@@ -8,7 +8,7 @@ import { AcpAdvisorService } from '../src/bridge.ts'
 import type { AcpAdvisorHost, AdvisorAcpPort, AdvisorAgentLike, AdvisorSessionLike } from '../src/bridge.ts'
 import { EventHub } from '../src/impl.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
-import type { AcpAdvisorCallLog, AcpAdvisorSettings, AcpDelegatePolicy, AcpEvent, AcpStartSessionOpts } from '../src/protocol.ts'
+import type { AcpAdvisorCallLog, AcpAdvisorSessionConfig, AcpAdvisorSettings, AcpDelegatePolicy, AcpEvent, AcpStartSessionOpts } from '../src/protocol.ts'
 
 interface FakeBehavior {
   kind?: 'advice' | 'no_concerns' | 'empty' | 'hang'
@@ -197,7 +197,7 @@ function makeHarness(options: {
   agents?: Record<string, { command?: string } | undefined>
   statuses?: Array<string | undefined>
   readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
-  record?: boolean | undefined
+  record?: boolean | AcpAdvisorSessionConfig | undefined
 } = {}) {
   const settings: AcpAdvisorSettings = {
     ...DEFAULT_ADVISOR_SETTINGS,
@@ -206,6 +206,7 @@ function makeHarness(options: {
     channel: 'acp',
     acp: { agentId: 'cb', model: 'm1' },
     reviewEverySteps: 3,
+    nativeDefaultEnabled: true,
     ...options.settings,
   }
   const hub = new EventHub()
@@ -227,7 +228,7 @@ function makeHarness(options: {
     acp: port,
     newId: () => `relay-${String(++idSeq)}`,
     record: {
-      read: async () => options.record,
+      read: async () => typeof options.record === 'boolean' ? { enabled: options.record } : options.record,
       append: async () => true,
     },
   }
@@ -277,6 +278,20 @@ async function until(condition: () => boolean, timeoutMs = 2_000): Promise<void>
 }
 
 describe('AcpAdvisorService — ACP channel review', () => {
+  it('uses a session ACP selection even with an unconfigured native global default', async () => {
+    const harness = makeHarness({
+      settings: { mode: 'tool', channel: 'native', acp: undefined, model: undefined, nativeDefaultEnabled: false },
+      record: { enabled: true, route: { channel: 'acp', acp: { agentId: 'cb', model: 'm1' } } },
+      behaviors: { 'cb/m1': { kind: 'advice', text: 'Own ACP advice' } },
+    })
+    expect(await harness.service.consult(makeSession())).toContain('Own ACP advice')
+    expect(harness.port.calls.starts).toHaveLength(1)
+    expect(harness.port.calls.starts[0].agentId).toBe('cb')
+    expect(harness.settings.channel).toBe('native')
+    expect(harness.settings.acp).toBeUndefined()
+    harness.dispose()
+  })
+
   it('runs one ACP review in a temp session on cadence, sets the model and injects advice', async () => {
     const harness = makeHarness({
       settings: { deliveryReview: false },

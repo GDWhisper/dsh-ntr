@@ -42,7 +42,7 @@ export type { AcpAdvisorHost, AdvisorAgentLike, AdvisorLlmChunk, AdvisorLlmLike,
 export type { AdvisorAcpPort } from './bridge/advisor-acp.ts'
 export { commitNtrAdvisorTail, notifyNtrAdvisorToolCompleted, ntrAdvisorMessages, resetNtrAdvisorTail, setNtrAdvisorToolObserver } from './bridge/advisor-ntr.ts'
 export { readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus } from './bridge/advisor-diff.ts'
-export { appendAdvisorSessionRecord, appendAdvisorSessionSwitch, readAdvisorSessionRecord, readAdvisorSessionSwitch } from './bridge/advisor-record.ts'
+export { appendAdvisorSessionConfig, appendAdvisorSessionRecord, readAdvisorSessionConfig, readAdvisorSessionRecord } from './bridge/advisor-record.ts'
 export { AcpAdvisorToolRegistration, advisorToolDefinition } from './bridge/advisor-tool.ts'
 export type { AdvisorToolExecLike, AdvisorToolHost, AdvisorToolRegistrationCtx, AdvisorToolRegistrationDeps } from './bridge/advisor-tool.ts'
 export { AdvisorConsultSurface } from './bridge/advisor-consult.ts'

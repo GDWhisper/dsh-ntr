@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  AcpAdvisorService,
   InteropMcpAccessGate,
   InteropMcpService,
   InteropTokenStore,
@@ -15,7 +16,8 @@ import {
 import type { InteropCallerAgentLike, InteropMcpServiceHost } from '../src/bridge.ts'
 import { prepareRootInteropMcp } from '../src/bridge/mcp.ts'
 import { buildInteropToolSchemas } from '../src/bridge/interop-mcp-runtime.ts'
-import { advisorToolFailureText } from '../src/impl.ts'
+import { advisorToolFailureText, EventHub } from '../src/impl.ts'
+import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 
 describe('advisor MCP scope and credentials', () => {
   const def = { id: 'mock', command: 'mock', allowChatDelegate: undefined }
@@ -28,6 +30,67 @@ describe('advisor MCP scope and credentials', () => {
     expect(shouldIsolateScope(def, { kind: 'agent' }, { advisorTool: true })).toBe(false)
     expect(bridgeKey(def, chat, { advisorTool: true })).toBe('mock\u0000chat:s1')
     expect(bridgeKey(def, chat, { advisorTool: false })).toBe('mock')
+  })
+
+  it('waits for an in-flight route write before preparing a new connection', async () => {
+    const session = { id: 'pending', header: { agentPreset: 'acp' } }
+    let persist: ((saved: boolean) => void) | undefined
+    const service = new AcpAdvisorService({
+      hub: new EventHub(), settings: () => ({ ...DEFAULT_ADVISOR_SETTINGS }), getLlm: () => undefined,
+      onEvent: () => undefined, sessions: () => ({ get: () => session }),
+      record: { read: async () => undefined, append: async () => new Promise<boolean>(resolve => { persist = resolve }) },
+    })
+    const writing = service.setSession('pending', true, { channel: 'native', model: { provider: 'p', model: 'm' } })
+    await expect.poll(() => persist !== undefined).toBe(true)
+    let prepared = false
+    const preparing = service.prepareSession('pending').then(() => { prepared = true })
+    await Promise.resolve()
+    expect(prepared).toBe(false)
+    expect(service.sessionToolActive('pending')).toBe(false)
+    persist!(true)
+    await Promise.all([writing, preparing])
+    expect(prepared).toBe(true)
+    expect(service.sessionToolActive('pending')).toBe(true)
+    service.dispose()
+  })
+
+  it('uses a configured conversation route without activating plain chats', async () => {
+    const configured = { id: 'configured', header: { agentPreset: 'acp' } }
+    const plain = { id: 'plain', header: { agentPreset: 'acp' } }
+    const native = { id: 'native', header: { agentPreset: 'standard' } }
+    const sessions = new Map([['configured', configured], ['plain', plain], ['native', native]])
+    const settings = { ...DEFAULT_ADVISOR_SETTINGS }
+    const service = new AcpAdvisorService({
+      hub: new EventHub(), settings: () => settings, getLlm: () => undefined,
+      onEvent: () => undefined, sessions: () => ({ get: id => sessions.get(String(id)) }),
+      record: {
+        read: async session => session === configured ? { enabled: false, route: { channel: 'native', model: { provider: 'p', model: 'm' } } } : undefined,
+        append: async () => true,
+      },
+    })
+    expect(service.sessionToolActive('configured')).toBe(false)
+    await service.sessionState('configured')
+    expect(service.sessionToolActive('configured')).toBe(true)
+    expect(await service.toolEligible(configured, 'ntr')).toBe(false)
+    await service.sessionState('plain')
+    expect(service.sessionToolActive('plain')).toBe(false)
+    expect(service.sessionToolActive('native')).toBe(false)
+    expect(service.sessionToolActive('missing')).toBe(false)
+    const tokens = new InteropTokenStore()
+    const issued = tokens.issue('configured', 'mock')
+    const access = new InteropMcpAccessGate({
+      tokens, defOf: () => ({ id: 'mock' }), getAgent: () => undefined,
+      advisorActive: binding => service.sessionToolAvailable(binding.callerDshSessionId),
+    })
+    expect(access.authenticateToken(issued.token)).toBe(true)
+    await service.setSession('configured', undefined, { channel: 'native' })
+    expect(service.sessionToolActive('configured')).toBe(false)
+    expect(service.sessionToolAvailable('configured')).toBe(true)
+    expect(access.authenticateToken(issued.token)).toBe(true)
+    settings.enabled = false
+    expect(service.sessionToolActive('configured')).toBe(false)
+    expect(access.authenticateToken(issued.token)).toBe(false)
+    service.dispose()
   })
 
   it('issues a scoped token for an advisor-only root chat and nothing else', async () => {

@@ -93,7 +93,7 @@ describe('advisor settings (settings layer)', () => {
       advisor: { enabled: 'yes', model: { provider: '', model: 'm' }, reviewEverySteps: 500, timeoutMs: 60_000, interventionMode: 'active' },
     })
     expect(settings.advisorSettings()).toMatchObject({
-      enabled: false,
+      enabled: true,
       reviewEverySteps: 10,
       timeoutMs: 60_000,
       interventionMode: 'active',

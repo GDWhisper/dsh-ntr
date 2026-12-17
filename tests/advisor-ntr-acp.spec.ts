@@ -9,6 +9,7 @@ import { AcpAdvisorService } from '../src/bridge.ts'
 import type { AcpAdvisorHost, AdvisorAcpPort, AdvisorAgentLike, AdvisorSessionLike } from '../src/bridge.ts'
 import { EventHub, buildAdvisorRelayText } from '../src/impl.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
+import type { AcpAdvisorSessionConfig, AcpAdvisorSessionPatch } from '../src/protocol.ts'
 import type { AcpAdvisorCallLog, AcpAdvisorSettings, AcpDelegatePolicy, AcpEvent, AcpStartSessionOpts } from '../src/protocol.ts'
 
 interface FakeBehavior {
@@ -214,7 +215,7 @@ function makeHarness(options: {
   tail?: Array<Record<string, unknown>>
   behaviors?: Record<string, FakeBehavior | FakeBehavior[]>
   agents?: Record<string, { command?: string } | undefined>
-  record?: boolean
+  record?: boolean | AcpAdvisorSessionConfig
 } = {}) {
   const settings: AcpAdvisorSettings = {
     ...DEFAULT_ADVISOR_SETTINGS,
@@ -224,6 +225,7 @@ function makeHarness(options: {
     acp: { agentId: 'cb', model: 'm1' },
     reviewEveryToolCalls: 3,
     deliveryReview: false,
+    nativeDefaultEnabled: true,
     ...options.settings,
   }
   const hub = new EventHub()
@@ -234,7 +236,7 @@ function makeHarness(options: {
   const agentMap = new Map<string, FakeAgent>()
   const tail = options.tail ?? DEFAULT_TAIL
   let toolSink: ((dshSessionId: string) => void) | undefined
-  let recordValue = options.record
+  let recordValue: AcpAdvisorSessionConfig | undefined = typeof options.record === 'boolean' ? { enabled: options.record } : options.record
   let idSeq = 0
   const port = new FakeAcpPort(options.behaviors ?? {}, options.agents ?? { cb: { command: 'fake-acp' } })
   const host: AcpAdvisorHost = {
@@ -258,7 +260,19 @@ function makeHarness(options: {
     newId: () => `relay-${String(++idSeq)}`,
     record: {
       read: async () => recordValue,
-      append: async (_session, enabled) => { recordValue = enabled; return true },
+      append: async (_session, patch: AcpAdvisorSessionPatch) => {
+        const next: AcpAdvisorSessionConfig = { ...(recordValue ?? {}) }
+        if (patch.enabled !== undefined) {
+          if (patch.enabled === null) delete next.enabled
+          else next.enabled = patch.enabled
+        }
+        if (patch.route !== undefined) {
+          if (patch.route === null) delete next.route
+          else next.route = patch.route
+        }
+        recordValue = next
+        return true
+      },
     },
   }
   const service = new AcpAdvisorService(host)
@@ -525,7 +539,7 @@ describe('AcpAdvisorService — NTR sessions × ACP agent channel', () => {
     const partialSession = makeSession('ntr-partial')
     partial.add(partialSession)
     expect(await partial.service.sessionState(partialSession.id))
-      .toMatchObject({ eligible: true, visible: false, ntr: true, configured: false })
+      .toMatchObject({ eligible: true, visible: true, ntr: true, configured: false })
     partial.turnStart(partialSession, 1)
     for (let i = 0; i < 3; i += 1) partial.emitTool(partialSession.id)
     await flush()
@@ -537,7 +551,7 @@ describe('AcpAdvisorService — NTR sessions × ACP agent channel', () => {
     const completeSession = makeSession('ntr-complete')
     complete.add(completeSession)
     expect(await complete.service.sessionState(completeSession.id))
-      .toMatchObject({ eligible: true, visible: false, ntr: true, configured: true })
+      .toMatchObject({ eligible: true, visible: true, ntr: true, configured: true })
     complete.dispose()
   })
 })

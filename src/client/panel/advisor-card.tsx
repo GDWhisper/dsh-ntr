@@ -1,13 +1,17 @@
 /**
- * The advisor settings card: master switch, advisor model, ordered fallback
- * models, reasoning effort, native composer control visibility/defaults, review
+ * The advisor settings card: the three-level default state (hidden / off / on),
+ * default channel and model, ordered fallback models, reasoning effort, review
  * cadence, intervention threshold, delivery review, timeout and per-turn cap.
+ *
+ * Channel and model here are DEFAULTS: each conversation can override channel
+ * and model independently in its advisor card without touching these settings.
  */
 import { useEffect, useState } from 'react'
 import type { AcpStore, UiState } from '../store.ts'
 import type { AcpAdvisorModelOption, AcpAdvisorModelRef, AcpAdvisorPatch } from '../../protocol.ts'
 import {
   ADVISOR_CHANNELS,
+  ADVISOR_DEFAULT_STATES,
   ADVISOR_INTERVENTION_MODES,
   ADVISOR_MAX_FALLBACKS,
   ADVISOR_MAX_MAX_INTERVENTIONS,
@@ -20,6 +24,8 @@ import {
   ADVISOR_MIN_TOOL_CALLS,
   ADVISOR_MODES,
   advisorChannelConfigured,
+  advisorDefaultPatch,
+  advisorDefaultState,
   advisorModelKey,
   advisorModelStale,
 } from '../../protocol.ts'
@@ -221,10 +227,32 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
       <div className="dwa-preferences">
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('启用顾问', 'Enable advisor')}</div>
-            <div className="dwa-preference-copy">{acp.label('总开关；关闭后任何会话都不使用顾问。', 'Master switch; off means no conversation uses the advisor.')}</div>
+            <div className="dwa-preference-label">{acp.label('默认顾问状态', 'Default advisor state')}</div>
+            <div className="dwa-preference-copy">
+              {acp.label(
+                '隐藏不显示也不运行；关闭/开启仅设默认，会话可单独切换。',
+                'Hidden hides and disables the advisor; Off/On sets the default, which conversations can override.',
+              )}
+            </div>
           </div>
-          <PillSwitch checked={advisor.enabled} label={acp.label('启用顾问', 'Enable advisor')} onChange={value => set({ enabled: value })} />
+          <div className="dwa-seg" role="group" aria-label={acp.label('默认顾问状态', 'Default advisor state')}>
+            {ADVISOR_DEFAULT_STATES.map(state => {
+              const selected = advisorDefaultState(advisor) === state
+              return (
+                <button
+                  key={state}
+                  type="button"
+                  className={selected ? 'is-on' : ''}
+                  aria-pressed={selected}
+                  onClick={() => { if (!selected) set(advisorDefaultPatch(state)) }}
+                >
+                  {state === 'hidden'
+                    ? acp.label('隐藏', 'Hidden')
+                    : state === 'off' ? acp.label('关闭', 'Off') : acp.label('开启', 'On')}
+                </button>
+              )
+            })}
+          </div>
         </div>
         <div className="dwa-preference-row">
           <div>
@@ -246,14 +274,14 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         </div>
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('顾问通道', 'Advisor channel')}</div>
+            <div className="dwa-preference-label">{acp.label('默认顾问通道', 'Default advisor channel')}</div>
             <div className="dwa-preference-copy">
               {advisor.channel === 'acp'
-                ? acp.label('经临时 ACP 会话回答顾问请求，与主会话共用工作区；只读依赖对端 agent 自律。', 'Answered in a temporary ACP session sharing the workspace; read-only relies on the agent\'s own compliance.')
-                : acp.label('调用宿主原生模型，不携带任何工具（物理只读）。', 'Calls a native host model with no tools (physically read-only).')}
+                ? acp.label('全局默认，可在会话覆盖；ACP 只读依赖对端 agent 自律。', 'Global default, overridable per conversation; ACP read-only relies on the agent\'s compliance.')
+                : acp.label('全局默认，可在会话覆盖；原生调用不携带工具。', 'Global default, overridable per conversation; native calls carry no tools.')}
             </div>
           </div>
-          <div className="dwa-seg" role="group" aria-label={acp.label('顾问通道', 'Advisor channel')}>
+          <div className="dwa-seg" role="group" aria-label={acp.label('默认顾问通道', 'Default advisor channel')}>
             {ADVISOR_CHANNELS.map(channel => (
               <button
                 key={channel}
@@ -272,15 +300,15 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
           <>
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('顾问模型', 'Advisor model')}</div>
-            <div className="dwa-preference-copy">{acp.label('未选择时不调用顾问；调用不携带任何工具。', 'No advisor call runs until a model is selected; the call carries no tools.')}</div>
+            <div className="dwa-preference-label">{acp.label('默认顾问模型', 'Default advisor model')}</div>
+            <div className="dwa-preference-copy">{acp.label('全局默认，会话可单独选择顾问模型。', 'Global default; conversations can choose their own advisor model.')}</div>
             {modelStale && (
               <div className="dwa-error" data-advisor-native="stale" role="status">{staleModelCopy}</div>
             )}
           </div>
           <SearchableSelect
             acp={acp}
-            label={acp.label('顾问模型', 'Advisor model')}
+            label={acp.label('默认顾问模型', 'Default advisor model')}
             value={model === undefined ? '' : encodeRef(model)}
             options={modelSelectOptions}
             onPick={pickModel}
@@ -351,20 +379,6 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         </div>
           </>
         )}
-        <div className="dwa-preference-row">
-          <div>
-            <div className="dwa-preference-label">{acp.label('原生会话显示顾问控件', 'Show advisor control in native conversations')}</div>
-            <div className="dwa-preference-copy">{acp.label('关闭后输入栏不再出现顾问开关。', 'Off hides the advisor switch from native composers.')}</div>
-          </div>
-          <PillSwitch checked={advisor.showNativeControl} label={acp.label('原生会话显示顾问控件', 'Show advisor control in native conversations')} onChange={value => set({ showNativeControl: value })} />
-        </div>
-        <div className="dwa-preference-row">
-          <div>
-            <div className="dwa-preference-label">{acp.label('默认启用顾问', 'Advisor on by default')}</div>
-            <div className="dwa-preference-copy">{acp.label('会话没有单独记录时采用该默认值（原生与 NTR 会话均适用）。', 'Used when a conversation has no explicit record (native and NTR).')}</div>
-          </div>
-          <PillSwitch checked={advisor.nativeDefaultEnabled} label={acp.label('默认启用顾问', 'Advisor on by default')} onChange={value => set({ nativeDefaultEnabled: value })} />
-        </div>
         {advisor.mode === 'proactive' && (
           <>
         <div className="dwa-preference-row">

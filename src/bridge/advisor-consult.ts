@@ -13,13 +13,15 @@ import type {
   AcpAdvisorOutcome,
   AcpAdvisorSettings,
 } from '../protocol.ts'
-import { advisorToolActive } from '../protocol.ts'
+import { advisorToolActive, advisorToolAvailable } from '../protocol.ts'
 import { advisorToolFailureText, type AdvisorMessageLike, type AdvisorToolFailure } from '../impl.ts'
 import type { AcpAdvisorAcpRunner, AdvisorAcpPort } from './advisor-acp.ts'
 import type { AcpAdvisorNativeRunner } from './advisor-native.ts'
 import type { AdvisorActivityInput } from './advisor-activity.ts'
+import type { AdvisorActiveReviewEntry } from './advisor-rpc.ts'
 import type {
   AdvisorLlmLike,
+  AdvisorReviewFacts,
   AdvisorSessionLike,
   AdvisorState,
   AttemptOutcome,
@@ -27,7 +29,7 @@ import type {
 } from './advisor-types.ts'
 
 export interface AdvisorConsultDeps {
-  settings(): AcpAdvisorSettings
+  settings(session?: AdvisorSessionLike): AcpAdvisorSettings
   getLlm(): AdvisorLlmLike | undefined
   acp(): AdvisorAcpPort | undefined
   /** Effective per-session switch: global enabled + configured + session record/default. */
@@ -41,12 +43,15 @@ export interface AdvisorConsultDeps {
   newId(): string
   addController(controller: AbortController, session: AdvisorSessionLike): void
   removeController(controller: AbortController): void
+  beginActiveReview(entry: AdvisorActiveReviewEntry): void
+  endActiveReview(reviewId: string, sessionId?: string): void
   recordActivity(
     session: AdvisorSessionLike,
     reviewId: string,
     phase: 'consult',
     trigger: 'tool-request',
     entry: AdvisorActivityInput,
+    facts?: AdvisorReviewFacts,
   ): void
   emitLog(log: AcpAdvisorCallLog, quiet: boolean): void
   readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
@@ -71,16 +76,25 @@ export class AdvisorConsultSurface {
   async consult(session: AdvisorSessionLike | undefined, signal?: AbortSignal): Promise<string> {
     if (session === undefined || session === null) return advisorToolFailureText('disabled')
     const initial = this.deps.settings()
-    if (!advisorToolActive(initial)) return advisorToolFailureText('disabled')
+    if (!advisorToolAvailable(initial)) return advisorToolFailureText('disabled')
     if (this.deps.sessionKind(session) === 'none') return advisorToolFailureText('disabled')
     if (!(await this.deps.sessionEnabled(session, initial))) return advisorToolFailureText('disabled')
-    const live = this.deps.settings()
+    const live = this.deps.settings(session)
     if (!advisorToolActive(live) || !(await this.deps.sessionEnabled(session, live))) {
       return advisorToolFailureText('disabled')
     }
 
     const state = this.deps.stateFor(session)
     if (state.inflight !== undefined) return advisorToolFailureText('busy')
+    const kind = this.deps.sessionKind(session)
+    const facts: AdvisorReviewFacts = {}
+    if (kind === 'ntr') {
+      if (state.ntrActiveTurn !== undefined) facts.turn = state.ntrActiveTurn
+      facts.toolCalls = state.ntrTurnTools ?? 0
+    } else {
+      if (state.turn !== undefined) facts.turn = state.turn
+      if (state.lastStepNumber > 0) facts.step = state.lastStepNumber - 1
+    }
     const startedAt = this.deps.now()
     const controller = new AbortController()
     state.inflight = { controller }
@@ -94,6 +108,19 @@ export class AdvisorConsultSurface {
     signal?.addEventListener('abort', onCallerAbort, { once: true })
     const reviewId = this.deps.newId()
     const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : undefined
+    this.deps.beginActiveReview({
+      reviewId,
+      startedAt,
+      phase: 'consult',
+      trigger: 'tool-request',
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(facts.turn === undefined ? {} : { turn: facts.turn }),
+      ...(facts.step === undefined ? {} : { step: facts.step }),
+      ...(facts.toolCalls === undefined ? {} : { toolCalls: facts.toolCalls }),
+    })
+    const recordActivity = (entry: AdvisorActivityInput): void => {
+      this.deps.recordActivity(session, reviewId, 'consult', 'tool-request', entry, facts)
+    }
     const progress: ReviewProgress = { skips: [] }
     const emitLog = (log: AcpAdvisorCallLog, quiet: boolean): void => {
       this.deps.emitLog({
@@ -117,8 +144,8 @@ export class AdvisorConsultSurface {
         durationMs,
         ...(progress.lastModel === undefined ? {} : { provider: progress.lastModel.provider, model: progress.lastModel.model }),
         ...(detail === undefined ? {} : { detail }),
-      }, failure === 'model_unavailable' || failure === 'provider_error')
-      this.deps.recordActivity(session, reviewId, 'consult', 'tool-request', {
+      }, failure === 'cancelled' || failure === 'model_unavailable' || failure === 'provider_error')
+      recordActivity({
         outcome,
         durationMs,
         ...(progress.lastModel === undefined ? {} : { provider: progress.lastModel.provider, model: progress.lastModel.model }),
@@ -128,8 +155,7 @@ export class AdvisorConsultSurface {
     }
     try {
       try {
-        if (signal?.aborted === true) return advisorToolFailureText('cancelled')
-        const kind = this.deps.sessionKind(session)
+        if (signal?.aborted === true) return finishFailure('cancelled')
         let work: Promise<AttemptOutcome>
         if (live.channel === 'acp') {
           const acp = this.deps.acp()
@@ -193,7 +219,7 @@ export class AdvisorConsultSurface {
         ])
         if (raced.tag === 'stopped' || raced.result.kind === 'stopped' || raced.result.kind === 'cancelled') {
           if (timedOut) return finishFailure('timed_out', 'advisor consultation timed out')
-          return advisorToolFailureText('cancelled')
+          return finishFailure('cancelled')
         }
         const result = raced.result
         if (result.kind === 'success') {
@@ -218,7 +244,7 @@ export class AdvisorConsultSurface {
             advice: result.advice,
             ...(meta?.reviewId === undefined ? {} : { reviewId: meta.reviewId }),
           }, true)
-          this.deps.recordActivity(session, reviewId, 'consult', 'tool-request', {
+          recordActivity({
             outcome: 'advice',
             durationMs,
             ...(provider === undefined ? {} : { provider }),
@@ -238,7 +264,7 @@ export class AdvisorConsultSurface {
           if (result.outcome === 'protocol_error') this.flushSkips(progress.skips, emitLog)
           return finishFailure(failureOf(result.outcome), result.detail)
         }
-        return advisorToolFailureText('cancelled')
+        return finishFailure('cancelled')
       } catch (error) {
         return finishFailure('provider_error', error instanceof Error ? error.message : String(error))
       }
@@ -247,6 +273,7 @@ export class AdvisorConsultSurface {
       signal?.removeEventListener('abort', onCallerAbort)
       this.deps.removeController(controller)
       if (state.inflight?.controller === controller) state.inflight = undefined
+      this.deps.endActiveReview(reviewId, sessionId)
     }
   }
 

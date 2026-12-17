@@ -1,6 +1,8 @@
 # 顾问缓存：调查结论与后续观察
 
-> 最后核对：2026-12-16。本文是现状记录，不是已拍板设计；设计约束见 [advisor-mode.md](./advisor-mode.md)，代码事实以当前 HEAD 为准。
+> 最后核对：2026-12-16。本文记录调查事实与阶段性处置决定，不是缓存适配设计；设计约束见 [advisor-mode.md](./advisor-mode.md)，代码事实以当前 HEAD 为准。
+>
+> **阶段性决定：暂停排查，暂按 Vertex AI 服务侧问题处理，不做专项缓存适配。** 当前适配成本较高，没有必要为这条路径改造顾问；这是工程取舍，不代表根因已完全隔离。
 
 **新会话接手摘要**
 
@@ -8,7 +10,7 @@
 - 当前路由是 本机 magpie（`openai-completions`）→ pax magpie（远程 magpie 链接）→ `@ai-sdk/google-vertex` → Vertex AI，模型 `google-vertex/gemini-4-neon`。实测共享文本前缀、只改尾部时缓存命中为 0；完全相同请求或沿用上一轮完整消息续写时可命中约 8.7k tokens。同路径 DeepSeek 对照在改尾部时仍命中约 5.1k tokens。
 - 经本机 magpie 转发时，带五种会话头或 `prompt_cache_key` 均未使改尾部请求命中；但未验证这些字段是否被 remote-magpie 转发层保留，也未做 pax / Vertex 直连抓包。pax 的 Vertex provider 是单账号单项目（排除跨 GCP project），同项目内的路由/副本/缓存域差异未排除。**精确重复 / 整列表续写命中 vs 改尾部归零的整齐分界，目前不能只用“隐式缓存 best-effort”解释；根因仍未完全隔离。** 不要靠给顾问传会话 id 当修复方向（当前配置不发送，当前路径带头请求也未改变结果）。
 - 本地代码已补齐 `cacheReadTokens` / `cacheWriteTokens` 日志与活动记录，并修复 NTR 尾段 chunk 换行导致前缀变化的问题（提交 `d9cb9ff`）。注意：native 路径的 `dsh-llm-pi-ai` 在 cache 值为 0 时会省略 cache 字段，日志里看不到 `cache read` 是预期表现。
-- **用户后续会在 MiniMax Code 的顾问模式中观察缓存效果；结果尚未回填。** 不要直接把本页的 Gemini 4 Neon 结论当作 MiniMax Code 的结论；观察时先记录它的模型/路由、请求形态和日志里可得的 cache 读数。
+- **MiniMax Code 补充观察已回填：用户在其顾问模式中也测试了 Vertex AI，反馈完全没有缓存命中。** 具体模型、完整路由、请求形态与逐次 cache 数值未记录，不把它等同于独立直连探针。结合现有调查，当前暂停排查，暂按 Vertex AI 服务侧问题处理；专项适配成本较高，不为缓存改变顾问请求形态或新增 provider 专用逻辑。
 
 ## 已验证的事实
 
@@ -55,14 +57,14 @@
 - 活动记录数据已带 cache 字段；设置页日志正文会在字段存在时显示；日志行的结构化摘要与活动弹层尚未新增展示行。
 - 全量 `npm run verify` 通过；独立审查无阻断项。审查指出的非阻断补测建议（ACP 的 no_concerns / consult / 同 messageId 覆盖 / activity，以及 NTR 提交前后 transcript 等价、交错块和工具边界测试）本次未追加。
 
-## 后续：MiniMax Code 观察
+## MiniMax Code 补充观察与阶段性决定
 
-用户会在 MiniMax Code 的顾问模式中观察缓存效果。观察时请记录：
+用户在 MiniMax Code 的顾问模式中也测试了 Vertex AI，反馈完全没有缓存命中。该观察补充了另一套顾问实现的同类现象；具体模型、完整路由、请求形态与逐次 cache 数值未记录，不能据此证明已绕过共同的转发链，也不把两套实现的结论混用。
 
-1. 实际模型 / provider / 网关路径；
-2. 顾问请求是单条 `user` 重序列化，还是延续上一轮消息（以及有没有真实模型轮与 thought signature）；
-3. 如果走单条 `user`，内部是否把共享前缀按上次咨询位置切成多个 content block、挂上 `cache_control` 断点；这不等同于裸文本前缀；
-4. 日志或用量中可得的 cache 字段及数值；
-5. 是否出现“共享前缀但末尾变化仍命中”或“只对完全相同 / 续写命中”的模式。
+当前已决定：
 
-判读：若 MiniMax Code 在可靠前缀路由上仍只对完全相同请求命中，问题更可能在顾问请求形态或路由；若它能对共享前缀命中，则进一步支持 `dsh-ntr` 观察到的限制是 Gemini 4 Neon / 该 Vertex 路径特有。若它依赖 `cache_control` 断点命中，也不能直接与本次无断点探针对比。结果回填本页前，不把两者结论混用。
+- **暂停排查缓存不命中的问题，暂按 Vertex AI 服务侧问题处理。** 这是当前工程定性，不是已完成根因隔离的技术证明；上文未排除的因素仍保留为事实边界，不再作为当前待办推进。
+- **不做 Vertex AI 专项缓存适配。** 适配成本较高，没有必要为缓存引入持续多轮顾问、会话亲和字段、缓存断点或 provider 专用请求改造；保留现有单轮请求形态与 cache 用量记录。
+- 当前 Gemini 4 Neon / Vertex 路径继续按基本无缓存预期使用；需要缓存收益时，可选择已有共享前缀命中证据的路由（如本页 DeepSeek 对照），不自动替换用户的顾问模型。
+
+若以后重启调查，再补齐 MiniMax Code 的模型、完整路径、请求形态与 cache 读数，或进行 pax / Vertex 直连隔离；本次不继续追查。

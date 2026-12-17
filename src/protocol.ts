@@ -195,6 +195,10 @@ export type {
   AcpAdvisorActivity,
   AcpAdvisorCallLog,
   AcpAdvisorChannel,
+  AcpAdvisorDefaultState,
+  AcpAdvisorSessionConfig,
+  AcpAdvisorSessionPatch,
+  AcpAdvisorSessionRoute,
   AcpAdvisorDeliveryStatus,
   AcpAdvisorDeliveryTiming,
   AcpAdvisorInterventionMode,
@@ -220,6 +224,7 @@ export type {
 } from './protocol/advisor.ts'
 export {
   ADVISOR_CHANNELS,
+  ADVISOR_DEFAULT_STATES,
   ADVISOR_DEFAULT_DELIVERY_REVIEW,
   ADVISOR_DEFAULT_MAX_INTERVENTIONS,
   ADVISOR_DEFAULT_NATIVE_ENABLED,
@@ -241,12 +246,17 @@ export {
   DEFAULT_ADVISOR_SETTINGS,
   DEFAULT_ADVISOR_TOOL_CALLS,
   advisorAcpKey,
+  advisorAvailable,
   advisorChannelConfigured,
+  advisorDefaultPatch,
+  advisorDefaultState,
+  advisorSessionSettings,
   advisorMasterEnabled,
   advisorModelKey,
   advisorModelStale,
   advisorSessionEnabled,
   advisorToolActive,
+  advisorToolAvailable,
 } from './protocol/advisor.ts'
 
 export type {

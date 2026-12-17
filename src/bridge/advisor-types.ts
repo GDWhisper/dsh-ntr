@@ -8,6 +8,11 @@
  */
 
 import type { AdvisorMessageLike } from '../impl.ts'
+import type {
+  AcpAdvisorAcpConfig,
+  AcpAdvisorSessionRoute,
+  AcpAdvisorSettings,
+} from '../protocol.ts'
 
 export interface AdvisorLlmUsage {
   inputTokens?: number
@@ -104,6 +109,50 @@ export interface AdvisorInflight {
   controller: AbortController
 }
 
+export interface AdvisorReviewFacts {
+  turn?: number
+  step?: number
+  toolCalls?: number
+}
+
+function cloneAcpConfig(acp: AcpAdvisorAcpConfig): AcpAdvisorAcpConfig {
+  const out: AcpAdvisorAcpConfig = {}
+  if (acp.agentId !== undefined) out.agentId = acp.agentId
+  if (acp.model !== undefined) out.model = acp.model
+  return out
+}
+
+export function cloneAdvisorSessionRoute(route: AcpAdvisorSessionRoute): AcpAdvisorSessionRoute {
+  const out: AcpAdvisorSessionRoute = { channel: route.channel }
+  if (route.model !== undefined) out.model = { provider: route.model.provider, model: route.model.model }
+  if (route.acp !== undefined) out.acp = cloneAcpConfig(route.acp)
+  return out
+}
+
+export function advisorEffectiveRoute(
+  settings: Pick<AcpAdvisorSettings, 'channel' | 'model' | 'acp'>,
+): AcpAdvisorSessionRoute {
+  const route: AcpAdvisorSessionRoute = { channel: settings.channel }
+  if (settings.model !== undefined) route.model = { provider: settings.model.provider, model: settings.model.model }
+  if (settings.acp !== undefined) route.acp = cloneAcpConfig(settings.acp)
+  return route
+}
+
+export function advisorRouteKey(route: AcpAdvisorSessionRoute | undefined): string {
+  if (route === undefined) return ''
+  return JSON.stringify([
+    route.channel,
+    route.model?.provider ?? null,
+    route.model?.model ?? null,
+    route.acp?.agentId ?? null,
+    route.acp?.model ?? null,
+  ])
+}
+
+export function sameAdvisorRoute(a: AcpAdvisorSessionRoute | undefined, b: AcpAdvisorSessionRoute | undefined): boolean {
+  return advisorRouteKey(a) === advisorRouteKey(b)
+}
+
 export interface AdvisorState {
   /** Mode epoch this session's cadence state was reconciled under (lazy reset on a mode switch). */
   modeEpoch?: number
@@ -123,6 +172,8 @@ export interface AdvisorState {
   interventionsThisTurn: number
   /** Completed tool calls since the last reset boundary (NTR cadence, D9). */
   ntrTools?: number
+  /** Completed tool calls in the open NTR turn, never reset by a review. */
+  ntrTurnTools?: number
   /** A due-check is scheduled for the next microtask (coalesces parallel completions). */
   ntrScheduled?: boolean
   /** Host turn number currently open for this NTR session (from session/event turn/start). */

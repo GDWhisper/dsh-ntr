@@ -16,6 +16,25 @@ export interface AcpAdvisorModelRef {
 export type AcpAdvisorChannel = 'native' | 'acp'
 export const ADVISOR_CHANNELS: readonly AcpAdvisorChannel[] = ['native', 'acp']
 
+export type AcpAdvisorDefaultState = 'hidden' | 'off' | 'on'
+export const ADVISOR_DEFAULT_STATES: readonly AcpAdvisorDefaultState[] = ['hidden', 'off', 'on']
+
+export interface AcpAdvisorSessionRoute {
+  channel: AcpAdvisorChannel
+  model?: AcpAdvisorModelRef
+  acp?: AcpAdvisorAcpConfig
+}
+
+export interface AcpAdvisorSessionConfig {
+  enabled?: boolean
+  route?: AcpAdvisorSessionRoute
+}
+
+export interface AcpAdvisorSessionPatch {
+  enabled?: boolean | null
+  route?: AcpAdvisorSessionRoute | null
+}
+
 /**
  * The advisor's mutually exclusive role (MiniMax parity): `tool` lets the main
  * model consult the advisor on demand; `proactive` runs the runtime review on a
@@ -70,12 +89,12 @@ export const ADVISOR_MAX_MAX_INTERVENTIONS = 20
 export const ADVISOR_MAX_FALLBACKS = 8
 
 export const ADVISOR_DEFAULT_SHOW_CONTROL = true
-export const ADVISOR_DEFAULT_NATIVE_ENABLED = true
+export const ADVISOR_DEFAULT_NATIVE_ENABLED = false
 export const ADVISOR_DEFAULT_DELIVERY_REVIEW = true
 
 /**
  * The advisor settings in force (persisted in `agents.json`'s `advisor` key).
- * The global master switch is off by default (D16).
+ * The default is visible but off; conversations can enable their own advisor.
  */
 export interface AcpAdvisorSettings {
   enabled: boolean
@@ -93,7 +112,7 @@ export interface AcpAdvisorSettings {
   acpFallbacks: AcpAdvisorAcpRef[]
   /** Reasoning effort requested for the advisor; absent = model default (D16). */
   reasoningEffort?: string
-  /** Whether the native-session composer control is rendered at all (D14). */
+  /** Whether advisor controls are visible in root conversations. */
   showNativeControl: boolean
   /** Advisor state for a native root session with no explicit record (D14/D24). */
   nativeDefaultEnabled: boolean
@@ -112,7 +131,7 @@ export interface AcpAdvisorSettings {
 }
 
 export const DEFAULT_ADVISOR_SETTINGS: AcpAdvisorSettings = {
-  enabled: false,
+  enabled: true,
   mode: DEFAULT_ADVISOR_MODE,
   channel: 'native',
   fallbacks: [],
@@ -221,6 +240,9 @@ export interface AcpAdvisorActivity extends AcpAdvisorCallLog {
   effort?: string
   cadenceCompleted?: number
   cadenceTarget?: number
+  turn?: number
+  step?: number
+  toolCalls?: number
   input?: { included: number; omitted: number; diffIncluded: boolean; imagesIncluded: number; imagesOmitted: number }
 }
 
@@ -261,16 +283,18 @@ export interface AcpAdvisorSessionState {
   eligible: boolean
   /** Active global role, so the composer card can describe what the switch controls (older host: absent). */
   mode?: AcpAdvisorMode
-  /** Whether the native composer control should render (`eligible && showNativeControl`); NTR always false. */
+  /** Whether advisor controls should render for this root conversation. */
   visible: boolean
   /** Effective per-session switch (explicit record ?? `nativeDefaultEnabled`). */
   enabled: boolean
-  /** An explicit session plugin record exists. */
+  /** An explicit session switch exists, independently of its model selection. */
   recorded?: boolean
   /** Explicit switch in force; absent means follow the global default. */
   sessionEnabled?: boolean
+  sessionRoute?: AcpAdvisorSessionRoute
+  route?: AcpAdvisorSessionRoute
   /** Currently active review, if any. */
-  review?: { reviewId: string; startedAt: number; phase: AcpAdvisorReviewPhase; trigger: AcpAdvisorTrigger }
+  review?: { reviewId: string; startedAt: number; phase: AcpAdvisorReviewPhase; trigger: AcpAdvisorTrigger; turn?: number; step?: number; toolCalls?: number }
   /** Most recent first; bounded in memory and local to this browser session. */
   activity?: AcpAdvisorActivity[]
   cadenceCompleted?: number
@@ -279,9 +303,9 @@ export interface AcpAdvisorSessionState {
   sessionId?: string
   /** Active channel is fully configured (native model, or ACP agent + model). */
   configured: boolean
-  /** Global master switch (`settings.enabled`); absent on an older host = treated as on. */
+  /** Whether the global default permits a visible conversation advisor. */
   masterEnabled?: boolean
-  /** Present on NTR conversations: the browser shows the composer advisor control on `eligible` (not `showNativeControl`). */
+  /** Present on NTR conversations, whose review cadence counts tool calls. */
   ntr?: true
 }
 
@@ -293,10 +317,8 @@ export type AcpAdvisorTestResult =
   | { ok: true; outcome: 'no_concerns' | 'advice'; durationMs: number; provider?: string; model?: string; inputTokens?: number; outputTokens?: number }
   | { ok: false; outcome: 'model_unavailable' | 'provider_error' | 'protocol_error' | 'timed_out'; durationMs: number; detail: string; provider?: string; model?: string }
 
-export interface AcpAdvisorSessionSetPayload {
+export interface AcpAdvisorSessionSetPayload extends AcpAdvisorSessionPatch {
   dshSessionId: string
-  /** null restores following the global default. */
-  enabled: boolean | null
 }
 
 /** Stable map key for one model ref. */
@@ -335,19 +357,41 @@ export function advisorChannelConfigured(
   return settings.model !== undefined
 }
 
-/** Whether the on-demand advisor tool should exist at all for the live global settings. */
-export function advisorToolActive(
-  settings: Pick<AcpAdvisorSettings, 'enabled' | 'mode' | 'channel' | 'model' | 'acp'>,
+export function advisorAvailable(settings: Pick<AcpAdvisorSettings, 'enabled' | 'showNativeControl'>): boolean {
+  return settings.enabled && settings.showNativeControl
+}
+
+export function advisorDefaultState(settings: AcpAdvisorSettings): AcpAdvisorDefaultState {
+  return !advisorAvailable(settings) ? 'hidden' : settings.nativeDefaultEnabled ? 'on' : 'off'
+}
+
+export function advisorDefaultPatch(state: AcpAdvisorDefaultState): AcpAdvisorPatch {
+  return { enabled: state !== 'hidden', showNativeControl: state !== 'hidden', nativeDefaultEnabled: state === 'on' }
+}
+
+export function advisorSessionSettings(settings: AcpAdvisorSettings, route?: AcpAdvisorSessionRoute): AcpAdvisorSettings {
+  if (route === undefined) return settings
+  return { ...settings, channel: route.channel, model: route.model, acp: route.acp, fallbacks: [], acpFallbacks: [] }
+}
+
+export function advisorToolAvailable(
+  settings: Pick<AcpAdvisorSettings, 'enabled' | 'showNativeControl' | 'mode'>,
 ): boolean {
-  return settings.enabled && settings.mode === 'tool' && advisorChannelConfigured(settings)
+  return advisorAvailable(settings) && settings.mode === 'tool'
+}
+
+export function advisorToolActive(
+  settings: Pick<AcpAdvisorSettings, 'enabled' | 'showNativeControl' | 'mode' | 'channel' | 'model' | 'acp'>,
+): boolean {
+  return advisorToolAvailable(settings) && advisorChannelConfigured(settings)
 }
 
 /** Whether the global master switch is on (live settings win; absent host field = on). */
 export function advisorMasterEnabled(
   state: Pick<AcpAdvisorSessionState, 'masterEnabled'>,
-  live?: Pick<AcpAdvisorSettings, 'enabled'>,
+  live?: Pick<AcpAdvisorSettings, 'enabled' | 'showNativeControl'>,
 ): boolean {
-  return live !== undefined ? live.enabled : (state.masterEnabled ?? true)
+  return live !== undefined ? advisorAvailable(live) : (state.masterEnabled ?? true)
 }
 
 /** Whether this conversation's own switch is on (explicit record ?? the default). */
@@ -369,7 +413,9 @@ export interface AcpAdvisorRpcFace {
   modelInfo(provider: string, model: string): Promise<AcpAdvisorModelInfo | undefined>
   test(): Promise<AcpAdvisorTestResult>
   sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined>
-  setSession(dshSessionId: string, enabled: boolean | null): Promise<AcpAdvisorSessionState | undefined>
+  prepareSession?(dshSessionId: string): Promise<void>
+  sessionToolActive?(dshSessionId: string): boolean
+  setSession(dshSessionId: string, enabled: boolean | null | undefined, route?: AcpAdvisorSessionRoute | null): Promise<AcpAdvisorSessionState | undefined>
   stopReview(dshSessionId: string): Promise<void>
   settleAdvice(dshSessionId: string, reviewId: string, accept: boolean): Promise<AcpAdvisorSessionState | undefined>
 }

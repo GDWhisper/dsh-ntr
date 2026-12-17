@@ -1,367 +1,895 @@
 // @vitest-environment jsdom
-/**
- * Advisor composer control (`conversation.input.left`): host-gated visibility,
- * the anchored advisor card (session switch, channel/model summary, settings
- * lead), and the per-session switch write.
- */
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
 import { AdvisorControl } from '../src/client/advisor-control.tsx'
-import { advisorChannelSummary } from '../src/client/advisor-popover.tsx'
-import { acpSettingsDialogIsOpen, acpSettingsDialogPage, closeAcpSettingsDialog } from '../src/client/acp-ui.tsx'
+import { acpSettingsDialogIsOpen, acpSettingsDialogPage } from '../src/client/acp-ui.tsx'
 import type {
-  AcpAdvisorSessionState, AcpAdvisorSettings, AgentCatalogResult, AgentView,
+  AcpAdvisorSessionRoute,
+  AcpAdvisorSessionState,
+  AcpAdvisorSettings,
+  AgentCatalogResult,
+  AgentView,
 } from '../src/protocol.ts'
-import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 import { makeStore } from './store/harness.ts'
+import {
+  NO_MODEL_SETTINGS,
+  OFF_DEFAULT,
+  ON_DEFAULT,
+  backToRoot,
+  drillModel,
+  mount,
+  openCard,
+  session,
+  setPayloads,
+  setupAdvisorHarness,
+  switchPressed,
+  triggerOf,
+} from './advisor-control-harness.tsx'
 
-afterEach(() => {
-  cleanup()
-  closeAcpSettingsDialog()
-  vi.restoreAllMocks()
-})
-
-function rect(left: number, top: number, width: number, height: number): DOMRect {
-  return {
-    left, top, width, height, right: left + width, bottom: top + height, x: left, y: top,
-    toJSON: () => ({}),
-  } as DOMRect
-}
-
-/**
- * jsdom has no layout: every box measures 0×0, so the popup hook never places
- * the card and `popupStyle` keeps it visibility-hidden (out of the
- * accessibility tree). Give the trigger and the card real sizes so the
- * assertions exercise the card a browser would show.
- */
-function defaultBox(element: HTMLElement): DOMRect {
-  if (element.classList.contains('ntr-advisor-popover')) return rect(0, 0, 320, 200)
-  if (element.classList.contains('ntr-advisor-control')) return rect(40, 600, 90, 28)
-  return rect(0, 0, 0, 0)
-}
-
-beforeEach(() => {
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return defaultBox(this)
-  })
-})
-
-function rpcWith(
-  state: AcpAdvisorSessionState,
-  calls: Array<{ endpoint: string; payload: unknown }>,
-  settings: AcpAdvisorSettings = {
-    ...DEFAULT_ADVISOR_SETTINGS,
-    enabled: true,
-    model: { provider: 'p', model: 'm' },
-    showNativeControl: true,
-  },
-  models?: Array<{ provider: string; model: string; name: string }>,
-) {
-  return async (endpoint: string, payload: unknown) => {
-    calls.push({ endpoint, payload })
-    if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: settings } }
-    if (endpoint === 'ui/advisor-models') {
-      return { ok: true, value: models === undefined ? {} : { models, complete: true } }
-    }
-    if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
-    if (endpoint === 'session/advisor-set') {
-      const enabled = (payload as { enabled: boolean }).enabled
-      return { ok: true, value: { advisor: { ...state, enabled, recorded: true } } }
-    }
-    return { ok: true, value: {} }
-  }
-}
-
-async function mount(
-  state: AcpAdvisorSessionState,
-  settings?: AcpAdvisorSettings,
-): Promise<{ calls: Array<{ endpoint: string; payload: unknown }>; container: HTMLElement; store: ReturnType<typeof makeStore>['store'] }> {
-  const calls: Array<{ endpoint: string; payload: unknown }> = []
-  const { store } = makeStore(rpcWith(state, calls, settings))
-  await act(async () => {
-    await store.advisor.refresh()
-    await store.advisor.refreshModels()
-    await store.advisor.loadSession('chat-1')
-  })
-  const { container } = render(<AdvisorControl acp={store} sessionId="chat-1" />)
-  await act(async () => {})
-  return { calls, container, store }
-}
+setupAdvisorHarness()
 
 describe('AdvisorControl visibility', () => {
   it('stays hidden when the host marks the session ineligible', async () => {
-    const { container } = await mount({ eligible: false, visible: false, enabled: false, configured: false })
+    const { container } = await mount({ session: session({ eligible: false, configured: false }) })
     expect(container.textContent).toBe('')
   })
 
-  it('stays hidden on a native conversation whose control is switched off', async () => {
-    const { container } = await mount(
-      { eligible: true, visible: false, enabled: true, configured: true },
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'p', model: 'm' }, showNativeControl: false },
-    )
-    expect(container.textContent).toBe('')
+  it('hides both native and NTR conversations when the global advisor is hidden', async () => {
+    for (const ntr of [false, true]) {
+      const { container, unmount } = await mount({
+        session: session({ visible: true, ...(ntr ? { ntr: true as const } : {}) }),
+        settings: { ...ON_DEFAULT, showNativeControl: false },
+      })
+      expect(container.textContent).toBe('')
+      unmount()
+    }
+    for (const ntr of [false, true]) {
+      const { container, unmount } = await mount({
+        session: session({ visible: true, ...(ntr ? { ntr: true as const } : {}) }),
+        settings: { ...ON_DEFAULT, enabled: false },
+      })
+      expect(container.textContent).toBe('')
+      unmount()
+    }
   })
 
-  it('shows the control on eligible NTR conversations regardless of showNativeControl', async () => {
-    const { container } = await mount(
-      { eligible: true, visible: false, enabled: true, configured: true, ntr: true },
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'p', model: 'm' }, showNativeControl: false },
-    )
-    const trigger = within(container).getByRole('button', { name: /顾问/ })
+  it('hides NTR conversations when the host answer says the master switch is off (older host)', async () => {
+    for (const ntr of [false, true]) {
+      const { container, unmount } = await mount({
+        session: session({ visible: true, masterEnabled: false, ...(ntr ? { ntr: true as const } : {}) }),
+        settings: null,
+      })
+      expect(container.textContent).toBe('')
+      unmount()
+    }
+  })
+
+  it('shows default-off conversations as visible off, and lets the card switch them on', async () => {
+    const { container, calls } = await mount({
+      session: session({ visible: false, enabled: false, configured: true }),
+      settings: OFF_DEFAULT,
+    })
+    const trigger = triggerOf(container)
+    expect(trigger.getAttribute('data-advisor')).toBe('off')
+    expect(trigger.textContent).toContain('关')
+    const card = await openCard(trigger)
+    expect(within(card).getByText('使用全局开关')).toBeTruthy()
+    expect(within(card).queryByText(/跟随默认/)).toBeNull()
+    const group = within(card).getByRole('group', { name: '本会话顾问开关' })
+    expect(within(group).getAllByRole('button').map(button => button.textContent)).toEqual(['开', '关'])
+    expect(within(group).getByRole('button', { name: '关' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(group).getByRole('button', { name: '开' }).getAttribute('aria-pressed')).toBe('false')
+
+    await act(async () => { fireEvent.click(within(group).getByRole('button', { name: '开' })) })
+    expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', enabled: true }])
     expect(trigger.getAttribute('data-advisor')).toBe('on')
-    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
-    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    const current = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(current).getByText('本会话开关')).toBeTruthy()
+    expect(within(current).getByRole('button', { name: '开' }).getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('follows a live preset switch on the same session id instead of the cached ntr flag', async () => {
-    const { store, container } = await mount(
-      { eligible: true, visible: false, enabled: true, configured: true, ntr: true },
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'p', model: 'm' }, showNativeControl: false },
-    )
-    expect(within(container).getByRole('button', { name: /顾问/ })).toBeTruthy()
+  it('keeps visibility unified across live ACP-mode switches (no native/NTR split)', async () => {
+    const { store, container } = await mount({
+      session: session({ visible: false, ntr: true }),
+      settings: ON_DEFAULT,
+    })
+    expect(triggerOf(container)).toBeTruthy()
     await act(async () => { store.noteAcpMode('chat-1', false) })
-    expect(container.textContent).toBe('')
+    expect(triggerOf(container)).toBeTruthy()
     await act(async () => { store.noteAcpMode('chat-1', true) })
-    expect(within(container).getByRole('button', { name: /顾问/ })).toBeTruthy()
+    expect(triggerOf(container)).toBeTruthy()
   })
 })
 
-describe('AdvisorControl card', () => {
-  it('opens the card on click and writes the session switch from it', async () => {
-    const { calls } = await mount({ eligible: true, visible: true, enabled: true, configured: true })
-    const trigger = screen.getByRole('button', { name: /顾问/ })
+describe('AdvisorControl session settings card', () => {
+  it('opens the compact root with a two-button switch and a drill-in model summary', async () => {
+    const { calls } = await mount({ session: session(), settings: ON_DEFAULT })
+    const trigger = screen.getByRole('button', { name: /^顾问/ })
     expect(trigger.getAttribute('data-advisor')).toBe('on')
     expect(trigger.textContent).toContain('开')
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('dialog')).toBeNull()
 
-    fireEvent.click(trigger)
-    const card = screen.getByRole('dialog', { name: '顾问' })
+    const card = await openCard(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(trigger.getAttribute('aria-controls')).toBe(card.id)
-    expect(calls.filter(call => call.endpoint === 'session/advisor-set')).toEqual([])
-    expect(within(card).getByText('原生模型')).toBeTruthy()
-    expect(within(card).getByText('p / m')).toBeTruthy()
+    expect(setPayloads(calls)).toEqual([])
+    const modelButton = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(modelButton).getByText('原生模型', { selector: '.ntr-advisor-pop-summary-channel' })).toBeTruthy()
+    expect(within(modelButton).getByText('Model M', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(modelButton).queryByText('本会话选择')).toBeNull()
+    expect(within(modelButton).getByText('跟随全局默认')).toBeTruthy()
+    expect(within(card).queryByRole('button', { name: '恢复跟随全局' })).toBeNull()
+    expect(within(card).getByText('使用全局开关')).toBeTruthy()
     const group = within(card).getByRole('group', { name: '本会话顾问开关' })
     const onButton = within(group).getByRole('button', { name: '开' })
     const offButton = within(group).getByRole('button', { name: '关' })
-    expect(onButton.getAttribute('aria-pressed')).toBe('false')
-    expect(within(group).getByRole('button', { name: '跟随默认' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(group).getAllByRole('button')).toHaveLength(2)
+    expect(within(group).queryByRole('button', { name: '跟随默认' })).toBeNull()
+    expect(onButton.getAttribute('aria-pressed')).toBe('true')
     expect(offButton.getAttribute('aria-pressed')).toBe('false')
-    expect(document.activeElement).toBe(within(group).getByRole('button', { name: '跟随默认' }))
+    expect(card.contains(document.activeElement)).toBe(true)
 
     await act(async () => { fireEvent.click(offButton) })
-    expect(calls).toContainEqual({ endpoint: 'session/advisor-set', payload: { dshSessionId: 'chat-1', enabled: false } })
+    expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', enabled: false }])
     expect(trigger.getAttribute('data-advisor')).toBe('off')
     expect(trigger.textContent).toContain('关')
-    expect(within(card).getByRole('button', { name: '关' }).getAttribute('aria-pressed')).toBe('true')
+    const current = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(current).getByRole('button', { name: '关' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(current).getByRole('button', { name: '开' }).getAttribute('aria-pressed')).toBe('false')
+    expect(within(current).getByText('本会话开关')).toBeTruthy()
     expect(screen.getByRole('dialog', { name: '顾问' })).toBeTruthy()
-  })
 
-  it('opens the card and writes the switch on an eligible NTR conversation', async () => {
-    const { calls } = await mount(
-      { eligible: true, visible: false, enabled: false, configured: true, ntr: true },
-      {
-        ...DEFAULT_ADVISOR_SETTINGS,
-        enabled: true,
-        model: { provider: 'p', model: 'm' },
-        nativeDefaultEnabled: false,
-        showNativeControl: false,
-      },
-    )
-    const trigger = screen.getByRole('button', { name: /顾问/ })
-    fireEvent.click(trigger)
-    const card = screen.getByRole('dialog', { name: '顾问' })
-    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '开' })) })
-    expect(calls).toContainEqual({ endpoint: 'session/advisor-set', payload: { dshSessionId: 'chat-1', enabled: true } })
+    await act(async () => { fireEvent.click(within(current).getByRole('button', { name: '开' })) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', enabled: false },
+      { dshSessionId: 'chat-1', enabled: true },
+    ])
     expect(trigger.getAttribute('data-advisor')).toBe('on')
   })
 
-  it('confirms or dismisses a late suggestion once through its review id', async () => {
+  it('leaves review activity and pending confirmations out of the settings card', async () => {
     const activity = {
       id: 'event-1', reviewId: '7', sessionId: 'chat-1', at: 1, phase: 'final' as const,
       trigger: 'tool-cadence' as const, sessionKind: 'ntr' as const, outcome: 'advice' as const,
       durationMs: 12, delivery: 'pending_confirmation' as const, advice: 'Restore the range.',
+      step: 4, toolCalls: 9,
     }
-    const state = { eligible: true, visible: true, enabled: true, configured: true, recorded: true, sessionEnabled: true, sessionId: 'chat-1', ntr: true as const, activity: [activity] }
-    const { calls } = await mount(state)
-    fireEvent.click(screen.getByRole('button', { name: /顾问/ }))
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认后续修正' })) })
-    expect(calls).toContainEqual({ endpoint: 'session/advisor-settle', payload: { dshSessionId: 'chat-1', reviewId: '7', accept: true } })
-  })
-
-  it('opens the advisor settings tab from the card and closes the card', async () => {
-    await mount({ eligible: true, visible: true, enabled: true, configured: true })
-    fireEvent.click(screen.getByRole('button', { name: /顾问/ }))
-    const card = screen.getByRole('dialog', { name: '顾问' })
+    const { calls } = await mount({
+      session: session({
+        sessionId: 'chat-1',
+        ntr: true,
+        activity: [activity],
+        review: { reviewId: '8', startedAt: 1, phase: 'mid', trigger: 'step-cadence', step: 5 },
+      }),
+      settings: ON_DEFAULT,
+    })
+    const card = await openCard(screen.getByRole('button', { name: /^顾问/ }))
+    expect(within(card).queryByText('Restore the range.')).toBeNull()
+    expect(within(card).queryByRole('button', { name: '确认后续修正' })).toBeNull()
+    expect(within(card).queryByRole('button', { name: '忽略此建议' })).toBeNull()
+    expect(within(card).queryByRole('button', { name: '仅停止本次审阅' })).toBeNull()
+    expect(within(card).queryByText('审阅记录')).toBeNull()
+    expect(within(card).queryByText('待确认建议')).toBeNull()
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '顾问设置' })) })
     expect(acpSettingsDialogIsOpen()).toBe(true)
     expect(acpSettingsDialogPage()).toBe('advisor')
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(setPayloads(calls)).toEqual([])
   })
 
-  it('marks a native advisor model missing from the host catalog as stale in the card', async () => {
+  it('keeps stale hints on the root and moves fallback detail into the model pane', async () => {
     const settings: AcpAdvisorSettings = {
-      ...DEFAULT_ADVISOR_SETTINGS,
-      enabled: true,
+      ...ON_DEFAULT,
       model: { provider: 'gone', model: 'lost' },
       fallbacks: [
         { provider: 'p', model: 'm' },
         { provider: 'gone2', model: 'lost2' },
       ],
-      showNativeControl: true,
     }
-    const calls: Array<{ endpoint: string; payload: unknown }> = []
-    const { store } = makeStore(rpcWith(
-      { eligible: true, visible: true, enabled: true, configured: true },
-      calls,
+    const { calls } = await mount({
+      session: session(),
       settings,
-      [{ provider: 'p', model: 'm', name: 'Model M' }],
-    ))
-    await act(async () => {
-      await store.advisor.refresh()
-      await store.advisor.loadSession('chat-1')
+      models: [{ provider: 'p', model: 'm', name: 'Model M' }],
     })
-    render(<AdvisorControl acp={store} sessionId="chat-1" />)
-    await act(async () => {})
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /顾问/ })) })
-    const card = screen.getByRole('dialog', { name: '顾问' })
+    const trigger = screen.getByRole('button', { name: /^顾问/ })
+    const card = await openCard(trigger)
     expect(within(card).getByText(/gone \/ lost（已失效）/)).toBeTruthy()
     expect(within(card).getByText(/所选模型已失效/)).toBeTruthy()
-    expect(within(card).getByText('另有 2 个兜底（1 个已失效）')).toBeTruthy()
+    expect(within(card).queryByText(/另有 2 个兜底/)).toBeNull()
+    expect(within(card).queryByText('宿主已不再提供该模型，请重新选择。')).toBeNull()
+    expect(within(card).queryByRole('button', { name: '恢复跟随全局' })).toBeNull()
+
+    // The raw stale primary, its detail and the fallback summary live in the model pane.
+    const pane = await drillModel(card)
+    expect(within(pane).getByRole('button', { name: '返回顾问菜单' })).toBeTruthy()
+    const menu = within(pane).getByRole('menu', { name: '本会话顾问模型' })
+    expect(within(menu).getByRole('menuitemradio', { name: /gone\/lost（已失效）/ })).toBeTruthy()
+    expect(within(pane).getByText('宿主已不再提供该模型，请重新选择。')).toBeTruthy()
+    expect(within(pane).getByText('另有 2 个兜底（1 个已失效）')).toBeTruthy()
+    expect(calls.some(call => call.endpoint === 'agent/probe-models')).toBe(false)
   })
 
-  it('explains an unconfigured advisor and leads to settings without a switch', async () => {
-    const { calls } = await mount(
-      { eligible: true, visible: true, enabled: false, configured: false },
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, showNativeControl: true },
-    )
+  it('keeps the uncached-catalog hint in the model pane without marking the model stale', async () => {
+    const { calls } = await mount({
+      session: session(),
+      settings: ON_DEFAULT,
+      models: null,
+    })
+    const card = await openCard(screen.getByRole('button', { name: /^顾问/ }))
+    expect(within(card).getByText('p / m')).toBeTruthy()
+    expect(within(card).queryByText(/（已失效）/)).toBeNull()
+    expect(within(card).queryByRole('status')).toBeNull()
+    expect(within(card).queryByText(/模型目录尚未读取或读取失败/)).toBeNull()
+    const pane = await drillModel(card)
+    expect(within(pane).getByText(/模型目录尚未读取或读取失败/)).toBeTruthy()
+    expect(within(pane).queryByText(/（已失效）/)).toBeNull()
+    expect(setPayloads(calls)).toEqual([])
+  })
+
+  it('lets an unconfigured conversation enable the advisor and pick a native session model without a global model', async () => {
+    const { calls } = await mount({
+      session: session({ configured: false, enabled: false, recorded: true, sessionEnabled: false }),
+      settings: NO_MODEL_SETTINGS,
+      models: [{ provider: 'a', providerName: 'Alpha', model: 'a1', name: 'Alpha One' }],
+    })
     const trigger = screen.getByRole('button', { name: '顾问（未配置）' })
     expect(trigger.getAttribute('data-advisor')).toBe('unconfigured')
-    fireEvent.click(trigger)
-    const card = screen.getByRole('dialog', { name: '顾问' })
+    const card = await openCard(trigger)
     expect(within(card).getByText(/尚未配置顾问/)).toBeTruthy()
-    expect(within(card).queryByRole('group', { name: '本会话顾问开关' })).toBeNull()
-    expect(within(card).getByText('模型未配置')).toBeTruthy()
-    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '配置顾问' })) })
-    expect(acpSettingsDialogIsOpen()).toBe(true)
-    expect(acpSettingsDialogPage()).toBe('advisor')
-    expect(calls.some(call => call.endpoint === 'session/advisor-set')).toBe(false)
+    expect(within(card).getByText('本会话开关')).toBeTruthy()
+    const modelButton = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(modelButton).getByText('跟随全局默认')).toBeTruthy()
+    expect(within(modelButton).getByText('模型未配置', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    const group = within(card).getByRole('group', { name: '本会话顾问开关' })
+    expect(within(group).getByRole('button', { name: '关' }).getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => { fireEvent.click(within(group).getByRole('button', { name: '开' })) })
+    expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', enabled: true }])
+    expect(trigger.getAttribute('data-advisor')).toBe('unconfigured')
+
+    const pane = await drillModel(screen.getByRole('dialog', { name: '顾问' }))
+    expect(within(pane).getByRole('button', { name: '返回顾问菜单' })).toBeTruthy()
+    const menu = within(pane).getByRole('menu', { name: '本会话顾问模型' })
+    expect(within(menu).getByRole('group', { name: 'Alpha' })).toBeTruthy()
+    await act(async () => { fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Alpha One' })) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', enabled: true },
+      { dshSessionId: 'chat-1', route: { channel: 'native', model: { provider: 'a', model: 'a1' } } },
+    ])
+    expect(trigger.getAttribute('data-advisor')).toBe('on')
+    const root = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(root).queryByRole('button', { name: '返回顾问菜单' })).toBeNull()
+    const updated = within(root).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(updated).getByText('本会话选择')).toBeTruthy()
+    expect(within(updated).getByText('Alpha One', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(calls.some(call => call.endpoint === 'ui/advisor-set')).toBe(false)
+    expect(calls.some(call => call.endpoint === 'agent/probe-models')).toBe(false)
   })
 
-  it('reads 未启用 and leads to settings while the master switch is off', async () => {
-    const settings: AcpAdvisorSettings = {
-      ...DEFAULT_ADVISOR_SETTINGS,
-      enabled: false,
-      model: { provider: 'p', model: 'm' },
-      showNativeControl: true,
+  it('selects, clears and restores a native session model without closing the card or calling setSettings', async () => {
+    const { calls, sessions } = await mount({
+      session: session({ configured: false, enabled: true, recorded: true, sessionEnabled: true }),
+      settings: NO_MODEL_SETTINGS,
+      models: [
+        { provider: 'a', providerName: 'Alpha', model: 'a1', name: 'Alpha One' },
+        { provider: 'b', providerName: 'Beta', model: 'b1', name: 'Beta One' },
+      ],
+    })
+    const trigger = screen.getByRole('button', { name: '顾问（未配置）' })
+    let card = await openCard(trigger)
+    let pane = await drillModel(card)
+    const menu = within(pane).getByRole('menu', { name: '本会话顾问模型' })
+    expect(within(menu).getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['Alpha', 'Beta'])
+    expect(within(pane).queryByRole('button', { name: '恢复跟随全局' })).toBeNull()
+    await act(async () => { fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Alpha One' })) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', route: { channel: 'native', model: { provider: 'a', model: 'a1' } } },
+    ])
+    expect(trigger.getAttribute('data-advisor')).toBe('on')
+    card = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(card).queryByRole('button', { name: '返回顾问菜单' })).toBeNull()
+    let summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('Alpha One', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(card).queryByRole('button', { name: '恢复跟随全局' })).toBeNull()
+
+    // Closing and reopening keeps the selected model and lands back on the root.
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    card = await openCard(trigger)
+    summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('Alpha One', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+
+    // Model-pane-only details: restore-follow-global is a plain button plus the no-fallback note.
+    pane = await drillModel(card)
+    expect(within(pane).getByText('本会话选择不使用全局兜底模型。')).toBeTruthy()
+    expect(within(pane).getByRole('button', { name: '恢复跟随全局' })).toBeTruthy()
+    expect(within(pane).queryByRole('menuitem', { name: '恢复跟随全局' })).toBeNull()
+
+    // Clearing the session model leaves the session route explicit but unconfigured.
+    await act(async () => { fireEvent.click(within(pane).getByRole('menuitem', { name: '未选择（本会话未配置）' })) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', route: { channel: 'native', model: { provider: 'a', model: 'a1' } } },
+      { dshSessionId: 'chat-1', route: { channel: 'native' } },
+    ])
+    expect(trigger.getAttribute('data-advisor')).toBe('unconfigured')
+    card = screen.getByRole('dialog', { name: '顾问' })
+    summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('模型未配置', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(sessions.get('chat-1')?.sessionRoute).toEqual({ channel: 'native' })
+    expect(sessions.get('chat-1')?.configured).toBe(false)
+
+    // Restoring follow-global clears only the route axis.
+    pane = await drillModel(card)
+    expect(within(pane).getByRole('button', { name: '恢复跟随全局' })).toBeTruthy()
+    await act(async () => { fireEvent.click(within(pane).getByRole('button', { name: '恢复跟随全局' })) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', route: { channel: 'native', model: { provider: 'a', model: 'a1' } } },
+      { dshSessionId: 'chat-1', route: { channel: 'native' } },
+      { dshSessionId: 'chat-1', route: null },
+    ])
+    expect(Object.keys(setPayloads(calls)[2] as Record<string, unknown>)).not.toContain('enabled')
+    card = screen.getByRole('dialog', { name: '顾问' })
+    summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('跟随全局默认')).toBeTruthy()
+    expect(within(summary).getByText('模型未配置', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(card).queryByRole('button', { name: '恢复跟随全局' })).toBeNull()
+    expect(switchPressed(card, '开')).toBe(true)
+    expect(calls.some(call => call.endpoint === 'ui/advisor-set')).toBe(false)
+    expect(calls.some(call => call.endpoint === 'agent/probe-models')).toBe(false)
+  })
+
+  it('switches channel to ACP in the model pane, loads only the cached catalog, and picks an ACP agent and model', async () => {
+    const cbCatalog: AgentCatalogResult = {
+      agentId: 'cb',
+      title: 'CodeBuddy',
+      base: { id: 'cb', name: 'CodeBuddy' },
+      variants: [
+        { id: 'cb@deepseek-v3', name: 'DeepSeek V3' },
+        { id: 'cb@claude-sonnet-4', name: 'Claude Sonnet 4' },
+      ],
+      currentModel: { value: 'deepseek-v3', name: 'DeepSeek V3' },
+      probed: true,
+      updatedAt: 1,
     }
-    const { calls } = await mount(
-      { eligible: true, visible: true, enabled: true, configured: true, masterEnabled: false },
-      settings,
-    )
-    const trigger = screen.getByRole('button', { name: /顾问/ })
-    expect(trigger.getAttribute('data-advisor')).toBe('disabled')
-    expect(trigger.textContent).toContain('未启用')
-    fireEvent.click(trigger)
+    const { calls, store } = await mount({
+      session: session({ configured: false, enabled: true, recorded: true, sessionEnabled: true }),
+      settings: NO_MODEL_SETTINGS,
+      agents: [
+        { id: 'cb', title: 'CodeBuddy' } as AgentView,
+        { id: 'pi', title: 'pi' } as AgentView,
+      ],
+      catalogs: { cb: cbCatalog },
+    })
+    expect(store.getSnapshot().agents.map(agent => agent.id)).toEqual(['cb', 'pi'])
+    const trigger = screen.getByRole('button', { name: '顾问（未配置）' })
+    const card = await openCard(trigger)
+    let pane = await drillModel(card)
+    const channelGroup = within(pane).getByRole('group', { name: '本会话顾问通道' })
+    expect(within(channelGroup).getByRole('button', { name: '原生模型' }).getAttribute('aria-pressed')).toBe('true')
+    await act(async () => { fireEvent.click(within(channelGroup).getByRole('button', { name: 'ACP agent' })) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', route: { channel: 'acp' } },
+    ])
+    // Switching channel stays in the model pane with the old selection cleared.
+    pane = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(pane).getByRole('button', { name: '返回顾问菜单' })).toBeTruthy()
+    expect(within(pane).getByRole('group', { name: '本会话顾问通道' })).toBeTruthy()
+    expect(within(pane).getByRole('combobox', { name: '本会话 ACP 顾问 agent' })).toBeTruthy()
+
+    // The ACP-specific unconfigured note stays on the root.
+    const unconfiguredRoot = await backToRoot(pane)
+    expect(unconfiguredRoot.textContent).toContain('尚未配置顾问：请选择 ACP agent 与模型')
+    pane = await drillModel(unconfiguredRoot)
+    const agentSelect = within(pane).getByRole('combobox', { name: '本会话 ACP 顾问 agent' }) as HTMLSelectElement
+    expect(within(agentSelect).getByRole('option', { name: 'CodeBuddy (cb)' })).toBeTruthy()
+    await act(async () => { fireEvent.change(agentSelect, { target: { value: 'cb' } }) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', route: { channel: 'acp' } },
+      { dshSessionId: 'chat-1', route: { channel: 'acp', acp: { agentId: 'cb' } } },
+    ])
+    expect(calls).toContainEqual({ endpoint: 'agent/catalog', payload: { agentId: 'cb' } })
+    expect(calls.some(call => call.endpoint === 'agent/probe-models')).toBe(false)
+    // Changing the agent stays in the model pane.
+    expect(within(screen.getByRole('dialog', { name: '顾问' })).getByRole('button', { name: '返回顾问菜单' })).toBeTruthy()
+
+    await waitFor(() => {
+      expect(within(screen.getByRole('dialog', { name: '顾问' })).getByRole('menu', { name: '本会话 ACP 顾问模型' })).toBeTruthy()
+    })
+    const acpMenu = within(screen.getByRole('dialog', { name: '顾问' })).getByRole('menu', { name: '本会话 ACP 顾问模型' })
+    expect(within(acpMenu).getByRole('group', { name: 'CodeBuddy' })).toBeTruthy()
+    expect(within(acpMenu).getAllByRole('menuitemradio').map(row => row.textContent)).toEqual(['DeepSeek V3', 'Claude Sonnet 4'])
+    await act(async () => { fireEvent.click(within(acpMenu).getByRole('menuitemradio', { name: 'DeepSeek V3' })) })
+    // The model value is the variant choice, not the composite `agent@choice` id.
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', route: { channel: 'acp' } },
+      { dshSessionId: 'chat-1', route: { channel: 'acp', acp: { agentId: 'cb' } } },
+      { dshSessionId: 'chat-1', route: { channel: 'acp', acp: { agentId: 'cb', model: 'deepseek-v3' } } },
+    ])
+    expect(trigger.getAttribute('data-advisor')).toBe('on')
+    let root = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(root).queryByRole('button', { name: '返回顾问菜单' })).toBeNull()
+    let summary = within(root).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('ACP · CodeBuddy', { selector: '.ntr-advisor-pop-summary-channel' })).toBeTruthy()
+    expect(within(summary).getByText('DeepSeek V3', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+
+    // Clearing the model keeps the explicit ACP route and turns the session unconfigured again.
+    pane = await drillModel(root)
+    await act(async () => { fireEvent.click(within(pane).getByRole('menuitem', { name: '未选择（本会话未配置）' })) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', route: { channel: 'acp' } },
+      { dshSessionId: 'chat-1', route: { channel: 'acp', acp: { agentId: 'cb' } } },
+      { dshSessionId: 'chat-1', route: { channel: 'acp', acp: { agentId: 'cb', model: 'deepseek-v3' } } },
+      { dshSessionId: 'chat-1', route: { channel: 'acp', acp: { agentId: 'cb' } } },
+    ])
+    expect(trigger.getAttribute('data-advisor')).toBe('unconfigured')
+    root = screen.getByRole('dialog', { name: '顾问' })
+    summary = within(root).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('模型未配置', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(calls.some(call => call.endpoint === 'ui/advisor-set')).toBe(false)
+  })
+
+  it('shows ACP stale hints on the root and missing-catalog hints in the model pane without probing or spawning', async () => {
+    const staleCatalog: AgentCatalogResult = {
+      agentId: 'cb',
+      title: 'CodeBuddy',
+      base: { id: 'cb', name: 'CodeBuddy' },
+      variants: [{ id: 'cb@new-model', name: 'New Model' }],
+      currentModel: { value: 'new-model', name: 'New Model' },
+      probed: true,
+      updatedAt: 1,
+    }
+    const stale = await mount({
+      session: session({
+        sessionRoute: { channel: 'acp', acp: { agentId: 'cb', model: 'old-model' } },
+        route: { channel: 'acp', acp: { agentId: 'cb', model: 'old-model' } },
+        configured: true,
+      }),
+      settings: { ...NO_MODEL_SETTINGS, nativeDefaultEnabled: true },
+      agents: [{ id: 'cb', title: 'CodeBuddy' } as AgentView],
+      catalogs: { cb: staleCatalog },
+    })
+    const staleTrigger = screen.getByRole('button', { name: /^顾问/ })
+    expect(staleTrigger.getAttribute('data-advisor')).toBe('on')
+    const staleCard = await openCard(staleTrigger)
+    expect(within(staleCard).getByText('ACP · CodeBuddy')).toBeTruthy()
+    expect(within(staleCard).getByText(/old-model（已失效）/)).toBeTruthy()
+    expect(within(staleCard).getByText(/所选 ACP 模型已失效/)).toBeTruthy()
+    const stalePane = await drillModel(staleCard)
+    const staleMenu = within(stalePane).getByRole('menu', { name: '本会话 ACP 顾问模型' })
+    expect(within(staleMenu).getByRole('menuitemradio', { name: /old-model（已失效）/ })).toBeTruthy()
+    expect(stale.calls.some(call => call.endpoint === 'agent/probe-models')).toBe(false)
+    expect(stale.calls.some(call => call.endpoint === 'agent/catalog')).toBe(true)
+    cleanup()
+
+    const missingCatalog: AgentCatalogResult = {
+      agentId: 'cb',
+      title: 'CodeBuddy',
+      base: { id: 'cb', name: 'CodeBuddy' },
+      variants: [],
+      probed: false,
+    }
+    const missing = await mount({
+      session: session({
+        sessionRoute: { channel: 'acp', acp: { agentId: 'ghost' } },
+        route: { channel: 'acp', acp: { agentId: 'ghost' } },
+        configured: false,
+      }),
+      settings: { ...NO_MODEL_SETTINGS, nativeDefaultEnabled: true },
+      agents: [{ id: 'cb', title: 'CodeBuddy' } as AgentView],
+      catalogs: { cb: missingCatalog },
+    })
+    const missingTrigger = screen.getByRole('button', { name: /^顾问/ })
+    const missingCard = await openCard(missingTrigger)
+    expect(within(missingCard).getByText(/尚未配置顾问/)).toBeTruthy()
+    expect(within(missingCard).queryByRole('combobox', { name: '本会话 ACP 顾问 agent' })).toBeNull()
+    let pane = await drillModel(missingCard)
+    expect(within(pane).getByText('所选 ACP 顾问 agent 未在已配置列表中。')).toBeTruthy()
+    const missingAgentSelect = within(pane).getByRole('combobox', { name: '本会话 ACP 顾问 agent' }) as HTMLSelectElement
+    await act(async () => { fireEvent.change(missingAgentSelect, { target: { value: 'cb' } }) })
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: '顾问' }).textContent).toContain('宿主尚未缓存该 agent 的模型目录')
+    })
+    pane = screen.getByRole('dialog', { name: '顾问' })
+    expect(pane.textContent).toContain('只读取缓存，不会启动 agent')
+    expect(within(pane).getByRole('button', { name: '返回顾问菜单' })).toBeTruthy()
+    expect(missing.calls.some(call => call.endpoint === 'agent/probe-models')).toBe(false)
+    expect(missing.calls).toContainEqual({ endpoint: 'agent/catalog', payload: { agentId: 'cb' } })
+  })
+
+  it('restores the switch default and the route override independently through their own panes', async () => {
+    const sessionRoute: AcpAdvisorSessionRoute = { channel: 'native', model: { provider: 'p2', model: 'm2' } }
+    const { calls, sessions } = await mount({
+      session: session({
+        enabled: false,
+        recorded: true,
+        sessionEnabled: false,
+        sessionRoute,
+        route: sessionRoute,
+      }),
+      settings: ON_DEFAULT,
+      models: [
+        { provider: 'p', model: 'm', name: 'Model M' },
+        { provider: 'p2', model: 'm2', name: 'Model 2' },
+      ],
+    })
+    const trigger = screen.getByRole('button', { name: /^顾问/ })
+    expect(trigger.getAttribute('data-advisor')).toBe('off')
+    let card = await openCard(trigger)
+    let summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('Model 2', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(card).getByText('本会话开关')).toBeTruthy()
+    expect(within(card).queryByText('本会话选择不使用全局兜底模型。')).toBeNull()
+    expect(within(card).queryByRole('button', { name: '恢复默认开关' })).toBeNull()
+    const group = within(card).getByRole('group', { name: '本会话顾问开关' })
+    expect(within(group).getByRole('button', { name: '关' }).getAttribute('aria-pressed')).toBe('true')
+
+    // Restore the default switch from the mode explanation pane; the route stays explicit.
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '按需询问 · 顾问模式' })) })
+    let pane = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(pane).getByRole('button', { name: '返回顾问菜单' })).toBeTruthy()
+    expect(within(pane).getByText('按需询问：主模型需要时调用顾问，不自动介入。')).toBeTruthy()
+    expect(within(pane).queryAllByText(/本会话开关/).length).toBeGreaterThan(0)
+    const restoreDefault = within(pane).getByRole('button', { name: '恢复默认开关' })
+    expect(within(pane).queryByRole('menuitem', { name: '恢复默认开关' })).toBeNull()
+    await act(async () => { fireEvent.click(restoreDefault) })
+    expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', enabled: null }])
+    expect(Object.keys(setPayloads(calls)[0] as Record<string, unknown>)).not.toContain('route')
+    expect(sessions.get('chat-1')?.sessionRoute).toEqual(sessionRoute)
+    card = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(card).getByRole('button', { name: '本会话顾问模型' })).toBeTruthy()
+    summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('Model 2', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(card).getByText('使用全局开关')).toBeTruthy()
+    expect(within(card).getByRole('button', { name: '开' }).getAttribute('aria-pressed')).toBe('true')
+    expect(trigger.getAttribute('data-advisor')).toBe('on')
+
+    // Restore follow-global from the model pane; the switch default stays untouched.
+    pane = await drillModel(card)
+    expect(within(pane).getByText('本会话选择不使用全局兜底模型。')).toBeTruthy()
+    const restoreRoute = within(pane).getByRole('button', { name: '恢复跟随全局' })
+    expect(within(pane).queryByRole('menuitem', { name: '恢复跟随全局' })).toBeNull()
+    await act(async () => { fireEvent.click(restoreRoute) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', enabled: null },
+      { dshSessionId: 'chat-1', route: null },
+    ])
+    expect(Object.keys(setPayloads(calls)[1] as Record<string, unknown>)).not.toContain('enabled')
+    card = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(card).queryByRole('button', { name: '返回顾问菜单' })).toBeNull()
+    summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('跟随全局默认')).toBeTruthy()
+    expect(within(summary).getByText('Model M', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(card).queryByRole('button', { name: '恢复跟随全局' })).toBeNull()
+    expect(within(card).getByText('使用全局开关')).toBeTruthy()
+    expect(within(card).getByRole('button', { name: '开' }).getAttribute('aria-pressed')).toBe('true')
+    expect(sessions.get('chat-1')?.sessionRoute).toBeUndefined()
+
+    // With the switch override gone the explanation pane no longer offers a restore.
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '按需询问 · 顾问模式' })) })
+    pane = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(pane).queryByRole('button', { name: '恢复默认开关' })).toBeNull()
+    expect(within(pane).queryAllByText(/使用全局开关/).length).toBeGreaterThan(0)
+  })
+
+  it('keeps an explicit session model when global settings change, then restores follow-global', async () => {
+    const sessionRoute: AcpAdvisorSessionRoute = { channel: 'native', model: { provider: 'p2', model: 'm2' } }
+    const { calls, store, sessions } = await mount({
+      session: session({
+        enabled: true,
+        recorded: true,
+        sessionEnabled: true,
+        sessionRoute,
+        route: sessionRoute,
+      }),
+      settings: {
+        ...ON_DEFAULT,
+        model: { provider: 'p1', model: 'm1' },
+        fallbacks: [{ provider: 'p1', model: 'm1' }],
+      },
+      models: [
+        { provider: 'p1', model: 'm1', name: 'Global One' },
+        { provider: 'p2', model: 'm2', name: 'Session Two' },
+        { provider: 'p3', model: 'm3', name: 'Global Three' },
+      ],
+    })
+    const trigger = screen.getByRole('button', { name: /^顾问/ })
+    let card = await openCard(trigger)
+    let summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('Session Two', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(card).queryByText(/另有/)).toBeNull()
+
+    await act(async () => {
+      await store.advisor.setSettings({
+        model: { provider: 'p3', model: 'm3' },
+        fallbacks: [{ provider: 'p3', model: 'm3' }],
+      })
+    })
+    card = screen.getByRole('dialog', { name: '顾问' })
+    summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('Session Two', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(card).queryByText(/另有/)).toBeNull()
+    expect(sessions.get('chat-1')?.sessionRoute).toEqual(sessionRoute)
+    expect(setPayloads(calls)).toEqual([])
+    expect(calls.some(call => call.endpoint === 'ui/advisor-set')).toBe(true)
+
+    let pane = await drillModel(card)
+    await act(async () => { fireEvent.click(within(pane).getByRole('button', { name: '恢复跟随全局' })) })
+    expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', route: null }])
+    card = screen.getByRole('dialog', { name: '顾问' })
+    summary = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('跟随全局默认')).toBeTruthy()
+    expect(within(summary).getByText('Global Three', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    // Fallback detail lives in the model pane, not on the root.
+    expect(within(card).queryByText(/另有/)).toBeNull()
+    pane = await drillModel(card)
+    expect(within(pane).getByText('另有 1 个兜底')).toBeTruthy()
+    expect(within(pane).queryByText('本会话选择不使用全局兜底模型。')).toBeNull()
+  })
+
+  it('serializes a switch and a route pick per session and keeps the card open while both are in flight', async () => {
+    let release: (() => void) | undefined
+    let firstSet = true
+    const { calls, store } = await mount({
+      session: session(),
+      settings: ON_DEFAULT,
+      models: [
+        { provider: 'p', model: 'm', name: 'Model M' },
+        { provider: 'p2', model: 'm2', name: 'Model 2' },
+      ],
+      intercept: async (endpoint, _payload, next) => {
+        if (endpoint === 'session/advisor-set' && firstSet) {
+          firstSet = false
+          await new Promise<void>(resolve => { release = resolve })
+        }
+        return next()
+      },
+    })
+    const trigger = screen.getByRole('button', { name: /^顾问/ })
+    const card = await openCard(trigger)
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '关' })) })
+    expect(setPayloads(calls)).toHaveLength(1)
+    let current = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(current).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBe('true')
+    expect(within(current).getByRole('button', { name: '开' }).getAttribute('aria-disabled')).toBe('true')
+
+    // A route pick while the switch write is pending queues behind it instead of racing it.
+    const pane = await drillModel(current)
+    const menu = within(pane).getByRole('menu', { name: '本会话顾问模型' })
+    await act(async () => { fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Model 2' })) })
+    expect(setPayloads(calls)).toHaveLength(1)
+    current = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(current).getByRole('button', { name: '本会话顾问模型' })).toBeTruthy()
+    expect(within(current).queryByRole('button', { name: '返回顾问菜单' })).toBeNull()
+
+    await act(async () => { release?.() })
+    await waitFor(() => { expect(setPayloads(calls)).toHaveLength(2) })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', enabled: false },
+      { dshSessionId: 'chat-1', route: { channel: 'native', model: { provider: 'p2', model: 'm2' } } },
+    ])
+    const state = store.getSnapshot().advisorSessions['chat-1']
+    expect(state?.enabled).toBe(false)
+    expect(state?.sessionRoute).toEqual({ channel: 'native', model: { provider: 'p2', model: 'm2' } })
+    current = screen.getByRole('dialog', { name: '顾问' })
+    const summary = within(current).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('本会话选择')).toBeTruthy()
+    expect(within(summary).getByText('Model 2', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(current).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBeNull()
+    expect(trigger.getAttribute('data-advisor')).toBe('off')
+  })
+
+  it('pins a picked native model even when it matches the inherited global model', async () => {
+    const { calls, store, sessions } = await mount({
+      session: session(),
+      settings: ON_DEFAULT,
+      models: [
+        { provider: 'p', model: 'm', name: 'Model M' },
+        { provider: 'p2', model: 'm2', name: 'Model 2' },
+      ],
+    })
+    const pane = await drillModel(await openCard(screen.getByRole('button', { name: /^顾问/ })))
+    await act(async () => { fireEvent.click(within(pane).getByRole('menuitemradio', { name: 'Model M' })) })
+    const route: AcpAdvisorSessionRoute = { channel: 'native', model: { provider: 'p', model: 'm' } }
+    expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', route }])
+    expect(sessions.get('chat-1')?.sessionRoute).toEqual(route)
+    await act(async () => { await store.advisor.setSettings({ model: { provider: 'p2', model: 'm2' } }) })
+    expect(within(pane).getByText('Model M', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(pane).getByText('本会话选择')).toBeTruthy()
+    expect(sessions.get('chat-1')?.sessionRoute).toEqual(route)
+  })
+
+  it('pins a picked ACP model even when it matches the inherited global model', async () => {
+    const { calls, store, sessions } = await mount({
+      session: session(),
+      settings: { ...ON_DEFAULT, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } },
+      agents: [{ id: 'cb', title: 'CodeBuddy' } as AgentView],
+      catalogs: {
+        cb: {
+          agentId: 'cb', base: { id: 'cb', name: 'CodeBuddy' }, probed: true,
+          variants: [{ id: 'cb@m1', name: 'First Model' }, { id: 'cb@m2', name: 'Second Model' }],
+        },
+      },
+    })
+    const pane = await drillModel(await openCard(screen.getByRole('button', { name: /^顾问/ })))
+    await act(async () => { fireEvent.click(within(pane).getByRole('menuitemradio', { name: 'First Model' })) })
+    const route: AcpAdvisorSessionRoute = { channel: 'acp', acp: { agentId: 'cb', model: 'm1' } }
+    expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', route }])
+    expect(sessions.get('chat-1')?.sessionRoute).toEqual(route)
+    await act(async () => { await store.advisor.setSettings({ acp: { agentId: 'cb', model: 'm2' } }) })
+    expect(within(pane).getByText('First Model', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(sessions.get('chat-1')?.sessionRoute).toEqual(route)
+  })
+
+  it('does not leave an older failed pick error after the newest queued pick succeeds', async () => {
+    let releaseFirst: (() => void) | undefined
+    let writes = 0
+    const { calls, sessions } = await mount({
+      session: session(),
+      settings: ON_DEFAULT,
+      models: [
+        { provider: 'p', model: 'm', name: 'Model M' },
+        { provider: 'p2', model: 'm2', name: 'Model 2' },
+        { provider: 'p3', model: 'm3', name: 'Model 3' },
+      ],
+      intercept: async (endpoint, _payload, next) => {
+        if (endpoint !== 'session/advisor-set' || ++writes !== 1) return next()
+        await new Promise<void>(resolve => { releaseFirst = resolve })
+        return { ok: false, error: { code: 'persist_failed', message: 'older pick failed' } }
+      },
+    })
+    let card = await openCard(screen.getByRole('button', { name: /^顾问/ }))
+    let pane = await drillModel(card)
+    await act(async () => { fireEvent.click(within(pane).getByRole('menuitemradio', { name: 'Model 2' })) })
+    card = screen.getByRole('dialog', { name: '顾问' })
+    pane = await drillModel(card)
+    await act(async () => { fireEvent.click(within(pane).getByRole('menuitemradio', { name: 'Model 3' })) })
+    expect(setPayloads(calls)).toHaveLength(1)
+    await act(async () => { releaseFirst?.() })
+    await waitFor(() => {
+      expect(sessions.get('chat-1')?.sessionRoute).toEqual({ channel: 'native', model: { provider: 'p3', model: 'm3' } })
+    })
+    card = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(card).queryByRole('alert')).toBeNull()
+    expect(within(card).getByText('Model 3', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    expect(within(card).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('keeps the in-flight switch locked across close/reopen and pane changes, and preserves the failed write error', async () => {
+    let release: (() => void) | undefined
+    const { calls } = await mount({
+      session: session(),
+      settings: ON_DEFAULT,
+      intercept: async (endpoint, _payload, next) => {
+        if (endpoint !== 'session/advisor-set') return next()
+        await new Promise<void>(resolve => { release = resolve })
+        return { ok: false, error: { code: 'persist_failed', message: 'switch failed' } }
+      },
+    })
+    const trigger = screen.getByRole('button', { name: /^顾问/ })
+    expect(trigger.getAttribute('data-advisor')).toBe('on')
+    let card = await openCard(trigger)
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '关' })) })
+    expect(setPayloads(calls)).toHaveLength(1)
+    card = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(card).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBe('true')
+    expect(within(card).getByRole('button', { name: '开' }).getAttribute('aria-disabled')).toBe('true')
+
+    // Visiting the model pane and returning does not reset the lock.
+    let pane = await drillModel(card)
+    card = await backToRoot(pane)
+    expect(within(card).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBe('true')
+
+    // Closing and reopening the card must not reset the lock while the RPC is pending.
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    await act(async () => { fireEvent.click(trigger) })
+    card = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(card).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBe('true')
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '关' })) })
+    expect(setPayloads(calls)).toHaveLength(1)
+
+    await act(async () => { release?.() })
+    await waitFor(() => {
+      expect(within(screen.getByRole('dialog', { name: '顾问' })).getByRole('alert').textContent).toContain('switch failed')
+    })
+    expect(trigger.getAttribute('data-advisor')).toBe('on')
+    card = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(card).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBeNull()
+
+    // The failed-write error survives closing and reopening the card.
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    await act(async () => { fireEvent.click(trigger) })
+    expect(within(screen.getByRole('dialog', { name: '顾问' })).getByRole('alert').textContent).toContain('switch failed')
+  })
+
+  it('shows a failed session-route write in-card, rolls back, and succeeds on retry', async () => {
+    let failNextRoute = true
+    const { calls, sessions } = await mount({
+      session: session(),
+      settings: ON_DEFAULT,
+      models: [
+        { provider: 'p', model: 'm', name: 'Model M' },
+        { provider: 'p2', model: 'm2', name: 'Model 2' },
+      ],
+      intercept: async (endpoint, payload, next) => {
+        if (endpoint === 'session/advisor-set' && payload.route !== undefined && failNextRoute) {
+          failNextRoute = false
+          return { ok: false, error: { code: 'persist_failed', message: 'route failed' } }
+        }
+        return next()
+      },
+    })
+    const trigger = screen.getByRole('button', { name: /^顾问/ })
+    await openCard(trigger)
+    const pick = async (): Promise<void> => {
+      const current = screen.getByRole('dialog', { name: '顾问' })
+      const pane = await drillModel(current)
+      const menu = within(pane).getByRole('menu', { name: '本会话顾问模型' })
+      await act(async () => { fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Model 2' })) })
+    }
+    await pick()
+    await waitFor(() => {
+      expect(within(screen.getByRole('dialog', { name: '顾问' })).getByRole('alert').textContent).toContain('route failed')
+    })
+    expect(screen.getByRole('dialog', { name: '顾问' })).toBeTruthy()
+    expect(trigger.getAttribute('data-advisor')).toBe('on')
+    expect(sessions.get('chat-1')?.sessionRoute).toBeUndefined()
+    let summary = within(screen.getByRole('dialog', { name: '顾问' })).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summary).getByText('跟随全局默认')).toBeTruthy()
+    expect(within(summary).getByText('Model M', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+
+    await pick()
+    await waitFor(() => {
+      const root = screen.getByRole('dialog', { name: '顾问' })
+      expect(within(root).queryByRole('alert')).toBeNull()
+      summary = within(root).getByRole('button', { name: '本会话顾问模型' })
+      expect(within(summary).getByText('Model 2', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    })
+    expect(sessions.get('chat-1')?.sessionRoute).toEqual({ channel: 'native', model: { provider: 'p2', model: 'm2' } })
+    expect(setPayloads(calls)).toEqual([
+      { dshSessionId: 'chat-1', route: { channel: 'native', model: { provider: 'p2', model: 'm2' } } },
+      { dshSessionId: 'chat-1', route: { channel: 'native', model: { provider: 'p2', model: 'm2' } } },
+    ])
+  })
+
+  it('opens the advisor settings tab from the card and closes the card', async () => {
+    await mount({ session: session(), settings: ON_DEFAULT })
+    await openCard(screen.getByRole('button', { name: /^顾问/ }))
     const card = screen.getByRole('dialog', { name: '顾问' })
-    expect(within(card).getByText(/顾问总开关已关闭/)).toBeTruthy()
-    expect(within(card).queryByRole('group', { name: '本会话顾问开关' })).toBeNull()
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '顾问设置' })) })
     expect(acpSettingsDialogIsOpen()).toBe(true)
     expect(acpSettingsDialogPage()).toBe('advisor')
-    expect(calls.some(call => call.endpoint === 'session/advisor-set')).toBe(false)
-  })
-
-  it('keeps the in-flight switch locked across close/reopen and shows a failed write in-card', async () => {
-    let release: (() => void) | undefined
-    const calls: Array<{ endpoint: string; payload: unknown }> = []
-    const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, recorded: true, configured: true }
-    const settings: AcpAdvisorSettings = {
-      ...DEFAULT_ADVISOR_SETTINGS,
-      enabled: true,
-      model: { provider: 'p', model: 'm' },
-      showNativeControl: true,
-      nativeDefaultEnabled: true,
-    }
-    const { store } = makeStore(async (endpoint, payload) => {
-      calls.push({ endpoint, payload })
-      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: settings } }
-      if (endpoint === 'ui/advisor-models') return { ok: true, value: { models: [] } }
-      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
-      if (endpoint === 'session/advisor-set') {
-        await new Promise<void>(resolve => { release = resolve })
-        return { ok: false, error: { code: 'persist_failed', message: 'switch failed' } }
-      }
-      return { ok: true, value: {} }
-    })
-    await act(async () => {
-      await store.advisor.refresh()
-      await store.advisor.refreshModels()
-      await store.advisor.loadSession('chat-1')
-    })
-    render(<AdvisorControl acp={store} sessionId="chat-1" />)
-    await act(async () => {})
-    const trigger = screen.getByRole('button', { name: /顾问/ })
-    fireEvent.click(trigger)
-    const card = screen.getByRole('dialog')
-    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '关' })) })
-    expect(calls.filter(call => call.endpoint === 'session/advisor-set')).toHaveLength(1)
-    expect(within(card).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBe('true')
-    // Closing and reopening the card must not reset the lock while the RPC is pending.
-    fireEvent.click(trigger)
-    expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(trigger)
-    const reopened = screen.getByRole('dialog')
-    expect(within(reopened).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBe('true')
-    await act(async () => {
-      release?.()
-      await new Promise(resolve => setTimeout(resolve, 0))
-    })
-    expect(within(reopened).getByRole('alert').textContent).toContain('switch failed')
-    expect(trigger.getAttribute('data-advisor')).toBe('on')
-    expect(within(reopened).getByRole('button', { name: '关' }).getAttribute('aria-disabled')).toBeNull()
-  })
-
-  it('closes on Escape and outside pointers, and ignores composing Escape and inside pointers', async () => {
-    await mount({ eligible: true, visible: true, enabled: true, configured: true })
-    const trigger = screen.getByRole('button', { name: /顾问/ })
-    fireEvent.click(trigger)
-    const card = screen.getByRole('dialog')
-    fireEvent.pointerDown(card)
-    fireEvent.pointerDown(trigger)
-    fireEvent.keyDown(document, { key: 'Escape', isComposing: true })
-    expect(screen.getByRole('dialog')).toBeTruthy()
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(document.activeElement).toBe(trigger)
-    fireEvent.click(trigger)
-    fireEvent.pointerDown(document.body)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('derives visibility, configured and default state from live settings changes', async () => {
-    let settings: AcpAdvisorSettings = {
-      ...DEFAULT_ADVISOR_SETTINGS,
-      enabled: true,
-      model: { provider: 'p', model: 'm' },
-      showNativeControl: true,
-      nativeDefaultEnabled: false,
-    }
-    const sessionState: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: false, configured: true }
+    let settings: AcpAdvisorSettings = { ...OFF_DEFAULT, nativeDefaultEnabled: false }
+    const sessionState: AcpAdvisorSessionState = session({ visible: true, enabled: false, configured: true })
     const { store } = makeStore(async (endpoint, payload) => {
       if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: settings } }
       if (endpoint === 'ui/advisor-set') {
         const patch = payload as Record<string, unknown>
-        settings = { ...settings }
-        for (const key of ['showNativeControl', 'nativeDefaultEnabled', 'enabled', 'channel'] as const) {
-          if (patch[key] !== undefined) settings[key] = patch[key] as boolean & string
+        const next = structuredClone(settings) as unknown as Record<string, unknown>
+        for (const [key, value] of Object.entries(patch)) {
+          if (value === undefined) continue
+          if (value === null) delete next[key]
+          else next[key] = structuredClone(value)
         }
-        if (patch.model === null) delete settings.model
-        else if (patch.model !== undefined) settings.model = patch.model as { provider: string; model: string }
-        if (patch.acp === null) delete settings.acp
-        else if (patch.acp !== undefined) settings.acp = patch.acp as AcpAdvisorSettings['acp']
+        settings = next as unknown as AcpAdvisorSettings
         return { ok: true, value: { advisor: settings } }
       }
+      if (endpoint === 'ui/advisor-models') return { ok: true, value: { models: [] } }
       if (endpoint === 'session/advisor') return { ok: true, value: { advisor: sessionState } }
       return { ok: true, value: {} }
     })
@@ -371,133 +899,18 @@ describe('AdvisorControl card', () => {
     })
     render(<AdvisorControl acp={store} sessionId="chat-1" />)
     await act(async () => {})
-    expect(screen.getByRole('button', { name: /顾问/ }).getAttribute('data-advisor')).toBe('off')
-    // The native default switch reaches the already-loaded conversation.
+    expect(screen.getByRole('button', { name: /^顾问/ }).getAttribute('data-advisor')).toBe('off')
     await act(async () => { await store.advisor.setSettings({ nativeDefaultEnabled: true }) })
-    expect(screen.getByRole('button', { name: /顾问/ }).getAttribute('data-advisor')).toBe('on')
-    // Clearing the model turns the trigger into the unconfigured lead.
+    expect(screen.getByRole('button', { name: /^顾问/ }).getAttribute('data-advisor')).toBe('on')
     await act(async () => { await store.advisor.setSettings({ model: null }) })
     expect(screen.getByRole('button', { name: '顾问（未配置）' })).toBeTruthy()
-    // Re-configuring a model restores the state.
     await act(async () => { await store.advisor.setSettings({ model: { provider: 'p', model: 'm' } }) })
-    expect(screen.getByRole('button', { name: /顾问/ }).getAttribute('data-advisor')).toBe('on')
-    // Switching to the ACP channel with no ACP selection is unconfigured.
+    expect(screen.getByRole('button', { name: /^顾问/ }).getAttribute('data-advisor')).toBe('on')
     await act(async () => { await store.advisor.setSettings({ channel: 'acp' }) })
     expect(screen.getByRole('button', { name: '顾问（未配置）' })).toBeTruthy()
     await act(async () => { await store.advisor.setSettings({ acp: { agentId: 'cb', model: 'm1' } }) })
-    expect(screen.getByRole('button', { name: /顾问/ }).getAttribute('data-advisor')).toBe('on')
-    // Hiding the native control removes it entirely (D14: 关 = 控件完全不出现).
+    expect(screen.getByRole('button', { name: /^顾问/ }).getAttribute('data-advisor')).toBe('on')
     await act(async () => { await store.advisor.setSettings({ showNativeControl: false }) })
-    expect(screen.queryByRole('button', { name: /顾问/ })).toBeNull()
-  })
-})
-
-describe('advisorChannelSummary', () => {
-  const label = (zh: string): string => zh
-
-  it('summarizes the native channel with a loaded model name and fallback count', () => {
-    const summary = advisorChannelSummary(
-      label,
-      {
-        ...DEFAULT_ADVISOR_SETTINGS,
-        enabled: true,
-        model: { provider: 'p', model: 'm' },
-        fallbacks: [{ provider: 'p2', model: 'm2' }],
-      },
-      {
-        agents: [],
-        seatCatalogs: {},
-        advisorModels: [
-          { provider: 'p', model: 'm', name: 'Model M' },
-          { provider: 'p2', model: 'm2', name: 'Model M2' },
-        ],
-      },
-    )
-    expect(summary).toEqual({ channel: '原生模型', model: 'Model M', fallback: '另有 1 个兜底' })
-  })
-
-  it('marks a native model and fallbacks missing from a loaded catalog as stale', () => {
-    const summary = advisorChannelSummary(
-      label,
-      {
-        ...DEFAULT_ADVISOR_SETTINGS,
-        enabled: true,
-        model: { provider: 'gone', model: 'lost' },
-        fallbacks: [
-          { provider: 'p2', model: 'm2' },
-          { provider: 'gone2', model: 'lost2' },
-        ],
-      },
-      {
-        agents: [],
-        seatCatalogs: {},
-        advisorModels: [{ provider: 'p2', model: 'm2', name: 'Model M2' }],
-      },
-    )
-    expect(summary).toEqual({
-      channel: '原生模型',
-      model: 'gone / lost',
-      fallback: '另有 2 个兜底',
-      stale: true,
-      staleFallbacks: 1,
-    })
-    // An unread or incomplete catalog is no staleness evidence: the saved ref stays plain.
-    expect(advisorChannelSummary(
-      label,
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'gone', model: 'lost' } },
-      { agents: [], seatCatalogs: {}, advisorModels: undefined },
-    )).toEqual({ channel: '原生模型', model: 'gone / lost' })
-    expect(advisorChannelSummary(
-      label,
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'gone', model: 'lost' } },
-      {
-        agents: [],
-        seatCatalogs: {},
-        advisorModels: [{ provider: 'p2', model: 'm2', name: 'Model M2' }],
-        advisorModelsComplete: false,
-      },
-    )).toEqual({ channel: '原生模型', model: 'gone / lost' })
-  })
-
-  it('summarizes the ACP channel with the agent title and catalog variant name', () => {
-    const agent = { id: 'cb', title: 'CodeBuddy' } as AgentView
-    const catalog = {
-      agentId: 'cb',
-      title: 'CodeBuddy',
-      base: { id: 'cb', name: 'CodeBuddy' },
-      variants: [{ id: 'cb@m1', name: 'DeepSeek V3' }],
-      probed: true,
-      updatedAt: 1,
-    } as AgentCatalogResult
-    const summary = advisorChannelSummary(
-      label,
-      {
-        ...DEFAULT_ADVISOR_SETTINGS,
-        enabled: true,
-        channel: 'acp',
-        acp: { agentId: 'cb', model: 'm1' },
-        acpFallbacks: [{ agentId: 'cb2', model: 'm2' }],
-      },
-      { agents: [agent], seatCatalogs: { cb: catalog }, advisorModels: [] },
-    )
-    expect(summary).toEqual({ channel: 'ACP · CodeBuddy', model: 'DeepSeek V3', fallback: '另有 1 个兜底' })
-  })
-
-  it('falls back to raw IDs when catalogs are not loaded and handles partial selections', () => {
-    expect(advisorChannelSummary(
-      label,
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, model: { provider: 'p', model: 'm' } },
-      { agents: [], seatCatalogs: {}, advisorModels: undefined },
-    )).toEqual({ channel: '原生模型', model: 'p / m' })
-    expect(advisorChannelSummary(
-      label,
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } },
-      { agents: [], seatCatalogs: {}, advisorModels: [] },
-    )).toEqual({ channel: 'ACP · cb', model: 'm1' })
-    expect(advisorChannelSummary(
-      label,
-      { ...DEFAULT_ADVISOR_SETTINGS, enabled: true, channel: 'acp', acp: { agentId: 'cb' } },
-      { agents: [], seatCatalogs: {}, advisorModels: [] },
-    )).toEqual({ channel: 'ACP · cb' })
+    expect(screen.queryByRole('button', { name: /^顾问/ })).toBeNull()
   })
 })

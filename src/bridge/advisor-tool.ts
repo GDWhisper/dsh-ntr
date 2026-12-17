@@ -11,7 +11,7 @@
  */
 
 import type { AcpAdvisorSettings } from '../protocol.ts'
-import { advisorToolActive } from '../protocol.ts'
+import { advisorToolAvailable } from '../protocol.ts'
 import {
   ADVISOR_TOOL_DESCRIPTION,
   ADVISOR_TOOL_GUIDANCE,
@@ -159,7 +159,7 @@ export class AcpAdvisorToolRegistration {
     const epoch = this.epoch
     let settings: AcpAdvisorSettings | undefined
     try { settings = this.deps.settings() } catch { settings = undefined }
-    const active = settings !== undefined && advisorToolActive(settings)
+    const active = settings !== undefined && advisorToolAvailable(settings)
     const tools = this.tools()
     const agents = this.agents()
     if (tools === undefined || agents === undefined) {
@@ -281,7 +281,7 @@ export class AcpAdvisorToolRegistration {
   }
 
   private activeNow(): boolean {
-    try { return advisorToolActive(this.deps.settings()) } catch { return false }
+    try { return advisorToolAvailable(this.deps.settings()) } catch { return false }
   }
 
   private agentKey(agent: unknown): string | undefined {

@@ -1,5 +1,5 @@
 /**
- * Per-session advisor switch stored as a session plugin record (D24 / R10).
+ * Per-session advisor configuration stored as a session plugin record (D24 / R10).
  *
  * Written through `@deepseek-ai/dsh-session-store`'s `appendPluginRecord` via a
  * dynamic import — the host package is the first RUNTIME host dependency in the
@@ -12,11 +12,17 @@
 import type { Session } from '@deepseek-ai/dsh-session'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type {
+  AcpAdvisorSessionConfig,
+  AcpAdvisorSessionPatch,
+  AcpAdvisorSessionRoute,
+} from '../protocol.ts'
+import { parseAdvisorSessionRoute } from '../impl/advisor-settings.ts'
 import { pluginStateDir, stateDirExplicit } from './state-paths.ts'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
-    'plugin:dsh-ntr/advisor': { enabled: boolean | null }
+    'plugin:dsh-ntr/advisor': { enabled?: boolean | null; route?: AcpAdvisorSessionRoute | null }
   }
 }
 
@@ -48,43 +54,101 @@ function loadSessionStore(): Promise<SessionStoreModule | undefined> {
   return storePromise
 }
 
-/**
- * Read the newest `plugin:dsh-ntr/advisor` record from a live session log.
- * `undefined` means no record, an unreadable log, or a host without the API —
- * every one of which falls back to the settings-page default.
- */
-export async function readAdvisorSessionRecord(session: AdvisorRecordSessionLike | undefined): Promise<boolean | undefined> {
-  if (session === undefined || session === null) return undefined
+interface AdvisorLogPatch {
+  hasEnabled: boolean
+  enabled?: boolean | null
+  hasRoute: boolean
+  route?: AcpAdvisorSessionRoute | null
+}
+
+function cloneRoute(route: AcpAdvisorSessionRoute): AcpAdvisorSessionRoute {
+  const parsed = parseAdvisorSessionRoute(route)
+  if (parsed !== undefined) return parsed
+  return { channel: route.channel }
+}
+
+async function readAdvisorLogPatch(session: AdvisorRecordSessionLike | undefined): Promise<AdvisorLogPatch> {
+  const patch: AdvisorLogPatch = { hasEnabled: false, hasRoute: false }
+  if (session === undefined || session === null) return patch
   const store = await loadSessionStore()
-  if (typeof store?.pluginRecordOf !== 'function') return undefined
+  if (typeof store?.pluginRecordOf !== 'function') return patch
   let events: readonly unknown[]
   try {
     if (typeof session.readEvents === 'function') events = await session.readEvents()
     else if (typeof session.snapshotEvents === 'function') events = session.snapshotEvents()
     else if (Array.isArray(session.events)) events = session.events
-    else return undefined
+    else return patch
   } catch {
-    return undefined
+    return patch
   }
-  let enabled: boolean | undefined
   for (const event of events) {
     let record: { type?: unknown; data?: unknown } | undefined
     try { record = store.pluginRecordOf(event) } catch { record = undefined }
     if (record?.type !== ADVISOR_RECORD_TYPE) continue
-    const data = record.data as { enabled?: unknown } | undefined
-    if (data?.enabled === null) enabled = undefined
-    else if (typeof data?.enabled === 'boolean') enabled = data.enabled
+    const data = record.data
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) continue
+    const body = data as Record<string, unknown>
+    if (Object.prototype.hasOwnProperty.call(body, 'enabled')) {
+      if (body.enabled === null || typeof body.enabled === 'boolean') {
+        patch.hasEnabled = true
+        patch.enabled = body.enabled
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'route')) {
+      if (body.route === null) {
+        patch.hasRoute = true
+        patch.route = null
+      } else {
+        const route = parseAdvisorSessionRoute(body.route)
+        if (route !== undefined) {
+          patch.hasRoute = true
+          patch.route = route
+        }
+      }
+    }
   }
-  return enabled
+  return patch
 }
 
-/** Append one advisor switch record; `false` when the host or session cannot take it. */
-export async function appendAdvisorSessionRecord(session: unknown, enabled: boolean): Promise<boolean> {
+/**
+ * Read the newest `plugin:dsh-ntr/advisor` record from a live session log.
+ * `undefined` means no record, an unreadable log, or a host without the API —
+ * every one of which falls back to the settings-page default.
+ */
+export async function readAdvisorSessionRecord(
+  session: AdvisorRecordSessionLike | undefined,
+): Promise<AcpAdvisorSessionConfig | undefined> {
+  const log = await readAdvisorLogPatch(session)
+  const config: AcpAdvisorSessionConfig = {}
+  if (log.hasEnabled && typeof log.enabled === 'boolean') config.enabled = log.enabled
+  if (log.hasRoute && log.route !== undefined && log.route !== null) config.route = cloneRoute(log.route)
+  return config.enabled === undefined && config.route === undefined ? undefined : config
+}
+
+function cleanPatch(patch: AcpAdvisorSessionPatch): AcpAdvisorSessionPatch | undefined {
+  const out: AcpAdvisorSessionPatch = {}
+  if (patch.enabled !== undefined) out.enabled = patch.enabled
+  if (patch.route !== undefined) {
+    if (patch.route === null) {
+      out.route = null
+    } else {
+      const route = parseAdvisorSessionRoute(patch.route)
+      if (route === undefined) return undefined
+      out.route = route
+    }
+  }
+  return out.enabled === undefined && out.route === undefined ? undefined : out
+}
+
+/** Append one advisor config patch; `false` when the host or session cannot take it. */
+export async function appendAdvisorSessionRecord(session: unknown, patch: AcpAdvisorSessionPatch): Promise<boolean> {
   if (session === undefined || session === null) return false
+  const clean = cleanPatch(patch)
+  if (clean === undefined) return false
   const store = await loadSessionStore()
   if (typeof store?.appendPluginRecord !== 'function') return false
   try {
-    store.appendPluginRecord(session as Session, ADVISOR_RECORD_TYPE, { enabled })
+    store.appendPluginRecord(session as Session, ADVISOR_RECORD_TYPE, clean)
     return true
   } catch {
     return false
@@ -92,7 +156,7 @@ export async function appendAdvisorSessionRecord(session: unknown, enabled: bool
 }
 
 const ADVISOR_SESSIONS_FILE = 'advisor-sessions.json'
-const ADVISOR_SESSIONS_VERSION = 1
+const ADVISOR_SESSIONS_VERSION = 2
 
 function advisorSessionsPath(): string | undefined {
   if (!stateDirExplicit() && (process.env.VITEST !== undefined || process.env.NODE_ENV === 'test')) {
@@ -105,10 +169,30 @@ function advisorSessionsPath(): string | undefined {
   }
 }
 
-/** Read the fallback switch map; a missing or malformed file reads as empty.
- *  A `null` value is an explicit "follow the default" tombstone for a forked
- *  session, distinct from an absent key (which may inherit the parent). */
-function readStoredSwitches(): Record<string, boolean | null> {
+function parseStoredEntry(value: unknown): AcpAdvisorSessionPatch | undefined {
+  if (typeof value === 'boolean' || value === null) return { enabled: value }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const body = value as Record<string, unknown>
+  const out: AcpAdvisorSessionPatch = {}
+  if (Object.prototype.hasOwnProperty.call(body, 'enabled')) {
+    if (body.enabled === null || typeof body.enabled === 'boolean') out.enabled = body.enabled
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'route')) {
+    if (body.route === null) {
+      out.route = null
+    } else {
+      const route = parseAdvisorSessionRoute(body.route)
+      if (route !== undefined) out.route = route
+    }
+  }
+  return out.enabled === undefined && out.route === undefined ? undefined : out
+}
+
+/** Read the fallback config map; a missing or malformed file reads as empty.
+ *  Legacy boolean/null entries migrate to `{ enabled }`; an explicit `null`
+ *  axis is a "follow the default" tombstone for a forked session, distinct
+ *  from an absent key (which may inherit the parent). */
+function readStoredSessions(): Record<string, AcpAdvisorSessionPatch> {
   const path = advisorSessionsPath()
   if (path === undefined || !existsSync(path)) return {}
   try {
@@ -117,9 +201,11 @@ function readStoredSwitches(): Record<string, boolean | null> {
       ? ((parsed as { sessions?: unknown }).sessions ?? parsed)
       : undefined
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
-    const out: Record<string, boolean | null> = {}
+    const out: Record<string, AcpAdvisorSessionPatch> = {}
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-      if (key !== '' && (typeof value === 'boolean' || value === null)) out[key] = value
+      if (key === '') continue
+      const entry = parseStoredEntry(value)
+      if (entry !== undefined) out[key] = entry
     }
     return out
   } catch {
@@ -127,12 +213,28 @@ function readStoredSwitches(): Record<string, boolean | null> {
   }
 }
 
-function writeStoredSwitch(sessionId: string, enabled: boolean | null): boolean {
+function writeStoredConfig(session: unknown, sessionId: string, patch: AcpAdvisorSessionPatch): boolean {
   const path = advisorSessionsPath()
   if (path === undefined) return false
   try {
-    const sessions = readStoredSwitches()
-    sessions[sessionId] = enabled
+    const sessions = readStoredSessions()
+    const prev = sessions[sessionId] ?? {}
+    const next: AcpAdvisorSessionPatch = {
+      ...(prev.enabled === undefined ? {} : { enabled: prev.enabled }),
+      ...(prev.route === undefined ? {} : { route: prev.route }),
+    }
+    if (patch.enabled !== undefined) next.enabled = patch.enabled
+    if (patch.route !== undefined) next.route = patch.route
+    const parentId = parentSessionIdOf(session)
+    const parent = parentId !== undefined && parentId !== sessionId ? sessions[parentId] : undefined
+    const keepsTombstone = (axis: 'enabled' | 'route'): boolean => {
+      const inherited = parent?.[axis]
+      return inherited !== undefined && inherited !== null
+    }
+    if (next.enabled === null && !keepsTombstone('enabled')) delete next.enabled
+    if (next.route === null && !keepsTombstone('route')) delete next.route
+    if (next.enabled === undefined && next.route === undefined) delete sessions[sessionId]
+    else sessions[sessionId] = next
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, JSON.stringify({ version: ADVISOR_SESSIONS_VERSION, sessions }, null, 2), 'utf-8')
     return true
@@ -156,79 +258,53 @@ function parentSessionIdOf(session: unknown): string | undefined {
 }
 
 /**
- * Read the newest advisor switch for one session: the session log record
- * first, then the plugin-side fallback file. `undefined` means no record.
+ * Read one session's advisor config: per axis, the session log record first,
+ * then the plugin-side fallback file (own entry, then inherited parent entry).
  *
  * The fallback exists because `appendPluginRecord` requires the host's exact
  * Session class; a linked/installed plugin resolves its own copy of
  * `@deepseek-ai/dsh-session-store`, so a write from the plugin copy throws on
  * the host's Session instance. Reading records stays pure and works on either.
  */
-export async function readAdvisorSessionSwitch(session: unknown): Promise<boolean | undefined> {
-  const recorded = await readAdvisorSessionRecord(session as AdvisorRecordSessionLike | undefined)
-  if (recorded !== undefined) return recorded
+export async function readAdvisorSessionConfig(session: unknown): Promise<AcpAdvisorSessionConfig> {
+  const log = await readAdvisorLogPatch(session as AdvisorRecordSessionLike | undefined)
   const id = sessionIdOf(session)
-  if (id === undefined) return undefined
-  const stored = readStoredSwitches()
-  if (Object.prototype.hasOwnProperty.call(stored, id)) {
-    const own = stored[id]
-    return own === null ? undefined : own
-  }
-  const parent = parentSessionIdOf(session)
-  if (parent !== undefined && parent !== id && Object.prototype.hasOwnProperty.call(stored, parent)) {
-    const inherited = stored[parent]
-    return inherited === null ? undefined : inherited
-  }
-  return undefined
+  const stored = id === undefined ? {} : readStoredSessions()
+  const own = id === undefined ? undefined : stored[id]
+  const parentId = parentSessionIdOf(session)
+  const parent = parentId !== undefined && parentId !== id ? stored[parentId] : undefined
+  const out: AcpAdvisorSessionConfig = {}
+  const enabled = log.hasEnabled
+    ? log.enabled
+    : own !== undefined && Object.prototype.hasOwnProperty.call(own, 'enabled')
+      ? own.enabled
+      : parent !== undefined && Object.prototype.hasOwnProperty.call(parent, 'enabled')
+        ? parent.enabled
+        : undefined
+  if (typeof enabled === 'boolean') out.enabled = enabled
+  const route = log.hasRoute
+    ? log.route
+    : own !== undefined && Object.prototype.hasOwnProperty.call(own, 'route')
+      ? own.route
+      : parent !== undefined && Object.prototype.hasOwnProperty.call(parent, 'route')
+        ? parent.route
+        : undefined
+  if (route !== undefined && route !== null) out.route = cloneRoute(route)
+  return out
 }
 
 /**
- * Write one advisor switch: try the host session plugin record first, then
- * fall back to the plugin-side file when the host API refuses the cross-copy
- * Session instance (or the package is absent). `false` means neither path took.
+ * Write one advisor config patch: try the host session plugin record first,
+ * then fall back to the plugin-side file when the host API refuses the
+ * cross-copy Session instance (or the package is absent). Only patched axes
+ * are written; `null` clears one axis without touching the other. `false`
+ * means neither path took.
  */
-export async function appendAdvisorSessionSwitch(session: unknown, enabled: boolean | null): Promise<boolean> {
-  if (enabled === null) {
-    const id = sessionIdOf(session)
-    if (id === undefined) return false
-    const logRemoved = await clearAdvisorSessionRecord(session)
-    // A forked session with a stored parent switch needs an explicit tombstone:
-    // deleting its own key would make the next read inherit the parent again.
-    const parent = parentSessionIdOf(session)
-    const stored = readStoredSwitches()
-    const inheritsParent = parent !== undefined && parent !== id
-      && Object.prototype.hasOwnProperty.call(stored, parent) && stored[parent] !== null
-    const fileRemoved = inheritsParent ? writeStoredSwitch(id, null) : removeStoredSwitch(id)
-    return logRemoved || fileRemoved
-  }
-  if (await appendAdvisorSessionRecord(session, enabled)) return true
+export async function appendAdvisorSessionConfig(session: unknown, patch: AcpAdvisorSessionPatch): Promise<boolean> {
+  const clean = cleanPatch(patch)
+  if (clean === undefined) return false
+  if (await appendAdvisorSessionRecord(session, clean)) return true
   const id = sessionIdOf(session)
   if (id === undefined) return false
-  return writeStoredSwitch(id, enabled)
-}
-
-async function clearAdvisorSessionRecord(session: unknown): Promise<boolean> {
-  if (session === undefined || session === null) return false
-  const store = await loadSessionStore()
-  if (typeof store?.appendPluginRecord !== 'function') return false
-  try {
-    store.appendPluginRecord(session as Session, ADVISOR_RECORD_TYPE, { enabled: null })
-    return true
-  } catch {
-    return false
-  }
-}
-
-function removeStoredSwitch(sessionId: string): boolean {
-  const path = advisorSessionsPath()
-  if (path === undefined) return false
-  try {
-    const sessions = readStoredSwitches()
-    delete sessions[sessionId]
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, JSON.stringify({ version: ADVISOR_SESSIONS_VERSION, sessions }, null, 2), 'utf-8')
-    return true
-  } catch {
-    return false
-  }
+  return writeStoredConfig(session, id, clean)
 }

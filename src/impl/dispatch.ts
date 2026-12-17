@@ -27,7 +27,7 @@ import type { PromptContentBlock } from './image.ts'
 import {
   normalizeExposedModels, validateAgentDef, validateApprovalDeadlines, validateDelegateSettings, validateIdleReleaseMs, validateMcpServers, validatePermissionTimeoutMode, validateQuestionTimeoutMode, validateTagHalo,
 } from './validate.ts'
-import { validateAdvisorModelRef, validateAdvisorPatch } from './advisor-settings.ts'
+import { validateAdvisorModelRef, validateAdvisorPatch, validateAdvisorSessionRoute } from './advisor-settings.ts'
 
 // ---- RPC surface ----
 
@@ -985,10 +985,19 @@ export async function dispatchRpc(
       }
       case 'session/advisor-set': {
         const dshSessionId = str(body, 'dshSessionId', 256)
-        if (typeof body.enabled !== 'boolean' && body.enabled !== null) {
-          throw new AcpError('bad_payload', 'acp: enabled must be boolean or null')
+        let enabled: boolean | null | undefined
+        if (body.enabled !== undefined) {
+          if (typeof body.enabled !== 'boolean' && body.enabled !== null) {
+            throw new AcpError('bad_payload', 'acp: enabled must be boolean or null')
+          }
+          enabled = body.enabled
         }
-        return ok({ advisor: await manager.advisor?.setSession(dshSessionId, body.enabled) })
+        const route = body.route === undefined
+          ? undefined
+          : body.route === null
+            ? null
+            : validateAdvisorSessionRoute(body.route)
+        return ok({ advisor: await manager.advisor?.setSession(dshSessionId, enabled, route) })
       }
       case 'session/advisor-stop': {
         const dshSessionId = str(body, 'dshSessionId', 256)

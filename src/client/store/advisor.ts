@@ -3,7 +3,7 @@
  *
  * Lives in its own cluster so the facade stays inside its line budget: the
  * settings write (optimistic then host-authoritative), the model catalog and
- * per-model effort metadata, the per-session switch cache, and the two
+ * per-model effort metadata, the per-session configuration cache, and the two
  * transient overlay frames.
  *
  * Writes are latest-request-wins per field: both stale success snapshots and
@@ -11,19 +11,21 @@
  */
 
 import type {
+  AcpAdvisorMode,
   AcpAdvisorModelInfo,
   AcpAdvisorModelOption,
   AcpAdvisorPatch,
   AcpAdvisorResult,
   AcpAdvisorReviewPhase,
   AcpAdvisorSessionResult,
+  AcpAdvisorSessionRoute,
   AcpAdvisorSessionState,
   AcpAdvisorSettings,
   AcpAdvisorTestResult,
   AcpAdvisorTrigger,
   AcpEvent,
 } from '../../protocol.ts'
-import { DEFAULT_ADVISOR_SETTINGS, advisorModelKey } from '../../protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured, advisorModelKey, advisorSessionSettings } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
 export interface AdvisorClientHost {
@@ -118,8 +120,9 @@ interface SettingsFieldOp {
   confirmedSet: boolean
 }
 
-interface SessionSwitchOp {
+interface SessionConfigOp {
   seq: number
+  axes: readonly ('switch' | 'route')[]
   status: 'pending' | 'succeeded' | 'failed'
   optimistic?: AcpAdvisorSessionState
   previous?: AcpAdvisorSessionState
@@ -137,7 +140,7 @@ export class AdvisorService {
   private readonly sessionReadSeq = new Map<string, number>()
   private readonly sessionWriteStartedSeq = new Map<string, number>()
   private readonly settingsFields = new Map<AdvisorSettingKey, SettingsFieldOp[]>()
-  private readonly sessionOps = new Map<string, SessionSwitchOp[]>()
+  private readonly sessionOps = new Map<string, SessionConfigOp[]>()
 
   constructor(private readonly host: AdvisorClientHost) {}
 
@@ -166,6 +169,10 @@ export class AdvisorService {
     }
     if (event.type === 'advisor/notice') {
       this.applyNotice(event)
+      return true
+    }
+    if (event.type === 'advisor/session-updated') {
+      void this.loadSession(event.dshSessionId, true)
       return true
     }
     return false
@@ -252,8 +259,19 @@ export class AdvisorService {
     this.host.mutate({ advisor: next })
   }
 
-  /** Write one settings patch: optimistic first, latest request wins per field. */
   async setSettings(patch: AcpAdvisorPatch): Promise<void> {
+    try {
+      await this.saveSettings(patch)
+    } catch (error) {
+      this.host.flashError(error)
+    }
+  }
+
+  async setMode(mode: AcpAdvisorMode): Promise<void> {
+    await this.saveSettings({ mode })
+  }
+
+  private async saveSettings(patch: AcpAdvisorPatch): Promise<void> {
     const previous = normalizeAdvisor(this.host.state().advisor)
     const keys = SETTINGS_PATCH_KEYS.filter(key => patch[key] !== undefined)
     const seq = ++this.settingsSeq
@@ -301,7 +319,7 @@ export class AdvisorService {
         if (op !== undefined) op.status = 'failed'
       }
       if (keys.length > 0) this.syncSettingsFields(keys)
-      this.host.flashError(error)
+      throw error
     }
   }
 
@@ -368,32 +386,35 @@ export class AdvisorService {
 
   private applyEffectiveSession(sessionId: string): void {
     const ops = this.sessionOps.get(sessionId)
-    const current = this.host.state().advisorSessions
-    const has = Object.prototype.hasOwnProperty.call(current, sessionId)
     if (ops === undefined || ops.length === 0) return
-    let effective: AcpAdvisorSessionState | undefined
-    let resolved = false
-    for (let index = ops.length - 1; index >= 0; index -= 1) {
-      const op = ops[index]
-      if (op.status === 'failed') continue
-      if (op.status === 'succeeded') {
-        if (op.confirmed !== undefined) { effective = op.confirmed; resolved = true; break }
-        if (op.optimistic !== undefined) { effective = op.optimistic; resolved = true; break }
-        continue
-      }
-      if (op.optimistic !== undefined) { effective = op.optimistic; resolved = true; break }
-    }
-    if (!resolved) effective = ops[0].previous
-    if (effective === undefined) {
-      if (!has) return
+    const current = this.host.state().advisorSessions
+    const resolved = [...ops].reverse().find(op => op.status !== 'failed' && (op.confirmed ?? op.optimistic) !== undefined)
+    const base = current[sessionId] ?? resolved?.confirmed ?? resolved?.optimistic ?? ops[0].previous
+    if (base === undefined) {
+      if (!Object.prototype.hasOwnProperty.call(current, sessionId)) return
       const next = { ...current }
       delete next[sessionId]
       this.host.mutate({ advisorSessions: next })
       return
     }
-    this.host.mutate({
-      advisorSessions: { ...current, [sessionId]: cloneSessionState(effective) },
-    })
+    const effective = cloneSessionState(base)
+    for (const axis of ['switch', 'route'] as const) {
+      const writes = ops.filter(op => op.axes.includes(axis))
+      if (writes.length === 0) continue
+      const latest = [...writes].reverse().find(op => op.status !== 'failed' && (op.confirmed ?? op.optimistic) !== undefined)
+      const source = latest === undefined ? writes[0].previous : (latest.confirmed ?? latest.optimistic)
+      if (source === undefined) continue
+      if (axis === 'switch') {
+        effective.enabled = source.enabled
+        effective.recorded = source.recorded
+        effective.sessionEnabled = source.sessionEnabled
+      } else {
+        effective.sessionRoute = source.sessionRoute === undefined ? undefined : structuredClone(source.sessionRoute)
+        effective.route = source.route === undefined ? undefined : structuredClone(source.route)
+        effective.configured = source.configured
+      }
+    }
+    this.host.mutate({ advisorSessions: { ...current, [sessionId]: effective } })
   }
 
   private beginSessionRead(sessionId: string): void {
@@ -430,26 +451,35 @@ export class AdvisorService {
     }
   }
 
-  async setSession(sessionId: string, enabled: boolean | null): Promise<void> {
+  async setSession(sessionId: string, enabled: boolean | null | undefined, route?: AcpAdvisorSessionRoute | null): Promise<void> {
     const previousRaw = this.host.state().advisorSessions[sessionId]
     const previous = previousRaw === undefined ? undefined : cloneSessionState(previousRaw)
-    const defaultEnabled = this.host.state().advisor?.nativeDefaultEnabled ?? true
-    const optimistic = previous === undefined ? undefined : enabled === null
-      ? { ...cloneSessionState(previous), enabled: defaultEnabled, recorded: undefined, sessionEnabled: undefined }
-      : { ...cloneSessionState(previous), enabled, recorded: true, sessionEnabled: enabled }
+    const live = this.host.state().advisor
+    const optimistic = previous === undefined ? undefined : cloneSessionState(previous)
     if (optimistic !== undefined) {
-      // Mark the optimistic write as an explicit session record so the
-      // composer control (which prefers `recorded` state over the live default)
-      // flips immediately; effective state resolves latest-request-wins below.
-      this.host.mutate({
-        advisorSessions: { ...this.host.state().advisorSessions, [sessionId]: optimistic },
-      })
+      if (enabled !== undefined) {
+        optimistic.enabled = enabled ?? live?.nativeDefaultEnabled ?? DEFAULT_ADVISOR_SETTINGS.nativeDefaultEnabled
+        optimistic.recorded = enabled === null ? undefined : true
+        optimistic.sessionEnabled = enabled === null ? undefined : enabled
+      }
+      if (route !== undefined) {
+        optimistic.sessionRoute = route === null ? undefined : structuredClone(route)
+        const effective = live === undefined ? undefined : advisorSessionSettings(live, optimistic.sessionRoute)
+        optimistic.route = effective === undefined ? optimistic.sessionRoute : {
+          channel: effective.channel,
+          ...(effective.model === undefined ? {} : { model: { ...effective.model } }),
+          ...(effective.acp === undefined ? {} : { acp: { ...effective.acp } }),
+        }
+        optimistic.configured = optimistic.route !== undefined && advisorChannelConfigured(optimistic.route)
+      }
+      this.host.mutate({ advisorSessions: { ...this.host.state().advisorSessions, [sessionId]: optimistic } })
     }
     const seq = ++this.sessionSeq
     this.sessionWriteStartedSeq.set(sessionId, seq)
     const ops = this.sessionOps.get(sessionId) ?? []
-    const op: SessionSwitchOp = {
+    const op: SessionConfigOp = {
       seq,
+      axes: [...(enabled === undefined ? [] : ['switch' as const]), ...(route === undefined ? [] : ['route' as const])],
       status: 'pending',
       ...(optimistic === undefined ? {} : { optimistic: cloneSessionState(optimistic) }),
       ...(previous === undefined ? {} : { previous: cloneSessionState(previous) }),
@@ -457,7 +487,11 @@ export class AdvisorService {
     ops.push(op)
     this.sessionOps.set(sessionId, ops)
     try {
-      const result = await this.host.call<AcpAdvisorSessionResult>('session/advisor-set', { dshSessionId: sessionId, enabled })
+      const result = await this.host.call<AcpAdvisorSessionResult>('session/advisor-set', {
+        dshSessionId: sessionId,
+        ...(enabled === undefined ? {} : { enabled }),
+        ...(route === undefined ? {} : { route }),
+      })
       op.status = 'succeeded'
       if (result.advisor !== undefined) op.confirmed = cloneSessionState(result.advisor)
       this.applyEffectiveSession(sessionId)

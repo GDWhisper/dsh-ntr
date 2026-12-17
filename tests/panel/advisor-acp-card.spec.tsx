@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Advisor settings card — ACP channel (stage 2): channel switch, agent/model
- * pickers fed by `agent/catalog` variants, explicit catalog read gesture,
+ * pickers fed by cached `agent/catalog` variants (never a probe/spawn),
  * `(agent, model)` fallback pairs and the honest read-only copy.
  */
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
@@ -29,8 +29,9 @@ describe('advisor settings card — ACP channel', () => {
     await category('顾问')
     const section = screen.getByRole('region', { name: '顾问' })
 
-    // The read-only copy must not claim enforcement.
+    // The read-only copy must not claim enforcement, and the selection is a global default.
     expect(within(section).getByText(/依赖对端 agent 自律的只读约束/)).toBeTruthy()
+    expect(within(section).getByText(/全局默认，会话可在顾问卡片单独覆盖；选择一个已配置的 ACP agent/)).toBeTruthy()
     // Incomplete selection gives the gap hint.
     expect(within(section).getByText(/ACP 顾问尚未配全/)).toBeTruthy()
 
@@ -69,15 +70,19 @@ describe('advisor settings card — ACP channel', () => {
     await click(within(section).getByRole('button', { name: '移除' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ acpFallbacks: [] })
 
+    // Catalog reads are pure cache reads: nothing here probes or spawns an agent.
+    expect(payloads(fixture, 'agent/probe-models')).toEqual([])
+    expect(payloads(fixture, 'agent/catalog').length).toBeGreaterThan(0)
+
     // Switching the channel back restores the native fields.
-    const channelGroup = within(section).getByRole('group', { name: '顾问通道' })
+    const channelGroup = within(section).getByRole('group', { name: '默认顾问通道' })
     await click(within(channelGroup).getByRole('button', { name: '原生模型' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ channel: 'native' })
-    expect(within(section).getByRole('button', { name: /^顾问模型/ })).toBeTruthy()
+    expect(within(section).getByRole('button', { name: /^默认顾问模型/ })).toBeTruthy()
     expect(within(section).queryByRole('combobox', { name: 'ACP 顾问 agent' })).toBeNull()
   })
 
-  it('offers the explicit catalog-read gesture and explains an agent without a model selector', async () => {
+  it('reads only the cached catalog and never probes or spawns an agent', async () => {
     const fixed: AcpAgentDef = {
       id: 'fixed', title: 'Fixed', command: 'fixed', args: [],
       cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
@@ -89,12 +94,13 @@ describe('advisor settings card — ACP channel', () => {
     })
     await category('顾问')
     const section = screen.getByRole('region', { name: '顾问' })
-    expect(within(section).getByText(/尚未读取该 agent 的模型目录/)).toBeTruthy()
-    const readButton = within(section).getByRole('button', { name: '读取目录' })
-    await click(readButton)
-    expect(payloads(fixture, 'agent/probe-models')).toContainEqual({ agentId: 'fixed' })
-    // After probing an agent with no model option, the gap explains why it cannot serve.
-    expect(await screen.findByText(/该 agent 未发布模型选择/)).toBeTruthy()
+    expect(await within(section).findByText(/宿主尚未缓存该 agent 的模型目录/)).toBeTruthy()
+    expect(within(section).getByText(/本页只读取缓存，不会启动 agent/)).toBeTruthy()
+    // No read/refresh probe gesture exists any more; the page only asked for the cached catalog.
+    expect(within(section).queryByRole('button', { name: /读取目录|刷新目录/ })).toBeNull()
+    expect(payloads(fixture, 'agent/probe-models')).toEqual([])
+    expect(payloads(fixture, 'agent/catalog')).toContainEqual({ agentId: 'fixed' })
+    // An uncached agent without a saved model offers no model picker.
     expect(within(section).queryByRole('button', { name: /^ACP 顾问模型/ })).toBeNull()
   })
 })

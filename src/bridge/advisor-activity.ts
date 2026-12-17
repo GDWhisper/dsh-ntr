@@ -27,6 +27,9 @@ export interface AdvisorActivityInput {
   effort?: string
   cadenceCompleted?: number
   cadenceTarget?: number
+  turn?: number
+  step?: number
+  toolCalls?: number
   input?: AcpAdvisorActivity['input']
   failureReason?: string
   detail?: string
@@ -72,6 +75,9 @@ export class AdvisorActivityStore {
       ...(input.effort === undefined ? {} : { effort: input.effort }),
       ...(input.cadenceCompleted === undefined ? {} : { cadenceCompleted: input.cadenceCompleted }),
       ...(input.cadenceTarget === undefined ? {} : { cadenceTarget: input.cadenceTarget }),
+      ...(input.turn === undefined ? {} : { turn: input.turn }),
+      ...(input.step === undefined ? {} : { step: input.step }),
+      ...(input.toolCalls === undefined ? {} : { toolCalls: input.toolCalls }),
       ...(input.failureReason === undefined ? {} : { failureReason: input.failureReason }),
       ...(input.detail === undefined ? {} : { detail: input.detail }),
       ...(input.input === undefined ? {} : { input: { ...input.input } }),

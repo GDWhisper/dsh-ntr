@@ -28,6 +28,7 @@ import { AcpSettingsDialog } from './settings-dialog.tsx'
 import { SaveGuardToast } from './save-guard-toast.tsx'
 import { AdvisorReviewOverlay } from './advisor-overlay.tsx'
 import { AdvisorControl } from './advisor-control.tsx'
+import { AdvisorPanel } from './advisor-panel.tsx'
 import { SubagentDetailDialog } from './subagent-detail.tsx'
 import { PermissionDock } from './permission-dock.tsx'
 import { ElicitationDock } from './elicitation-dock.tsx'
@@ -371,6 +372,13 @@ export function apply(ctx: Context): void {
     order: 20,
     inject: (sessionId: unknown) => chatFace(sessionId),
   }, AdvisorControl as unknown as SlotComponent<any>)), 'dsh-ntr: advisor composer control')
+
+  ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+    name: 'conversation.session.header.actions',
+    id: 'acp-advisor-panel',
+    order: 25,
+    inject: (sessionId: unknown) => chatFace(sessionId),
+  }, AdvisorPanel as unknown as SlotComponent<any>)), 'dsh-ntr: advisor header panel')
 
   // The subagent panel's read-only detail. The rows live in the header's
   // `subagent-catalog` cell and this dialog on the frame overlay, so its open

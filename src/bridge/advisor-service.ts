@@ -26,12 +26,21 @@ import type {
   AcpAdvisorModelInfo,
   AcpAdvisorModelsResult,
   AcpAdvisorReviewPhase,
+  AcpAdvisorSessionConfig,
+  AcpAdvisorSessionPatch,
+  AcpAdvisorSessionRoute,
   AcpAdvisorSessionState,
   AcpAdvisorSettings,
   AcpAdvisorTestResult,
   AcpAdvisorTrigger,
 } from '../protocol.ts'
-import { advisorChannelConfigured, advisorToolActive } from '../protocol.ts'
+import {
+  advisorAvailable,
+  advisorChannelConfigured,
+  advisorSessionSettings,
+  advisorToolActive,
+  advisorToolAvailable,
+} from '../protocol.ts'
 import {
   AcpError,
   EventHub,
@@ -39,16 +48,21 @@ import {
   isAdvisorRelaySource,
 } from '../impl.ts'
 import type { AdvisorMessageLike } from '../impl.ts'
-import { appendAdvisorSessionSwitch } from './advisor-record.ts'
+import { appendAdvisorSessionConfig } from './advisor-record.ts'
 import { AdvisorSessionCache } from './advisor-session-cache.ts'
 import { AcpAdvisorAcpRunner, type AdvisorAcpPort } from './advisor-acp.ts'
 import { AcpAdvisorNativeRunner } from './advisor-native.ts'
 import { AdvisorActivityStore, type AdvisorActivityInput } from './advisor-activity.ts'
 import { AdvisorConsultSurface } from './advisor-consult.ts'
-import { advisorNoticeEvent, advisorReviewingActiveEvent } from './advisor-events.ts'
+import {
+  advisorNoticeEvent,
+  advisorReviewingActiveEvent,
+  advisorSessionUpdatedEvent,
+} from './advisor-events.ts'
 import { describeAdvisorError, toolCallAfterLastRelay } from './advisor-session-facts.ts'
 import { AdvisorNtrController } from './advisor-ntr-controller.ts'
-import { emitAdvisorWorkspaceChanged, ntrWorkspaceQuiet } from './advisor-workspace.ts'
+import { AdvisorReviewRunner, type AdvisorReviewOptions } from './advisor-review-runner.ts'
+import { emitAdvisorWorkspaceChanged } from './advisor-workspace.ts'
 import { AdvisorRpcSurface, type AdvisorActiveReviewEntry } from './advisor-rpc.ts'
 import type {
   AdviceReceipt,
@@ -56,15 +70,19 @@ import type {
   AdvisorLlmLike,
   AdvisorLlmModelInfoLike,
   AdvisorNtrPort,
+  AdvisorReviewFacts,
   AdvisorSessionLike,
   AdvisorSessionStoreLike,
   AdvisorState,
-  AttemptOutcome,
-  ReviewProgress,
   ReviewResult,
-  SkipEntry,
 } from './advisor-types.ts'
-import { syncAdvisorEpoch } from './advisor-types.ts'
+import {
+  advisorEffectiveRoute,
+  advisorRouteKey,
+  cloneAdvisorSessionRoute,
+  sameAdvisorRoute,
+  syncAdvisorEpoch,
+} from './advisor-types.ts'
 
 export type {
   AdvisorAgentLike,
@@ -103,8 +121,8 @@ export interface AcpAdvisorHost {
   now?: () => number
   newId?: () => string
   record?: {
-    read: (session: unknown) => Promise<boolean | undefined>
-    append: (session: unknown, enabled: boolean | null) => Promise<boolean>
+    read: (session: unknown) => Promise<AcpAdvisorSessionConfig | undefined>
+    append: (session: unknown, patch: AcpAdvisorSessionPatch) => Promise<boolean>
   }
   /** The per-session advisor switch changed; wake any native tool-visibility reconciliation. */
   onSessionSwitchChanged?: (session: AdvisorSessionLike) => void
@@ -120,13 +138,15 @@ function isAdvisorRelayMessage(message: unknown): boolean {
 export class AcpAdvisorService {
   private readonly states = new WeakMap<object, AdvisorState>()
   private readonly sessionCache: AdvisorSessionCache
-  private readonly activeReviews = new Map<number, AdvisorActiveReviewEntry>()
+  private readonly sessionWrites = new WeakMap<object, Promise<unknown>>()
+  private readonly activeReviews = new Map<string, AdvisorActiveReviewEntry>()
   private readonly controllers = new Set<AbortController>()
   private readonly controllerOwners = new Map<AbortController, AdvisorSessionLike>()
   private readonly activityStore = new AdvisorActivityStore()
   private readonly ntrController: AdvisorNtrController
   private readonly rpc: AdvisorRpcSurface
   private readonly consultSurface: AdvisorConsultSurface
+  private readonly reviewRunner: AdvisorReviewRunner
   private readonly hiddenSessions = new Set<string>()
   private readonly nativeRunner = new AcpAdvisorNativeRunner()
   private readonly acpRunner = new AcpAdvisorAcpRunner()
@@ -139,7 +159,7 @@ export class AcpAdvisorService {
   constructor(private readonly host: AcpAdvisorHost) {
     this.sessionCache = new AdvisorSessionCache({ read: this.host.record?.read })
     this.ntrController = new AdvisorNtrController({
-      settings: () => this.host.settings(),
+      settings: session => this.settingsForSession(session),
       getSession: dshSessionId => this.liveSession(dshSessionId),
       ntrAgent: dshSessionId => this.host.ntrAgent?.(dshSessionId),
       ...(this.host.ntr === undefined ? {} : {
@@ -148,7 +168,6 @@ export class AcpAdvisorService {
       stateFor: session => this.stateFor(session),
       isNtr: session => this.sessionCache.kindOf(session) === 'ntr',
       reviewEnabled: (session, settings) => this.proactiveEnabled(session, settings),
-      recordedSwitch: session => this.sessionCache.recorded(session),
       review: opts => this.review(opts),
       emitAdviceLog: (session, result, opts) => { this.emitAdviceLog(session, result, opts) },
       now: () => this.now(),
@@ -172,7 +191,7 @@ export class AcpAdvisorService {
       onSessionVisible: id => { this.hiddenSessions.delete(id) },
     })
     this.consultSurface = new AdvisorConsultSurface({
-      settings: () => this.host.settings(),
+      settings: session => this.settingsForSession(session),
       getLlm: () => this.host.getLlm(),
       acp: () => this.host.acp,
       sessionEnabled: (session, settings) => this.reviewEnabled(session, settings),
@@ -193,14 +212,46 @@ export class AcpAdvisorService {
         this.controllers.delete(controller)
         this.controllerOwners.delete(controller)
       },
-      recordActivity: (session, reviewId, phase, trigger, entry) => {
-        this.recordActivity(session, reviewId, phase, trigger, entry)
+      beginActiveReview: entry => { this.beginActiveReview(entry) },
+      endActiveReview: (reviewId, sessionId) => { this.endActiveReview(reviewId, sessionId) },
+      recordActivity: (session, reviewId, phase, trigger, entry, facts) => {
+        this.recordActivity(session, reviewId, phase, trigger, entry, facts)
       },
       emitLog: (log, quiet) => { this.emitLog(log, quiet) },
       ...(this.host.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: this.host.readWorkspaceDiff }),
       onSessionHidden: id => { this.hiddenSessions.add(id) },
       onSessionVisible: id => { this.hiddenSessions.delete(id) },
       emitWorkspaceChanged: (summary, candidate) => { emitAdvisorWorkspaceChanged(this.host.hub, summary, candidate) },
+    })
+    this.reviewRunner = new AdvisorReviewRunner({
+      hub: this.host.hub,
+      getLlm: () => this.host.getLlm(),
+      acp: () => this.host.acp,
+      ...(this.host.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: this.host.readWorkspaceDiff }),
+      sessionKind: session => this.sessionCache.kindOf(session),
+      nativeRunner: this.nativeRunner,
+      acpRunner: this.acpRunner,
+      now: () => this.now(),
+      nextReviewId: () => String(this.nextReviewId++),
+      trackController: (controller, session) => {
+        this.controllers.add(controller)
+        this.controllerOwners.set(controller, session)
+      },
+      untrackController: controller => {
+        this.controllers.delete(controller)
+        this.controllerOwners.delete(controller)
+      },
+      beginActiveReview: entry => { this.beginActiveReview(entry) },
+      endActiveReview: (reviewId, sessionId) => { this.endActiveReview(reviewId, sessionId) },
+      recordActivity: (session, reviewId, phase, trigger, entry, facts) => {
+        this.recordActivity(session, reviewId, phase, trigger, entry, facts)
+      },
+      emitLog: (log, quiet) => { this.emitLog(log, quiet) },
+      onSessionHidden: id => { this.hiddenSessions.add(id) },
+      onSessionVisible: id => { this.hiddenSessions.delete(id) },
+      onChainFailed: () => {
+        try { this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() }) } catch { /* ignore */ }
+      },
     })
     try { this.lastMode = this.host.settings().mode } catch { this.lastMode = undefined }
   }
@@ -299,11 +350,31 @@ export class AcpAdvisorService {
   /** Whether the on-demand tool may be used for this live root conversation. */
   async toolEligible(session: AdvisorSessionLike, kind?: 'native' | 'ntr'): Promise<boolean> {
     const settings = this.host.settings()
-    if (!advisorToolActive(settings)) return false
+    if (!advisorToolAvailable(settings)) return false
     const sessionKind = this.sessionCache.kindOf(session)
     if (sessionKind === 'none') return false
     if (kind !== undefined && sessionKind !== kind) return false
     return await this.reviewEnabled(session, settings)
+  }
+
+  async prepareSession(dshSessionId: string): Promise<void> {
+    const session = this.liveSession(dshSessionId)
+    if (session === undefined || this.sessionCache.kindOf(session) !== 'ntr') return
+    const writing = this.sessionWrites.get(session)
+    if (writing !== undefined) await writing.catch(() => undefined)
+    await this.sessionCache.record(session)
+  }
+
+  sessionToolAvailable(dshSessionId: string): boolean {
+    const session = this.liveSession(dshSessionId)
+    return session !== undefined && this.sessionCache.kindOf(session) === 'ntr'
+      && advisorToolAvailable(this.host.settings())
+  }
+
+  sessionToolActive(dshSessionId: string): boolean {
+    const session = this.liveSession(dshSessionId)
+    return session !== undefined && this.sessionCache.kindOf(session) === 'ntr'
+      && advisorToolActive(this.settingsForSession(session))
   }
 
   async sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined> {
@@ -316,47 +387,132 @@ export class AcpAdvisorService {
     phase: AcpAdvisorReviewPhase,
     trigger: AcpAdvisorTrigger,
     entry: AdvisorActivityInput,
+    facts?: AdvisorReviewFacts,
   ): void {
     const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : ''
     const sessionKind = this.sessionCache.kindOf(session) === 'ntr' ? 'ntr' : 'native'
+    const merged: AdvisorActivityInput = {
+      ...entry,
+      ...(facts?.turn === undefined ? {} : { turn: facts.turn }),
+      ...(facts?.step === undefined ? {} : { step: facts.step }),
+      ...(facts?.toolCalls === undefined ? {} : { toolCalls: facts.toolCalls }),
+    }
     this.activityStore.record(session as object, {
-      id: this.newId(), now: this.now(), reviewId, sessionId, phase, trigger, sessionKind, entry,
+      id: this.newId(), now: this.now(), reviewId, sessionId, phase, trigger, sessionKind, entry: merged,
     })
+    this.notifySessionUpdated(sessionId === '' ? undefined : sessionId)
   }
 
-  async setSession(dshSessionId: string, enabled: boolean | null): Promise<AcpAdvisorSessionState | undefined> {
+  private notifySessionUpdated(sessionId: string | undefined): void {
+    if (sessionId === undefined || sessionId === '') return
+    try { this.host.hub.broadcast(advisorSessionUpdatedEvent(sessionId)) } catch { /* ignore */ }
+  }
+
+  private beginActiveReview(entry: AdvisorActiveReviewEntry): void {
+    this.activeReviews.set(entry.reviewId, entry)
+    this.broadcastReviewing()
+    this.notifySessionUpdated(entry.sessionId)
+  }
+
+  private endActiveReview(reviewId: string, sessionId?: string): void {
+    const entry = this.activeReviews.get(reviewId)
+    this.activeReviews.delete(reviewId)
+    this.broadcastReviewing(sessionId ?? entry?.sessionId)
+    if (entry !== undefined) this.notifySessionUpdated(entry.sessionId ?? sessionId)
+  }
+
+  async setSession(
+    dshSessionId: string,
+    enabled: boolean | null | undefined,
+    route?: AcpAdvisorSessionRoute | null,
+  ): Promise<AcpAdvisorSessionState | undefined> {
     const sessions = this.host.sessions()
     if (sessions === undefined || typeof sessions.get !== 'function') return undefined
     let session: AdvisorSessionLike | undefined
     try { session = sessions.get(dshSessionId) as AdvisorSessionLike | undefined } catch { session = undefined }
     if (session === undefined || session === null) throw new AcpError('session_missing', 'acp: session is not live')
     if (this.sessionCache.kindOf(session) === 'none') throw new AcpError('advisor_unavailable', 'acp: advisor applies only to root conversations')
-    const append = this.host.record?.append ?? appendAdvisorSessionSwitch
-    const ok = await append(session, enabled)
-    if (!ok) throw new AcpError('persist_failed', 'acp: advisor session switch could not be saved')
-    this.sessionCache.setRecord(session, enabled === null ? undefined : enabled)
+    if (enabled === undefined && route === undefined) return this.sessionState(dshSessionId)
+    const target = session
+    const previous = this.sessionWrites.get(target) ?? Promise.resolve()
+    const writing = previous.catch(() => undefined).then(() => this.writeSessionConfig(target, dshSessionId, enabled, route))
+    this.sessionWrites.set(target, writing)
+    try {
+      return await writing
+    } finally {
+      if (this.sessionWrites.get(target) === writing) this.sessionWrites.delete(target)
+    }
+  }
+
+  private async writeSessionConfig(
+    session: AdvisorSessionLike,
+    dshSessionId: string,
+    enabled: boolean | null | undefined,
+    route: AcpAdvisorSessionRoute | null | undefined,
+  ): Promise<AcpAdvisorSessionState | undefined> {
+    const previous = await this.sessionCache.record(session)
+    const patch: AcpAdvisorSessionPatch = {
+      ...(enabled === undefined ? {} : { enabled }),
+      ...(route === undefined ? {} : { route: route === null ? null : cloneAdvisorSessionRoute(route) }),
+    }
+    const append = this.host.record?.append ?? appendAdvisorSessionConfig
+    const ok = await append(session, patch)
+    if (!ok) throw new AcpError('persist_failed', 'acp: advisor session config could not be saved')
+    const routeChanged = route !== undefined && !sameAdvisorRoute(previous.route, route === null ? undefined : route)
+    const next: AcpAdvisorSessionConfig = {}
+    if (previous.enabled !== undefined) next.enabled = previous.enabled
+    if (previous.route !== undefined) next.route = cloneAdvisorSessionRoute(previous.route)
+    if (enabled !== undefined) {
+      if (enabled === null) delete next.enabled
+      else next.enabled = enabled
+    }
+    if (route !== undefined) {
+      if (route === null) delete next.route
+      else next.route = cloneAdvisorSessionRoute(route)
+    }
+    this.sessionCache.setRecord(session, next)
     const settings = this.host.settings()
-    const effectiveEnabled = (enabled === null ? settings.nativeDefaultEnabled : enabled)
+    const effectiveSettings = advisorSessionSettings(settings, next.route)
+    const effectiveEnabled = advisorAvailable(settings)
+      && (next.enabled ?? settings.nativeDefaultEnabled) === true
+      && advisorChannelConfigured(effectiveSettings)
     const state = this.states.get(session as object)
     if (state !== undefined) {
-      // Turning either way is a cadence boundary: the NTR tool counter starts
-      // from zero on enablement (tools completed while off never count).
+      // Turning either way or changing the route is a cadence boundary: the
+      // NTR tool counter starts from zero (tools completed before never count).
       state.ntrTools = 0
-      if (!effectiveEnabled) {
-        this.ntrController.clearPendingForSession(session, 'advisor disabled')
-        if (state.inflight !== undefined) {
-          try { state.inflight.controller.abort() } catch { /* ignore */ }
-        }
+      if (routeChanged) {
+        state.ntrScheduled = false
+        delete state.lock
+        delete state.acpLock
+      }
+      if ((routeChanged || !effectiveEnabled) && state.inflight !== undefined) {
+        const controller = state.inflight.controller
+        state.inflight = undefined
+        try { controller.abort() } catch { /* ignore */ }
       }
     }
+    if (routeChanged) this.ntrController.clearPendingForSession(session, 'advisor route changed')
+    else if (!effectiveEnabled) this.ntrController.clearPendingForSession(session, 'advisor disabled')
     try { this.host.onSessionSwitchChanged?.(session) } catch { /* exposure sync must not fail the RPC */ }
+    this.notifySessionUpdated(dshSessionId)
     return this.sessionState(dshSessionId)
   }
 
+  private sessionEffectivelyEnabled(session: AdvisorSessionLike, global: AcpAdvisorSettings): boolean {
+    const config = this.sessionCache.recorded(session) ?? {}
+    const effective = advisorSessionSettings(global, config.route)
+    return advisorAvailable(global)
+      && (config.enabled ?? global.nativeDefaultEnabled) === true
+      && advisorChannelConfigured(effective)
+  }
+
   /**
-   * Hot settings changes reach the service through the host wiring. Turning
-   * the global switch off cancels every in-flight review; delivery checks also
-   * re-read the live switch so a late resolution can never revive advice.
+   * Hot settings changes reach the service through the host wiring. Hiding the
+   * advisor cancels every in-flight review; otherwise only conversations whose
+   * effective route stopped being enabled are cancelled. Delivery checks also
+   * re-read the live per-session route so a late resolution can never revive
+   * advice for an obsolete route.
    */
   onSettingsChanged(): void {
     let settings: AcpAdvisorSettings | undefined
@@ -376,8 +532,9 @@ export class AcpAdvisorService {
       }
       this.ntrController.clearAllPending('advisor mode changed')
     }
-    if (settings === undefined || !settings.enabled || !advisorChannelConfigured(settings)) {
-      for (const controller of this.controllers) {
+    if (settings === undefined) return
+    if (!advisorAvailable(settings)) {
+      for (const controller of [...this.controllers]) {
         const session = this.controllerOwners.get(controller)
         if (session !== undefined) {
           const state = this.states.get(session as object)
@@ -389,15 +546,14 @@ export class AcpAdvisorService {
       this.ntrController.clearAllPending('advisor disabled')
       return
     }
-    if (settings.nativeDefaultEnabled !== true) {
-      for (const [controller, session] of [...this.controllerOwners.entries()]) {
-        if (this.sessionCache.recorded(session) === true) continue
-        try { controller.abort() } catch { /* ignore */ }
-        const state = this.states.get(session as object)
-        if (state?.inflight?.controller === controller) state.inflight = undefined
-      }
-      this.ntrController.clearAllPending('advisor disabled', session => this.sessionCache.recorded(session) !== true)
+    for (const [controller, session] of [...this.controllerOwners.entries()]) {
+      if (this.sessionEffectivelyEnabled(session, settings)) continue
+      const state = this.states.get(session as object)
+      if (state?.inflight?.controller === controller) state.inflight = undefined
+      if (state !== undefined) state.ntrScheduled = false
+      try { controller.abort() } catch { /* ignore */ }
     }
+    this.ntrController.clearAllPending('advisor disabled', session => !this.sessionEffectivelyEnabled(session, settings))
   }
 
   /** Stop only the in-flight review for one conversation (never the main task). */
@@ -478,24 +634,28 @@ export class AcpAdvisorService {
           ntrState.ntrActiveTurn = turn
           ntrState.ntrLastEnd = undefined
           ntrState.ntrTools = 0
+          ntrState.ntrTurnTools = 0
         }
         return decision
       }
       if (sessionType !== 'native') return decision
       const state = this.stateFor(session)
       syncAdvisorEpoch(state, this.modeEpoch)
-      if (mode !== 'proactive') return decision
       if (state.turn !== turn) {
         state.turn = turn
-        state.lastReviewStep = 0
-        state.steeredAtStep = undefined
-        state.steerPendingClaim = false
-        state.steerClaimStep = undefined
+        state.lastStepNumber = 0
         state.excludedSteps = 0
-        state.interventionsThisTurn = 0
-        state.resetOnNextPreStep = false
+        if (mode === 'proactive') {
+          state.lastReviewStep = 0
+          state.steeredAtStep = undefined
+          state.steerPendingClaim = false
+          state.steerClaimStep = undefined
+          state.interventionsThisTurn = 0
+          state.resetOnNextPreStep = false
+        }
       }
       state.lastStepNumber = step
+      if (mode !== 'proactive') return decision
       // A steered-reply step is excluded from the cadence only when it carried
       // NO tool calls (a plain reply to the steer); a tool-calling reply is
       // ordinary work and counts (R1). The decision is made at the first
@@ -517,31 +677,42 @@ export class AcpAdvisorService {
       if (enter === null || typeof enter !== 'object' || enter.kind !== 'enter') return decision
       if (payload.signal?.aborted === true) return decision
       if (state.inflight !== undefined) return decision
-      const settings = this.host.settings()
-      if (!(await this.proactiveEnabled(session, settings))) return decision
+      const resolved = await this.proactiveSettings(session)
+      if (!resolved.enabled) return decision
+      const settings = resolved.settings
       if (!this.isWithinBudget(state, settings)) return decision
       const due = state.pendingCompaction || completed - state.lastReviewStep >= settings.reviewEverySteps
       if (!due) return decision
       const trigger: AcpAdvisorTrigger = state.pendingCompaction ? 'compaction' : 'step-cadence'
       state.pendingCompaction = false
       state.steeredAtStep = undefined
+      const routeKey = advisorRouteKey(advisorEffectiveRoute(settings))
+      const facts: AdvisorReviewFacts = {
+        ...(state.turn === undefined ? {} : { turn: state.turn }),
+        step: state.lastStepNumber - 1,
+      }
       const result = await this.review({
-        agent, session, state, kind: 'mid', signal: payload.signal, settings, trigger, delivery: 'mid-turn',
+        agent, session, state, kind: 'mid', signal: payload.signal, settings, trigger, delivery: 'mid-turn', facts,
       })
       state.lastReviewStep = completed
       if (result.kind === 'advice') {
-        // Re-check the live switch, session record and budget after the await:
-        // a switch turned off mid-review must drop the produced advice.
+        // Re-check the live switch, session route and budget after the await:
+        // a switch turned off or a route changed mid-review must drop the
+        // produced advice.
         if (this.isAborted(payload.signal)) {
           this.emitAdviceLog(session, result, { trigger, phase: 'mid', delivery: 'mid-turn', deliveryStatus: 'dropped', failureReason: 'turn aborted' })
           return decision
         }
-        const liveSettings = this.host.settings()
-        if (!liveSettings.enabled || !advisorChannelConfigured(liveSettings) || !(await this.proactiveEnabled(session, liveSettings))) {
+        const live = await this.proactiveSettings(session)
+        if (!live.enabled) {
           this.emitAdviceLog(session, result, { trigger, phase: 'mid', delivery: 'mid-turn', deliveryStatus: 'dropped', failureReason: 'advisor disabled' })
           return decision
         }
-        if (!this.isWithinBudget(state, liveSettings)) {
+        if (advisorRouteKey(advisorEffectiveRoute(live.settings)) !== routeKey) {
+          this.emitAdviceLog(session, result, { trigger, phase: 'mid', delivery: 'mid-turn', deliveryStatus: 'dropped', failureReason: 'advisor route changed' })
+          return decision
+        }
+        if (!this.isWithinBudget(state, live.settings)) {
           this.emitAdviceLog(session, result, { trigger, phase: 'mid', delivery: 'mid-turn', deliveryStatus: 'dropped', failureReason: 'intervention cap reached' })
           return decision
         }
@@ -582,8 +753,9 @@ export class AcpAdvisorService {
       }
       if (payload?.signal?.aborted === true) return
       if (state.inflight !== undefined) return
-      const settings = this.host.settings()
-      if (!(await this.proactiveEnabled(session, settings))) return
+      const resolved = await this.proactiveSettings(session)
+      if (!resolved.enabled) return
+      const settings = resolved.settings
       if (!settings.deliveryReview) return
       if (!this.isWithinBudget(state, settings)) return
       const completed = state.lastStepNumber - state.excludedSteps
@@ -592,8 +764,13 @@ export class AcpAdvisorService {
       if (!due) return
       if (state.steeredAtStep !== undefined && state.pendingCompaction !== true && !toolCallAfterLastRelay(session)) return
       const trigger: AcpAdvisorTrigger = state.pendingCompaction ? 'compaction' : 'step-cadence'
+      const routeKey = advisorRouteKey(advisorEffectiveRoute(settings))
+      const facts: AdvisorReviewFacts = {
+        ...(state.turn === undefined ? {} : { turn: state.turn }),
+        step: state.lastStepNumber,
+      }
       const result = await this.review({
-        agent, session, state, kind: 'final', signal: payload?.signal, settings, trigger, delivery: 'final-turn',
+        agent, session, state, kind: 'final', signal: payload?.signal, settings, trigger, delivery: 'final-turn', facts,
       })
       state.lastReviewStep = completed
       state.pendingCompaction = false
@@ -602,12 +779,16 @@ export class AcpAdvisorService {
           this.emitAdviceLog(session, result, { trigger, phase: 'final', delivery: 'final-turn', deliveryStatus: 'dropped', failureReason: 'turn aborted' })
           return
         }
-        const liveSettings = this.host.settings()
-        if (!liveSettings.enabled || !advisorChannelConfigured(liveSettings) || !(await this.proactiveEnabled(session, liveSettings))) {
+        const live = await this.proactiveSettings(session)
+        if (!live.enabled) {
           this.emitAdviceLog(session, result, { trigger, phase: 'final', delivery: 'final-turn', deliveryStatus: 'dropped', failureReason: 'advisor disabled' })
           return
         }
-        if (!this.isWithinBudget(state, liveSettings)) {
+        if (advisorRouteKey(advisorEffectiveRoute(live.settings)) !== routeKey) {
+          this.emitAdviceLog(session, result, { trigger, phase: 'final', delivery: 'final-turn', deliveryStatus: 'dropped', failureReason: 'advisor route changed' })
+          return
+        }
+        if (!this.isWithinBudget(state, live.settings)) {
           this.emitAdviceLog(session, result, { trigger, phase: 'final', delivery: 'final-turn', deliveryStatus: 'dropped', failureReason: 'intervention cap reached' })
           return
         }
@@ -701,6 +882,7 @@ export class AcpAdvisorService {
       const state = this.states.get(key)
       if (state === undefined) continue
       state.ntrTools = 0
+      state.ntrTurnTools = 0
       state.ntrScheduled = false
       if (state.inflight !== undefined) {
         const controller = state.inflight.controller
@@ -714,6 +896,7 @@ export class AcpAdvisorService {
       const ownerState = this.states.get(owner as object)
       if (ownerState !== undefined) {
         ownerState.ntrTools = 0
+        ownerState.ntrTurnTools = 0
         ownerState.ntrScheduled = false
         if (ownerState.inflight?.controller === controller) ownerState.inflight = undefined
       }
@@ -727,19 +910,49 @@ export class AcpAdvisorService {
     }
     if (session !== undefined) this.ntrController.clearPendingForSession(session, 'session closed')
     if (sessionId !== undefined) this.ntrController.clearPendingForSessionId(sessionId, 'session closed')
-    if (removed) this.broadcastReviewing(sessionId)
+    if (removed) {
+      this.broadcastReviewing(sessionId)
+      this.notifySessionUpdated(sessionId)
+    }
   }
 
   // ---- Eligibility / session switch --------------------------------------
 
+  private async resolveSessionSettings(
+    session: AdvisorSessionLike,
+    base: AcpAdvisorSettings,
+  ): Promise<{ settings: AcpAdvisorSettings; config: AcpAdvisorSessionConfig; enabled: boolean }> {
+    const config = await this.sessionCache.record(session)
+    const settings = advisorSessionSettings(base, config.route)
+    const enabled = advisorAvailable(base)
+      && (config.enabled ?? base.nativeDefaultEnabled) === true
+      && advisorChannelConfigured(settings)
+    return { settings, config, enabled }
+  }
+
   private async reviewEnabled(session: AdvisorSessionLike, settings: AcpAdvisorSettings = this.host.settings()): Promise<boolean> {
-    if (!settings.enabled || !advisorChannelConfigured(settings)) return false
-    const recorded = await this.sessionCache.record(session)
-    return recorded ?? settings.nativeDefaultEnabled
+    return (await this.resolveSessionSettings(session, settings)).enabled
+  }
+
+  private async proactiveSettings(
+    session: AdvisorSessionLike,
+    global?: AcpAdvisorSettings,
+  ): Promise<{ settings: AcpAdvisorSettings; enabled: boolean }> {
+    const base = global ?? this.host.settings()
+    const resolved = await this.resolveSessionSettings(session, base)
+    return { settings: resolved.settings, enabled: base.mode === 'proactive' && resolved.enabled }
   }
 
   private async proactiveEnabled(session: AdvisorSessionLike, settings: AcpAdvisorSettings = this.host.settings()): Promise<boolean> {
     return settings.mode === 'proactive' && await this.reviewEnabled(session, settings)
+  }
+
+  private settingsForSession(session?: AdvisorSessionLike): AcpAdvisorSettings {
+    const global = this.host.settings()
+    if (session === undefined) return global
+    const config = this.sessionCache.recorded(session)
+    if (config === undefined || config.route === undefined) return global
+    return advisorSessionSettings(global, config.route)
   }
 
   private isWithinBudget(state: AdvisorState, settings: AcpAdvisorSettings): boolean {
@@ -794,6 +1007,7 @@ export class AcpAdvisorService {
     const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : undefined
     const failure = opts.failureReason === undefined ? undefined : `${opts.deliveryStatus}: ${opts.failureReason}`
     this.activityStore.updateDelivery(session as object, result.meta.reviewId, opts.deliveryStatus, opts.failureReason)
+    this.notifySessionUpdated(sessionId)
     this.emitLog({
       outcome: 'advice',
       durationMs: result.meta.durationMs,
@@ -817,283 +1031,8 @@ export class AcpAdvisorService {
 
   // ---- Review orchestration ----------------------------------------------
 
-  private async review(opts: {
-    agent?: AdvisorAgentLike
-    session: AdvisorSessionLike
-    state: AdvisorState
-    kind: 'mid' | 'final'
-    signal?: AbortSignal
-    settings: AcpAdvisorSettings
-    messages?: readonly AdvisorMessageLike[]
-    trigger: AcpAdvisorTrigger
-    delivery: AcpAdvisorDeliveryTiming
-  }): Promise<ReviewResult> {
-    const { session, state, kind, signal, settings, trigger, delivery } = opts
-    if (state.inflight !== undefined) return { kind: 'none' }
-    const startedAt = this.now()
-    const controller = new AbortController()
-    state.inflight = { controller }
-    this.controllers.add(controller)
-    this.controllerOwners.set(controller, session)
-    let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      try { controller.abort() } catch { /* ignore */ }
-    }, Math.max(1, settings.timeoutMs))
-    const onTurnAbort = (): void => { try { controller.abort() } catch { /* ignore */ } }
-    signal?.addEventListener('abort', onTurnAbort, { once: true })
-    const reviewId = this.nextReviewId++
-    const reviewIdText = String(reviewId)
-    const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : undefined
-    this.activeReviews.set(reviewId, {
-      reviewId,
-      startedAt,
-      phase: kind,
-      trigger,
-      ...(sessionId === undefined ? {} : { sessionId }),
-    })
-    this.broadcastReviewing()
-    const progress: ReviewProgress = { skips: [] }
-    // The hard bound (D12): the main loop must continue at the deadline even
-    // when a channel ignores its abort signal — race the work against the
-    // abort signal and discard whatever resolves late.
-    const stoppedToken = new Promise<'stopped'>(resolve => {
-      if (controller.signal.aborted) { resolve('stopped'); return }
-      controller.signal.addEventListener('abort', () => { resolve('stopped') }, { once: true })
-    })
-    const now = (): number => this.now()
-    const emitLog = (log: AcpAdvisorCallLog, quiet: boolean): void => {
-      this.emitLog({
-        ...log,
-        trigger: log.trigger ?? trigger,
-        phase: log.phase ?? kind,
-        delivery: log.delivery ?? delivery,
-        ...(log.sessionId === undefined && sessionId !== undefined ? { sessionId } : {}),
-      }, quiet)
-    }
-    try {
-      let work: Promise<AttemptOutcome> | undefined
-      if (settings.channel === 'acp') {
-        const acp = this.host.acp
-        if (acp === undefined) {
-          const durationMs = Math.max(0, this.now() - startedAt)
-          emitLog({
-            outcome: 'model_unavailable',
-            durationMs,
-            detail: 'host ACP channel is unavailable',
-          }, true)
-          this.recordActivity(session, reviewIdText, kind, trigger, {
-            outcome: 'model_unavailable', durationMs, detail: 'host ACP channel is unavailable',
-          })
-          this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() })
-          return { kind: 'none' }
-        }
-        // R13 visibility is only informative when nothing else could have
-        // written the workspace. During an NTR turn the reviewed agent keeps
-        // running while the advisor reviews, so its own writes must not be
-        // reported as the advisor's; a quiet window (no turn/tool/user-input
-        // progress since the attempt began) still reports.
-        const ntrGuard = this.sessionCache.kindOf(session) === 'ntr'
-          ? {
-            tools: state.ntrTools ?? 0,
-            epoch: state.ntrUserEpoch ?? 0,
-            lastEndTurn: state.ntrLastEnd?.turn,
-            lastEndKind: state.ntrLastEnd?.kind,
-          }
-          : undefined
-        work = this.acpRunner.execute({
-          acp,
-          session,
-          state,
-          kind,
-          settings,
-          controller,
-          ...(signal === undefined ? {} : { signal }),
-          startedAt,
-          progress,
-          now,
-          emitLog,
-          ...(this.host.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: this.host.readWorkspaceDiff }),
-          ...(opts.messages === undefined ? {} : { messages: opts.messages }),
-          onSessionHidden: id => { this.hiddenSessions.add(id) },
-          onSessionVisible: id => { this.hiddenSessions.delete(id) },
-          onWorkspaceChanged: (summary, candidate) => {
-            if (ntrGuard !== undefined && !ntrWorkspaceQuiet(state, ntrGuard)) return
-            emitAdvisorWorkspaceChanged(this.host.hub, summary, candidate)
-          },
-        })
-      } else {
-        const llm = this.host.getLlm()
-        if (llm === undefined || typeof llm.stream !== 'function') {
-          const durationMs = Math.max(0, this.now() - startedAt)
-          emitLog({
-            outcome: 'model_unavailable',
-            durationMs,
-            detail: 'host LLM service is unavailable',
-          }, true)
-          this.recordActivity(session, reviewIdText, kind, trigger, {
-            outcome: 'model_unavailable', durationMs, detail: 'host LLM service is unavailable',
-          })
-          this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() })
-          return { kind: 'none' }
-        }
-        work = this.nativeRunner.execute({
-          llm,
-          session,
-          state,
-          kind,
-          settings,
-          controller,
-          ...(signal === undefined ? {} : { signal }),
-          startedAt,
-          progress,
-          now,
-          emitLog,
-          ...(this.host.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: this.host.readWorkspaceDiff }),
-          ...(opts.messages === undefined ? {} : { messages: opts.messages }),
-        })
-      }
-      void work.catch(() => undefined)
-      const raced = await Promise.race([
-        work.then(
-          result => ({ tag: 'result' as const, result }),
-          () => ({ tag: 'result' as const, result: { kind: 'cancelled' } as AttemptOutcome }),
-        ),
-        stoppedToken.then(() => ({ tag: 'stopped' as const })),
-      ])
-      if (raced.tag === 'stopped' || raced.result.kind === 'stopped') {
-        if (timedOut) {
-          this.flushSkips(progress.skips, startedAt, emitLog)
-          const durationMs = Math.max(0, this.now() - startedAt)
-          emitLog({
-            outcome: 'timed_out',
-            durationMs,
-            ...(progress.lastModel === undefined ? {} : { provider: progress.lastModel.provider, model: progress.lastModel.model }),
-          }, false)
-          this.recordActivity(session, reviewIdText, kind, trigger, {
-            outcome: 'timed_out',
-            durationMs,
-            ...(progress.lastModel === undefined ? {} : { provider: progress.lastModel.provider, model: progress.lastModel.model }),
-          })
-        }
-        return { kind: 'none' }
-      }
-      const result = raced.result
-      if (result.kind === 'success') {
-        if (result.advice === undefined) {
-          const meta: AdviceReceipt = {
-            ...(result.meta ?? {
-              provider: progress.lastModel?.provider ?? '',
-              model: progress.lastModel?.model ?? '',
-              durationMs: Math.max(0, this.now() - startedAt),
-            }),
-            reviewId: reviewIdText,
-          }
-          this.recordActivity(session, reviewIdText, kind, trigger, {
-            outcome: 'no_concerns',
-            durationMs: meta.durationMs,
-            ...(meta.provider === '' ? {} : { provider: meta.provider }),
-            ...(meta.model === '' ? {} : { model: meta.model }),
-            ...(meta.inputTokens === undefined ? {} : { inputTokens: meta.inputTokens }),
-            ...(meta.outputTokens === undefined ? {} : { outputTokens: meta.outputTokens }),
-            ...(meta.cacheReadTokens === undefined ? {} : { cacheReadTokens: meta.cacheReadTokens }),
-            ...(meta.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: meta.cacheWriteTokens }),
-            ...(meta.effort === undefined ? {} : { effort: meta.effort }),
-            ...(meta.input === undefined ? {} : { input: meta.input }),
-          })
-          return { kind: 'none' }
-        }
-        const meta: AdviceReceipt = {
-          ...(result.meta ?? {
-            provider: progress.lastModel?.provider ?? '',
-            model: progress.lastModel?.model ?? '',
-            durationMs: Math.max(0, this.now() - startedAt),
-          }),
-          reviewId: reviewIdText,
-        }
-        this.recordActivity(session, reviewIdText, kind, trigger, {
-          outcome: 'advice',
-          durationMs: meta.durationMs,
-          ...(meta.provider === '' ? {} : { provider: meta.provider }),
-          ...(meta.model === '' ? {} : { model: meta.model }),
-          ...(meta.inputTokens === undefined ? {} : { inputTokens: meta.inputTokens }),
-          ...(meta.outputTokens === undefined ? {} : { outputTokens: meta.outputTokens }),
-          ...(meta.cacheReadTokens === undefined ? {} : { cacheReadTokens: meta.cacheReadTokens }),
-          ...(meta.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: meta.cacheWriteTokens }),
-          advice: result.advice,
-          delivery: 'produced',
-          ...(meta.effort === undefined ? {} : { effort: meta.effort }),
-          ...(meta.input === undefined ? {} : { input: meta.input }),
-        })
-        return { kind: 'advice', text: result.advice, meta }
-      }
-      if (result.kind === 'full_failure') {
-        if (result.outcome === 'protocol_error') {
-          // Strict verdict / protocol errors: fail open, leave a perceptible
-          // trace, never inject and never auto-retry another candidate.
-          this.flushSkips(progress.skips, startedAt, emitLog)
-          const durationMs = Math.max(0, this.now() - startedAt)
-          const detail = result.detail ?? 'advisor answer failed the structured verdict protocol'
-          emitLog({
-            outcome: 'protocol_error',
-            durationMs,
-            ...(result.lastModel === undefined ? {} : { provider: result.lastModel.provider, model: result.lastModel.model }),
-            detail,
-          }, false)
-          this.recordActivity(session, reviewIdText, kind, trigger, {
-            outcome: 'protocol_error',
-            durationMs,
-            ...(result.lastModel === undefined ? {} : { provider: result.lastModel.provider, model: result.lastModel.model }),
-            detail,
-          })
-          return { kind: 'none' }
-        }
-        // Full-chain failure (D18 / R5): ONE quiet log + the overlay notice;
-        // buffered per-model skip lines are NOT emitted (no unread dot).
-        const durationMs = Math.max(0, this.now() - startedAt)
-        const detail = result.detail ?? 'all advisor candidate models failed'
-        emitLog({
-          outcome: result.outcome,
-          durationMs,
-          ...(result.lastModel === undefined ? {} : { provider: result.lastModel.provider, model: result.lastModel.model }),
-          detail,
-        }, true)
-        this.recordActivity(session, reviewIdText, kind, trigger, {
-          outcome: result.outcome,
-          durationMs,
-          ...(result.lastModel === undefined ? {} : { provider: result.lastModel.provider, model: result.lastModel.model }),
-          detail,
-        })
-        this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() })
-        return { kind: 'none' }
-      }
-      return { kind: 'none' }
-    } finally {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onTurnAbort)
-      this.controllers.delete(controller)
-      this.controllerOwners.delete(controller)
-      if (state.inflight?.controller === controller) state.inflight = undefined
-      this.activeReviews.delete(reviewId)
-      this.broadcastReviewing(sessionId)
-    }
-  }
-
-  private flushSkips(
-    skips: SkipEntry[],
-    startedAt: number,
-    emitLog: (log: AcpAdvisorCallLog, quiet: boolean) => void = (log, quiet) => { this.emitLog(log, quiet) },
-  ): void {
-    for (const skip of skips) {
-      emitLog({
-        outcome: skip.outcome,
-        durationMs: Math.max(0, this.now() - startedAt),
-        provider: skip.candidate.provider,
-        model: skip.candidate.model,
-        detail: `skipped: ${skip.reason}`,
-      }, false)
-    }
-    skips.length = 0
+  private async review(opts: AdvisorReviewOptions): Promise<ReviewResult> {
+    return this.reviewRunner.run(opts)
   }
 
   private broadcastReviewing(endedSessionId?: string): void {

@@ -10,11 +10,20 @@ import {
   AcpAdvisorReviewPhase,
   AcpAdvisorSettings,
   AcpAdvisorTrigger,
+  advisorAvailable,
   advisorChannelConfigured,
 } from '../protocol.ts'
 import { buildAdvisorRelayMessage } from '../impl.ts'
 import type { AdvisorMessageLike } from '../impl.ts'
-import type { AdviceReceipt, AdvisorAgentLike, AdvisorSessionLike, AdvisorState, ReviewResult } from './advisor-types.ts'
+import type {
+  AdviceReceipt,
+  AdvisorAgentLike,
+  AdvisorReviewFacts,
+  AdvisorSessionLike,
+  AdvisorState,
+  ReviewResult,
+} from './advisor-types.ts'
+import { advisorEffectiveRoute, advisorRouteKey } from './advisor-types.ts'
 
 interface PendingNtrAdvice {
   key: string
@@ -28,14 +37,13 @@ interface PendingNtrAdvice {
 }
 
 export interface AdvisorNtrControllerDeps {
-  settings(): AcpAdvisorSettings
+  settings(session?: AdvisorSessionLike): AcpAdvisorSettings
   getSession(dshSessionId: string): AdvisorSessionLike | undefined
   ntrAgent(dshSessionId: string): AdvisorAgentLike | undefined
   ntrMessages?(dshSessionId: string, base: readonly AdvisorMessageLike[]): readonly AdvisorMessageLike[]
   stateFor(session: AdvisorSessionLike): AdvisorState
   isNtr(session: AdvisorSessionLike): boolean
   reviewEnabled(session: AdvisorSessionLike, settings?: AcpAdvisorSettings): Promise<boolean>
-  recordedSwitch(session: AdvisorSessionLike): boolean | undefined
   review(opts: {
     session: AdvisorSessionLike
     state: AdvisorState
@@ -44,6 +52,7 @@ export interface AdvisorNtrControllerDeps {
     messages?: readonly AdvisorMessageLike[]
     trigger: AcpAdvisorTrigger
     delivery: AcpAdvisorDeliveryTiming
+    facts?: AdvisorReviewFacts
   }): Promise<ReviewResult>
   emitAdviceLog(
     session: AdvisorSessionLike,
@@ -73,6 +82,7 @@ export class AdvisorNtrController {
     const session = this.deps.getSession(dshSessionId)
     if (session === undefined || !this.deps.isNtr(session)) return
     const state = this.deps.stateFor(session)
+    state.ntrTurnTools = (state.ntrTurnTools ?? 0) + 1
     // Count only while the global switch AND this conversation are actually
     // enabled. Tool completions while off are never spent on the next cadence.
     void this.noteToolCompleted(session, state)
@@ -81,13 +91,12 @@ export class AdvisorNtrController {
   private async noteToolCompleted(session: AdvisorSessionLike, state: AdvisorState): Promise<void> {
     try {
       const initial = this.deps.settings()
-      if (!initial.enabled || !advisorChannelConfigured(initial)) return
+      if (!advisorAvailable(initial) || initial.mode !== 'proactive') return
       if (!(await this.deps.reviewEnabled(session, initial))) return
       // Re-read the switches AFTER the awaited record load: a switch turned
       // off during the await must not spend this tool completion.
-      const live = this.deps.settings()
-      if (!live.enabled || !advisorChannelConfigured(live)) return
-      if ((this.deps.recordedSwitch(session) ?? live.nativeDefaultEnabled) !== true) return
+      const live = this.deps.settings(session)
+      if (!advisorAvailable(live) || live.mode !== 'proactive' || !advisorChannelConfigured(live)) return
       if (!this.deps.isNtr(session)) return
       state.ntrTools = (state.ntrTools ?? 0) + 1
       if (state.ntrScheduled === true || state.inflight !== undefined) return
@@ -100,18 +109,25 @@ export class AdvisorNtrController {
     let ran = false
     try {
       if (state.inflight !== undefined) return
-      const settings = this.deps.settings()
-      if (!settings.enabled || !advisorChannelConfigured(settings)) return
+      const initial = this.deps.settings()
+      if (!advisorAvailable(initial) || initial.mode !== 'proactive') return
+      if ((state.ntrTools ?? 0) < initial.reviewEveryToolCalls) return
+      if (!(await this.deps.reviewEnabled(session, initial))) return
+      const live = this.deps.settings(session)
+      if (!advisorAvailable(live) || live.mode !== 'proactive') return
+      if (!(await this.deps.reviewEnabled(session, live))) return
+      const settings = this.deps.settings(session)
+      if (!advisorAvailable(settings) || settings.mode !== 'proactive' || !advisorChannelConfigured(settings)) return
       if ((state.ntrTools ?? 0) < settings.reviewEveryToolCalls) return
       if (!this.maxInterventions(state, settings)) return
-      if (!(await this.deps.reviewEnabled(session, settings))) return
-      const live = this.deps.settings()
-      if (!live.enabled || !advisorChannelConfigured(live)) return
-      if ((this.deps.recordedSwitch(session) ?? live.nativeDefaultEnabled) !== true) return
-      if ((state.ntrTools ?? 0) < live.reviewEveryToolCalls) return
       if (state.inflight !== undefined) return
       const reviewTurn = state.ntrActiveTurn
       const userEpoch = state.ntrUserEpoch ?? 0
+      const routeKey = advisorRouteKey(advisorEffectiveRoute(settings))
+      const facts: AdvisorReviewFacts = {
+        ...(reviewTurn === undefined ? {} : { turn: reviewTurn }),
+        toolCalls: state.ntrTurnTools ?? 0,
+      }
       const base = this.derivedMessages(session)
       const dshSessionId = typeof session.id === 'string' && session.id !== '' ? session.id : undefined
       const messages = dshSessionId === undefined || this.deps.ntrMessages === undefined
@@ -119,10 +135,10 @@ export class AdvisorNtrController {
         : this.deps.ntrMessages(dshSessionId, base)
       ran = true
       const result = await this.deps.review({
-        session, state, kind: 'mid', settings, messages, trigger: 'tool-cadence', delivery: 'mid-turn',
+        session, state, kind: 'mid', settings, messages, trigger: 'tool-cadence', delivery: 'mid-turn', facts,
       })
       if (result.kind !== 'advice') return
-      await this.deliverAdvice(session, state, result, reviewTurn, userEpoch)
+      await this.deliverAdvice(session, state, result, reviewTurn, userEpoch, routeKey)
     } catch {
       // A review must never break a turn.
     } finally {
@@ -161,6 +177,7 @@ export class AdvisorNtrController {
       state.ntrActiveTurn = turn
       state.ntrLastEnd = undefined
       state.ntrTools = 0
+      state.ntrTurnTools = 0
     }
     return true
   }
@@ -247,6 +264,7 @@ export class AdvisorNtrController {
     result: { text: string; meta: AdviceReceipt },
     reviewTurn: number | undefined,
     userEpoch: number,
+    routeKey: string,
   ): Promise<void> {
     const trigger: AcpAdvisorTrigger = 'tool-cadence'
     const initialTiming: AcpAdvisorDeliveryTiming = reviewTurn !== undefined && state.ntrActiveTurn === reviewTurn
@@ -257,8 +275,9 @@ export class AdvisorNtrController {
         trigger, phase: timing === 'mid-turn' ? 'mid' : 'final', delivery: timing, deliveryStatus: 'dropped', failureReason: reason,
       })
     }
-    const live = this.deps.settings()
-    if (!live.enabled || !advisorChannelConfigured(live)) { drop('advisor disabled'); return }
+    const live = this.deps.settings(session)
+    if (!advisorAvailable(live) || live.mode !== 'proactive' || !advisorChannelConfigured(live)) { drop('advisor disabled'); return }
+    if (advisorRouteKey(advisorEffectiveRoute(live)) !== routeKey) { drop('advisor route changed'); return }
     const dshSessionId = typeof session.id === 'string' && session.id !== '' ? session.id : undefined
     if (dshSessionId === undefined) {
       this.deps.emitAdviceLog(session, result, {
@@ -269,8 +288,12 @@ export class AdvisorNtrController {
     if (this.deps.getSession(dshSessionId) === undefined) { drop('session closed'); return }
     if (!(await this.deps.reviewEnabled(session, live))) { drop('advisor disabled'); return }
     if (this.deps.getSession(dshSessionId) === undefined) { drop('session closed'); return }
+    const current = this.deps.settings(session)
+    if (!advisorAvailable(current) || current.mode !== 'proactive' || !advisorChannelConfigured(current)) { drop('advisor disabled'); return }
+    if (advisorRouteKey(advisorEffectiveRoute(current)) !== routeKey) { drop('advisor route changed'); return }
+    if (!(await this.deps.reviewEnabled(session, current))) { drop('advisor disabled'); return }
     if ((state.ntrUserEpoch ?? 0) !== userEpoch) { drop('superseded by user input'); return }
-    if (state.interventionsThisTurn >= live.maxInterventions) { drop('intervention cap reached'); return }
+    if (state.interventionsThisTurn >= current.maxInterventions) { drop('intervention cap reached'); return }
     const agent = this.deps.ntrAgent(dshSessionId)
     if (agent === undefined) {
       this.deps.emitAdviceLog(session, result, {
@@ -369,8 +392,17 @@ export class AdvisorNtrController {
       })
       return
     }
-    const live = this.deps.settings()
-    if (!live.enabled || !advisorChannelConfigured(live) || !(await this.deps.reviewEnabled(pending.session, live))) {
+    const live = this.deps.settings(pending.session)
+    if (!advisorAvailable(live) || live.mode !== 'proactive' || !advisorChannelConfigured(live)
+      || !(await this.deps.reviewEnabled(pending.session, live))) {
+      this.deps.emitAdviceLog(pending.session, pending.result, {
+        trigger: 'tool-cadence', phase: 'final', delivery: 'final-turn', deliveryStatus: 'dropped', failureReason: 'advisor disabled',
+      })
+      return
+    }
+    const current = this.deps.settings(pending.session)
+    if (!advisorAvailable(current) || current.mode !== 'proactive' || !advisorChannelConfigured(current)
+      || !(await this.deps.reviewEnabled(pending.session, current))) {
       this.deps.emitAdviceLog(pending.session, pending.result, {
         trigger: 'tool-cadence', phase: 'final', delivery: 'final-turn', deliveryStatus: 'dropped', failureReason: 'advisor disabled',
       })
@@ -388,7 +420,7 @@ export class AdvisorNtrController {
       })
       return
     }
-    if (pending.state.interventionsThisTurn >= live.maxInterventions) {
+    if (pending.state.interventionsThisTurn >= current.maxInterventions) {
       this.deps.emitAdviceLog(pending.session, pending.result, {
         trigger: 'tool-cadence', phase: 'final', delivery: 'final-turn', deliveryStatus: 'dropped', failureReason: 'intervention cap reached',
       })
@@ -409,6 +441,7 @@ export class AdvisorNtrController {
   onUserInput(session: AdvisorSessionLike): void {
     const state = this.deps.stateFor(session)
     state.ntrTools = 0
+    state.ntrTurnTools = 0
     state.interventionsThisTurn = 0
     state.ntrUserEpoch = (state.ntrUserEpoch ?? 0) + 1
     state.ntrLastEnd = undefined
@@ -432,6 +465,7 @@ export class AdvisorNtrController {
       }
       state.ntrActiveTurn = turn
       state.ntrTools = 0
+      state.ntrTurnTools = 0
       state.ntrLastEnd = undefined
       this.clearPendingForSession(session, 'new turn started')
       return

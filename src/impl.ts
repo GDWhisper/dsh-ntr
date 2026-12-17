@@ -256,6 +256,7 @@ export {
   validateAdvisorAcpRef,
   validateAdvisorModelRef,
   validateAdvisorPatch,
+  validateAdvisorSessionRoute,
 } from './impl/advisor-settings.ts'
 
 export type { AdvisorAccess, AdvisorRelayMessage, AdvisorReviewKind, AdvisorRunKind, AdvisorToolFailure } from './impl/advisor-prompt.ts'

@@ -1,12 +1,14 @@
 /**
  * Per-session advisor facts shared by the service and its helpers: the root
- * session kind (native / NTR / ineligible) and the cached per-session switch
+ * session kind (native / NTR / ineligible) and the cached per-session config
  * record. Kept out of `advisor-service.ts` so its trigger core stays within the
  * file-size budget.
  */
 
+import type { AcpAdvisorSessionConfig } from '../protocol.ts'
+import { parseAdvisorSessionRoute } from '../impl/advisor-settings.ts'
 import { sessionAgentPreset } from '../impl.ts'
-import { readAdvisorSessionSwitch } from './advisor-record.ts'
+import { readAdvisorSessionConfig } from './advisor-record.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
 import type { AdvisorSessionLike } from './advisor-types.ts'
 
@@ -14,12 +16,22 @@ export type AdvisorSessionKind = 'native' | 'ntr' | 'none'
 
 interface RecordCacheEntry {
   loaded: boolean
-  value?: boolean
-  loading?: Promise<boolean | undefined>
+  value?: AcpAdvisorSessionConfig
+  loading?: Promise<AcpAdvisorSessionConfig>
 }
 
 export interface AdvisorSessionCacheHost {
-  read?(session: unknown): Promise<boolean | undefined>
+  read?(session: unknown): Promise<AcpAdvisorSessionConfig | undefined>
+}
+
+function normalizeConfig(value: unknown): AcpAdvisorSessionConfig {
+  const out: AcpAdvisorSessionConfig = {}
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return out
+  const body = value as { enabled?: unknown; route?: unknown }
+  if (typeof body.enabled === 'boolean') out.enabled = body.enabled
+  const route = parseAdvisorSessionRoute(body.route)
+  if (route !== undefined) out.route = route
+  return out
 }
 
 export class AdvisorSessionCache {
@@ -54,38 +66,39 @@ export class AdvisorSessionCache {
     this.kinds.delete(session)
   }
 
-  /** Persisted session switch (cached per session). */
-  record(session: AdvisorSessionLike): Promise<boolean | undefined> {
+  /** Persisted session config (cached per session). */
+  record(session: AdvisorSessionLike): Promise<AcpAdvisorSessionConfig> {
     const key = session as object
     let entry = this.records.get(key)
     if (entry === undefined) {
       entry = { loaded: false }
       this.records.set(key, entry)
     }
-    if (entry.loaded) return Promise.resolve(entry.value)
+    if (entry.loaded) return Promise.resolve(entry.value ?? {})
     if (entry.loading === undefined) {
-      const read = this.host.read ?? readAdvisorSessionSwitch
+      const read = this.host.read ?? readAdvisorSessionConfig
       const current = entry
       current.loading = Promise.resolve()
         .then(() => read(session))
         .catch(() => undefined)
         .then(value => {
-          current.value = value
+          const config = normalizeConfig(value)
+          current.value = config
           current.loaded = true
           current.loading = undefined
-          return value
+          return config
         })
     }
-    return entry.loading ?? Promise.resolve(entry.value)
+    return entry.loading ?? Promise.resolve(entry.value ?? {})
   }
 
-  recorded(session: AdvisorSessionLike): boolean | undefined {
+  recorded(session: AdvisorSessionLike): AcpAdvisorSessionConfig | undefined {
     const entry = this.records.get(session as object)
-    return entry !== undefined && entry.loaded ? entry.value : undefined
+    return entry !== undefined && entry.loaded ? (entry.value ?? {}) : undefined
   }
 
-  /** Seed the cache after a successful switch write (`undefined` = follow default). */
-  setRecord(session: AdvisorSessionLike, value: boolean | undefined): void {
-    this.records.set(session as object, value === undefined ? { loaded: true } : { loaded: true, value })
+  /** Seed the cache after a successful config write (`{}` = follow defaults). */
+  setRecord(session: AdvisorSessionLike, value: AcpAdvisorSessionConfig | undefined): void {
+    this.records.set(session as object, { loaded: true, value: normalizeConfig(value) })
   }
 }

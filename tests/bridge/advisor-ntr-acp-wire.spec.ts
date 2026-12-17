@@ -166,7 +166,7 @@ function mountAdvisor(harness: ContinuableHarness, settings: AcpAdvisorSettings)
       const agents = get('agents') as { get?(id: string): unknown } | undefined
       return agents?.get?.(dshSessionId) as AdvisorAgentLike | undefined
     },
-    record: { read: async () => undefined, append: async () => true },
+    record: { read: async () => ({}), append: async () => true },
     readWorkspaceDiff: async () => undefined,
     acp,
   }
@@ -201,6 +201,7 @@ describe('NTR × ACP advisor wiring (real host loop + shared mock ACP process)',
     const settings: AcpAdvisorSettings = {
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       channel: 'acp',
       acp: { agentId: 'mock', model: 'm1' },
@@ -208,6 +209,7 @@ describe('NTR × ACP advisor wiring (real host loop + shared mock ACP process)',
       deliveryReview: false,
       timeoutMs: 10_000,
     }
+    await harness.manager.setAdvisorSettings(settings)
     mountAdvisor(harness, settings)
 
     harness.root.followup(createUserMessage({

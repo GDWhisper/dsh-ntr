@@ -10,6 +10,7 @@ import { DEFAULT_ADVISOR_SETTINGS } from '../../src/protocol.ts'
 const base: AcpAdvisorSettings = {
   ...DEFAULT_ADVISOR_SETTINGS,
   enabled: true,
+  nativeDefaultEnabled: true,
   model: { provider: 'p', model: 'm' },
 }
 
@@ -118,6 +119,120 @@ describe('advisor store service', () => {
     expect(store.getSnapshot().advisor?.acpFallbacks).toEqual([{ agentId: 'cb2', model: 'm2' }])
     await store.advisor.setSettings({ acp: null })
     expect(store.getSnapshot().advisor?.acp).toBeUndefined()
+  })
+
+  it('refreshes only the changed conversation from an advisor activity event', async () => {
+    const states: Record<string, AcpAdvisorSessionState> = {
+      first: { eligible: true, visible: true, enabled: true, configured: true },
+      second: { eligible: true, visible: true, enabled: false, configured: true },
+    }
+    const { store, calls, apply } = makeStore(async (endpoint, payload) => {
+      const id = (payload as { dshSessionId?: string } | undefined)?.dshSessionId
+      return { ok: true, value: endpoint === 'session/advisor' ? { advisor: states[id ?? ''] } : {} }
+    })
+    await store.advisor.loadSession('first')
+    await store.advisor.loadSession('second')
+    states.first = { ...states.first, review: { reviewId: 'r1', startedAt: 10, phase: 'consult', trigger: 'tool-request', step: 4 } }
+    await apply({ type: 'advisor/session-updated', dshSessionId: 'first' })
+    await expect.poll(() => store.getSnapshot().advisorSessions.first?.review?.step).toBe(4)
+    expect(store.getSnapshot().advisorSessions.second?.review).toBeUndefined()
+    expect(calls.filter(call => call.endpoint === 'session/advisor' && (call.payload as { dshSessionId: string }).dshSessionId === 'first')).toHaveLength(2)
+  })
+
+  it('writes a conversation route without changing its switch or global selection', async () => {
+    const route = { channel: 'native' as const, model: { provider: 'other', model: 'chosen' } }
+    const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, recorded: true, sessionEnabled: true, configured: true }
+    const { store, calls } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: base } }
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'session/advisor-set') return { ok: true, value: { advisor: { ...state, sessionRoute: (payload as { route: unknown }).route, route } } }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.loadSession('chat-1')
+    await store.advisor.setSession('chat-1', undefined, route)
+    expect(calls.find(call => call.endpoint === 'session/advisor-set')?.payload).toEqual({ dshSessionId: 'chat-1', route })
+    expect(store.getSnapshot().advisorSessions['chat-1']).toMatchObject({ enabled: true, sessionEnabled: true, sessionRoute: route, route })
+    expect(store.getSnapshot().advisor).toEqual(base)
+  })
+
+  it('restores only the model default and preserves the explicit conversation switch', async () => {
+    const route = { channel: 'acp' as const, acp: { agentId: 'agent', model: 'chosen' } }
+    const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, recorded: true, sessionEnabled: true, configured: true, sessionRoute: route, route }
+    const { store } = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: base } }
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.loadSession('chat-1')
+    await store.advisor.setSession('chat-1', undefined, null)
+    expect(store.getSnapshot().advisorSessions['chat-1']).toMatchObject({ enabled: true, recorded: true, sessionEnabled: true, route: { channel: 'native', model: base.model }, configured: true })
+    expect(store.getSnapshot().advisorSessions['chat-1']?.sessionRoute).toBeUndefined()
+  })
+
+  it('keeps independent route and switch writes when their responses arrive out of order', async () => {
+    const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: false, configured: true }
+    const route = { channel: 'native' as const, model: { provider: 'other', model: 'chosen' } }
+    const releases: Array<(value: { ok: true; value: unknown }) => void> = []
+    const { store } = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: base } }
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'session/advisor-set') return await new Promise(resolve => { releases.push(resolve) })
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.loadSession('chat-1')
+    const picking = store.advisor.setSession('chat-1', undefined, route)
+    const enabling = store.advisor.setSession('chat-1', true)
+    releases[1]({ ok: true, value: { advisor: { ...state, enabled: true, recorded: true, sessionEnabled: true } } })
+    await enabling
+    releases[0]({ ok: true, value: { advisor: { ...state, sessionRoute: route, route } } })
+    await picking
+    expect(store.getSnapshot().advisorSessions['chat-1']).toMatchObject({ enabled: true, sessionEnabled: true, sessionRoute: route, route })
+  })
+
+  it('rolls back a failed route write without rolling back a newer successful switch', async () => {
+    const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: false, configured: true, route: { channel: 'native', model: base.model } }
+    let failRoute!: (value: { ok: false; error: { code: string; message: string } }) => void
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: base } }
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'session/advisor-set' && (payload as { route?: unknown }).route !== undefined) return await new Promise(resolve => { failRoute = resolve })
+      if (endpoint === 'session/advisor-set') return { ok: true, value: { advisor: { ...state, enabled: true, recorded: true, sessionEnabled: true } } }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.loadSession('chat-1')
+    const picking = store.advisor.setSession('chat-1', undefined, { channel: 'acp', acp: { agentId: 'a', model: 'b' } })
+    const rejected = expect(picking).rejects.toMatchObject({ message: 'disk full' })
+    await store.advisor.setSession('chat-1', true)
+    failRoute({ ok: false, error: { code: 'persist_failed', message: 'disk full' } })
+    await rejected
+    expect(store.getSnapshot().advisorSessions['chat-1']).toMatchObject({ enabled: true, sessionEnabled: true, route: state.route })
+    expect(store.getSnapshot().advisorSessions['chat-1']?.sessionRoute).toBeUndefined()
+  })
+
+  it('preserves a newer review snapshot when a route write rolls back', async () => {
+    let state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, configured: true, route: { channel: 'native', model: base.model } }
+    let rejectWrite!: (value: { ok: false; error: { code: string; message: string } }) => void
+    const { store } = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: base } }
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'session/advisor-set') return await new Promise(resolve => { rejectWrite = resolve })
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.loadSession('chat-1')
+    const writing = store.advisor.setSession('chat-1', undefined, { channel: 'acp' })
+    const rejected = expect(writing).rejects.toMatchObject({ message: 'disk full' })
+    state = { ...state, review: { reviewId: 'latest', startedAt: 20, phase: 'mid', trigger: 'step-cadence', step: 10 } }
+    await store.advisor.loadSession('chat-1', true)
+    rejectWrite({ ok: false, error: { code: 'persist_failed', message: 'disk full' } })
+    await rejected
+    expect(store.getSnapshot().advisorSessions['chat-1']?.review?.reviewId).toBe('latest')
+    expect(store.getSnapshot().advisorSessions['chat-1']?.sessionRoute).toBeUndefined()
+    expect(store.getSnapshot().advisorSessions['chat-1']?.route).toEqual(state.route)
   })
 
   it('caches per-session state and writes the session switch through session/advisor-set', async () => {

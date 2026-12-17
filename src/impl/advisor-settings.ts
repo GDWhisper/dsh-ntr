@@ -15,6 +15,7 @@ import type {
   AcpAdvisorMode,
   AcpAdvisorModelRef,
   AcpAdvisorPatch,
+  AcpAdvisorSessionRoute,
   AcpAdvisorSettings,
 } from '../protocol.ts'
 import {
@@ -220,6 +221,59 @@ export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_pay
     patch.maxInterventions = value
   }
   return patch
+}
+
+/** Validate one per-session route selection; returns a trimmed copy without empty halves. */
+export function validateAdvisorSessionRoute(
+  raw: unknown,
+  field = 'advisor.route',
+  code: 'bad_config' | 'bad_payload' = 'bad_payload',
+): AcpAdvisorSessionRoute {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AcpError(code, `acp: ${field} must be an object with channel`)
+  }
+  const body = raw as Record<string, unknown>
+  if (typeof body.channel !== 'string' || !(ADVISOR_CHANNELS as readonly string[]).includes(body.channel)) {
+    throw new AcpError(code, `acp: ${field}.channel must be native or acp`)
+  }
+  const route: AcpAdvisorSessionRoute = { channel: body.channel as AcpAdvisorChannel }
+  if (body.model !== undefined && body.model !== null) {
+    route.model = validateAdvisorModelRef(body.model, `${field}.model`, code)
+  }
+  if (body.acp !== undefined && body.acp !== null) {
+    if (typeof body.acp !== 'object' || Array.isArray(body.acp)) {
+      throw new AcpError(code, `acp: ${field}.acp must be an object with agentId and/or model`)
+    }
+    const acpBody = body.acp as { agentId?: unknown; model?: unknown }
+    const acp: NonNullable<AcpAdvisorSessionRoute['acp']> = {}
+    if (acpBody.agentId !== undefined) acp.agentId = advisorPart(acpBody.agentId, `${field}.acp.agentId`, code)
+    if (acpBody.model !== undefined) acp.model = advisorPart(acpBody.model, `${field}.acp.model`, code)
+    if (acp.agentId !== undefined || acp.model !== undefined) route.acp = acp
+  }
+  return route
+}
+
+/** Tolerant route parser for persisted records: drops only the invalid field. */
+export function parseAdvisorSessionRoute(raw: unknown): AcpAdvisorSessionRoute | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const body = raw as Record<string, unknown>
+  if (typeof body.channel !== 'string' || !(ADVISOR_CHANNELS as readonly string[]).includes(body.channel)) return undefined
+  const route: AcpAdvisorSessionRoute = { channel: body.channel as AcpAdvisorChannel }
+  try {
+    route.model = validateAdvisorModelRef(body.model, 'advisor.route.model', 'bad_config')
+  } catch { /* drop */ }
+  if (body.acp !== null && typeof body.acp === 'object' && !Array.isArray(body.acp)) {
+    const acpBody = body.acp as { agentId?: unknown; model?: unknown }
+    const acp: NonNullable<AcpAdvisorSessionRoute['acp']> = {}
+    if (typeof acpBody.agentId === 'string' && acpBody.agentId.trim() !== '' && acpBody.agentId.length <= MODEL_PART_MAX) {
+      acp.agentId = acpBody.agentId.trim()
+    }
+    if (typeof acpBody.model === 'string' && acpBody.model.trim() !== '' && acpBody.model.length <= MODEL_PART_MAX) {
+      acp.model = acpBody.model.trim()
+    }
+    if (acp.agentId !== undefined || acp.model !== undefined) route.acp = acp
+  }
+  return route
 }
 
 /**

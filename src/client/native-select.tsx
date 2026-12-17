@@ -437,7 +437,7 @@ export function handleNativeMenuKey(event: ReactKeyboardEvent<HTMLElement>): voi
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
   const root = event.currentTarget
   const items = Array.from(root.querySelectorAll<HTMLElement>(
-    'button[role="menuitem"]:not(:disabled), button[role="menuitemradio"]:not(:disabled), button[role="menuitemcheckbox"]:not(:disabled)',
+    'button[role^="menuitem"]:not(:disabled)',
   ))
   if (items.length === 0) return
   event.preventDefault()

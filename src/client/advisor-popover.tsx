@@ -1,29 +1,42 @@
-/**
- * The advisor card opened from the composer's advisor control.
- *
- * It is the conversation-side face of the advisor switch: the per-session
- * On/Off, the channel/model currently configured, and the way into the advisor
- * settings page. The card is NOT resident — the composer control is the only
- * entry, and the card only exists while it is open. It is portaled to the body
- * and docked to its trigger so the composer card never clips it.
- */
-
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { AcpAdvisorSessionState, AcpAdvisorSettings, AgentCatalogResult } from '../protocol.ts'
+import type {
+  AcpAdvisorChannel,
+  AcpAdvisorMode,
+  AcpAdvisorModelRef,
+  AcpAdvisorSessionRoute,
+  AcpAdvisorSessionState,
+  AcpAdvisorSettings,
+  AgentCatalogResult,
+  AgentView,
+} from '../protocol.ts'
 import {
+  ADVISOR_CHANNELS,
   advisorChannelConfigured,
   advisorMasterEnabled,
   advisorModelStale,
   advisorSessionEnabled,
+  advisorSessionSettings,
 } from '../protocol.ts'
 import { openAcpSettingsDialog, splitAcpModelId } from './acp-ui.tsx'
-import { popupPlaced, popupStyle, useAnchoredPopup } from './native-select.tsx'
+import {
+  handleNativeMenuKey,
+  NativeMenuAction,
+  NativeMenuGroup,
+  NativeMenuList,
+  NativeMenuOption,
+  NativeMenuSearch,
+  NativeMenuStatus,
+  popupPlaced,
+  popupStyle,
+  useAnchoredPopup,
+} from './native-select.tsx'
+import type { SearchableSelectOption } from './panel/searchable-select.tsx'
 import type { AcpStore, UiState } from './store.ts'
 
-/** The four states the composer trigger and the card's header both name. */
-export type AdvisorStatus = 'on' | 'off' | 'disabled' | 'unconfigured'
+/** The states the composer trigger and the card's header name. `hidden` is never rendered by the control. */
+export type AdvisorStatus = 'hidden' | 'on' | 'off' | 'unconfigured'
 
 /** Effective advisor state derived from the live settings + the session answer. */
 export interface AdvisorControlState {
@@ -37,14 +50,16 @@ export function advisorControlState(
   state: AcpAdvisorSessionState,
   live: AcpAdvisorSettings | undefined,
 ): AdvisorControlState {
-  const configured = live !== undefined ? advisorChannelConfigured(live) : state.configured
+  // A session route replaces the global selection, even when it has no model.
+  const effective = live === undefined ? undefined : advisorSessionSettings(live, state.sessionRoute)
+  const configured = effective !== undefined ? advisorChannelConfigured(effective) : state.configured
   const masterEnabled = advisorMasterEnabled(state, live)
   const enabled = advisorSessionEnabled(state, live)
   return {
     configured,
     masterEnabled,
     enabled,
-    status: !configured ? 'unconfigured' : !masterEnabled ? 'disabled' : enabled ? 'on' : 'off',
+    status: !masterEnabled ? 'hidden' : !configured ? 'unconfigured' : enabled ? 'on' : 'off',
   }
 }
 
@@ -59,6 +74,11 @@ export interface AdvisorChannelSummary {
   staleFallbacks?: number
 }
 
+export type AdvisorSummarySettings = Pick<
+  AcpAdvisorSettings,
+  'channel' | 'model' | 'acp' | 'fallbacks' | 'acpFallbacks'
+>
+
 function variantModelName(catalog: AgentCatalogResult | undefined, model: string): string | undefined {
   for (const variant of catalog?.variants ?? []) {
     if (splitAcpModelId(variant.id).choice === model) return variant.name
@@ -66,14 +86,9 @@ function variantModelName(catalog: AgentCatalogResult | undefined, model: string
   return undefined
 }
 
-/**
- * Channel/model summary for the card. The model name comes from a loaded
- * catalog when one is already in memory; otherwise the stored value is shown
- * verbatim rather than guessing a display name.
- */
 export function advisorChannelSummary(
   label: (zh: string, en: string) => string,
-  live: AcpAdvisorSettings,
+  live: AdvisorSummarySettings,
   ui: Pick<UiState, 'agents' | 'seatCatalogs' | 'advisorModels' | 'advisorModelsComplete'>,
 ): AdvisorChannelSummary {
   if (live.channel === 'acp') {
@@ -81,32 +96,42 @@ export function advisorChannelSummary(
     const model = live.acp?.model
     const agent = agentId === undefined ? undefined : ui.agents.find(entry => entry.id === agentId)
     const agentTitle = agent?.title ?? agentId
-    const channel = agentTitle === undefined
-      ? 'ACP'
-      : label(`ACP · ${agentTitle}`, `ACP · ${agentTitle}`)
-    const modelName = agentId === undefined || model === undefined
-      ? undefined
-      : variantModelName(ui.seatCatalogs[agentId], model)
+    const channel = agentTitle === undefined ? 'ACP' : label(`ACP · ${agentTitle}`, `ACP · ${agentTitle}`)
+    const modelName =
+      agentId === undefined || model === undefined ? undefined : variantModelName(ui.seatCatalogs[agentId], model)
     return {
       channel,
       ...(model === undefined ? {} : { model: modelName ?? model }),
       ...(live.acpFallbacks.length > 0
-        ? { fallback: label(`另有 ${String(live.acpFallbacks.length)} 个兜底`, `${String(live.acpFallbacks.length)} fallback(s)`) }
+        ? {
+            fallback: label(
+              `另有 ${String(live.acpFallbacks.length)} 个兜底`,
+              `${String(live.acpFallbacks.length)} fallback(s)`,
+            ),
+          }
         : {}),
     }
   }
   const ref = live.model
-  const option = ref === undefined
-    ? undefined
-    : ui.advisorModels?.find(entry => entry.provider === ref.provider && entry.model === ref.model)
+  const option =
+    ref === undefined
+      ? undefined
+      : ui.advisorModels?.find(entry => entry.provider === ref.provider && entry.model === ref.model)
   const stale = ref !== undefined && advisorModelStale(ref, ui.advisorModels, ui.advisorModelsComplete)
-  const staleFallbacks = live.fallbacks.filter(entry => advisorModelStale(entry, ui.advisorModels, ui.advisorModelsComplete)).length
+  const staleFallbacks = live.fallbacks.filter(entry =>
+    advisorModelStale(entry, ui.advisorModels, ui.advisorModelsComplete),
+  ).length
   return {
     channel: label('原生模型', 'Native model'),
     ...(ref === undefined ? {} : { model: option?.name ?? `${ref.provider} / ${ref.model}` }),
     ...(stale ? { stale: true as const } : {}),
     ...(live.fallbacks.length > 0
-      ? { fallback: label(`另有 ${String(live.fallbacks.length)} 个兜底`, `${String(live.fallbacks.length)} fallback(s)`) }
+      ? {
+          fallback: label(
+            `另有 ${String(live.fallbacks.length)} 个兜底`,
+            `${String(live.fallbacks.length)} fallback(s)`,
+          ),
+        }
       : {}),
     ...(staleFallbacks > 0 ? { staleFallbacks } : {}),
   }
@@ -118,79 +143,132 @@ export interface AdvisorPopoverProps {
   state: AcpAdvisorSessionState
   panelId: string
   anchor: HTMLElement | undefined
-  /** A session switch write is in flight (owned by the persistent trigger, so closing the card does not lose it). */
+  /** A write (switch or route) is in flight for this session. */
   saving: boolean
-  /** Failure of the last switch write for this session, shown in-card. */
+  modeSaving: boolean
+  modeError?: string
+  /** Failure of the last write for this session, shown in-card. */
   error?: string
+  onSetMode(mode: AcpAdvisorMode): void
   onSetEnabled(enabled: boolean | null): void
+  onSetRoute(route: AcpAdvisorSessionRoute | null): void
   onClose(): void
 }
 
-function statusText(acp: AcpStore, status: AdvisorStatus): string {
-  switch (status) {
-    case 'unconfigured': return acp.label('未配置', 'Not configured')
-    case 'disabled': return acp.label('未启用', 'Off')
-    case 'on': return acp.label('开', 'On')
-    default: return acp.label('关', 'Off')
+function encodeRef(ref: AcpAdvisorModelRef): string {
+  return JSON.stringify([ref.provider, ref.model])
+}
+
+function encodePair(agentId: string, model: string): string {
+  return JSON.stringify([agentId, model])
+}
+
+function agentLabel(agent: AgentView): string {
+  const title = agent.title ?? agent.id
+  return title === agent.id ? agent.id : `${title} (${agent.id})`
+}
+
+function variantChoices(catalog: AgentCatalogResult | undefined): Array<{ model: string; label: string }> {
+  const out: Array<{ model: string; label: string }> = []
+  const seen = new Set<string>()
+  for (const variant of catalog?.variants ?? []) {
+    const choice = splitAcpModelId(variant.id).choice
+    if (choice === undefined || choice === '' || seen.has(choice)) continue
+    seen.add(choice)
+    out.push({ model: choice, label: variant.name })
   }
+  return out
 }
 
 export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
-  const { acp, ui, state, panelId, anchor, saving, error, onSetEnabled, onClose } = props
+  const {
+    acp, ui, state, panelId, anchor, saving, modeSaving, modeError, error,
+    onSetMode, onSetEnabled, onSetRoute, onClose,
+  } = props
   const live = ui.advisor
   const view = advisorControlState(state, live)
   const mode = live?.mode ?? state.mode ?? 'proactive'
   const { menuRef, position } = useAnchoredPopup(true, anchor, 'start')
-  const focused = useRef(false)
-  const [settling, setSettling] = useState(false)
-  const [settleError, setSettleError] = useState<string>()
-  const acpAgentId = live?.channel === 'acp' ? live.acp?.agentId : undefined
-  const acpCatalog = acpAgentId === undefined ? undefined : ui.seatCatalogs[acpAgentId]
+  const [pane, setPane] = useState<'root' | 'model' | 'details'>('root')
+  const [query, setQuery] = useState('')
+  const focusedPane = useRef<string | undefined>(undefined)
+  const backTo = useRef<'model' | 'details' | undefined>(undefined)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const returnToRoot = (): void => {
+    if (pane !== 'root') backTo.current = pane
+    setQuery('')
+    setPane('root')
+  }
 
-  // The settings card loads the provider/model names when it opens; the card
-  // is the other place that names the configured model, so load the same list
-  // once here too. The native channel needs `advisorModels` for its display
-  // name; the ACP channel needs the selected agent's catalog instead. Both
-  // reads are cached in the store, and a failed read keeps the last snapshot
-  // (or "unknown") rather than claiming saved models are stale.
-  useEffect(() => {
-    if (live?.channel !== 'acp') return
-    if (acpAgentId !== undefined && acpCatalog === undefined) void acp.loadAgentCatalog(acpAgentId)
-  }, [acp, acpAgentId, acpCatalog, live?.channel])
+  const sessionRoute = state.sessionRoute
+  const displayRoute: AcpAdvisorSessionRoute | undefined = state.route ?? sessionRoute
+  // Session choices drop global fallbacks rather than merging with them.
+  const summarySettings: AdvisorSummarySettings | undefined =
+    live !== undefined
+      ? advisorSessionSettings(live, sessionRoute)
+      : displayRoute === undefined
+        ? undefined
+        : {
+            channel: displayRoute.channel,
+            model: displayRoute.model,
+            acp: displayRoute.acp,
+            fallbacks: [],
+            acpFallbacks: [],
+          }
+  const channel: AcpAdvisorChannel = summarySettings?.channel ?? 'native'
+  const model = summarySettings?.model
+  const acpAgentId = summarySettings?.acp?.agentId
+  const acpModel = summarySettings?.acp?.model
+  const agents = ui.agents
+  const selectedAgent = agents.find(agent => agent.id === acpAgentId)
+  const catalog = acpAgentId === undefined ? undefined : ui.seatCatalogs[acpAgentId]
+  const probed = catalog?.probed === true
+  const choices = variantChoices(catalog)
 
-  // The card is mounted fresh on every open: re-read the native catalog so a
-  // model removed from the host is flagged stale instead of showing a cached
-  // name. This effect deliberately does NOT depend on `ui.advisorModels` —
-  // re-running after the answer would refetch in a loop.
+  // These are cache reads, never agent probes or process starts.
   useEffect(() => {
-    if (live?.channel !== 'native') return
     void acp.advisor.refreshModels()
-  }, [acp, live?.channel])
-
-  // Move focus into the card once placement has made it visible. jsdom (and
-  // the first browser frame) has no placed box yet, so focus lands only after
-  // `popupPlaced` reports the same condition the style uses.
+  }, [acp])
   useEffect(() => {
-    if (focused.current || !popupPlaced(anchor, position)) return
-    focused.current = true
-    const target = menuRef.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')
-      ?? menuRef.current?.querySelector<HTMLElement>('button:not(:disabled)')
+    if (channel === 'acp' && acpAgentId !== undefined) void acp.loadAgentCatalog(acpAgentId)
+  }, [acp, channel, acpAgentId])
+
+  useEffect(() => {
+    if (focusedPane.current === pane || !popupPlaced(anchor, position)) return
+    focusedPane.current = pane
+    const previous = pane === 'root' ? backTo.current : undefined
+    backTo.current = undefined
+    const target =
+      previous !== undefined
+        ? menuRef.current?.querySelector<HTMLElement>(`[data-advisor-drill="${previous}"]`)
+        : pane === 'model'
+          ? (searchRef.current ?? menuRef.current?.querySelector<HTMLElement>('select, button'))
+          : pane === 'details'
+            ? (menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
+              ?? menuRef.current?.querySelector<HTMLElement>('[data-advisor-back]'))
+            : menuRef.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')
     target?.focus()
-  }, [anchor, position, menuRef])
+  }, [pane, anchor, position, menuRef])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.isComposing || event.defaultPrevented || event.key !== 'Escape') return
+      if (event.isComposing || event.defaultPrevented) return
+      const editable = event.target instanceof Element && event.target.matches('input, select, textarea')
+      const inside = event.target instanceof Node && menuRef.current?.contains(event.target) === true
+      if (event.key !== 'Escape' && !(event.key === 'ArrowLeft' && pane !== 'root' && !editable && inside)) return
       event.preventDefault()
       event.stopPropagation()
-      onClose()
-      anchor?.focus()
+      if (pane !== 'root') returnToRoot()
+      else {
+        onClose()
+        anchor?.focus()
+      }
     }
     const onPointerDown = (event: PointerEvent): void => {
       if (!(event.target instanceof Node)) return
-      if (menuRef.current?.contains(event.target) === true) return
-      if (anchor?.contains(event.target) === true) return
+      if (menuRef.current?.contains(event.target) === true || anchor?.contains(event.target) === true) return
       onClose()
+      anchor?.focus()
     }
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -198,22 +276,124 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown, true)
     }
-  }, [anchor, menuRef, onClose])
+  }, [pane, anchor, menuRef, onClose])
 
-  const openSettings = (): void => {
-    onClose()
-    openAcpSettingsDialog('advisor')
+  const summary = summarySettings === undefined ? undefined : advisorChannelSummary(acp.label, summarySettings, ui)
+  const staleSuffix = acp.label('（已失效）', ' (stale)')
+  const staleModelDetail = acp.label(
+    '宿主已不再提供该模型，请重新选择。',
+    'The host no longer offers this model; pick another one.',
+  )
+  const nativeChoices = ui.advisorModels ?? []
+  const modelInChoices =
+    model !== undefined &&
+    nativeChoices.some(option => option.provider === model.provider && option.model === model.model)
+  const nativeStale =
+    model !== undefined && !modelInChoices && advisorModelStale(model, ui.advisorModels, ui.advisorModelsComplete)
+  const nativeValue = model === undefined ? '' : encodeRef(model)
+  const nativeOptions: SearchableSelectOption[] = nativeChoices.map(option => ({
+    id: encodeRef({ provider: option.provider, model: option.model }),
+    label: option.name,
+    group: option.providerName ?? option.provider,
+  }))
+  if (model !== undefined && !modelInChoices) {
+    nativeOptions.push({
+      id: encodeRef(model),
+      label: `${model.provider}/${model.model}${nativeStale ? staleSuffix : ''}`,
+      ...(nativeStale ? { detail: staleModelDetail } : {}),
+    })
   }
-  const summary = live === undefined ? undefined : advisorChannelSummary(acp.label, live, ui)
-  const [activityExpanded, setActivityExpanded] = useState(false)
-  const latest = state.activity?.[0]
-  const pending = state.activity?.find(item => item.delivery === 'pending_confirmation' && item.advice !== undefined)
-  const settle = async (accept: boolean): Promise<void> => {
-    if (pending === undefined || settling) return
-    setSettling(true)
-    setSettleError(undefined)
-    try { await acp.advisor.settleAdvice(state.sessionId ?? '', pending.reviewId, accept) } catch (error) { setSettleError(error instanceof Error ? error.message : String(error)) } finally { setSettling(false) }
+  const pickNative = (raw: string): void => {
+    if (raw === '') {
+      if (model !== undefined) onSetRoute({ channel: 'native' })
+      return
+    }
+    const picked = nativeChoices.find(option => encodeRef({ provider: option.provider, model: option.model }) === raw)
+    if (
+      picked !== undefined &&
+      (sessionRoute === undefined || model === undefined || model.provider !== picked.provider || model.model !== picked.model)
+    ) {
+      onSetRoute({ channel: 'native', model: { provider: picked.provider, model: picked.model } })
+    }
   }
+
+  const acpModelInChoices = acpModel !== undefined && choices.some(choice => choice.model === acpModel)
+  const acpStale = acpModel !== undefined && !acpModelInChoices && probed
+  const acpValue = acpAgentId === undefined || acpModel === undefined ? '' : encodePair(acpAgentId, acpModel)
+  const acpGroup = selectedAgent === undefined ? (acpAgentId ?? '') : (selectedAgent.title ?? selectedAgent.id)
+  const acpOptions: SearchableSelectOption[] =
+    acpAgentId === undefined
+      ? []
+      : choices.map(choice => ({
+          id: encodePair(acpAgentId, choice.model),
+          label: choice.label,
+          group: acpGroup,
+        }))
+  if (acpAgentId !== undefined && acpModel !== undefined && !acpModelInChoices) {
+    acpOptions.push({
+      id: encodePair(acpAgentId, acpModel),
+      label: `${acpModel}${acpStale ? staleSuffix : ''}`,
+      group: acpGroup,
+      ...(acpStale ? { detail: staleModelDetail } : {}),
+    })
+  }
+  const changeAgent = (nextAgent: string): void => {
+    setQuery('')
+    if (nextAgent === (acpAgentId ?? '')) return
+    onSetRoute(nextAgent === '' ? { channel: 'acp' } : { channel: 'acp', acp: { agentId: nextAgent } })
+  }
+  const pickAcpModel = (raw: string): void => {
+    if (acpAgentId === undefined) return
+    if (raw === '') {
+      if (acpModel !== undefined) onSetRoute({ channel: 'acp', acp: { agentId: acpAgentId } })
+      return
+    }
+    const picked = choices.find(choice => encodePair(acpAgentId, choice.model) === raw)
+    if (picked !== undefined && (sessionRoute === undefined || picked.model !== acpModel)) {
+      onSetRoute({ channel: 'acp', acp: { agentId: acpAgentId, model: picked.model } })
+    }
+  }
+  const changeChannel = (next: AcpAdvisorChannel): void => {
+    if (next === channel) return
+    setQuery('')
+    // A model cannot carry over to another channel.
+    onSetRoute({ channel: next })
+  }
+  const pickModel = (raw: string): void => {
+    if (channel === 'native') pickNative(raw)
+    else pickAcpModel(raw)
+    returnToRoot()
+  }
+  const options = channel === 'native' ? nativeOptions : acpOptions
+  const value = channel === 'native' ? nativeValue : acpValue
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const filtered = options.filter(option =>
+    `${option.label} ${option.group ?? ''}`.toLocaleLowerCase().includes(normalizedQuery),
+  )
+  const groups = Array.from(new Set(filtered.map(option => option.group)))
+  const modelLabel =
+    channel === 'native'
+      ? acp.label('本会话顾问模型', "This conversation's advisor model")
+      : acp.label('本会话 ACP 顾问模型', "This conversation's ACP advisor model")
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.nativeEvent.isComposing || (event.target instanceof Element && event.target.matches('select'))) return
+    handleNativeMenuKey(event)
+    if (event.key !== 'Home' && event.key !== 'End') return
+    if (!(event.target instanceof Element) || !event.target.matches('button[role^="menuitem"]')) return
+    const rows = event.currentTarget.querySelectorAll<HTMLElement>('button[role^="menuitem"]')
+    event.preventDefault()
+    rows[event.key === 'Home' ? 0 : rows.length - 1]?.focus()
+  }
+  const sourceLabel =
+    sessionRoute !== undefined
+      ? acp.label('本会话选择', 'Session override')
+      : acp.label('跟随全局默认', 'Global default')
+  const modeLabel = mode === 'tool' ? acp.label('按需询问', 'On demand') : acp.label('自动审查', 'Automatic review')
+  const switchHint =
+    state.sessionEnabled === undefined
+      ? acp.label('使用全局开关', 'Global switch')
+      : acp.label('本会话开关', 'Session switch')
+  const primaryStale = channel === 'native' ? nativeStale : acpStale
 
   return createPortal(
     <div
@@ -224,159 +404,418 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       role="dialog"
       aria-label={acp.label('顾问', 'Advisor')}
       data-dsh-adapt="off"
+      data-advisor-pane={pane}
+      onKeyDown={onMenuKeyDown}
     >
       <div className="ntr-advisor-pop-head">
-        <span className="ntr-advisor-pop-title">{acp.label('顾问', 'Advisor')}</span>
-        <span className={`ntr-advisor-pop-status is-${view.status}`}>{statusText(acp, view.status)}</span>
+        {pane !== 'root' && (
+          <button
+            type="button"
+            className="ntr-advisor-pop-back"
+            data-advisor-back
+            aria-label={acp.label('返回顾问菜单', 'Back to advisor menu')}
+            onClick={returnToRoot}
+          >
+            ‹
+          </button>
+        )}
+        <span className="ntr-advisor-pop-title">
+          {pane === 'root'
+            ? acp.label('顾问', 'Advisor')
+            : pane === 'model'
+              ? acp.label('顾问模型', 'Advisor model')
+              : acp.label('顾问模式', 'Advisor mode')}
+        </span>
+        {pane === 'root' && (
+          <button
+            type="button"
+            className="ntr-advisor-pop-mode"
+            data-advisor-drill="details"
+            aria-label={acp.label(`${modeLabel} · 顾问模式`, `${modeLabel} · Advisor mode`)}
+            onClick={() => {
+              setPane('details')
+            }}
+          >
+            {modeLabel}
+            <span aria-hidden="true">›</span>
+          </button>
+        )}
       </div>
-      {view.status === 'unconfigured' && (
-        <div className="ntr-advisor-pop-note">
-          {acp.label('尚未配置顾问。先在设置里选择通道与模型。', 'Advisor is not configured yet. Pick a channel and model in settings first.')}
+      {error !== undefined && (
+        <div className="ntr-advisor-pop-error" role="alert">
+          {error}
         </div>
       )}
-      {view.status === 'disabled' && (
+      {modeError !== undefined && (
+        <div className="ntr-advisor-pop-error" role="alert">{modeError}</div>
+      )}
+      {pane !== 'details' && view.status === 'unconfigured' && (
         <div className="ntr-advisor-pop-note">
-          {acp.label('顾问总开关已关闭。要在这里切换本会话，先在设置里打开总开关。', 'The advisor master switch is off. Enable it in settings before switching this conversation.')}
+          {channel === 'acp' && (acpAgentId === undefined || acpModel === undefined)
+            ? acp.label(
+                '尚未配置顾问：请选择 ACP agent 与模型。',
+                'Advisor is not configured: pick an ACP agent and model.',
+              )
+            : acp.label('尚未配置顾问：请选择模型。', 'Advisor is not configured: pick a model.')}
         </div>
       )}
-      {view.status !== 'unconfigured' && view.status !== 'disabled' && (
-        <div className="ntr-advisor-pop-note">
-          {mode === 'tool'
-            ? acp.label('按需询问：主模型需要时调用顾问，不自动介入。', 'On demand: the main model asks when needed; it never interrupts on its own.')
-            : acp.label('自动审查：按节奏审阅，通过时静默。', 'Automatic review: checks on a cadence, silent when all is well.')}
+      {pane !== 'details' && primaryStale && (
+        <div className="ntr-advisor-pop-note is-stale" role="status">
+          {channel === 'native'
+            ? acp.label(
+                '所选模型已失效：请重新选择或恢复跟随全局。',
+                'The selected model is stale: pick another one or follow the global default.',
+              )
+            : acp.label(
+                '所选 ACP 模型已失效：请重新选择或恢复跟随全局。',
+                'The selected ACP model is stale: pick another one or follow the global default.',
+              )}
         </div>
       )}
-      {view.status !== 'unconfigured' && view.status !== 'disabled' && (
-        <div className="ntr-advisor-pop-row">
-          <div>
-            <div className="ntr-advisor-pop-label">{acp.label('本会话', 'This conversation')}</div>
-            <div className="ntr-advisor-pop-hint">
-              {view.enabled ? acp.label('已启用', 'On') : acp.label('未启用', 'Off')}
+      {pane === 'root' && (
+        <>
+          <div className="ntr-advisor-pop-row">
+            <div>
+              <div className="ntr-advisor-pop-label">{acp.label('本会话', 'This conversation')}</div>
+              <div className="ntr-advisor-pop-hint">{switchHint}</div>
+            </div>
+            <div
+              className="ntr-advisor-pop-seg"
+              role="group"
+              aria-label={acp.label('本会话顾问开关', "This conversation's advisor switch")}
+            >
+              {[true, false].map(enabled => (
+                <button
+                  key={String(enabled)}
+                  type="button"
+                  className={view.enabled === enabled ? 'is-on' : ''}
+                  aria-pressed={view.enabled === enabled}
+                  aria-disabled={saving || undefined}
+                  onClick={() => {
+                    if (!saving && state.sessionEnabled !== enabled) onSetEnabled(enabled)
+                  }}
+                >
+                  {enabled ? acp.label('开', 'On') : acp.label('关', 'Off')}
+                </button>
+              ))}
             </div>
           </div>
-          <div
-            className="ntr-advisor-pop-seg"
-            role="group"
-            aria-label={acp.label('本会话顾问开关', "This conversation's advisor switch")}
+          <button
+            type="button"
+            className="ntr-advisor-pop-action ntr-advisor-pop-model"
+            data-advisor-drill="model"
+            aria-label={acp.label('本会话顾问模型', "This conversation's advisor model")}
+            title={summary?.model}
+            onClick={() => {
+              setPane('model')
+            }}
           >
-            {([true, false, null] as const).map(value => (
+            <span className="ntr-advisor-pop-model-copy">
+              <span className="ntr-advisor-pop-label">{acp.label('顾问模型', 'Advisor model')}</span>
+              <span className={`ntr-advisor-pop-summary-model${primaryStale ? ' is-stale' : ''}`}>
+                {summary?.model ?? acp.label('模型未配置', 'Model not configured')}
+                {primaryStale && staleSuffix}
+              </span>
+              <span className="ntr-advisor-pop-model-meta">
+                <span className="ntr-advisor-pop-summary-channel">
+                  {summary?.channel ?? (channel === 'native' ? acp.label('原生模型', 'Native model') : 'ACP')}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span
+                  className="ntr-advisor-pop-source-badge"
+                  data-advisor-source={sessionRoute !== undefined ? 'session' : 'global'}
+                >
+                  {sourceLabel}
+                </span>
+              </span>
+            </span>
+            <span className="ntr-advisor-pop-action-hint" aria-hidden="true">
+              ›
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ntr-advisor-pop-action"
+            onClick={() => {
+              onClose()
+              openAcpSettingsDialog('advisor')
+            }}
+          >
+            <span>
+              {view.configured ? acp.label('顾问设置', 'Advisor settings') : acp.label('配置顾问', 'Configure advisor')}
+            </span>
+            <span className="ntr-advisor-pop-action-hint" aria-hidden="true">
+              ›
+            </span>
+          </button>
+        </>
+      )}
+      {pane === 'model' && (
+        <>
+          <div className="ntr-advisor-pop-source">
+            <span
+              className="ntr-advisor-pop-source-badge"
+              data-advisor-source={sessionRoute !== undefined ? 'session' : 'global'}
+            >
+              {sourceLabel}
+            </span>
+            {sessionRoute !== undefined && (
               <button
-                key={String(value)}
                 type="button"
-                className={(state.recorded === true ? (state.sessionEnabled ?? view.enabled) : null) === value ? 'is-on' : ''}
-                aria-pressed={(state.recorded === true ? (state.sessionEnabled ?? view.enabled) : null) === value}
-                aria-disabled={saving || undefined}
-                onClick={() => { if (!saving && (state.recorded === true ? (state.sessionEnabled ?? view.enabled) : null) !== value) onSetEnabled(value) }}
+                className="ntr-advisor-pop-link"
+                onClick={() => {
+                  onSetRoute(null)
+                  returnToRoot()
+                }}
               >
-                {value === true ? acp.label('开', 'On') : value === false ? acp.label('关', 'Off') : acp.label('跟随默认', 'Default')}
+                {acp.label('恢复跟随全局', 'Follow global')}
               </button>
-            ))}
+            )}
           </div>
-        </div>
-      )}
-      {error !== undefined && (
-        <div className="ntr-advisor-pop-error" role="alert">{error}</div>
-      )}
-      {state.cadenceTarget !== undefined && view.status === 'on' && mode === 'proactive' && (
-        <div className="ntr-advisor-pop-note">
-          {state.ntr === true
-            ? acp.label(`距下次工具节奏审阅：已完成 ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} 次工具调用。`, `Tool-cadence progress: ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} completed tool calls.`)
-            : acp.label(`模型步节奏：已观察 ${String(state.cadenceCompleted ?? 0)} 步，每 ${String(state.cadenceTarget)} 步审阅一次；交付前审阅${live?.deliveryReview === false ? '已关闭' : '已开启'}。`, `Model-step cadence: ${String(state.cadenceCompleted ?? 0)} observed; review every ${String(state.cadenceTarget)}. Delivery review is ${live?.deliveryReview === false ? 'off' : 'on'}.`)}
-        </div>
-      )}
-      {state.ntr === true && (
-        <div className="ntr-advisor-pop-note">
-          {mode === 'proactive'
-            ? acp.label('回合内建议可能取消并重发当前 ACP 回合，下一次请求已开始时可能多消耗一次调用。回合结束后的建议必须由你确认，绝不会自动续轮。', 'Mid-turn advice may cancel and resend the ACP turn; an already-started request may be wasted. Advice arriving after the turn ends requires your confirmation and never auto-continues.')
-            : acp.label('NTR 会话的按需模式需新开对话后生效；已开启的会话下次新开时可用。', 'On-demand mode takes effect in new NTR conversations; an already-open conversation gains it on a new chat.')}
-        </div>
-      )}
-      {summary !== undefined && (
-        <div className="ntr-advisor-pop-summary">
-          <div className="ntr-advisor-pop-summary-channel">{summary.channel}</div>
-          <div className={`ntr-advisor-pop-summary-model${summary.stale === true ? ' is-stale' : ''}`}>
-            {summary.model ?? acp.label('模型未配置', 'Model not configured')}
-            {summary.stale === true && acp.label('（已失效）', ' (stale)')}
+          <div className="ntr-advisor-pop-row">
+            <div className="ntr-advisor-pop-label">{acp.label('通道', 'Channel')}</div>
+            <div
+              className="ntr-advisor-pop-seg"
+              role="group"
+              aria-label={acp.label('本会话顾问通道', "This conversation's advisor channel")}
+            >
+              {ADVISOR_CHANNELS.map(entry => (
+                <button
+                  key={entry}
+                  type="button"
+                  className={channel === entry ? 'is-on' : ''}
+                  aria-pressed={channel === entry}
+                  onClick={() => {
+                    changeChannel(entry)
+                  }}
+                >
+                  {entry === 'native' ? acp.label('原生模型', 'Native model') : acp.label('ACP agent', 'ACP agent')}
+                </button>
+              ))}
+            </div>
           </div>
-          {summary.fallback !== undefined && (
-            <div className={`ntr-advisor-pop-summary-fallback${summary.staleFallbacks !== undefined ? ' is-stale' : ''}`}>
-              {summary.fallback}
-              {summary.staleFallbacks !== undefined && acp.label(
-                `（${String(summary.staleFallbacks)} 个已失效）`,
-                ` (${String(summary.staleFallbacks)} stale)`,
+          {channel === 'acp' && (
+            <div className="ntr-advisor-pop-field">
+              <label className="ntr-advisor-pop-label" htmlFor={`${panelId}-agent`}>
+                {acp.label('ACP 顾问 agent', 'ACP advisor agent')}
+              </label>
+              <select
+                id={`${panelId}-agent`}
+                className="ntr-advisor-pop-select"
+                aria-label={acp.label('本会话 ACP 顾问 agent', "This conversation's ACP advisor agent")}
+                value={acpAgentId ?? ''}
+                onChange={event => {
+                  changeAgent(event.target.value)
+                }}
+              >
+                <option value="">{acp.label('未选择', 'Not selected')}</option>
+                {agents.map(agent => (
+                  <option key={agent.id} value={agent.id}>
+                    {agentLabel(agent)}
+                  </option>
+                ))}
+                {acpAgentId !== undefined && selectedAgent === undefined && (
+                  <option value={acpAgentId}>{acpAgentId}</option>
+                )}
+              </select>
+              {acpAgentId === undefined && (
+                <div className="ntr-advisor-pop-hint">
+                  {acp.label('先选择 ACP agent，再选择模型。', 'Pick an ACP agent, then a model.')}
+                </div>
+              )}
+              {acpAgentId !== undefined && selectedAgent === undefined && (
+                <div className="ntr-advisor-pop-hint">
+                  {acp.label(
+                    '所选 ACP 顾问 agent 未在已配置列表中。',
+                    'The selected ACP advisor agent is not configured.',
+                  )}
+                </div>
               )}
             </div>
           )}
-        </div>
-      )}
-      {summary?.stale === true && (
-        <div className="ntr-advisor-pop-note is-stale" role="status">
-          {acp.label(
-            '所选模型已失效：宿主已不再提供该模型，请到「顾问设置」重新选择。',
-            'The selected model is stale: the host no longer offers it. Pick another one in Advisor settings.',
+          <NativeMenuSearch
+            inputRef={searchRef}
+            value={query}
+            placeholder={acp.label('搜索模型…', 'Search models…')}
+            ariaLabel={acp.label('搜索菜单项', 'Search menu items')}
+            onChange={value => {
+              setQuery(value)
+              if (value === '') searchRef.current?.focus()
+            }}
+            onSubmit={() => {
+              if (filtered[0] !== undefined) pickModel(filtered[0].id)
+            }}
+          />
+          <NativeMenuList ariaLabel={modelLabel}>
+            {groups.map(group => (
+              <NativeMenuGroup key={group ?? ''} label={group}>
+                {filtered
+                  .filter(option => option.group === group)
+                  .map(option => (
+                    <NativeMenuOption
+                      key={option.id}
+                      label={option.label}
+                      detail={option.detail}
+                      title={option.label}
+                      active={option.id === value}
+                      onClick={() => {
+                        pickModel(option.id)
+                      }}
+                    />
+                  ))}
+              </NativeMenuGroup>
+            ))}
+            {filtered.length === 0 && (
+              <NativeMenuStatus>
+                {normalizedQuery !== ''
+                  ? acp.label('没有匹配项', 'No matching items')
+                  : acp.label('暂无可选模型', 'No models available')}
+              </NativeMenuStatus>
+            )}
+            <NativeMenuAction
+              label={acp.label('未选择（本会话未配置）', 'None (unconfigured for this session)')}
+              disabled={channel === 'acp' && acpAgentId === undefined}
+              onClick={() => {
+                pickModel('')
+              }}
+            />
+          </NativeMenuList>
+          {sessionRoute !== undefined && (
+            <div className="ntr-advisor-pop-hint">
+              {acp.label('本会话选择不使用全局兜底模型。', 'Session choices do not use global fallback models.')}
+            </div>
           )}
-        </div>
-      )}
-      {summary?.stale !== true && summary?.staleFallbacks !== undefined && (
-        <div className="ntr-advisor-pop-note is-stale" role="status">
-          {acp.label(
-            '部分兜底模型已失效：宿主已不再提供，请到「顾问设置」调整。',
-            'Some fallback models are stale: the host no longer offers them. Review them in Advisor settings.',
+          {summary?.fallback !== undefined && (
+            <div
+              className={`ntr-advisor-pop-summary-fallback${summary.staleFallbacks !== undefined ? ' is-stale' : ''}`}
+            >
+              {summary.fallback}
+              {summary.staleFallbacks !== undefined &&
+                acp.label(
+                  `（${String(summary.staleFallbacks)} 个已失效）`,
+                  ` (${String(summary.staleFallbacks)} stale)`,
+                )}
+            </div>
           )}
-        </div>
-      )}
-      {latest !== undefined && (
-        <div className="ntr-advisor-activity" aria-label={acp.label('最近顾问活动', 'Latest advisor activity')}>
-          <div className="ntr-advisor-activity-title">{mode === 'tool' ? acp.label('最近咨询', 'Latest consultation') : acp.label('最近审阅', 'Latest review')}</div>
-          <div className="ntr-advisor-activity-outcome">
-            {latest.outcome === 'no_concerns' ? acp.label('通过 · 未介入', 'Passed · no intervention') : latest.outcome === 'advice' ? acp.label('顾问提出了建议', 'Advisor suggested a change') : mode === 'tool' ? acp.label('咨询未完成', 'Consultation did not complete') : acp.label('审阅未完成', 'Review did not complete')}
-          </div>
-          <div className="dwa-hint">
-            {latest.phase === 'consult' ? acp.label('按需询问', 'On demand') : latest.phase === 'final' ? acp.label('交付前', 'Delivery') : acp.label('回合内', 'Mid-turn')}
-            {' · '}{latest.trigger === 'tool-request' ? acp.label('主模型调用', 'Model request') : latest.trigger === 'tool-cadence' ? acp.label('工具节奏', 'Tool cadence') : latest.trigger === 'compaction' ? acp.label('压缩复审', 'Compaction') : acp.label('模型步节奏', 'Step cadence')}
-            {' · '}{latest.model ?? acp.label('模型未报告', 'Model not reported')}
-            {latest.effort !== undefined ? ` · ${latest.effort}` : ''}{' · '}{`${String(latest.durationMs)}ms`}
-          </div>
-          {latest.input !== undefined && (
-            <div className="dwa-hint">{acp.label(`输入：保留 ${String(latest.input.included)} 条，省略 ${String(latest.input.omitted)} 条；图片 ${String(latest.input.imagesIncluded)} 张已传入 / ${String(latest.input.imagesOmitted)} 张省略；${latest.input.diffIncluded ? '含工作区 diff' : '不含工作区 diff'}。`, `Input: ${String(latest.input.included)} kept, ${String(latest.input.omitted)} omitted; images ${String(latest.input.imagesIncluded)} included / ${String(latest.input.imagesOmitted)} omitted; ${latest.input.diffIncluded ? 'workspace diff included' : 'no workspace diff'}.`)}</div>
+          {channel === 'native' && ui.advisorModels === undefined && (
+            <div className="ntr-advisor-pop-hint" data-advisor-catalog="missing">
+              {acp.label(
+                '模型目录尚未读取或读取失败，无法判断当前模型是否失效；不会为此启动 agent。',
+                'The model catalog is unread or failed to load, so staleness cannot be checked; no agent is started for it.',
+              )}
+            </div>
           )}
-          {(latest.failureReason ?? latest.detail) !== undefined && <div className="dwa-hint">{latest.failureReason ?? latest.detail}</div>}
-          <div className="dwa-hint">
-            {latest.delivery === 'injected' ? acp.label('建议已注入主会话', 'Advice injected into the conversation') : latest.delivery === 'returned' ? acp.label('建议已作为工具结果返回', 'Advice returned as the tool result') : latest.delivery === 'pending_confirmation' ? acp.label('建议尚未执行，等待你的确认', 'Advice not applied; awaiting confirmation') : latest.delivery === 'failed' ? acp.label('建议投递失败', 'Advice delivery failed') : latest.delivery === 'dropped' ? acp.label('建议未执行', 'Advice not applied') : acp.label('未产生介入', 'No intervention produced')}
+          {channel === 'acp' && acpAgentId !== undefined && !probed && selectedAgent !== undefined && (
+            <div className="ntr-advisor-pop-hint" data-advisor-catalog="missing">
+              {acp.label(
+                '宿主尚未缓存该 agent 的模型目录（只读取缓存，不会启动 agent）；目录可用后可选模型会出现在这里。',
+                "The host has not cached this agent's model catalog (cache only; no agent starts); models appear here once cached.",
+              )}
+            </div>
+          )}
+          {channel === 'acp' && !probed && acpModel !== undefined && (
+            <div className="ntr-advisor-pop-hint">
+              {acp.label(
+                '当前模型按保存值显示，尚不能判断是否失效。',
+                'The saved model is shown verbatim; staleness cannot be checked yet.',
+              )}
+            </div>
+          )}
+          {channel === 'acp' && probed && choices.length === 0 && (
+            <div className="ntr-advisor-pop-hint" data-advisor-acp="no-models">
+              {catalog?.currentModel === undefined
+                ? acp.label(
+                    '该 agent 未发布模型选择，不能用作 ACP 顾问。',
+                    'This agent publishes no model selector, so it cannot be an ACP advisor.',
+                  )
+                : acp.label(
+                    '该 agent 当前没有可选模型（可能被暴露模型筛选隐藏）。',
+                    'This agent currently offers no selectable models (possibly hidden by the exposed-models filter).',
+                  )}
+            </div>
+          )}
+        </>
+      )}
+      {pane === 'details' && (
+        <>
+          <div className="ntr-advisor-pop-hint">
+            {acp.label('全局设置，影响所有会话。', 'Global setting, applies to all conversations.')}
           </div>
-        </div>
-      )}
-      {pending !== undefined && (
-        <div className="ntr-advisor-activity" role="alert">
-          <div className="ntr-advisor-activity-title">{acp.label('回合结束后的顾问建议', 'Advice after the turn ended')}</div>
-          <div className="ntr-advisor-activity-copy">{pending.advice}</div>
-          <div className="dwa-hint">{acp.label('尚未执行。确认后才会在原 ACP 会话开启一次后续修正；可以安全忽略。', 'Not applied. Confirm to start one follow-up on the original ACP session, or safely ignore it.')}</div>
-          <div className="ntr-advisor-activity-actions">
-            <button type="button" className="dwa-btn dwa-btn-primary" disabled={settling || state.sessionId === undefined} onClick={() => { void settle(true) }}>{acp.label('确认后续修正', 'Apply follow-up')}</button>
-            <button type="button" className="dwa-btn" disabled={settling || state.sessionId === undefined} onClick={() => { void settle(false) }}>{acp.label('忽略此建议', 'Dismiss advice')}</button>
+          <NativeMenuList ariaLabel={acp.label('顾问模式', 'Advisor mode')}>
+            <NativeMenuOption
+              label={acp.label('按需询问', 'On demand')}
+              active={mode === 'tool'}
+              disabled={modeSaving || live === undefined}
+              onClick={() => { if (mode !== 'tool') onSetMode('tool') }}
+            />
+            <NativeMenuOption
+              label={acp.label('自动审查', 'Automatic review')}
+              active={mode === 'proactive'}
+              disabled={modeSaving || live === undefined}
+              onClick={() => { if (mode !== 'proactive') onSetMode('proactive') }}
+            />
+          </NativeMenuList>
+          {live === undefined && (
+            <div className="ntr-advisor-pop-hint">
+              {acp.label('宿主暂不支持切换顾问模式。', 'This host cannot switch advisor modes yet.')}
+            </div>
+          )}
+          <div className="ntr-advisor-pop-note">
+            {mode === 'tool'
+              ? acp.label(
+                  '按需询问：主模型需要时调用顾问，不自动介入。',
+                  'On demand: the main model asks when needed; it never interrupts on its own.',
+                )
+              : acp.label(
+                  '自动审查：按节奏审阅，通过时静默。',
+                  'Automatic review: checks on a cadence, silent when all is well.',
+                )}
           </div>
-        </div>
+          <div className="ntr-advisor-pop-row">
+            <div className="ntr-advisor-pop-hint">{switchHint}</div>
+            {state.sessionEnabled !== undefined && (
+              <button
+                type="button"
+                className="ntr-advisor-pop-link"
+                aria-disabled={saving || undefined}
+                onClick={() => {
+                  if (saving) return
+                  onSetEnabled(null)
+                  returnToRoot()
+                }}
+              >
+                {acp.label('恢复默认开关', 'Reset switch to default')}
+              </button>
+            )}
+          </div>
+          {state.cadenceTarget !== undefined && view.status === 'on' && mode === 'proactive' && (
+            <div className="ntr-advisor-pop-note">
+              {state.ntr === true
+                ? acp.label(
+                    `距下次工具节奏审阅：已完成 ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} 次工具调用。`,
+                    `Tool-cadence progress: ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} completed tool calls.`,
+                  )
+                : acp.label(
+                    `模型步节奏：已观察 ${String(state.cadenceCompleted ?? 0)} 步，每 ${String(state.cadenceTarget)} 步审阅一次；交付前审阅${live?.deliveryReview === false ? '已关闭' : '已开启'}。`,
+                    `Model-step cadence: ${String(state.cadenceCompleted ?? 0)} observed; review every ${String(state.cadenceTarget)}. Delivery review is ${live?.deliveryReview === false ? 'off' : 'on'}.`,
+                  )}
+            </div>
+          )}
+          {state.ntr === true && (
+            <div className="ntr-advisor-pop-note">
+              {mode === 'proactive'
+                ? acp.label(
+                    '回合内建议可能取消并重发当前 ACP 回合，下一次请求已开始时可能多消耗一次调用。回合结束后的建议必须由你确认，绝不会自动续轮。',
+                    'Mid-turn advice may cancel and resend the ACP turn; an already-started request may be wasted. Advice arriving after the turn ends requires your confirmation and never auto-continues.',
+                  )
+                : acp.label(
+                    'NTR 会话的按需模式需新开对话后生效；已开启的会话下次新开时可用。',
+                    'On-demand mode takes effect in new NTR conversations; an already-open conversation gains it on a new chat.',
+                  )}
+            </div>
+          )}
+        </>
       )}
-      {settleError !== undefined && <div className="ntr-advisor-pop-error" role="alert">{settleError}</div>}
-      {(state.activity?.length ?? 0) > 1 && (
-        <button type="button" className="ntr-advisor-pop-action" aria-expanded={activityExpanded} onClick={() => { setActivityExpanded(value => !value) }}>
-          {acp.label(`顾问活动（${String(state.activity?.length ?? 0)}）`, `Advisor activity (${String(state.activity?.length ?? 0)})`)}
-        </button>
-      )}
-      {activityExpanded && (
-        <ol className="ntr-advisor-activity" aria-label={acp.label('顾问活动记录', 'Advisor activity history')}>
-          {state.activity?.map(item => (
-            <li key={item.id}>
-              <div className="dwa-hint">{new Date(item.at).toLocaleTimeString()} · {item.outcome} · {item.delivery}</div>
-              {item.advice !== undefined && <div className="ntr-advisor-activity-copy">{item.advice}</div>}
-            </li>
-          ))}
-        </ol>
-      )}
-      <button type="button" className="ntr-advisor-pop-action" onClick={openSettings}>
-        <span>{view.configured ? acp.label('顾问设置', 'Advisor settings') : acp.label('配置顾问', 'Configure advisor')}</span>
-        <span className="ntr-advisor-pop-action-hint" aria-hidden="true">›</span>
-      </button>
     </div>,
     document.body,
   )

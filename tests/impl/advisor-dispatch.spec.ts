@@ -17,7 +17,13 @@ function face(overrides: Partial<AcpAdvisorRpcFace> = {}) {
     models: async () => { calls.push(['models', undefined]); return { models: [{ provider: 'p', model: 'm', name: 'M' }], complete: true } },
     modelInfo: async (provider, model) => { calls.push(['modelInfo', { provider, model }]); return { efforts: ['low'] } },
     sessionState: async id => { calls.push(['sessionState', id]); return { eligible: true, visible: true, enabled: true, configured: true } },
-    setSession: async (id, enabled) => { calls.push(['setSession', { id, enabled }]); return { eligible: true, visible: true, enabled, configured: true, recorded: true } },
+    setSession: async (id, enabled, route) => {
+      calls.push(['setSession', { id, ...(enabled === undefined ? {} : { enabled }), ...(route === undefined ? {} : { route }) }])
+      return {
+        eligible: true, visible: true, enabled: enabled ?? true, configured: true, recorded: enabled !== undefined,
+        ...(route === undefined || route === null ? {} : { sessionRoute: route, route }),
+      }
+    },
     ...overrides,
   }
   return { rpc, calls }
@@ -62,5 +68,30 @@ describe('advisor RPC dispatch', () => {
     await expect(dispatchRpc(manager, 'session/advisor-set', { dshSessionId: 'chat-1', enabled: 'no' })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     await expect(dispatchRpc(manager, 'session/advisor', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     expect(calls).toContainEqual(['setSession', { id: 'chat-1', enabled: false }])
+    // Route-only write omits the switch; null independently clears an axis.
+    await expect(dispatchRpc(manager, 'session/advisor-set', {
+      dshSessionId: 'chat-1',
+      route: { channel: 'native', model: { provider: ' p ', model: ' m ' } },
+    })).resolves.toMatchObject({
+      ok: true,
+      value: { advisor: { sessionRoute: { channel: 'native', model: { provider: 'p', model: 'm' } } } },
+    })
+    expect(calls).toContainEqual(['setSession', {
+      id: 'chat-1', route: { channel: 'native', model: { provider: 'p', model: 'm' } },
+    }])
+    await expect(dispatchRpc(manager, 'session/advisor-set', { dshSessionId: 'chat-1', enabled: null, route: null }))
+      .resolves.toMatchObject({ ok: true })
+    expect(calls).toContainEqual(['setSession', { id: 'chat-1', enabled: null, route: null }])
+    await expect(dispatchRpc(manager, 'session/advisor-set', { dshSessionId: 'chat-1', route: { channel: 'bogus' } }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'session/advisor-set', { dshSessionId: 'chat-1', route: { channel: 'native', model: { provider: '', model: 'm' } } }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'session/advisor-set', { dshSessionId: 'chat-1', route: [] }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'session/advisor-set', { dshSessionId: 'chat-1', enabled: 'yes', route: null }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'session/advisor-set', { dshSessionId: 'chat-1' }))
+      .resolves.toMatchObject({ ok: true, value: { advisor: { eligible: true } } })
+    expect(calls.filter(entry => entry[0] === 'setSession')).toHaveLength(4)
   })
 })

@@ -1,8 +1,13 @@
 /**
  * ACP-agent advisor fields inside the settings card (stage 2 / Q11 / R13):
- * agent selection, model selection from the exposed `agent/catalog` variants,
- * explicit catalog-reading gesture, per-model reasoning effort, ordered
- * `(agent, model)` fallback pairs and the honest read-only copy.
+ * agent selection, model selection from the host's CACHED `agent/catalog`
+ * variants, per-model reasoning effort, ordered `(agent, model)` fallback pairs
+ * and the honest read-only copy.
+ *
+ * These are GLOBAL DEFAULTS; conversations can override the channel and model
+ * in their own advisor card. The settings page only reads the host cache
+ * (`loadAgentCatalog` → `agent/catalog`): it never probes and never starts an
+ * agent process.
  */
 import { useEffect, useState } from 'react'
 import type { AcpAdvisorAcpRef, AcpAdvisorPatch, AcpAdvisorSettings, AgentCatalogResult, AgentView } from '../../protocol.ts'
@@ -67,12 +72,17 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   const configured = agentId !== undefined && model !== undefined
   const choices = variantChoices(catalog)
   const probed = catalog?.probed === true
-  const probing = agentId !== undefined && ui.probingModels[agentId] === true
-  const probeError = agentId === undefined ? undefined : ui.probeErrors[agentId]
   const selectedAgent = agents.find(agent => agent.id === agentId)
+  const modelKnown = model !== undefined && choices.some(choice => choice.model === model)
+  const modelStale = probed && model !== undefined && !modelKnown
+  const staleSuffix = acp.label('（已失效）', ' (stale)')
+  const staleModelCopy = acp.label(
+    '所选 ACP 模型已失效：宿主已不再提供该模型，请重新选择；否则审阅可能失败。',
+    'The selected ACP model is stale: the host no longer offers it. Pick another one; reviews may fail otherwise.',
+  )
   const modelOptions = [...choices]
-  if (model !== undefined && !modelOptions.some(choice => choice.model === model)) {
-    modelOptions.unshift({ model, label: model })
+  if (model !== undefined && !modelKnown) {
+    modelOptions.unshift({ model, label: `${model}${modelStale ? staleSuffix : ''}` })
   }
   const modelSelectOptions = [
     { id: '', label: acp.label('未选择', 'Not selected') },
@@ -163,14 +173,14 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
         </div>
         {!configured && (
           <div className="dwa-hint" data-advisor-acp="incomplete">
-            {acp.label('ACP 顾问尚未配全：agent 与模型都必填，当前不会发起审阅。', 'ACP advisor is incomplete (both agent and model are required); no review runs yet.')}
+            {acp.label('ACP 顾问尚未配全：agent 与模型都必填，全局默认不会发起审阅；会话也可在顾问卡片单独设置通道与模型。', 'ACP advisor is incomplete (both agent and model are required), so the global default runs no review; conversations can also set their own channel and model in the advisor card.')}
           </div>
         )}
       </div>
       <div className="dwa-preference-row">
         <div>
           <div className="dwa-preference-label">{acp.label('ACP 顾问 agent', 'ACP advisor agent')}</div>
-          <div className="dwa-preference-copy">{acp.label('选择一个已配置的 ACP agent；声明需要模型的 agent 才能当顾问。', 'Pick a configured ACP agent; it must publish a model selector to serve as advisor.')}</div>
+          <div className="dwa-preference-copy">{acp.label('全局默认，会话可在顾问卡片单独覆盖；选择一个已配置的 ACP agent，声明需要模型的 agent 才能当顾问。', 'Global default; conversations can override it in the advisor card. Pick a configured ACP agent; it must publish a model selector to serve as advisor.')}</div>
         </div>
         <select
           className="dwa-select"
@@ -191,11 +201,21 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
         <div className="dwa-preference-row" style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
           <div>
             <div className="dwa-preference-label">{acp.label('ACP 顾问模型', 'ACP advisor model')}</div>
-            {!probed ? (
-              <div className="dwa-preference-copy">
-                {selectedAgent === undefined
-                  ? acp.label('所选 ACP 顾问 agent 未在已配置列表中。', 'The selected ACP advisor agent is not configured.')
-                  : acp.label('尚未读取该 agent 的模型目录；读取后才能选择模型。', 'This agent\'s model catalog has not been read yet; read it to pick a model.')}
+            <div className="dwa-preference-copy">
+              {acp.label(
+                '全局默认，会话可在顾问卡片单独覆盖；模型选项只来自宿主已缓存的目录，本页不会为此启动 agent。',
+                'Global default; conversations can override it in the advisor card. Model options come only from the host cache; this page never starts an agent for them.',
+              )}
+            </div>
+            {selectedAgent === undefined ? (
+              <div className="dwa-preference-copy" data-advisor-acp="missing-agent">
+                {acp.label('所选 ACP 顾问 agent 未在已配置列表中。', 'The selected ACP advisor agent is not configured.')}
+              </div>
+            ) : !probed ? (
+              <div className="dwa-preference-copy" data-advisor-acp="catalog-missing">
+                {catalog === undefined
+                  ? acp.label('宿主尚未缓存该 agent 的模型目录（本页只读取缓存，不会启动 agent）；可重试读取缓存，或到智能体页检测模型后再回来查看。', 'The host has not cached this agent\'s model catalog (cache only; no agent starts). Retry the cache read, or probe models on the Agents page and come back.')
+                  : acp.label('宿主尚未缓存该 agent 的模型目录（本页只读取缓存，不会启动 agent）；可到智能体页检测模型，或在会话中使用该 agent 后再回来查看。', 'The host has not cached this agent\'s model catalog (cache only; no agent starts). Probe models on the Agents page or use the agent in a session, then come back.')}
               </div>
             ) : choices.length === 0 ? (
               <div className="dwa-preference-copy" data-advisor-acp="no-models">
@@ -204,7 +224,10 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
                   : acp.label('该 agent 当前没有可选模型（可能被暴露模型筛选隐藏）。', 'This agent currently offers no selectable models (possibly hidden by the exposed-models filter).')}
               </div>
             ) : null}
-            {probed && choices.length > 0 && (
+            {modelStale && (
+              <div className="dwa-error" data-advisor-acp="stale" role="status">{staleModelCopy}</div>
+            )}
+            {(probed ? choices.length > 0 || model !== undefined : model !== undefined) && (
               <SearchableSelect
                 acp={acp}
                 label={acp.label('ACP 顾问模型', 'ACP advisor model')}
@@ -214,19 +237,15 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
               />
             )}
           </div>
-          {selectedAgent !== undefined && (
+          {selectedAgent !== undefined && catalog === undefined && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
               <button
                 type="button"
                 className="dwa-btn"
-                disabled={probing}
-                onClick={() => { void acp.probeModels(agentId) }}
+                onClick={() => { void acp.loadAgentCatalog(agentId) }}
               >
-                {probing
-                  ? acp.label('读取中…', 'Reading…')
-                  : probed ? acp.label('刷新目录', 'Refresh catalog') : acp.label('读取目录', 'Read catalog')}
+                {acp.label('重试读取缓存目录', 'Retry cached catalog')}
               </button>
-              {probeError !== undefined && <span className="dwa-hint">{probeError}</span>}
             </div>
           )}
         </div>

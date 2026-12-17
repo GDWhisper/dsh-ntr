@@ -37,8 +37,14 @@ export function advisorNoticeEvent(log: AcpAdvisorCallLog, quiet: boolean): Extr
   }
 }
 
+export function advisorSessionUpdatedEvent(
+  dshSessionId: string,
+): Extract<AcpEvent, { type: 'advisor/session-updated' }> {
+  return { type: 'advisor/session-updated', dshSessionId }
+}
+
 export function advisorReviewingActiveEvent(
-  entry: { reviewId: number; startedAt: number; phase: AcpAdvisorReviewPhase; trigger: AcpAdvisorTrigger; sessionId?: string } | undefined,
+  entry: { reviewId: string | number; startedAt: number; phase: AcpAdvisorReviewPhase; trigger: AcpAdvisorTrigger; sessionId?: string } | undefined,
   now: number,
 ): Extract<AcpEvent, { type: 'advisor/reviewing' }> {
   return {

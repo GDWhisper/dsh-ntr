@@ -153,7 +153,7 @@ async function mountAdvisor(harness: ContinuableHarness, adapter: AdvisorFakeAda
       const agents = get('agents') as { get?(id: string): unknown } | undefined
       return agents?.get?.(dshSessionId) as AdvisorAgentLike | undefined
     },
-    record: { read: async () => undefined, append: async () => true },
+    record: { read: async () => ({}), append: async () => true },
     readWorkspaceDiff: async () => undefined,
   }
   const service = new AcpAdvisorService(host)
@@ -204,6 +204,7 @@ describe('NTR advisor wiring (real host loop + mock ACP agent)', () => {
     const settings: AcpAdvisorSettings = {
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       channel: 'native',
       model: { provider: 'advtest', model: 'advisor' },
@@ -271,6 +272,7 @@ describe('NTR advisor wiring (real host loop + mock ACP agent)', () => {
     const settings: AcpAdvisorSettings = {
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       channel: 'native',
       model: { provider: 'advtest', model: 'advisor' },

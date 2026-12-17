@@ -9,7 +9,7 @@ import { AcpAdvisorService } from '../src/bridge.ts'
 import type { AcpAdvisorHost, AdvisorAgentLike, AdvisorLlmChunk, AdvisorLlmLike, AdvisorSessionLike } from '../src/bridge.ts'
 import { EventHub } from '../src/impl.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
-import type { AcpAdvisorSettings } from '../src/protocol.ts'
+import type { AcpAdvisorSessionConfig, AcpAdvisorSessionPatch, AcpAdvisorSettings } from '../src/protocol.ts'
 import { makeStore } from './store/harness.ts'
 
 describe('advisor settings UX — mock races', () => {
@@ -136,7 +136,7 @@ function makeNtrAudit(settings: AcpAdvisorSettings) {
   const listeners = new Map<string, (...args: never[]) => unknown>()
   const pending: PendingReview[] = []
   let toolSink: ((id: string) => void) | undefined
-  let record: boolean | undefined
+  let record: AcpAdvisorSessionConfig | undefined
   const llm: AdvisorLlmLike = {
     stream(request) {
       const item: PendingReview = { request: request as unknown as Record<string, unknown>, respond: () => {} }
@@ -165,7 +165,19 @@ function makeNtrAudit(settings: AcpAdvisorSettings) {
     ntrAgent: () => agent,
     record: {
       read: async () => record,
-      append: async (_session, enabled) => { record = enabled; return true },
+      append: async (_session, patch: AcpAdvisorSessionPatch) => {
+        const next: AcpAdvisorSessionConfig = { ...(record ?? {}) }
+        if (patch.enabled !== undefined) {
+          if (patch.enabled === null) delete next.enabled
+          else next.enabled = patch.enabled
+        }
+        if (patch.route !== undefined) {
+          if (patch.route === null) delete next.route
+          else next.route = patch.route
+        }
+        record = next
+        return true
+      },
     },
   }
   const service = new AcpAdvisorService(host)
@@ -189,6 +201,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
@@ -228,6 +241,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
@@ -244,6 +258,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
@@ -293,7 +308,8 @@ describe('advisor runtime UX — NTR control mocks', () => {
       hub,
       settings: () => ({
         ...DEFAULT_ADVISOR_SETTINGS,
-        enabled: true, mode: 'proactive', model: { provider: 'p', model: 'm' }, deliveryReview: true,
+        enabled: true,
+        nativeDefaultEnabled: true, mode: 'proactive', model: { provider: 'p', model: 'm' }, deliveryReview: true,
       }),
       getLlm: () => llm,
       onEvent: (name, listener) => { listeners.set(name, listener); return () => {} },
@@ -319,6 +335,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
@@ -344,6 +361,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
@@ -390,6 +408,7 @@ describe('advisor runtime UX — NTR control mocks', () => {
     const mock = makeNtrAudit({
       ...DEFAULT_ADVISOR_SETTINGS,
       enabled: true,
+      nativeDefaultEnabled: true,
       mode: 'proactive',
       model: { provider: 'p', model: 'm' },
       reviewEveryToolCalls: 3,
