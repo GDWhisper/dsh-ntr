@@ -71,6 +71,64 @@ export function releaseCausePresentation(
 }
 
 /**
+ * The banner's reason sentence, localized for the templates the host itself
+ * writes.
+ *
+ * `releaseReason` is a host diagnostic string (in English, persisted and sent
+ * on the wire), so printing it verbatim leaves the Chinese banner half
+ * English. Each template the host writes is rebuilt with `label`; the English
+ * side is the host's own wording. Anything this bundle does not recognize —
+ * an unmatched crash detail, an older host's prose — is returned unchanged,
+ * because that is diagnostic evidence, not copy this bundle owns.
+ */
+export function releaseReasonText(
+  reason: string,
+  label: (zh: string, en: string) => string,
+): string {
+  const idle = /^agent "(.*)" was released after (\d+)s idle$/.exec(reason)
+  if (idle !== null) {
+    const [, agentId, seconds] = idle
+    const who = agentId === '' ? 'agent ' : `agent「${agentId}」`
+    return label(`${who}在空闲 ${seconds} 秒后已释放`, reason)
+  }
+  const requested = /^released on request of the main agent \((\d+) sessions\)$/.exec(reason)
+  if (requested !== null) {
+    return label(`应主智能体请求释放（${requested[1]} 个会话）`, reason)
+  }
+  const workspace = /^agent "(.*)" restarts in ([\s\S]*) \(the workspace of the session using it\)$/.exec(reason)
+  if (workspace !== null) {
+    const who = workspace[1] === '' ? 'agent ' : `agent「${workspace[1]}」`
+    return label(`${who}将切换到会话工作区 ${workspace[2]} 并重启`, reason)
+  }
+  const exited = /^agent process exited \(code=([^,]+), signal=(.*)\)$/.exec(reason)
+  if (exited !== null) {
+    return label(`agent 进程已退出（code=${exited[1]}，signal=${exited[2]}）`, reason)
+  }
+  const spawnError = /^spawn error: ([\s\S]*)$/.exec(reason)
+  if (spawnError !== null) {
+    return label(`启动错误：${spawnError[1]}`, reason)
+  }
+  switch (reason) {
+    case 'archived chat session':
+      return label('会话已归档', reason)
+    case 'released from the session menu':
+      return label('已从会话菜单手动释放', reason)
+    case 'agent did not acknowledge the stalled turn':
+      return label('agent 未响应卡住的回合', reason)
+    case 'the host is shutting down':
+      return label('宿主正在关闭', reason)
+    case 'resume failed':
+      return label('恢复失败', reason)
+    case 'ACP connection closed':
+      return label('ACP 连接已关闭', reason)
+    case 'login probe done':
+      return label('登录探测已完成', reason)
+    default:
+      return reason
+  }
+}
+
+/**
  * Pick the most recent release metadata across this conversation's parked
  * rows (one conversation can hold older agent-switch rows). Later rows break
  * ties only when they carry release metadata; absent fields stay absent rather
@@ -140,7 +198,7 @@ export function ReleasedBanner({ acp, sessionId }: ReleasedBannerProps) {
   const release = latestReleaseOf(ui.chatSessions)
   const causeInfo = release?.cause !== undefined ? releaseCausePresentation(release.cause, acp.label) : undefined
   const timeInfo = release?.releasedAt !== undefined ? formatReleaseTime(release.releasedAt) : undefined
-  const reasonText = release?.reason
+  const reasonText = release?.reason === undefined ? undefined : releaseReasonText(release.reason, acp.label)
   const resume = (): void => {
     if (busy) return
     setBusy(true)

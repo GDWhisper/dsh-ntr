@@ -18,6 +18,7 @@ import {
   formatReleaseTime,
   latestReleaseOf,
   releaseCausePresentation,
+  releaseReasonText,
   releasedBannerVisible,
 } from '../src/client/released-banner.tsx'
 import type { AcpStore, UiState } from '../src/client/store.ts'
@@ -147,6 +148,54 @@ describe('released banner observability (cause, reason, timestamp)', () => {
     expect(formatReleaseTime(0, sameDayNow)).toBeUndefined()
   })
 
+  it('localizes the idle reason the host writes, including when the agent id is empty', () => {
+    expect(releaseReasonText('agent "pi" was released after 1800s idle', zhLabel))
+      .toBe('agent「pi」在空闲 1800 秒后已释放')
+    expect(releaseReasonText('agent "" was released after 1800s idle', zhLabel))
+      .toBe('agent 在空闲 1800 秒后已释放')
+  })
+
+  it('localizes every other release template the host writes', () => {
+    expect(releaseReasonText('released on request of the main agent (3 sessions)', zhLabel))
+      .toBe('应主智能体请求释放（3 个会话）')
+    expect(releaseReasonText('released from the session menu', zhLabel)).toBe('已从会话菜单手动释放')
+    expect(releaseReasonText('archived chat session', zhLabel)).toBe('会话已归档')
+    expect(releaseReasonText('agent did not acknowledge the stalled turn', zhLabel)).toBe('agent 未响应卡住的回合')
+    expect(releaseReasonText('the host is shutting down', zhLabel)).toBe('宿主正在关闭')
+    expect(releaseReasonText('resume failed', zhLabel)).toBe('恢复失败')
+    expect(releaseReasonText('agent "pi" restarts in C:\\work (the workspace of the session using it)', zhLabel))
+      .toBe('agent「pi」将切换到会话工作区 C:\\work 并重启')
+    expect(releaseReasonText('agent process exited (code=1, signal=null)', zhLabel))
+      .toBe('agent 进程已退出（code=1，signal=null）')
+    expect(releaseReasonText('agent process exited (code=null, signal=SIGTERM)', zhLabel))
+      .toBe('agent 进程已退出（code=null，signal=SIGTERM）')
+    expect(releaseReasonText('spawn error: ENOENT', zhLabel)).toBe('启动错误：ENOENT')
+    expect(releaseReasonText('spawn error: first line\nsecond line', zhLabel))
+      .toBe('启动错误：first line\nsecond line')
+    expect(releaseReasonText('ACP connection closed', zhLabel)).toBe('ACP 连接已关闭')
+    expect(releaseReasonText('login probe done', zhLabel)).toBe('登录探测已完成')
+  })
+
+  it('keeps the English host wording verbatim and passes unknown diagnostics through', () => {
+    const hostReasons = [
+      'agent "pi" was released after 1800s idle',
+      'released on request of the main agent (3 sessions)',
+      'released from the session menu',
+      'archived chat session',
+      'agent did not acknowledge the stalled turn',
+      'the host is shutting down',
+      'resume failed',
+      'agent "pi" restarts in C:\\work (the workspace of the session using it)',
+      'agent process exited (code=1, signal=null)',
+      'spawn error: ENOENT',
+      'ACP connection closed',
+      'login probe done',
+    ]
+    for (const reason of hostReasons) expect(releaseReasonText(reason, enLabel)).toBe(reason)
+    expect(releaseReasonText('legacy exit', zhLabel)).toBe('legacy exit')
+    expect(releaseReasonText('agent said something custom', enLabel)).toBe('agent said something custom')
+  })
+
   it('renders release cause badge, timestamp, and reason inside ReleasedBanner', () => {
     const releasedAt = new Date(2026, 10, 27, 9, 44, 57).getTime()
     vi.useFakeTimers()
@@ -176,7 +225,8 @@ describe('released banner observability (cause, reason, timestamp)', () => {
       expect(screen.getByText('进程已释放')).toBeTruthy()
       expect(screen.getByText('热重载 / 宿主关闭')).toBeTruthy()
       expect(screen.getByText('09:44:57')).toBeTruthy()
-      expect(screen.getByText('the host is shutting down')).toBeTruthy()
+      expect(screen.getByText('宿主正在关闭')).toBeTruthy()
+      expect(screen.queryByText('the host is shutting down')).toBeNull()
     } finally {
       vi.useRealTimers()
     }
