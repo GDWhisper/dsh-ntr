@@ -5,7 +5,8 @@ import {
   type AcpAdvisorSessionRoute,
 } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
-import { AdvisorPopover, advisorControlState } from './advisor-popover.tsx'
+import { AdvisorPopover } from './advisor-popover.tsx'
+import { advisorControlState } from './advisor-summary-view.ts'
 import type { AcpStore } from './store.ts'
 
 export interface AdvisorControlProps {
@@ -131,6 +132,9 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
   const setRoute = (route: AcpAdvisorSessionRoute | null): void => {
     enqueue(sessionId, () => acp.advisor.setSession(sessionId, undefined, route))
   }
+  const setEffort = (effort: string | null): void => {
+    enqueue(sessionId, () => acp.advisor.setSession(sessionId, undefined, undefined, effort))
+  }
   const setMode = (next: AcpAdvisorMode): void => {
     if (modePendingRef.current || acp.getSnapshot().advisor === undefined) return
     modePendingRef.current = true
@@ -178,6 +182,7 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
           onSetMode={setMode}
           onSetEnabled={setSession}
           onSetRoute={setRoute}
+          onSetEffort={setEffort}
           onClose={() => { setOpenFor(undefined) }}
         />
       )}

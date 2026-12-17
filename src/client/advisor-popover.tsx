@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
 import type {
   AcpAdvisorChannel,
@@ -7,18 +12,17 @@ import type {
   AcpAdvisorModelRef,
   AcpAdvisorSessionRoute,
   AcpAdvisorSessionState,
-  AcpAdvisorSettings,
   AgentCatalogResult,
   AgentView,
 } from '../protocol.ts'
 import {
   ADVISOR_CHANNELS,
-  advisorChannelConfigured,
-  advisorMasterEnabled,
+  advisorModelKey,
   advisorModelStale,
-  advisorSessionEnabled,
   advisorSessionSettings,
 } from '../protocol.ts'
+import type { AdvisorSummarySettings } from './advisor-summary-view.ts'
+import { advisorChannelSummary, advisorControlState } from './advisor-summary-view.ts'
 import { openAcpSettingsDialog, splitAcpModelId } from './acp-ui.tsx'
 import {
   handleNativeMenuKey,
@@ -35,108 +39,6 @@ import {
 import type { SearchableSelectOption } from './panel/searchable-select.tsx'
 import type { AcpStore, UiState } from './store.ts'
 
-/** The states the composer trigger and the card's header name. `hidden` is never rendered by the control. */
-export type AdvisorStatus = 'hidden' | 'on' | 'off' | 'unconfigured'
-
-/** Effective advisor state derived from the live settings + the session answer. */
-export interface AdvisorControlState {
-  configured: boolean
-  masterEnabled: boolean
-  enabled: boolean
-  status: AdvisorStatus
-}
-
-export function advisorControlState(
-  state: AcpAdvisorSessionState,
-  live: AcpAdvisorSettings | undefined,
-): AdvisorControlState {
-  // A session route replaces the global selection, even when it has no model.
-  const effective = live === undefined ? undefined : advisorSessionSettings(live, state.sessionRoute)
-  const configured = effective !== undefined ? advisorChannelConfigured(effective) : state.configured
-  const masterEnabled = advisorMasterEnabled(state, live)
-  const enabled = advisorSessionEnabled(state, live)
-  return {
-    configured,
-    masterEnabled,
-    enabled,
-    status: !masterEnabled ? 'hidden' : !configured ? 'unconfigured' : enabled ? 'on' : 'off',
-  }
-}
-
-/** What the card says about the active channel and its primary model. */
-export interface AdvisorChannelSummary {
-  channel: string
-  model?: string
-  fallback?: string
-  /** Native primary model absent from a loaded host model catalog. */
-  stale?: true
-  /** Native fallback models absent from a loaded host model catalog. */
-  staleFallbacks?: number
-}
-
-export type AdvisorSummarySettings = Pick<
-  AcpAdvisorSettings,
-  'channel' | 'model' | 'acp' | 'fallbacks' | 'acpFallbacks'
->
-
-function variantModelName(catalog: AgentCatalogResult | undefined, model: string): string | undefined {
-  for (const variant of catalog?.variants ?? []) {
-    if (splitAcpModelId(variant.id).choice === model) return variant.name
-  }
-  return undefined
-}
-
-export function advisorChannelSummary(
-  label: (zh: string, en: string) => string,
-  live: AdvisorSummarySettings,
-  ui: Pick<UiState, 'agents' | 'seatCatalogs' | 'advisorModels' | 'advisorModelsComplete'>,
-): AdvisorChannelSummary {
-  if (live.channel === 'acp') {
-    const agentId = live.acp?.agentId
-    const model = live.acp?.model
-    const agent = agentId === undefined ? undefined : ui.agents.find(entry => entry.id === agentId)
-    const agentTitle = agent?.title ?? agentId
-    const channel = agentTitle === undefined ? 'ACP' : label(`ACP · ${agentTitle}`, `ACP · ${agentTitle}`)
-    const modelName =
-      agentId === undefined || model === undefined ? undefined : variantModelName(ui.seatCatalogs[agentId], model)
-    return {
-      channel,
-      ...(model === undefined ? {} : { model: modelName ?? model }),
-      ...(live.acpFallbacks.length > 0
-        ? {
-            fallback: label(
-              `另有 ${String(live.acpFallbacks.length)} 个兜底`,
-              `${String(live.acpFallbacks.length)} fallback(s)`,
-            ),
-          }
-        : {}),
-    }
-  }
-  const ref = live.model
-  const option =
-    ref === undefined
-      ? undefined
-      : ui.advisorModels?.find(entry => entry.provider === ref.provider && entry.model === ref.model)
-  const stale = ref !== undefined && advisorModelStale(ref, ui.advisorModels, ui.advisorModelsComplete)
-  const staleFallbacks = live.fallbacks.filter(entry =>
-    advisorModelStale(entry, ui.advisorModels, ui.advisorModelsComplete),
-  ).length
-  return {
-    channel: label('原生模型', 'Native model'),
-    ...(ref === undefined ? {} : { model: option?.name ?? `${ref.provider} / ${ref.model}` }),
-    ...(stale ? { stale: true as const } : {}),
-    ...(live.fallbacks.length > 0
-      ? {
-          fallback: label(
-            `另有 ${String(live.fallbacks.length)} 个兜底`,
-            `${String(live.fallbacks.length)} fallback(s)`,
-          ),
-        }
-      : {}),
-    ...(staleFallbacks > 0 ? { staleFallbacks } : {}),
-  }
-}
-
 export interface AdvisorPopoverProps {
   acp: AcpStore
   ui: UiState
@@ -152,6 +54,7 @@ export interface AdvisorPopoverProps {
   onSetMode(mode: AcpAdvisorMode): void
   onSetEnabled(enabled: boolean | null): void
   onSetRoute(route: AcpAdvisorSessionRoute | null): void
+  onSetEffort(effort: string | null): void
   onClose(): void
 }
 
@@ -180,10 +83,34 @@ function variantChoices(catalog: AgentCatalogResult | undefined): Array<{ model:
   return out
 }
 
+interface EffortChoice {
+  id: string
+  label: string
+}
+
+/** Hold time before a touch long-press opens the thinking-level cascade. */
+const ADVISOR_LONG_PRESS_MS = 480
+
+/** Ordered effort levels the advisor model advertises (native: `ui/advisor-model-info`). */
+function nativeEffortChoices(info: { efforts?: readonly string[] } | undefined): EffortChoice[] {
+  return (info?.efforts ?? []).map(id => ({ id, label: id }))
+}
+
+/** Ordered effort levels the ACP agent advertised for the selected model. */
+function acpEffortChoices(catalog: AgentCatalogResult | undefined, model: string | undefined): EffortChoice[] {
+  if (catalog === undefined || model === undefined) return []
+  const reasoning = catalog.reasoningByModel?.[model]
+    ?? (catalog.currentModel?.value === model ? catalog.reasoning : undefined)
+  return (reasoning?.efforts ?? []).map(effort => ({
+    id: effort.id,
+    label: effort.name === '' ? effort.id : effort.name,
+  }))
+}
+
 export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const {
     acp, ui, state, panelId, anchor, saving, modeSaving, modeError, error,
-    onSetMode, onSetEnabled, onSetRoute, onClose,
+    onSetMode, onSetEnabled, onSetRoute, onSetEffort, onClose,
   } = props
   const live = ui.advisor
   const view = advisorControlState(state, live)
@@ -191,9 +118,19 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const { menuRef, position } = useAnchoredPopup(true, anchor, 'start')
   const [pane, setPane] = useState<'root' | 'model' | 'details'>('root')
   const [query, setQuery] = useState('')
+  const [effortOpen, setEffortOpen] = useState(false)
+  const [effortPos, setEffortPos] = useState<{ left: number; top: number }>()
   const focusedPane = useRef<string | undefined>(undefined)
   const backTo = useRef<'model' | 'details' | undefined>(undefined)
   const searchRef = useRef<HTMLInputElement>(null)
+  const modelRowRef = useRef<HTMLButtonElement>(null)
+  const effortMenuRef = useRef<HTMLDivElement>(null)
+  const effortCloseTimer = useRef<number | undefined>(undefined)
+  const effortFocusRef = useRef(false)
+  const longPressTimer = useRef<number | undefined>(undefined)
+  const longPressStart = useRef<{ x: number; y: number } | null>(null)
+  const suppressClickRef = useRef(false)
+  const touchPointerRef = useRef(false)
   const returnToRoot = (): void => {
     if (pane !== 'root') backTo.current = pane
     setQuery('')
@@ -205,7 +142,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   // Session choices drop global fallbacks rather than merging with them.
   const summarySettings: AdvisorSummarySettings | undefined =
     live !== undefined
-      ? advisorSessionSettings(live, sessionRoute)
+      ? advisorSessionSettings(live, sessionRoute, state.sessionEffort)
       : displayRoute === undefined
         ? undefined
         : {
@@ -224,6 +161,26 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const catalog = acpAgentId === undefined ? undefined : ui.seatCatalogs[acpAgentId]
   const probed = catalog?.probed === true
   const choices = variantChoices(catalog)
+  const nativeModelInfo = channel === 'native' && model !== undefined
+    ? ui.advisorModelInfo?.[advisorModelKey(model)]
+    : undefined
+  const effortChoices: EffortChoice[] = channel === 'native'
+    ? nativeEffortChoices(nativeModelInfo)
+    : acpEffortChoices(catalog, acpModel)
+  const sessionEffort = state.sessionEffort
+  const effectiveEffort = sessionEffort ?? live?.reasoningEffort ?? state.reasoningEffort
+  const effortLabelOf = (value: string): string => effortChoices.find(choice => choice.id === value)?.label ?? value
+  const effortSelectChoices: EffortChoice[] = [...effortChoices]
+  if (sessionEffort !== undefined && !effortSelectChoices.some(choice => choice.id === sessionEffort)) {
+    effortSelectChoices.push({ id: sessionEffort, label: sessionEffort })
+  }
+  const globalEffortText = live?.reasoningEffort === undefined
+    ? acp.label('默认', 'default')
+    : effortLabelOf(live.reasoningEffort)
+  const effortText = effectiveEffort === undefined ? acp.label('默认', 'default') : effortLabelOf(effectiveEffort)
+  const hasEffortModel = channel === 'native' ? model !== undefined : acpAgentId !== undefined && acpModel !== undefined
+  const showEffortMenu = hasEffortModel && (effortChoices.length > 0 || sessionEffort !== undefined)
+  const followGlobalLabel = acp.label(`跟随全局默认（${globalEffortText}）`, `Follow global default (${globalEffortText})`)
 
   // These are cache reads, never agent probes or process starts.
   useEffect(() => {
@@ -232,6 +189,49 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   useEffect(() => {
     if (channel === 'acp' && acpAgentId !== undefined) void acp.loadAgentCatalog(acpAgentId)
   }, [acp, channel, acpAgentId])
+  useEffect(() => {
+    if (channel === 'native' && model !== undefined) void acp.advisor.ensureModelInfo(model.provider, model.model)
+  }, [acp, channel, model?.provider, model?.model])
+  useEffect(() => () => {
+    if (effortCloseTimer.current !== undefined) window.clearTimeout(effortCloseTimer.current)
+    if (longPressTimer.current !== undefined) window.clearTimeout(longPressTimer.current)
+  }, [])
+  useEffect(() => {
+    if (!showEffortMenu) setEffortOpen(false)
+  }, [showEffortMenu])
+  useLayoutEffect(() => {
+    if (!effortOpen || !showEffortMenu) return
+    const update = (): void => {
+      const row = modelRowRef.current
+      if (row === null) return
+      const rect = row.getBoundingClientRect()
+      const menuRect = effortMenuRef.current?.getBoundingClientRect()
+      const width = menuRect !== undefined && menuRect.width > 0 ? menuRect.width : 196
+      const height = menuRect !== undefined && menuRect.height > 0 ? menuRect.height : 0
+      const margin = 8
+      const gap = 6
+      let left = rect.right + gap
+      if (left + width > window.innerWidth - margin) left = Math.max(margin, rect.left - width - gap)
+      let top = rect.top
+      if (height > 0 && top + height > window.innerHeight - margin) top = Math.max(margin, window.innerHeight - height - margin)
+      setEffortPos(prev => (prev !== undefined && prev.left === left && prev.top === top ? prev : { left, top }))
+    }
+    update()
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [effortOpen, showEffortMenu])
+  useEffect(() => {
+    if (!effortOpen || effortPos === undefined || !effortFocusRef.current) return
+    effortFocusRef.current = false
+    const menu = effortMenuRef.current
+    const target = menu?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
+      ?? menu?.querySelector<HTMLElement>('button[role^="menuitem"]')
+    target?.focus()
+  }, [effortOpen, effortPos])
 
   useEffect(() => {
     if (focusedPane.current === pane || !popupPlaced(anchor, position)) return
@@ -246,7 +246,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
           : pane === 'details'
             ? (menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
               ?? menuRef.current?.querySelector<HTMLElement>('[data-advisor-back]'))
-            : menuRef.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')
+            : menuRef.current?.querySelector<HTMLElement>('[role="switch"]')
     target?.focus()
   }, [pane, anchor, position, menuRef])
 
@@ -255,6 +255,14 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       if (event.isComposing || event.defaultPrevented) return
       const editable = event.target instanceof Element && event.target.matches('input, select, textarea')
       const inside = event.target instanceof Node && menuRef.current?.contains(event.target) === true
+      const insideEffort = event.target instanceof Node && effortMenuRef.current?.contains(event.target) === true
+      if (effortOpen && (event.key === 'Escape' || (event.key === 'ArrowLeft' && insideEffort))) {
+        event.preventDefault()
+        event.stopPropagation()
+        setEffortOpen(false)
+        modelRowRef.current?.focus()
+        return
+      }
       if (event.key !== 'Escape' && !(event.key === 'ArrowLeft' && pane !== 'root' && !editable && inside)) return
       event.preventDefault()
       event.stopPropagation()
@@ -266,7 +274,16 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
     }
     const onPointerDown = (event: PointerEvent): void => {
       if (!(event.target instanceof Node)) return
-      if (menuRef.current?.contains(event.target) === true || anchor?.contains(event.target) === true) return
+      if (
+        effortOpen
+        && effortMenuRef.current?.contains(event.target) !== true
+        && modelRowRef.current?.contains(event.target) !== true
+      ) setEffortOpen(false)
+      if (
+        menuRef.current?.contains(event.target) === true
+        || effortMenuRef.current?.contains(event.target) === true
+        || anchor?.contains(event.target) === true
+      ) return
       onClose()
       anchor?.focus()
     }
@@ -276,7 +293,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown, true)
     }
-  }, [pane, anchor, menuRef, onClose])
+  }, [pane, anchor, menuRef, onClose, effortOpen])
 
   const summary = summarySettings === undefined ? undefined : advisorChannelSummary(acp.label, summarySettings, ui)
   const staleSuffix = acp.label('（已失效）', ' (stale)')
@@ -394,6 +411,68 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       ? acp.label('使用全局开关', 'Global switch')
       : acp.label('本会话开关', 'Session switch')
   const primaryStale = channel === 'native' ? nativeStale : acpStale
+  const cancelEffortClose = (): void => {
+    if (effortCloseTimer.current !== undefined) {
+      window.clearTimeout(effortCloseTimer.current)
+      effortCloseTimer.current = undefined
+    }
+  }
+  const openEffortMenu = (): void => {
+    if (!showEffortMenu) return
+    cancelEffortClose()
+    setEffortOpen(true)
+  }
+  const scheduleEffortClose = (): void => {
+    cancelEffortClose()
+    effortCloseTimer.current = window.setTimeout(() => {
+      effortCloseTimer.current = undefined
+      setEffortOpen(false)
+    }, 160)
+  }
+  const pickEffort = (effort: string | null): void => {
+    cancelEffortClose()
+    setEffortOpen(false)
+    if (!saving) onSetEffort(effort)
+    modelRowRef.current?.focus()
+  }
+  const onModelRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    if (event.nativeEvent.isComposing || event.key !== 'ArrowRight' || !showEffortMenu) return
+    event.preventDefault()
+    event.stopPropagation()
+    cancelEffortClose()
+    effortFocusRef.current = true
+    setEffortOpen(true)
+  }
+  const clearLongPress = (): void => {
+    if (longPressTimer.current !== undefined) {
+      window.clearTimeout(longPressTimer.current)
+      longPressTimer.current = undefined
+    }
+    longPressStart.current = null
+  }
+  const onModelRowPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    suppressClickRef.current = false
+    touchPointerRef.current = event.pointerType === 'touch'
+    if (event.pointerType !== 'touch' || !showEffortMenu) return
+    clearLongPress()
+    longPressStart.current = { x: event.clientX, y: event.clientY }
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = undefined
+      longPressStart.current = null
+      suppressClickRef.current = true
+      cancelEffortClose()
+      setEffortOpen(true)
+      try { navigator.vibrate?.(12) } catch { /* ignore */ }
+    }, ADVISOR_LONG_PRESS_MS)
+  }
+  const onModelRowPointerMove = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    const start = longPressStart.current
+    if (start === null) return
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) clearLongPress()
+  }
+  const onModelRowContextMenu = (event: ReactMouseEvent<HTMLButtonElement>): void => {
+    if (touchPointerRef.current) event.preventDefault()
+  }
 
   return createPortal(
     <div
@@ -405,6 +484,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       aria-label={acp.label('顾问', 'Advisor')}
       data-dsh-adapt="off"
       data-advisor-pane={pane}
+      data-advisor-state={view.status}
       onKeyDown={onMenuKeyDown}
     >
       <div className="ntr-advisor-pop-head">
@@ -474,80 +554,152 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       )}
       {pane === 'root' && (
         <>
-          <div className="ntr-advisor-pop-row">
-            <div>
-              <div className="ntr-advisor-pop-label">{acp.label('本会话', 'This conversation')}</div>
-              <div className="ntr-advisor-pop-hint">{switchHint}</div>
+          <div className="ntr-advisor-pop-body">
+            <div className="ntr-advisor-pop-row ntr-advisor-pop-session">
+              <div className="ntr-advisor-pop-row-copy">
+                <div className="ntr-advisor-pop-label">{acp.label('本会话', 'This conversation')}</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                className="ntr-advisor-switch"
+                aria-checked={view.enabled}
+                aria-label={acp.label('本会话顾问开关', "This conversation's advisor switch")}
+                title={switchHint}
+                aria-disabled={saving || undefined}
+                onClick={() => {
+                  if (!saving) onSetEnabled(!view.enabled)
+                }}
+              >
+                <span className="ntr-advisor-switch-knob" aria-hidden="true" />
+              </button>
             </div>
-            <div
-              className="ntr-advisor-pop-seg"
-              role="group"
-              aria-label={acp.label('本会话顾问开关', "This conversation's advisor switch")}
+            <button
+              ref={modelRowRef}
+              type="button"
+              className="ntr-advisor-pop-action ntr-advisor-pop-model"
+              data-advisor-drill="model"
+              aria-label={acp.label('本会话顾问模型', "This conversation's advisor model")}
+              title={summary?.model}
+              onMouseEnter={() => {
+                if (!touchPointerRef.current) openEffortMenu()
+              }}
+              onMouseLeave={() => {
+                if (!touchPointerRef.current) scheduleEffortClose()
+              }}
+              onPointerEnter={event => {
+                if (event.pointerType === 'mouse') touchPointerRef.current = false
+              }}
+              onPointerDown={onModelRowPointerDown}
+              onPointerMove={onModelRowPointerMove}
+              onPointerUp={clearLongPress}
+              onPointerCancel={clearLongPress}
+              onContextMenu={onModelRowContextMenu}
+              onKeyDown={onModelRowKeyDown}
+              onClick={event => {
+                if (suppressClickRef.current) {
+                  suppressClickRef.current = false
+                  event.preventDefault()
+                  event.stopPropagation()
+                  return
+                }
+                cancelEffortClose()
+                setEffortOpen(false)
+                setPane('model')
+              }}
             >
-              {[true, false].map(enabled => (
-                <button
-                  key={String(enabled)}
-                  type="button"
-                  className={view.enabled === enabled ? 'is-on' : ''}
-                  aria-pressed={view.enabled === enabled}
-                  aria-disabled={saving || undefined}
-                  onClick={() => {
-                    if (!saving && state.sessionEnabled !== enabled) onSetEnabled(enabled)
-                  }}
-                >
-                  {enabled ? acp.label('开', 'On') : acp.label('关', 'Off')}
-                </button>
-              ))}
-            </div>
+              <span className="ntr-advisor-pop-model-copy">
+                <span className="ntr-advisor-pop-model-line">
+                  <span className="ntr-advisor-pop-label">{acp.label('顾问模型', 'Advisor model')}</span>
+                  <span className={`ntr-advisor-pop-summary-model${primaryStale ? ' is-stale' : ''}`}>
+                    {summary?.model ?? acp.label('模型未配置', 'Model not configured')}
+                    {primaryStale && staleSuffix}
+                  </span>
+                </span>
+                <span className="ntr-advisor-pop-model-meta">
+                  <span className="ntr-advisor-pop-summary-channel">
+                    {summary?.channel ?? (channel === 'native' ? acp.label('原生模型', 'Native model') : 'ACP')}
+                  </span>
+                  <span className="ntr-advisor-pop-meta-sep" aria-hidden="true">·</span>
+                  <span
+                    className="ntr-advisor-pop-summary-effort"
+                    title={acp.label(
+                      '当前生效的思考等级；悬停或长按顾问模型栏可调整',
+                      'Effective thinking level; hover or long-press the advisor model row to change it',
+                    )}
+                  >
+                    {acp.label('思考', 'think')} · {effortText}
+                  </span>
+                  <span className="ntr-advisor-pop-meta-sep" aria-hidden="true">·</span>
+                  <span
+                    className="ntr-advisor-pop-source-badge"
+                    data-advisor-source={sessionRoute !== undefined ? 'session' : 'global'}
+                  >
+                    {sourceLabel}
+                  </span>
+                </span>
+              </span>
+              <span className="ntr-advisor-pop-action-hint" aria-hidden="true">
+                ›
+              </span>
+            </button>
           </div>
-          <button
-            type="button"
-            className="ntr-advisor-pop-action ntr-advisor-pop-model"
-            data-advisor-drill="model"
-            aria-label={acp.label('本会话顾问模型', "This conversation's advisor model")}
-            title={summary?.model}
-            onClick={() => {
-              setPane('model')
-            }}
-          >
-            <span className="ntr-advisor-pop-model-copy">
-              <span className="ntr-advisor-pop-label">{acp.label('顾问模型', 'Advisor model')}</span>
-              <span className={`ntr-advisor-pop-summary-model${primaryStale ? ' is-stale' : ''}`}>
-                {summary?.model ?? acp.label('模型未配置', 'Model not configured')}
-                {primaryStale && staleSuffix}
+          <div className="ntr-advisor-pop-footer">
+            <button
+              type="button"
+              className="ntr-advisor-pop-action"
+              onClick={() => {
+                onClose()
+                openAcpSettingsDialog('advisor')
+              }}
+            >
+              <span>
+                {view.configured ? acp.label('顾问设置', 'Advisor settings') : acp.label('配置顾问', 'Configure advisor')}
               </span>
-              <span className="ntr-advisor-pop-model-meta">
-                <span className="ntr-advisor-pop-summary-channel">
-                  {summary?.channel ?? (channel === 'native' ? acp.label('原生模型', 'Native model') : 'ACP')}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span
-                  className="ntr-advisor-pop-source-badge"
-                  data-advisor-source={sessionRoute !== undefined ? 'session' : 'global'}
-                >
-                  {sourceLabel}
-                </span>
+              <span className="ntr-advisor-pop-action-hint" aria-hidden="true">
+                ›
               </span>
-            </span>
-            <span className="ntr-advisor-pop-action-hint" aria-hidden="true">
-              ›
-            </span>
-          </button>
-          <button
-            type="button"
-            className="ntr-advisor-pop-action"
-            onClick={() => {
-              onClose()
-              openAcpSettingsDialog('advisor')
-            }}
-          >
-            <span>
-              {view.configured ? acp.label('顾问设置', 'Advisor settings') : acp.label('配置顾问', 'Configure advisor')}
-            </span>
-            <span className="ntr-advisor-pop-action-hint" aria-hidden="true">
-              ›
-            </span>
-          </button>
+            </button>
+          </div>
+          {effortOpen && showEffortMenu && createPortal(
+            <div
+              ref={effortMenuRef}
+              className="ntr-nselect-menu ntr-advisor-effort-menu"
+              role="menu"
+              aria-label={acp.label('顾问思考等级', 'Advisor thinking level')}
+              data-dsh-adapt="off"
+              style={effortPos === undefined ? { visibility: 'hidden' } : { left: effortPos.left, top: effortPos.top }}
+              onMouseEnter={() => {
+                if (!touchPointerRef.current) cancelEffortClose()
+              }}
+              onMouseLeave={() => {
+                if (!touchPointerRef.current) scheduleEffortClose()
+              }}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return
+                handleNativeMenuKey(event)
+              }}
+            >
+              <NativeMenuGroup label={acp.label('思考等级', 'Thinking level')}>
+                <NativeMenuOption
+                  label={followGlobalLabel}
+                  active={sessionEffort === undefined}
+                  disabled={saving}
+                  onClick={() => { pickEffort(null) }}
+                />
+                {effortSelectChoices.map(choice => (
+                  <NativeMenuOption
+                    key={choice.id}
+                    label={choice.label}
+                    active={sessionEffort === choice.id}
+                    disabled={saving}
+                    onClick={() => { pickEffort(choice.id) }}
+                  />
+                ))}
+              </NativeMenuGroup>
+            </div>,
+            document.body,
+          )}
         </>
       )}
       {pane === 'model' && (

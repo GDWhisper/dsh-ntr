@@ -576,7 +576,7 @@ export function apply(ctx: Context, config?: unknown): void {
     sessionState: dshSessionId => advisor.sessionState(dshSessionId),
     prepareSession: dshSessionId => advisor.prepareSession(dshSessionId),
     sessionToolActive: dshSessionId => advisor.sessionToolActive(dshSessionId),
-    setSession: (dshSessionId, enabled, route) => advisor.setSession(dshSessionId, enabled, route),
+    setSession: (dshSessionId, enabled, route, reasoningEffort) => advisor.setSession(dshSessionId, enabled, route, reasoningEffort),
     stopReview: dshSessionId => advisor.stopReview(dshSessionId),
     settleAdvice: (dshSessionId, reviewId, accept) => advisor.settleAdvice(dshSessionId, reviewId, accept),
   }

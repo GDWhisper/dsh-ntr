@@ -425,6 +425,7 @@ export class AcpAdvisorService {
     dshSessionId: string,
     enabled: boolean | null | undefined,
     route?: AcpAdvisorSessionRoute | null,
+    reasoningEffort?: string | null,
   ): Promise<AcpAdvisorSessionState | undefined> {
     const sessions = this.host.sessions()
     if (sessions === undefined || typeof sessions.get !== 'function') return undefined
@@ -432,10 +433,10 @@ export class AcpAdvisorService {
     try { session = sessions.get(dshSessionId) as AdvisorSessionLike | undefined } catch { session = undefined }
     if (session === undefined || session === null) throw new AcpError('session_missing', 'acp: session is not live')
     if (this.sessionCache.kindOf(session) === 'none') throw new AcpError('advisor_unavailable', 'acp: advisor applies only to root conversations')
-    if (enabled === undefined && route === undefined) return this.sessionState(dshSessionId)
+    if (enabled === undefined && route === undefined && reasoningEffort === undefined) return this.sessionState(dshSessionId)
     const target = session
     const previous = this.sessionWrites.get(target) ?? Promise.resolve()
-    const writing = previous.catch(() => undefined).then(() => this.writeSessionConfig(target, dshSessionId, enabled, route))
+    const writing = previous.catch(() => undefined).then(() => this.writeSessionConfig(target, dshSessionId, enabled, route, reasoningEffort))
     this.sessionWrites.set(target, writing)
     try {
       return await writing
@@ -449,11 +450,13 @@ export class AcpAdvisorService {
     dshSessionId: string,
     enabled: boolean | null | undefined,
     route: AcpAdvisorSessionRoute | null | undefined,
+    reasoningEffort: string | null | undefined,
   ): Promise<AcpAdvisorSessionState | undefined> {
     const previous = await this.sessionCache.record(session)
     const patch: AcpAdvisorSessionPatch = {
       ...(enabled === undefined ? {} : { enabled }),
       ...(route === undefined ? {} : { route: route === null ? null : cloneAdvisorSessionRoute(route) }),
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     }
     const append = this.host.record?.append ?? appendAdvisorSessionConfig
     const ok = await append(session, patch)
@@ -462,6 +465,7 @@ export class AcpAdvisorService {
     const next: AcpAdvisorSessionConfig = {}
     if (previous.enabled !== undefined) next.enabled = previous.enabled
     if (previous.route !== undefined) next.route = cloneAdvisorSessionRoute(previous.route)
+    if (previous.reasoningEffort !== undefined) next.reasoningEffort = previous.reasoningEffort
     if (enabled !== undefined) {
       if (enabled === null) delete next.enabled
       else next.enabled = enabled
@@ -470,9 +474,14 @@ export class AcpAdvisorService {
       if (route === null) delete next.route
       else next.route = cloneAdvisorSessionRoute(route)
     }
+    if (reasoningEffort !== undefined) {
+      if (reasoningEffort === null) delete next.reasoningEffort
+      else next.reasoningEffort = reasoningEffort
+    }
+    const effortChanged = reasoningEffort !== undefined && previous.reasoningEffort !== next.reasoningEffort
     this.sessionCache.setRecord(session, next)
     const settings = this.host.settings()
-    const effectiveSettings = advisorSessionSettings(settings, next.route)
+    const effectiveSettings = advisorSessionSettings(settings, next.route, next.reasoningEffort)
     const effectiveEnabled = advisorAvailable(settings)
       && (next.enabled ?? settings.nativeDefaultEnabled) === true
       && advisorChannelConfigured(effectiveSettings)
@@ -486,7 +495,13 @@ export class AcpAdvisorService {
         delete state.lock
         delete state.acpLock
       }
-      if ((routeChanged || !effectiveEnabled) && state.inflight !== undefined) {
+      if (effortChanged) {
+        // Locks remember the effort the attempt actually used; an effort change
+        // must not keep the old level pinned to the end of the session.
+        delete state.lock
+        delete state.acpLock
+      }
+      if ((routeChanged || effortChanged || !effectiveEnabled) && state.inflight !== undefined) {
         const controller = state.inflight.controller
         state.inflight = undefined
         try { controller.abort() } catch { /* ignore */ }
@@ -501,7 +516,7 @@ export class AcpAdvisorService {
 
   private sessionEffectivelyEnabled(session: AdvisorSessionLike, global: AcpAdvisorSettings): boolean {
     const config = this.sessionCache.recorded(session) ?? {}
-    const effective = advisorSessionSettings(global, config.route)
+    const effective = advisorSessionSettings(global, config.route, config.reasoningEffort)
     return advisorAvailable(global)
       && (config.enabled ?? global.nativeDefaultEnabled) === true
       && advisorChannelConfigured(effective)
@@ -923,7 +938,7 @@ export class AcpAdvisorService {
     base: AcpAdvisorSettings,
   ): Promise<{ settings: AcpAdvisorSettings; config: AcpAdvisorSessionConfig; enabled: boolean }> {
     const config = await this.sessionCache.record(session)
-    const settings = advisorSessionSettings(base, config.route)
+    const settings = advisorSessionSettings(base, config.route, config.reasoningEffort)
     const enabled = advisorAvailable(base)
       && (config.enabled ?? base.nativeDefaultEnabled) === true
       && advisorChannelConfigured(settings)
@@ -951,8 +966,8 @@ export class AcpAdvisorService {
     const global = this.host.settings()
     if (session === undefined) return global
     const config = this.sessionCache.recorded(session)
-    if (config === undefined || config.route === undefined) return global
-    return advisorSessionSettings(global, config.route)
+    if (config === undefined || (config.route === undefined && config.reasoningEffort === undefined)) return global
+    return advisorSessionSettings(global, config.route, config.reasoningEffort)
   }
 
   private isWithinBudget(state: AdvisorState, settings: AcpAdvisorSettings): boolean {

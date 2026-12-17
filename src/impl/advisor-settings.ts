@@ -20,6 +20,7 @@ import type {
 } from '../protocol.ts'
 import {
   ADVISOR_CHANNELS,
+  ADVISOR_EFFORT_MAX,
   ADVISOR_INTERVENTION_MODES,
   ADVISOR_MAX_FALLBACKS,
   ADVISOR_MAX_MAX_INTERVENTIONS,
@@ -34,7 +35,23 @@ import {
 } from '../protocol.ts'
 
 const MODEL_PART_MAX = 200
-const EFFORT_MAX = 64
+
+/**
+ * Validate one reasoning-effort value: `null` clears (follow the model/global
+ * default), a string is trimmed and capped; an empty string clears as well.
+ */
+export function validateAdvisorEffort(
+  raw: unknown,
+  field = 'advisor.reasoningEffort',
+  code: 'bad_config' | 'bad_payload' = 'bad_payload',
+): string | null {
+  if (raw === null) return null
+  if (typeof raw !== 'string' || raw.length > ADVISOR_EFFORT_MAX) {
+    throw new AcpError(code, `acp: ${field} must be a string up to ${String(ADVISOR_EFFORT_MAX)} characters, or null`)
+  }
+  const trimmed = raw.trim()
+  return trimmed === '' ? null : trimmed
+}
 
 /** Validate one provider/model reference; returns a trimmed copy. */
 export function validateAdvisorModelRef(
@@ -173,15 +190,7 @@ export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_pay
     patch.acpFallbacks = validateAdvisorAcpFallbacks(body.acpFallbacks, code)
   }
   if (body.reasoningEffort !== undefined) {
-    if (body.reasoningEffort === null) {
-      patch.reasoningEffort = null
-    } else {
-      if (typeof body.reasoningEffort !== 'string' || body.reasoningEffort.length > EFFORT_MAX) {
-        throw new AcpError(code, 'acp: advisor.reasoningEffort must be a string up to 64 characters, or null')
-      }
-      const trimmed = body.reasoningEffort.trim()
-      patch.reasoningEffort = trimmed === '' ? null : trimmed
-    }
+    patch.reasoningEffort = validateAdvisorEffort(body.reasoningEffort, 'advisor.reasoningEffort', code)
   }
   if (body.reviewEverySteps !== undefined) {
     const value = body.reviewEverySteps
@@ -307,7 +316,7 @@ export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings>
     }
     try { out.acp = validateAdvisorAcpConfig(body.acp, 'advisor.acp', 'bad_config') } catch { /* drop */ }
     try { out.acpFallbacks = validateAdvisorAcpFallbacks(body.acpFallbacks, 'bad_config') } catch { /* drop */ }
-    if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim() !== '' && body.reasoningEffort.length <= EFFORT_MAX) {
+    if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim() !== '' && body.reasoningEffort.length <= ADVISOR_EFFORT_MAX) {
       out.reasoningEffort = body.reasoningEffort.trim()
     }
     for (const [key, min, max] of [

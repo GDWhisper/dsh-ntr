@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { advisorControlState, advisorChannelSummary } from '../src/client/advisor-popover.tsx'
+import { advisorControlState, advisorChannelSummary } from '../src/client/advisor-summary-view.ts'
 import type {
   AcpAdvisorSessionState,
   AcpAdvisorSettings,

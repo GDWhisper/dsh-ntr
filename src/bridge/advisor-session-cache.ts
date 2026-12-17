@@ -6,6 +6,7 @@
  */
 
 import type { AcpAdvisorSessionConfig } from '../protocol.ts'
+import { ADVISOR_EFFORT_MAX } from '../protocol.ts'
 import { parseAdvisorSessionRoute } from '../impl/advisor-settings.ts'
 import { sessionAgentPreset } from '../impl.ts'
 import { readAdvisorSessionConfig } from './advisor-record.ts'
@@ -27,10 +28,13 @@ export interface AdvisorSessionCacheHost {
 function normalizeConfig(value: unknown): AcpAdvisorSessionConfig {
   const out: AcpAdvisorSessionConfig = {}
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return out
-  const body = value as { enabled?: unknown; route?: unknown }
+  const body = value as { enabled?: unknown; route?: unknown; reasoningEffort?: unknown }
   if (typeof body.enabled === 'boolean') out.enabled = body.enabled
   const route = parseAdvisorSessionRoute(body.route)
   if (route !== undefined) out.route = route
+  if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim() !== '' && body.reasoningEffort.length <= ADVISOR_EFFORT_MAX) {
+    out.reasoningEffort = body.reasoningEffort.trim()
+  }
   return out
 }
 

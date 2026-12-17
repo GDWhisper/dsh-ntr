@@ -122,7 +122,7 @@ interface SettingsFieldOp {
 
 interface SessionConfigOp {
   seq: number
-  axes: readonly ('switch' | 'route')[]
+  axes: readonly ('switch' | 'route' | 'effort')[]
   status: 'pending' | 'succeeded' | 'failed'
   optimistic?: AcpAdvisorSessionState
   previous?: AcpAdvisorSessionState
@@ -398,7 +398,7 @@ export class AdvisorService {
       return
     }
     const effective = cloneSessionState(base)
-    for (const axis of ['switch', 'route'] as const) {
+    for (const axis of ['switch', 'route', 'effort'] as const) {
       const writes = ops.filter(op => op.axes.includes(axis))
       if (writes.length === 0) continue
       const latest = [...writes].reverse().find(op => op.status !== 'failed' && (op.confirmed ?? op.optimistic) !== undefined)
@@ -408,10 +408,13 @@ export class AdvisorService {
         effective.enabled = source.enabled
         effective.recorded = source.recorded
         effective.sessionEnabled = source.sessionEnabled
-      } else {
+      } else if (axis === 'route') {
         effective.sessionRoute = source.sessionRoute === undefined ? undefined : structuredClone(source.sessionRoute)
         effective.route = source.route === undefined ? undefined : structuredClone(source.route)
         effective.configured = source.configured
+      } else {
+        effective.sessionEffort = source.sessionEffort
+        effective.reasoningEffort = source.reasoningEffort
       }
     }
     this.host.mutate({ advisorSessions: { ...current, [sessionId]: effective } })
@@ -451,7 +454,12 @@ export class AdvisorService {
     }
   }
 
-  async setSession(sessionId: string, enabled: boolean | null | undefined, route?: AcpAdvisorSessionRoute | null): Promise<void> {
+  async setSession(
+    sessionId: string,
+    enabled: boolean | null | undefined,
+    route?: AcpAdvisorSessionRoute | null,
+    reasoningEffort?: string | null,
+  ): Promise<void> {
     const previousRaw = this.host.state().advisorSessions[sessionId]
     const previous = previousRaw === undefined ? undefined : cloneSessionState(previousRaw)
     const live = this.host.state().advisor
@@ -462,9 +470,15 @@ export class AdvisorService {
         optimistic.recorded = enabled === null ? undefined : true
         optimistic.sessionEnabled = enabled === null ? undefined : enabled
       }
+      if (reasoningEffort !== undefined) {
+        optimistic.sessionEffort = reasoningEffort === null ? undefined : reasoningEffort
+        optimistic.reasoningEffort = reasoningEffort === null ? live?.reasoningEffort : reasoningEffort
+      }
       if (route !== undefined) {
         optimistic.sessionRoute = route === null ? undefined : structuredClone(route)
-        const effective = live === undefined ? undefined : advisorSessionSettings(live, optimistic.sessionRoute)
+        const effective = live === undefined
+          ? undefined
+          : advisorSessionSettings(live, optimistic.sessionRoute, optimistic.sessionEffort)
         optimistic.route = effective === undefined ? optimistic.sessionRoute : {
           channel: effective.channel,
           ...(effective.model === undefined ? {} : { model: { ...effective.model } }),
@@ -479,7 +493,11 @@ export class AdvisorService {
     const ops = this.sessionOps.get(sessionId) ?? []
     const op: SessionConfigOp = {
       seq,
-      axes: [...(enabled === undefined ? [] : ['switch' as const]), ...(route === undefined ? [] : ['route' as const])],
+      axes: [
+        ...(enabled === undefined ? [] : ['switch' as const]),
+        ...(route === undefined ? [] : ['route' as const]),
+        ...(reasoningEffort === undefined ? [] : ['effort' as const]),
+      ],
       status: 'pending',
       ...(optimistic === undefined ? {} : { optimistic: cloneSessionState(optimistic) }),
       ...(previous === undefined ? {} : { previous: cloneSessionState(previous) }),
@@ -491,6 +509,7 @@ export class AdvisorService {
         dshSessionId: sessionId,
         ...(enabled === undefined ? {} : { enabled }),
         ...(route === undefined ? {} : { route }),
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       })
       op.status = 'succeeded'
       if (result.advisor !== undefined) op.confirmed = cloneSessionState(result.advisor)

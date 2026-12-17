@@ -12,6 +12,7 @@ import {
   session,
   setPayloads,
   setupAdvisorHarness,
+  switchOf,
   switchPressed,
   type HostCall,
 } from './advisor-control-harness.tsx'
@@ -47,9 +48,8 @@ describe('AdvisorControl menu panes', () => {
     expect(within(modelButton).getByText('Model M', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
     expect(within(modelButton).getByText('跟随全局默认')).toBeTruthy()
     expect(within(card).getByRole('button', { name: '自动审查 · 顾问模式' })).toBeTruthy()
-    expect(within(card).getByText('使用全局开关')).toBeTruthy()
-    const group = within(card).getByRole('group', { name: '本会话顾问开关' })
-    expect(within(group).getAllByRole('button').map(button => button.textContent)).toEqual(['开', '关'])
+    expect(switchOf(card).getAttribute('title')).toBe('使用全局开关')
+    expect(switchOf(card).getAttribute('aria-checked')).toBe('true')
     expect(within(card).getByRole('button', { name: '顾问设置' })).toBeTruthy()
 
     expect(within(card).queryByRole('group', { name: '本会话顾问通道' })).toBeNull()
@@ -314,9 +314,8 @@ describe('AdvisorControl menu panes', () => {
     const chat2Summary = within(chat2Card).getByRole('button', { name: '本会话顾问模型' })
     expect(within(chat2Summary).getByText('跟随全局默认')).toBeTruthy()
     expect(within(chat2Summary).getByText('Model M', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
-    const chat2Group = within(chat2Card).getByRole('group', { name: '本会话顾问开关' })
-    expect(within(chat2Group).getByRole('button', { name: '关' }).getAttribute('aria-pressed')).toBe('true')
-    expect(within(chat2Card).getByText('本会话开关')).toBeTruthy()
+    expect(switchOf(chat2Card).getAttribute('aria-checked')).toBe('false')
+    expect(switchOf(chat2Card).getAttribute('title')).toBe('本会话开关')
 
     // Reopening after a close still lands on the root.
     await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
@@ -368,8 +367,8 @@ describe('AdvisorControl menu panes', () => {
     card = screen.getByRole('dialog', { name: '顾问' })
     expect(within(card).getByRole('button', { name: '本会话顾问模型' })).toBeTruthy()
     expect(within(card).queryByRole('button', { name: '返回顾问菜单' })).toBeNull()
-    expect(within(card).getByText('使用全局开关')).toBeTruthy()
-    expect(within(card).getByRole('button', { name: '开' }).getAttribute('aria-pressed')).toBe('true')
+    expect(switchOf(card).getAttribute('title')).toBe('使用全局开关')
+    expect(switchOf(card).getAttribute('aria-checked')).toBe('true')
     expect(trigger.getAttribute('data-advisor')).toBe('on')
 
     // Once the override is gone the explanation pane offers no restore button.
@@ -750,9 +749,9 @@ describe('AdvisorControl global mode pane', () => {
     await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
     card = screen.getByRole('dialog', { name: '顾问' })
     expect(document.activeElement).toBe(within(card).getByRole('button', { name: '按需询问 · 顾问模式' }))
-    const offButton = within(card).getByRole('button', { name: '关' })
-    expect(offButton.getAttribute('aria-disabled')).toBeNull()
-    await act(async () => { fireEvent.click(offButton) })
+    const sw = switchOf(card)
+    expect(sw.getAttribute('aria-disabled')).toBeNull()
+    await act(async () => { fireEvent.click(sw) })
     expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', enabled: false }])
     expect(trigger.getAttribute('data-advisor')).toBe('off')
     expect(getSettings()?.mode).toBe('proactive')

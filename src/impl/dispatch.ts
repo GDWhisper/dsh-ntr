@@ -27,7 +27,7 @@ import type { PromptContentBlock } from './image.ts'
 import {
   normalizeExposedModels, validateAgentDef, validateApprovalDeadlines, validateDelegateSettings, validateIdleReleaseMs, validateMcpServers, validatePermissionTimeoutMode, validateQuestionTimeoutMode, validateTagHalo,
 } from './validate.ts'
-import { validateAdvisorModelRef, validateAdvisorPatch, validateAdvisorSessionRoute } from './advisor-settings.ts'
+import { validateAdvisorEffort, validateAdvisorModelRef, validateAdvisorPatch, validateAdvisorSessionRoute } from './advisor-settings.ts'
 
 // ---- RPC surface ----
 
@@ -997,7 +997,10 @@ export async function dispatchRpc(
           : body.route === null
             ? null
             : validateAdvisorSessionRoute(body.route)
-        return ok({ advisor: await manager.advisor?.setSession(dshSessionId, enabled, route) })
+        const reasoningEffort = body.reasoningEffort === undefined
+          ? undefined
+          : validateAdvisorEffort(body.reasoningEffort, 'advisor.reasoningEffort', 'bad_payload')
+        return ok({ advisor: await manager.advisor?.setSession(dshSessionId, enabled, route, reasoningEffort) })
       }
       case 'session/advisor-stop': {
         const dshSessionId = str(body, 'dshSessionId', 256)

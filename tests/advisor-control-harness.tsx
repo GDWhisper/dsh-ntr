@@ -3,6 +3,7 @@ import { afterEach, beforeEach, vi } from 'vitest'
 import { AdvisorControl } from '../src/client/advisor-control.tsx'
 import { closeAcpSettingsDialog } from '../src/client/acp-ui.tsx'
 import type {
+  AcpAdvisorModelInfo,
   AcpAdvisorModelOption,
   AcpAdvisorSessionRoute,
   AcpAdvisorSessionState,
@@ -79,6 +80,8 @@ export interface HostOptions {
   sessions?: Record<string, AcpAdvisorSessionState>
   settings?: AcpAdvisorSettings | null
   models?: AcpAdvisorModelOption[] | null
+  /** Per-model reasoning metadata keyed `${provider}/${model}` (ui/advisor-model-info). */
+  modelInfo?: Record<string, AcpAdvisorModelInfo>
   complete?: boolean
   agents?: AgentView[]
   catalogs?: Record<string, AgentCatalogResult | undefined>
@@ -111,13 +114,23 @@ export function createHost(options: HostOptions) {
         next.enabled = enabled
       }
     }
+    if (Object.prototype.hasOwnProperty.call(payload, 'reasoningEffort')) {
+      if (payload.reasoningEffort === null) {
+        delete next.sessionEffort
+        if (settings?.reasoningEffort === undefined) delete next.reasoningEffort
+        else next.reasoningEffort = settings.reasoningEffort
+      } else {
+        next.sessionEffort = String(payload.reasoningEffort)
+        next.reasoningEffort = next.sessionEffort
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(payload, 'route')) {
       const route = payload.route as AcpAdvisorSessionRoute | null | undefined
       if (route === null || route === undefined) delete next.sessionRoute
       else next.sessionRoute = structuredClone(route)
       const effective = settings === undefined
         ? next.sessionRoute
-        : advisorSessionSettings(settings, next.sessionRoute)
+        : advisorSessionSettings(settings, next.sessionRoute, next.sessionEffort)
       if (effective === undefined) {
         next.configured = false
         delete next.route
@@ -161,6 +174,11 @@ export function createHost(options: HostOptions) {
           ? []
           : [{ ...structuredClone(settings.model), name: 'Model M' }]
         return { ok: true, value: { models: auto, complete: true } }
+      }
+      case 'ui/advisor-model-info': {
+        const key = `${String(payload.provider ?? '')}/${String(payload.model ?? '')}`
+        const info = options.modelInfo?.[key]
+        return { ok: true, value: info === undefined ? {} : { info: structuredClone(info) } }
       }
       case 'session/advisor': {
         const sid = String(payload.dshSessionId ?? '')
@@ -266,8 +284,13 @@ export async function backToRoot(pane: HTMLElement): Promise<HTMLElement> {
   return screen.getByRole('dialog', { name: '顾问' })
 }
 
-/** Whether the card's switch group currently has the named option pressed. */
-export function switchPressed(card: HTMLElement, name: string): boolean {
-  const group = within(card).getByRole('group', { name: '本会话顾问开关' })
-  return within(group).getByRole('button', { name }).getAttribute('aria-pressed') === 'true'
+/** The root card's sliding switch for this conversation. */
+export function switchOf(card: HTMLElement): HTMLElement {
+  return within(card).getByRole('switch', { name: '本会话顾问开关' })
+}
+
+/** Whether the card's switch is in the named position. */
+export function switchPressed(card: HTMLElement, state: '开' | '关'): boolean {
+  const sw = switchOf(card)
+  return (sw.getAttribute('aria-checked') === 'true') === (state === '开')
 }

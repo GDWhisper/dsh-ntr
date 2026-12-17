@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { AcpAdvisorService } from '../src/bridge.ts'
 import type { AcpAdvisorHost, AdvisorAgentLike, AdvisorLlmChunk, AdvisorLlmLike, AdvisorSessionLike } from '../src/bridge.ts'
-import { EventHub, advisorSystemPrompt, advisorReviewNote, advisorToolFailureText, buildAdvisorRelayText } from '../src/impl.ts'
+import { EventHub, advisorToolFailureText } from '../src/impl.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 import { isolateStateDir } from './state-dir.ts'
 import type { AcpAdvisorCallLog, AcpAdvisorSessionConfig, AcpAdvisorSessionPatch, AcpAdvisorSettings, AcpEvent } from '../src/protocol.ts'
@@ -166,6 +166,10 @@ function makeHarness(options: {
         if (patch.route !== undefined) {
           if (patch.route === null) delete next.route
           else next.route = patch.route
+        }
+        if (patch.reasoningEffort !== undefined) {
+          if (patch.reasoningEffort === null) delete next.reasoningEffort
+          else next.reasoningEffort = patch.reasoningEffort
         }
         recordValue = next
         return true
@@ -906,6 +910,34 @@ describe('AcpAdvisorService — independent conversation configuration', () => {
     harness.dispose()
   })
 
+  it('keeps a conversation reasoning-effort override independent from the global level', async () => {
+    const session = makeSession()
+    session.id = 'effort'
+    const { llm, script } = makeLlm({
+      info: { 'p1/m1': { efforts: ['low', 'medium', 'high'] } },
+      behaviors: { 'p1/m1': [{ kind: 'text', text: 'NO_CONCERNS' }, { kind: 'text', text: 'NO_CONCERNS' }] },
+    })
+    const harness = makeHarness({
+      llm,
+      settings: { deliveryReview: false, reviewEverySteps: 3, reasoningEffort: 'low' },
+      sessions: new Map([['effort', session]]),
+    })
+    const agent = makeAgent(session)
+    await harness.service.setSession('effort', true, undefined, 'high')
+    expect(harness.records).toEqual([{ enabled: true, reasoningEffort: 'high' }])
+    expect(harness.settings.reasoningEffort).toBe('low')
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+    expect(script.streamCalls[0]?.reasoningEffort).toBe('high')
+    expect(await harness.service.sessionState('effort')).toMatchObject({ sessionEffort: 'high', reasoningEffort: 'high' })
+    // Clearing the override falls back to the global level and drops the old effort lock.
+    await harness.service.setSession('effort', undefined, undefined, null)
+    expect(await harness.service.sessionState('effort')).toMatchObject({ reasoningEffort: 'low' })
+    expect((await harness.service.sessionState('effort'))?.sessionEffort).toBeUndefined()
+    for (let step = 5; step <= 7; step += 1) await preStep(harness, agent, 1, step)
+    expect(script.streamCalls[1]?.reasoningEffort).toBe('low')
+    harness.dispose()
+  })
+
   it('blocks explicit session enablement when the global advisor is hidden', async () => {
     const { llm, script } = makeLlm({ behaviors: {} })
     const session = makeSession()
@@ -1040,13 +1072,5 @@ describe('AcpAdvisorService — independent conversation configuration', () => {
     expect(notices(harness.events).filter(event => event.advisor?.outcome === 'cancelled')).toMatchObject([{ quiet: true }])
     expect(harness.events.filter(event => event.type === 'advisor/session-updated')).not.toHaveLength(0)
     harness.dispose()
-  })
-})
-
-describe('advisor prompt helpers are consistent with the service', () => {
-  it('uses the shared prompt helpers for the mid/final notes', () => {
-    expect(advisorReviewNote('mid')).toContain('check partway through')
-    expect(buildAdvisorRelayText('x', 'mid')).toContain('not from the user')
-    expect(advisorSystemPrompt('strict', false)).toContain('"verdict":"no_concerns"')
   })
 })

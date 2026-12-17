@@ -147,7 +147,7 @@ export function advisorPanelSummary(
   live: AcpAdvisorSettings | undefined,
 ): AdvisorPanelSummary | undefined {
   if (!advisorMasterEnabled(state, live)) return undefined
-  const effective = live === undefined ? undefined : advisorSessionSettings(live, state.sessionRoute)
+  const effective = live === undefined ? undefined : advisorSessionSettings(live, state.sessionRoute, state.sessionEffort)
   const configured = effective !== undefined ? advisorChannelConfigured(effective) : state.configured
   const enabled = advisorSessionEnabled(state, live)
   const activity = state.activity ?? []

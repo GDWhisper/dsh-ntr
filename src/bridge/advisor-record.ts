@@ -18,11 +18,16 @@ import type {
   AcpAdvisorSessionRoute,
 } from '../protocol.ts'
 import { parseAdvisorSessionRoute } from '../impl/advisor-settings.ts'
+import { ADVISOR_EFFORT_MAX } from '../protocol.ts'
 import { pluginStateDir, stateDirExplicit } from './state-paths.ts'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
-    'plugin:dsh-ntr/advisor': { enabled?: boolean | null; route?: AcpAdvisorSessionRoute | null }
+    'plugin:dsh-ntr/advisor': {
+      enabled?: boolean | null
+      route?: AcpAdvisorSessionRoute | null
+      reasoningEffort?: string | null
+    }
   }
 }
 
@@ -59,6 +64,16 @@ interface AdvisorLogPatch {
   enabled?: boolean | null
   hasRoute: boolean
   route?: AcpAdvisorSessionRoute | null
+  hasEffort: boolean
+  effort?: string | null
+}
+
+/** Parse one persisted effort value: `null` is a tombstone, strings are trimmed and capped. */
+function parseStoredEffort(raw: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (raw === null) return { ok: true, value: null }
+  if (typeof raw !== 'string' || raw.length > ADVISOR_EFFORT_MAX) return { ok: false }
+  const trimmed = raw.trim()
+  return { ok: true, value: trimmed === '' ? null : trimmed }
 }
 
 function cloneRoute(route: AcpAdvisorSessionRoute): AcpAdvisorSessionRoute {
@@ -68,7 +83,7 @@ function cloneRoute(route: AcpAdvisorSessionRoute): AcpAdvisorSessionRoute {
 }
 
 async function readAdvisorLogPatch(session: AdvisorRecordSessionLike | undefined): Promise<AdvisorLogPatch> {
-  const patch: AdvisorLogPatch = { hasEnabled: false, hasRoute: false }
+  const patch: AdvisorLogPatch = { hasEnabled: false, hasRoute: false, hasEffort: false }
   if (session === undefined || session === null) return patch
   const store = await loadSessionStore()
   if (typeof store?.pluginRecordOf !== 'function') return patch
@@ -106,6 +121,13 @@ async function readAdvisorLogPatch(session: AdvisorRecordSessionLike | undefined
         }
       }
     }
+    if (Object.prototype.hasOwnProperty.call(body, 'reasoningEffort')) {
+      const parsed = parseStoredEffort(body.reasoningEffort)
+      if (parsed.ok) {
+        patch.hasEffort = true
+        patch.effort = parsed.value
+      }
+    }
   }
   return patch
 }
@@ -122,7 +144,10 @@ export async function readAdvisorSessionRecord(
   const config: AcpAdvisorSessionConfig = {}
   if (log.hasEnabled && typeof log.enabled === 'boolean') config.enabled = log.enabled
   if (log.hasRoute && log.route !== undefined && log.route !== null) config.route = cloneRoute(log.route)
-  return config.enabled === undefined && config.route === undefined ? undefined : config
+  if (log.hasEffort && typeof log.effort === 'string' && log.effort !== '') config.reasoningEffort = log.effort
+  return config.enabled === undefined && config.route === undefined && config.reasoningEffort === undefined
+    ? undefined
+    : config
 }
 
 function cleanPatch(patch: AcpAdvisorSessionPatch): AcpAdvisorSessionPatch | undefined {
@@ -137,7 +162,16 @@ function cleanPatch(patch: AcpAdvisorSessionPatch): AcpAdvisorSessionPatch | und
       out.route = route
     }
   }
-  return out.enabled === undefined && out.route === undefined ? undefined : out
+  if (patch.reasoningEffort !== undefined) {
+    if (patch.reasoningEffort === null) {
+      out.reasoningEffort = null
+    } else {
+      const parsed = parseStoredEffort(patch.reasoningEffort)
+      if (!parsed.ok) return undefined
+      out.reasoningEffort = parsed.value
+    }
+  }
+  return out.enabled === undefined && out.route === undefined && out.reasoningEffort === undefined ? undefined : out
 }
 
 /** Append one advisor config patch; `false` when the host or session cannot take it. */
@@ -185,7 +219,11 @@ function parseStoredEntry(value: unknown): AcpAdvisorSessionPatch | undefined {
       if (route !== undefined) out.route = route
     }
   }
-  return out.enabled === undefined && out.route === undefined ? undefined : out
+  if (Object.prototype.hasOwnProperty.call(body, 'reasoningEffort')) {
+    const parsed = parseStoredEffort(body.reasoningEffort)
+    if (parsed.ok) out.reasoningEffort = parsed.value
+  }
+  return out.enabled === undefined && out.route === undefined && out.reasoningEffort === undefined ? undefined : out
 }
 
 /** Read the fallback config map; a missing or malformed file reads as empty.
@@ -222,18 +260,21 @@ function writeStoredConfig(session: unknown, sessionId: string, patch: AcpAdviso
     const next: AcpAdvisorSessionPatch = {
       ...(prev.enabled === undefined ? {} : { enabled: prev.enabled }),
       ...(prev.route === undefined ? {} : { route: prev.route }),
+      ...(prev.reasoningEffort === undefined ? {} : { reasoningEffort: prev.reasoningEffort }),
     }
     if (patch.enabled !== undefined) next.enabled = patch.enabled
     if (patch.route !== undefined) next.route = patch.route
+    if (patch.reasoningEffort !== undefined) next.reasoningEffort = patch.reasoningEffort
     const parentId = parentSessionIdOf(session)
     const parent = parentId !== undefined && parentId !== sessionId ? sessions[parentId] : undefined
-    const keepsTombstone = (axis: 'enabled' | 'route'): boolean => {
+    const keepsTombstone = (axis: 'enabled' | 'route' | 'reasoningEffort'): boolean => {
       const inherited = parent?.[axis]
       return inherited !== undefined && inherited !== null
     }
     if (next.enabled === null && !keepsTombstone('enabled')) delete next.enabled
     if (next.route === null && !keepsTombstone('route')) delete next.route
-    if (next.enabled === undefined && next.route === undefined) delete sessions[sessionId]
+    if (next.reasoningEffort === null && !keepsTombstone('reasoningEffort')) delete next.reasoningEffort
+    if (next.enabled === undefined && next.route === undefined && next.reasoningEffort === undefined) delete sessions[sessionId]
     else sessions[sessionId] = next
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, JSON.stringify({ version: ADVISOR_SESSIONS_VERSION, sessions }, null, 2), 'utf-8')
@@ -290,6 +331,14 @@ export async function readAdvisorSessionConfig(session: unknown): Promise<AcpAdv
         ? parent.route
         : undefined
   if (route !== undefined && route !== null) out.route = cloneRoute(route)
+  const effort = log.hasEffort
+    ? log.effort
+    : own !== undefined && Object.prototype.hasOwnProperty.call(own, 'reasoningEffort')
+      ? own.reasoningEffort
+      : parent !== undefined && Object.prototype.hasOwnProperty.call(parent, 'reasoningEffort')
+        ? parent.reasoningEffort
+        : undefined
+  if (typeof effort === 'string' && effort !== '') out.reasoningEffort = effort
   return out
 }
 

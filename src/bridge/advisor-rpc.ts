@@ -186,7 +186,7 @@ export class AdvisorRpcSurface {
     const kind = this.deps.sessionKind(session)
     const eligible = kind !== 'none'
     const config = await this.deps.sessionRecord(session)
-    const effective = advisorSessionSettings(settings, config.route)
+    const effective = advisorSessionSettings(settings, config.route, config.reasoningEffort)
     const recorded = config.enabled
     const enabled = eligible ? (recorded ?? settings.nativeDefaultEnabled) : false
     const state = this.deps.stateOf(session)
@@ -200,6 +200,8 @@ export class AdvisorRpcSurface {
       enabled,
       ...(recorded === undefined ? {} : { recorded: true, sessionEnabled: recorded }),
       ...(config.route === undefined ? {} : { sessionRoute: cloneAdvisorSessionRoute(config.route) }),
+      ...(config.reasoningEffort === undefined ? {} : { sessionEffort: config.reasoningEffort }),
+      ...(effective.reasoningEffort === undefined ? {} : { reasoningEffort: effective.reasoningEffort }),
       route: advisorEffectiveRoute(effective),
       ...(active === undefined ? {} : { review: active }),
       ...(activity === undefined ? {} : { activity }),

@@ -28,11 +28,15 @@ export interface AcpAdvisorSessionRoute {
 export interface AcpAdvisorSessionConfig {
   enabled?: boolean
   route?: AcpAdvisorSessionRoute
+  /** Explicit reasoning-effort override for this conversation; absent follows the global advisor setting. */
+  reasoningEffort?: string
 }
 
 export interface AcpAdvisorSessionPatch {
   enabled?: boolean | null
   route?: AcpAdvisorSessionRoute | null
+  /** `null` clears the session override (follow the global setting). */
+  reasoningEffort?: string | null
 }
 
 /**
@@ -87,6 +91,8 @@ export const ADVISOR_MAX_MAX_INTERVENTIONS = 20
 
 /** Ordered fallback list bound: every entry costs another model resolve/attempt. */
 export const ADVISOR_MAX_FALLBACKS = 8
+/** Longest accepted reasoning-effort value. */
+export const ADVISOR_EFFORT_MAX = 64
 
 export const ADVISOR_DEFAULT_SHOW_CONTROL = true
 export const ADVISOR_DEFAULT_NATIVE_ENABLED = false
@@ -293,6 +299,10 @@ export interface AcpAdvisorSessionState {
   sessionEnabled?: boolean
   sessionRoute?: AcpAdvisorSessionRoute
   route?: AcpAdvisorSessionRoute
+  /** Explicit reasoning-effort override in force; absent means follow the global setting. */
+  sessionEffort?: string
+  /** Reasoning effort in force for this conversation (override ?? global); absent = model default. */
+  reasoningEffort?: string
   /** Currently active review, if any. */
   review?: { reviewId: string; startedAt: number; phase: AcpAdvisorReviewPhase; trigger: AcpAdvisorTrigger; turn?: number; step?: number; toolCalls?: number }
   /** Most recent first; bounded in memory and local to this browser session. */
@@ -369,9 +379,19 @@ export function advisorDefaultPatch(state: AcpAdvisorDefaultState): AcpAdvisorPa
   return { enabled: state !== 'hidden', showNativeControl: state !== 'hidden', nativeDefaultEnabled: state === 'on' }
 }
 
-export function advisorSessionSettings(settings: AcpAdvisorSettings, route?: AcpAdvisorSessionRoute): AcpAdvisorSettings {
-  if (route === undefined) return settings
-  return { ...settings, channel: route.channel, model: route.model, acp: route.acp, fallbacks: [], acpFallbacks: [] }
+export function advisorSessionSettings(
+  settings: AcpAdvisorSettings,
+  route?: AcpAdvisorSessionRoute,
+  sessionEffort?: string,
+): AcpAdvisorSettings {
+  if (route === undefined && sessionEffort === undefined) return settings
+  return {
+    ...settings,
+    ...(route === undefined
+      ? {}
+      : { channel: route.channel, model: route.model, acp: route.acp, fallbacks: [], acpFallbacks: [] }),
+    ...(sessionEffort === undefined ? {} : { reasoningEffort: sessionEffort }),
+  }
 }
 
 export function advisorToolAvailable(
@@ -415,7 +435,7 @@ export interface AcpAdvisorRpcFace {
   sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined>
   prepareSession?(dshSessionId: string): Promise<void>
   sessionToolActive?(dshSessionId: string): boolean
-  setSession(dshSessionId: string, enabled: boolean | null | undefined, route?: AcpAdvisorSessionRoute | null): Promise<AcpAdvisorSessionState | undefined>
+  setSession(dshSessionId: string, enabled: boolean | null | undefined, route?: AcpAdvisorSessionRoute | null, reasoningEffort?: string | null): Promise<AcpAdvisorSessionState | undefined>
   stopReview(dshSessionId: string): Promise<void>
   settleAdvice(dshSessionId: string, reviewId: string, accept: boolean): Promise<AcpAdvisorSessionState | undefined>
 }

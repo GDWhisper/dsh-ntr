@@ -42,6 +42,40 @@ describe('advisor session plugin record', () => {
     expect(await readAdvisorSessionRecord(undefined)).toBeUndefined()
   })
 
+  it('folds the session reasoning-effort axis and hides a cleared override', async () => {
+    const session = {
+      snapshotEvents: () => [
+        recordEvent({ reasoningEffort: 'high' }, 0),
+        recordEvent({ enabled: true }, 1),
+        recordEvent({ route: { channel: 'native' } }, 2),
+      ],
+    }
+    expect(await readAdvisorSessionRecord(session)).toEqual({
+      enabled: true,
+      route: { channel: 'native' },
+      reasoningEffort: 'high',
+    })
+    const cleared = {
+      snapshotEvents: () => [recordEvent({ reasoningEffort: 'high' }, 0), recordEvent({ reasoningEffort: null }, 1)],
+    }
+    expect(await readAdvisorSessionRecord(cleared)).toBeUndefined()
+  })
+
+  it('persists a session reasoning-effort override in the fallback file per axis', async () => {
+    const restore = isolateStateDir()
+    try {
+      const session = { id: 'effort-file', header: {}, snapshotEvents: () => [] }
+      expect(await appendAdvisorSessionConfig(session, { reasoningEffort: 'high' })).toBe(true)
+      expect(await readAdvisorSessionConfig(session)).toEqual({ reasoningEffort: 'high' })
+      expect(await appendAdvisorSessionConfig(session, { enabled: false })).toBe(true)
+      expect(await readAdvisorSessionConfig(session)).toEqual({ enabled: false, reasoningEffort: 'high' })
+      expect(await appendAdvisorSessionConfig(session, { reasoningEffort: null })).toBe(true)
+      expect(await readAdvisorSessionConfig(session)).toEqual({ enabled: false })
+    } finally {
+      restore()
+    }
+  })
+
   it('reads async readEvents logs and ignores malformed data', async () => {
     const session = {
       readEvents: async () => [
