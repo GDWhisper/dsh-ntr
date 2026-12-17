@@ -137,9 +137,12 @@ function statusLabel(label: (zh: string, en: string) => string, status: AdvisorP
 }
 
 /**
- * Header summary. Returns `undefined` when globally hidden (older hosts with no
- * live settings fall back to `state.masterEnabled`), which is the panel's only
- * hidden-by-advisor condition besides ineligibility.
+ * Header summary. Returns `undefined` when there is nothing to audit: the
+ * advisor is globally hidden (older hosts with no live settings fall back to
+ * `state.masterEnabled`), or this conversation's advisor is off and it has
+ * never been on. A recorded session switch (even an explicit off), an active
+ * review or finished review activity all prove the conversation went through
+ * the on state, so the card stays available then while off.
  */
 export function advisorPanelSummary(
   label: (zh: string, en: string) => string,
@@ -147,10 +150,12 @@ export function advisorPanelSummary(
   live: AcpAdvisorSettings | undefined,
 ): AdvisorPanelSummary | undefined {
   if (!advisorMasterEnabled(state, live)) return undefined
-  const effective = live === undefined ? undefined : advisorSessionSettings(live, state.sessionRoute, state.sessionEffort)
-  const configured = effective !== undefined ? advisorChannelConfigured(effective) : state.configured
   const enabled = advisorSessionEnabled(state, live)
   const activity = state.activity ?? []
+  const wasEnabled = state.recorded === true || state.review !== undefined || activity.length > 0
+  if (!enabled && !wasEnabled) return undefined
+  const effective = live === undefined ? undefined : advisorSessionSettings(live, state.sessionRoute, state.sessionEffort)
+  const configured = effective !== undefined ? advisorChannelConfigured(effective) : state.configured
   const review = state.review
   const pendingCount = activity.filter(item => item.delivery === 'pending_confirmation' && item.advice !== undefined).length
   let status: AdvisorPanelStatus

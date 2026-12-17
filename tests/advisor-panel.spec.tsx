@@ -120,6 +120,23 @@ function createPanelHost(options: PanelHostOptions) {
           ? { ok: false, error: { code: 'not_found', message: `no session ${sid}` } }
           : { ok: true, value: { advisor: structuredClone(state) } }
       }
+      case 'session/advisor-set': {
+        const sid = String(payload.dshSessionId ?? '')
+        const state = sessions.get(sid)
+        if (state === undefined) return { ok: false, error: { code: 'not_found', message: `no session ${sid}` } }
+        const next = structuredClone(state)
+        if (payload.enabled === null) {
+          delete next.recorded
+          delete next.sessionEnabled
+          next.enabled = settings?.nativeDefaultEnabled ?? false
+        } else if (typeof payload.enabled === 'boolean') {
+          next.recorded = true
+          next.sessionEnabled = payload.enabled
+          next.enabled = payload.enabled
+        }
+        sessions.set(sid, next)
+        return { ok: true, value: { advisor: structuredClone(next) } }
+      }
       case 'session/advisor-stop': {
         const sid = String(payload.dshSessionId ?? '')
         const state = sessions.get(sid)
@@ -223,7 +240,128 @@ describe('AdvisorPanel visibility and summary', () => {
     }
   })
 
-  it('still shows a default-off conversation with its off status and review count', async () => {
+  it('hides a default-off conversation that never enabled the advisor', async () => {
+    for (const state of [
+      session({ enabled: false }),
+      session({ enabled: false, activity: [] }),
+    ]) {
+      const { root, unmount } = await mountPanel({ sessions: { 'chat-1': state }, settings: OFF_DEFAULT })
+      expect(root.textContent).toBe('')
+      unmount()
+    }
+  })
+
+  it('keeps the panel available when an off conversation has review history or an active review', async () => {
+    const history = await mountPanel({
+      sessions: { 'chat-1': session({ enabled: false, activity: [activity({ outcome: 'no_concerns' })] }) },
+      settings: OFF_DEFAULT,
+    })
+    const historyTrigger = triggerIn(history.root)
+    expect(historyTrigger.getAttribute('data-advisor-status')).toBe('disabled')
+    expect(historyTrigger.textContent).toContain('已关闭')
+    expect(historyTrigger.textContent).toContain('审阅 1 次')
+    history.unmount()
+
+    const active = await mountPanel({
+      sessions: {
+        'chat-1': session({
+          enabled: false,
+          review: { reviewId: 'r1', startedAt: 1, phase: 'final', trigger: 'step-cadence', step: 3 },
+        }),
+      },
+      settings: OFF_DEFAULT,
+    })
+    const activeTrigger = triggerIn(active.root)
+    expect(activeTrigger.getAttribute('data-advisor-status')).toBe('reviewing')
+    expect(activeTrigger.textContent).toContain('第 3 步')
+    active.unmount()
+
+    const restored = await mountPanel({
+      sessions: {
+        'chat-1': session({
+          enabled: true,
+          recorded: true,
+          sessionEnabled: true,
+          activity: [activity({ outcome: 'no_concerns' })],
+        }),
+      },
+      settings: OFF_DEFAULT,
+    })
+    await act(async () => { await restored.store.advisor.setSession('chat-1', null) })
+    const restoredTrigger = triggerIn(restored.root)
+    expect(restoredTrigger.getAttribute('data-advisor-status')).toBe('disabled')
+    expect(restoredTrigger.textContent).toContain('审阅 1 次')
+    restored.unmount()
+  })
+
+  it('follows the live global default for a conversation that never set its own switch', async () => {
+    const { root, store } = await mountPanel({
+      sessions: { 'chat-1': session({ enabled: false, activity: [] }) },
+      settings: OFF_DEFAULT,
+    })
+    expect(root.textContent).toBe('')
+
+    await act(async () => { await store.advisor.setSettings({ nativeDefaultEnabled: true }) })
+    const onTrigger = triggerIn(root)
+    expect(onTrigger.getAttribute('data-advisor-status')).toBe('unreviewed')
+    expect(onTrigger.textContent).toContain('审阅 0 次')
+
+    await act(async () => { await store.advisor.setSettings({ nativeDefaultEnabled: false }) })
+    expect(root.textContent).toBe('')
+  })
+
+  it('hides a default-off session when switching to it from a visible one', async () => {
+    const { root, store, rerender } = await mountPanel({
+      sessions: {
+        'chat-1': session({ sessionId: 'chat-1', enabled: true, recorded: true, sessionEnabled: true, activity: [] }),
+        'chat-2': session({ sessionId: 'chat-2', enabled: false, activity: [] }),
+      },
+      settings: OFF_DEFAULT,
+      sessionId: 'chat-1',
+    })
+    expect(triggerIn(root).getAttribute('data-advisor-status')).toBe('unreviewed')
+    rerender(
+      <div data-testid="panel-host">
+        <AdvisorPanel acp={store} sessionId="chat-2" />
+      </div>,
+    )
+    await act(async () => {})
+    expect(root.textContent).toBe('')
+  })
+
+  it('reveals the panel when the conversation enables the advisor and keeps it after switching off', async () => {
+    const { root, store, calls } = await mountPanel({
+      sessions: { 'chat-1': session({ enabled: false, activity: [] }) },
+      settings: OFF_DEFAULT,
+    })
+    expect(root.textContent).toBe('')
+
+    await act(async () => { await store.advisor.setSession('chat-1', true) })
+    const onTrigger = triggerIn(root)
+    expect(onTrigger.getAttribute('data-advisor-status')).toBe('unreviewed')
+    expect(onTrigger.textContent).toContain('未审阅')
+    expect(callsTo(calls, 'session/advisor-set')).toEqual([{ dshSessionId: 'chat-1', enabled: true }])
+
+    await act(async () => { await store.advisor.setSession('chat-1', false) })
+    const offTrigger = triggerIn(root)
+    expect(offTrigger.getAttribute('data-advisor-status')).toBe('disabled')
+    expect(offTrigger.textContent).toContain('已关闭')
+    expect(offTrigger.textContent).toContain('审阅 0 次')
+    expect(callsTo(calls, 'session/advisor-set')).toEqual([
+      { dshSessionId: 'chat-1', enabled: true },
+      { dshSessionId: 'chat-1', enabled: false },
+    ])
+
+    await act(async () => { await store.advisor.setSession('chat-1', null) })
+    expect(root.textContent).toBe('')
+    expect(callsTo(calls, 'session/advisor-set')).toEqual([
+      { dshSessionId: 'chat-1', enabled: true },
+      { dshSessionId: 'chat-1', enabled: false },
+      { dshSessionId: 'chat-1', enabled: null },
+    ])
+  })
+
+  it('still shows a conversation switched off after being enabled, with its off status and review count', async () => {
     const { root } = await mountPanel({
       sessions: {
         'chat-1': session({ visible: false, enabled: false, recorded: true, sessionEnabled: false, activity: [] }),
@@ -757,6 +895,13 @@ describe('AdvisorPanel helpers', () => {
     )
     expect(disabled?.status).toBe('disabled')
     expect(disabled?.triggerText).toBe('顾问 · 已关闭 · 审阅 0 次')
+    expect(advisorPanelSummary(label, session({ enabled: false }), OFF_DEFAULT)).toBeUndefined()
+    expect(advisorPanelSummary(label, session({ enabled: false, activity: [] }), OFF_DEFAULT)).toBeUndefined()
+    expect(advisorPanelSummary(label, session({ enabled: false, masterEnabled: true }), undefined)).toBeUndefined()
+    expect(advisorPanelSummary(label, session({ activity: [] }), BASE_SETTINGS)?.status).toBe('unreviewed')
+    const historyOff = advisorPanelSummary(label, session({ enabled: false, activity: [activity()] }), OFF_DEFAULT)
+    expect(historyOff?.status).toBe('disabled')
+    expect(historyOff?.reviewCount).toBe(1)
     const cancelled = advisorPanelSummary(
       label,
       session({ activity: [activity({ outcome: 'cancelled' })] }),
