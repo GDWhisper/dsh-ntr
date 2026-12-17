@@ -681,7 +681,9 @@ export function apply(ctx: Context): void {
      *
      * Every path that is not "this staged conversation is CONFIRMED to run the
      * ACP preset" ends here — including the paths that carry no verdict at all
-     * (no session list, nothing staged, an addressed subagent route). Standing
+     * (no session list, nothing staged, an old-runtime addressed subagent
+     * route). rc.2 subagent-origin rows are real child conversations and
+     * follow their own preset like any other row. Standing
      * down is the only safe default, because keeping a blanking entry installed
      * while the evidence has gone silent hides a control the user needs: the
      * cells sit in every conversation's composer bar, so an entry that outlives
@@ -748,7 +750,7 @@ export function apply(ctx: Context): void {
         return
       }
       if (staged.subagent) {
-        standDown(`staged ${staged.sessionId} is an addressed subagent route`)
+        standDown(`staged ${staged.sessionId} is an old-runtime addressed subagent route`)
         return
       }
       // The gate prefers the runtime's own session row; on hosts whose rows

@@ -68,17 +68,26 @@ describe('the native model seat is occupied by the ACP base on an ACP conversati
     })).toBe(false)
   })
 
-  it('drops the shadow for a subagent route, which is not a conversation we drive', () => {
-    // The subagent's own model surface is its parent's concern; shadowing the
-    // seat here would remove the native selector from a surface that needs it.
-    // (An addressed route is marked `currentAddress` on the older snapshot
-    // shape, or `origin` on the rc.2 rows — both are what `stagedSessionOf`
-    // folds into `subagent`.)
+  it('keeps the native shadow off a non-ACP child row, but drives an NTR child', () => {
+    // Old runtimes mark an addressed subagent route with `currentAddress`; it
+    // is not a conversation this plugin drives.
     expect(stagedIsAcpMode({
       current: 'r1', currentAddress: { parent: 'p' }, byId: { r1: { agentPreset: ACP_PRESET_ID } },
     })).toBe(false)
+    // On rc.2 `origin: 'subagent'` is a real child conversation with its own
+    // composer. A row with no ACP preset (native child) stays on the native
+    // selector; an NTR child (`projectionValues.agentPreset: 'acp'`, as a local
+    // acp-local delegate creates) takes the ACP base like any NTR conversation.
     expect(stagedIsAcpMode({ byId: { r1: { id: 'r1', retainedBy: { mainView: 1 }, origin: 'subagent' } } }))
       .toBe(false)
+    expect(stagedIsAcpMode({
+      byId: {
+        r1: {
+          id: 'r1', retainedBy: { mainView: 1 }, origin: 'subagent',
+          projectionValues: { agentPreset: ACP_PRESET_ID },
+        },
+      },
+    })).toBe(true)
   })
 
   it('requires a staged session — the gate stands down rather than guess', () => {
@@ -1130,9 +1139,8 @@ describe('the ACP-mode gate hands the permission seat back when the conversation
   })
 
   it('stands down when the current selection has no list row', () => {
-    // An addressed subagent route can be the current binding without a listed
-    // row. Guessing "not a subagent" there would install ACP chrome on a route
-    // this plugin must not drive.
+    // A current binding can have no listed row. Without the row there is no
+    // preset evidence, so the gate must stand down rather than guess.
     const host = makeHost()
     apply(host.ctx as never)
     host.stage('s1', { agentPreset: ACP_PRESET_ID })
@@ -1225,8 +1233,8 @@ describe('the ACP-mode gate hands the permission seat back when the conversation
   it('stands down on every path that cannot confirm ACP mode', () => {
     // The permission seat's product is an ABSENCE, so an entry that outlives
     // its reason is indistinguishable from a permanent one on screen. No
-    // session list, nothing staged, and an addressed subagent route must all
-    // hand the cell back rather than guess.
+    // session list, nothing staged, and a non-ACP child row must all hand the
+    // cell back rather than guess.
     const noList = makeHost({ withList: false })
     apply(noList.ctx as never)
     noList.stage('s1', { agentPreset: ACP_PRESET_ID })
@@ -1241,9 +1249,29 @@ describe('the ACP-mode gate hands the permission seat back when the conversation
     expect(host.isNative(MODEL_SEAT_KEY, host.nativeModel)).toBe(true)
     expect(host.isNative(PERMISSION_SEAT_KEY, host.nativePermission)).toBe(true)
 
-    host.stage('s2', { agentPreset: ACP_PRESET_ID, subagent: true })
+    host.stage('s2', { agentPreset: 'standard', subagent: true })
     expect(host.isNative(MODEL_SEAT_KEY, host.nativeModel)).toBe(true)
     expect(host.isNative(PERMISSION_SEAT_KEY, host.nativePermission)).toBe(true)
+  })
+
+  it('takes both cells for an NTR child conversation (origin subagent with ACP preset)', () => {
+    // Opening a local NTR child from the subagent catalog stages its own
+    // session in the main view. It is a real NTR conversation with its own
+    // composer, so the native selectors (model + Access mode) must be replaced
+    // again — the reported child-view regression.
+    const host = makeHost()
+    apply(host.ctx as never)
+    host.stage('child-1', { agentPreset: ACP_PRESET_ID, subagent: true })
+    expect(host.isNative(MODEL_SEAT_KEY, host.nativeModel)).toBe(false)
+    expect(host.isNative(PERMISSION_SEAT_KEY, host.nativePermission)).toBe(false)
+    expect(host.count('conversation.view')).toBe(1)
+    expect(host.count('conversation.composer.dock')).toBe(1)
+
+    // Selecting the child through the renderer's current binding takes the
+    // current-selection branch and must keep both cells claimed.
+    host.select('child-1')
+    expect(host.isNative(MODEL_SEAT_KEY, host.nativeModel)).toBe(false)
+    expect(host.isNative(PERMISSION_SEAT_KEY, host.nativePermission)).toBe(false)
   })
 
   it('takes the cells again when the conversation returns to ACP mode', () => {

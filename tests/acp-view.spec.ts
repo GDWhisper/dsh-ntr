@@ -209,7 +209,7 @@ describe('stagedIsAcpMode (does the staged conversation run the ACP preset)', ()
     expect(stagedIsAcpMode({})).toBe(false)
     expect(stagedIsAcpMode({ current: 'gone', byId: {} })).toBe(false)
     expect(stagedIsAcpMode({ current: 'a', byId: {} })).toBe(false)
-    // An addressed subagent route is not a conversation this plugin drives.
+    // An old-runtime addressed subagent route is not a conversation this plugin drives.
     expect(stagedIsAcpMode({ current: 'a', byId: { a: row(ACP_PRESET_ID) }, currentAddress: { parent: 'p' } })).toBe(false)
   })
 
@@ -257,9 +257,11 @@ describe('stagedIsAcpMode (does the staged conversation run the ACP preset)', ()
     // No row holds the main view (boot, or the list has not loaded): stand down.
     expect(stagedIsAcpMode({ byId: { r1: rc2Row(ACP_PRESET_ID, { retainedBy: {} }) } })).toBe(false)
     expect(stagedIsAcpMode({ byId: {} })).toBe(false)
-    // An addressed subagent session is on stage, even though the row names the
-    // ACP preset.
-    expect(stagedIsAcpMode({ byId: { r1: rc2Row(ACP_PRESET_ID, { origin: 'subagent' }) } })).toBe(false)
+    // An rc.2 `origin: 'subagent'` row is a real child conversation: an NTR
+    // local child (ACP preset) takes the ACP evidence, while a non-ACP child
+    // stays native.
+    expect(stagedIsAcpMode({ byId: { r1: rc2Row(ACP_PRESET_ID, { origin: 'subagent' }) } })).toBe(true)
+    expect(stagedIsAcpMode({ byId: { r1: rc2Row('standard', { origin: 'subagent' }) } })).toBe(false)
     // Only the main-view row decides; a background ACP session does not leak
     // the verdict onto a staged non-ACP session.
     expect(stagedIsAcpMode({
@@ -279,6 +281,13 @@ describe('stagedIsAcpMode (does the staged conversation run the ACP preset)', ()
     expect(stagedSessionOf({ current: 'old', currentAddress: { parent: 'p' } })?.subagent).toBe(true)
     const rc2 = stagedSessionOf({ byId: { r1: { id: 'r1', retainedBy: { mainView: 2 } } } })
     expect(rc2?.sessionId).toBe('r1')
+    // rc.2 subagent-origin rows are child conversations, not undriveable addresses.
+    expect(stagedSessionOf({ byId: { r1: { id: 'r1', retainedBy: { mainView: 1 }, origin: 'subagent' } } })?.subagent).toBe(false)
+    // The renderer current-selection branch (not just the main-view fallback)
+    // reads the same child row by its own preset.
+    const childRow = { id: 'child', retainedBy: { mainView: 1 }, origin: 'subagent', projectionValues: { agentPreset: ACP_PRESET_ID } }
+    expect(stagedSessionOf({ byId: { child: childRow } }, 'child')?.subagent).toBe(false)
+    expect(stagedIsAcpMode({ byId: { child: childRow } }, undefined, 'child')).toBe(true)
     // With several qualifying rows the list's own `ids` order decides (display
     // order, not key insertion order), and a row that omits `id` still resolves
     // through its key.

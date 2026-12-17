@@ -308,7 +308,12 @@ export interface AcpSessionsRow {
   projectionValues?: { agentPreset?: string } | undefined
   /** rc.2: per-surface retain counts; `mainView > 0` marks the staged session. */
   retainedBy?: { mainView?: number } | undefined
-  /** rc.2: `"subagent"` marks addressed subagent rows. */
+  /**
+   * rc.2: `"subagent"` marks a subagent child session row. Such a row is still
+   * a real conversation (for example a local NTR child opened from the
+   * subagent catalog), so its own preset decides whether the NTR chrome owns
+   * it — never the origin alone.
+   */
   origin?: string
 }
 
@@ -325,7 +330,7 @@ export function rowAgentPreset(row: AcpSessionsRow | undefined): string | undefi
 export interface AcpStagedSession {
   sessionId: string
   row?: AcpSessionsRow
-  /** Addressed subagent route: it is not a conversation this plugin may drive. */
+  /** Old-runtime addressed subagent route: it is not a conversation this plugin may drive. */
   subagent: boolean
 }
 
@@ -340,17 +345,19 @@ export interface AcpStagedSession {
  * snapshot shape below, have no better source.
  *
  * Old runtimes answer from `snapshot.current` (with `currentAddress` as the
- * subagent marker). rc.2 has no `current`: the staged session is the row the
- * main view retains (`retainedBy.mainView > 0`) — the exact rule
- * `dsh-client-ui-session` applies, walked in the list's own `ids` order — and a
- * row with `origin === "subagent"` is an addressed subagent route. `undefined`
- * when nothing is staged yet (the list has not loaded, or no row holds the main
- * view): callers must stand down rather than guess.
+ * addressed-subagent marker). rc.2 has no `current`: the staged session is the
+ * row the main view retains (`retainedBy.mainView > 0`) — the exact rule
+ * `dsh-client-ui-session` applies, walked in the list's own `ids` order.
+ * rc.2's `origin === "subagent"` marks a subagent child session row, NOT an
+ * undriveable address: a local NTR child opened from the subagent catalog is a
+ * real conversation with its own composer, so the same preset/verdict rules
+ * apply to it as to any root row. `undefined` when nothing is staged yet (the
+ * list has not loaded, or no row holds the main view): callers must stand down
+ * rather than guess.
  *
- * A current id the list has no row for is ALSO `undefined`: the selection may
- * be a subagent address, and guessing "not a subagent" there would let the
- * gate install ACP chrome on a route the plugin must not drive. The next list
- * notification retries.
+ * A current id the list has no row for is ALSO `undefined`: without the row
+ * there is no preset evidence to judge, so callers must stand down rather than
+ * guess. The next list notification retries.
  */
 export function stagedSessionOf(
   snapshot: AcpSessionsSnapshot | undefined,
@@ -368,7 +375,7 @@ export function stagedSessionOf(
   if (currentSessionId !== undefined) {
     const row = byId[currentSessionId]
     if (row === undefined) return undefined
-    return { sessionId: currentSessionId, row, subagent: row.origin === 'subagent' }
+    return { sessionId: currentSessionId, row, subagent: false }
   }
   // Candidate set is `byId`, NOT `ids`. In rc.2 the controller projects
   // `ids` from the host list only, then appends two fallback families to
@@ -389,7 +396,7 @@ export function stagedSessionOf(
   const sessionId = candidates.find(id => (byId[id]?.retainedBy?.mainView ?? 0) > 0)
   if (sessionId === undefined) return undefined
   const row = byId[sessionId]
-  return { sessionId, row, subagent: row?.origin === 'subagent' }
+  return { sessionId, row, subagent: false }
 }
 
 /** Whether the staged session runs the ACP agent preset. */
