@@ -80,11 +80,17 @@ export function releaseCausePresentation(
  * side is the host's own wording. Anything this bundle does not recognize —
  * an unmatched crash detail, an older host's prose — is returned unchanged,
  * because that is diagnostic evidence, not copy this bundle owns.
+ *
+ * `undefined` means the line would say nothing beyond the cause badge. The
+ * host writes `the host is shutting down` at teardown time, and teardown on
+ * plugin dispose is BOTH a hot reload and a real host exit (the badge already
+ * names both). The banner is only on screen while the host is running again,
+ * so serving that sentence would state a false present-tense host shutdown.
  */
 export function releaseReasonText(
   reason: string,
   label: (zh: string, en: string) => string,
-): string {
+): string | undefined {
   const idle = /^agent "(.*)" was released after (\d+)s idle$/.exec(reason)
   if (idle !== null) {
     const [, agentId, seconds] = idle
@@ -116,7 +122,7 @@ export function releaseReasonText(
     case 'agent did not acknowledge the stalled turn':
       return label('agent 未响应卡住的回合', reason)
     case 'the host is shutting down':
-      return label('宿主正在关闭', reason)
+      return undefined
     case 'resume failed':
       return label('恢复失败', reason)
     case 'ACP connection closed':

@@ -161,7 +161,6 @@ describe('released banner observability (cause, reason, timestamp)', () => {
     expect(releaseReasonText('released from the session menu', zhLabel)).toBe('已从会话菜单手动释放')
     expect(releaseReasonText('archived chat session', zhLabel)).toBe('会话已归档')
     expect(releaseReasonText('agent did not acknowledge the stalled turn', zhLabel)).toBe('agent 未响应卡住的回合')
-    expect(releaseReasonText('the host is shutting down', zhLabel)).toBe('宿主正在关闭')
     expect(releaseReasonText('resume failed', zhLabel)).toBe('恢复失败')
     expect(releaseReasonText('agent "pi" restarts in C:\\work (the workspace of the session using it)', zhLabel))
       .toBe('agent「pi」将切换到会话工作区 C:\\work 并重启')
@@ -183,7 +182,6 @@ describe('released banner observability (cause, reason, timestamp)', () => {
       'released from the session menu',
       'archived chat session',
       'agent did not acknowledge the stalled turn',
-      'the host is shutting down',
       'resume failed',
       'agent "pi" restarts in C:\\work (the workspace of the session using it)',
       'agent process exited (code=1, signal=null)',
@@ -194,6 +192,14 @@ describe('released banner observability (cause, reason, timestamp)', () => {
     for (const reason of hostReasons) expect(releaseReasonText(reason, enLabel)).toBe(reason)
     expect(releaseReasonText('legacy exit', zhLabel)).toBe('legacy exit')
     expect(releaseReasonText('agent said something custom', enLabel)).toBe('agent said something custom')
+  })
+
+  it('drops the host shutdown diagnostic that the cause badge already covers', () => {
+    // Plugin dispose backs BOTH hot reload and host exit, and the banner is
+    // only on screen once the host is running again — "the host is shutting
+    // down" would be a false present-tense claim.
+    expect(releaseReasonText('the host is shutting down', zhLabel)).toBeUndefined()
+    expect(releaseReasonText('the host is shutting down', enLabel)).toBeUndefined()
   })
 
   it('renders release cause badge, timestamp, and reason inside ReleasedBanner', () => {
@@ -207,8 +213,8 @@ describe('released banner observability (cause, reason, timestamp)', () => {
         chatSessions: [
           row({
             released: true,
-            releaseCause: 'shutdown',
-            releaseReason: 'the host is shutting down',
+            releaseCause: 'idle',
+            releaseReason: 'agent "pi" was released after 1800s idle',
             releasedAt,
           }),
         ],
@@ -223,13 +229,40 @@ describe('released banner observability (cause, reason, timestamp)', () => {
 
       render(createElement(ReleasedBanner, { acp: fakeStore, sessionId: 'chat-1' }))
       expect(screen.getByText('进程已释放')).toBeTruthy()
-      expect(screen.getByText('热重载 / 宿主关闭')).toBeTruthy()
+      expect(screen.getByText('空闲释放')).toBeTruthy()
       expect(screen.getByText('09:44:57')).toBeTruthy()
-      expect(screen.getByText('宿主正在关闭')).toBeTruthy()
-      expect(screen.queryByText('the host is shutting down')).toBeNull()
+      expect(screen.getByText('agent「pi」在空闲 1800 秒后已释放')).toBeTruthy()
+      expect(screen.queryByText('agent "pi" was released after 1800s idle')).toBeNull()
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('shows only the shutdown badge, not the stale host-shutdown sentence', () => {
+    const snapshot = {
+      acpMode: { 'chat-1': true },
+      chatSessionsFor: 'chat-1',
+      chatSessions: [
+        row({
+          released: true,
+          releaseCause: 'shutdown',
+          releaseReason: 'the host is shutting down',
+          releasedAt: new Date(2026, 10, 27, 9, 44, 57).getTime(),
+        }),
+      ],
+    } as unknown as UiState
+    const fakeStore = {
+      subscribe: () => () => {},
+      getSnapshot: () => snapshot,
+      loadChatSessions: () => Promise.resolve(),
+      resumeChatSession: () => Promise.resolve(),
+      label: zhLabel,
+    } as unknown as AcpStore
+
+    const { container } = render(createElement(ReleasedBanner, { acp: fakeStore, sessionId: 'chat-1' }))
+    expect(screen.getByText('热重载 / 宿主关闭')).toBeTruthy()
+    expect(screen.queryByText('宿主正在关闭')).toBeNull()
+    expect(container.querySelector('.ntr-released-banner-reason')).toBeNull()
   })
 
   it('renders cleanly when cause is absent (older host) and surfaces resume failures', async () => {
