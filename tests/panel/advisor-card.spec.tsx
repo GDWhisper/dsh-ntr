@@ -63,6 +63,10 @@ describe('advisor settings card', () => {
     expect(within(section).getByText(/隐藏不显示也不运行/)).toBeTruthy()
     expect(within(section).getByText(/关闭\/开启仅设默认，会话可单独切换/)).toBeTruthy()
 
+    const heading = within(section).getByRole('heading', { level: 3, name: /^顾问/ })
+    expect(within(heading).getByText('BETA').className).toContain('ntr-beta-badge')
+    expect(within(heading).getByText('该功能处于测试阶段，无法保证稳定性')).toBeTruthy()
+
     // Three-level default state: mutually exclusive pressed buttons in a group.
     const stateGroup = within(section).getByRole('group', { name: '默认顾问状态' })
     const hiddenButton = within(stateGroup).getByRole('button', { name: '隐藏' })

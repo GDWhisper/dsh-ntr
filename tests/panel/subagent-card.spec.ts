@@ -109,7 +109,8 @@ describe('SubagentCard', () => {
     const { store, calls } = await mountDelegate(BASE)
     await category('子智能体')
     const heading = screen.getByRole('heading', { level: 3, name: /^子智能体/ })
-    expect(within(heading).getByText('BETA').className).toContain('dwa-badge-info')
+    expect(within(heading).getByText('BETA').className).toContain('ntr-beta-badge')
+    expect(within(heading).getByText('该功能处于测试阶段，无法保证稳定性')).toBeTruthy()
     // off/on carry no enhanced/force warning text; their banners are checked below.
     expect(screen.queryByText(/该档位会增强工具描述/)).toBeNull()
     expect(screen.queryByText(/强制模式会屏蔽/)).toBeNull()

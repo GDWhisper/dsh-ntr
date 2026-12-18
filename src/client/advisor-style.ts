@@ -46,7 +46,10 @@ export const ADVISOR_STYLE = `
   padding: 4px 7px 2px;
 }
 .ntr-advisor-pop-title {
+  display: inline-flex;
   flex: 1;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   color: var(--dsw-alias-label-primary, #111827);
   font-size: 13px;

@@ -34,6 +34,7 @@ import {
 import { AdvisorAcpFields } from './advisor-acp-fields.tsx'
 import { SearchableSelect } from './searchable-select.tsx'
 import { PillSwitch } from '../skills-mcp-preference.tsx'
+import { BetaBadge } from '../beta-badge.tsx'
 
 function encodeRef(ref: AcpAdvisorModelRef): string {
   return JSON.stringify([ref.provider, ref.model])
@@ -226,7 +227,10 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
     <section className="dwa-section" aria-label={acp.label('顾问', 'Advisor')}>
       <div className="dwa-section-heading">
         <div>
-          <h3 className="dwa-section-title">{acp.label('顾问', 'Advisor')}</h3>
+          <h3 className="dwa-section-title">
+            {acp.label('顾问', 'Advisor')}
+            <BetaBadge acp={acp} />
+          </h3>
           <p className="dwa-section-copy">
             {advisor.mode === 'proactive'
               ? acp.label('由另一个模型按节奏审阅对话；通过时静默，发现问题才介入。', 'A second model reviews the conversation on a cadence — silent when all is well, heard only when something is wrong.')

@@ -36,6 +36,7 @@ import { PillSwitch } from '../skills-mcp-preference.tsx'
 import type { AcpStore, UiState } from '../store.ts'
 import { partitionAgents, tickLeft } from './shared.ts'
 import { SubagentDefaults } from './subagent-defaults.tsx'
+import { BetaBadge } from '../beta-badge.tsx'
 
 /** The guidance rung's label — one formatter, so readout, ticks and notes agree. */
 function guidanceText(guidance: DelegateGuidance, acp: AcpStore): string {
@@ -186,7 +187,7 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
         <div>
           <h3 className="dwa-section-title">
             {acp.label('子智能体', 'Subagents')}
-            <span className="dwa-badge dwa-badge-info">BETA</span>
+            <BetaBadge acp={acp} />
           </h3>
           <p className="dwa-section-copy">
             {acp.label('让原生 DSH 会话与 NTR 对话把任务委派给已接入的 ACP agent。', 'Let native DSH sessions and NTR chats delegate tasks to your connected ACP agents.')}

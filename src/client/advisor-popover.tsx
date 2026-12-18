@@ -38,6 +38,7 @@ import {
 } from './native-select.tsx'
 import type { SearchableSelectOption } from './panel/searchable-select.tsx'
 import type { AcpStore, UiState } from './store.ts'
+import { BetaBadge } from './beta-badge.tsx'
 
 export interface AdvisorPopoverProps {
   acp: AcpStore
@@ -262,6 +263,17 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
     }
     const onPointerDown = (event: PointerEvent): void => {
       if (!(event.target instanceof Node)) return
+      // A pinned host Tooltip bubble is portaled outside menuRef; clicking or
+      // tapping inside it must not dismiss the card that owns the anchor.
+      if (event.target instanceof Element) {
+        const bubble = event.target.closest('[role="tooltip"]')
+        if (
+          bubble !== null
+          && bubble.id !== ''
+          && [...(menuRef.current?.querySelectorAll('[aria-describedby]') ?? [])]
+            .some(el => (el.getAttribute('aria-describedby') ?? '').split(/\s+/).includes(bubble.id))
+        ) return
+      }
       if (
         effortOpen
         && effortMenuRef.current?.contains(event.target) !== true
@@ -275,10 +287,12 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       onClose()
       anchor?.focus()
     }
-    document.addEventListener('keydown', onKeyDown, true)
+    // Bubble phase so a pinned host Tooltip can claim Escape first in its
+    // capture listener (same rule as the settings dialog's close handler).
+    document.addEventListener('keydown', onKeyDown)
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => {
-      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('pointerdown', onPointerDown, true)
     }
   }, [pane, anchor, menuRef, onClose, effortOpen])
@@ -494,6 +508,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
             : pane === 'model'
               ? acp.label('顾问模型', 'Advisor model')
               : acp.label('顾问模式', 'Advisor mode')}
+          {pane === 'root' && <BetaBadge acp={acp} />}
         </span>
         {pane === 'root' && (
           <button
