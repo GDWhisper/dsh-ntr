@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <title>DSH NTR 三环图标 · Google 彩虹 / Google Rainbow</title>
+  <defs>
+    <linearGradient id="ntr-v07-all" gradientUnits="userSpaceOnUse" x1="5" y1="6" x2="31" y2="30"><stop offset="0" stop-color="#EA4335"/><stop offset="0.33" stop-color="#FBBC05"/><stop offset="0.66" stop-color="#34A853"/><stop offset="1" stop-color="#4285F4"/></linearGradient>
+    <mask id="ntr-v07-cut-top" maskUnits="userSpaceOnUse" x="0" y="0" width="36" height="36"><rect width="36" height="36" fill="#fff"/><circle cx="16.7835" cy="19.3245" r="3.6" fill="#000"/><circle cx="19.2165" cy="19.3245" r="3.6" fill="#000"/></mask>
+    <mask id="ntr-v07-cut-left" maskUnits="userSpaceOnUse" x="0" y="0" width="36" height="36"><rect width="36" height="36" fill="#fff"/><circle cx="12.1965" cy="16.6755" r="3.6" fill="#000"/><circle cx="18" cy="26.715" r="3.6" fill="#000"/></mask>
+    <mask id="ntr-v07-cut-right" maskUnits="userSpaceOnUse" x="0" y="0" width="36" height="36"><rect width="36" height="36" fill="#fff"/><circle cx="23.8035" cy="16.6755" r="3.6" fill="#000"/><circle cx="18" cy="21.435" r="3.6" fill="#000"/></mask>
+  </defs>
+  <circle cx="18" cy="11.925" r="7.5" fill="url(#ntr-v07-all)" fill-opacity="0.14"/>
+  <circle cx="10.98" cy="24.075" r="7.5" fill="url(#ntr-v07-all)" fill-opacity="0.14"/>
+  <circle cx="25.02" cy="24.075" r="7.5" fill="url(#ntr-v07-all)" fill-opacity="0.14"/>
+  <circle cx="18" cy="11.925" r="7.5" fill="none" stroke="url(#ntr-v07-all)" stroke-width="2.7" mask="url(#ntr-v07-cut-top)"/>
+  <circle cx="10.98" cy="24.075" r="7.5" fill="none" stroke="url(#ntr-v07-all)" stroke-width="2.7" mask="url(#ntr-v07-cut-left)"/>
+  <circle cx="25.02" cy="24.075" r="7.5" fill="none" stroke="url(#ntr-v07-all)" stroke-width="2.7" mask="url(#ntr-v07-cut-right)"/>
+</svg>

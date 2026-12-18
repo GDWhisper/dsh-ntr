@@ -2,6 +2,7 @@
   "name": "dsh-ntr",
   "version": "0.8.0",
   "description": "Interactive Agent Client Protocol (ACP) client for the DSH web UI: attach any ACP-capable agent and stream its session.",
+  "icon": "./icon.svg",
   "repository": "https://github.com/GDWhisper/dsh-ntr.git",
   "type": "module",
   "main": "lib/index.js",
@@ -30,6 +31,7 @@
     "mcp",
     "presets",
     "locale",
+    "icon.svg",
     "cordis.patch.yml"
   ],
   "scripts": {

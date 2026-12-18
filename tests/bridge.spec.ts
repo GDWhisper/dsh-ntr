@@ -601,15 +601,34 @@ describe('ACP bridge over stdio (mock agent)', () => {
     expect(manifest.exports['./locale/*.json']).toBe('./locale/*.json')
     expect(manifest.files).toContain('locale')
 
-    const descriptionOf = (lang: string): string | undefined => {
+    const metaOf = (lang: string): { title?: string; description?: string } | undefined => {
       const dict = JSON.parse(readFileSync(join(root, 'locale', `${lang}.json`), 'utf-8')) as {
-        meta?: { description?: string }
+        meta?: { title?: string; description?: string }
       }
-      return dict.meta?.description
+      return dict.meta
     }
-    expect(descriptionOf('en')).toBe(manifest.description)
-    expect(descriptionOf('zh')).toBeTruthy()
-    expect(descriptionOf('zh')).not.toBe(descriptionOf('en'))
+    expect(metaOf('en')?.description).toBe(manifest.description)
+    expect(metaOf('zh')?.description).toBeTruthy()
+    expect(metaOf('zh')?.description).not.toBe(metaOf('en')?.description)
+    expect(metaOf('en')?.title).toBe('DSH NTR')
+    expect(metaOf('zh')?.title).toBe('DSH NTR')
+  })
+
+  it('ships the package-root icon the plugin card resolves', () => {
+    // The host reads the package-root `icon` field (a path relative to the manifest)
+    // for Plugin Manager rows and rejects files over 256 KiB.
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8')) as {
+      icon?: string
+      exports: Record<string, string>
+      files: string[]
+    }
+    expect(manifest.exports['./package.json']).toBe('./package.json')
+    expect(manifest.icon).toBe('./icon.svg')
+    expect(manifest.files).toContain('icon.svg')
+    const icon = readFileSync(join(root, 'icon.svg'))
+    expect(icon.byteLength).toBeLessThanOrEqual(256 * 1024)
+    expect(icon.toString('utf-8')).toContain('viewBox="0 0 36 36"')
   })
 
   it('ships a persona row the persona row schema accepts', () => {

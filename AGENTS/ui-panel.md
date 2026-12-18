@@ -82,7 +82,7 @@
 - 调用点一律写 `label(zh, en)` 对（`AcpStore.label`，实例绑定，可安全交给 memo 行）；运行时经宿主 `ctx.locale.resolveText({ zh, en })` 解析当前语言。`locale` 服务按 `ctx.get` 结构化读取（`LocaleFace`），缺失时回落到 `navigator.language`（`browserPrefersZh`）——不允许因此加载失败。
 - 热切换：`index.tsx` 订阅 locale 服务（`internal/service` 兜底晚到），回调 `store.refreshLocale()` **重新发布快照**（`localeRev` 自增）；`useSyncExternalStore` 因此重跑渲染期 `label()`。memo 化的 transcript 行（`BlockView`）props 不变就不会重渲染，所以它必须拿到 `localeRev`。切换不改数据，只改解析结果。
 - 已定型字符串不随切换回译：notice、日志条目、权限标题兜底在事件发生时解析。唯一例外是 `detectSummary`——`store/agent-admin.ts` 记住 `detectCounts`，`store.ts` 的 `refreshLocale` 经 `detectSummary()` 重建，避免旧语言的成功行留在设置页。
-- 插件卡标题 / 描述不走这套：包内 `locale/en.json` / `locale/zh.json` 的 `meta.description` 由宿主 `readPluginMeta` 读取，经 `exports` 的 `./locale/*.json` 暴露。`en.json` 必须存在且与 `package.json.description` 一致（回退值），缺它整组本地化不生效。
+- 包级显示元数据不走这套（插件卡标题 / 描述 / 图标，也喂给 @ 菜单、插件引用等展示面）：包内 `locale/en.json` / `locale/zh.json` 的 `meta.title` / `meta.description` 及包根 `icon.svg`（`package.json` 的 `icon`，`files` 须收录）由宿主 `readPluginMeta` 读取；locale 经 `exports` 的 `./locale/*.json` 暴露。`en.json` 必须存在且 `meta.description` 与 `package.json.description` 一致（回退值），缺它整组本地化不生效。`meta.title` 是「DSH NTR」（两种语言同值）；包名、插件 id、设置页标签等原有名字保持 `dsh-ntr` / `NTR`。
 
 ## 11. 主题与颜色
 

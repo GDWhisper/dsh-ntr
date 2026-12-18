@@ -1,5 +1,6 @@
 {
   "meta": {
+    "title": "DSH NTR",
     "description": "Interactive Agent Client Protocol (ACP) client for the DSH web UI: attach any ACP-capable agent and stream its session."
   }
 }
