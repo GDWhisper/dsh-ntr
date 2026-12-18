@@ -39,6 +39,7 @@ import {
 import type { SearchableSelectOption } from './panel/searchable-select.tsx'
 import type { AcpStore, UiState } from './store.ts'
 import { BetaBadge } from './beta-badge.tsx'
+import { placeAdvisorEffortMenu } from './advisor-effort-placement.ts'
 
 export interface AdvisorPopoverProps {
   acp: AcpStore
@@ -79,6 +80,9 @@ interface EffortChoice {
 
 /** Hold time before a touch long-press opens the thinking-level cascade. */
 const ADVISOR_LONG_PRESS_MS = 480
+/** Mirrors `.ntr-advisor-effort-menu`; the visual viewport can be smaller than 100dvh. */
+const EFFORT_MENU_MAX_HEIGHT = 320
+const EFFORT_MENU_VIEWPORT_GUTTER = 16
 
 /** Ordered effort levels the advisor model advertises (native: `ui/advisor-model-info`). */
 function nativeEffortChoices(info: { efforts?: readonly string[] } | undefined): EffortChoice[] {
@@ -108,7 +112,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const [pane, setPane] = useState<'root' | 'model' | 'details'>('root')
   const [query, setQuery] = useState('')
   const [effortOpen, setEffortOpen] = useState(false)
-  const [effortPos, setEffortPos] = useState<{ left: number; top: number }>()
+  const [effortPos, setEffortPos] = useState<{ left: number; top: number; maxHeight: number }>()
   const focusedPane = useRef<string | undefined>(undefined)
   const backTo = useRef<'model' | 'details' | undefined>(undefined)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -188,6 +192,8 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   useEffect(() => {
     if (!showEffortMenu) setEffortOpen(false)
   }, [showEffortMenu])
+  // `position` is not read below, but it is a dependency: when the root card
+  // moves, this effect re-runs after the commit so it reads the moved row.
   useLayoutEffect(() => {
     if (!effortOpen || !showEffortMenu) return
     const update = (): void => {
@@ -197,22 +203,39 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       const menuRect = effortMenuRef.current?.getBoundingClientRect()
       const width = menuRect !== undefined && menuRect.width > 0 ? menuRect.width : 196
       const height = menuRect !== undefined && menuRect.height > 0 ? menuRect.height : 0
-      const margin = 8
-      const gap = 6
-      let left = rect.right + gap
-      if (left + width > window.innerWidth - margin) left = Math.max(margin, rect.left - width - gap)
-      let top = rect.top
-      if (height > 0 && top + height > window.innerHeight - margin) top = Math.max(margin, window.innerHeight - height - margin)
-      setEffortPos(prev => (prev !== undefined && prev.left === left && prev.top === top ? prev : { left, top }))
+      const vv = window.visualViewport
+      const viewport = vv === undefined || vv === null
+        ? { width: window.innerWidth, height: window.innerHeight }
+        : { width: vv.width, height: vv.height, offsetLeft: vv.offsetLeft, offsetTop: vv.offsetTop }
+      const maxHeight = Math.max(0, Math.min(EFFORT_MENU_MAX_HEIGHT, viewport.height - EFFORT_MENU_VIEWPORT_GUTTER))
+      const next = placeAdvisorEffortMenu(rect, { width, height: Math.min(height, maxHeight) }, viewport)
+      setEffortPos(prev => (prev !== undefined
+        && prev.left === next.left
+        && prev.top === next.top
+        && prev.maxHeight === maxHeight
+        ? prev
+        : { ...next, maxHeight }))
     }
     update()
+    // Options can load after the first frame, and the row moves with the card;
+    // re-measure whenever either box changes rather than keeping a stale edge.
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update)
+    if (observer !== undefined) {
+      if (effortMenuRef.current !== null) observer.observe(effortMenuRef.current)
+      if (menuRef.current !== null) observer.observe(menuRef.current)
+    }
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
+    window.visualViewport?.addEventListener('resize', update)
+    window.visualViewport?.addEventListener('scroll', update)
     return () => {
+      observer?.disconnect()
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
+      window.visualViewport?.removeEventListener('resize', update)
+      window.visualViewport?.removeEventListener('scroll', update)
     }
-  }, [effortOpen, showEffortMenu])
+  }, [effortOpen, showEffortMenu, effortChoices.length, position])
   useEffect(() => {
     if (!effortOpen || effortPos === undefined || !effortFocusRef.current) return
     effortFocusRef.current = false
@@ -672,7 +695,9 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
               role="menu"
               aria-label={acp.label('顾问思考等级', 'Advisor thinking level')}
               data-dsh-adapt="off"
-              style={effortPos === undefined ? { visibility: 'hidden' } : { left: effortPos.left, top: effortPos.top }}
+              style={effortPos === undefined
+                ? { visibility: 'hidden' }
+                : { left: effortPos.left, top: effortPos.top, maxHeight: effortPos.maxHeight }}
               onMouseEnter={() => {
                 if (!touchPointerRef.current) cancelEffortClose()
               }}
