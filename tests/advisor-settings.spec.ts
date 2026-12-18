@@ -90,11 +90,13 @@ describe('advisor settings (settings layer)', () => {
     expect(settings.persistedSettings().advisor).toEqual(settings.advisorSettings())
     // Tolerant load: unreadable keys are dropped, absent block returns to defaults.
     settings.loadPersistedSettings({
-      advisor: { enabled: 'yes', model: { provider: '', model: 'm' }, reviewEverySteps: 500, timeoutMs: 60_000, interventionMode: 'active' },
+      advisor: { enabled: 'yes', model: { provider: '', model: 'm' }, reviewEverySteps: 500, reviewEveryToolCalls: 500, timeoutMs: 60_000, interventionMode: 'active' },
     })
     expect(settings.advisorSettings()).toMatchObject({
       enabled: true,
-      reviewEverySteps: 10,
+      mode: 'tool',
+      reviewEverySteps: 15,
+      reviewEveryToolCalls: 20,
       timeoutMs: 60_000,
       interventionMode: 'active',
     })

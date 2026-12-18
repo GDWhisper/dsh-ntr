@@ -72,12 +72,13 @@ export const ADVISOR_INTERVENTION_MODES: readonly AcpAdvisorInterventionMode[] =
 /** Native review cadence bounds: completed MODEL steps, not tool calls (D9). */
 export const ADVISOR_MIN_STEPS = 3
 export const ADVISOR_MAX_STEPS = 50
-export const DEFAULT_ADVISOR_STEPS = 10
+export const DEFAULT_ADVISOR_STEPS = 15
 
 /** NTR review cadence bounds: completed filtered TOOL calls, not model steps (D9). */
 export const ADVISOR_MIN_TOOL_CALLS = 3
 export const ADVISOR_MAX_TOOL_CALLS = 50
-export const DEFAULT_ADVISOR_TOOL_CALLS = 10
+// Matches the 15-step default at the observed ~1.3 completed tool calls per model step.
+export const DEFAULT_ADVISOR_TOOL_CALLS = 20
 
 /** Per-review hard timeout (D12). */
 export const ADVISOR_DEFAULT_TIMEOUT_MS = 300_000
