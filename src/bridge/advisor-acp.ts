@@ -54,6 +54,8 @@ import type {
 
 /** What the ACP advisor channel needs from the bridge (wired in `src/index.ts`). */
 export interface AdvisorAcpPort {
+  /** Cached per-model reasoning levels for one ACP agent (pure memory, never spawns). */
+  modelReasoning?(agentId: string, modelValue?: string): { efforts: ReadonlyArray<{ id: string }> } | null | undefined
   /** Configured agent definition probe (absent id = not configured). */
   defOf?(agentId: string): { command?: string } | undefined
   startSession(agentId: string, cwd: string | undefined, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }>

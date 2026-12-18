@@ -122,6 +122,29 @@ export class AdvisorRpcSurface {
     }
   }
 
+  /**
+   * Whether `effort` is explicitly offered by the target route's model.
+   * Incomplete routes, models with no published levels, and uncached/unresolvable
+   * models all return `false` so a stale level from a previous model is never
+   * silently carried onto a new one.
+   */
+  async routeOffersEffort(
+    route: Pick<AcpAdvisorSettings, 'channel' | 'model' | 'acp'>,
+    effort: string,
+  ): Promise<boolean> {
+    if (route.channel === 'native') {
+      if (route.model === undefined) return false
+      const info = await this.modelInfo(route.model.provider, route.model.model)
+      return info?.efforts.includes(effort) === true
+    }
+    const agentId = route.acp?.agentId
+    const model = route.acp?.model
+    if (agentId === undefined || model === undefined) return false
+    const reasoning = this.deps.acp()?.modelReasoning?.(agentId, model)
+    return reasoning !== null && reasoning !== undefined
+      && reasoning.efforts.some(entry => entry.id === effort)
+  }
+
   /** Explicit connectivity test: no real conversation, workspace diff or relay. */
   async test(): Promise<AcpAdvisorTestResult> {
     const settings = this.deps.settings()

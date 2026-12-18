@@ -25,6 +25,7 @@ import type {
   AcpAdvisorMode,
   AcpAdvisorModelInfo,
   AcpAdvisorModelsResult,
+  AcpAdvisorPatch,
   AcpAdvisorReviewPhase,
   AcpAdvisorSessionConfig,
   AcpAdvisorSessionPatch,
@@ -340,6 +341,25 @@ export class AcpAdvisorService {
     return this.rpc.modelInfo(provider, model)
   }
 
+  /**
+   * Drop an inherited global `reasoningEffort` when a settings patch moves the
+   * active channel or model to one that does not offer it. Explicit effort
+   * writes in the same patch are always honored verbatim.
+   */
+  async sanitizeSettingsPatch(patch: AcpAdvisorPatch): Promise<AcpAdvisorPatch> {
+    if (patch.reasoningEffort !== undefined) return patch
+    if (patch.channel === undefined && patch.model === undefined && patch.acp === undefined) return patch
+    const current = this.host.settings()
+    if (current.reasoningEffort === undefined) return patch
+    const nextChannel = patch.channel ?? current.channel
+    const nextModel = patch.model === undefined ? current.model : (patch.model === null ? undefined : patch.model)
+    const nextAcp = patch.acp === undefined ? current.acp : (patch.acp === null ? undefined : patch.acp)
+    const nextRoute = { channel: nextChannel, model: nextModel, acp: nextAcp }
+    if (sameAdvisorRoute(advisorEffectiveRoute(current), advisorEffectiveRoute(nextRoute))) return patch
+    const supported = await this.rpc.routeOffersEffort(nextRoute, current.reasoningEffort)
+    return supported ? patch : { ...patch, reasoningEffort: null }
+  }
+
   async test(): Promise<AcpAdvisorTestResult> { return this.rpc.test() }
 
   /** Run one on-demand (tool mode) consultation; always resolves with advice or a neutral sentence. */
@@ -453,10 +473,20 @@ export class AcpAdvisorService {
     reasoningEffort: string | null | undefined,
   ): Promise<AcpAdvisorSessionState | undefined> {
     const previous = await this.sessionCache.record(session)
+    const settings = this.host.settings()
+    const nextRoute = route === undefined ? previous.route : (route === null ? undefined : route)
+    const previousEffectiveRoute = advisorEffectiveRoute(advisorSessionSettings(settings, previous.route))
+    const nextEffectiveRoute = advisorEffectiveRoute(advisorSessionSettings(settings, nextRoute))
+    const effectiveRouteChanged = route !== undefined && !sameAdvisorRoute(previousEffectiveRoute, nextEffectiveRoute)
+    let effectiveReasoningEffort = reasoningEffort
+    if (effectiveReasoningEffort === undefined && effectiveRouteChanged && previous.reasoningEffort !== undefined) {
+      const supported = await this.rpc.routeOffersEffort(nextEffectiveRoute, previous.reasoningEffort)
+      if (!supported) effectiveReasoningEffort = null
+    }
     const patch: AcpAdvisorSessionPatch = {
       ...(enabled === undefined ? {} : { enabled }),
       ...(route === undefined ? {} : { route: route === null ? null : cloneAdvisorSessionRoute(route) }),
-      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(effectiveReasoningEffort === undefined ? {} : { reasoningEffort: effectiveReasoningEffort }),
     }
     const append = this.host.record?.append ?? appendAdvisorSessionConfig
     const ok = await append(session, patch)
@@ -474,16 +504,16 @@ export class AcpAdvisorService {
       if (route === null) delete next.route
       else next.route = cloneAdvisorSessionRoute(route)
     }
-    if (reasoningEffort !== undefined) {
-      if (reasoningEffort === null) delete next.reasoningEffort
-      else next.reasoningEffort = reasoningEffort
+    if (effectiveReasoningEffort !== undefined) {
+      if (effectiveReasoningEffort === null) delete next.reasoningEffort
+      else next.reasoningEffort = effectiveReasoningEffort
     }
-    const effortChanged = reasoningEffort !== undefined && previous.reasoningEffort !== next.reasoningEffort
+    const effortChanged = effectiveReasoningEffort !== undefined && previous.reasoningEffort !== next.reasoningEffort
     this.sessionCache.setRecord(session, next)
-    const settings = this.host.settings()
-    const effectiveSettings = advisorSessionSettings(settings, next.route, next.reasoningEffort)
-    const effectiveEnabled = advisorAvailable(settings)
-      && (next.enabled ?? settings.nativeDefaultEnabled) === true
+    const liveSettings = this.host.settings()
+    const effectiveSettings = advisorSessionSettings(liveSettings, next.route, next.reasoningEffort)
+    const effectiveEnabled = advisorAvailable(liveSettings)
+      && (next.enabled ?? liveSettings.nativeDefaultEnabled) === true
       && advisorChannelConfigured(effectiveSettings)
     const state = this.states.get(session as object)
     if (state !== undefined) {

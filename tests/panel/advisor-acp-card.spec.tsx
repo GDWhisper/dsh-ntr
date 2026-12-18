@@ -4,7 +4,7 @@
  * pickers fed by cached `agent/catalog` variants (never a probe/spawn),
  * `(agent, model)` fallback pairs and the honest read-only copy.
  */
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountPanel, category, click, payloads, stubPopupGeometry } from './harness.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../../src/protocol.ts'
@@ -146,5 +146,52 @@ describe('advisor settings card — ACP channel', () => {
     expect(payloads(fixture, 'agent/catalog')).toContainEqual({ agentId: 'fixed' })
     // An uncached agent without a saved model offers no model picker.
     expect(within(section).queryByRole('button', { name: /^ACP 顾问模型/ })).toBeNull()
+  })
+
+  it('clears reasoningEffort in the select when switching to an ACP model that does not support it', async () => {
+    stubPopupGeometry()
+    const agent: AcpAgentDef = {
+      id: 'cb', title: 'CodeBuddy', command: 'cb', args: [],
+      cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+    }
+    await mountPanel({
+      advisor: { ...acpAdvisor, acp: { agentId: 'cb', model: 'm-max' }, reasoningEffort: 'max' },
+      agents: [agent],
+      catalogs: {
+        cb: {
+          agentId: 'cb', updatedAt: 1,
+          catalog: {
+            model: {
+              configId: 'model', name: 'Model', currentValue: 'm-max',
+              choices: [
+                { value: 'm-max', name: 'With Max' },
+                { value: 'm-no-max', name: 'No Max' },
+              ],
+            },
+            thoughtByModel: {
+              'm-max': {
+                configId: 'thought', name: 'Thought', currentValue: 'max',
+                choices: [{ value: 'low', name: 'Low' }, { value: 'max', name: 'Max' }],
+              },
+              'm-no-max': {
+                configId: 'thought', name: 'Thought', currentValue: 'high',
+                choices: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }],
+              },
+            },
+          },
+        },
+      },
+    })
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    const effortSelect = within(section).getByRole('combobox', { name: '推理强度' }) as HTMLSelectElement
+    expect(effortSelect.value).toBe('max')
+    await click(within(section).getByRole('button', { name: /^ACP 顾问模型/ }))
+    await click(screen.getByRole('menuitemradio', { name: /No Max/ }))
+    await waitFor(() => { expect(effortSelect.value).toBe('') })
+    expect(within(effortSelect).queryByRole('option', { name: 'max' })).toBeNull()
+    expect(within(effortSelect).getAllByRole('option').map(opt => opt.textContent)).toEqual([
+      '跟随模型默认', 'low', 'high',
+    ])
   })
 })

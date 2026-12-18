@@ -448,6 +448,138 @@ describe('advisor store service', () => {
     expect(store.getSnapshot().advisor?.enabled).toBe(false)
   })
 
+  it('adopts a host-cleared global reasoningEffort when a model or channel write drops an unsupported level', async () => {
+    let hostState: AcpAdvisorSettings = { ...structuredClone(base), reasoningEffort: 'max' }
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: hostState } }
+      if (endpoint === 'ui/advisor-set') {
+        const patch = payload as { model?: { provider: string; model: string } }
+        hostState = { ...structuredClone(hostState), ...(patch.model === undefined ? {} : { model: patch.model }) }
+        delete hostState.reasoningEffort
+        return { ok: true, value: { advisor: hostState } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    expect(store.getSnapshot().advisor?.reasoningEffort).toBe('max')
+    await store.advisor.setSettings({ model: { provider: 'p', model: 'no-max' } })
+    expect(store.getSnapshot().advisor?.model).toEqual({ provider: 'p', model: 'no-max' })
+    expect(store.getSnapshot().advisor?.reasoningEffort).toBeUndefined()
+  })
+
+  it('does not let a stale route write overwrite a newer reasoningEffort write', async () => {
+    let releaseModel!: (value: { ok: true; value: unknown }) => void
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: { ...base, reasoningEffort: 'max' } } }
+      if (endpoint === 'ui/advisor-set') {
+        const patch = payload as { model?: { provider: string; model: string }; reasoningEffort?: string }
+        if (patch.model !== undefined) return await new Promise(resolve => { releaseModel = resolve })
+        return { ok: true, value: { advisor: { ...base, model: { provider: 'p', model: 'no-max' }, reasoningEffort: patch.reasoningEffort } } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    const slowRoute = store.advisor.setSettings({ model: { provider: 'p', model: 'no-max' } })
+    await store.advisor.setSettings({ reasoningEffort: 'xhigh' })
+    releaseModel({ ok: true, value: { advisor: { ...base, model: { provider: 'p', model: 'no-max' } } } })
+    await slowRoute
+    expect(store.getSnapshot().advisor?.reasoningEffort).toBe('xhigh')
+  })
+
+  it('does not let an unrelated or out-of-order write overwrite a pending reasoningEffort write', async () => {
+    let releaseEffort!: (value: { ok: true; value: unknown }) => void
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: { ...base, reasoningEffort: 'max' } } }
+      if (endpoint === 'ui/advisor-set') {
+        const patch = payload as { enabled?: boolean; reasoningEffort?: string }
+        if (patch.reasoningEffort !== undefined) return await new Promise(resolve => { releaseEffort = resolve })
+        // Fast unrelated write completes while effort write is still pending.
+        return { ok: true, value: { advisor: { ...base, enabled: patch.enabled ?? true, reasoningEffort: 'max' } } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    const slowEffort = store.advisor.setSettings({ reasoningEffort: 'high' })
+    await store.advisor.setSettings({ enabled: false })
+    expect(store.getSnapshot().advisor?.reasoningEffort).toBe('high')
+    releaseEffort({ ok: true, value: { advisor: { ...base, enabled: false, reasoningEffort: 'high' } } })
+    await slowEffort
+    expect(store.getSnapshot().advisor?.reasoningEffort).toBe('high')
+  })
+
+  it('does not let a route write clobber an older pending session effort write', async () => {
+    let releaseEffort!: (value: { ok: true; value: unknown }) => void
+    const state: AcpAdvisorSessionState = {
+      eligible: true,
+      visible: true,
+      enabled: true,
+      configured: true,
+      sessionRoute: { channel: 'native', model: { provider: 'p', model: 'm1' } },
+      route: { channel: 'native', model: { provider: 'p', model: 'm1' } },
+    }
+    const nextRoute = { channel: 'native' as const, model: { provider: 'p', model: 'm2' } }
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: base } }
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'session/advisor-set') {
+        const body = payload as { route?: AcpAdvisorSessionRoute; reasoningEffort?: string }
+        if (body.reasoningEffort !== undefined) return await new Promise(resolve => { releaseEffort = resolve })
+        return { ok: true, value: { advisor: { ...state, sessionRoute: nextRoute, route: nextRoute } } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.loadSession('chat-1')
+    const slowEffort = store.advisor.setSession('chat-1', undefined, undefined, 'high')
+    await store.advisor.setSession('chat-1', undefined, nextRoute)
+    expect(store.getSnapshot().advisorSessions['chat-1']?.sessionEffort).toBe('high')
+    releaseEffort({
+      ok: true,
+      value: { advisor: { ...state, sessionRoute: nextRoute, route: nextRoute, sessionEffort: 'high', reasoningEffort: 'high' } },
+    })
+    await slowEffort
+    expect(store.getSnapshot().advisorSessions['chat-1']?.sessionEffort).toBe('high')
+  })
+
+  it('adopts a host-cleared sessionEffort when a route write drops an unsupported level', async () => {
+    const state: AcpAdvisorSessionState = {
+      eligible: true,
+      visible: true,
+      enabled: true,
+      configured: true,
+      sessionRoute: { channel: 'acp', acp: { agentId: 'cb', model: 'm-max' } },
+      route: { channel: 'acp', acp: { agentId: 'cb', model: 'm-max' } },
+      sessionEffort: 'max',
+      reasoningEffort: 'max',
+    }
+    const nextRoute = { channel: 'native' as const, model: { provider: 'p', model: 'm-no-max' } }
+    const { store } = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: { ...base, reasoningEffort: 'xhigh' } } }
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'session/advisor-set') {
+        return {
+          ok: true,
+          value: {
+            advisor: {
+              ...state,
+              sessionRoute: nextRoute,
+              route: nextRoute,
+              sessionEffort: undefined,
+              reasoningEffort: 'xhigh',
+            },
+          },
+        }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.loadSession('chat-1')
+    expect(store.getSnapshot().advisorSessions['chat-1']?.sessionEffort).toBe('max')
+    await store.advisor.setSession('chat-1', undefined, nextRoute)
+    expect(store.getSnapshot().advisorSessions['chat-1']?.sessionEffort).toBeUndefined()
+    expect(store.getSnapshot().advisorSessions['chat-1']?.reasoningEffort).toBe('xhigh')
+  })
+
   it('rolls back and rejects when the session switch write fails', async () => {
     const state: AcpAdvisorSessionState = { eligible: true, visible: true, enabled: true, configured: true }
     const { store } = makeStore(async (endpoint) => {

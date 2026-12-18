@@ -550,6 +550,17 @@ export function apply(ctx: Context, config?: unknown): void {
     ntrAgent: dshSessionId => hostAgentFor(dshSessionId),
     acp: {
       defOf: agentId => manager.defOf(agentId),
+      modelReasoning: (agentId, modelValue) => {
+        if (manager.defOf(agentId) === undefined) return undefined
+        const catalog = manager.agentCatalog(agentId)
+        if (modelValue !== undefined && catalog.reasoningByModel !== undefined
+          && Object.prototype.hasOwnProperty.call(catalog.reasoningByModel, modelValue)) {
+          return catalog.reasoningByModel[modelValue]
+        }
+        return modelValue === undefined || catalog.currentModel?.value === modelValue
+          ? catalog.reasoning
+          : undefined
+      },
       startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
       setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
       sessionOptions: sessionId => manager.sessionOptions(sessionId),
@@ -563,12 +574,18 @@ export function apply(ctx: Context, config?: unknown): void {
       serialize: (agentId, command, signal, task) => delegateService.runSerialized(agentId, command, signal, task),
     },
   })
+  let advisorSettingsWrite: Promise<void> = Promise.resolve()
   manager.advisor = {
     settings: () => manager.advisorSettings(),
-    setSettings: async patch => {
-      await manager.setAdvisorSettings(patch)
-      advisor.onSettingsChanged()
-      advisorToolRegistration?.sync()
+    setSettings: patch => {
+      const next = advisorSettingsWrite.catch(() => undefined).then(async () => {
+        const sanitized = await advisor.sanitizeSettingsPatch(patch)
+        await manager.setAdvisorSettings(sanitized)
+        advisor.onSettingsChanged()
+        advisorToolRegistration?.sync()
+      })
+      advisorSettingsWrite = next
+      return next
     },
     models: () => advisor.models(),
     modelInfo: (provider, model) => advisor.modelInfo(provider, model),

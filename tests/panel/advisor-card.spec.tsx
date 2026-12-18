@@ -340,4 +340,28 @@ describe('advisor settings card', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: 'NTR 设置' })).toBeNull()
   })
+
+  it('clears reasoningEffort in the select when switching to a native model that does not support it', async () => {
+    stubPopupGeometry()
+    const fixture = await mountPanel({
+      advisor: { ...advisor, model: { provider: 'deepseek', model: 'deepseek-v4' }, reasoningEffort: 'max' },
+      advisorModelInfo: {
+        'deepseek/deepseek-v4': { efforts: ['low', 'medium', 'high', 'max'] },
+        'deepseek/deepseek-v4-flash': { efforts: ['low', 'medium', 'high', 'xhigh'] },
+      },
+    })
+    await category('顾问')
+    await act(async () => { await fixture.store.advisor.ensureModelInfo('deepseek', 'deepseek-v4') })
+    const section = screen.getByRole('region', { name: '顾问' })
+    const effortSelect = within(section).getByRole('combobox', { name: '推理强度' }) as HTMLSelectElement
+    expect(effortSelect.value).toBe('max')
+    await click(within(section).getByRole('button', { name: /^默认顾问模型/ }))
+    await click(screen.getByRole('menuitemradio', { name: /DeepSeek V4 Flash/ }))
+    await act(async () => { await fixture.store.advisor.ensureModelInfo('deepseek', 'deepseek-v4-flash') })
+    expect(effortSelect.value).toBe('')
+    expect(within(effortSelect).queryByRole('option', { name: 'max' })).toBeNull()
+    expect(within(effortSelect).getAllByRole('option').map(opt => opt.textContent)).toEqual([
+      '跟随模型默认', 'low', 'medium', 'high', 'xhigh',
+    ])
+  })
 })

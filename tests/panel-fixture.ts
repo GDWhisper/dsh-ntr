@@ -634,6 +634,9 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         case 'ui/advisor-set': {
           if (advisor === undefined) return unsupported()
           const patch = payload as Record<string, unknown>
+          const beforeChannel = advisor.channel
+          const beforeModel = advisor.model === undefined ? undefined : `${advisor.model.provider}/${advisor.model.model}`
+          const beforeAcp = advisor.acp === undefined ? undefined : `${advisor.acp.agentId ?? ''}/${advisor.acp.model ?? ''}`
           for (const key of ['enabled', 'mode', 'channel', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'reviewEverySteps', 'reviewEveryToolCalls', 'interventionMode', 'timeoutMs', 'maxInterventions', 'fallbacks', 'acpFallbacks'] as const) {
             if (patch[key] !== undefined) (advisor as unknown as Record<string, unknown>)[key] = structuredClone(patch[key])
           }
@@ -648,6 +651,27 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           if (patch.reasoningEffort !== undefined) {
             if (patch.reasoningEffort === null) delete advisor.reasoningEffort
             else advisor.reasoningEffort = String(patch.reasoningEffort)
+          } else if (advisor.reasoningEffort !== undefined) {
+            const afterModel = advisor.model === undefined ? undefined : `${advisor.model.provider}/${advisor.model.model}`
+            const afterAcp = advisor.acp === undefined ? undefined : `${advisor.acp.agentId ?? ''}/${advisor.acp.model ?? ''}`
+            const routeChanged = beforeChannel !== advisor.channel
+              || (advisor.channel === 'native' ? beforeModel !== afterModel : beforeAcp !== afterAcp)
+            if (routeChanged) {
+              const supported = advisor.channel === 'native'
+                ? (advisor.model !== undefined
+                  && (options.advisorModelInfo?.[`${advisor.model.provider}/${advisor.model.model}`]?.efforts ?? ['low', 'medium', 'high']).includes(advisor.reasoningEffort))
+                : (() => {
+                  const agentId = advisor.acp?.agentId
+                  const model = advisor.acp?.model
+                  if (agentId === undefined || model === undefined) return false
+                  const cat = catalogs[agentId]?.catalog
+                  if (cat === undefined) return false
+                  const perModel = cat.thoughtByModel?.[model]
+                  const thought = perModel !== undefined ? perModel : (cat.model?.currentValue === model ? cat.thought : undefined)
+                  return thought?.choices.some(choice => choice.value === advisor.reasoningEffort) === true
+                })()
+              if (!supported) delete advisor.reasoningEffort
+            }
           }
           return ok({ advisor })
         }

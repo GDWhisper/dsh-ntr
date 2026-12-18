@@ -122,7 +122,7 @@ interface SettingsFieldOp {
 
 interface SessionConfigOp {
   seq: number
-  axes: readonly ('switch' | 'route' | 'effort')[]
+  axes: ('switch' | 'route' | 'effort')[]
   status: 'pending' | 'succeeded' | 'failed'
   optimistic?: AcpAdvisorSessionState
   previous?: AcpAdvisorSessionState
@@ -299,6 +299,35 @@ export class AdvisorService {
     try {
       const result = await this.host.call<AcpAdvisorResult>('ui/advisor-set', patch)
       const snapshot = normalizeAdvisor(result.advisor)
+      const syncedKeys = [...keys]
+      const touchedRoute = patch.channel !== undefined || patch.model !== undefined || patch.acp !== undefined
+      // A channel / model switch may clear an incompatible global effort on the
+      // host side without naming `reasoningEffort` in the request; adopt that
+      // clear unless another pending or newer effort write owns the field.
+      if (snapshot !== undefined && touchedRoute && !syncedKeys.includes('reasoningEffort')) {
+        const currentEffort = readSetting(this.host.state().advisor, 'reasoningEffort')
+        const hostEffort = readSetting(snapshot, 'reasoningEffort')
+        if (currentEffort !== undefined && hostEffort === undefined) {
+          const effortOps = this.settingsFields.get('reasoningEffort')
+          const blocked = effortOps !== undefined
+            && effortOps.some(op => op.status === 'pending' || (op.seq > seq && op.status !== 'failed'))
+          if (!blocked) {
+            const ops = effortOps ?? []
+            ops.push({
+              seq,
+              key: 'reasoningEffort',
+              status: 'succeeded',
+              value: undefined,
+              previous: currentEffort,
+              confirmed: undefined,
+              confirmedSet: true,
+            })
+            ops.sort((left, right) => left.seq - right.seq)
+            this.settingsFields.set('reasoningEffort', ops)
+            syncedKeys.push('reasoningEffort')
+          }
+        }
+      }
       for (const key of keys) {
         const op = this.findSettingsOp(seq, key)
         if (op === undefined) continue
@@ -308,11 +337,11 @@ export class AdvisorService {
           op.confirmedSet = true
         }
       }
-      if (keys.length === 0) {
+      if (syncedKeys.length === 0) {
         if (snapshot !== undefined) this.host.mutate({ advisor: snapshot })
         return
       }
-      this.syncSettingsFields(keys, snapshot)
+      this.syncSettingsFields(syncedKeys, snapshot)
     } catch (error) {
       for (const key of keys) {
         const op = this.findSettingsOp(seq, key)
@@ -512,7 +541,25 @@ export class AdvisorService {
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       })
       op.status = 'succeeded'
-      if (result.advisor !== undefined) op.confirmed = cloneSessionState(result.advisor)
+      if (result.advisor !== undefined) {
+        op.confirmed = cloneSessionState(result.advisor)
+        // A route write may clear an unsupported session effort on the host;
+        // surface that cleared effort unless another pending or newer effort
+        // write owns the axis.
+        if (
+          route !== undefined
+          && reasoningEffort === undefined
+          && previous?.sessionEffort !== undefined
+          && result.advisor.sessionEffort === undefined
+          && !ops.some(other =>
+            other !== op
+            && other.axes.includes('effort')
+            && (other.status === 'pending' || (other.seq > seq && other.status !== 'failed')),
+          )
+        ) {
+          op.axes.push('effort')
+        }
+      }
       this.applyEffectiveSession(sessionId)
     } catch (error) {
       op.status = 'failed'

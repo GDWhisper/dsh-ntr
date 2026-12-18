@@ -851,4 +851,51 @@ describe('AdvisorControl global mode pane', () => {
     expect(modeChoice('按需询问').getAttribute('aria-checked')).toBe('false')
     expect(within(pane).getByText('自动审查：按节奏审阅，通过时静默。')).toBeTruthy()
   })
+
+  it('clears the selected session effort in the card when the host clears an unsupported level on model switch', async () => {
+    const { store } = await mount({
+      session: session({
+        sessionRoute: { channel: 'native', model: { provider: 'p', model: 'm-max' } },
+        route: { channel: 'native', model: { provider: 'p', model: 'm-max' } },
+        sessionEffort: 'max',
+        reasoningEffort: 'max',
+      }),
+      settings: { ...ON_DEFAULT, reasoningEffort: 'xhigh' },
+      models: [
+        { provider: 'p', model: 'm-max', name: 'Model Max' },
+        { provider: 'p', model: 'm-no-max', name: 'Model No Max' },
+      ],
+      modelInfo: {
+        'p/m-max': { efforts: ['low', 'medium', 'high', 'max'] },
+        'p/m-no-max': { efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh' },
+      },
+      intercept: (endpoint, payload, next) => {
+        const answer = next()
+        if (endpoint === 'session/advisor-set' && payload.route !== undefined && answer.ok) {
+          const val = answer.value as { advisor?: Record<string, unknown> }
+          if (val.advisor !== undefined) {
+            delete val.advisor.sessionEffort
+            val.advisor.reasoningEffort = 'xhigh'
+          }
+        }
+        return answer
+      },
+    })
+    const card = await openCard(screen.getByRole('button', { name: /^顾问/ }))
+    const pane = await drillModel(card)
+    const modelMenu = within(pane).getByRole('menu', { name: '本会话顾问模型' })
+    await act(async () => { fireEvent.click(within(modelMenu).getByRole('menuitemradio', { name: 'Model No Max' })) })
+    const summary = within(screen.getByRole('dialog', { name: '顾问' })).getByRole('button', { name: '本会话顾问模型' })
+    await waitFor(() => {
+      expect(store.getSnapshot().advisorModelInfo?.['p\u0000m-no-max']?.efforts).toEqual(['low', 'medium', 'high', 'xhigh'])
+    })
+    expect(within(summary).getByText('思考 · xhigh', { selector: '.ntr-advisor-pop-summary-effort' })).toBeTruthy()
+    await act(async () => { fireEvent.mouseEnter(summary) })
+    const menu = screen.getByRole('menu', { name: '顾问思考等级' })
+    expect(within(menu).getAllByRole('menuitemradio').map(item => item.textContent)).toEqual([
+      '跟随全局默认（xhigh）', 'low', 'medium', 'high', 'xhigh',
+    ])
+    expect(within(menu).getByRole('menuitemradio', { name: '跟随全局默认（xhigh）' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(menu).queryByRole('menuitemradio', { name: 'max' })).toBeNull()
+  })
 })
