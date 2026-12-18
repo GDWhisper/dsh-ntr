@@ -38,7 +38,7 @@ export function advisorOverlayCopy(
     : phase === 'final'
       ? label('顾问交付前审阅中…（回复暂待）', 'Advisor delivery review… (reply on hold)')
       : trigger === 'compaction'
-        ? label('顾问压缩后复审中…', 'Advisor post-compaction review…')
+        ? label('上下文压缩后，顾问复审中…', 'Advisor reviewing after context compaction…')
         : label('顾问审阅中…', 'Advisor reviewing…')
   const stop = label('仅停止本次审阅', 'Stop this review only')
   if (!Number.isFinite(elapsedMs) || elapsedMs < ADVISOR_ELAPSED_VISIBLE_MS) return { title, stop }

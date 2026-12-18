@@ -31,7 +31,7 @@ describe('advisor settings card — ACP channel', () => {
 
     // The read-only copy must not claim enforcement, and the selection is a global default.
     expect(within(section).getByText(/依赖对端 agent 自律的只读约束/)).toBeTruthy()
-    expect(within(section).getByText(/全局默认，会话可在顾问卡片单独覆盖；选择一个已配置的 ACP agent/)).toBeTruthy()
+    expect(within(section).getByText(/全局默认，会话可在顾问卡片单独覆盖；只有提供模型选择的 ACP agent/)).toBeTruthy()
     // Incomplete selection gives the gap hint.
     expect(within(section).getByText(/ACP 顾问尚未配全/)).toBeTruthy()
 

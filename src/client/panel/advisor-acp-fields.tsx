@@ -180,7 +180,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
       <div className="dwa-preference-row">
         <div>
           <div className="dwa-preference-label">{acp.label('ACP 顾问 agent', 'ACP advisor agent')}</div>
-          <div className="dwa-preference-copy">{acp.label('全局默认，会话可在顾问卡片单独覆盖；选择一个已配置的 ACP agent，声明需要模型的 agent 才能当顾问。', 'Global default; conversations can override it in the advisor card. Pick a configured ACP agent; it must publish a model selector to serve as advisor.')}</div>
+          <div className="dwa-preference-copy">{acp.label('全局默认，会话可在顾问卡片单独覆盖；只有提供模型选择的 ACP agent 才能当顾问。', 'Global default; conversations can override it in the advisor card. Only an ACP agent that offers model selection can serve as advisor.')}</div>
         </div>
         <select
           className="dwa-select"
@@ -220,8 +220,8 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
             ) : choices.length === 0 ? (
               <div className="dwa-preference-copy" data-advisor-acp="no-models">
                 {catalog?.currentModel === undefined
-                  ? acp.label('该 agent 未发布模型选择，不能用作 ACP 顾问。', 'This agent publishes no model selector, so it cannot be an ACP advisor.')
-                  : acp.label('该 agent 当前没有可选模型（可能被暴露模型筛选隐藏）。', 'This agent currently offers no selectable models (possibly hidden by the exposed-models filter).')}
+                  ? acp.label('该 agent 没有提供模型选择，不能用作 ACP 顾问。', 'This agent offers no model selection, so it cannot be an ACP advisor.')
+                  : acp.label('该 agent 当前没有可选模型（可能被「对话中可见的模型」筛掉了）。', 'This agent currently offers no selectable models (possibly filtered out by “Models offered in the conversation”).')}
               </div>
             ) : null}
             {modelStale && (
@@ -253,7 +253,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
       <div className="dwa-preference-row">
         <div>
           <div className="dwa-preference-label">{acp.label('推理强度', 'Reasoning effort')}</div>
-          <div className="dwa-preference-copy">{acp.label('留空跟随模型默认；不支持的等级自动降级。', 'Blank follows the model default; unsupported levels fall back automatically.')}</div>
+          <div className="dwa-preference-copy">{acp.label('留空跟随模型默认。所选等级不可用时，自动改用模型公布的最接近等级（优先较低档）；模型未公布等级时跟随默认。', 'Blank follows the model default. When the chosen level is unavailable, the nearest level published by the model is used (lower first); a model that publishes no levels uses its default.')}</div>
         </div>
         <select
           className="dwa-select"
@@ -274,7 +274,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
       <div className="dwa-preference-row" style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
         <div>
           <div className="dwa-preference-label">{acp.label('兜底 ACP 顾问', 'Fallback ACP advisors')}</div>
-          <div className="dwa-preference-copy">{acp.label('按顺序尝试 (agent, model)；成功后锁定到会话结束。', 'Ordered (agent, model) pairs; the first success is locked for the rest of the session.')}</div>
+          <div className="dwa-preference-copy">{acp.label('当前顾问不可用或调用出错时按顺序尝试；成功后，本会话之后的顾问调用优先用它。回复格式不对不会换模型。', 'Tried in order when the current advisor is unavailable or the call fails. After a success, later advisor calls in this conversation prefer it. A malformed reply does not trigger a fallback.')}</div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
           {advisor.acpFallbacks.length === 0 && (

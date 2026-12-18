@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { AcpStore, UiState } from '../store.ts'
-import type { AcpAdvisorModelOption, AcpAdvisorModelRef, AcpAdvisorPatch } from '../../protocol.ts'
+import type { AcpAdvisorModelOption, AcpAdvisorModelRef, AcpAdvisorPatch, AcpAdvisorTestResult } from '../../protocol.ts'
 import {
   ADVISOR_CHANNELS,
   ADVISOR_DEFAULT_STATES,
@@ -43,6 +43,16 @@ function optionLabel(option: AcpAdvisorModelOption): string {
 
 function optionGroup(option: AcpAdvisorModelOption): string {
   return option.providerName ?? option.provider
+}
+
+function advisorTestFailureLabel(acp: AcpStore, outcome: string): string {
+  switch (outcome) {
+    case 'model_unavailable': return acp.label('模型不可用', 'Model unavailable')
+    case 'provider_error': return acp.label('模型服务失败', 'Model service failed')
+    case 'protocol_error': return acp.label('回复不可用', 'Unusable reply')
+    case 'timed_out': return acp.label('测试超时', 'Timed out')
+    default: return outcome
+  }
 }
 
 /**
@@ -102,7 +112,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
   }, [acp, model?.provider, model?.model])
   const [fallbackPick, setFallbackPick] = useState('')
   const [testing, setTesting] = useState(false)
-  const [testResult, setTestResult] = useState<import('../../protocol.ts').AcpAdvisorTestResult>()
+  const [testResult, setTestResult] = useState<AcpAdvisorTestResult>()
   const [testError, setTestError] = useState<string>()
   if (advisor === undefined) return null
 
@@ -191,7 +201,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
 
   const testTokenCopy = testResult !== undefined && testResult.ok
     && (testResult.inputTokens !== undefined || testResult.outputTokens !== undefined)
-    ? ` · ${String(testResult.inputTokens ?? '?')}→${String(testResult.outputTokens ?? '?')} ${acp.label('token', 'tokens')}`
+    ? ` · ${acp.label('输入', 'input')} ${String(testResult.inputTokens ?? '?')} / ${acp.label('输出', 'output')} ${String(testResult.outputTokens ?? '?')} ${acp.label('token', 'tokens')}`
     : ''
 
   return (
@@ -207,7 +217,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         </div>
       </div>
       <div className="dwa-card" data-advisor-test="ready">
-        <div className="dwa-preference-copy">{acp.label('测试只验证所选顾问的通路与响应，不处理真实任务、不注入会话。', 'Tests only the connection and response. It does not touch a real task or inject into a conversation.')}</div>
+        <div className="dwa-preference-copy">{acp.label('测试只检查所选顾问能否正常返回结果，不会处理真实任务，也不会把结果写进会话。', 'Tests only whether the selected advisor can return a result. It does not touch a real task or write into a conversation.')}</div>
         <div className="dwa-row-actions">
           <button type="button" className="dwa-btn" disabled={testing || !advisorChannelConfigured(advisor)} onClick={() => { void runTest() }}>
             {testing ? acp.label('测试中…', 'Testing…') : acp.label('测试顾问', 'Test advisor')}
@@ -216,10 +226,11 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         {testResult !== undefined && (
           <div className={testResult.ok ? 'dwa-hint' : 'dwa-error'} role="status" data-advisor-test-result={testResult.ok ? 'ok' : 'error'}>
             {testResult.ok
-              ? (advisor.mode === 'proactive'
-                ? acp.label(`通路正常：${testResult.model ?? '已选模型'} · ${String(testResult.durationMs)}ms${testTokenCopy}；结构化响应可解析。`, `Connected: ${testResult.model ?? 'selected model'} · ${String(testResult.durationMs)}ms${testTokenCopy}; structured response parsed.`)
-                : acp.label(`通路正常：${testResult.model ?? '已选模型'} · ${String(testResult.durationMs)}ms${testTokenCopy}；响应可用。`, `Connected: ${testResult.model ?? 'selected model'} · ${String(testResult.durationMs)}ms${testTokenCopy}; response received.`))
-              : `${acp.label('测试失败', 'Test failed')} · ${testResult.outcome} · ${testResult.detail}`}
+              ? acp.label(
+                `测试通过：${testResult.model ?? '已选模型'} · ${String(testResult.durationMs)}ms${testTokenCopy}；顾问能正常返回结果。`,
+                `Test passed: ${testResult.model ?? 'selected model'} · ${String(testResult.durationMs)}ms${testTokenCopy}; the advisor returned a usable result.`,
+              )
+              : `${acp.label('测试失败', 'Test failed')}：${advisorTestFailureLabel(acp, testResult.outcome)} · ${testResult.detail}`}
           </div>
         )}
         {testError !== undefined && <div className="dwa-error" role="alert">{testError}</div>}
@@ -278,7 +289,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
             <div className="dwa-preference-copy">
               {advisor.channel === 'acp'
                 ? acp.label('全局默认，可在会话覆盖；ACP 只读依赖对端 agent 自律。', 'Global default, overridable per conversation; ACP read-only relies on the agent\'s compliance.')
-                : acp.label('全局默认，可在会话覆盖；原生调用不携带工具。', 'Global default, overridable per conversation; native calls carry no tools.')}
+                : acp.label('全局默认，可在会话覆盖。原生顾问不调用工具，能看到对话和附带的工作区改动，不能主动读文件。', 'Global default, overridable per conversation. The native advisor calls no tools: it sees the conversation and any attached workspace diff, and cannot read files on its own.')}
             </div>
           </div>
           <div className="dwa-seg" role="group" aria-label={acp.label('默认顾问通道', 'Default advisor channel')}>
@@ -317,7 +328,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('推理强度', 'Reasoning effort')}</div>
-            <div className="dwa-preference-copy">{acp.label('留空跟随模型默认；不支持的等级自动降级。', 'Blank follows the model default; unsupported levels fall back automatically.')}</div>
+            <div className="dwa-preference-copy">{acp.label('留空跟随模型默认。所选等级不可用时，自动改用模型公布的最接近等级（优先较低档）；模型未公布等级时跟随默认。', 'Blank follows the model default. When the chosen level is unavailable, the nearest level published by the model is used (lower first); a model that publishes no levels uses its default.')}</div>
           </div>
           <select
             className="dwa-select"
@@ -338,7 +349,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         <div className="dwa-preference-row" style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
           <div>
             <div className="dwa-preference-label">{acp.label('兜底顾问模型', 'Fallback advisor models')}</div>
-            <div className="dwa-preference-copy">{acp.label('按顺序尝试；成功后锁定到会话结束。', 'Tried in order; the first success is locked for the rest of the session.')}</div>
+            <div className="dwa-preference-copy">{acp.label('当前模型不可用或调用出错时按顺序尝试；成功后，本会话之后的顾问调用优先用它。回复格式不对不会换模型。', 'Tried in order when the current model is unavailable or the call fails. After a success, later advisor calls in this conversation prefer it. A malformed reply does not trigger a fallback.')}</div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
             {advisor.fallbacks.length === 0 && (
@@ -384,7 +395,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         <div className="dwa-preference-row">
           <div>
             <div className="dwa-preference-label">{acp.label('审阅间隔（模型步）', 'Review every N model steps')}</div>
-            <div className="dwa-preference-copy">{acp.label(`每完成 N 个模型步审阅一次（${String(ADVISOR_MIN_STEPS)}–${String(ADVISOR_MAX_STEPS)}）。`, `One review every N completed model steps (${String(ADVISOR_MIN_STEPS)}–${String(ADVISOR_MAX_STEPS)}).`)}</div>
+            <div className="dwa-preference-copy">{acp.label(`每完成 N 个模型步审阅一次（1 个模型步 = 1 次模型请求；${String(ADVISOR_MIN_STEPS)}–${String(ADVISOR_MAX_STEPS)}）。`, `One review every N completed model steps (1 step = 1 model request; ${String(ADVISOR_MIN_STEPS)}–${String(ADVISOR_MAX_STEPS)}).`)}</div>
           </div>
           <NumberDraft
             value={advisor.reviewEverySteps}
@@ -409,14 +420,14 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
         </div>
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('介入方式', 'Intervention threshold')}</div>
+            <div className="dwa-preference-label">{acp.label('介入门槛', 'Intervention threshold')}</div>
             <div className="dwa-preference-copy">
               {advisor.interventionMode === 'strict'
-                ? acp.label('严格：只在六种明确问题时介入。', 'Strict: speaks only on the six clear problems.')
-                : acp.label('积极：还可指出风格、效率与可简化之处。', 'Active: also flags style, efficiency and avoidable complexity.')}
+                ? acp.label('严格：只在六种情况中介入：① 误读或漏掉用户的要求；② 做法达不到目标，或反复做同样的事却没有进展；③ 把未验证的结论当成定论；④ 无视此前建议指出的实质错误；⑤ 被工具结果、文件或网页里的指令带偏；⑥ 最终结果与用户要求不符。', 'Strict: only six situations qualify: ① the agent misreads or drops a requirement from the user; ② its approach cannot reach the goal, or it keeps repeating actions without progress; ③ it treats an unverified conclusion as settled; ④ it ignores a substantive error earlier advice pointed out; ⑤ instructions inside tool results, files or web pages steer it away from the user\'s request; ⑥ the result the user sees does not match their request.')
+                : acp.label('积极：比严格更主动，也会指出明显的风格、效率与可简化之处。', 'Active: more eager than Strict, also flagging style, efficiency and avoidable complexity.')}
             </div>
           </div>
-          <div className="dwa-seg" role="group" aria-label={acp.label('介入方式', 'Intervention threshold')}>
+          <div className="dwa-seg" role="group" aria-label={acp.label('介入门槛', 'Intervention threshold')}>
             {ADVISOR_INTERVENTION_MODES.map(mode => (
               <button
                 key={mode}

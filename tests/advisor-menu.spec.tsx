@@ -62,8 +62,8 @@ describe('AdvisorControl menu panes', () => {
     expect(within(card).queryByText(/另有/)).toBeNull()
     expect(within(card).queryByText(/按节奏审阅/)).toBeNull()
     expect(within(card).queryByText(/按需询问：主模型/)).toBeNull()
-    expect(within(card).queryByText(/距下次工具节奏审阅/)).toBeNull()
-    expect(within(card).queryByText(/回合内建议可能取消/)).toBeNull()
+    expect(within(card).queryByText(/距下次审阅/)).toBeNull()
+    expect(within(card).queryByText(/回合进行中收到建议时/)).toBeNull()
     expect(within(card).queryByText(/模型目录尚未读取/)).toBeNull()
     expect(within(card).queryByText('本会话选择不使用全局兜底模型。')).toBeNull()
 
@@ -347,16 +347,16 @@ describe('AdvisorControl menu panes', () => {
     const trigger = screen.getByRole('button', { name: /^顾问/ })
     let card = await openCard(trigger)
     expect(within(card).queryByText(/按节奏审阅/)).toBeNull()
-    expect(within(card).queryByText(/距下次工具节奏审阅/)).toBeNull()
-    expect(within(card).queryByText(/回合内建议可能取消/)).toBeNull()
+    expect(within(card).queryByText(/距下次审阅/)).toBeNull()
+    expect(within(card).queryByText(/回合进行中收到建议时/)).toBeNull()
     await act(async () => {
       fireEvent.click(within(card).getByRole('button', { name: '自动审查 · 顾问模式' }))
     })
     let pane = screen.getByRole('dialog', { name: '顾问' })
     expect(within(pane).getByRole('button', { name: '返回顾问菜单' })).toBeTruthy()
     expect(within(pane).getByText('自动审查：按节奏审阅，通过时静默。')).toBeTruthy()
-    expect(within(pane).getByText('距下次工具节奏审阅：已完成 4 / 10 次工具调用。')).toBeTruthy()
-    expect(within(pane).getByText(/回合内建议可能取消并重发当前 ACP 回合/)).toBeTruthy()
+    expect(within(pane).getByText('距下次审阅：已完成 4 / 10 次工具调用。')).toBeTruthy()
+    expect(within(pane).getByText(/回合进行中收到建议时，可能取消当前回合并带着建议重新发起/)).toBeTruthy()
     expect(within(pane).queryAllByText(/本会话开关/).length).toBeGreaterThan(0)
     const restore = within(pane).getByRole('button', { name: '恢复默认开关' })
     expect(within(pane).queryByRole('menuitem', { name: '恢复默认开关' })).toBeNull()
@@ -380,6 +380,20 @@ describe('AdvisorControl menu panes', () => {
     expect(within(pane).queryAllByText(/使用全局开关/).length).toBeGreaterThan(0)
   })
 
+  it('describes native cadence as observed steps, not as progress toward the next review', async () => {
+    await mount({
+      session: session({ cadenceCompleted: 12, cadenceTarget: 10 }),
+      settings: { ...ON_DEFAULT, mode: 'proactive' },
+    })
+    const card = await openCard(screen.getByRole('button', { name: /^顾问/ }))
+    await act(async () => {
+      fireEvent.click(within(card).getByRole('button', { name: '自动审查 · 顾问模式' }))
+    })
+    const pane = screen.getByRole('dialog', { name: '顾问' })
+    expect(within(pane).getByText(/已观察到 12 个模型步，每 10 步审阅一次/)).toBeTruthy()
+    expect(within(pane).queryByText(/距下次审阅/)).toBeNull()
+  })
+
   it('labels tool mode as on-demand and shows its note and inherited default source without a restore button', async () => {
     await mount({
       session: session({ ntr: true }),
@@ -393,7 +407,7 @@ describe('AdvisorControl menu panes', () => {
     const pane = screen.getByRole('dialog', { name: '顾问' })
     expect(within(pane).getByRole('button', { name: '返回顾问菜单' })).toBeTruthy()
     expect(within(pane).getByText('按需询问：主模型需要时调用顾问，不自动介入。')).toBeTruthy()
-    expect(within(pane).getByText(/NTR 会话的按需模式需新开对话后生效/)).toBeTruthy()
+    expect(within(pane).getByText(/切换到按需模式后，已经打开的 NTR 对话不会获得顾问工具/)).toBeTruthy()
     expect(within(pane).queryAllByText(/使用全局开关/).length).toBeGreaterThan(0)
     expect(within(pane).queryByRole('button', { name: '恢复默认开关' })).toBeNull()
   })
@@ -441,8 +455,8 @@ describe('AdvisorControl global mode pane', () => {
     expect(document.activeElement).toBe(within(menu).getByRole('menuitemradio', { name: '按需询问' }))
     expect(within(pane).getByText('全局设置，影响所有会话。')).toBeTruthy()
     expect(within(pane).getByText('按需询问：主模型需要时调用顾问，不自动介入。')).toBeTruthy()
-    expect(within(pane).getByText(/NTR 会话的按需模式需新开对话后生效/)).toBeTruthy()
-    expect(within(pane).queryByText(/距下次工具节奏审阅/)).toBeNull()
+    expect(within(pane).getByText(/切换到按需模式后，已经打开的 NTR 对话不会获得顾问工具/)).toBeTruthy()
+    expect(within(pane).queryByText(/距下次审阅/)).toBeNull()
 
     await act(async () => {
       fireEvent.click(within(menu).getByRole('menuitemradio', { name: '自动审查' }))
@@ -460,10 +474,10 @@ describe('AdvisorControl global mode pane', () => {
     expect(within(menu).getByRole('menuitemradio', { name: '自动审查' }).getAttribute('aria-checked')).toBe('true')
     expect(within(menu).getByRole('menuitemradio', { name: '按需询问' }).getAttribute('aria-checked')).toBe('false')
     expect(within(pane).getByText('自动审查：按节奏审阅，通过时静默。')).toBeTruthy()
-    expect(within(pane).getByText('距下次工具节奏审阅：已完成 4 / 10 次工具调用。')).toBeTruthy()
-    expect(within(pane).getByText(/回合内建议可能取消并重发当前 ACP 回合/)).toBeTruthy()
+    expect(within(pane).getByText('距下次审阅：已完成 4 / 10 次工具调用。')).toBeTruthy()
+    expect(within(pane).getByText(/回合进行中收到建议时，可能取消当前回合并带着建议重新发起/)).toBeTruthy()
     expect(within(pane).queryByText('按需询问：主模型需要时调用顾问，不自动介入。')).toBeNull()
-    expect(within(pane).queryByText(/NTR 会话的按需模式需新开对话后生效/)).toBeNull()
+    expect(within(pane).queryByText(/切换到按需模式后，已经打开的 NTR 对话不会获得顾问工具/)).toBeNull()
 
     await act(async () => {
       fireEvent.click(within(menu).getByRole('menuitemradio', { name: '按需询问' }))
@@ -548,7 +562,7 @@ describe('AdvisorControl global mode pane', () => {
     expect(modeChoice('自动审查').getAttribute('aria-disabled')).toBe('true')
     expect(store.getSnapshot().advisor?.mode).toBe('tool')
     expect(within(pane).getByText('按需询问：主模型需要时调用顾问，不自动介入。')).toBeTruthy()
-    expect(within(pane).getByText(/NTR 会话的按需模式需新开对话后生效/)).toBeTruthy()
+    expect(within(pane).getByText(/切换到按需模式后，已经打开的 NTR 对话不会获得顾问工具/)).toBeTruthy()
 
     // A second pick before the host answers is ignored.
     await act(async () => { fireEvent.click(modeChoice('自动审查')) })

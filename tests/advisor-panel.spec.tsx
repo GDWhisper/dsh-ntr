@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AdvisorPanel, advisorPanelSummary, advisorPositionText } from '../src/client/advisor-panel.tsx'
+import {
+  AdvisorPanel,
+  advisorDeliveryLabel,
+  advisorFailureLabel,
+  advisorOutcomeLabel,
+  advisorPanelSummary,
+  advisorPositionText,
+  advisorTriggerLabel,
+} from '../src/client/advisor-panel.tsx'
 import type {
   AcpAdvisorActivity,
   AcpAdvisorSessionState,
@@ -451,13 +459,13 @@ describe('AdvisorPanel visibility and summary', () => {
     expect(first.textContent).toContain('第 4 回合')
     expect(first.textContent).toContain('第 12 步')
     expect(first.textContent).toContain('交付前')
-    expect(first.textContent).toContain('步节奏')
+    expect(first.textContent).toContain('按模型步数')
     expect(first.textContent).toContain('模型：p / m1')
     expect(first.textContent).toContain('思考：high')
-    expect(first.textContent).toContain('投递：未介入')
-    expect(first.textContent).toContain('输入：保留 8 条，省略 3 条')
+    expect(first.textContent).toContain('去向：未介入')
+    expect(first.textContent).toContain('顾问看到 8 条消息，省略 3 条')
     expect(first.textContent).toContain('图片：1 张已传入，2 张省略')
-    expect(first.textContent).toContain('含工作区 diff')
+    expect(first.textContent).toContain('含工作区改动对照')
     const time = first.querySelector('time')
     expect(time?.getAttribute('dateTime')).toBe(new Date(latest.at).toISOString())
     expect(time?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/)
@@ -489,8 +497,8 @@ describe('AdvisorPanel visibility and summary', () => {
     expect(items[0].textContent).toContain('模型服务失败')
     expect(items[0].textContent).toContain('provider down')
     expect(items[0].textContent).toContain('回合中')
-    expect(items[0].textContent).toContain('压缩后')
-    expect(items[0].textContent).toContain('投递：未介入')
+    expect(items[0].textContent).toContain('上下文压缩后')
+    expect(items[0].textContent).toContain('去向：未介入')
     // The older consult entry uses the on-demand position rather than a guessed step.
     expect(items[1].textContent).toContain('按需')
     expect(items[1].textContent).toContain('按需咨询')
@@ -538,7 +546,7 @@ describe('AdvisorPanel active review and pending confirmations', () => {
     expect(active.textContent).toContain('正在审阅')
     expect(active.textContent).toContain('开始')
     expect(active.textContent).toContain('阶段：回合中')
-    expect(active.textContent).toContain('触发：步节奏')
+    expect(active.textContent).toContain('触发：按模型步数')
     expect(active.textContent).toContain('第 2 回合')
     expect(active.textContent).toContain('位置：第 7 步')
     expect(active.textContent).toContain('仅停止本次审阅，不会取消主任务。')
@@ -647,7 +655,7 @@ describe('AdvisorPanel active review and pending confirmations', () => {
     expect(sessions.get('chat-1')?.activity?.find(item => item.reviewId === 'r1')?.delivery).toBe('injected')
     const dialogAfter = screen.getByRole('dialog', { name: '顾问审阅详情' })
     const historyItems = dialogAfter.querySelectorAll<HTMLLIElement>('.ntr-advisor-activity')
-    expect(historyItems[0].textContent).toContain('已注入')
+    expect(historyItems[0].textContent).toContain('已加入对话')
     expect(historyItems[1].textContent).toContain('已丢弃')
     expect(trigger.textContent).not.toContain('待确认')
   })
@@ -807,7 +815,7 @@ describe('AdvisorPanel lifecycle, isolation and keyboard', () => {
     const dialogTwo = await openPanel(triggerTwo)
     expect(dialogTwo.querySelector('[aria-label="当前审阅"]')).toBeTruthy()
     expect(within(dialogTwo).getByRole('region', { name: '当前审阅' }).textContent).toContain('阶段：交付前')
-    expect(within(dialogTwo).getByRole('region', { name: '当前审阅' }).textContent).toContain('触发：压缩后')
+    expect(within(dialogTwo).getByRole('region', { name: '当前审阅' }).textContent).toContain('触发：上下文压缩后')
     expect(within(dialogTwo).getByRole('region', { name: '当前审阅' }).textContent).toContain('位置：第 4 步')
     await act(async () => {
       fireEvent.click(within(dialogTwo).getByRole('button', { name: '仅停止本次审阅' }))
@@ -853,6 +861,26 @@ describe('AdvisorPanel lifecycle, isolation and keyboard', () => {
     fireEvent.pointerDown(document.body)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(trigger)
+  })
+})
+
+describe('AdvisorPanel cadence copy', () => {
+  it('omits the cadence suffix in on-demand mode and names it in automatic review', async () => {
+    const onDemand = await mountPanel({
+      sessions: { 'chat-1': session({ sessionId: 'chat-1', activity: [] }) },
+      settings: { ...BASE_SETTINGS, mode: 'tool' },
+    })
+    const onDemandDialog = await openPanel(triggerIn(onDemand.root))
+    expect(onDemandDialog.querySelector('.ntr-advisor-panel-sub')?.textContent).toBe('按需模式')
+    onDemand.unmount()
+
+    const automatic = await mountPanel({
+      sessions: { 'chat-1': session({ sessionId: 'chat-1', activity: [] }) },
+      settings: { ...BASE_SETTINGS, mode: 'proactive' },
+    })
+    const automaticDialog = await openPanel(triggerIn(automatic.root))
+    expect(automaticDialog.querySelector('.ntr-advisor-panel-sub')?.textContent)
+      .toBe('自动审查模式 · 按模型步数审阅')
   })
 })
 
@@ -909,5 +937,18 @@ describe('AdvisorPanel helpers', () => {
     )
     expect(cancelled?.status).toBe('cancelled')
     expect(cancelled?.statusText).toBe('已取消')
+  })
+
+  it('uses plain outcome labels and translates fixed delivery failures', () => {
+    expect(advisorOutcomeLabel(label, 'protocol_error')).toBe('回复不可用')
+    expect(advisorTriggerLabel(label, 'compaction')).toBe('上下文压缩后')
+    expect(advisorTriggerLabel(label, 'tool-cadence')).toBe('按工具调用次数')
+    expect(advisorDeliveryLabel(label, 'returned')).toBe('已返回给主模型')
+    expect(advisorFailureLabel(label, 'intervention cap reached')).toBe('已达到本回合介入上限')
+    expect(advisorFailureLabel(label, 'advisor mode changed')).toBe('顾问模式已切换')
+    expect(advisorFailureLabel(label, 'new turn started')).toBe('已开始新回合')
+    expect(advisorFailureLabel(label, 'turn ended before delivery')).toBe('回合在建议送达前结束')
+    expect(advisorFailureLabel((_zh, en) => en, 'turn aborted')).toBe('Turn aborted')
+    expect(advisorFailureLabel(label, 'provider down')).toBe('provider down')
   })
 })

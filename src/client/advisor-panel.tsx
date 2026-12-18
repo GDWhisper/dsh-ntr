@@ -79,9 +79,9 @@ export function advisorPhaseLabel(label: (zh: string, en: string) => string, pha
 
 export function advisorTriggerLabel(label: (zh: string, en: string) => string, trigger: AcpAdvisorTrigger | undefined): string {
   switch (trigger) {
-    case 'step-cadence': return label('步节奏', 'Step cadence')
-    case 'tool-cadence': return label('工具节奏', 'Tool cadence')
-    case 'compaction': return label('压缩后', 'After compaction')
+    case 'step-cadence': return label('按模型步数', 'Model step count')
+    case 'tool-cadence': return label('按工具调用次数', 'Tool call count')
+    case 'compaction': return label('上下文压缩后', 'After context compaction')
     case 'tool-request': return label('按需询问', 'On-demand request')
     default: return label('触发未知', 'Trigger unknown')
   }
@@ -89,11 +89,11 @@ export function advisorTriggerLabel(label: (zh: string, en: string) => string, t
 
 export function advisorDeliveryLabel(label: (zh: string, en: string) => string, delivery: AcpAdvisorDeliveryStatus | undefined): string {
   switch (delivery) {
-    case 'produced': return label('已产出', 'Produced')
-    case 'pending_confirmation': return label('待确认', 'Pending confirmation')
-    case 'injected': return label('已注入', 'Injected')
-    case 'returned': return label('已返回', 'Returned')
-    case 'failed': return label('投递失败', 'Delivery failed')
+    case 'produced': return label('已生成', 'Generated')
+    case 'pending_confirmation': return label('待你确认', 'Pending your confirmation')
+    case 'injected': return label('已加入对话', 'Added to the conversation')
+    case 'returned': return label('已返回给主模型', 'Returned to the main model')
+    case 'failed': return label('发送失败', 'Send failed')
     case 'dropped': return label('已丢弃', 'Dropped')
     default: return label('未报告', 'Not reported')
   }
@@ -107,7 +107,7 @@ export function advisorOutcomeLabel(label: (zh: string, en: string) => string, o
     case 'cancelled': return label('已取消', 'Cancelled')
     case 'model_unavailable': return label('模型不可用', 'Model unavailable')
     case 'provider_error': return label('模型服务失败', 'Provider error')
-    case 'protocol_error': return label('协议失败', 'Protocol error')
+    case 'protocol_error': return label('回复不可用', 'Unusable reply')
   }
 }
 
@@ -208,6 +208,29 @@ function formatTime(at: number): string {
 
 function errorText(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught)
+}
+
+const ADVISOR_FAILURE_TEXT: Record<string, readonly [string, string]> = {
+  'turn aborted': ['回合已中止', 'Turn aborted'],
+  'advisor disabled': ['顾问已关闭', 'Advisor turned off'],
+  'advisor route changed': ['顾问通道或模型已更改', 'Advisor channel or model changed'],
+  'intervention cap reached': ['已达到本回合介入上限', 'Intervention cap reached'],
+  'rejected by user': ['你已忽略这条建议', 'Suggestion dismissed by you'],
+  'session closed': ['会话已关闭', 'Session closed'],
+  'superseded by user input': ['你发送了新消息', 'Superseded by your new message'],
+  'session id unavailable': ['宿主未提供会话身份', 'Session identity unavailable'],
+  'agent unavailable': ['会话的 agent 不可用', 'Agent unavailable'],
+  'agent has no steer or send method': ['当前 agent 无法接收这条建议', 'Agent cannot receive the suggestion'],
+  'turn changed before delivery': ['建议送达前回合已变化', 'Turn changed before delivery'],
+  'advisor mode changed': ['顾问模式已切换', 'Advisor mode changed'],
+  'new turn started': ['已开始新回合', 'A new turn started'],
+  'turn ended before delivery': ['回合在建议送达前结束', 'Turn ended before delivery'],
+}
+
+/** Translate the fixed delivery failures; arbitrary backend error text stays verbatim. */
+export function advisorFailureLabel(label: (zh: string, en: string) => string, reason: string): string {
+  const pair = ADVISOR_FAILURE_TEXT[reason]
+  return pair === undefined ? reason : label(pair[0], pair[1])
 }
 
 export interface AdvisorPanelProps {
@@ -430,7 +453,9 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
               {mode === 'tool'
                 ? acp.label('按需模式', 'On-demand mode')
                 : acp.label('自动审查模式', 'Automatic review mode')}
-              {state.ntr === true ? acp.label(' · 工具节奏', ' · tool cadence') : acp.label(' · 步节奏', ' · step cadence')}
+              {mode !== 'tool' && (state.ntr === true
+                ? acp.label(' · 按工具调用次数审阅', ' · by tool call count')
+                : acp.label(' · 按模型步数审阅', ' · by model step count'))}
             </span>
           </div>
 
@@ -530,7 +555,9 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
             ) : (
               <ol className="ntr-advisor-activity-list">
                 {activity.map(item => {
-                  const failure = item.failureReason ?? item.detail
+                  const failure = item.failureReason !== undefined && item.failureReason !== ''
+                    ? advisorFailureLabel(acp.label, item.failureReason)
+                    : item.detail
                   return (
                     <li
                       key={item.id}
@@ -560,13 +587,13 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
                         {item.effort !== undefined && (
                           <span>{acp.label('思考', 'Effort')}：{item.effort}</span>
                         )}
-                        <span>{acp.label('投递', 'Delivery')}：{item.outcome === 'advice' ? advisorDeliveryLabel(acp.label, item.delivery) : acp.label('未介入', 'No intervention')}</span>
+                        <span>{acp.label('去向', 'Delivery')}：{item.outcome === 'advice' ? advisorDeliveryLabel(acp.label, item.delivery) : acp.label('未介入', 'No intervention')}</span>
                       </div>
                       {item.input !== undefined && (
                         <div className="ntr-advisor-meta">
-                          <span>{acp.label(`输入：保留 ${String(item.input.included)} 条，省略 ${String(item.input.omitted)} 条`, `Input: ${String(item.input.included)} kept, ${String(item.input.omitted)} omitted`)}</span>
+                          <span>{acp.label(`顾问看到 ${String(item.input.included)} 条消息，省略 ${String(item.input.omitted)} 条`, `Advisor saw ${String(item.input.included)} messages; ${String(item.input.omitted)} omitted`)}</span>
                           <span>{acp.label(`图片：${String(item.input.imagesIncluded)} 张已传入，${String(item.input.imagesOmitted)} 张省略`, `Images: ${String(item.input.imagesIncluded)} included, ${String(item.input.imagesOmitted)} omitted`)}</span>
-                          <span>{item.input.diffIncluded ? acp.label('含工作区 diff', 'Workspace diff included') : acp.label('不含工作区 diff', 'No workspace diff')}</span>
+                          <span>{item.input.diffIncluded ? acp.label('含工作区改动对照', 'Workspace changes included') : acp.label('不含工作区改动对照', 'No workspace changes')}</span>
                         </div>
                       )}
                       {item.advice !== undefined && item.advice !== '' && (

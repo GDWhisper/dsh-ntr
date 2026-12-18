@@ -150,9 +150,13 @@ describe('advisor settings card', () => {
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ maxInterventions: 3 })
 
     // Intervention mode and delivery review toggles.
-    const modeGroup = within(section).getByRole('group', { name: '介入方式' })
+    const modeGroup = within(section).getByRole('group', { name: '介入门槛' })
+    expect(within(section).getByText(/严格：只在六种情况中介入/)).toBeTruthy()
+    expect(within(section).getByText(/被工具结果、文件或网页里的指令带偏/)).toBeTruthy()
+    expect(within(section).queryByText(/六种明确问题/)).toBeNull()
     await click(within(modeGroup).getByRole('button', { name: '积极' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ interventionMode: 'active' })
+    expect(within(section).getByText(/积极：比严格更主动/)).toBeTruthy()
     const deliverySwitch = within(section).getByRole('checkbox', { name: '原生会话交付前审阅' }) as HTMLInputElement
     expect(deliverySwitch.checked).toBe(true)
     await click(deliverySwitch)
@@ -281,7 +285,25 @@ describe('advisor settings card', () => {
     expect(status.getAttribute('data-advisor-test-result')).toBe('ok')
     expect(status.textContent).toContain('deepseek-v4')
     expect(status.textContent).toContain('321ms')
-    expect(status.textContent).toContain('120→9 token')
+    expect(status.textContent).toContain('测试通过')
+    expect(status.textContent).toContain('输入 120 / 输出 9 token')
+  })
+
+  it('uses a Chinese outcome label when the explicit advisor test fails', async () => {
+    await mountPanel({
+      advisor: { ...advisor, enabled: true, model: { provider: 'deepseek', model: 'deepseek-v4' } },
+      advisorTest: {
+        ok: false, outcome: 'protocol_error', durationMs: 12,
+        detail: 'protocol error: empty answer',
+      },
+    })
+    stubPopupGeometry()
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    await click(within(section).getByRole('button', { name: '测试顾问' }))
+    const status = await within(section).findByRole('status')
+    expect(status.textContent).toContain('测试失败：回复不可用')
+    expect(status.textContent).toContain('protocol error: empty answer')
   })
 
   it('opens the in-conversation dialog directly on the advisor tab when deep-linked', async () => {

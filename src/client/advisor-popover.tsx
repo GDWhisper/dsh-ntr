@@ -877,12 +877,12 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
             <div className="ntr-advisor-pop-hint" data-advisor-acp="no-models">
               {catalog?.currentModel === undefined
                 ? acp.label(
-                    '该 agent 未发布模型选择，不能用作 ACP 顾问。',
-                    'This agent publishes no model selector, so it cannot be an ACP advisor.',
+                    '该 agent 没有提供模型选择，不能用作 ACP 顾问。',
+                    'This agent offers no model selection, so it cannot be an ACP advisor.',
                   )
                 : acp.label(
-                    '该 agent 当前没有可选模型（可能被暴露模型筛选隐藏）。',
-                    'This agent currently offers no selectable models (possibly hidden by the exposed-models filter).',
+                    '该 agent 当前没有可选模型（可能被「对话中可见的模型」筛掉了）。',
+                    'This agent currently offers no selectable models (possibly filtered out by “Models offered in the conversation”).',
                   )}
             </div>
           )}
@@ -944,12 +944,12 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
             <div className="ntr-advisor-pop-note">
               {state.ntr === true
                 ? acp.label(
-                    `距下次工具节奏审阅：已完成 ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} 次工具调用。`,
-                    `Tool-cadence progress: ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} completed tool calls.`,
+                    `距下次审阅：已完成 ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} 次工具调用。`,
+                    `Next review: ${String(state.cadenceCompleted ?? 0)} / ${String(state.cadenceTarget)} tool calls completed.`,
                   )
                 : acp.label(
-                    `模型步节奏：已观察 ${String(state.cadenceCompleted ?? 0)} 步，每 ${String(state.cadenceTarget)} 步审阅一次；交付前审阅${live?.deliveryReview === false ? '已关闭' : '已开启'}。`,
-                    `Model-step cadence: ${String(state.cadenceCompleted ?? 0)} observed; review every ${String(state.cadenceTarget)}. Delivery review is ${live?.deliveryReview === false ? 'off' : 'on'}.`,
+                    `已观察到 ${String(state.cadenceCompleted ?? 0)} 个模型步，每 ${String(state.cadenceTarget)} 步审阅一次；交付前审阅${live?.deliveryReview === false ? '已关闭' : '已开启'}。`,
+                    `Observed ${String(state.cadenceCompleted ?? 0)} model steps; a review runs every ${String(state.cadenceTarget)} steps. Delivery review is ${live?.deliveryReview === false ? 'off' : 'on'}.`,
                   )}
             </div>
           )}
@@ -957,12 +957,12 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
             <div className="ntr-advisor-pop-note">
               {mode === 'proactive'
                 ? acp.label(
-                    '回合内建议可能取消并重发当前 ACP 回合，下一次请求已开始时可能多消耗一次调用。回合结束后的建议必须由你确认，绝不会自动续轮。',
-                    'Mid-turn advice may cancel and resend the ACP turn; an already-started request may be wasted. Advice arriving after the turn ends requires your confirmation and never auto-continues.',
+                    '回合进行中收到建议时，可能取消当前回合并带着建议重新发起，已经开始的一次请求可能因此作废。回合结束后才收到的建议必须由你确认，不会自动开始新一轮。',
+                    'Advice arriving mid-turn may cancel the current turn and resend it with the advice, wasting a request that had already started. Advice arriving after the turn ends waits for your confirmation and never starts a new turn on its own.',
                   )
                 : acp.label(
-                    'NTR 会话的按需模式需新开对话后生效；已开启的会话下次新开时可用。',
-                    'On-demand mode takes effect in new NTR conversations; an already-open conversation gains it on a new chat.',
+                    '切换到按需模式后，已经打开的 NTR 对话不会获得顾问工具；需要新开对话才会生效。',
+                    'After switching to on-demand mode, an already-open NTR conversation does not gain the advisor tool; it takes effect in a new conversation.',
                   )}
             </div>
           )}

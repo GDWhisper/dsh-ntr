@@ -199,7 +199,7 @@ DSH 0.3 的 sidebar 会话行把右键与行尾「…」交给同一个 `context
 - **顶部审阅看板（`conversation.session.header.actions`，id `acp-advisor-panel`，order 25）**：`AdvisorPanel`（`src/client/advisor-panel.tsx`）与设置入口分开；全局隐藏、非根会话，以及本会话顾问关闭且从未开启过（无显式会话开关记录、无进行中或历史审阅）时不渲染，开过后再关仍显示「已关闭」与审阅次数；可见时摘要给出正在审阅、真实审阅位置、结果与次数，不只用颜色表达。展开 body portal 查看最近 20 条活动的回合 / 原生模型步或 NTR 工具序号、触发 / 阶段、实际模型 / effort、耗时、输入摘要、建议、失败原因与投递状态，不展示完整转录 / diff。没有步号时不猜；咨询同样显示进行中与完成情况。
 - **审阅控制与刷新**：顶部看板可仅停止本次审阅，不取消主任务；待确认建议的确认 / 忽略按会话 + reviewId 一次性处置，失败留在详情。`advisor/session-updated` 按 `dshSessionId` 触发 `AdvisorService.loadSession(..., true)`，开始 / 完成 / 活动 / 投递变更不依赖全局最早审阅帧；挂载看板时读取当前快照，多个会话互不串状态，不轮询。
 - **全局审阅浮层**：`AdvisorReviewOverlay` 仍挂 `shell.overlay`（id `acp-advisor-overlay`，order 45），读 `ui.advisorReview` / `ui.advisorNotice`，空闲时不渲染；瞬态提示不写聊天消息。耗时 15s 后显示、35s 后追加上限提示，失败通知 8s 后消失，独立停止仍只影响顾问。
-- **设置与模式一致性**：`mode: tool | proactive` 保持互斥；tool 隐藏节奏 / 介入方式 / 交付前审阅 / 单回合上限，NTR 未注入工具的 live 共享会话需新开对话或先释放再恢复；parked 记录恢复可迁入所需隔离作用域，已有隔离会话不折回 shared。测试只发合成请求，不审阅真实任务或回注。浏览器全局写按字段、会话写按开关 / 选模轴 latest-request-wins；旧成功或失败回滚不能覆盖较新的同轴操作，也不能抹另一轴。强制读取可越过在途首读，成功快照会清已结算操作。
+- **设置与模式一致性**：`mode: tool | proactive` 保持互斥；tool 隐藏节奏 / 介入门槛 / 交付前审阅 / 单回合上限，NTR 未注入工具的 live 共享会话需新开对话或先释放再恢复；parked 记录恢复可迁入所需隔离作用域，已有隔离会话不折回 shared。测试只发合成请求，不审阅真实任务或回注。浏览器全局写按字段、会话写按开关 / 选模轴 latest-request-wins；旧成功或失败回滚不能覆盖较新的同轴操作，也不能抹另一轴。强制读取可越过在途首读，成功快照会清已结算操作。
 
 ## 代码索引
 

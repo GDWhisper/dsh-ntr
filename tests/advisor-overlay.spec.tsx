@@ -18,6 +18,11 @@ afterEach(cleanup)
 const label = (zh: string, _en: string): string => zh
 
 describe('advisor overlay copy', () => {
+  it('names a compaction-triggered review in plain language', () => {
+    const copy = advisorOverlayCopy(0, 300_000, label, 'mid', 'compaction')
+    expect(copy.title).toBe('上下文压缩后，顾问复审中…')
+  })
+
   it('hides the elapsed timer before 15s and adds the ceiling hint only after 35s', () => {
     const early = advisorOverlayCopy(5_000, 300_000, label)
     expect(early.title).toBe('顾问审阅中…')
