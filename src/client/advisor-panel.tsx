@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type {
+  AcpAdvisorActivity,
   AcpAdvisorDeliveryStatus,
   AcpAdvisorOutcome,
   AcpAdvisorReviewPhase,
@@ -42,8 +43,12 @@ export interface AdvisorPositionSource {
 export interface AdvisorPanelSummary {
   status: AdvisorPanelStatus
   statusText: string
+  /** Non-verdict state (reviewing / off / unconfigured / never reviewed) that stays at the top. */
+  noticeText?: string
   position?: string
   reviewCount: number
+  /** Reviews whose advice reached the main model (injected or returned). */
+  interventionCount: number
   pendingCount: number
   detailText: string
   triggerText: string
@@ -184,16 +189,23 @@ export function advisorPanelSummary(
       ? advisorPositionText(label, latest)
       : undefined
   const statusText = statusLabel(label, status)
-  const parts: string[] = [statusText]
-  if (position !== undefined) parts.push(position)
-  parts.push(label(`审阅 ${String(activity.length)} 次`, `${String(activity.length)} review(s)`))
-  if (pendingCount > 0) parts.push(label(`待确认 ${String(pendingCount)}`, `${String(pendingCount)} pending`))
-  const detailText = parts.join(' · ')
+  const noticeText = status === 'reviewing' || status === 'disabled' || status === 'unconfigured' || status === 'unreviewed'
+    ? statusText
+    : undefined
+  const interventionCount = advisorInterventionCount(activity)
+  const countParts = [
+    label(`审阅 ${String(activity.length)} 次`, `${String(activity.length)} review(s)`),
+    label(`介入 ${String(interventionCount)} 次`, `${String(interventionCount)} intervention(s)`),
+  ]
+  if (pendingCount > 0) countParts.push(label(`待确认 ${String(pendingCount)}`, `${String(pendingCount)} pending`))
+  const detailText = (noticeText === undefined ? countParts : [noticeText, ...countParts]).join(' · ')
   return {
     status,
     statusText,
+    ...(noticeText === undefined ? {} : { noticeText }),
     ...(position === undefined ? {} : { position }),
     reviewCount: activity.length,
+    interventionCount,
     pendingCount,
     detailText,
     triggerText: `${label('顾问', 'Advisor')} · ${detailText}`,
@@ -233,22 +245,62 @@ export function advisorFailureLabel(label: (zh: string, en: string) => string, r
   return pair === undefined ? reason : label(pair[0], pair[1])
 }
 
+/**
+ * An intervention is advice that actually reached the main model: injected into
+ * the conversation or returned to the caller. Generated advice still waiting for
+ * confirmation, and failed / dropped deliveries, are not interventions.
+ */
+export function advisorInterventionCount(activity: readonly AcpAdvisorActivity[]): number {
+  return activity.filter(item => item.outcome === 'advice'
+    && (item.delivery === 'injected' || item.delivery === 'returned')).length
+}
+
+/** One-line excerpt for a collapsed record; the full advice stays in the detail pane. */
+export function advisorAdviceExcerpt(advice: string | undefined): string {
+  if (advice === undefined) return ''
+  return advice.replace(/[*_`#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180)
+}
+
+/** Compact duration text for a finished review; very large values fall back to minutes. */
+export function advisorDurationText(label: (zh: string, en: string) => string, ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return label(`${String(ms)} 毫秒`, `${String(ms)} ms`)
+  if (ms < 1000) return label(`${String(Math.round(ms))} 毫秒`, `${String(Math.round(ms))} ms`)
+  if (ms < 60000 && ms / 1000 < 59.95) {
+    return label(`${(ms / 1000).toFixed(1)} 秒`, `${(ms / 1000).toFixed(1)}s`)
+  }
+  // Round to whole seconds first, then carry 60s into the next minute.
+  const totalSeconds = Math.round(ms / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return label(
+    `${String(minutes)} 分${seconds > 0 ? ` ${String(seconds)} 秒` : ''}`,
+    `${String(minutes)} min${seconds > 0 ? ` ${String(seconds)}s` : ''}`,
+  )
+}
+
 export interface AdvisorPanelProps {
   acp: AcpStore
   sessionId: string
 }
+
+type AdvisorPanelPick = { kind: 'live' } | { kind: 'activity'; id: string }
+/** Stable dataset value for the in-flight review row; activity ids come from the host. */
+const LIVE_PICK = 'live'
 
 export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
   ensureAcpStyle()
   const ui = useUi(acp)
   const baseId = `ntr-advisor-panel-${useId().replaceAll(':', '')}`
   const menuId = `${baseId}-popover`
+  const detailId = `${baseId}-detail`
   const [openFor, setOpenFor] = useState<string>()
   const [anchor, setAnchor] = useState<HTMLElement>()
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState<string>()
   const [settling, setSettling] = useState<{ sessionId: string; reviewId: string }>()
   const [settleErrors, setSettleErrors] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const [picked, setPicked] = useState<AdvisorPanelPick>()
+  const refocusPick = useRef<string | undefined>(undefined)
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
   const focusedFor = useRef<string | undefined>(undefined)
@@ -261,6 +313,14 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
     && state.eligible
     && summary !== undefined
     && advisorMasterEnabled(state, live)
+  const activity = state?.activity ?? []
+  const review = state?.review
+  const pickedActivity = picked?.kind === 'activity'
+    ? activity.find(item => item.id === picked.id)
+    : undefined
+  const pickedLive = picked?.kind === 'live' && review !== undefined
+  const hasDetail = pickedLive || pickedActivity !== undefined
+  const soloDetail = hasDetail && review === undefined && activity.length <= 1
 
   const { menuRef, position } = useAnchoredPopup(open, anchor, 'end')
 
@@ -282,12 +342,53 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
     setStopError(undefined)
     setSettling(undefined)
     setSettleErrors(new Map())
+    setPicked(undefined)
+    refocusPick.current = undefined
   }, [sessionId])
 
   // Hidden/global-hidden or ineligible while open closes the popover.
   useEffect(() => {
     if (!visible) setOpenFor(undefined)
   }, [visible])
+
+  // Opening or closing always starts from the list; a record opens on demand.
+  useEffect(() => {
+    if (open) return
+    setPicked(undefined)
+    refocusPick.current = undefined
+  }, [open])
+
+  // A pick that no longer names a live review or an activity row falls back to the list.
+  useEffect(() => {
+    if (picked === undefined) return
+    if (picked.kind === 'live') {
+      if (review === undefined) setPicked(undefined)
+    } else if (!activity.some(item => item.id === picked.id)) {
+      setPicked(undefined)
+    }
+  }, [picked, review, activity])
+
+  // Closing the detail puts keyboard focus back on the row that opened it.
+  useEffect(() => {
+    if (hasDetail) return
+    const wanted = refocusPick.current
+    if (wanted === undefined) return
+    refocusPick.current = undefined
+    const root = menuRef.current
+    if (root === null) return
+    const target = Array.from(root.querySelectorAll<HTMLElement>('[data-advisor-pick]'))
+      .find(element => element.dataset.advisorPick === wanted)
+    target?.focus()
+  }, [hasDetail, menuRef])
+
+  // Opening a detail moves focus into its region. This matters when the list
+  // pane is hidden (single-record solo pane, or the ≤640px drill-in): the row
+  // that was activated is no longer visible or tabbable.
+  useEffect(() => {
+    if (!hasDetail) return
+    const detail = menuRef.current?.querySelector<HTMLElement>('.ntr-advisor-detail')
+    detail?.focus({ preventScroll: true })
+  }, [hasDetail, picked, menuRef])
 
   // Move focus into the popover once placement has made it visible.
   useEffect(() => {
@@ -305,6 +406,8 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
 
   const closeAndReturnFocus = useCallback((): void => {
     setOpenFor(undefined)
+    setPicked(undefined)
+    refocusPick.current = undefined
     anchor?.focus()
   }, [anchor])
 
@@ -332,10 +435,7 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
 
   if (state === undefined || !visible || summary === undefined) return null
 
-  const activity = state.activity ?? []
-  const pending = activity.filter(item => item.delivery === 'pending_confirmation' && item.advice !== undefined)
   const mode = live?.mode ?? state.mode ?? 'proactive'
-  const review = state.review
   const reviewingLog = review === undefined
     ? undefined
     : activity.find(item => item.reviewId === review.reviewId)
@@ -389,12 +489,240 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
   const toggle = (event: MouseEvent<HTMLButtonElement>): void => {
     const trigger = event.currentTarget
     setAnchor(trigger)
+    setPicked(undefined)
+    refocusPick.current = undefined
     if (open) {
       setOpenFor(undefined)
     } else {
       setStopError(undefined)
       setOpenFor(sessionId)
     }
+  }
+
+  const collapseDetail = (): void => {
+    if (picked === undefined) return
+    refocusPick.current = picked.kind === 'live' ? LIVE_PICK : picked.id
+    setPicked(undefined)
+  }
+
+  const summaryCountsText = acp.label(
+    `审阅 ${String(summary.reviewCount)} 次 · 介入 ${String(summary.interventionCount)} 次`,
+    `${String(summary.reviewCount)} review(s) · ${String(summary.interventionCount)} intervention(s)`,
+  )
+  const pendingCountText = summary.pendingCount > 0
+    ? acp.label(`待确认 ${String(summary.pendingCount)}`, `${String(summary.pendingCount)} pending`)
+    : undefined
+  const recordPosition = (item: AdvisorPositionSource): string => {
+    const turnText = advisorTurnText(acp.label, item.turn)
+    const positionText = advisorPositionText(acp.label, item)
+    return turnText === undefined ? positionText : `${turnText} · ${positionText}`
+  }
+
+  const renderActivityDetail = (item: AcpAdvisorActivity): ReactNode => {
+    const failure = item.failureReason !== undefined && item.failureReason !== ''
+      ? advisorFailureLabel(acp.label, item.failureReason)
+      : item.detail
+    const failureText = failure !== undefined && failure !== '' ? failure : undefined
+    const delivery = item.outcome === 'advice'
+      ? advisorDeliveryLabel(acp.label, item.delivery)
+      : acp.label('未介入', 'No intervention')
+    const model = advisorModelText(acp.label, item)
+    const effort = item.effort === undefined ? undefined : acp.label(`思考 ${item.effort}`, `effort ${item.effort}`)
+    const factsBrief = [model, effort, delivery].filter(part => part !== undefined).join(' · ')
+    const detailSub = [
+      advisorTurnText(acp.label, item.turn),
+      advisorPositionText(acp.label, item),
+      advisorPhaseLabel(acp.label, item.phase),
+      advisorTriggerLabel(acp.label, item.trigger),
+    ].filter((part): part is string => part !== undefined).join(' · ')
+    const input = item.input
+    const inputText = input === undefined ? undefined : [
+      acp.label(
+        `顾问看到 ${String(input.included)} 条消息，省略 ${String(input.omitted)} 条`,
+        `Advisor saw ${String(input.included)} messages; ${String(input.omitted)} omitted`,
+      ),
+      acp.label(
+        `图片：${String(input.imagesIncluded)} 张已传入，${String(input.imagesOmitted)} 张省略`,
+        `Images: ${String(input.imagesIncluded)} included, ${String(input.imagesOmitted)} omitted`,
+      ),
+      input.diffIncluded
+        ? acp.label('含工作区改动对照', 'Workspace changes included')
+        : acp.label('不含工作区改动对照', 'No workspace changes'),
+    ].join(' · ')
+    const isPending = item.delivery === 'pending_confirmation' && item.advice !== undefined
+    const pendingFailure = settleErrors.get(item.reviewId)
+
+    return (
+      <section
+        id={detailId}
+        className="ntr-advisor-detail"
+        aria-label={acp.label('审阅详情', 'Review details')}
+        data-review-id={item.reviewId}
+        tabIndex={-1}
+      >
+        <div className="ntr-advisor-detail-head">
+          <span className={`ntr-advisor-record-outcome is-${item.outcome}`}>
+            {advisorOutcomeLabel(acp.label, item.outcome)}
+          </span>
+          <time className="ntr-advisor-detail-time" dateTime={new Date(item.at).toISOString()}>{formatTime(item.at)}</time>
+          <span className="ntr-advisor-detail-duration">
+            {acp.label('耗时', 'Duration')} {advisorDurationText(acp.label, item.durationMs)}
+          </span>
+          <button
+            type="button"
+            className="ntr-advisor-detail-close"
+            onClick={collapseDetail}
+            aria-label={acp.label('收起详情', 'Collapse details')}
+          >
+            {acp.label('收起', 'Collapse')}
+          </button>
+        </div>
+        <div className="ntr-advisor-detail-sub">{detailSub}</div>
+        <div className="ntr-advisor-detail-scroll">
+          {item.advice !== undefined && item.advice !== '' && (
+            <div className="ntr-advisor-advice">{item.advice}</div>
+          )}
+          {item.outcome === 'no_concerns' && (
+            <p className="ntr-advisor-detail-note">
+              {acp.label('未发现问题，本次没有介入主对话。', 'No concerns found; nothing was sent to the main model.')}
+            </p>
+          )}
+          {failureText !== undefined && item.outcome === 'cancelled' && (
+            <p className="ntr-advisor-detail-note">
+              {acp.label('已取消', 'Cancelled')} · {failureText}
+            </p>
+          )}
+          {failureText !== undefined && item.outcome !== 'cancelled' && item.outcome !== 'no_concerns' && (
+            <div className="ntr-advisor-error">{failureText}</div>
+          )}
+        </div>
+        <div className="ntr-advisor-detail-foot">
+          <details className="ntr-advisor-facts">
+            <summary>
+              <span className="ntr-advisor-facts-label">{acp.label('审阅信息', 'Review details')}</span>
+              <span className="ntr-advisor-facts-brief">{factsBrief}</span>
+              <span className="ntr-advisor-facts-chevron" aria-hidden="true" />
+            </summary>
+            <dl className="ntr-advisor-facts-grid">
+              <div className="ntr-advisor-facts-row">
+                <dt>{acp.label('模型', 'Model')}</dt>
+                <dd>
+                  {model}
+                  {item.effort !== undefined ? acp.label(` · 思考 ${item.effort}`, ` · effort ${item.effort}`) : ''}
+                </dd>
+              </div>
+              <div className="ntr-advisor-facts-row">
+                <dt>{acp.label('去向', 'Delivery')}</dt>
+                <dd>{delivery}</dd>
+              </div>
+              <div className="ntr-advisor-facts-row">
+                <dt>{acp.label('触发', 'Trigger')}</dt>
+                <dd>{advisorPhaseLabel(acp.label, item.phase)} · {advisorTriggerLabel(acp.label, item.trigger)}</dd>
+              </div>
+              {inputText !== undefined && (
+                <div className="ntr-advisor-facts-row">
+                  <dt>{acp.label('输入', 'Input')}</dt>
+                  <dd>{inputText}</dd>
+                </div>
+              )}
+            </dl>
+          </details>
+        </div>
+        {isPending && (
+          <div className="ntr-advisor-detail-actions">
+            <button
+              type="button"
+              className="ntr-advisor-pending-confirm"
+              disabled={pendingDisabled || settleBusy}
+              onClick={() => { settle(item.reviewId, true) }}
+            >
+              {acp.label('确认后续修正', 'Confirm follow-up')}
+            </button>
+            <button
+              type="button"
+              className="ntr-advisor-pending-ignore"
+              disabled={pendingDisabled || settleBusy}
+              onClick={() => { settle(item.reviewId, false) }}
+            >
+              {acp.label('忽略此建议', 'Dismiss suggestion')}
+            </button>
+            {state.sessionId === undefined && (
+              <div className="ntr-advisor-pop-hint">
+                {acp.label('当前宿主未提供会话身份，无法提交确认。', 'This host answer carries no session identity, so confirmation is unavailable.')}
+              </div>
+            )}
+            {pendingFailure !== undefined && (
+              <div className="ntr-advisor-error" role="alert">{pendingFailure}</div>
+            )}
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  const renderLiveDetail = (): ReactNode => {
+    if (review === undefined) return null
+    const detailSub = [
+      advisorTurnText(acp.label, review.turn),
+      advisorPositionText(acp.label, review),
+      advisorPhaseLabel(acp.label, review.phase),
+      advisorTriggerLabel(acp.label, review.trigger),
+    ].filter((part): part is string => part !== undefined).join(' · ')
+    return (
+      <section
+        id={detailId}
+        className="ntr-advisor-detail"
+        aria-label={acp.label('当前审阅', 'Current review')}
+        data-review-id={review.reviewId}
+        tabIndex={-1}
+      >
+        <div className="ntr-advisor-detail-head">
+          <span className="ntr-advisor-record-outcome is-reviewing">{acp.label('正在审阅', 'Reviewing')}</span>
+          <span className="ntr-advisor-detail-time">
+            {formatTime(review.startedAt)} {acp.label('开始', 'started')}
+          </span>
+          <span className="ntr-advisor-detail-duration">{acp.label('进行中', 'In progress')}</span>
+          <button
+            type="button"
+            className="ntr-advisor-detail-close"
+            onClick={collapseDetail}
+            aria-label={acp.label('收起详情', 'Collapse details')}
+          >
+            {acp.label('收起', 'Collapse')}
+          </button>
+        </div>
+        <div className="ntr-advisor-detail-sub">{detailSub}</div>
+        <div className="ntr-advisor-detail-scroll">
+          {reviewingLog !== undefined && (
+            <div className="ntr-advisor-meta">
+              <span>{acp.label('模型', 'Model')}：{advisorModelText(acp.label, reviewingLog)}</span>
+            </div>
+          )}
+          <p className="ntr-advisor-detail-note">
+            {acp.label(
+              '审阅完成后，这次审阅会进入左侧记录。现在可以只停止这一次审阅。',
+              'When the review ends it joins the review history on the left. Stop only this review for now.',
+            )}
+          </p>
+          <div className="ntr-advisor-stop-row">
+            <button
+              type="button"
+              className="ntr-advisor-stop"
+              disabled={stopping}
+              onClick={stop}
+            >
+              {acp.label('仅停止本次审阅', 'Stop this review only')}
+            </button>
+            <span className="ntr-advisor-pop-hint">
+              {acp.label('仅停止本次审阅，不会取消主任务。', 'Stops only this review; the main task keeps running.')}
+            </span>
+          </div>
+          {stopError !== undefined && (
+            <div className="ntr-advisor-error" role="alert">{stopError}</div>
+          )}
+        </div>
+      </section>
+    )
   }
 
   return (
@@ -411,35 +739,32 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
       >
         <span className="ntr-advisor-panel-dot" aria-hidden="true" />
         <span className="ntr-advisor-panel-name">{acp.label('顾问', 'Advisor')}</span>
-        <span className="ntr-advisor-panel-sep" aria-hidden="true">·</span>
-        <span className="ntr-advisor-panel-status">{summary.statusText}</span>
+        {summary.noticeText !== undefined && (
+          <>
+            <span className="ntr-advisor-panel-sep" aria-hidden="true">·</span>
+            <span className="ntr-advisor-panel-status">{summary.noticeText}</span>
+          </>
+        )}
         <span className="ntr-advisor-panel-extra">
-          {summary.position !== undefined && (
-            <>
-              <span className="ntr-advisor-panel-sep" aria-hidden="true">·</span>
-              <span className="ntr-advisor-panel-position">{summary.position}</span>
-            </>
-          )}
           <span className="ntr-advisor-panel-sep" aria-hidden="true">·</span>
-          <span className="ntr-advisor-panel-count">{acp.label(`审阅 ${String(summary.reviewCount)} 次`, `${String(summary.reviewCount)} review(s)`)}</span>
-          {summary.pendingCount > 0 && (
+          <span className="ntr-advisor-panel-count">{summaryCountsText}</span>
+          {pendingCountText !== undefined && (
             <>
               <span className="ntr-advisor-panel-sep" aria-hidden="true">·</span>
-              <span className="ntr-advisor-panel-pending-count">{acp.label(`待确认 ${String(summary.pendingCount)}`, `${String(summary.pendingCount)} pending`)}</span>
+              <span className="ntr-advisor-panel-pending-count">{pendingCountText}</span>
             </>
           )}
         </span>
         <span className="ntr-advisor-panel-chevron" aria-hidden="true" />
       </button>
       <span className="ntr-advisor-sr" role="status" aria-live="polite" aria-atomic="true">
-        {`${acp.label('顾问状态', 'Advisor status')}：${summary.statusText}`}
-        {summary.pendingCount > 0 ? `，${acp.label(`待确认 ${String(summary.pendingCount)} 条`, `${String(summary.pendingCount)} pending`)}` : ''}
+        {`${acp.label('顾问审阅', 'Advisor review')}：${summary.detailText}`}
       </span>
       {open && createPortal(
         <div
           ref={menuRef}
           id={menuId}
-          className="ntr-nselect-menu ntr-advisor-panel-menu"
+          className={`ntr-nselect-menu ntr-advisor-panel-menu${hasDetail ? ' has-detail' : ''}${soloDetail ? ' is-solo' : ''}`}
           style={popupStyle(position)}
           role="dialog"
           aria-label={acp.label('顾问审阅详情', 'Advisor review details')}
@@ -448,7 +773,13 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
         >
           <div className="ntr-advisor-panel-head">
             <span className="ntr-advisor-panel-title">{acp.label('顾问审阅', 'Advisor review')}</span>
-            <span className={`ntr-advisor-panel-badge is-${summary.status}`}>{summary.statusText}</span>
+            {summary.noticeText !== undefined && (
+              <span className={`ntr-advisor-panel-badge is-${summary.status}`}>{summary.noticeText}</span>
+            )}
+            <span className="ntr-advisor-panel-counts">{summaryCountsText}</span>
+            {pendingCountText !== undefined && (
+              <span className="ntr-advisor-panel-pending-count">{pendingCountText}</span>
+            )}
             <span className="ntr-advisor-panel-sub">
               {mode === 'tool'
                 ? acp.label('按需模式', 'On-demand mode')
@@ -458,156 +789,101 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
                 : acp.label(' · 按模型步数审阅', ' · by model step count'))}
             </span>
           </div>
-
-          {review !== undefined && (
-            <section className="ntr-advisor-review-active" aria-label={acp.label('当前审阅', 'Current review')}>
-              <div className="ntr-advisor-section-title">
-                {acp.label('正在审阅', 'Reviewing')}
-                <span className="ntr-advisor-review-elapsed">
-                  {' '}· {formatTime(review.startedAt)} {acp.label('开始', 'started')}
+          <div className="ntr-advisor-panel-body">
+            <div className="ntr-advisor-list-pane">
+              <div className="ntr-advisor-list-head">
+                <span className="ntr-advisor-list-title">{acp.label('审阅记录', 'Review history')}</span>
+                <span className="ntr-advisor-list-hint">
+                  {hasDetail
+                    ? acp.label('最新在前', 'Newest first')
+                    : acp.label('点开看详情', 'Open for details')}
                 </span>
               </div>
-              <div className="ntr-advisor-meta">
-                <span>{acp.label('阶段', 'Phase')}：{advisorPhaseLabel(acp.label, review.phase)}</span>
-                <span>{acp.label('触发', 'Trigger')}：{advisorTriggerLabel(acp.label, review.trigger)}</span>
-                {advisorTurnText(acp.label, review.turn) !== undefined && <span>{advisorTurnText(acp.label, review.turn)}</span>}
-                <span>{acp.label('位置', 'Position')}：{advisorPositionText(acp.label, review)}</span>
-                {reviewingLog !== undefined && (
-                  <span>{acp.label('模型', 'Model')}：{advisorModelText(acp.label, reviewingLog)}</span>
-                )}
-              </div>
-              <div className="ntr-advisor-stop-row">
-                <button
-                  type="button"
-                  className="ntr-advisor-stop"
-                  disabled={stopping}
-                  onClick={stop}
-                >
-                  {acp.label('仅停止本次审阅', 'Stop this review only')}
-                </button>
-                <span className="ntr-advisor-pop-hint">
-                  {acp.label('仅停止本次审阅，不会取消主任务。', 'Stops only this review; the main task keeps running.')}
-                </span>
-              </div>
-              {stopError !== undefined && (
-                <div className="ntr-advisor-error" role="alert">{stopError}</div>
-              )}
-            </section>
-          )}
-
-          {pending.length > 0 && (
-            <section className="ntr-advisor-pending-list" aria-label={acp.label('待确认建议', 'Pending suggestions')}>
-              {pending.map(item => {
-                const failure = settleErrors.get(item.reviewId)
-                return (
-                  <div key={`pending-${item.id}`} className="ntr-advisor-pending" data-review-id={item.reviewId}>
-                    <div className="ntr-advisor-section-title">
-                      {acp.label('待确认建议', 'Suggestion awaiting confirmation')}
-                      <span className="ntr-advisor-review-elapsed"> · {formatTime(item.at)}</span>
-                    </div>
-                    <div className="ntr-advisor-meta">
-                      {advisorTurnText(acp.label, item.turn) !== undefined && (
-                        <span>{advisorTurnText(acp.label, item.turn)}</span>
-                      )}
-                      <span>{advisorPositionText(acp.label, item)}</span>
-                      <span>{acp.label('模型', 'Model')}：{advisorModelText(acp.label, item)}</span>
-                    </div>
-                    <div className="ntr-advisor-advice">{item.advice}</div>
-                    <div className="ntr-advisor-pending-actions">
-                      <button
-                        type="button"
-                        className="ntr-advisor-pending-confirm"
-                        disabled={pendingDisabled || settleBusy}
-                        onClick={() => { settle(item.reviewId, true) }}
-                      >
-                        {acp.label('确认后续修正', 'Confirm follow-up')}
-                      </button>
-                      <button
-                        type="button"
-                        className="ntr-advisor-pending-ignore"
-                        disabled={pendingDisabled || settleBusy}
-                        onClick={() => { settle(item.reviewId, false) }}
-                      >
-                        {acp.label('忽略此建议', 'Dismiss suggestion')}
-                      </button>
-                    </div>
-                    {state.sessionId === undefined && (
-                      <div className="ntr-advisor-pop-hint">
-                        {acp.label('当前宿主未提供会话身份，无法提交确认。', 'This host answer carries no session identity, so confirmation is unavailable.')}
-                      </div>
-                    )}
-                    {failure !== undefined && (
-                      <div className="ntr-advisor-error" role="alert">{failure}</div>
-                    )}
-                  </div>
-                )
-              })}
-            </section>
-          )}
-
-          <section className="ntr-advisor-history" aria-label={acp.label('审阅记录', 'Review history')}>
-            <div className="ntr-advisor-section-title">
-              {acp.label('审阅记录', 'Review history')}
-              <span className="ntr-advisor-review-elapsed"> · {acp.label(`共 ${String(activity.length)} 条`, `${String(activity.length)} total`)}</span>
-            </div>
-            {activity.length === 0 ? (
-              <div className="ntr-advisor-empty">{acp.label('尚无审阅记录。', 'No reviews yet.')}</div>
-            ) : (
-              <ol className="ntr-advisor-activity-list">
-                {activity.map(item => {
-                  const failure = item.failureReason !== undefined && item.failureReason !== ''
-                    ? advisorFailureLabel(acp.label, item.failureReason)
-                    : item.detail
-                  return (
+              {activity.length === 0 && review === undefined ? (
+                <div className="ntr-advisor-empty">{acp.label('尚无审阅记录。', 'No reviews yet.')}</div>
+              ) : (
+                <ol className="ntr-advisor-list" aria-label={acp.label('审阅记录', 'Review history')}>
+                  {review !== undefined && (
                     <li
-                      key={item.id}
-                      className="ntr-advisor-activity"
-                      data-outcome={item.outcome}
-                      data-delivery={item.delivery}
+                      className="ntr-advisor-record ntr-advisor-record-live"
+                      data-review-id={review.reviewId}
                     >
-                      <div className="ntr-advisor-activity-head">
-                        <span className={`ntr-advisor-activity-outcome is-${item.outcome}`}>
-                          {advisorOutcomeLabel(acp.label, item.outcome)}
+                      <button
+                        type="button"
+                        className={`ntr-advisor-record-btn${pickedLive ? ' is-selected' : ''}`}
+                        data-advisor-pick={LIVE_PICK}
+                        aria-expanded={pickedLive}
+                        aria-controls={pickedLive ? detailId : undefined}
+                        onClick={() => {
+                          if (pickedLive) collapseDetail()
+                          else setPicked({ kind: 'live' })
+                        }}
+                      >
+                        <span className="ntr-advisor-record-top">
+                          <span className="ntr-advisor-record-outcome is-reviewing">{acp.label('正在审阅', 'Reviewing')}</span>
+                          <time className="ntr-advisor-record-time" dateTime={new Date(review.startedAt).toISOString()}>
+                            {formatTime(review.startedAt).slice(0, 5)}
+                          </time>
+                          <span className="ntr-advisor-record-chevron" aria-hidden="true" />
                         </span>
-                        <time dateTime={new Date(item.at).toISOString()}>{formatTime(item.at)}</time>
-                        <span className="ntr-advisor-duration">
-                          {acp.label('耗时', 'Duration')} {String(item.durationMs)}ms
+                        <span className="ntr-advisor-record-pos">
+                          {recordPosition(review)} · {advisorPhaseLabel(acp.label, review.phase)}
                         </span>
-                      </div>
-                      <div className="ntr-advisor-meta">
-                        {advisorTurnText(acp.label, item.turn) !== undefined && (
-                          <span>{advisorTurnText(acp.label, item.turn)}</span>
-                        )}
-                        <span>{advisorPositionText(acp.label, item)}</span>
-                        <span>{advisorPhaseLabel(acp.label, item.phase)}</span>
-                        <span>{advisorTriggerLabel(acp.label, item.trigger)}</span>
-                      </div>
-                      <div className="ntr-advisor-meta">
-                        <span>{acp.label('模型', 'Model')}：{advisorModelText(acp.label, item)}</span>
-                        {item.effort !== undefined && (
-                          <span>{acp.label('思考', 'Effort')}：{item.effort}</span>
-                        )}
-                        <span>{acp.label('去向', 'Delivery')}：{item.outcome === 'advice' ? advisorDeliveryLabel(acp.label, item.delivery) : acp.label('未介入', 'No intervention')}</span>
-                      </div>
-                      {item.input !== undefined && (
-                        <div className="ntr-advisor-meta">
-                          <span>{acp.label(`顾问看到 ${String(item.input.included)} 条消息，省略 ${String(item.input.omitted)} 条`, `Advisor saw ${String(item.input.included)} messages; ${String(item.input.omitted)} omitted`)}</span>
-                          <span>{acp.label(`图片：${String(item.input.imagesIncluded)} 张已传入，${String(item.input.imagesOmitted)} 张省略`, `Images: ${String(item.input.imagesIncluded)} included, ${String(item.input.imagesOmitted)} omitted`)}</span>
-                          <span>{item.input.diffIncluded ? acp.label('含工作区改动对照', 'Workspace changes included') : acp.label('不含工作区改动对照', 'No workspace changes')}</span>
-                        </div>
-                      )}
-                      {item.advice !== undefined && item.advice !== '' && (
-                        <div className="ntr-advisor-advice">{item.advice}</div>
-                      )}
-                      {failure !== undefined && failure !== '' && (
-                        <div className="ntr-advisor-error">{failure}</div>
-                      )}
+                      </button>
                     </li>
-                  )
-                })}
-              </ol>
-            )}
-          </section>
+                  )}
+                  {activity.map(item => {
+                    const selected = picked?.kind === 'activity' && picked.id === item.id
+                    const flagText = item.delivery === 'pending_confirmation'
+                      ? acp.label('待确认', 'Pending')
+                      : item.outcome === 'advice' && item.delivery === 'failed'
+                        ? acp.label('发送失败', 'Send failed')
+                        : undefined
+                    const flagTone = item.delivery === 'pending_confirmation' ? 'warn' : 'bad'
+                    const excerpt = item.outcome === 'advice' ? advisorAdviceExcerpt(item.advice) : ''
+                    return (
+                      <li
+                        key={item.id}
+                        className="ntr-advisor-record"
+                        data-review-id={item.reviewId}
+                        data-outcome={item.outcome}
+                        data-delivery={item.delivery}
+                      >
+                        <button
+                          type="button"
+                          className={`ntr-advisor-record-btn${selected ? ' is-selected' : ''}`}
+                          data-advisor-pick={item.id}
+                          aria-expanded={selected}
+                          aria-controls={selected ? detailId : undefined}
+                          onClick={() => {
+                            if (selected) collapseDetail()
+                            else setPicked({ kind: 'activity', id: item.id })
+                          }}
+                        >
+                          <span className="ntr-advisor-record-top">
+                            <span className={`ntr-advisor-record-outcome is-${item.outcome}`}>
+                              {advisorOutcomeLabel(acp.label, item.outcome)}
+                            </span>
+                            {flagText !== undefined && (
+                              <span className={`ntr-advisor-record-flag is-${flagTone}`}>{flagText}</span>
+                            )}
+                            <time className="ntr-advisor-record-time" dateTime={new Date(item.at).toISOString()}>
+                              {formatTime(item.at).slice(0, 5)}
+                            </time>
+                            <span className="ntr-advisor-record-chevron" aria-hidden="true" />
+                          </span>
+                          <span className="ntr-advisor-record-pos">{recordPosition(item)}</span>
+                          {excerpt !== '' && <span className="ntr-advisor-record-gist">{excerpt}</span>}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ol>
+              )}
+            </div>
+            {pickedLive && renderLiveDetail()}
+            {pickedActivity !== undefined && renderActivityDetail(pickedActivity)}
+          </div>
         </div>,
         document.body,
       )}
