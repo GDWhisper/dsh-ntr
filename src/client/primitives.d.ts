@@ -12,7 +12,7 @@
  * `acp-tool-view.tsx`).
  */
 declare module '@deepseek-ai/dsh-client-ui-primitives' {
-  import type { ComponentType, ReactNode } from 'react'
+  import type { ComponentType, ReactElement, ReactNode } from 'react'
 
   export interface IconProps {
     size?: number
@@ -119,8 +119,18 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const StateDot: ComponentType<StateDotProps> | undefined
 
   export const Tooltip: ComponentType<{
-    label: ReactNode
+    label: string | (() => string)
     side?: 'top' | 'bottom' | 'left' | 'right'
-    children: ReactNode
+    align?: 'center' | 'end'
+    shortcutKeys?: readonly string[]
+    delayMs?: number
+    focusDelayMs?: number
+    gap?: number
+    disabled?: boolean
+    portal?: boolean
+    maxWidth?: number
+    openOnClick?: boolean
+    onlyWhenClipped?: boolean
+    children: ReactElement
   }>
 }

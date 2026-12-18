@@ -7,6 +7,8 @@
  * and model independently in its advisor card without touching these settings.
  */
 import { useEffect, useState } from 'react'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ensureAcpStyle } from '../acp-ui.tsx'
 import type { AcpStore, UiState } from '../store.ts'
 import type { AcpAdvisorModelOption, AcpAdvisorModelRef, AcpAdvisorPatch, AcpAdvisorTestResult } from '../../protocol.ts'
 import {
@@ -43,6 +45,21 @@ function optionLabel(option: AcpAdvisorModelOption): string {
 
 function optionGroup(option: AcpAdvisorModelOption): string {
   return option.providerName ?? option.provider
+}
+
+const STRICT_CASES = [
+  ['误读或漏掉用户的要求', 'The agent misreads or drops a requirement from the user'],
+  ['做法达不到目标，或反复做同样的事却没有进展', 'The approach cannot reach the goal, or the agent keeps repeating actions without progress'],
+  ['把未验证的结论当成定论', 'The agent treats an unverified conclusion as settled'],
+  ['无视此前建议指出的实质错误', 'The agent ignores a substantive error earlier advice pointed out'],
+  ['被工具结果、文件或网页里的指令带偏', 'Instructions inside tool results, files or web pages steer the agent away from the user\'s request'],
+  ['最终结果与用户要求不符', 'The result the user sees does not match their request'],
+] as const
+
+function strictCasesHelp(acp: AcpStore): string {
+  return STRICT_CASES
+    .map((entry, index) => `${String(index + 1)}. ${acp.label(entry[0], entry[1])}`)
+    .join('\n')
 }
 
 function advisorTestFailureLabel(acp: AcpStore, outcome: string): string {
@@ -96,6 +113,7 @@ function NumberDraft(props: {
 }
 
 export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolean }) {
+  ensureAcpStyle()
   const { acp, ui } = props
   const advisor = ui.advisor
   const hasAdvisor = advisor !== undefined
@@ -423,7 +441,28 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
             <div className="dwa-preference-label">{acp.label('介入门槛', 'Intervention threshold')}</div>
             <div className="dwa-preference-copy">
               {advisor.interventionMode === 'strict'
-                ? acp.label('严格：只在六种情况中介入：① 误读或漏掉用户的要求；② 做法达不到目标，或反复做同样的事却没有进展；③ 把未验证的结论当成定论；④ 无视此前建议指出的实质错误；⑤ 被工具结果、文件或网页里的指令带偏；⑥ 最终结果与用户要求不符。', 'Strict: only six situations qualify: ① the agent misreads or drops a requirement from the user; ② its approach cannot reach the goal, or it keeps repeating actions without progress; ③ it treats an unverified conclusion as settled; ④ it ignores a substantive error earlier advice pointed out; ⑤ instructions inside tool results, files or web pages steer it away from the user\'s request; ⑥ the result the user sees does not match their request.')
+                ? (
+                  <>
+                    {acp.label('严格：只在', 'Strict: only ')}
+                    <Tooltip
+                      label={strictCasesHelp(acp)}
+                      side="top"
+                      portal
+                      delayMs={120}
+                      maxWidth={340}
+                      openOnClick
+                    >
+                      <button
+                        type="button"
+                        className="ntr-advisor-threshold-help"
+                        aria-label={acp.label('查看严格模式的六种情况', 'Show the six situations for Strict mode')}
+                      >
+                        {acp.label('六种情况', 'six situations')}
+                      </button>
+                    </Tooltip>
+                    {acp.label('中介入。', ' qualify.')}
+                  </>
+                )
                 : acp.label('积极：比严格更主动，也会指出明显的风格、效率与可简化之处。', 'Active: more eager than Strict, also flagging style, efficiency and avoidable complexity.')}
             </div>
           </div>

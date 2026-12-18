@@ -863,4 +863,31 @@ export const ADVISOR_STYLE = `
   font-size: 12px;
   line-height: 18px;
 }
+
+/* The strict-mode criteria live behind the phrase itself so the settings row
+   stays one line. The host Tooltip owns the bubble and its portal; the dotted
+   underline is the only persistent affordance, and focus-visible matches it. */
+.ntr-advisor-threshold-help {
+  display: inline-block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-primary, #111827);
+  font: inherit;
+  line-height: inherit;
+  white-space: nowrap;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: help;
+}
+.ntr-advisor-threshold-help:hover {
+  text-decoration-style: solid;
+}
+.ntr-advisor-threshold-help:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #2563eb));
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 `

@@ -151,12 +151,23 @@ describe('advisor settings card', () => {
 
     // Intervention mode and delivery review toggles.
     const modeGroup = within(section).getByRole('group', { name: '介入门槛' })
-    expect(within(section).getByText(/严格：只在六种情况中介入/)).toBeTruthy()
-    expect(within(section).getByText(/被工具结果、文件或网页里的指令带偏/)).toBeTruthy()
+    const strictHelp = within(section).getByRole('button', { name: '查看严格模式的六种情况' })
+    expect(strictHelp.textContent).toBe('六种情况')
+    expect(within(section).getByText(/严格：只在/)).toBeTruthy()
+    const strictCases = strictHelp.closest('[data-tooltip-stub]')?.querySelector('[data-tooltip-label]')?.textContent ?? ''
+    expect(strictCases.split('\n')).toEqual([
+      '1. 误读或漏掉用户的要求',
+      '2. 做法达不到目标，或反复做同样的事却没有进展',
+      '3. 把未验证的结论当成定论',
+      '4. 无视此前建议指出的实质错误',
+      '5. 被工具结果、文件或网页里的指令带偏',
+      '6. 最终结果与用户要求不符',
+    ])
     expect(within(section).queryByText(/六种明确问题/)).toBeNull()
     await click(within(modeGroup).getByRole('button', { name: '积极' }))
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ interventionMode: 'active' })
     expect(within(section).getByText(/积极：比严格更主动/)).toBeTruthy()
+    expect(within(section).queryByRole('button', { name: '查看严格模式的六种情况' })).toBeNull()
     const deliverySwitch = within(section).getByRole('checkbox', { name: '原生会话交付前审阅' }) as HTMLInputElement
     expect(deliverySwitch.checked).toBe(true)
     await click(deliverySwitch)

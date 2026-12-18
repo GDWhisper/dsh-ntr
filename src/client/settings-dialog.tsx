@@ -41,15 +41,18 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
     if (!open) return
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
-      // A picker inside the dialog owns the first Escape; its own capture
-      // listener closes the surface. Only the next Escape closes the dialog.
+      if (event.defaultPrevented) return
+      // Inner surfaces (menus and a pinned tooltip) claim Escape in the
+      // capture phase. Only an Escape that reaches the document in the bubble
+      // phase — after those surfaces had their chance to consume it — closes
+      // the dialog. A still-open menu remains a safety net for older surfaces.
       if (acpMenuOpen()) return
       event.preventDefault()
       event.stopPropagation()
       closeAcpSettingsDialog()
     }
-    document.addEventListener('keydown', onKey, true)
-    return () => { document.removeEventListener('keydown', onKey, true) }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey) }
   }, [open])
   if (!open) return null
   const title = acp.label('NTR 设置', 'NTR settings')
