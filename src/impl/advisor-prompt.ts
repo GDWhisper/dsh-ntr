@@ -156,7 +156,8 @@ export const ADVISOR_TOOL_GUIDANCE = [
   'Call advisor BEFORE substantive work: before writing, before committing to an interpretation, before building on an assumption. If the task needs orientation first (finding files, reading code), do that, then call advisor. Orientation is not substantive work; writing, editing and declaring an answer are.',
   '',
   'Also call advisor:',
-  '- When you believe the task is complete. Before this call, make your deliverable durable: write the file, save the result. If the user will look at the result, look at it yourself first, the way the user will; use the tools you have to inspect it. If you cannot inspect the result, say so in your reply.',
+  '- When you believe the task is complete. Before this call, make your deliverable durable: write the file, save the result.',
+  '  If the user will look at the result, look at it yourself first, the way the user will: the first screen at a desktop size and at any other screen size the request names, the rest of the page, and for anything that moves, two moments and the response to input. Use the screenshot or browser tools you have. If you cannot capture the result, say so in your reply.',
   '- When stuck: errors recurring, approach not converging.',
   '- When considering a change of approach.',
   '',
@@ -166,7 +167,10 @@ export const ADVISOR_TOOL_GUIDANCE = [
   '</advisor>',
 ].join('\n')
 
-export const ADVISOR_TOOL_DESCRIPTION = 'Ask the advisor — a stronger reviewer model — for advice on the work so far. It takes no parameters; write any specific question in your reply right before calling it.'
+export const ADVISOR_TOOL_DESCRIPTION = [
+  'Consult a stronger reviewer model about your work so far. This tool takes NO parameters: your entire conversation is forwarded automatically, including the task, every tool call and result, and what you have written so far.',
+  'It returns advice; it does not take action for you. When the conversation is too long, it keeps the first user message and the most recent messages.',
+].join(' ')
 
 /** NTR MCP tool description: the external agent gets no separate system-prompt guidance. */
 export const ADVISOR_TOOL_MCP_DESCRIPTION = `${ADVISOR_TOOL_DESCRIPTION}\n\n${ADVISOR_TOOL_GUIDANCE}`

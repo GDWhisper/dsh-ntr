@@ -42,7 +42,10 @@ export function advisorToolDefinition(host: AdvisorToolHost): {
     name: ADVISOR_TOOL_NAME,
     description: ADVISOR_TOOL_DESCRIPTION,
     parameters: { type: 'object', properties: {} },
-    guidance: { order: 'TOOL_SUBAGENT', text: ADVISOR_TOOL_GUIDANCE },
+    // MiniMax injects this guidance as a system-prompt prefix. DSH's slot right
+    // after the identity and persona prefix keeps it above the tool guidance,
+    // where it previously lost salience.
+    guidance: { order: 'DEPLOYMENT_PERSONA_PREFIX', text: ADVISOR_TOOL_GUIDANCE },
     output: {
       schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
       render: (_args: unknown, value: unknown) => [{

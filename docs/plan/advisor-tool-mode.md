@@ -34,7 +34,7 @@
 ## §4 原生会话：宿主 `advisor` 工具
 
 - 注册零参数宿主工具 `advisor`（`parameters: { type: 'object', properties: {} }`），execute 取 `exec.agent` 与 `exec.signal` 调 `consult`，返回 `{ text }`（`output` 声明 + `render` 文本块）。失败也只返回中性文本，不设 `isError`。
-- 模型指引由工具 `guidance` 承载（DSH `tools.register` 的 system prompt 段随工具可见性出现/消失），内容对齐 MiniMax 的 `<advisor>`：实质工作前必调、完成时必调、卡住 / 换方向时调、短反应式任务免调、对建议认真权衡但证据冲突要说明。
+- 模型指引由工具 `guidance` 承载（DSH `tools.register` 的 system prompt 段随工具可见性出现/消失），放在 `DEPLOYMENT_PERSONA_PREFIX` 顺序位（system prompt 最前区，紧随 harness identity 与 persona prefix，所有工具指引之前；对齐 MiniMax 的 `systemPromptPrefix` 注入）；`description` 用 MiniMax 同款的完整咨询说明。内容对齐 MiniMax 的 `<advisor>`：实质工作前必调、完成时必调、卡住 / 换方向时调、短反应式任务免调、对建议认真权衡但证据冲突要说明；完成时那条补回截图 / 多屏尺寸 / 动效时间点细节。
 - **可见性**：工具只注册在 `mode === 'tool'` 且全局未隐藏时；每个 agent 再按「根 native 会话 + 本会话顾问开关 + 本会话有效通道配置完整」做 per-agent `tools.restrict({ deny: ['advisor'] })`（DSH 0.3.0 的 `tools.register(..., { when })` 不使用）。`agent/created` / `agent/disposed` / 会话开关写入 / 设置写入都触发对账；`agent/created` 监听器返回并等待同步 Promise（宿主公告会等它），保证新会话第一步前工具可见；空白会话的 `agent-preset/selected` 事件会使会话类型缓存失效并再次对账。无法做 per-agent 遮蔽的宿主（无 `agent.ctx.tools.restrict` / 无 agents 名册）**fail-closed 不注册**工具，避免把工具与指引泄漏给子代理或关闭顾问的会话。
 - `presets/acp/acp-guard.mjs` 的 NTR preset 作用域 deny 列表加入 `advisor`（与 `acp_delegate` / `acp_release` 同处），形成第二道遮蔽；NTR 主模型永远看不到这个宿主工具。
 - 不新增子代理、不写子代理目录、不创建 DSH 会话、不占 `acp_delegate` 的容量与串行队列。

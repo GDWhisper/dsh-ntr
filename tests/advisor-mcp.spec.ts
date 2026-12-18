@@ -152,6 +152,7 @@ describe('advisor MCP tool schema and service', () => {
     expect(schemas.map(row => row.name)).toEqual(['advisor'])
     expect(schemas[0].inputSchema).toEqual({ type: 'object', properties: {} })
     expect(String(schemas[0].description)).toContain('Call advisor BEFORE substantive work')
+    expect(String(schemas[0].description)).toContain('entire conversation is forwarded automatically')
   })
 
   it('lists only live advisor tools and returns consultation text without an error flag', async () => {

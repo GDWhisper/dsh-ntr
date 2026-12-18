@@ -77,9 +77,10 @@ describe('advisorToolDefinition', () => {
     const definition = advisorToolDefinition({ consult })
     expect(definition.name).toBe('advisor')
     expect(definition.parameters).toEqual({ type: 'object', properties: {} })
-    expect(definition.guidance.order).toBe('TOOL_SUBAGENT')
+    expect(definition.guidance.order).toBe('DEPLOYMENT_PERSONA_PREFIX')
     expect(definition.guidance.text).toContain('Call advisor BEFORE substantive work')
-    expect(definition.description).toContain('takes no parameters')
+    expect(definition.description).toContain('takes NO parameters')
+    expect(definition.description).toContain('entire conversation is forwarded automatically')
     const session = { id: 's1', header: {} } as AdvisorSessionLike
     await expect(definition.execute({}, { agent: { session } })).resolves.toEqual({ text: 'Advice text.' })
     expect(consult).toHaveBeenCalledWith(session, undefined)

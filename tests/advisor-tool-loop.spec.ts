@@ -57,6 +57,10 @@ describe('advisor tool over the real host agent loop', () => {
         expect(hiddenAssembly.tools.some(tool => tool.name === 'advisor')).toBe(false)
         expect(eligibleAssembly.sections.some(section => section.text.includes('Call advisor BEFORE substantive work'))).toBe(true)
         expect(hiddenAssembly.sections.some(section => section.text.includes('Call advisor BEFORE substantive work'))).toBe(false)
+        const guidance = eligibleAssembly.sections.find(section => section.text.includes('Call advisor BEFORE substantive work'))
+        expect(guidance?.order).toBe(ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'))
+        expect(eligibleAssembly.sections.filter(section => section.text.trim() !== '').slice(0, 2).map(section => section.name))
+          .toEqual(['harness:identity', 'tool:advisor'])
       } finally {
         registration.dispose()
       }

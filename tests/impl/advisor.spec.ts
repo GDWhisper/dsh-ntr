@@ -274,6 +274,7 @@ describe('advisor prompts and relay', () => {
     expect(acpTool).not.toContain('undefined')
     expect(ADVISOR_TOOL_NAME).toBe('advisor')
     expect(ADVISOR_TOOL_GUIDANCE).toContain('Call advisor BEFORE substantive work')
+    expect(ADVISOR_TOOL_GUIDANCE).toContain('the first screen at a desktop size')
     expect(ADVISOR_TOOL_MCP_DESCRIPTION).toContain(ADVISOR_TOOL_GUIDANCE)
     for (const reason of ['disabled', 'busy', 'timed_out', 'cancelled', 'model_unavailable', 'provider_error', 'protocol_error'] as const) {
       expect(advisorToolFailureText(reason)).toContain('Continue with your own judgement')
