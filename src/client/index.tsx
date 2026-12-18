@@ -36,7 +36,7 @@ import { installAcpPlanDock } from './plan-dock.tsx'
 import { ReleasedBanner } from './released-banner.tsx'
 import { QuotaBanner } from './quota-banner.tsx'
 import { AuthBanner } from './auth-banner.tsx'
-import { AcpBranchAction, resolveHostFork } from './branch-action.tsx'
+import { AcpBranchAction, HOST_BRANCH_LABELS, HOST_LIKE_LABELS, resolveHostFork } from './branch-action.tsx'
 import { createActivityPillClaim, DOCK_SLOT } from './activity-pill.tsx'
 import { createSubagentCatalogClaim, subagentCatalogDiagIsWorthWarn, SUBAGENT_CATALOG_SLOT } from './subagent-activity.tsx'
 import { installSubagentSessionActivity } from './subagent-session-activity.ts'
@@ -127,8 +127,8 @@ const setScopeMarker = (active: boolean): void => {
 
 /**
  * One-shot sanity probe for the aria-label hiding: the host's action buttons
- * carry LOCALIZED labels and no data-* hook, so a copy change (or a third
- * language) silently un-hides them while everything else keeps working. Once
+ * carry LOCALIZED labels and no data-* hook, so a copy change (or a ninth
+ * locale) silently un-hides them while everything else keeps working. Once
  * the marker is on and a turn tail is actually on screen, check that at least
  * one label the rules key on still exists and leave one console line for
  * whoever debugs "the icons came back" — dev-visible, never user UI.
@@ -141,10 +141,8 @@ const probeHostActionLabels = (): void => {
   if (document.querySelector('[data-turn-tail]') === null) return
   probedHostLabels = true
   const found = document.querySelector([
-    'button:not([data-ntr-branch])[aria-label="在新对话中分支"]',
-    'button:not([data-ntr-branch])[aria-label="Branch into a new conversation"]',
-    'button[aria-label="好的回答"]',
-    'button[aria-label="Good response"]',
+    ...HOST_BRANCH_LABELS.map(label => `button:not([data-ntr-branch])[aria-label="${label}"]`),
+    ...HOST_LIKE_LABELS.map(label => `button[aria-label="${label}"]`),
   ].join(', '))
   if (found === null) {
     console.warn('[dsh-ntr] none of the host message-action labels matched; the like/dislike/branch icons may not be hidden in NTR conversations')

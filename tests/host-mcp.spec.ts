@@ -28,6 +28,7 @@ import { apply } from '../src/index.ts'
 import { readHostMcpSources, type HostMcpLoaderLike, type HostMcpManagedEntryLike, type HostMcpManagerLike } from '../src/bridge/host-mcp.ts'
 
 const CLIENT = '@deepseek-ai/dsh-mcp-client'
+const MANAGER_SERVER = '@deepseek-ai/dsh-mcp-manager/server'
 const PROBE = 'dsh-ntr-probe'
 const PROBE_CONTEXTS = '__dshNtrProbeContexts'
 
@@ -49,6 +50,16 @@ const PATCH = [{
       id: 'panel-mcp-web',
       name: CLIENT,
       config: { serverName: 'web', transport: 'streamable-http', url: 'https://mcp.example.com/mcp', headers: { 'X-Test': '1' } },
+    },
+    {
+      id: 'panel-mcp-managed',
+      name: MANAGER_SERVER,
+      config: { serverName: 'managed', transport: 'streamable-http', url: 'https://managed.example.com/mcp' },
+    },
+    {
+      id: 'panel-mcp-managed-oauth',
+      name: MANAGER_SERVER,
+      config: { serverName: 'managed-oauth', transport: 'streamable-http', url: 'https://oauth.example.com/mcp', oauth: { credentialKey: 'mcp-client/managed' } },
     },
     {
       id: 'panel-mcp-group',
@@ -80,6 +91,7 @@ function makeScope(): string {
     writeFileSync(join(dir, 'index.mjs'), index)
   }
   writePackage(CLIENT, 'export const name = "dsh-mcp-client";\nexport function apply() {}\n')
+  writePackage(MANAGER_SERVER, 'export const name = "mcp-manager-server";\nexport function apply() {}\n')
   // Stands in for dsh-ntr itself: records the loader as seen DURING its own apply —
   // the moment `wireHostMcp` (src/index.ts) probes it — plus a late view for comparison.
   writePackage(PROBE, [
@@ -146,6 +158,7 @@ describe('host MCP loader source against the real cordis loader', () => {
       { name: 'base', transport: 'stdio', command: 'base-tool' },
       { name: 'rea', transport: 'stdio', command: 'node', args: ['rea.mjs', 'mcp'], env: { REA_HOME: '/rea' } },
       { name: 'web', transport: 'http', url: 'https://mcp.example.com/mcp', headers: { 'X-Test': '1' } },
+      { name: 'managed', transport: 'http', url: 'https://managed.example.com/mcp' },
       { name: 'nested', transport: 'stdio', command: 'nested-tool' },
     ])
     expect(snapshot.summaries).toEqual([
@@ -153,6 +166,8 @@ describe('host MCP loader source against the real cordis loader', () => {
       { name: 'rea', transport: 'stdio', enabled: true, hasCwd: true, syncable: true },
       { name: 'seep', transport: 'stdio', enabled: false, syncable: false },
       { name: 'web', transport: 'http', enabled: true, syncable: true },
+      { name: 'managed', transport: 'http', enabled: true, syncable: true },
+      { name: 'managed-oauth', transport: 'http', enabled: true, hasOAuth: true, syncable: false },
       { name: 'nested', transport: 'stdio', enabled: true, syncable: true },
     ])
     // The view captured at wire time is live: read per request, it also sees rows
@@ -168,7 +183,7 @@ describe('host MCP loader source against the real cordis loader', () => {
     group!.options.disabled = true
 
     const snapshot = readHostMcpSources({ loader: loaderViewsOfPlugin(ctx).late })
-    expect(snapshot.servers.map(server => server.name)).toEqual(['base', 'rea', 'web'])
+    expect(snapshot.servers.map(server => server.name)).toEqual(['base', 'rea', 'web', 'managed'])
     expect(snapshot.summaries.find(summary => summary.name === 'nested')).toEqual({
       name: 'nested',
       transport: 'stdio',

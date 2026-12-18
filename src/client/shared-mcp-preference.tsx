@@ -6,9 +6,10 @@
  *   1. Plugin-wide shared MCP servers (`sharedMcpServers`, normalized JSON).
  *   2. Optional live sync of the servers configured in the DSH host
  *      (`hostSyncEnabled`) — the `dsh-mcp-manager` table plus the loader's
- *      `dsh-mcp-client` rows, shown when either source is readable. Entries
- *      carrying `${credential:...}` templates are skipped for safety and
- *      flagged read-only so users know why they are excluded.
+ *      `dsh-mcp-client` and `dsh-mcp-manager/server` rows, shown when either
+ *      source is readable. Entries carrying `${credential:...}` templates or
+ *      host-managed `oauth` config are skipped for safety and flagged
+ *      read-only so users know why they are excluded.
  *   3. Per-agent opt-out toggles (`agent/set-shared-mcp`), default ON, using
  *      the same single-row `PillSwitch` layout as the「技能」page.
  */
@@ -35,8 +36,8 @@ const HOST_SYNC_EXPLANATION = [
 ] as const
 
 const HOST_SYNC_DETAIL = [
-  '只同步宿主配置里已启用且不含 ${credential:...} 凭据模板的条目；含凭据模板的条目会自动跳过，避免向外部进程透传明文密钥。优先级：智能体私有 > 插件全局 > 宿主同步。',
-  'Syncs enabled host entries that do not contain ${credential:...} templates; templated entries are skipped to avoid leaking plaintext secrets. Precedence: agent-private > plugin-shared > host-synced.',
+  '只同步宿主配置里已启用、不含 ${credential:...} 凭据模板且未启用 OAuth 认证的条目；含凭据模板或 OAuth 的条目会自动跳过，避免向外部进程透传明文密钥。优先级：智能体私有 > 插件全局 > 宿主同步。',
+  'Syncs enabled host entries without ${credential:...} templates or OAuth auth; templated or OAuth entries are skipped to avoid leaking host-managed secrets. Precedence: agent-private > plugin-shared > host-synced.',
 ] as const
 
 function formatServers(servers: readonly AcpMcpServerDef[]): string {
@@ -46,6 +47,7 @@ function formatServers(servers: readonly AcpMcpServerDef[]): string {
 function hostStatusBadge(acp: AcpStore, row: AcpHostMcpServerSummary): { text: string; tone: 'ok' | 'warn' | 'muted' } {
   if (!row.enabled) return { text: acp.label('已停用', 'Disabled'), tone: 'muted' }
   if (row.hasCredentialTemplate) return { text: acp.label('含凭据模板（已跳过）', 'Credential template (skipped)'), tone: 'warn' }
+  if (row.hasOAuth) return { text: acp.label('需要 OAuth（已跳过）', 'OAuth required (skipped)'), tone: 'warn' }
   // Listed but not delivered: the host holds more syncable entries than one list may carry.
   if (!row.syncable) return { text: acp.label('超出上限（未同步）', 'Over limit (not synced)'), tone: 'warn' }
   if (row.hasCwd) return { text: acp.label('可同步（忽略 cwd）', 'Syncable (cwd ignored)'), tone: 'ok' }

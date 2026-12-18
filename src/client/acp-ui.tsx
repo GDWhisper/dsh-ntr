@@ -1272,17 +1272,43 @@ ${ELICITATION_STYLE}
    — and any :has(> button…) rule would match the actions row itself (and the
    list slot's shared display:contents anchor), hiding the entire row. The
    :not([data-ntr-branch]) exemption is the pass our OWN button carries —
-   same label, same row. Known fragility: a host copy change or a third
-   language un-hides the icons; the entry probes the labels once per page and
-   warns in the console. */
+   same label, same row. Known fragility: a host copy change or a ninth
+   locale un-hides the icons; the entry probes the labels once per page and
+   warns in the console. All 8 host locales (zh, en, ja, es, fr, de, ru, pt)
+   are copied verbatim from dsh-client-ui-chat and dsh-client-ui-message-feedback
+   (0.3.0-rc.1 / rc.2), including es lowercase "buena respuesta". */
 html[data-ntr-acp] [data-turn-tail] button[aria-label="在新对话中分支"]:not([data-ntr-branch]),
 html[data-ntr-acp] [data-turn-tail] button[aria-label="Branch into a new conversation"]:not([data-ntr-branch]),
+html[data-ntr-acp] [data-turn-tail] button[aria-label="新しい会話に分岐"]:not([data-ntr-branch]),
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Pasar a una nueva conversación"]:not([data-ntr-branch]),
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Lancez-vous dans une nouvelle conversation"]:not([data-ntr-branch]),
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Verzweigen Sie in ein neues Gespräch"]:not([data-ntr-branch]),
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Перейти к новому разговору"]:not([data-ntr-branch]),
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Ramifique para uma nova conversa"]:not([data-ntr-branch]),
 html[data-ntr-acp] [data-turn-tail] button[aria-label="好的回答"],
 html[data-ntr-acp] [data-turn-tail] button[aria-label="有问题的回答"],
 html[data-ntr-acp] [data-turn-tail] button[aria-label="取消标记"],
 html[data-ntr-acp] [data-turn-tail] button[aria-label="Good response"],
 html[data-ntr-acp] [data-turn-tail] button[aria-label="Bad response"],
-html[data-ntr-acp] [data-turn-tail] button[aria-label="Remove rating"] {
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Remove rating"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="良い回答"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="悪い回答"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="評価を取り消す"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="buena respuesta"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Mala respuesta"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Eliminar calificación"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Bonne réponse"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Mauvaise réponse"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Supprimer la note"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Gute Resonanz"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Schlechte Reaktion"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Bewertung entfernen"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Хороший ответ"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Плохой ответ"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Удалить оценку"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Boa resposta"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Resposta ruim"],
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Remover avaliação"] {
   display: none !important;
 }
 /* The plugin's own branch button, dressed exactly like the host's .action

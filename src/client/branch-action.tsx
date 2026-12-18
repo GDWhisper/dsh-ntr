@@ -78,6 +78,41 @@ function tooltipFor(state: ChatForkState, label: (zh: string, en: string) => str
   }
 }
 
+/**
+ * Exact `message.branch` aria-labels shipped by `@deepseek-ai/dsh-client-ui-chat`
+ * across all 8 host locales (zh, en, ja, es, fr, de, ru, pt). Shared between the
+ * tail-readiness DOM lookup and the one-shot label probe in `index.tsx`.
+ */
+export const HOST_BRANCH_LABELS = [
+  '在新对话中分支',
+  'Branch into a new conversation',
+  '新しい会話に分岐',
+  'Pasar a una nueva conversación',
+  'Lancez-vous dans une nouvelle conversation',
+  'Verzweigen Sie in ein neues Gespräch',
+  'Перейти к новому разговору',
+  'Ramifique para uma nova conversa',
+] as const
+
+/**
+ * Exact `action.like` aria-labels shipped by `@deepseek-ai/dsh-client-ui-message-feedback`
+ * across all 8 host locales (note `es` ships lowercase `"buena respuesta"`).
+ */
+export const HOST_LIKE_LABELS = [
+  '好的回答',
+  'Good response',
+  '良い回答',
+  'buena respuesta',
+  'Bonne réponse',
+  'Gute Resonanz',
+  'Хороший ответ',
+  'Boa resposta',
+] as const
+
+const HOST_BRANCH_SELECTOR = HOST_BRANCH_LABELS
+  .map(label => `button[aria-label="${label}"]:not([data-ntr-branch])`)
+  .join(', ')
+
 export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) {
   const ui = useUi(props.acp)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -100,7 +135,7 @@ export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) 
   const [tailReady, setTailReady] = useState(false)
   useLayoutEffect(() => {
     const tail = buttonRef.current?.closest('[data-turn-tail]')
-    const hostBranch = tail?.querySelector('button[aria-label="在新对话中分支"]:not([data-ntr-branch]), button[aria-label="Branch into a new conversation"]:not([data-ntr-branch])')
+    const hostBranch = tail?.querySelector(HOST_BRANCH_SELECTOR)
     setTailReady(
       tail?.getAttribute('data-actions-reveal') === 'always'
       && hostBranch?.hasAttribute('data-unavailable') !== true,

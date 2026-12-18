@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AcpBranchAction, resolveHostFork } from '../src/client/branch-action.tsx'
+import { AcpBranchAction, HOST_BRANCH_LABELS, HOST_LIKE_LABELS, resolveHostFork } from '../src/client/branch-action.tsx'
 import { AcpStore } from '../src/client/store.ts'
 import type { AcpChatInjected, AcpHostForkFace } from '../src/client/acp-ui.tsx'
 
-afterEach(cleanup)
+const tails: HTMLElement[] = []
+afterEach(() => {
+  cleanup()
+  while (tails.length > 0) tails.pop()!.remove()
+})
 
 class MockHostSessionsService {
   list = {
@@ -48,18 +54,22 @@ function renderBranchAction(options: {
   openSession?: (id: string) => void
   actionsReveal?: string
   hostUnavailable?: boolean
+  hostBranchLabel?: string
 }) {
   const container = document.createElement('div')
   container.setAttribute('data-turn-tail', '')
   container.setAttribute('data-actions-reveal', options.actionsReveal ?? 'always')
 
   const hostButton = document.createElement('button')
-  hostButton.setAttribute('aria-label', '在新对话中分支')
+  hostButton.setAttribute('aria-label', options.hostBranchLabel ?? '在新对话中分支')
   if (options.hostUnavailable) {
     hostButton.setAttribute('data-unavailable', '')
   }
   container.appendChild(hostButton)
+  const slot = document.createElement('div')
+  container.appendChild(slot)
   document.body.appendChild(container)
+  tails.push(container)
 
   const props: AcpChatInjected & { sessionId: string } = {
     sessionId: 'chat-1',
@@ -69,7 +79,7 @@ function renderBranchAction(options: {
     openSession: options.openSession,
   }
 
-  const result = render(createElement(AcpBranchAction, props), { container })
+  const result = render(createElement(AcpBranchAction, props), { container: slot })
   return { ...result, container }
 }
 
@@ -81,13 +91,13 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
     const hostService = new MockHostSessionsService()
     const openSession = vi.fn()
 
-    renderBranchAction({
+    const { getByRole } = renderBranchAction({
       store,
       hostFork: () => resolveHostFork(hostService),
       openSession,
     })
 
-    const ntrButton = screen.getByRole('button', { name: '在新对话中分支' })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
     expect(ntrButton).toBeDefined()
     expect(ntrButton.getAttribute('data-ntr-branch')).toBe('')
     expect(ntrButton.hasAttribute('data-unavailable')).toBe(false)
@@ -113,13 +123,13 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
       return typeof fork === 'function' ? { fork } : undefined
     }
 
-    renderBranchAction({
+    const { getByRole } = renderBranchAction({
       store,
       hostFork: buggyHostFork,
       openSession,
     })
 
-    const ntrButton = screen.getByRole('button', { name: '在新对话中分支' })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
     await act(async () => {
       fireEvent.click(ntrButton)
     })
@@ -137,12 +147,12 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
     const store = createTestStore()
     await store.loadChatSessions('chat-1')
 
-    renderBranchAction({
+    const { getByRole } = renderBranchAction({
       store,
       hostFork: () => undefined,
     })
 
-    const ntrButton = screen.getByRole('button', { name: '在新对话中分支' })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
     expect(ntrButton.getAttribute('aria-disabled')).toBe('true')
     expect(ntrButton.getAttribute('data-unavailable')).toBe('true')
   })
@@ -158,13 +168,13 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
     }
     const openSession = vi.fn()
 
-    renderBranchAction({
+    const { getByRole } = renderBranchAction({
       store,
       hostFork: () => resolveHostFork(hostService),
       openSession,
     })
 
-    const ntrButton = screen.getByRole('button', { name: '在新对话中分支' })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
     await act(async () => {
       fireEvent.click(ntrButton)
     })
@@ -181,15 +191,54 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
 
     const hostService = new MockHostSessionsService()
 
-    renderBranchAction({
+    const { getByRole } = renderBranchAction({
       store,
       hostFork: () => resolveHostFork(hostService),
       actionsReveal: 'hover', // not 'always'
     })
 
-    const ntrButton = screen.getByRole('button', { name: '在新对话中分支' })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
     expect(ntrButton.getAttribute('aria-disabled')).toBe('true')
     expect(ntrButton.getAttribute('data-unavailable')).toBe('true')
+  })
+
+  it('disables when a non-zh/en host branch button is marked data-unavailable', async () => {
+    const store = createTestStore()
+    await store.loadChatSessions('chat-1')
+
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => resolveHostFork(new MockHostSessionsService()),
+      hostBranchLabel: '新しい会話に分岐',
+      hostUnavailable: true,
+    })
+
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.getAttribute('aria-disabled')).toBe('true')
+    expect(ntrButton.getAttribute('data-unavailable')).toBe('true')
+  })
+})
+
+describe('localized host message-action selectors', () => {
+  const acpUiSource = readFileSync(resolve(process.cwd(), 'src/client/acp-ui.tsx'), 'utf8')
+  const nonBranchLabels = [
+    '有问题的回答', '取消标记',
+    'Bad response', 'Remove rating',
+    '良い回答', '悪い回答', '評価を取り消す',
+    'buena respuesta', 'Mala respuesta', 'Eliminar calificación',
+    'Bonne réponse', 'Mauvaise réponse', 'Supprimer la note',
+    'Gute Resonanz', 'Schlechte Reaktion', 'Bewertung entfernen',
+    'Хороший ответ', 'Плохой ответ', 'Удалить оценку',
+    'Boa resposta', 'Resposta ruim', 'Remover avaliação',
+  ]
+
+  it('keeps acp-ui.tsx hiding rules aligned with all 8 host locales and shared label exports', () => {
+    for (const label of HOST_BRANCH_LABELS) {
+      expect(acpUiSource).toContain(`html[data-ntr-acp] [data-turn-tail] button[aria-label="${label}"]:not([data-ntr-branch])`)
+    }
+    for (const label of [...HOST_LIKE_LABELS, ...nonBranchLabels]) {
+      expect(acpUiSource).toContain(`html[data-ntr-acp] [data-turn-tail] button[aria-label="${label}"]`)
+    }
   })
 })
 

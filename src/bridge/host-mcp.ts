@@ -6,21 +6,25 @@
  *  - `@deepseek-ai/dsh-mcp-manager` (`ctx.mcpManager`, DSH 0.2.2+): one plugin
  *    owning a `servers` table. It mounts each entry as a `dsh-mcp-client` child
  *    of its own fiber, which never becomes a loader row.
- *  - Loader rows named `@deepseek-ai/dsh-mcp-client` (`ctx.get('loader')`): one
- *    plugin row per server in `cordis.yml` / `cordis.patch.yml` — the only
- *    assembly before 0.2.2, and the one third-party MCP panels write. The
- *    manager cannot see those rows, so reading it alone reports "no servers"
- *    while `mcp__<name>__*` tools are live (#41).
+ *  - Loader rows named `@deepseek-ai/dsh-mcp-client` or
+ *    `@deepseek-ai/dsh-mcp-manager/server` (`ctx.get('loader')`): one plugin
+ *    row per server in `cordis.yml` / `cordis.patch.yml`. `dsh-mcp-client` is
+ *    the pre-0.2.2 assembly and the one third-party MCP panels write;
+ *    `dsh-mcp-manager/server` (0.3.0+) calls `ctx.mcpManager.register()`,
+ *    which writes to a private runtime map rather than `config.servers.get()`.
+ *    Reading `ctx.mcpManager.config.servers` alone misses both (#41).
  *
  * Both services are probed optionally — never a required `inject` dependency —
  * so older hosts keep loading `dsh-ntr` normally.
  *
  * Security boundary: host entries may carry `${credential:REF}` templates in
- * `command`, `args`, `env`, `cwd`, `url`, or `headers`. External ACP agents
- * cannot expand those templates, and expanding them here would hand plaintext
- * host secrets over stdio JSON-RPC to third-party agent processes. Entries
- * containing any `${...}` template are therefore skipped from sync and flagged
- * with `hasCredentialTemplate: true` in the read-only UI summary.
+ * `command`, `args`, `env`, `cwd`, `url`, or `headers`, or declare `oauth`
+ * (whose tokens live in the host's `mcp-client/*` credential store). External
+ * ACP agents cannot expand those templates or read those tokens, and expanding
+ * secrets here would hand plaintext credentials over stdio JSON-RPC to
+ * third-party agent processes. Such entries are therefore skipped from sync
+ * and flagged (`hasCredentialTemplate: true` / `hasOAuth: true`) in the
+ * read-only UI summary.
  */
 
 import type { AcpHostMcpServerSummary, AcpMcpServerDef, AcpMcpTransport } from '../protocol.ts'
@@ -29,7 +33,13 @@ import { MCP_SERVER_NAME_MAX, MCP_SERVERS_MAX } from '../protocol.ts'
 /** Loader-row plugin name of the host's per-server MCP client. */
 export const HOST_MCP_CLIENT_PLUGIN = '@deepseek-ai/dsh-mcp-client'
 
-/** Endpoint fields shared by a manager entry and a `dsh-mcp-client` row config. */
+/**
+ * Loader-row plugin name of the host's per-server managed MCP registration
+ * (`ctx.mcpManager.register()`, DSH 0.3.0+).
+ */
+export const HOST_MCP_MANAGER_SERVER_PLUGIN = '@deepseek-ai/dsh-mcp-manager/server'
+
+/** Endpoint fields shared by a manager entry, a `dsh-mcp-client` row, and a `dsh-mcp-manager/server` row config. */
 interface HostMcpEndpointLike {
   transport?: unknown
   command?: unknown
@@ -38,6 +48,7 @@ interface HostMcpEndpointLike {
   cwd?: unknown
   url?: unknown
   headers?: unknown
+  oauth?: unknown
 }
 
 /** Minimal structural shape of one `dsh-mcp-manager` server entry. */
@@ -155,6 +166,7 @@ function appendEntry(
   enabled: boolean,
 ): void {
   const hasCredentialTemplate = entryHasTemplate(entry)
+  const hasOAuth = entry.oauth !== undefined && entry.oauth !== null && entry.oauth !== false
   let server: AcpMcpServerDef
   let summary: AcpHostMcpServerSummary
   if (transport === 'stdio') {
@@ -175,6 +187,7 @@ function appendEntry(
       transport,
       enabled,
       ...(hasCredentialTemplate ? { hasCredentialTemplate: true } : {}),
+      ...(hasOAuth ? { hasOAuth: true } : {}),
       ...(hasCwd ? { hasCwd: true } : {}),
       syncable: false,
     }
@@ -188,10 +201,11 @@ function appendEntry(
       transport,
       enabled,
       ...(hasCredentialTemplate ? { hasCredentialTemplate: true } : {}),
+      ...(hasOAuth ? { hasOAuth: true } : {}),
       syncable: false,
     }
   }
-  const syncable = enabled && !hasCredentialTemplate && out.servers.length < MCP_SERVERS_MAX
+  const syncable = enabled && !hasCredentialTemplate && !hasOAuth && out.servers.length < MCP_SERVERS_MAX
   out.summaries.push({ ...summary, syncable })
   if (syncable) out.servers.push(server)
 }
@@ -236,9 +250,18 @@ interface LoaderMcpRow {
 
 function loaderRowOf(row: HostMcpLoaderEntryLike | undefined): LoaderMcpRow | undefined {
   try {
-    if (row?.options?.name !== HOST_MCP_CLIENT_PLUGIN) return undefined
-    const config = row.options.config
+    if (row === undefined) return undefined
+    const options = row.options
+    if (options === undefined) return undefined
+    const pluginName = options.name
+    if (pluginName !== HOST_MCP_CLIENT_PLUGIN && pluginName !== HOST_MCP_MANAGER_SERVER_PLUGIN) return undefined
+    const config = options.config
     if (config === null || typeof config !== 'object' || Array.isArray(config)) return undefined
+    // `dsh-mcp-manager/server` forbids `config.enabled` (`z.never()`) so a copied
+    // `enabled: false` cannot silently start the server; skip misconfigured rows.
+    if (pluginName === HOST_MCP_MANAGER_SERVER_PLUGIN && (config as Record<string, unknown>).enabled !== undefined) {
+      return undefined
+    }
     const client = config as HostMcpClientConfigLike
     const name = client.serverName
     if (typeof name !== 'string' || name.trim() === '' || name.length > MCP_SERVER_NAME_MAX) return undefined
@@ -249,20 +272,25 @@ function loaderRowOf(row: HostMcpLoaderEntryLike | undefined): LoaderMcpRow | un
 }
 
 /**
- * Read the servers mounted as `@deepseek-ai/dsh-mcp-client` loader rows — the
- * form the host's own `dsh-doc` template tells users to write into
- * `cordis.patch.yml`. The plugin name is matched exactly.
+ * Read the servers mounted as `@deepseek-ai/dsh-mcp-client` or
+ * `@deepseek-ai/dsh-mcp-manager/server` loader rows — the former is the form
+ * `dsh-doc` and third-party panels write into `cordis.patch.yml`, and the
+ * latter (DSH 0.3.0+) calls `ctx.mcpManager.register()`, which keeps entries
+ * in a private runtime map invisible to `config.servers.get()`. Plugin names
+ * are matched exactly.
  *
  * `ctx.loader.entries()` yields every configured plugin row of the profile —
  * base document, patch inserts, and nested groups / includes alike. A row is
  * keyed by its `config.serverName` (the `mcp__<name>__<tool>` namespace), not
  * by the row id, and a `serverName` seen twice (isolated scopes may reuse one)
- * keeps its first row only. `dsh-mcp-client` accepts just `stdio` and
+ * keeps its first row only. Both plugins accept just `stdio` and
  * `streamable-http`, so any other transport is not a mountable row and is
- * skipped. Same template boundary as the manager: templated rows are listed,
- * never synced. Never throws. The contract with the real loader — that
- * patch-inserted and nested rows are reachable from a plugin's own context —
- * is pinned by `tests/host-mcp.spec.ts`, which boots the real packages.
+ * skipped; `/server` rows forbid `config.enabled` and are toggled exclusively
+ * via the loader row's `disabled` field. Same secret boundary as the manager:
+ * templated or OAuth entries are listed, never synced. Never throws. The
+ * contract with the real loader — that patch-inserted and nested rows are
+ * reachable from a plugin's own context — is pinned by `tests/host-mcp.spec.ts`,
+ * which boots the real packages.
  */
 export function readLoaderMcpSnapshot(loader: HostMcpLoaderLike | undefined): HostMcpSnapshot {
   let rows: Iterable<HostMcpLoaderEntryLike>

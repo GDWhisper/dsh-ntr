@@ -70,6 +70,7 @@ export { AcpVirtualToolRegistration, acpVirtualToolDefinition, admitsAcpVirtualT
 export type { VirtualToolRegistrationCtx, VirtualToolSource, VirtualToolWhenContext } from './bridge/virtual-tool-registration.ts'
 export {
   HOST_MCP_CLIENT_PLUGIN,
+  HOST_MCP_MANAGER_SERVER_PLUGIN,
   mergeHostMcpSnapshots,
   readHostMcpSnapshot,
   readHostMcpSources,

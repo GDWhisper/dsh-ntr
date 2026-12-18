@@ -67,6 +67,12 @@ describe('readHostMcpSnapshot', () => {
             remoteSse: { transport: 'sse', url: 'https://mcp.example.com/sse', headers: { 'X-Sse': '1' }, enabled: true },
             secretStdio: { transport: 'stdio', command: 'npx', args: ['-y', 'gh'], env: { GITHUB_TOKEN: '${credential:GITHUB_TOKEN}' }, enabled: true },
             secretHttp: { transport: 'streamable-http', url: 'https://api.example.com/mcp', headers: { Authorization: 'Bearer ${credential:TOKEN}' }, enabled: true },
+            oauthHttp: { transport: 'streamable-http', url: 'https://oauth.example.com/mcp', oauth: { credentialKey: 'mcp-client/oauth' }, enabled: true },
+            oauthFalse: { transport: 'streamable-http', url: 'https://oauth-false.example.com/mcp', oauth: false, enabled: true },
+            oauthNull: { transport: 'streamable-http', url: 'https://oauth-null.example.com/mcp', oauth: null, enabled: true },
+            oauthEmpty: { transport: 'streamable-http', url: 'https://oauth-empty.example.com/mcp', oauth: {}, enabled: true },
+            oauthAndSecret: { transport: 'streamable-http', url: 'https://both.example.com/mcp', headers: { Authorization: 'Bearer ${credential:TOKEN}' }, oauth: { credentialKey: 'mcp-client/both' }, enabled: true },
+            oauthStdio: { transport: 'stdio', command: 'oauth-tool', oauth: { credentialKey: 'mcp-client/stdio' }, enabled: true },
             badArgs: { transport: 'stdio', command: 'npx', args: ['-y', 123], enabled: true },
             badEnv: { transport: 'stdio', command: 'npx', env: { KEY: 42 }, enabled: true },
             badHeaders: { transport: 'sse', url: 'https://bad.example/sse', headers: { Auth: null }, enabled: true },
@@ -83,6 +89,8 @@ describe('readHostMcpSnapshot', () => {
       { name: 'remoteHttp', transport: 'http', url: 'https://mcp.example.com/http', headers: { 'X-Http': '1' } },
       { name: 'remoteStreamable', transport: 'http', url: 'https://mcp.example.com/mcp', headers: { 'X-Test': '1' } },
       { name: 'remoteSse', transport: 'sse', url: 'https://mcp.example.com/sse', headers: { 'X-Sse': '1' } },
+      { name: 'oauthFalse', transport: 'http', url: 'https://oauth-false.example.com/mcp' },
+      { name: 'oauthNull', transport: 'http', url: 'https://oauth-null.example.com/mcp' },
     ])
     expect(snap.summaries).toEqual([
       { name: 'mem', transport: 'stdio', enabled: true, hasCwd: true, syncable: true },
@@ -91,6 +99,12 @@ describe('readHostMcpSnapshot', () => {
       { name: 'remoteSse', transport: 'sse', enabled: true, syncable: true },
       { name: 'secretStdio', transport: 'stdio', enabled: true, hasCredentialTemplate: true, syncable: false },
       { name: 'secretHttp', transport: 'http', enabled: true, hasCredentialTemplate: true, syncable: false },
+      { name: 'oauthHttp', transport: 'http', enabled: true, hasOAuth: true, syncable: false },
+      { name: 'oauthFalse', transport: 'http', enabled: true, syncable: true },
+      { name: 'oauthNull', transport: 'http', enabled: true, syncable: true },
+      { name: 'oauthEmpty', transport: 'http', enabled: true, hasOAuth: true, syncable: false },
+      { name: 'oauthAndSecret', transport: 'http', enabled: true, hasCredentialTemplate: true, hasOAuth: true, syncable: false },
+      { name: 'oauthStdio', transport: 'stdio', enabled: true, hasOAuth: true, syncable: false },
       { name: 'paused', transport: 'stdio', enabled: false, syncable: false },
     ])
   })
@@ -132,6 +146,13 @@ describe('readLoaderMcpSnapshot', () => {
         { options: { id: 'no-config', name: '@deepseek-ai/dsh-mcp-client' }, disabled: false },
         // A serverName seen twice (isolated scopes may reuse one) keeps its first row.
         clientRow({ serverName: 'rea', transport: 'stdio', command: 'another' }),
+        // DSH 0.3.0+ per-server managed registration rows (ctx.mcpManager.register()).
+        clientRow({ serverName: 'managed', transport: 'streamable-http', url: 'https://managed.example.com/mcp' }, { name: '@deepseek-ai/dsh-mcp-manager/server' }),
+        clientRow({ serverName: 'managedPaused', transport: 'stdio', command: 'tool' }, { name: '@deepseek-ai/dsh-mcp-manager/server', disabled: true }),
+        clientRow({ serverName: 'managedOAuth', transport: 'streamable-http', url: 'https://oauth.example.com/mcp', oauth: { credentialKey: 'mcp-client/managed' } }, { name: '@deepseek-ai/dsh-mcp-manager/server' }),
+        clientRow({ serverName: 'managedWithEnabled', transport: 'stdio', command: 'tool', enabled: false }, { name: '@deepseek-ai/dsh-mcp-manager/server' }),
+        clientRow({ serverName: 'managedSse', transport: 'sse', url: 'https://managed.example.com/sse' }, { name: '@deepseek-ai/dsh-mcp-manager/server' }),
+        clientRow({ serverName: 'rea', transport: 'stdio', command: 'managed-dup' }, { name: '@deepseek-ai/dsh-mcp-manager/server' }),
         clientRow({ serverName: 'foreign', transport: 'stdio', command: 'tool' }, { name: 'some-other-plugin' }),
       ],
     }
@@ -140,6 +161,7 @@ describe('readLoaderMcpSnapshot', () => {
       servers: [
         { name: 'rea', transport: 'stdio', command: 'C:\\develop\\nodejs\\node.exe', args: ['rea.mjs', 'mcp'], env: { REA_HOME: 'D:\\rea' } },
         { name: 'web', transport: 'http', url: 'https://mcp.example.com/mcp', headers: { 'X-Test': '1' } },
+        { name: 'managed', transport: 'http', url: 'https://managed.example.com/mcp' },
       ],
       summaries: [
         { name: 'rea', transport: 'stdio', enabled: true, hasCwd: true, syncable: true },
@@ -147,6 +169,9 @@ describe('readLoaderMcpSnapshot', () => {
         { name: 'web', transport: 'http', enabled: true, syncable: true },
         { name: 'expanded', transport: 'stdio', enabled: true, hasCredentialTemplate: true, syncable: false },
         { name: 'literal', transport: 'stdio', enabled: true, hasCredentialTemplate: true, syncable: false },
+        { name: 'managed', transport: 'http', enabled: true, syncable: true },
+        { name: 'managedPaused', transport: 'stdio', enabled: false, syncable: false },
+        { name: 'managedOAuth', transport: 'http', enabled: true, hasOAuth: true, syncable: false },
       ],
     })
   })

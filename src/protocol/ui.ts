@@ -78,13 +78,15 @@ export type SkillsMcpResult = { skillsMcpEnabled: boolean }
 /** `ui/skills-mcp-set`: write the switch. Strictly a boolean, strict persist. */
 export interface SkillsMcpSetPayload { skillsMcpEnabled: boolean }
 
-/** Read-only summary of one host MCP server (manager entry or `dsh-mcp-client` row) shown on the MCP settings page. */
+/** Read-only summary of one host MCP server (manager entry, `dsh-mcp-client` row, or `dsh-mcp-manager/server` row) shown on the MCP settings page. */
 export interface AcpHostMcpServerSummary {
   name: string
   transport: AcpMcpTransport
   enabled: boolean
   /** True when the host entry contains `${credential:...}` (or other `${...}`) templates and is skipped. */
   hasCredentialTemplate?: boolean
+  /** True when the host entry requires host-managed OAuth credentials and is skipped. */
+  hasOAuth?: boolean
   /** True when a stdio entry declares `cwd` (ACP wire format does not carry per-server cwd). */
   hasCwd?: boolean
   /** Whether this host entry is eligible to be synced when host sync is enabled. */
@@ -95,7 +97,7 @@ export interface AcpHostMcpServerSummary {
  * Unified MCP configuration managed on the settings page's「MCP」tab.
  * - `servers`: plugin-wide shared MCP servers offered to every non-opted-out agent.
  * - `hostSyncEnabled`: whether syncable host MCP entries are merged at session creation.
- * - `hostAvailable`: whether a host MCP source (`ctx.mcpManager` or the loader's `dsh-mcp-client` rows) is readable.
+ * - `hostAvailable`: whether a host MCP source (`ctx.mcpManager` or the loader's `dsh-mcp-client` / `dsh-mcp-manager/server` rows) is readable.
  * - `hostServers`: read-only summary of host entries when `hostAvailable` is true.
  */
 export interface AcpSharedMcpSettings {

@@ -1,6 +1,6 @@
 # 方案：DSH `0.3.0-rc.1` 宿主适配升级（最高优先级）
 
-- 状态：**最高优先级（P0）；批次 1、批次 2 已实施（批次 2 已过独立审核）；批次 3 的子智能体面板一项已按方案 A 实施（真机冒烟未做），MCP 同步与多语言仍待开工；§5 两项待拍板均已定**。
+- 状态：**全部代码与自动化回归已落地（批次 1–4 收口）；真机冒烟清单保留在 §4 供宿主实测核对**。
 - 基准基线：批次 1 已把全部 `@deepseek-ai/dsh-*` devDep 精确锁到 `0.3.0-rc.1`（`@deepseek-ai/cordis` `4.2.0`、`cordis-plugin-*` `1.2.0`），并补齐测试服务图运行时 import 的四个 peer（`dsh-session-data` / `dsh-session-store` / `dsh-working-directory-context` / `dsh-ptc-runtime`）；升级前是 `0.2.2-rc.5` / `0.1.5-rc.1` + `cordis` `4.1.0`。目标宿主是 `deepseek-harness` 标签 `dsh-v0.3.0-rc.1`（`cordis` `4.2.0`、React 19）。本机 **web profile 仍是 `0.2.2-rc.5`、Desktop 已是 `0.3.0-rc.1`**，所以保留双轨兼容；装依赖要显式走 `--registry=https://registry.npmjs.org/`（镜像缺 `dsh-agent-loop-testkit@0.3.0-rc.1`）。
 - 关联文档：[AGENTS.md](../../AGENTS.md)、[AGENTS/host.md](../../AGENTS/host.md)、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/ui.md](../../AGENTS/ui.md)、[docs/todo.md](../todo.md)。
 
@@ -109,10 +109,12 @@
      - `tests/bridge/a1-per-session.spec.ts` 的启动失败文案断言补上 `EPIPE`（Windows shim 下 `cmd.exe` 先退出、握手首写失败的合法结果；该用例与本批次无代码交集，单独跑也约五成概率失败）。
      - 独立审核后补的加固：guard 在 registry plane 下不再因看到插件自己的全局源而放弃 preset scope 注册；`admitsAgentScope` 整段不抛；force mask 的 plane 先读 Agent 自己的 `ctx.tools`。
    - 验证：`npm run verify:fast` 全绿；`npm run verify` 全绿（3014 例通过，另 5 例按既有条件跳过）；每处修复都做了变异验证（撤掉修复 → 对应用例转红）。真机冒烟（下方验收 1–3）**尚未做**。
-3. **批次 3 — 子智能体面板迁移与 MCP 同步补全（进行中）**：
+3. **批次 3 — 子智能体面板迁移、MCP 同步补全与多语言隐藏选择器（已实施）**：
    - 子智能体面板：**已按方案 A 实施**（见 §2.4 批次 3 实施）——0.3.0 侧栏里插件自有的 `ntr-acp-workers` 活动恢复实时状态、计时与 `SubagentDetailDialog` 入口；宿主那栏的 `external` 灰行按宿主语义保留。
-   - 补全 [src/bridge/host-mcp.ts](../../src/bridge/host-mcp.ts) 对 `@deepseek-ai/dsh-mcp-manager/server` 的读取与测试；补充多语言隐藏选择器。**未开工。**
-4. **批次 4 — 文档同步与全量回归**：同步更新 [AGENTS/host.md](../../AGENTS/host.md)（§5.1 / §5.2 与类型墙版本）、[AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/ui.md](../../AGENTS/ui.md) 及 [docs/todo.md](../todo.md)。
+   - **MCP 同步与 OAuth 跳过（已实施）**：经核实 `dsh-v0.3.0-rc.1` / `rc.2` 的 `dsh-mcp-manager/src/server-row.ts` 与 `entry.ts`，`@deepseek-ai/dsh-mcp-manager/server` 经 `ctx.mcpManager.register(serverName, entry)` 写入私有 `registrations` 表（不进 `config.servers.get()`），且禁止 `config.enabled`、开关只看 loader 行的 `disabled`。[src/bridge/host-mcp.ts](../../src/bridge/host-mcp.ts) · `HOST_MCP_MANAGER_SERVER_PLUGIN` / `loaderRowOf` 已纳入读取，并对 `oauth` 条目（含 `dsh-mcp-manager` 表与 `/server` 行）标 `hasOAuth: true`、`syncable: false` 跳过同步；[src/protocol/ui.ts](../../src/protocol/ui.ts) 与 [src/client/shared-mcp-preference.tsx](../../src/client/shared-mcp-preference.tsx) 已补齐徽标与说明。
+   - **多语言消息动作选择器（已实施）**：逐字拷贝 `dsh-client-ui-chat` 与 `dsh-client-ui-message-feedback`（`0.3.0-rc.1` / `rc.2` 零差异）全部 8 种语言（`zh` / `en` / `ja` / `es` / `fr` / `de` / `ru` / `pt`，含 `es` 原文小写 `buena respuesta`），同步更新 [src/client/acp-ui.tsx](../../src/client/acp-ui.tsx) 的 32 条隐藏规则、[src/client/branch-action.tsx](../../src/client/branch-action.tsx) 的 `HOST_BRANCH_LABELS` / `HOST_LIKE_LABELS` 与 [src/client/index.tsx](../../src/client/index.tsx) 的 `probeHostActionLabels`；同步修正 [tests/branch-action.spec.tsx](../../tests/branch-action.spec.tsx) 因 React 19 `createRoot` 清空容器导致宿主按钮丢失的问题，并补上非中英 `data-unavailable` 联动测试与 8 语言一致性断言。
+   - **`requireInitialModel` / `MODEL_UNAVAILABLE` 核实（无需改码）**：`delegate-provider.ts` 与 `interop-mcp-service.ts` 均不传 `spec.agentOptions`，跳过 `validateModelSelection`；正常根会话下 `acp-guard.mjs` 在 `agent/inbox/inserted` 与 `agent/inbox/claimed` 调用 `selectBoundRoute` 写入 `model/selection`，`parent.model.current()` 有值。
+4. **批次 4 — 文档同步与全量回归（已实施）**：已同步更新 [AGENTS/architecture.md](../../AGENTS/architecture.md)、[AGENTS/protocol.md](../../AGENTS/protocol.md)、[AGENTS/state.md](../../AGENTS/state.md)、[AGENTS/ui.md](../../AGENTS/ui.md)、[AGENTS/host.md](../../AGENTS/host.md) 及 [docs/todo.md](../todo.md)（P0 条目已移出）。
 
 ### 验收标准
 

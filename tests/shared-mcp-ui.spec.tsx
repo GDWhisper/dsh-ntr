@@ -28,6 +28,7 @@ describe('SharedMcpPreference', () => {
       hostServers: [
         { name: 'mem', transport: 'stdio', enabled: true, hasCwd: true, syncable: true },
         { name: 'gh', transport: 'stdio', enabled: true, hasCredentialTemplate: true, syncable: false },
+        { name: 'oauth-srv', transport: 'http', enabled: true, hasOAuth: true, syncable: false },
         { name: 'paused', transport: 'http', enabled: false, syncable: false },
         { name: 'extra', transport: 'http', enabled: true, syncable: false },
       ],
@@ -44,9 +45,11 @@ describe('SharedMcpPreference', () => {
     expect(screen.getByText('mem')).toBeTruthy()
     const syncableBadge = screen.getByText('可同步（忽略 cwd）')
     const credBadge = screen.getByText('含凭据模板（已跳过）')
+    const oauthBadge = screen.getByText('需要 OAuth（已跳过）')
     const disabledBadge = screen.getByText('已停用')
     expect(syncableBadge.className).toContain('dwa-badge-success')
     expect(credBadge.className).toContain('dwa-badge-warn')
+    expect(oauthBadge.className).toContain('dwa-badge-warn')
     expect(disabledBadge.className).toBe('dwa-badge')
     // Listed but over the sync budget: the badge must not promise delivery.
     expect(screen.getByText('超出上限（未同步）').className).toContain('dwa-badge-warn')
