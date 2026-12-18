@@ -556,6 +556,41 @@ describe('AdvisorControl session settings card', () => {
     expect(calls.some(call => call.endpoint === 'ui/advisor-set')).toBe(false)
   })
 
+  it('shows the ACP catalog description (credit multiplier) on model rows and matches it in the search', async () => {
+    const catalog: AgentCatalogResult = {
+      agentId: 'cb',
+      title: 'CodeBuddy',
+      base: { id: 'cb', name: 'CodeBuddy' },
+      variants: [
+        { id: 'cb@hy4flash-free', name: 'Hy4 flash', description: 'x0.00 credits' },
+        { id: 'cb@hy4flash', name: 'Hy4 flash', description: 'x0.03 credits' },
+      ],
+      currentModel: { value: 'hy4flash-free', name: 'Hy4 flash', description: 'x0.00 credits' },
+      probed: true,
+      updatedAt: 1,
+    }
+    const route = { channel: 'acp' as const, acp: { agentId: 'cb', model: 'hy4flash' } }
+    await mount({
+      session: session({ sessionRoute: route, route, configured: true }),
+      settings: NO_MODEL_SETTINGS,
+      agents: [{ id: 'cb', title: 'CodeBuddy' } as AgentView],
+      catalogs: { cb: catalog },
+    })
+    const pane = await drillModel(await openCard(screen.getByRole('button', { name: /^顾问/ })))
+    let menu = within(pane).getByRole('menu', { name: '本会话 ACP 顾问模型' })
+    // Same-name variants differ only by the agent's own description; it must be
+    // readable on the row itself, not hover-only, or the advisor cannot be priced.
+    const rows = within(menu).getAllByRole('menuitemradio')
+    expect(rows).toHaveLength(2)
+    expect(rows.map(row => within(row).getByText(/credits$/).textContent)).toEqual(['x0.00 credits', 'x0.03 credits'])
+    const search = within(pane).getByRole('searchbox', { name: '搜索菜单项' })
+    await act(async () => { fireEvent.change(search, { target: { value: '0.03' } }) })
+    menu = within(screen.getByRole('dialog', { name: '顾问' })).getByRole('menu', { name: '本会话 ACP 顾问模型' })
+    const narrowed = within(menu).getAllByRole('menuitemradio')
+    expect(narrowed).toHaveLength(1)
+    expect(within(narrowed[0]).getByText('x0.03 credits')).toBeTruthy()
+  })
+
   it('shows ACP stale hints on the root and missing-catalog hints in the model pane without probing or spawning', async () => {
     const staleCatalog: AgentCatalogResult = {
       agentId: 'cb',

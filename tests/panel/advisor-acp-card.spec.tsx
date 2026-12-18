@@ -47,12 +47,17 @@ describe('advisor settings card — ACP channel', () => {
     const modelButton = await screen.findByRole('button', { name: /^ACP 顾问模型/ })
     await click(modelButton)
     expect(screen.getByRole('searchbox', { name: '搜索菜单项' })).toBeTruthy()
-    const modelRows = screen.getAllByRole('menuitemradio').map(row => row.textContent)
-    expect(modelRows).toContain('DeepSeek V3')
-    expect(modelRows).not.toContain('Claude Sonnet 4')
-    await click(screen.getByRole('menuitemradio', { name: 'DeepSeek V3' }))
+    // The row carries the agent's own description (credit multiplier) so the
+    // advisor can be priced, and the exposure filter still hides the rest.
+    const deepSeekRow = screen.getByRole('menuitemradio', { name: /DeepSeek V3/ })
+    expect(within(deepSeekRow).getByText('x0.29 credits')).toBeTruthy()
+    expect(screen.queryByRole('menuitemradio', { name: /Claude Sonnet 4/ })).toBeNull()
+    await click(deepSeekRow)
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ acp: { agentId: 'codebuddy', model: 'deepseek-v3' } })
     expect(within(section).queryByText(/ACP 顾问尚未配全/)).toBeNull()
+    // The closed trigger keeps the description, so the variant in force stays
+    // identifiable without reopening the menu.
+    expect(within(section).getByRole('button', { name: 'ACP 顾问模型: DeepSeek V3 · x0.29 credits' })).toBeTruthy()
 
     // Effort comes from the catalog's thought levels when present.
     const effortSelect = within(section).getByRole('combobox', { name: '推理强度' }) as HTMLSelectElement
@@ -80,6 +85,45 @@ describe('advisor settings card — ACP channel', () => {
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ channel: 'native' })
     expect(within(section).getByRole('button', { name: /^默认顾问模型/ })).toBeTruthy()
     expect(within(section).queryByRole('combobox', { name: 'ACP 顾问 agent' })).toBeNull()
+  })
+
+  it('carries the catalog description into the fallback advisor picker', async () => {
+    const agent: AcpAgentDef = {
+      id: 'cb', title: 'CodeBuddy', command: 'cb', args: [],
+      cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+    }
+    await mountPanel({
+      advisor: { ...acpAdvisor, acp: { agentId: 'cb', model: 'hy4flash' } },
+      agents: [agent],
+      catalogs: {
+        cb: {
+          agentId: 'cb', updatedAt: 1,
+          catalog: {
+            model: {
+              configId: 'model', name: 'Model', currentValue: 'hy4flash',
+              choices: [
+                { value: 'hy4flash', name: 'Hy4 flash', description: 'x0.03 credits' },
+                { value: 'hy4flash-free', name: 'Hy4 flash', description: 'x0.00 credits' },
+              ],
+            },
+          },
+        },
+      },
+    })
+    stubPopupGeometry()
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    await click(await screen.findByRole('button', { name: /^添加 ACP 兜底顾问/ }))
+    // Same-name variants are only distinguishable by this description, so the
+    // fallback picker must show it too rather than just the shared name.
+    const row = screen.getByRole('menuitemradio', { name: /Hy4 flash/ })
+    expect(within(row).getByText('x0.00 credits')).toBeTruthy()
+    await click(row)
+    // The picker's own trigger keeps the description while the pick is staged.
+    expect(within(section).getByRole('button', { name: '添加 ACP 兜底顾问: Hy4 flash · x0.00 credits' })).toBeTruthy()
+    await click(within(section).getByRole('button', { name: '添加' }))
+    // The added fallback row must name the variant it holds, not just "Hy4 flash".
+    expect(within(section).getByText('CodeBuddy · Hy4 flash · x0.00 credits')).toBeTruthy()
   })
 
   it('reads only the cached catalog and never probes or spawns an agent', async () => {

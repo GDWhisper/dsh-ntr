@@ -71,14 +71,18 @@ function agentLabel(agent: AgentView): string {
   return title === agent.id ? agent.id : `${title} (${agent.id})`
 }
 
-function variantChoices(catalog: AgentCatalogResult | undefined): Array<{ model: string; label: string }> {
-  const out: Array<{ model: string; label: string }> = []
+function variantChoices(catalog: AgentCatalogResult | undefined): Array<{ model: string; label: string; detail?: string }> {
+  const out: Array<{ model: string; label: string; detail?: string }> = []
   const seen = new Set<string>()
   for (const variant of catalog?.variants ?? []) {
     const choice = splitAcpModelId(variant.id).choice
     if (choice === undefined || choice === '' || seen.has(choice)) continue
     seen.add(choice)
-    out.push({ model: choice, label: variant.name })
+    // The agent's own `description` carries facts the name does not — the
+    // credit multiplier above all — and it is the only place those facts
+    // exist. Dropping it here made the advisor picker the one model list that
+    // could not be compared on cost (the same rows show it in the composer).
+    out.push({ model: choice, label: variant.name, ...(variant.description === undefined ? {} : { detail: variant.description }) })
   }
   return out
 }
@@ -344,6 +348,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       : choices.map(choice => ({
           id: encodePair(acpAgentId, choice.model),
           label: choice.label,
+          ...(choice.detail === undefined ? {} : { detail: choice.detail }),
           group: acpGroup,
         }))
   if (acpAgentId !== undefined && acpModel !== undefined && !acpModelInChoices) {
@@ -385,7 +390,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const value = channel === 'native' ? nativeValue : acpValue
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const filtered = options.filter(option =>
-    `${option.label} ${option.group ?? ''}`.toLocaleLowerCase().includes(normalizedQuery),
+    `${option.label} ${option.group ?? ''} ${option.detail ?? ''}`.toLocaleLowerCase().includes(normalizedQuery),
   )
   const groups = Array.from(new Set(filtered.map(option => option.group)))
   const modelLabel =

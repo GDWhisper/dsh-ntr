@@ -18,6 +18,13 @@ export interface SearchableSelectOption {
   id: string
   label: string
   detail?: string
+  /**
+   * Short fact repeated on the trigger while this option is in force (the
+   * agent's model description / credit multiplier). Deliberately separate from
+   * `detail`: `detail` also carries menu-only explanations (a stale warning)
+   * that must not be pasted onto the closed trigger.
+   */
+  selectedDetail?: string
   /** Group heading (provider / agent name); options keep their first-seen group order. */
   group?: string
 }
@@ -41,6 +48,11 @@ export function SearchableSelect(props: SearchableSelectProps): ReactNode {
   }, [disabled])
   const selected = options.find(option => option.id === value)
   const shown = selected?.label ?? ''
+  // The trigger says WHICH value is in force, so it repeats the same
+  // description the rows carry — two same-name variants (one free, one paid)
+  // are otherwise indistinguishable once the menu is closed.
+  const shownDetail = selected?.selectedDetail?.trim()
+  const shownText = shownDetail === undefined || shownDetail === '' ? shown : `${shown} · ${shownDetail}`
   // The empty-id row is the "clear / not selected" action: pinned to the
   // footer so it never matches the search or becomes Enter's first pick, and
   // omitted while already empty (the trigger already reads as unselected).
@@ -80,7 +92,8 @@ export function SearchableSelect(props: SearchableSelectProps): ReactNode {
       <button
         type="button"
         className="dwa-select dwa-select-button"
-        aria-label={shown === '' ? label : `${label}: ${shown}`}
+        aria-label={shownText === '' ? label : `${label}: ${shownText}`}
+        title={shownText === '' ? undefined : shownText}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled === true}
@@ -89,7 +102,7 @@ export function SearchableSelect(props: SearchableSelectProps): ReactNode {
           setOpen(current => !current)
         }}
       >
-        <span className="dwa-select-button-value">{shown}</span>
+        <span className="dwa-select-button-value">{shownText}</span>
         <span className="dwa-caret" aria-hidden>{open ? '▴' : '▾'}</span>
       </button>
       {open && anchor !== null && (

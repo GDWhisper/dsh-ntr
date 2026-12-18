@@ -225,6 +225,9 @@ describe('advisor settings card', () => {
     const section = screen.getByRole('region', { name: '顾问' })
     const modelButton = within(section).getByRole('button', { name: /^默认顾问模型/ })
     expect(modelButton.textContent).toContain('gone/lost（已失效）')
+    // The stale warning is menu-only: the closed trigger must not paste it
+    // after the model name (it is an explanation, not a model description).
+    expect(modelButton.textContent).not.toContain('宿主已不再提供该模型')
     expect(within(section).getByText(/所选模型已失效/)).toBeTruthy()
     expect(within(section).getByText('DeepSeek V4 (deepseek/deepseek-v4)')).toBeTruthy()
     expect(within(section).getByText('（已失效）', { selector: 'span.dwa-error' })).toBeTruthy()

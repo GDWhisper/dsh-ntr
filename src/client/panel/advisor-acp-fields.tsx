@@ -29,12 +29,14 @@ function agentLabel(agent: AgentView): string {
   return title === agent.id ? agent.id : `${title} (${agent.id})`
 }
 
-function variantChoices(catalog: AgentCatalogResult | undefined): Array<{ model: string; label: string }> {
-  const out: Array<{ model: string; label: string }> = []
+function variantChoices(catalog: AgentCatalogResult | undefined): Array<{ model: string; label: string; detail?: string }> {
+  const out: Array<{ model: string; label: string; detail?: string }> = []
   for (const variant of catalog?.variants ?? []) {
     const choice = splitAcpModelId(variant.id).choice
     if (choice === undefined || choice === '') continue
-    out.push({ model: choice, label: variant.name })
+    // The agent's own description carries facts the name cannot (the credit
+    // multiplier above all), so it rides on the row instead of being dropped.
+    out.push({ model: choice, label: variant.name, ...(variant.description === undefined ? {} : { detail: variant.description }) })
   }
   return out
 }
@@ -91,6 +93,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
       : modelOptions.map(choice => ({
         id: encodePair(agentId, choice.model),
         label: choice.label,
+        ...(choice.detail === undefined ? {} : { detail: choice.detail, selectedDetail: choice.detail }),
         group: selectedAgent === undefined ? agentId : selectedAgent.title ?? selectedAgent.id,
       }))),
   ]
@@ -98,7 +101,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   const effortValue = advisor.reasoningEffort ?? ''
   const effortChoices = effortValue !== '' && !efforts.includes(effortValue) ? [...efforts, effortValue] : [...efforts]
 
-  const allPairs: Array<{ agentId: string; model: string; label: string; modelLabel: string; group: string }> = []
+  const allPairs: Array<{ agentId: string; model: string; label: string; modelLabel: string; group: string; detail?: string }> = []
   for (const agent of agents) {
     const agentCatalog = ui.seatCatalogs[agent.id]
     if (agentCatalog?.probed !== true) continue
@@ -110,12 +113,16 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
         label: `${group} · ${choice.label}`,
         modelLabel: choice.label,
         group,
+        ...(choice.detail === undefined ? {} : { detail: choice.detail }),
       })
     }
   }
-  const labelOf = (ref: AcpAdvisorAcpRef): string => {
+  // The row itself has to say which of two same-name variants it is, so the
+  // agent's description (credit multiplier) rides along with the label.
+  const fallbackRowText = (ref: AcpAdvisorAcpRef): string => {
     const found = allPairs.find(pair => pair.agentId === ref.agentId && pair.model === ref.model)
-    return found === undefined ? `${ref.agentId}/${ref.model}` : found.label
+    if (found === undefined) return `${ref.agentId}/${ref.model}`
+    return found.detail === undefined ? found.label : `${found.label} · ${found.detail}`
   }
   const usedKeys = new Set<string>([
     ...(agentId !== undefined && model !== undefined ? [pairKey(agentId, model)] : []),
@@ -124,7 +131,12 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   const addOptions = allPairs.filter(pair => !usedKeys.has(pairKey(pair.agentId, pair.model)))
   const fallbackSelectOptions = [
     { id: '', label: acp.label('选择要添加的 agent 与模型', 'Pick an agent and model to add') },
-    ...addOptions.map(pair => ({ id: encodePair(pair.agentId, pair.model), label: pair.modelLabel, group: pair.group })),
+    ...addOptions.map(pair => ({
+      id: encodePair(pair.agentId, pair.model),
+      label: pair.modelLabel,
+      ...(pair.detail === undefined ? {} : { detail: pair.detail, selectedDetail: pair.detail }),
+      group: pair.group,
+    })),
   ]
 
   const changeAgent = (nextAgent: string): void => {
@@ -282,7 +294,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
           )}
           {advisor.acpFallbacks.map((ref, index) => (
             <div key={encodePair(ref.agentId, ref.model)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{labelOf(ref)}</span>
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{fallbackRowText(ref)}</span>
               <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === 0} aria-label={acp.label('上移', 'Move up')} onClick={() => { moveFallback(index, -1) }}>↑</button>
               <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === advisor.acpFallbacks.length - 1} aria-label={acp.label('下移', 'Move down')} onClick={() => { moveFallback(index, 1) }}>↓</button>
               <button type="button" className="dwa-btn dwa-btn-quiet" aria-label={acp.label('移除', 'Remove')} onClick={() => { removeFallback(index) }}>✕</button>
