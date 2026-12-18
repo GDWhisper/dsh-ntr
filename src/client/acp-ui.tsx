@@ -1253,12 +1253,13 @@ ${ELICITATION_STYLE}
 .ntr-advisor-toast { border-left-color: var(--dsw-alias-state-business-primary, #2563eb); }
 .ntr-advisor-toast.is-error { border-left-color: var(--dsw-alias-state-error-primary, #b91c1c); }
 .ntr-advisor-elapsed { font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary, #6b7280); font-weight: 400; }
-.ntr-advisor-control { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--dsw-alias-label-secondary, #6b7280); font: inherit; font-size: 12px; cursor: pointer; }
+/* Same measured type scale and box as .ntr-nselect-trigger (the native seat material). */
+.ntr-advisor-control { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 8px; border: none; border-radius: var(--dsw-radius-sm, 6px); background: none; color: var(--dsw-alias-label-secondary, #6b7280); font: inherit; font-size: 13px; line-height: 20px; font-weight: 400; cursor: pointer; }
 .ntr-advisor-control:hover { background: var(--dsw-alias-interactive-bg-hover, #0000000d); color: var(--dsw-alias-label-primary, #111827); }
 .ntr-advisor-control-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-label-tertiary, #9ca3af); }
 .ntr-advisor-control.is-on .ntr-advisor-control-dot { background: var(--dsw-alias-state-success-primary, #16a34a); }
 .ntr-advisor-control.is-on { color: var(--dsw-alias-label-primary, #111827); }
-.ntr-advisor-control-state { color: var(--dsw-alias-label-tertiary, #9ca3af); font-size: 11px; }
+.ntr-advisor-control-state { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, #9ca3af)); font-size: inherit; line-height: inherit; }
 /* ---- NTR message actions (conversation.chat.assistant-actions) ---- */
 /* In an NTR conversation the host's like / dislike / branch icons are the
    plugin's business (the agent decides its own feedback surface, and the
