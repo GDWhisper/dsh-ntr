@@ -22,8 +22,8 @@ import {
   advisorSessionSettings,
 } from '../protocol.ts'
 import type { AdvisorSummarySettings } from './advisor-summary-view.ts'
-import { advisorChannelSummary, advisorControlState } from './advisor-summary-view.ts'
-import { openAcpSettingsDialog, splitAcpModelId } from './acp-ui.tsx'
+import { advisorAcpChoices, advisorChannelSummary, advisorControlState } from './advisor-summary-view.ts'
+import { openAcpSettingsDialog } from './acp-ui.tsx'
 import {
   handleNativeMenuKey,
   NativeMenuAction,
@@ -69,22 +69,6 @@ function encodePair(agentId: string, model: string): string {
 function agentLabel(agent: AgentView): string {
   const title = agent.title ?? agent.id
   return title === agent.id ? agent.id : `${title} (${agent.id})`
-}
-
-function variantChoices(catalog: AgentCatalogResult | undefined): Array<{ model: string; label: string; detail?: string }> {
-  const out: Array<{ model: string; label: string; detail?: string }> = []
-  const seen = new Set<string>()
-  for (const variant of catalog?.variants ?? []) {
-    const choice = splitAcpModelId(variant.id).choice
-    if (choice === undefined || choice === '' || seen.has(choice)) continue
-    seen.add(choice)
-    // The agent's own `description` carries facts the name does not — the
-    // credit multiplier above all — and it is the only place those facts
-    // exist. Dropping it here made the advisor picker the one model list that
-    // could not be compared on cost (the same rows show it in the composer).
-    out.push({ model: choice, label: variant.name, ...(variant.description === undefined ? {} : { detail: variant.description }) })
-  }
-  return out
 }
 
 interface EffortChoice {
@@ -164,7 +148,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const selectedAgent = agents.find(agent => agent.id === acpAgentId)
   const catalog = acpAgentId === undefined ? undefined : ui.seatCatalogs[acpAgentId]
   const probed = catalog?.probed === true
-  const choices = variantChoices(catalog)
+  const choices = advisorAcpChoices(catalog)
   const nativeModelInfo = channel === 'native' && model !== undefined
     ? ui.advisorModelInfo?.[advisorModelKey(model)]
     : undefined

@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react'
 import type { AcpAdvisorAcpRef, AcpAdvisorPatch, AcpAdvisorSettings, AgentCatalogResult, AgentView } from '../../protocol.ts'
 import { ADVISOR_MAX_FALLBACKS } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
-import { splitAcpModelId } from '../acp-ui.tsx'
+import { advisorAcpChoices } from '../advisor-summary-view.ts'
 import { SearchableSelect } from './searchable-select.tsx'
 
 function encodePair(agentId: string, model: string): string {
@@ -27,18 +27,6 @@ function pairKey(agentId: string, model: string): string {
 function agentLabel(agent: AgentView): string {
   const title = agent.title ?? agent.id
   return title === agent.id ? agent.id : `${title} (${agent.id})`
-}
-
-function variantChoices(catalog: AgentCatalogResult | undefined): Array<{ model: string; label: string; detail?: string }> {
-  const out: Array<{ model: string; label: string; detail?: string }> = []
-  for (const variant of catalog?.variants ?? []) {
-    const choice = splitAcpModelId(variant.id).choice
-    if (choice === undefined || choice === '') continue
-    // The agent's own description carries facts the name cannot (the credit
-    // multiplier above all), so it rides on the row instead of being dropped.
-    out.push({ model: choice, label: variant.name, ...(variant.description === undefined ? {} : { detail: variant.description }) })
-  }
-  return out
 }
 
 function effortIdsOf(catalog: AgentCatalogResult | undefined, model: string | undefined): string[] {
@@ -72,7 +60,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   }, [acp, agentIds])
 
   const configured = agentId !== undefined && model !== undefined
-  const choices = variantChoices(catalog)
+  const choices = advisorAcpChoices(catalog)
   const probed = catalog?.probed === true
   const selectedAgent = agents.find(agent => agent.id === agentId)
   const modelKnown = model !== undefined && choices.some(choice => choice.model === model)
@@ -106,7 +94,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
     const agentCatalog = ui.seatCatalogs[agent.id]
     if (agentCatalog?.probed !== true) continue
     const group = agent.title ?? agent.id
-    for (const choice of variantChoices(agentCatalog)) {
+    for (const choice of advisorAcpChoices(agentCatalog)) {
       allPairs.push({
         agentId: agent.id,
         model: choice.model,

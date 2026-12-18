@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { advisorControlState, advisorChannelSummary } from '../src/client/advisor-summary-view.ts'
+import { advisorAcpChoices, advisorControlState, advisorChannelSummary } from '../src/client/advisor-summary-view.ts'
 import type {
   AcpAdvisorSessionState,
   AcpAdvisorSettings,
@@ -123,13 +123,13 @@ describe('advisorChannelSummary', () => {
     )).toEqual({ channel: '原生模型', model: 'gone / lost' })
   })
 
-  it('summarizes the ACP channel with the agent title and catalog variant name', () => {
+  it('summarizes the ACP channel with the agent title, catalog variant name and description', () => {
     const agent = { id: 'cb', title: 'CodeBuddy' } as AgentView
     const catalog = {
       agentId: 'cb',
       title: 'CodeBuddy',
       base: { id: 'cb', name: 'CodeBuddy' },
-      variants: [{ id: 'cb@m1', name: 'DeepSeek V3' }],
+      variants: [{ id: 'cb@m1', name: 'DeepSeek V3', description: 'x0.29 credits' }],
       probed: true,
       updatedAt: 1,
     } as AgentCatalogResult
@@ -144,7 +144,27 @@ describe('advisorChannelSummary', () => {
       },
       { agents: [agent], seatCatalogs: { cb: catalog }, advisorModels: [] },
     )
-    expect(summary).toEqual({ channel: 'ACP · CodeBuddy', model: 'DeepSeek V3', fallback: '另有 1 个兜底' })
+    expect(summary).toEqual({ channel: 'ACP · CodeBuddy', model: 'DeepSeek V3 · x0.29 credits', fallback: '另有 1 个兜底' })
+  })
+
+  it('projects each ACP choice once, trimming descriptions and dropping blanks', () => {
+    const catalog = {
+      agentId: 'cb',
+      title: 'CodeBuddy',
+      base: { id: 'cb', name: 'CodeBuddy' },
+      variants: [
+        { id: 'cb@hy4flash', name: 'Hy4 flash', description: ' x0.03 credits ' },
+        { id: 'cb@hy4flash', name: 'Hy4 flash', description: 'x9 credits' },
+        { id: 'cb@hy4free', name: 'Hy4 flash', description: '  ' },
+        { id: 'cb@plain', name: 'Plain' },
+      ],
+      probed: true,
+    } as AgentCatalogResult
+    expect(advisorAcpChoices(catalog)).toEqual([
+      { model: 'hy4flash', label: 'Hy4 flash', detail: 'x0.03 credits' },
+      { model: 'hy4free', label: 'Hy4 flash' },
+      { model: 'plain', label: 'Plain' },
+    ])
   })
 
   it('falls back to raw IDs when catalogs are not loaded and handles partial selections', () => {

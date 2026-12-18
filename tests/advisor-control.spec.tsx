@@ -576,7 +576,12 @@ describe('AdvisorControl session settings card', () => {
       agents: [{ id: 'cb', title: 'CodeBuddy' } as AgentView],
       catalogs: { cb: catalog },
     })
-    const pane = await drillModel(await openCard(screen.getByRole('button', { name: /^顾问/ })))
+    const card = await openCard(screen.getByRole('button', { name: /^顾问/ }))
+    // The root summary names the model in force with the agent's description,
+    // so two same-name variants stay distinguishable before drilling in.
+    const summaryRow = within(card).getByRole('button', { name: '本会话顾问模型' })
+    expect(within(summaryRow).getByText('Hy4 flash · x0.03 credits', { selector: '.ntr-advisor-pop-summary-model' })).toBeTruthy()
+    const pane = await drillModel(card)
     let menu = within(pane).getByRole('menu', { name: '本会话 ACP 顾问模型' })
     // Same-name variants differ only by the agent's own description; it must be
     // readable on the row itself, not hover-only, or the advisor cannot be priced.

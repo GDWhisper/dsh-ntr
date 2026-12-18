@@ -1,8 +1,9 @@
 /**
- * Pure view-model helpers behind the composer advisor control: the effective
- * on/off status and the one-line channel/model summary shown in the card.
- * Kept out of `advisor-popover.tsx` so the React card stays inside the
- * file-size budget.
+ * Pure view-model helpers for the advisor: the effective on/off status, the
+ * one-line channel/model summary shown in the conversation card, and the ACP
+ * model projection every advisor picker renders (name + the agent's own
+ * description). Kept out of the React cards so their files stay inside the
+ * size budget.
  */
 import type { AcpAdvisorSessionState, AcpAdvisorSettings, AgentCatalogResult } from '../protocol.ts'
 import {
@@ -59,11 +60,40 @@ export type AdvisorSummarySettings = Pick<
   'channel' | 'model' | 'acp' | 'fallbacks' | 'acpFallbacks'
 >
 
-function variantModelName(catalog: AgentCatalogResult | undefined, model: string): string | undefined {
+/** One ACP model choice as every advisor surface shows it: name + the agent's own description. */
+export interface AdvisorAcpChoice {
+  model: string
+  label: string
+  detail?: string
+}
+
+/**
+ * The agent's selectable models, deduped by choice and carrying the
+ * `description` the agent published (the credit multiplier above all). One
+ * helper for the conversation picker, the settings card and the card summary,
+ * so the three cannot drift apart on what a model row says.
+ */
+export function advisorAcpChoices(catalog: AgentCatalogResult | undefined): AdvisorAcpChoice[] {
+  const out: AdvisorAcpChoice[] = []
+  const seen = new Set<string>()
   for (const variant of catalog?.variants ?? []) {
-    if (splitAcpModelId(variant.id).choice === model) return variant.name
+    const choice = splitAcpModelId(variant.id).choice
+    if (choice === undefined || choice === '' || seen.has(choice)) continue
+    seen.add(choice)
+    const description = variant.description?.trim()
+    out.push({
+      model: choice,
+      label: variant.name,
+      ...(description === undefined || description === '' ? {} : { detail: description }),
+    })
   }
-  return undefined
+  return out
+}
+
+function variantModelSummary(catalog: AgentCatalogResult | undefined, model: string): string | undefined {
+  const choice = advisorAcpChoices(catalog).find(entry => entry.model === model)
+  if (choice === undefined) return undefined
+  return choice.detail === undefined ? choice.label : `${choice.label} · ${choice.detail}`
 }
 
 export function advisorChannelSummary(
@@ -78,7 +108,7 @@ export function advisorChannelSummary(
     const agentTitle = agent?.title ?? agentId
     const channel = agentTitle === undefined ? 'ACP' : label(`ACP · ${agentTitle}`, `ACP · ${agentTitle}`)
     const modelName =
-      agentId === undefined || model === undefined ? undefined : variantModelName(ui.seatCatalogs[agentId], model)
+      agentId === undefined || model === undefined ? undefined : variantModelSummary(ui.seatCatalogs[agentId], model)
     return {
       channel,
       ...(model === undefined ? {} : { model: modelName ?? model }),
