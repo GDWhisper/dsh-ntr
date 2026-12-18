@@ -2,6 +2,109 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.0] - 2026-12-18
+
+这一版为原生与 NTR 会话带来顾问（Advisor）模式：可以请原生模型或 ACP agent 按需或在固定节奏上审阅对话，并查看每次审阅的经过与结果。
+
+### 新增
+
+- **advisor**：原生会话可以请一个顾问来审查自己：每隔设定数量的模型步或交付前自动审阅，只有发现问题时才把建议注回主对话；设置页新增「顾问」页签，可配默认状态、审阅节奏、介入门槛、单回合上限和模型 / 推理强度兜底。([a14bffe](https://github.com/GDWhisper/dsh-ntr/commit/a14bffe))
+- **advisor**：原生会话的顾问也可选 ACP agent，审阅在对应工作区的隐藏临时会话里进行，支持按 agent 与模型排列的兜底链，并会标出审阅期间工作区是否被改动。([fdf2106](https://github.com/GDWhisper/dsh-ntr/commit/fdf2106))
+- **advisor**：NTR 会话也能用顾问：每完成设定数量的工具调用后自动审阅，发现问题的建议并入下一次发送而不丢失 ACP 会话上下文；正常回合结束后才到的建议会再开一轮，用户输入或停止会取消它。([95490b4](https://github.com/GDWhisper/dsh-ntr/commit/95490b4))
+- **advisor**：NTR 会话的顾问也能选 ACP agent，审阅在该 agent 的隐藏临时会话中运行，与原生模型通道共用兜底链和锁定。([f4d0784](https://github.com/GDWhisper/dsh-ntr/commit/f4d0784))
+- **advisor**：顾问默认采用按需询问模式：主模型在需要时调用零参数的 `advisor` 工具，原生会话走宿主工具、NTR 会话走内置 MCP；顾问的回答直接作为工具结果返回，失败只回中性提示，不会打断主回合。自动审查模式仍可在设置里切换。([ead8298](https://github.com/GDWhisper/dsh-ntr/commit/ead8298))
+- **advisor**：会话顾问卡片为顾问模型提供思考等级菜单（悬停、键盘或触摸长按展开），选中的等级只覆盖本会话，可恢复为跟随全局默认。([813ca48](https://github.com/GDWhisper/dsh-ntr/commit/813ca48))
+
+### 改进
+
+- **acp**：添加智能体更简单了：第一步的卡片只显示名称与安装状态，启动命令移入第二步，需要先安装时才出现「下一步」；已安装的预设可以直接「添加」或「编辑」，保存后到达完成页，按实际观察到的状态显示登录情况并提供「登录」入口，不再默认把所有人带进登录步骤。([b800895](https://github.com/GDWhisper/dsh-ntr/commit/b800895))
+- **ui**：顾问的模型与兜底选择器都有了常驻搜索框，按供应商 / agent 分组，搜索也匹配组名；未选项固定在底部，回车不会误清空选择。([e1f45aa](https://github.com/GDWhisper/dsh-ntr/commit/e1f45aa)) ([b3f7b0d](https://github.com/GDWhisper/dsh-ntr/commit/b3f7b0d))
+- **ui**：输入框新增会话顾问入口，点开是一张锚定卡片，显示本会话的开关、当前通道与模型摘要，并能直达设置页；原生与 NTR 会话共用这一入口，多合一选择器里重复的顾问格已移除。([63e4971](https://github.com/GDWhisper/dsh-ntr/commit/63e4971))
+- **advisor**：审阅记录可逐条查看一次审阅的触发方式、实际通道、耗时与投递去向，并新增「测试顾问」；可单独停止一次审阅而不影响主任务，回合结束后才到的建议要确认，格式不符合约定的顾问回答按失败处理、不再注入。([2bd8a2c](https://github.com/GDWhisper/dsh-ntr/commit/2bd8a2c))
+- **advisor**：整理顾问的会话控件与模式切换：会话开关和顾问模型选择互不覆盖，在会话卡片里就能切换全局的「按需询问 / 自动审查」模式；卡片改用与宿主一致的扁平样式和滑动开关，输入框控件的字号、间距与圆角对齐原生选择器，审阅活动移到会话页顶看板。([4d57b99](https://github.com/GDWhisper/dsh-ntr/commit/4d57b99)) ([948f2d2](https://github.com/GDWhisper/dsh-ntr/commit/948f2d2)) ([813ca48](https://github.com/GDWhisper/dsh-ntr/commit/813ca48)) ([2bb62f8](https://github.com/GDWhisper/dsh-ntr/commit/2bb62f8))
+- **advisor**：顾问的模型选择器、收起后的按钮和卡片摘要都显示模型目录给出的描述（例如 credit 消耗倍率），搜索也能匹配描述；摘要统一显示成「模型名 · 描述」，描述为空时不会留下多余的分隔符。([5c6aec0](https://github.com/GDWhisper/dsh-ntr/commit/5c6aec0)) ([9a19a8e](https://github.com/GDWhisper/dsh-ntr/commit/9a19a8e))
+- **advisor**：设置页的顾问卡片、会话顾问卡片标题与子智能体设置标题挂了 BETA 标记；悬停、聚焦或点击会说明该功能仍处测试阶段，不保证稳定性。([821a87b](https://github.com/GDWhisper/dsh-ntr/commit/821a87b))
+- **advisor**：顶部审阅记录默认只显示列表，点开某条才展开原来的双栏详情，再点或「收起」回到列表并把焦点还回该行；顶部改为审阅与介入次数，耗时按毫秒 / 秒 / 分钟显示。([7f3dc4d](https://github.com/GDWhisper/dsh-ntr/commit/7f3dc4d))
+- **advisor**：默认的自动审阅间隔现为每 15 个模型步、20 次已完成的工具调用（约 1.3 次调用对应一步）；默认模式仍是按需询问，已保存的选择不受影响。([430550f](https://github.com/GDWhisper/dsh-ntr/commit/430550f))
+
+### 修复
+
+- **ui**：从尚未配置的顾问打开设置时直接落在「顾问」页签；从其他入口打开仍保留默认的 Agents 页签，关闭对话框后清除该跳转请求。([0ef5657](https://github.com/GDWhisper/dsh-ntr/commit/0ef5657))
+- **advisor**：全局顾问开关关闭时，会话内不会再显示成已开启，并会把人引到 NTR 设置；会话开关写入失败时改存插件状态文件，分叉会话通过父会话的表头继承这一选择。([93779c6](https://github.com/GDWhisper/dsh-ntr/commit/93779c6))
+- **ui**：启动程序已不存在（被卸载或不在 PATH）的智能体在选择器里保留但置灰，悬停会解释原因并提示去 NTR 设置；检测改为看每个 agent 自己的启动命令，工作正常的自定义包装命令不会再被误报，缺失时也不能靠预置同名程序蒙混过关。([c84d831](https://github.com/GDWhisper/dsh-ntr/commit/c84d831))
+- **advisor**：宿主目录完整读取后已下架的模型会在设置与会话顾问卡片里标成失效；已选值保留，不会自动换模型。目录没读全时不作这个判断。([83fa96a](https://github.com/GDWhisper/dsh-ntr/commit/83fa96a))
+- **acp**：强制委派指引档现在通过智能体自己的工具代理调用 `restrict` / `get`，不会再因 receiver 丢失抛错，也不会让原生委派工具漏掉遮蔽。([a5ec098](https://github.com/GDWhisper/dsh-ntr/commit/a5ec098))
+- **advisor**：顾问日志与活动记录会带上缓存读取 / 写入 token；相邻的流式正文与思考片段合并后再渲染，未提交的 NTR 尾段与已提交的文字一致。([d9cb9ff](https://github.com/GDWhisper/dsh-ntr/commit/d9cb9ff))
+- **acp**：实时流挂到宿主 WebServer 的 exact 路由，不再经过 `/api` 前缀的请求瀑布，修好了桌面版更新时可能等 10 秒并报 `desktop update: task inspection timed out` 的问题；路径已被占用时回落到旧路由，并在日志里说明。([98a19cf](https://github.com/GDWhisper/dsh-ntr/commit/98a19cf))
+- **acp**：释放提示按当前界面语言重写宿主给出的英文原因（中文界面不再出现英文诊断），英文界面保持宿主原文，未知诊断照旧原样显示。([6d640c3](https://github.com/GDWhisper/dsh-ntr/commit/6d640c3))
+- **acp**：在 DSH 0.1.7-rc.2 上打开本地 NTR 子会话时，模型与访问模式控件恢复正常，不会再把子会话当作旧式可寻址子代理而退回宿主原生选择器。([8c3e9fd](https://github.com/GDWhisper/dsh-ntr/commit/8c3e9fd))
+- **acp**：释放提示不再显示过时的「宿主正在关闭」一行（原因仍保留在诊断日志里），其余本地化文案照常显示。([4972586](https://github.com/GDWhisper/dsh-ntr/commit/4972586))
+- **advisor**：从未开启过顾问的会话不再显示「顾问 · 关闭 · 0 次审阅」的顶部卡片；开启过再关掉的会话仍保留该卡片与审阅次数，重新开启又会显示。([a6cf3ad](https://github.com/GDWhisper/dsh-ntr/commit/a6cf3ad))
+- **advisor**：改写顾问设置与会话卡片的文案，让限制、兜底条件、审阅节奏和投递结果与运行时的实际行为一致，不用懂内部名称也能看懂；固定的投递失败原因按当前语言翻译，未知的后端错误原样保留。([0919691](https://github.com/GDWhisper/dsh-ntr/commit/0919691))
+- **advisor**：严格介入的六种情况收进「六种情况」的悬浮 / 聚焦 / 点击提示，设置行只留一行说明；Esc 会先关掉打开的提示或选择器，再关设置对话框。([64cfd03](https://github.com/GDWhisper/dsh-ntr/commit/64cfd03))
+- **advisor**：切换顾问通道、ACP agent 或模型时，如果目标模型不支持原先选的思考等级，会自动清掉这个覆盖（会话回落到全局默认，全局设置回落到模型默认），并与并发的等级写入互不覆盖。([e3aa8e0](https://github.com/GDWhisper/dsh-ntr/commit/e3aa8e0))
+- **settings**：「进程管理」现在会列出固定了自己释放窗口的智能体，并给出「跟随此处设置」按钮一键清除该覆盖——无需重启，运行中的进程立刻按全局窗口重新计时；新增的轻量 RPC 严格落盘，旧表单也不会把已清除的窗口写回来。([6abea46](https://github.com/GDWhisper/dsh-ntr/commit/6abea46))
+- **advisor**：按需顾问的系统提示词指引移到最前区（紧跟身份与 persona 之后），并补回完整的咨询说明以及完成时的视口、动效检查指引，主模型更容易在动手前和完成时想起咨询。([5765625](https://github.com/GDWhisper/dsh-ntr/commit/5765625))
+- **advisor**：顾问模型的思考等级级联菜单在右侧空间不足时会翻到左边并夹在可视视口内，高度不超出可见区域；菜单内容、卡片位置或视口变化时会重新定位。([9f86ec2](https://github.com/GDWhisper/dsh-ntr/commit/9f86ec2))
+
+### 贡献者
+
+- [@yang11235](https://github.com/yang11235)（首次贡献）
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.7.1...v0.8.0
+
+---
+
+
+This release brings Advisor mode to native and NTR conversations: ask a native model or an ACP agent to review the conversation on demand or on a set cadence, and see what each review did.
+
+### Added
+
+- **advisor**: native conversations can ask an advisor to review them: automatically every set number of model steps or before delivery, injecting advice back only when it finds a problem; a new Advisor settings tab covers the default state, review cadence, intervention threshold, per-turn cap and model / reasoning-effort fallbacks. ([a14bffe](https://github.com/GDWhisper/dsh-ntr/commit/a14bffe))
+- **advisor**: a native conversation can also use an ACP agent as its advisor, reviewing in a hidden temporary session in the reviewed workspace with an ordered agent-and-model fallback chain and a flag when the workspace changed during the review. ([fdf2106](https://github.com/GDWhisper/dsh-ntr/commit/fdf2106))
+- **advisor**: NTR conversations can use the advisor too: it reviews after every set number of completed tool calls and folds problem advice into the next send without losing the ACP session context; advice arriving after a normal turn end starts one more round, while user input or a stop cancels it. ([95490b4](https://github.com/GDWhisper/dsh-ntr/commit/95490b4))
+- **advisor**: NTR conversations can route advisor reviews to an ACP agent in that agent's hidden temporary session, sharing the fallback chain and lock with the native-model channel. ([f4d0784](https://github.com/GDWhisper/dsh-ntr/commit/f4d0784))
+- **advisor**: the advisor defaults to the on-demand mode: the main model calls a zero-argument `advisor` tool when it needs to, exposed as a host tool in native conversations and through the built-in MCP server in NTR ones; the answer comes back as the tool result, failures return only a neutral hint and the main turn is never disrupted. Automatic review remains selectable in settings. ([ead8298](https://github.com/GDWhisper/dsh-ntr/commit/ead8298))
+- **advisor**: the conversation advisor card gives the advisor model a reasoning-effort menu (opened by hover, keyboard or touch long-press); the chosen level overrides only this conversation and can be reset to follow the global default. ([813ca48](https://github.com/GDWhisper/dsh-ntr/commit/813ca48))
+
+### Improved
+
+- **acp**: adding an agent is simpler: the first-step card shows only the name and install status, the launch command moves to step two, and Next appears only when something has to be installed first; an installed preset can be added or edited directly, and saving lands on the done page with the observed login state and a Login entry instead of pushing everyone through a login step. ([b800895](https://github.com/GDWhisper/dsh-ntr/commit/b800895))
+- **ui**: every advisor model and fallback picker now has an always-on search box, groups options by provider / agent, and matches group names in search; the clearing entry stays pinned at the bottom so Enter cannot clear the selection by accident. ([e1f45aa](https://github.com/GDWhisper/dsh-ntr/commit/e1f45aa)) ([b3f7b0d](https://github.com/GDWhisper/dsh-ntr/commit/b3f7b0d))
+- **ui**: the composer gains a session advisor entry that opens an anchored card showing the conversation's switch, current channel and model summary, with a shortcut to settings; native and NTR conversations share the entry, and the duplicate advisor cell in the multi-in-one selector is removed. ([63e4971](https://github.com/GDWhisper/dsh-ntr/commit/63e4971))
+- **advisor**: review records now show each review's trigger, actual channel, duration and delivery outcome, and settings gains a Test advisor action; a single review can be stopped without touching the main task, advice arriving after a turn ends needs confirmation, and a malformed advisor reply counts as a failure and is no longer injected. ([2bd8a2c](https://github.com/GDWhisper/dsh-ntr/commit/2bd8a2c))
+- **advisor**: advisor conversation controls and mode switching were reorganised: the conversation switch and advisor model choice no longer overwrite each other, and the conversation card can switch the global On demand / Automatic review mode; cards use the host's flat look and sliding switches, the composer control matches native selectors in type scale, gap and radius, and review activity moves to the session header panel. ([4d57b99](https://github.com/GDWhisper/dsh-ntr/commit/4d57b99)) ([948f2d2](https://github.com/GDWhisper/dsh-ntr/commit/948f2d2)) ([813ca48](https://github.com/GDWhisper/dsh-ntr/commit/813ca48)) ([2bb62f8](https://github.com/GDWhisper/dsh-ntr/commit/2bb62f8))
+- **advisor**: advisor model pickers, the collapsed trigger and the card summary all show the description the model catalog provides (for example its credit multiplier), and search matches it too; the summary consistently reads "name · description" and an empty description leaves no dangling separator. ([5c6aec0](https://github.com/GDWhisper/dsh-ntr/commit/5c6aec0)) ([9a19a8e](https://github.com/GDWhisper/dsh-ntr/commit/9a19a8e))
+- **advisor**: the settings advisor card, the conversation advisor card title and the subagent settings heading carry a BETA badge; hover, focus or tap explains that the feature is in beta and stability is not guaranteed. ([821a87b](https://github.com/GDWhisper/dsh-ntr/commit/821a87b))
+- **advisor**: the header review list shows summaries by default; clicking a record expands the former two-pane detail, and clicking it again or Collapse returns to the list with focus back on the row; the header now shows review and intervention counts and formats durations in milliseconds / seconds / minutes. ([7f3dc4d](https://github.com/GDWhisper/dsh-ntr/commit/7f3dc4d))
+- **advisor**: the default automatic review cadence is now every 15 model steps and 20 completed tool calls (about 1.3 calls per step); the default mode stays on demand and saved choices are unchanged. ([430550f](https://github.com/GDWhisper/dsh-ntr/commit/430550f))
+
+### Fixed
+
+- **ui**: opening settings from an unconfigured advisor lands directly on the Advisor tab; other entries keep the default Agents tab, and closing the dialog clears the requested page. ([0ef5657](https://github.com/GDWhisper/dsh-ntr/commit/0ef5657))
+- **advisor**: with the global advisor switch off, a conversation no longer appears enabled and points to NTR settings instead; when the cross-package record write is refused, the session switch persists in a plugin state file, and forks inherit it from the parent session header. ([93779c6](https://github.com/GDWhisper/dsh-ntr/commit/93779c6))
+- **ui**: an agent whose launch program is missing (uninstalled or off PATH) stays in the picker but is greyed out with a hover explanation and a pointer to NTR settings; detection now checks each agent's own command, so a working custom wrapper is not misreported and a missing custom command cannot hide behind a preset binary. ([c84d831](https://github.com/GDWhisper/dsh-ntr/commit/c84d831))
+- **advisor**: a native model the host no longer offers is marked stale in settings and the conversation advisor card once the catalog has been read completely; the saved choice is kept and never auto-replaced, while incomplete catalog reads leave it unflagged. ([83fa96a](https://github.com/GDWhisper/dsh-ntr/commit/83fa96a))
+- **acp**: the force delegation-guidance tier now calls `restrict` / `get` through the agent's own tools proxy, so it no longer throws over a lost receiver or leaves native delegation tools unmasked. ([a5ec098](https://github.com/GDWhisper/dsh-ntr/commit/a5ec098))
+- **advisor**: advisor logs and activity now include cache-read and cache-write tokens; adjacent streamed text and reasoning chunks are merged before rendering so the uncommitted NTR tail matches the committed text. ([d9cb9ff](https://github.com/GDWhisper/dsh-ntr/commit/d9cb9ff))
+- **acp**: the live stream now mounts on the host WebServer's exact route instead of the `/api` prefix request waterfall, fixing desktop updates that could stall for 10 seconds and fail with `desktop update: task inspection timed out`; if the path is taken it falls back to the old route and says so in the log. ([98a19cf](https://github.com/GDWhisper/dsh-ntr/commit/98a19cf))
+- **acp**: the released-process banner now renders the host's English release reasons in the current UI language (the English UI keeps the host text; unknown diagnostics still pass through). ([6d640c3](https://github.com/GDWhisper/dsh-ntr/commit/6d640c3))
+- **acp**: opening a local NTR child session on DSH 0.1.7-rc.2 restores its NTR model and access-mode controls instead of falling back to the native selectors; child rows are now judged by their own preset rather than the old addressed-subagent route. ([8c3e9fd](https://github.com/GDWhisper/dsh-ntr/commit/8c3e9fd))
+- **acp**: the released-process banner no longer shows the stale "host is shutting down" line (the diagnostic stays in the logs); the rest of the localized copy remains. ([4972586](https://github.com/GDWhisper/dsh-ntr/commit/4972586))
+- **advisor**: a conversation that never enabled the advisor no longer shows the header card as "Advisor · Off · 0 reviews"; one that was enabled and then switched off keeps the card and its review count, and enabling it brings the card back. ([a6cf3ad](https://github.com/GDWhisper/dsh-ntr/commit/a6cf3ad))
+- **advisor**: advisor settings and conversation card copy were rewritten so limits, fallback rules, cadence and delivery outcomes match what actually happens without internal jargon; fixed delivery failure reasons are translated while unknown backend errors pass through. ([0919691](https://github.com/GDWhisper/dsh-ntr/commit/0919691))
+- **advisor**: the six strict-mode intervention cases now sit in the Six situations hover / focus / tap help so the settings row stays one line; Escape closes an open help card or picker before the settings dialog. ([64cfd03](https://github.com/GDWhisper/dsh-ntr/commit/64cfd03))
+- **advisor**: switching the advisor channel, ACP agent or model clears a reasoning effort the target model does not offer (the conversation falls back to the global default, global settings to the model default) without clobbering concurrent effort writes. ([e3aa8e0](https://github.com/GDWhisper/dsh-ntr/commit/e3aa8e0))
+- **settings**: the Processes card now flags agents that pin their own idle-release window and lists each one with a Follow this setting button that clears the override without restarting; running processes re-arm on the global window at once, the new lightweight RPC persists strictly, and an old agent form cannot write the cleared window back. ([6abea46](https://github.com/GDWhisper/dsh-ntr/commit/6abea46))
+- **advisor**: the on-demand advisor guidance moves to the very first prompt region (right after the identity and persona prefix) and restores the full consultation guidance plus the completion-time viewport and motion checks, so the main model is more likely to consult before and after substantive work. ([5765625](https://github.com/GDWhisper/dsh-ntr/commit/5765625))
+- **advisor**: the reasoning-effort cascade for the advisor model now flips left when the right side is short and stays clamped inside the visual viewport, capping its height to the visible area and re-placing when the menu, card or viewport changes. ([9f86ec2](https://github.com/GDWhisper/dsh-ntr/commit/9f86ec2))
+
+### Contributors
+
+- [@yang11235](https://github.com/yang11235) (first contribution)
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.7.1...v0.8.0
+
 ## [0.7.1] - 2026-12-14
 
 这一版把 agent 进程的手动释放放进会话菜单，并让设置页与输入框里的智能体带上各自的品牌标识。
