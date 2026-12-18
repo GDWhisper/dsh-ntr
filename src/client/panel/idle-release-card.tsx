@@ -1,6 +1,7 @@
 /**
  * The idle-release card: the one window a chat process may sit idle before it is
- * parked, on the ladder the host can actually run.
+ * parked, on the ladder the host can actually run — and the agents it cannot
+ * reach because they name a window of their own.
  */
 import { IDLE_RELEASE_MS } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
@@ -9,7 +10,7 @@ import { tickLeft } from './shared.ts'
 /**
  * The idle-release window, as the settings page edits it.
  *
- * ONE control, because there is ONE window: how long a chat process may sit
+ * ONE slider, because there is ONE window: how long a chat process may sit
  * idle before it is parked. The slider snaps to the shared ladder
  * ({@link IDLE_RELEASE_MS}), so every rung it offers is a window the host can
  * run.
@@ -17,6 +18,12 @@ import { tickLeft } from './shared.ts'
  * The card reports the deployment baseline as the fact being overridden, and
  * offers a reset ONLY when something is really overridden — the same rule the
  * approval deadline card follows.
+ *
+ * An agent that names its own window outranks the slider, so the card must say
+ * so: otherwise moving the slider silently does nothing for it. The card cannot
+ * tell a deliberate window from one an older release of the agent form wrote
+ * into a saved definition, so each is listed with the way back
+ * (`agent/clear-idle-timeout`, applied without a restart).
  */
 export function IdleReleaseCard(props: { acp: AcpStore; ui: UiState }) {
   const { acp, ui } = props
@@ -48,6 +55,20 @@ export function IdleReleaseCard(props: { acp: AcpStore; ui: UiState }) {
   const resetLabel = release.configuredIdleTimeoutMs === undefined
     ? acp.label('恢复默认值', 'Restore default')
     : acp.label('恢复配置文件的值', 'Use config file value')
+  // Listed even when the own window equals the slider's: it still does not
+  // FOLLOW it, and the next move of the slider would leave it behind.
+  const pinned = ui.detectedAgents.flatMap(info => {
+    const own = info.currentConfig?.idleTimeoutMs
+    if (own === undefined) return []
+    const name = ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name
+    return [{ id: info.id, name, own }]
+  })
+  const pinnedNote = acp.label(
+    `${String(pinned.length)} 个智能体使用自己的释放窗口，不跟随此处设置。`,
+    pinned.length === 1
+      ? '1 agent uses its own window and does not follow this setting.'
+      : `${String(pinned.length)} agents use their own window and do not follow this setting.`,
+  )
   return (
     <section className="dwa-section">
       <div className="dwa-section-heading">
@@ -89,6 +110,7 @@ export function IdleReleaseCard(props: { acp: AcpStore; ui: UiState }) {
             )}
           </div>
           {note !== undefined && <div className="dwa-deadline-flag">⚠ {note}</div>}
+          {pinned.length > 0 && <div className="dwa-deadline-flag">⚠ {pinnedNote}</div>}
         </div>
         {overridden && (
           <div className="dwa-deadline-reset">
@@ -98,6 +120,41 @@ export function IdleReleaseCard(props: { acp: AcpStore; ui: UiState }) {
           </div>
         )}
       </div>
+      {pinned.length > 0 && (
+        <div className="dwa-mcp-agents">
+          <div className="dwa-section-heading">
+            <div>
+              <h4 className="dwa-section-title dwa-subsection-title">
+                {acp.label('自带释放窗口的智能体', 'Agents with their own window')}
+              </h4>
+              <p className="dwa-section-copy">
+                {acp.label(
+                  '这些智能体的「高级」里存有自己的释放窗口，上方设置对它们不生效。改为跟随无需重启智能体。',
+                  'These agents have their own window stored under "Advanced", so the setting above does not reach them. Following it needs no agent restart.',
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="dwa-skills-agents">
+            {pinned.map(agent => (
+              <div key={agent.id} className="dwa-preference-row">
+                <span className="dwa-preference-label">
+                  {agent.name}
+                  <span className="dwa-deadline-value">{ownWindowText(agent.own, acp)}</span>
+                </span>
+                <button
+                  type="button"
+                  className="dwa-btn dwa-btn-secondary"
+                  aria-label={acp.label(`让 ${agent.name} 跟随此处设置`, `Make ${agent.name} follow this setting`)}
+                  onClick={() => void acp.clearAgentIdleTimeout(agent.id)}
+                >
+                  {acp.label('跟随此处设置', 'Follow this setting')}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   )
 }
@@ -131,4 +188,15 @@ function idleWindowText(ms: number, acp: AcpStore): string {
   if (ms <= 0) return acp.label('永不释放', 'Never')
   const minutes = Math.round(ms / 60_000)
   return acp.label(`${String(minutes)} 分钟`, `${String(minutes)}m`)
+}
+
+/**
+ * An agent's own window. Unlike the ladder it can be any millisecond value
+ * the agent form accepts, so a window that is not whole minutes prints in
+ * seconds instead of rounding to a number that is not in force.
+ */
+function ownWindowText(ms: number, acp: AcpStore): string {
+  if (ms <= 0 || ms % 60_000 === 0) return idleWindowText(ms, acp)
+  const seconds = ms / 1000
+  return acp.label(`${String(seconds)} 秒`, `${String(seconds)}s`)
 }

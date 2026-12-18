@@ -93,6 +93,12 @@ export interface AgentAdminHost {
   preSpawnView(def: AcpAgentDef): AgentView
   /** Announce a catalog change; `withStatus` republishes the agent status frame too. */
   publishCatalog(agentId: string, withStatus: boolean): void
+  /**
+   * Push the idle-release window to every live bridge again. Only a bridge
+   * whose effective window moved re-arms (see `IdleReleaseService.applyDefault`),
+   * which is how an in-place edit of one agent's own window goes live.
+   */
+  reapplyIdleRelease(): void
   /** Probe the agent's model catalog right after a save. */
   probeAgentModels(agentId: string): Promise<unknown>
   /** Revoke all active chat-interop caller tokens issued for `agentId`. */
@@ -580,6 +586,29 @@ export class AgentAdminService {
       else def.defaultMode = previous
       throw error
     }
+    this.host.publishCatalog(agentId, true)
+  }
+
+  /**
+   * Drop the agent's own idle-release window (`AcpAgentDef.idleTimeoutMs`) so
+   * the settings page's global window governs it again. In-place and strictly
+   * persisted, exactly like `setDefaultMode`, and HOT: the running bridges
+   * share the mutated definition and re-arm on the global window. Never
+   * `agent/save` — that would close every live session of the agent just to
+   * change a timer.
+   */
+  async clearIdleTimeout(agentId: string): Promise<void> {
+    const def = this.host.defOf(agentId)
+    if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    const previous = def.idleTimeoutMs
+    delete def.idleTimeoutMs
+    try {
+      this.host.persistAgents(true)
+    } catch (error) {
+      if (previous !== undefined) def.idleTimeoutMs = previous
+      throw error
+    }
+    this.host.reapplyIdleRelease()
     this.host.publishCatalog(agentId, true)
   }
 

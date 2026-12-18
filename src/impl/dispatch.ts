@@ -202,6 +202,13 @@ export interface AcpManager {
    * through `agent/save`. See {@link AcpAgentDef.region}.
    */
   setRegion?(agentId: string, region?: AcpAuthRegion): Promise<void>
+  /**
+   * Drop one agent's own idle-release window (`AcpAgentDef.idleTimeoutMs`) so
+   * the settings page's global window governs it again. In-place definition
+   * edit like `setDefaultMode`, applied to the running processes without a
+   * restart — must not go through `agent/save`, which closes live sessions.
+   */
+  clearIdleTimeout?(agentId: string): Promise<void>
   probeAgentModels?(agentId: string, model?: string): Promise<AgentProbeModelsResult>
   /**
    * The ACP model surface for one agent (the seats' data source): base entry,
@@ -1097,6 +1104,10 @@ export async function dispatchRpc(
           return fail('bad_payload', 'acp: region must be "cn" or "intl"')
         }
         await manager.setRegion?.(agentId, region)
+        return ok({ done: true })
+      }
+      case 'agent/clear-idle-timeout': {
+        await manager.clearIdleTimeout?.(str(body, 'agentId', 64))
         return ok({ done: true })
       }
       case 'agent/probe-models': {

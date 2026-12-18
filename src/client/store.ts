@@ -651,6 +651,9 @@ export class AcpStore {
   /** Set which release of the agent's own service the login panel prefers (lightweight: no restart). */
   async setAgentRegion(agentId: string, region?: AcpAuthRegion): Promise<void> { return this.agentAdminService.setAgentRegion(agentId, region) }
 
+  /** Drop one agent's own idle window so the global one governs it (lightweight: no restart). */
+  async clearAgentIdleTimeout(agentId: string): Promise<void> { return this.agentAdminService.clearAgentIdleTimeout(agentId) }
+
   async deleteAgent(agentId: string): Promise<void> {
     return this.agentAdminService.deleteAgent(agentId)
   }

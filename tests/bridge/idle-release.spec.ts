@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { BridgeManager, type BridgeTuning } from '../../src/bridge.ts'
 import { type AcpAgentDef, type AcpEvent, type SubagentRecord } from '../../src/protocol.ts'
-import { EventHub } from '../../src/impl.ts'
+import { dispatchRpc, EventHub } from '../../src/impl.ts'
 import { def, until } from './harness.ts'
 
 describe('idle release (isolated manager)', () => {
@@ -319,6 +320,55 @@ describe('idle release (isolated manager)', () => {
       // page must REACH the agents that did not pin one.
       await manager.setIdleRelease(300_000)
       expect(manager.agentViews()[0]?.idleTimeoutMs).toBe(300_000)
+    } finally {
+      await manager.shutdownAll()
+    }
+  }, 30_000)
+
+  it('clears an agent\'s own window in place, so the global window reaches the RUNNING process', async () => {
+    const storage = `${tmpdir()}/acp-idle-clear-${Date.now()}.json`
+    // The agent pins a long window of its own; the global window is short.
+    const { events, manager } = idleManager('idle-clear', { idleTimeoutMs: 200 }, { idleTimeoutMs: 60_000 }, storage)
+    try {
+      const { sessionId } = await manager.startSession('idle-clear', undefined)
+      await new Promise(resolve => setTimeout(resolve, 600))
+      // The own window governs: the short global window has not released it.
+      expect(manager.agentViews()[0]).toMatchObject({ state: 'ready', liveSessions: [sessionId], idleTimeoutMs: 60_000 })
+
+      const before = events.length
+      await expect(dispatchRpc(manager, 'agent/clear-idle-timeout', { agentId: 'idle-clear' }))
+        .resolves.toEqual({ ok: true, value: { done: true } })
+      // The running process adopts the global window from the shared definition…
+      expect(manager.agentViews()[0]?.idleTimeoutMs).toBe(200)
+      // …an open card learns the clear from the frame (`null`, not absence)…
+      expect(events.slice(before).find(event => event.type === 'agent/exposure')).toMatchObject({ agentId: 'idle-clear', idleTimeoutMs: null })
+      // …and the file no longer pins the agent.
+      const stored = JSON.parse(readFileSync(storage, 'utf8')) as { agents: Array<Record<string, unknown>> }
+      expect('idleTimeoutMs' in (stored.agents[0] ?? {})).toBe(false)
+
+      // The already-armed 60 s timer is replaced: the global window releases
+      // the process without waiting the old window out.
+      expect(await waitUntil(() => manager.agentViews()[0]?.state === 'stopped')).toBe(true)
+      expect(manager.sessions()).toEqual([expect.objectContaining({ sessionId, released: true })])
+      // Never a save: nothing restarted the agent and no session was closed.
+      expect(events.slice(before).some(event => event.type === 'agent/status' && event.state === 'starting')).toBe(false)
+      expect(events.some(event => event.type === 'session/closed')).toBe(false)
+    } finally {
+      await manager.shutdownAll()
+    }
+  }, 30_000)
+
+  it('keeps the agent\'s own window and announces nothing when the strict write fails', async () => {
+    // The parent directory does not exist, so the strict write throws.
+    const storage = `${tmpdir()}/acp-idle-clear-missing-${Date.now()}/agents.json`
+    const { events, manager } = idleManager('idle-clear-fail', { idleTimeoutMs: 200 }, { idleTimeoutMs: 60_000 }, storage)
+    try {
+      await expect(dispatchRpc(manager, 'agent/clear-idle-timeout', { agentId: 'idle-clear-fail' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'persist_failed' } })
+      // The shared definition every bridge reads was restored…
+      expect(manager.agentViews()[0]?.idleTimeoutMs).toBe(60_000)
+      // …and no frame claims a clear that never landed.
+      expect(events.filter(event => event.type === 'agent/exposure')).toEqual([])
     } finally {
       await manager.shutdownAll()
     }

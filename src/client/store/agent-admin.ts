@@ -374,6 +374,41 @@ export class AgentAdminService {
     return this.host.state().detectedAgents.find(info => info.id === agentId)?.currentConfig?.region
   }
 
+  /**
+   * Drop one agent's own idle-release window so the global window governs it
+   * (the Processes page). Same lightweight contract as `setAgentRegion`:
+   * optimistic roster patch, host RPC, authoritative resync; a refused
+   * (strict) persist restores the previous value and flashes the page notice.
+   * Never `agent/save` — that stops the process and kills every live session.
+   */
+  async clearAgentIdleTimeout(agentId: string): Promise<void> {
+    const previous = this.host.state().detectedAgents.find(info => info.id === agentId)?.currentConfig?.idleTimeoutMs
+    this.writeIdleTimeout(agentId, undefined)
+    try {
+      await this.host.call('agent/clear-idle-timeout', { agentId })
+      await this.host.resync()
+    } catch (error) {
+      this.writeIdleTimeout(agentId, previous)
+      const msg = error instanceof Error ? error.message : String(error)
+      this.host.flashError(msg.includes('unknown endpoint agent/clear-idle-timeout')
+        ? new Error(this.host.label('宿主服务运行着旧版本代码，请在终端重启 dsh web 服务以启用「跟随此处设置」。', 'Host running older version. Please restart dsh web to enable "Follow this setting".'))
+        : error)
+    }
+  }
+
+  /** Patch the roster copy of one agent's own idle window (absent = follow the global window). */
+  private writeIdleTimeout(agentId: string, idleTimeoutMs: number | undefined): void {
+    this.host.mutate({
+      detectedAgents: this.host.state().detectedAgents.map(info => {
+        if (info.id !== agentId || info.currentConfig === undefined) return info
+        const currentConfig = { ...info.currentConfig }
+        if (idleTimeoutMs === undefined) delete currentConfig.idleTimeoutMs
+        else currentConfig.idleTimeoutMs = idleTimeoutMs
+        return { ...info, currentConfig }
+      }),
+    })
+  }
+
   /** Patch the roster copy of one agent's release preference (absent = follow). */
   private writeRegion(agentId: string, region: AcpAuthRegion | undefined): void {
     this.host.mutate({

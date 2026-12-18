@@ -261,6 +261,42 @@ describe('AcpStore agent management', () => {
     expect(store.getSnapshot().authStates.pi).toBe('unauthenticated')
   })
 
+  it('folds the agent\'s own idle window: a number sets it, `null` clears it, absence keeps it', async () => {
+    // A full save DROPS a window the form omits, so an older host's frame (no
+    // field) must not read as "cleared" — that would erase a real window the
+    // moment the user saved the card for an unrelated reason.
+    const store = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [{ id: 'pi', title: 'Pi', command: 'pi-acp', args: [], allowedCwdRoots: [], state: 'stopped', liveSessions: [] }] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') {
+          return {
+            ok: true,
+            value: {
+              agents: [{
+                id: 'pi', name: 'Pi', detected: true, defaultCommand: 'pi-acp', defaultArgs: [],
+                currentConfig: { id: 'pi', command: 'pi-acp', idleTimeoutMs: 1_800_000 },
+              }],
+            },
+          }
+        }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await store.resync()
+    const own = (): number | undefined => store.getSnapshot().detectedAgents.find(info => info.id === 'pi')?.currentConfig?.idleTimeoutMs
+    const apply = (event: unknown): Promise<void> =>
+      (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent(event)
+
+    await apply({ type: 'agent/exposure', agentId: 'pi', autoDiscoverModels: true })
+    expect(own()).toBe(1_800_000)
+    await apply({ type: 'agent/exposure', agentId: 'pi', autoDiscoverModels: true, idleTimeoutMs: 600_000 })
+    expect(own()).toBe(600_000)
+    await apply({ type: 'agent/exposure', agentId: 'pi', autoDiscoverModels: true, idleTimeoutMs: null })
+    expect(own()).toBeUndefined()
+  })
+
   it('resync restores authState from the roster snapshot (fresh page / reconnect)', async () => {
     // The host broadcasts only on CHANGE; a page that loads after the flip
     // restores the state from its `agents/list` snapshot instead.

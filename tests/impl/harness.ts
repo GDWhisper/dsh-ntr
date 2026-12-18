@@ -70,6 +70,7 @@ export function fakeManager(): AcpManager & { calls: Array<[string, unknown]> } 
     setAutoDiscoverModels: async (id, autoDiscoverModels) => { calls.push(['setAutoDiscoverModels', { id, autoDiscoverModels }]) },
     setChatDelegate: async (id, allowChatDelegate) => { calls.push(['setChatDelegate', { id, allowChatDelegate }]) },
     setDefaultMode: async (id, defaultMode) => { calls.push(['setDefaultMode', id, defaultMode]) },
+    clearIdleTimeout: async id => { calls.push(['clearIdleTimeout', id]) },
     probeAgentModels: async agentId => {
       calls.push(['probe', agentId])
       return { agentId, catalog: { model: { configId: 'model', name: 'Model', currentValue: 'a', choices: [{ value: 'a', name: 'A' }] } }, updatedAt: 1 }

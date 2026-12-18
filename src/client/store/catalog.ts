@@ -199,6 +199,10 @@ export class CatalogService {
       // (no grouping), which must CLEAR the key rather than keep a stale one.
       if (event.region === undefined) delete currentConfig.region
       else currentConfig.region = event.region
+      // The agent's own idle window: `null` clears it (the global window
+      // governs); an older host omits the field and the copy stays as it was.
+      if (event.idleTimeoutMs === null) delete currentConfig.idleTimeoutMs
+      else if (event.idleTimeoutMs !== undefined) currentConfig.idleTimeoutMs = event.idleTimeoutMs
       return { ...info, currentConfig }
     })
     this.invalidateSeatCatalog(event.agentId)

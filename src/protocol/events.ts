@@ -130,6 +130,18 @@ export type AcpEvent =
      */
     region?: 'cn' | 'intl'
     /**
+     * The agent's own idle-release window (`AcpAgentDef.idleTimeoutMs`); `null`
+     * = none, so the settings page's global window governs it. Carried because
+     * `agent/clear-idle-timeout` edits it in place: an open card patches its
+     * definition copy from this frame, and a stale copy would write the cleared
+     * window back on the next full save.
+     *
+     * Unlike `region`, an ABSENT field means "older host, leave the copy
+     * alone", never "cleared": a full save drops a window the payload omits, so
+     * reading absence as a clear would erase a window the user really set.
+     */
+    idleTimeoutMs?: number | null
+    /**
      * Epoch ms of the last login completed through the panel (`lastAuthAt`).
      * Absent = never logged in via this plugin, or the record was cleared by
      * an auth-classified failure. Carried so an open settings card shows the

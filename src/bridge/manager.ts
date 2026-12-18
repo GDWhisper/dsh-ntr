@@ -569,6 +569,7 @@ export class BridgeManager {
         }
         this.catalog.broadcastExposure(agentId)
       },
+      reapplyIdleRelease: () => { this.settings.applyIdleReleaseTuning() },
       probeAgentModels: agentId => this.probeAgentModels(agentId),
       revokeInteropAgent: agentId => { this.interopTokens.revokeAgent(agentId) },
       hub: this.hub,
@@ -1165,6 +1166,9 @@ export class BridgeManager {
   async setRegion(agentId: string, region?: AcpAuthRegion): Promise<void> {
     return this.admin.setRegion(agentId, region)
   }
+
+  /** Drop one agent's own idle window so the global one governs it; in-place, strictly persisted, hot. */
+  async clearIdleTimeout(agentId: string): Promise<void> { return this.admin.clearIdleTimeout(agentId) }
 
   /** Delete one definition and every pointer into it. */
   async deleteAgent(agentId: string): Promise<void> {

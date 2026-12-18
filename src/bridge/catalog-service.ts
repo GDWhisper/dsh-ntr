@@ -443,6 +443,10 @@ export class ModelCatalogService {
       // RPC (`agent/set-region`), so it reaches an open card the same way: on
       // this frame. Only an explicit value rides; absent = follow.
       ...(def.region === undefined ? {} : { region: def.region }),
+      // The agent's own idle window, ALWAYS carried (`null` = follows the
+      // global window): `agent/clear-idle-timeout` edits it in place, and an
+      // open card must see the clear before a full save writes it back.
+      idleTimeoutMs: def.idleTimeoutMs ?? null,
       // The observed login state rides the same frame so an open card flips
       // 已登录/未登录 the moment the evidence lands, not after a reload.
       ...(authState === undefined ? {} : { authState }),

@@ -72,14 +72,21 @@ export class IdleReleaseService {
    */
   private hosted = false
   private defaultIdleTimeoutMs: number
+  /** The chat window the clock last adopted; {@link applyDefault} re-arms only when it moves. */
+  private adoptedIdleTimeoutMs: number
 
   constructor(
     private readonly host: IdleReleaseHost,
     private readonly tuning: IdleReleaseTuning,
-    /** The agent's own residency promise (`AcpAgentDef.idleTimeoutMs`), when it declares one. */
-    private readonly defIdleTimeoutMs: number | undefined,
+    /**
+     * The agent's own residency promise (`AcpAgentDef.idleTimeoutMs`), when it
+     * declares one. Read live, not copied: `agent/clear-idle-timeout` edits the
+     * shared definition in place while this bridge keeps running.
+     */
+    private readonly defIdleTimeoutMs: () => number | undefined,
   ) {
     this.defaultIdleTimeoutMs = tuning.defaultIdleTimeoutMs
+    this.adoptedIdleTimeoutMs = this.idleTimeoutMs
   }
 
   /**
@@ -90,7 +97,7 @@ export class IdleReleaseService {
    * sooner.
    */
   get idleTimeoutMs(): number {
-    return this.defIdleTimeoutMs ?? this.defaultIdleTimeoutMs
+    return this.defIdleTimeoutMs() ?? this.defaultIdleTimeoutMs
   }
 
   /**
@@ -113,20 +120,24 @@ export class IdleReleaseService {
   }
 
   /**
-   * Adopt a rewritten host-default idle window (the settings page's write).
+   * Adopt a rewritten host-default idle window (the settings page's write), and
+   * pick up an in-place edit of the agent's own window (`agent/clear-idle-timeout`).
    *
-   * Only the DEFAULT moves: an agent that names its own `idleTimeoutMs` keeps
-   * it (that promise is about the agent, not about the deployment), and a
-   * probe-only child keeps the short probe window.
+   * An agent that names its own `idleTimeoutMs` keeps it (that promise is
+   * about the agent, not about the deployment), and a probe-only child keeps
+   * the short probe window.
    *
-   * The timer is re-armed so the new window governs from NOW: an already armed
-   * timer still holds the old window, so a shortened window would not take
-   * effect until the old one elapsed.
+   * The timer is re-armed whenever the chat window actually moved, so the new
+   * window governs from NOW: an already armed timer still holds the old window,
+   * so a shortened window would not take effect until the old one elapsed. The
+   * comparison is against the ADOPTED window, not the previous default: a
+   * cleared per-agent window leaves the default untouched yet moves the window.
    */
   applyDefault(defaultIdleTimeoutMs: number): void {
-    if (this.defaultIdleTimeoutMs === defaultIdleTimeoutMs) return
     this.defaultIdleTimeoutMs = defaultIdleTimeoutMs
-    this.clear()
+    const window = this.idleTimeoutMs
+    if (window === this.adoptedIdleTimeoutMs) return
+    this.adoptedIdleTimeoutMs = window
     this.touch()
   }
 

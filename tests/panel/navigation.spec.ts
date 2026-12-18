@@ -236,6 +236,58 @@ describe('AcpSettingsSection navigation', () => {
     expect((textbox('空闲释放覆盖（毫秒）') as HTMLInputElement).value).toBe('900000')
   })
 
+  it('names the agents the slider cannot reach and lets one follow it without a save', async () => {
+    const fixture = await mountPanel({
+      agents: [{
+        id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'],
+        cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'], idleTimeoutMs: 1_800_000,
+      }],
+    })
+    // The agent form is already open on the override: the clear must reach it.
+    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await detail('高级')
+    expect(textbox('空闲释放覆盖（毫秒）').value).toBe('1800000')
+
+    await category('进程管理')
+    // Equal to the slider's 30 minutes and still listed: it does not FOLLOW
+    // the slider, so the next move would leave it behind.
+    expect(screen.getByText(/1 个智能体使用自己的释放窗口，不跟随此处设置。/)).toBeDefined()
+    expect(screen.getByRole('heading', { name: '自带释放窗口的智能体' })).toBeDefined()
+    expect(screen.getAllByText('30 分钟', { selector: '.dwa-skills-agents .dwa-deadline-value' })).toHaveLength(1)
+    await click(screen.getByRole('button', { name: '让 CodeBuddy 跟随此处设置' }))
+    expect(payloads(fixture, 'agent/clear-idle-timeout')).toEqual([{ agentId: 'codebuddy' }])
+    // A lightweight write, never the save that closes the agent's live sessions.
+    expect(payloads(fixture, 'agent/save')).toEqual([])
+    await waitFor(() => { expect(screen.queryByRole('heading', { name: '自带释放窗口的智能体' })).toBeNull() })
+    expect(screen.queryByText(/使用自己的释放窗口/)).toBeNull()
+
+    // The open form follows the host, so a later full save cannot freeze the
+    // cleared window back into the definition.
+    await category('智能体')
+    expect(textbox('空闲释放覆盖（毫秒）').value).toBe('')
+  })
+
+  it('prints an own window that is not whole minutes in seconds, and "never" for 0', async () => {
+    await mountPanel({
+      agents: [
+        { id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'], cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'], idleTimeoutMs: 90_000 },
+        { id: 'pi', title: 'pi', command: 'pi-acp', args: [], cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'], idleTimeoutMs: 0 },
+      ],
+    })
+    await category('进程管理')
+    expect(screen.getByText(/2 个智能体使用自己的释放窗口/)).toBeDefined()
+    // Roster order (pi is listed before CodeBuddy).
+    expect(screen.getAllByText(/./, { selector: '.dwa-skills-agents .dwa-deadline-value' }).map(el => el.textContent))
+      .toEqual(['永不释放', '90 秒'])
+  })
+
+  it('says nothing about per-agent windows when every agent follows the slider', async () => {
+    await mountPanel()
+    await category('进程管理')
+    expect(screen.queryByText(/使用自己的释放窗口/)).toBeNull()
+    expect(screen.queryByRole('heading', { name: '自带释放窗口的智能体' })).toBeNull()
+  })
+
   it('reads the cache only for an expanded, active model page; navigation never probes', async () => {
     // An empty cache keeps duplicate reads observable.
     const fixture = await mountPanel({ catalogs: { codebuddy: null } })

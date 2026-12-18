@@ -93,7 +93,8 @@ export interface AgentForm {
   region?: AcpAuthRegion
 }
 
-function idleText(value: number | undefined): string {
+/** The override field's text for a stored window: `''` = no override (follow the global window). */
+export function idleText(value: number | undefined): string {
   return value === undefined ? '' : String(value)
 }
 

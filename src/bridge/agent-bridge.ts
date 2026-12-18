@@ -302,7 +302,7 @@ export class AgentBridge {
       ambientStaleMs: merged.ambientStaleMs,
       dispatchSilenceMs: silenceWindows.silenceMs,
       openToolCeilingMs: silenceWindows.openToolCeilingMs,
-    }, def.idleTimeoutMs)
+    }, () => def.idleTimeoutMs)
   }
 
   /**
@@ -325,15 +325,18 @@ export class AgentBridge {
   }
 
   /**
-   * Adopt a rewritten host-default idle window (the settings page's write).
+   * Adopt a rewritten host-default idle window (the settings page's write),
+   * and pick up an in-place edit of this agent's own `idleTimeoutMs` (the
+   * definition is shared, so `agent/clear-idle-timeout` lands here too).
    *
-   * Only the DEFAULT moves: an agent that names its own `idleTimeoutMs` keeps
-   * it (that promise is about the agent, not about the deployment), and a
-   * probe-only child keeps the short probe window.
+   * An agent that names its own `idleTimeoutMs` keeps it (that promise is
+   * about the agent, not about the deployment), and a probe-only child keeps
+   * the short probe window.
    *
-   * The timer is re-armed so the new window governs from NOW: an already
-   * armed timer still holds the old window, so a shortened window would not
-   * take effect until the old one elapsed.
+   * The timer is re-armed whenever the chat window actually moved, so the new
+   * window governs from NOW: an already armed timer still holds the old
+   * window, so a shortened window would not take effect until the old one
+   * elapsed.
    */
   applyIdleRelease(defaultIdleTimeoutMs: number): void {
     this.idle.applyDefault(defaultIdleTimeoutMs)

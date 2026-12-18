@@ -481,6 +481,11 @@ describe('dispatchRpc', () => {
     await expect(dispatchRpc(manager, 'agent/set-default-mode', { agentId: 'pi', defaultMode: 7 })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     await expect(dispatchRpc(manager, 'agent/set-default-mode', { agentId: 'pi', defaultMode: 'x'.repeat(129) })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     await expect(dispatchRpc(manager, 'agent/set-default-mode', { defaultMode: 'strict' })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    // Clearing an agent's own idle window rides the same surface; the only
+    // input is which agent, and a missing id is bad input, not a no-op.
+    await expect(dispatchRpc(manager, 'agent/clear-idle-timeout', { agentId: 'pi' })).resolves.toEqual({ ok: true, value: { done: true } })
+    expect(manager.calls).toContainEqual(['clearIdleTimeout', 'pi'])
+    await expect(dispatchRpc(manager, 'agent/clear-idle-timeout', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
   })
 
   it('routes the three auth endpoints through the auth surface and validates the payload first', async () => {

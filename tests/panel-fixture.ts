@@ -617,6 +617,11 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           else def.defaultMode = defaultMode
           return ok({ done: true })
         }
+        case 'agent/clear-idle-timeout': {
+          // The agent's own window goes away: the global window governs it.
+          delete definition((payload as { agentId: string }).agentId).idleTimeoutMs
+          return ok({ done: true })
+        }
         case 'ui/tag-halo': return ok({ halo })
         case 'ui/tag-halo-set':
           halo = structuredClone((payload as TagHaloSetPayload).halo)

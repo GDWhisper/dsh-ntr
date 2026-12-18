@@ -23,7 +23,7 @@ import { effectiveExposedModels } from '../../protocol.ts'
 import { AgentDetails } from './agent-details.tsx'
 import { AgentAvatar } from './agent-avatar.tsx'
 import type { AgentForm } from './form.ts'
-import { buildPayload, idleValid, initialForm, mcpTextValid, payloadEquals } from './form.ts'
+import { buildPayload, idleText, idleValid, initialForm, mcpTextValid, payloadEquals } from './form.ts'
 import { ModelCatalogBlock } from './model-catalog-block.tsx'
 import type { AgentTestOutcome } from './permission-mirror.tsx'
 import { buildAgentTestOutcome } from './permission-mirror.tsx'
@@ -229,6 +229,16 @@ export function AgentRow({
   useEffect(() => {
     setForm(prev => (prev.region === serverRegion ? prev : { ...prev, region: serverRegion }))
   }, [serverRegion])
+
+  // The idle-window override is edited here, but the Processes page can also
+  // CLEAR it in place (`agent/clear-idle-timeout`). Re-sync only when the stored
+  // value moves — like `exposed`, a background resync never clobbers a draft —
+  // or the stale override would read dirty and the next full save would
+  // freeze it back into the definition.
+  const serverIdleStr = idleText(detected.currentConfig?.idleTimeoutMs)
+  useEffect(() => {
+    setForm(prev => (prev.idleStr === serverIdleStr ? prev : { ...prev, idleStr: serverIdleStr }))
+  }, [serverIdleStr])
 
   const trimmedId = form.agentId.trim()
   const idValid = !newCustom || AGENT_ID_PATTERN.test(trimmedId)
