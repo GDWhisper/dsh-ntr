@@ -100,7 +100,7 @@
 - **禁止在 [`tsdown.config.mjs`](./tsdown.config.mjs) 取消 external**：`react`、`react-dom`、`react/jsx-runtime`、`@deepseek-ai/cordis`、`@deepseek-ai/dsh-client-ui-slots` 必须由运行时提供，打包进去会破坏 context。
 - **子进程环境按「同级 agent」处理**：默认继承完整宿主环境，再由 agent 自己的 `env` 按键覆盖（`src/impl.ts` · `childEnv`）。**严禁**重新引入隐式凭据过滤——依赖环境变量认证的 agent（如 pi 的自定义供应商）会静默丢掉整个供应商；将来要最小权限必须做成显式 per-agent 开关。
 - **模块纯度**：`src/protocol.ts` 是契约桶（只有再导出），契约本体按簇在 `src/protocol/`，两者都只准纯类型 / 纯常量 / 纯函数，**严禁**引入 Node 专属库、有副作用的运行时代码或 ACP SDK 运行时值；`src/impl.ts` 是纯逻辑桶（只有再导出），逻辑本体按簇在 `src/impl/`，两者都**严禁** Node 内置模块与 SDK，必须由 `tests/impl/` 覆盖；`src/client/` **严禁** Node 内置模块或 ACP SDK，通信只走 RPC / SSE。
-- **文件行数门禁**：`npm run check:size`（prepack 第一道）按**有效代码行**（剔除空行与纯注释行）计数——非基线文件 ≤1000 行；存量基线文件锁在 [file-size-baseline.json](./scripts/file-size-baseline.json)，超基线告警、超`基线 + 30` 行才硬阻断（缩到 ≤1000 即删条目），**严禁**新增条目或抬线；**严禁**删空行、删改注释或把多条语句/方法挤在同一行凑行数，超限必须将一段内聚职责拆出到独立模块；单文件超 500 有效行或单次会话净增 200 有效行，收尾须向用户报告。
+- **文件行数门禁**：`npm run check:size`（prepack 第一道，已接入 `.githooks/pre-commit`）按**有效代码行**（剔除空行与纯注释行）计数——非基线 `>850` 预警、`≤1000` 硬上限；存量基线锁在 [file-size-baseline.json](./scripts/file-size-baseline.json)，超基线告警、超`基线 + 30` 行硬阻断（缩到 ≤1000 即删条目），**严禁**新增条目或抬线。处于 `>850` 预警带的文件**修 bug 可原地改，新增功能须先写成独立模块、本文件只留接线**；一旦超限须**一次降回安全线**（非基线 ≤850、基线脱基线 ≤1000），**严禁**删空行、删改注释、调顺序、合并语句或拆 `<60` 行仅单处调用的碎片凑行数（审核直接打回）；找不到清晰内聚切口或连续 2 次仍卡住时**立即停手**汇报阻碍；单文件超 500 有效行或单次会话净增 200 有效行，收尾须向用户报告。
 
 ## 常见任务配方
 

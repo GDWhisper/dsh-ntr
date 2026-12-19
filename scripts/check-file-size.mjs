@@ -93,14 +93,14 @@ export function evaluateWorkspace(root = defaultRoot) {
       const locked = baseline[rel];
       if (locked === undefined) {
         if (lines > CAP) {
-          errors.push(`${rel}: ${lines} 有效代码行，超出上限 ${CAP}——请按职责拆分模块；严禁删空行、删注释或把多条语句合并到同一行凑行数`);
+          errors.push(`${rel}: ${lines} 有效代码行，超出硬上限 ${CAP}，距安全线 ${WARN_CAP} 差 ${lines - WARN_CAP} 行——严禁删空行、删改注释、调顺序、合并语句或拆出 <60 行仅单处调用的碎片凑行数；请一次性迁出一个完整内聚职责（或将新功能写成独立模块、本文件只留接线）；若无清晰切口或连续 2 次仍卡住，立即停手并说明阻碍`);
         } else if (lines > WARN_CAP) {
-          warnings.push(`${rel}: ${lines} 有效代码行，进入预警带（>${WARN_CAP}，硬上限 ${CAP}）——后续新增功能建议先拆出子模块`);
+          warnings.push(`${rel}: ${lines} 有效代码行，进入预警带（>${WARN_CAP}，硬上限 ${CAP}）——修 bug 可原地改，新增功能须先写成独立模块、本文件只留接线，严禁贴线凑数`);
         }
       } else if (lines > locked + SOFT_BUFFER) {
-        errors.push(`${rel}: ${lines} 有效代码行，超出基线 ${locked} + 缓冲 ${SOFT_BUFFER}（硬上限 ${locked + SOFT_BUFFER}）——请将一段内聚职责拆出到独立模块；严禁删空行、删注释或把多条语句合并到同一行凑行数`);
+        errors.push(`${rel}: ${lines} 有效代码行，超出基线 ${locked} + 缓冲 ${SOFT_BUFFER}（硬上限 ${locked + SOFT_BUFFER}），距非基线上限 ${CAP} 差 ${lines - CAP} 行（建议一次降到 ≤${WARN_CAP} 安全线）——严禁删空行、删改注释、调顺序、合并语句或拆出 <60 行仅单处调用的碎片凑行数；请一次性迁出一个完整内聚职责；若无清晰切口或连续 2 次仍卡住，立即停手并说明阻碍`);
       } else if (lines > locked) {
-        warnings.push(`${rel}: ${lines} 有效代码行，已超出基线 ${locked}（占用缓冲 ${lines - locked}/${SOFT_BUFFER}）——允许少量必要接线，禁止继续膨胀或压缩排版凑行数；后续新增逻辑请拆出子模块`);
+        warnings.push(`${rel}: ${lines} 有效代码行，已超出基线 ${locked}（占用缓冲 ${lines - locked}/${SOFT_BUFFER}）——允许少量必要接线，禁止继续膨胀或压行凑数；新增功能须先写成独立模块`);
       } else if (lines <= CAP) {
         warnings.push(`${rel}: 有效代码行已降到 ${lines}（≤${CAP}），从基线删除该条目`);
       }
