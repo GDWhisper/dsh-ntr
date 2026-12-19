@@ -23,6 +23,8 @@ export interface PendingPermission {
   sessionId: string
   /** DSH chat session id; absent for `/acp` RPC-only sessions (settings-only ask). */
   dshSessionId?: string
+  /** Configured program key (`configuredProgramKey(def.command)`); absent on older hosts. */
+  program?: string
   toolName: string
   reason?: string
   options: PermissionOptionView[]
@@ -66,6 +68,7 @@ export function pendingPermissionFrom(
     requestId: event.requestId,
     sessionId: event.sessionId,
     ...(event.dshSessionId === undefined ? {} : { dshSessionId: event.dshSessionId }),
+    ...(event.program === undefined ? {} : { program: event.program }),
     toolName: event.toolName,
     ...(event.reason === undefined ? {} : { reason: event.reason }),
     options: event.options,

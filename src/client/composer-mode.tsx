@@ -27,6 +27,7 @@ import {
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { AcpSessionHook } from './acp-ui.tsx'
 import { AcpMenu } from './acp-menu.tsx'
+import { configChoiceText, programKeyForAgent } from './agent-label-text.ts'
 import { effectiveDefault } from './route-reasoning.ts'
 import { NativeSelectTrigger } from './native-select.tsx'
 import type { AcpStore } from './store.ts'
@@ -238,7 +239,14 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
     shownDefault,
   )
   const currentMode = modes.find(mode => mode.id === current)
-  const label = currentMode?.name ?? currentMode?.id ?? current
+  const program = programKeyForAgent(ui.agents, agentId)
+  const rawLabel = currentMode?.name ?? currentMode?.id ?? current
+  const label = currentMode === undefined
+    ? rawLabel
+    : configChoiceText(acp, program, 'mode', {
+      id: currentMode.id,
+      name: currentMode.name ?? currentMode.id,
+    }).name
   const title = agentModeTitle(agentId, acp)
 
   return (
@@ -247,7 +255,7 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
         kind="permission"
         selector="mode"
         label={label}
-        icon={<ModeIcon modeId={currentMode?.id ?? current} modeName={label} />}
+        icon={<ModeIcon modeId={currentMode?.id ?? current} modeName={rawLabel} />}
         ariaLabel={acp.label(`agent 模式：${label}`, `agent mode: ${label}`)}
         title={title}
         open={open}
@@ -263,12 +271,20 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
             title: acp.label('agent 模式', 'agent mode'),
             sections: [{
               id: 'mode',
-              items: modes.map(mode => ({
-                id: mode.id,
-                label: mode.name ?? mode.id,
-                icon: <ModeIcon modeId={mode.id} modeName={mode.name} />,
-                active: mode.id === current,
-              })),
+              items: modes.map(mode => {
+                const text = configChoiceText(acp, program, 'mode', {
+                  id: mode.id,
+                  name: mode.name ?? mode.id,
+                  ...(mode.description == null || mode.description === '' ? {} : { description: mode.description }),
+                })
+                return {
+                  id: mode.id,
+                  label: text.name,
+                  ...(text.description === undefined ? {} : { detail: text.description }),
+                  icon: <ModeIcon modeId={mode.id} modeName={mode.name} />,
+                  active: mode.id === current,
+                }
+              }),
             }],
           }}
           anchor={anchor}

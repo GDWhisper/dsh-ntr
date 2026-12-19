@@ -8,6 +8,7 @@ import type { AcpStore, PendingPermission, UiState } from '../store.ts'
 import type { Translate } from '../acp-view.tsx'
 import { ElicitationAskCard } from '../elicitation-dock.tsx'
 import { useDeadlineClock } from '../pending-dock.tsx'
+import { permissionOptionLabel } from '../agent-label-text.ts'
 import { PermissionOptionWarnings, questionExpiryLabel } from '../permission-dock.tsx'
 import {
   draftAnswered,
@@ -264,18 +265,21 @@ export function PermissionMirrorCard(props: { acp: AcpStore; ui: UiState }) {
             {permission.questions === undefined
               ? (
                   <>
-                    {permission.options.map(option => (
-                      <button
-                        key={option.optionId}
-                        type="button"
-                        className="dwa-btn"
-                        style={question ? { textAlign: 'left' } : undefined}
-                        title={option.warning === undefined ? option.name : `${option.name}\n${option.warning}`}
-                        onClick={() => { void acp.respondPermission(permission.requestId, option.optionId).catch(() => undefined) }}
-                      >
-                        {option.name}
-                      </button>
-                    ))}
+                    {permission.options.map(option => {
+                      const name = permissionOptionLabel(acp, permission.program, option, permission.askKind)
+                      return (
+                        <button
+                          key={option.optionId}
+                          type="button"
+                          className="dwa-btn"
+                          style={question ? { textAlign: 'left' } : undefined}
+                          title={option.warning === undefined ? name : `${name}\n${option.warning}`}
+                          onClick={() => { void acp.respondPermission(permission.requestId, option.optionId).catch(() => undefined) }}
+                        >
+                          {name}
+                        </button>
+                      )
+                    })}
                     <button
                       type="button"
                       className="dwa-btn dwa-btn-quiet"
@@ -289,7 +293,7 @@ export function PermissionMirrorCard(props: { acp: AcpStore; ui: UiState }) {
               // A structured question's choices are NOT its approval options
               // (`allow_always` / `allow` / `reject`), so it needs a real form.
               : <MirrorQuestionForm acp={acp} permission={permission} />}
-            <PermissionOptionWarnings options={permission.options} />
+            <PermissionOptionWarnings options={permission.options} acp={acp} program={permission.program} askKind={permission.askKind} />
             {expiry !== undefined && (
               <div className="dwa-hint" style={{ fontSize: 11 }}>{expiry}</div>
             )}

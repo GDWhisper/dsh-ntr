@@ -75,6 +75,7 @@ import type {
 } from './acp-ui.tsx'
 import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView, DetectedAgentInfo } from '../protocol.ts'
 import { displayedChoice, effectiveDefault, reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
+import { configChoiceText, configOptionLabel, programKeyForAgent } from './agent-label-text.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
 import { AgentIcon } from './agent-icon.tsx'
@@ -452,8 +453,13 @@ export function agentBaseChip(
 }
 
 /** The effort VALUE the native trigger shows beside the model (not the chip label). */
-export function effortValue(route: RouteInfo, acp: AcpChatInjected['acp']): string {
-  if (route.effectiveEffort !== undefined) return route.effortLabel ?? route.effectiveEffort
+export function effortValue(route: RouteInfo, acp: AcpChatInjected['acp'], program?: string): string {
+  if (route.effectiveEffort !== undefined) {
+    return configChoiceText(acp, program, 'thought_level', {
+      id: route.effectiveEffort,
+      name: route.effortLabel ?? route.effectiveEffort,
+    }).name
+  }
   if (route.thoughtUnknown !== undefined) return acp.label('默认', 'default')
   return route.effortLabel ?? acp.label('默认', 'default')
 }
@@ -501,11 +507,12 @@ export function selectorView(input: SelectorViewInput): {
   const showModel = agentListed && routed && route.modelLabel !== undefined
   const showThought = agentListed && routed && (route.efforts.length > 0 || route.thoughtUnknown !== undefined)
   const showAdvanced = agentListed && routed && extras.length > 0
+  const program = programKeyForAgent(agents, route.agentId)
   const agentBase = agentBaseChip(route, routed, acp, agents.length === 0)
-  const thought = thoughtChip(route, acp)
-  const effort = effortValue(route, acp)
+  const thought = thoughtChip(route, acp, program)
+  const effort = effortValue(route, acp, program)
   const modelTitle = acp.label('agent 自己的模型目录', "the agent's own model directory")
-  const advancedNames = extras.map(option => option.name)
+  const advancedNames = extras.map(option => configOptionLabel(acp, program, option.configId, option.name))
   const advancedTitle = acp.label(
     `agent 的额外配置项：${advancedNames.join('、')}`,
     `extra agent config options: ${advancedNames.join(', ')}`,
@@ -1017,7 +1024,9 @@ function modelSection(context: MenuContext): AcpMenuSection | undefined {
 
 /** The advanced base's sections: one per extra config option (ids carry `config:`). */
 function advancedSections(context: MenuContext): AcpMenuSection[] {
+  const program = programKeyForAgent(context.agents, context.route.agentId)
   return advancedOptions(context.catalog, context.choice).map(option => {
+    const optionName = configOptionLabel(context.acp, program, option.configId, option.name)
     if (option.kind === 'boolean') {
       // A toggle is ONE checkbox row, not an On/Off pair: the row's check is
       // the current value and the pick sends the OPPOSITE, which `onPick`
@@ -1025,18 +1034,21 @@ function advancedSections(context: MenuContext): AcpMenuSection[] {
       const checked = option.value === 'true'
       return {
         id: `config:${option.configId}`,
-        items: [{ id: checked ? 'false' : 'true', label: option.name, active: checked, checkbox: true }],
+        items: [{ id: checked ? 'false' : 'true', label: optionName, active: checked, checkbox: true }],
       }
     }
     return {
       id: `config:${option.configId}`,
-      title: option.name,
-      items: option.choices.map(choice => ({
-        id: choice.id,
-        label: choice.name,
-        ...(choice.description === undefined ? {} : { detail: choice.description }),
-        active: choice.id === option.value,
-      })),
+      title: optionName,
+      items: option.choices.map(choice => {
+        const text = configChoiceText(context.acp, program, option.configId, choice)
+        return {
+          id: choice.id,
+          label: text.name,
+          ...(text.description === undefined ? {} : { detail: text.description }),
+          active: choice.id === option.value,
+        }
+      }),
     }
   })
 }
@@ -1090,7 +1102,8 @@ export function menuFor(kind: AcpMenuKind, context: MenuContext): {
   }
 
   if (kind === 'thought') {
-    const section = thoughtSection(route, acp, { probing: context.probing, error: context.error })
+    const program = programKeyForAgent(context.agents, route.agentId)
+    const section = thoughtSection(route, acp, { probing: context.probing, error: context.error }, program)
     return { title: section.title ?? acp.label('思考等级', 'Thought level'), note: section.note, sections: [{ ...section, title: undefined, note: undefined }], ...errorField }
   }
 

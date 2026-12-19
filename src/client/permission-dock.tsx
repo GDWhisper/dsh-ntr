@@ -12,9 +12,9 @@
  * conversation shows this card if and only if it actually has an ask.
  *
  * The ask's description and options are the agent's own: buttons appear in the
- * agent's order with the agent's names (including "Always Allow"), and
- * `kind` is not rendered. A separate cancel button answers with no option,
- * which the host forwards as `cancelled`. No Enter/Escape handlers: the
+ * agent's order (`kind` is not rendered), using per-program display labels from
+ * `agent-label-text.ts` when mapped and verbatim vendor names otherwise. A
+ * separate cancel button answers with no option, which the host forwards as `cancelled`. No Enter/Escape handlers: the
  * composer owns its keyboard, and these are ordinary focusable buttons.
  *
  * Multiple asks stack in ARRIVAL order, oldest first: the question ignored
@@ -25,11 +25,12 @@
 
 import { useState } from 'react'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
+import { permissionOptionLabel, type LabelSource } from './agent-label-text.ts'
 import { DeadlineBadge, PendingDockShell, useDeadlineClock } from './pending-dock.tsx'
 import { PermissionQuestionCard } from './permission-question-card.tsx'
 import { permissionsForSession } from './store.ts'
 import type { AcpStore, PendingPermission } from './store.ts'
-import type { PermissionOptionView } from '../protocol.ts'
+import type { PermissionAskKind, PermissionOptionView } from '../protocol.ts'
 
 export interface PermissionDockProps {
   /** Injected face: the store plus the chat session id this dock belongs to. */
@@ -48,17 +49,26 @@ export function questionExpiryLabel(acp: AcpStore, permission: PendingPermission
   return acp.label('到期将取消，不会替你作答', 'On expiry the question is cancelled — nothing is chosen for you')
 }
 
-export function PermissionOptionWarnings({ options }: { options: readonly PermissionOptionView[] }) {
+export function PermissionOptionWarnings(props: {
+  options: readonly PermissionOptionView[]
+  acp?: LabelSource
+  program?: string
+  askKind?: PermissionAskKind
+}) {
+  const { options, acp, program, askKind } = props
   const warned = options.filter(option => option.warning !== undefined && option.warning !== '')
   if (warned.length === 0) return null
   return (
     <div className="ntr-permission-warnings">
-      {warned.map(option => (
-        <div key={option.optionId} className="ntr-permission-warning">
-          <span className="ntr-permission-warning-option">{option.name}: </span>
-          <span>{option.warning}</span>
-        </div>
-      ))}
+      {warned.map(option => {
+        const name = acp === undefined ? option.name : permissionOptionLabel(acp, program, option, askKind)
+        return (
+          <div key={option.optionId} className="ntr-permission-warning">
+            <span className="ntr-permission-warning-option">{name}: </span>
+            <span>{option.warning}</span>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -127,18 +137,21 @@ function PermissionAskCard(props: { acp: AcpStore; permission: PendingPermission
         <DeadlineBadge acp={acp} deadlineAt={permission.deadlineAt} now={now} mode={badgeMode} />
       </div>
       <div className={`ntr-permission-actions${question ? ' is-question' : ''}`}>
-        {permission.options.map(option => (
-          <button
-            key={option.optionId}
-            type="button"
-            className="ntr-permission-option"
-            disabled={busy}
-            title={option.warning === undefined ? option.name : `${option.name}\n${option.warning}`}
-            onClick={() => { respond(option.optionId) }}
-          >
-            {option.name}
-          </button>
-        ))}
+        {permission.options.map(option => {
+          const name = permissionOptionLabel(acp, permission.program, option, permission.askKind)
+          return (
+            <button
+              key={option.optionId}
+              type="button"
+              className="ntr-permission-option"
+              disabled={busy}
+              title={option.warning === undefined ? name : `${name}\n${option.warning}`}
+              onClick={() => { respond(option.optionId) }}
+            >
+              {name}
+            </button>
+          )
+        })}
         <button
           type="button"
           className="ntr-permission-cancel"
@@ -151,7 +164,7 @@ function PermissionAskCard(props: { acp: AcpStore; permission: PendingPermission
           {acp.label('取消', 'Cancel')}
         </button>
       </div>
-      <PermissionOptionWarnings options={permission.options} />
+      <PermissionOptionWarnings options={permission.options} acp={acp} program={permission.program} askKind={permission.askKind} />
       {expiry !== undefined && (
         <div className="ntr-permission-expiry">{expiry}</div>
       )}

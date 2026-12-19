@@ -14,6 +14,7 @@
  * records the answer under that model.
  */
 import type { AcpChatInjected, AcpMenuItem, AcpMenuSection } from './acp-ui.tsx'
+import { configChoiceText } from './agent-label-text.ts'
 
 /**
  * The fetch row's id. Safe as a sentinel while the card renders it ONLY for an
@@ -38,7 +39,17 @@ export interface ThoughtProbe {
 }
 
 /** The chip's words: the level in force when there is one, else the unknown/default state. */
-export function thoughtChip(route: ThoughtRoute, acp: AcpChatInjected['acp']): { label: string; title: string } {
+export function thoughtChip(
+  route: ThoughtRoute,
+  acp: AcpChatInjected['acp'],
+  program?: string,
+): { label: string; title: string } {
+  const effortLabel = route.effectiveEffort === undefined
+    ? route.effortLabel
+    : configChoiceText(acp, program, 'thought_level', {
+      id: route.effectiveEffort,
+      name: route.effortLabel ?? route.effectiveEffort,
+    }).name
   // A level actually IN FORCE outranks the "list unknown" state: unknown is a
   // statement about the level LIST, not about the value this conversation is
   // running. Testing `thoughtUnknown` first printed 默认 while the card had no
@@ -46,7 +57,7 @@ export function thoughtChip(route: ThoughtRoute, acp: AcpChatInjected['acp']): {
   // read as if that level had been lost on every render.
   if (route.effectiveEffort !== undefined) {
     return {
-      label: `${acp.label('思考', 'think')} · ${route.effortLabel ?? route.effectiveEffort}`,
+      label: `${acp.label('思考', 'think')} · ${effortLabel ?? route.effectiveEffort}`,
       title: route.thoughtUnknown === undefined
         ? acp.label('思考等级（agent 的 thought_level）', "Thought level (the agent's thought_level)")
         : acp.label(
@@ -65,7 +76,7 @@ export function thoughtChip(route: ThoughtRoute, acp: AcpChatInjected['acp']): {
     }
   }
   return {
-    label: `${acp.label('思考', 'think')} · ${route.effortLabel ?? acp.label('默认', 'default')}`,
+    label: `${acp.label('思考', 'think')} · ${effortLabel ?? acp.label('默认', 'default')}`,
     title: acp.label('思考等级（agent 的 thought_level）', "Thought level (the agent's thought_level)"),
   }
 }
@@ -75,6 +86,7 @@ export function thoughtSection(
   route: ThoughtRoute,
   acp: AcpChatInjected['acp'],
   probe?: ThoughtProbe,
+  program?: string,
 ): AcpMenuSection {
   // The model's own default is selectable in BOTH states — "unknown levels" is
   // not "no default". The id keeps its historical sentinel name on purpose: it
@@ -96,7 +108,14 @@ export function thoughtSection(
     // when no name is known — that is still more honest than silence.
     const inForce = route.effectiveEffort === undefined
       ? []
-      : [{ id: route.effectiveEffort, label: route.effortLabel ?? route.effectiveEffort, active: true }]
+      : [{
+        id: route.effectiveEffort,
+        label: configChoiceText(acp, program, 'thought_level', {
+          id: route.effectiveEffort,
+          name: route.effortLabel ?? route.effectiveEffort,
+        }).name,
+        active: true,
+      }]
     return {
       id: 'thought',
       // One sentence (§33): the mechanism lives in the module header.
@@ -121,10 +140,11 @@ export function thoughtSection(
   }
   const items: AcpMenuItem[] = [defaultRow]
   for (const level of route.efforts) {
+    const text = configChoiceText(acp, program, 'thought_level', level)
     items.push({
       id: level.id,
-      label: level.name,
-      ...level.description === undefined ? {} : { detail: level.description },
+      label: text.name,
+      ...text.description === undefined ? {} : { detail: text.description },
       active: level.id === route.effectiveEffort,
     })
   }

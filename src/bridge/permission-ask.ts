@@ -21,6 +21,7 @@
 import type { PermissionOption } from '@agentclientprotocol/sdk'
 import type { PendingPermissionFields } from '../impl.ts'
 import { permissionOptionWarning, pickCodebuddyDefault, pickQuestionDefault } from '../impl.ts'
+import { configuredProgramKey } from '../protocol.ts'
 import type {
   AcpAgentDef, PermissionOptionView, PermissionQuestionView, PermissionTimeoutMode, QuestionTimeoutMode,
 } from '../protocol.ts'
@@ -60,6 +61,7 @@ export interface PermissionAskBuild {
 /** Build one ask's view. PURE: same input, same frame, always. */
 export function buildPermissionAsk(input: PermissionAskBuildInput): PermissionAskBuild {
   const { def, toolCall, options, mode, timeoutMs, questionTimeoutMode, dshSessionId, now } = input
+  const program = configuredProgramKey(def.command)
   const askKind = questionAskKindOf(def, toolCall)
   const question = askKind === 'question'
   // A CodeBuddy question keeps its choices OUTSIDE the approval options, so the
@@ -94,6 +96,7 @@ export function buildPermissionAsk(input: PermissionAskBuildInput): PermissionAs
     ...(deadlineAt === undefined ? {} : { deadlineAt }),
     view: {
       ...(dshSessionId === undefined ? {} : { dshSessionId }),
+      ...(program === '' ? {} : { program }),
       // Kept whole for the reconnect replay: a client that connects after the
       // ask was broadcast must be re-shown the very card it has to answer.
       toolCall,

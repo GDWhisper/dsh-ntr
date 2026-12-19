@@ -182,6 +182,8 @@ export type AcpEvent =
       sessionId: string
       /** DSH chat session id; absent for `/acp` RPC-only sessions. */
       dshSessionId?: string
+      /** Configured program key (`configuredProgramKey(def.command)`); absent on older hosts. */
+      program?: string
       /** Raw ACP `ToolCallUpdate` the agent sent — never summarized away. */
       toolCall: unknown
       /** Host-derived human name (`permissionToolName`, `_meta` fallback included). */

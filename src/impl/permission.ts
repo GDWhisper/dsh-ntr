@@ -158,6 +158,8 @@ export function permissionToolPaths(toolCall: unknown): string[] {
 export interface PendingPermissionFields {
   /** DSH chat session id; absent for `/acp` RPC-only sessions. */
   dshSessionId?: string
+  /** Configured program key (`configuredProgramKey(def.command)`); absent on older hosts. */
+  program?: string
   toolCall: unknown
   /** Host-derived human name (`permissionToolName`). */
   toolName: string
@@ -203,6 +205,7 @@ export function permissionRequestFrame(view: PendingPermissionView): AcpEvent {
     requestId: view.requestId,
     sessionId: view.sessionId,
     ...(view.dshSessionId === undefined ? {} : { dshSessionId: view.dshSessionId }),
+    ...(view.program === undefined ? {} : { program: view.program }),
     toolCall: view.toolCall,
     toolName: view.toolName,
     ...(view.reason === undefined ? {} : { reason: view.reason }),
