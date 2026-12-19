@@ -1,6 +1,6 @@
 # 巨型文件拆分计划（第二轮：三件套 / 设置页 / 协议覆盖 / UI 面）
 
-**状态**：**P0 / P1 / P2 / P3a 已完成，P3b 第一至第三批（leaf 服务 / save-banners + agent-admin / chat-choice + chat-sessions）已完成，P3b 的 `connection` 实测触发停止条件、留在门面（见 §6 记录），P4 已完成（组件簇 + 测试镜像），P5 第一批（`turn-stream.ts`）与第二批（`agent-bridge.ts`，1057 有效行、基线已收紧到实测，见 §8 停止说明）已完成；P5 第三批（`tests/mock-agent.mjs`）已完成（994 有效行，基线条目已删）；P6 未开始**。承接 [bridge-split.md](./archive/bridge-split.md)（第一轮，已完成）的纪律与模式。
+**状态**：**已完成基线清零（仅余冻结的 `tests/update.spec.ts`）**。P0–P5 已完成；后续补拆已将 `src/bridge/manager.ts`、`src/bridge/agent-bridge.ts`、`src/client/store.ts`、`tests/acp-view.spec.ts` 全部压到 ≤1000 有效行并删除基线条目，同时为 `tests/mock-agent.mjs`、`tests/advisor-service.spec.ts`、`tests/advisor-control.spec.tsx` 腾出余量（见 §9 补记）。P6 原清单中的 `src/client/index.tsx` 与 `src/client/session-controls.tsx` 实测远低于上限，已移出拆分范围；`src/client/acp-ui.tsx`（仅 `STYLE`）与接近上限的 `src/bridge/advisor-service.ts`、`src/client/advisor-popover.tsx` 列为按需预防观察项。承接 [bridge-split.md](./archive/bridge-split.md)（第一轮，已完成）的纪律与模式。
 **一句话**：把行数基线里**仍在增长**的存量文件按领域簇拆到 ≤1000 行并删除基线条目；功能面已封闭的文件继续锁着不动。
 
 > 写作约定：代码位置一律用「文件 + 符号名」，不写行号。**本文不锁定任何文件的当前行数**——正式执行前代码仍会变动，行数与符号清单在每个子步开工时以 HEAD 实测重新核对；本文锁定的只有「领域簇划分、归属、顺序、停止条件」。索引登记进 [docs/README.md](../README.md)，待办登记进 [docs/todo.md](../todo.md)。
@@ -159,7 +159,7 @@ impl 几乎全是纯函数 + 小类 + 一个自由函数分发器，按领域机
 - 浏览器侧本类私有的时序状态：`openTurns`、`lastSeq`、`acpSessionOwners`、`burstStats`、`pendingUpdates`、`updateFlushArmed`、`activeSessionId` 与 `blocks` 的**就地 push + `trimBlocks`**；
 - 纯函数：`withSessionUsage` / `withSessionModes`（`flushUpdates` 与 `applyEvent` 的 `session/meta` 共用，任一方向搬走都要新造导出面）。
 
-把这一簇抽成服务，要么把这 20+ 项全塞进一个 Host（越过停止条件），要么把 `lastSeq` / `openTurns` / `acpSessionOwners` / `pendingUpdates` 一起搬家——那四份状态正是 `session/reset`、`session/closed`、`turn/start`、`turn/end` 与折帧互相校验的依据，搬走等于重写事件顺序（约束 23 / 29 的逐字语义），与本轮「纯移动、行为零变化」冲突。故本簇**不拆**，`src/client/store.ts` 保持 1597 行（基线锁在那里）。将来要拆只有两条路：把「一个回合的时序状态」整体下沉成独立的 `TurnLedger` 值对象（连同 `turn/start` / `turn/end` / `session/reset` 一起走），或者承认 `applyEvent` 是这个门面的固有职责、只拆 `flushUpdates` 一族（约 100 行，需新造 `mutate(patch, blocksChanged)`、`ownerOf`、`nextSeq` / `setSeq`、`foldDetail` 四个回调，且 `withSessionUsage` 转为簇内导出）；两条都不在本轮范围内。
+把这一簇抽成服务，要么把这 20+ 项全塞进一个 Host（越过停止条件），要么把 `lastSeq` / `openTurns` / `acpSessionOwners` / `pendingUpdates` 一起搬家——那四份状态正是 `session/reset`、`session/closed`、`turn/start`、`turn/end` 与折帧互相校验的依据，搬走等于重写事件顺序（约束 23 / 29 的逐字语义），与本轮「纯移动、行为零变化」冲突。故本簇**不拆**。后续压回 ≤1000 有效行并未改动 `applyEvent` / `foldEvent` 主干（见 §9 补记）：`AcpStreamClient` 已在 `src/client/store/stream-client.ts`，`withSessionUsage` / `withSessionModes` 已在 `src/client/store/blocks.ts`，本节原记「1597 行」是切有效行门禁前的总行数。
 
 ## 7. P4：`src/client/panel.tsx` → `src/client/panel/` + `tests/panel.spec.ts` → `tests/panel/`
 
@@ -226,12 +226,21 @@ impl 几乎全是纯函数 + 小类 + 一个自由函数分发器，按领域机
 
 入口文件保留 `app` 的请求接线与整段 `session/prompt` 场景脚本（约 1000 行）：把它再拆成 `scenarios.mjs` 需要把场景脚本对共享状态与 20+ 局部变量的闭包改成显式参数，风险高而收益只是行数，故本批止步于此（`check:size` 已 ≤1000、条目已删）。验证：`tests/bridge/` 全量真实子进程跑通，44 + 61 例定向复跑；`node --check` 两个新文件通过。
 
-## 9. P6：UI 面（顺带拆，不急）
+## 9. P6 复评与补拆落地记录
 
-- **`acp-ui.tsx`**：手拷贝纯函数（`splitAcpModelId` / `buildAcpModelId` / `isAbsolutePathLike` / `tokenizeCommandLine` / `splitCommandLine` / `quoteCommandToken` / `formatCommandLine`）→ `hand-copy.ts`（等价测试保持绿，约束 24）；preset 判定（`rowAgentPreset` / `stagedSessionOf` / `stagedIsAcpMode` / `acpModeFromPresetEvent`）→ `preset.ts`；菜单状态与 `AcpMenu` / `placeMenu` → `menu.tsx`；`AcpChip` / `AcpShatterParts` → `chip.tsx`；设置 / 子代理详情对话框状态 → `dialogs.ts`；`STYLE` / `ensureAcpStyle` → `styles.ts`。
-- **`index.tsx`**：入口 `apply` 保留；槽位注册按域分组迁移（settings / shell.overlay / input.dock / assistant-actions 各为一组），座位 claim 编排（`syncAcpMode` 与 `createModelSeatClaim` 接线）单独成模块。**风险**：`slots/changed` 同步重入与 claim 装撤时序的注释语义逐字保留（约束 18 / 20）。
-- **`session-controls.tsx`**：纯函数（`agentBaseChip` / `describeRoute` / `menuFor` / `advancedOptions` / `agentTag*` / `lockedAgentOf` 等）→ `controls-model.ts`；组件（`AcpComposerAgentTag` / `AcpSessionControls` / `AcpSessionMenu`）留主体或按组件再分。
-- **`tests/acp-view.spec.ts`**：按被测符号的新归属迁移——组件 / 模块专属用例就近（测试约定），浏览器共享纯逻辑留 `acp-view.spec.ts`；describe 标题与用例数不变。
+按 HEAD 有效行门禁重评后，原 P6 清单已大幅收缩，拆分重心转为解除基线软缓冲告警与零余量测试文件阻塞：
+
+- **跳过**：`src/client/index.tsx`（587 有效行，余量充足，拆门禁有 `slots/changed` 重入风险）、`src/client/session-controls.tsx`（597 有效行，余量充足）、`tests/update.spec.ts`（1166 有效行，长期冻结，继续保留基线）。
+- **已落地（核心门禁解除，基线条目全部删除）**：
+  - `src/bridge/manager.ts`（1312 → 865 有效行）：服务装配下沉至 `src/bridge/manager-wiring.ts`（`wireManagerServices`，9 回调，保留构造顺序、延迟捕获与 `activeTurnViews`/`stopAgent`/`probeAgentModels` 的门面动态派发语义）；`streamPrompt` 前置路由/附件上下文/本地响应与 `.then`/`.catch` 结算器抽入 `src/bridge/manager-prompt-helpers.ts`（2 回调）；门面保留 `bridges`/`bridgeScopes`/`turnStreams` getter、`defsMap` 与 `streamPrompt` 主干生成器，无反向导入。
+  - `src/bridge/agent-bridge.ts`（1085 → 944 有效行）：`buildInitializeParams`、`buildAgentView`、`mapSessionModes`、`buildNewLiveSession`、`runProbeConfigOptions`、`validateForkTarget`、`runForkSession`、`buildAcpClient`、`raceStartupTimeout`、`resetSessionForResume` 迁入 `src/bridge/bridge-session-ops.ts`（各 Host 均 4 回调，无反向导入）；约束 10/11/12/23/29 守卫簇与约束 32 四处 `mcpServersForSession` 调用点原样保留。
+  - `src/client/store.ts`（1087 → 928 有效行）：`createInitialUiState` 迁入 `src/client/store/state.ts`；`foldEvent` 纯辅助（`upsertById`/`replaceById`/`hmrDelayBanner`/`sessionReleasedLog`/`nextBurstStats`）拆入 `src/client/store/event-helpers.ts`（0 回调）；面板动作拆入 `src/client/store/panel-actions.ts`（`PanelActionsService`，6 回调）；`applyEvent`/`foldEvent`/`noteChatRowFrame`/`flushUpdates` 主干与导出面不变，无反向导入。
+- **已落地（零余量与 P6 测试/mock 文件）**：
+  - `tests/mock-agent.mjs`（1000 → 727 有效行）：`DISPATCH` 分支原样迁入 `tests/mock-agent/dispatch.mjs`（`runDispatchScenario`）。
+  - `tests/advisor-service.spec.ts`（1000 有效行）拆为 `tests/advisor-service/{harness.ts,review-loop.spec.ts,modes-and-config.spec.ts}`（8 个 describe、43 例不变）。
+  - `tests/advisor-control.spec.tsx`（992 有效行）拆为 `tests/advisor-control/{card.spec.tsx,model-pane.spec.tsx,overrides.spec.tsx}`（27 例与 describe 标题不变）。
+  - `tests/acp-view.spec.ts`（1183 → 749 有效行，基线条目已删）：composer picker 两簇迁入 `tests/acp-composer-picker.spec.ts`，子代理视图与面板助手两簇迁入 `tests/acp-subagent-view.spec.ts`（115 例总数不变）；`NTR message-actions stylesheet (acp-ui.tsx STYLE)` 留原文件。
+- **按需预防观察项（未开始）**：`src/client/acp-ui.tsx`（922 有效行，若再增长只需单拆 `STYLE` 并同步更新 3 个测试文件共 4 处 `readFileSync` CSS 断言）、`src/bridge/advisor-service.ts`（972 有效行）、`src/client/advisor-popover.tsx`（970 有效行）。
 
 ## 10. 通用验收（每个子步）
 
