@@ -2,6 +2,41 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.1] - 2026-12-19
+
+这一版补齐了 DSH 0.3.0 的剩余适配，让 CodeBuddy 的权限与配置文案跟随界面语言，并把顾问的审阅提示收回到所属会话。
+
+### 改进
+
+- **ui**：插件管理器里显示三环彩虹图标和显示名「DSH NTR」；包名与插件 id 不变。([5453a26](https://github.com/GDWhisper/dsh-ntr/commit/5453a26))
+- **acp**：CodeBuddy 的审批选项、权限卡片、模式与配置项标签会按 DSH 界面语言显示对应文案，未知程序仍保留原始文本；模式菜单里也会显示每个模式的说明。([58c7332](https://github.com/GDWhisper/dsh-ntr/commit/58c7332)) ([#49](https://github.com/GDWhisper/dsh-ntr/issues/49))
+- **advisor**：顾问审阅进行中时，页头的顾问入口会亮起一圈流动光晕，审阅结束即停；开启「减少动态效果」时只显示静态边框。([530e7d7](https://github.com/GDWhisper/dsh-ntr/commit/530e7d7))
+
+### 修复
+
+- **acp**：宿主 MCP 同步会读取 DSH 0.3.0 的 `dsh-mcp-manager/server` 挂载行，并把需要宿主 OAuth 授权的服务器标为不可同步，不再把无法使用的服务器传给 ACP agent。([1c25f15](https://github.com/GDWhisper/dsh-ntr/commit/1c25f15))
+- **acp**：消息操作按钮的隐藏与探测覆盖宿主全部 8 种界面语言，日语、西班牙语等界面下不会再露出宿主自带的分支与点赞按钮。([1c25f15](https://github.com/GDWhisper/dsh-ntr/commit/1c25f15))
+- **advisor**：审阅进行中的提示卡只出现在发起审阅的会话右上角，不再跟着切到其他会话或主面板；同时进行的多个审阅互不干扰。([74baa23](https://github.com/GDWhisper/dsh-ntr/commit/74baa23))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.0...v0.8.1
+
+---
+
+
+This patch finishes the DSH 0.3.0 compatibility work: CodeBuddy's permission and config labels follow the UI language, and advisor review cues stay with the conversation that owns them.
+
+### Improved
+
+- **ui**: the plugin manager now shows the triple-ring rainbow icon and the display name "DSH NTR"; the package name and plugin ids are unchanged. ([5453a26](https://github.com/GDWhisper/dsh-ntr/commit/5453a26))
+- **acp**: CodeBuddy permission options, permission cards, mode and config labels now follow the DSH UI language; unknown programs keep the original text, and mode descriptions appear in the mode menu. ([58c7332](https://github.com/GDWhisper/dsh-ntr/commit/58c7332)) ([#49](https://github.com/GDWhisper/dsh-ntr/issues/49))
+- **advisor**: while an advisor review is running, the advisor entry in the session header shows a travelling border glow that stops when the review ends; with reduced motion it is a static border. ([530e7d7](https://github.com/GDWhisper/dsh-ntr/commit/530e7d7))
+
+### Fixed
+
+- **acp**: host MCP sync now reads DSH 0.3.0's `dsh-mcp-manager/server` loader rows and marks host OAuth servers as not syncable, so unusable servers are no longer passed to ACP agents. ([1c25f15](https://github.com/GDWhisper/dsh-ntr/commit/1c25f15))
+- **acp**: hiding and probing host message-action buttons now covers all eight host UI languages, so the host's own branch and like buttons no longer show in Japanese, Spanish and other locales. ([1c25f15](https://github.com/GDWhisper/dsh-ntr/commit/1c25f15))
+- **advisor**: the reviewing card now appears only at the top-right corner of the conversation that owns the review instead of following you to other conversations or the main panel; concurrent reviews no longer interfere with one another. ([74baa23](https://github.com/GDWhisper/dsh-ntr/commit/74baa23))
+
 ## [0.8.0] - 2026-12-18
 
 这一版为原生与 NTR 会话带来顾问（Advisor）模式：可以请原生模型或 ACP agent 按需或在固定节奏上审阅对话，并查看每次审阅的经过与结果。
