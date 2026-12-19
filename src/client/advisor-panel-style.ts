@@ -11,6 +11,7 @@ export const ADVISOR_PANEL_STYLE = `
   min-width: 0;
 }
 .ntr-advisor-panel-trigger {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -63,8 +64,52 @@ export const ADVISOR_PANEL_STYLE = `
   background: var(--dsw-alias-label-tertiary, #9ca3af);
 }
 .ntr-advisor-panel-trigger.is-reviewing {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 40%, transparent);
+  /* The glow overlay is the border while a review runs: a transparent border
+     keeps the pill's layout box, and the overlay covers that same box. */
+  border-color: transparent;
 }
+/* While a review runs the trigger border carries the same travelling
+   head-and-tail glow as the host's Session panel toggle: a masked 1px ring
+   holding a solid head bead and fading radial-gradient tail beads animated by
+   advisor-glow.ts. The overlay is out of flow; an idle trigger runs nothing. */
+.ntr-advisor-panel-glow {
+  position: absolute;
+  /* inset resolves against the padding box; -1px reaches the border box the
+     host's border-less Button gives its own glow. Matches the trigger border. */
+  inset: -1px;
+  overflow: clip;
+  border-radius: inherit;
+  color: var(--dsw-alias-label-secondary, #6b7280);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3, #c7ccd4);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 400ms cubic-bezier(0.2, 0, 0, 1);
+}
+.ntr-advisor-panel-trigger.is-reviewing .ntr-advisor-panel-glow { opacity: 1; }
+.ntr-advisor-panel-glow-track {
+  --ntr-advisor-glow-ring: 1px;
+  display: none;
+  box-sizing: border-box;
+  position: absolute;
+  inset: 0;
+  padding: var(--ntr-advisor-glow-ring);
+  overflow: clip;
+  border-radius: inherit;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0.4;
+}
+.ntr-advisor-panel-glow-track[data-active] { display: block; }
+.ntr-advisor-glow-head,
+.ntr-advisor-glow-tail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  corner-shape: round;
+}
+.ntr-advisor-glow-head { background: currentColor; }
+.ntr-advisor-glow-tail { background: radial-gradient(closest-side, currentColor 0%, transparent 100%); }
 .ntr-advisor-panel-name,
 .ntr-advisor-panel-status,
 .ntr-advisor-panel-sep {
@@ -352,6 +397,8 @@ export const ADVISOR_PANEL_STYLE = `
 }
 @media (prefers-reduced-motion: reduce) {
   .ntr-advisor-record-outcome.is-reviewing::before { animation: none; }
+  .ntr-advisor-panel-glow { transition: none; }
+  .ntr-advisor-panel-glow-track[data-active] { display: none; }
 }
 .ntr-advisor-record-flag {
   flex: none;

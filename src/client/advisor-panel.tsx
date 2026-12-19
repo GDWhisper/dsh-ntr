@@ -17,6 +17,7 @@ import {
   advisorSessionSettings,
 } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
+import { AdvisorTriggerGlow } from './advisor-trigger-glow.tsx'
 import { popupPlaced, popupStyle, useAnchoredPopup } from './native-select.tsx'
 import type { AcpStore } from './store.ts'
 
@@ -737,6 +738,7 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
         title={summary.triggerText}
         onClick={toggle}
       >
+        <AdvisorTriggerGlow active={summary.status === 'reviewing'} />
         <span className="ntr-advisor-panel-dot" aria-hidden="true" />
         <span className="ntr-advisor-panel-name">{acp.label('顾问', 'Advisor')}</span>
         {summary.noticeText !== undefined && (
