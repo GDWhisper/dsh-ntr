@@ -1,13 +1,15 @@
 /**
- * The store state shapes: the `UiState` snapshot React reads and the records it
- * carries. Types only — nothing here runs. Split out of `src/client/store.ts`
- * (split plan P3a), which re-exports it unchanged.
+ * The store state shapes: the `UiState` snapshot React reads, the records it
+ * carries, and {@link createInitialUiState}. Split out of `src/client/store.ts`
+ * (split plan P3a), which re-exports the types and constants unchanged.
  */
 
 import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
+import { DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
 import type { PendingPermission } from "./permission.ts"
+import { DEFAULT_KNOWN_PRESETS } from "./presets.ts"
 import type { SaveBanner } from "./save-gate.ts"
 import type { SubagentDetailState } from "./subagent.ts"
 
@@ -414,4 +416,67 @@ export interface UiState {
    * of offering an install this browser cannot perform.
    */
   pluginUpdate?: PluginUpdateState
+}
+
+/** Build a fresh initial {@link UiState} snapshot for a new `AcpStore`. */
+export function createInitialUiState(): UiState {
+  return {
+    open: false,
+    localeRev: 0,
+    stream: 'init',
+    agents: [],
+    agentsLoaded: false,
+    deletedAgentIds: [],
+    sessions: [],
+    blocks: [],
+    permissions: [],
+    elicitations: [],
+    busy: false,
+    saveBanners: [],
+    logs: [],
+    logUnread: 0,
+    detectedAgents: [...DEFAULT_KNOWN_PRESETS],
+    detecting: false,
+    modelCatalogs: {},
+    seatCatalogs: {},
+    probingModels: {},
+    probeErrors: {},
+    agentUsage: {},
+    loadingAgentUsage: {},
+    authMethods: {},
+    loadingAuthMethods: {},
+    authErrors: {},
+    authStates: {},
+    authTerminalWindow: {},
+    authVersioned: {},
+    authDetectedRegions: {},
+    chatSessions: [],
+    burstStats: {},
+    tagHalo: { ...DEFAULT_TAG_HALO },
+    titlePrefix: DEFAULT_SESSION_TITLE_PREFIX,
+    approvalDeadlines: undefined,
+    idleRelease: undefined,
+    saveGate: {
+      canSave: true,
+      gateAvailable: false,
+      activeTurns: 0,
+      activeSessions: [],
+      pending: [],
+      timeoutMs: DEFAULT_SAVE_GATE_TIMEOUT_MS,
+    },
+    chatTranscripts: {},
+    acpMode: {},
+    advisorSessions: {},
+    subagents: {},
+    subagentDetails: {},
+    agentSkills: {},
+    chatBoundAgent: {},
+    chatLockedAgent: {},
+    chatPendingLock: {},
+    agentLockReveal: {},
+    chatChoice: {},
+    seatDiag: 'idle',
+    permissionSeatDiag: 'idle',
+    slashDiag: 'idle',
+  }
 }

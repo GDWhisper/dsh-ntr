@@ -27,7 +27,9 @@ import type { PendingPermission } from "./store/permission.ts"
 import { pendingPermissionFrom } from "./store/permission.ts"
 import { normalizeSaveGateStatus } from "./store/save-gate.ts"
 import type { AcpLogEntry, ChatTranscript, RpcCall, UiState } from "./store/state.ts"
-import { LOG_MAX_ENTRIES } from "./store/state.ts"
+import { LOG_MAX_ENTRIES, createInitialUiState } from "./store/state.ts"
+import { hmrDelayBanner, nextBurstStats, replaceById, sessionReleasedLog, upsertById } from "./store/event-helpers.ts"
+import { PanelActionsService } from "./store/panel-actions.ts"
 import type { SubagentDetailState } from "./store/subagent.ts"
 import { isSubagentDowngrade, subagentKey } from "./store/subagent.ts"
 import { AgentAdminService } from "./store/agent-admin.ts"
@@ -46,65 +48,14 @@ import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
 import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
 import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
-import { DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
+import { DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
 import { effectiveDefault } from './route-reasoning.ts'
 
 interface Listener { (): void }
 
 export class AcpStore {
-  private state: UiState = {
-    open: false,
-    localeRev: 0,
-    stream: 'init',
-    agents: [],
-    agentsLoaded: false,
-    deletedAgentIds: [],
-    sessions: [],
-    blocks: [],
-    permissions: [],
-    elicitations: [],
-    busy: false,
-    saveBanners: [],
-    logs: [],
-    logUnread: 0,
-    detectedAgents: [...DEFAULT_KNOWN_PRESETS],
-    detecting: false,
-    modelCatalogs: {},
-    seatCatalogs: {},
-    probingModels: {},
-    probeErrors: {},
-    agentUsage: {}, loadingAgentUsage: {},
-    authMethods: {}, loadingAuthMethods: {}, authErrors: {}, authStates: {}, authTerminalWindow: {}, authVersioned: {}, authDetectedRegions: {},
-    chatSessions: [],
-    burstStats: {},
-    tagHalo: { ...DEFAULT_TAG_HALO },
-    titlePrefix: DEFAULT_SESSION_TITLE_PREFIX,
-    approvalDeadlines: undefined,
-    idleRelease: undefined,
-    saveGate: {
-      canSave: true,
-      gateAvailable: false,
-      activeTurns: 0,
-      activeSessions: [],
-      pending: [],
-      timeoutMs: DEFAULT_SAVE_GATE_TIMEOUT_MS,
-    },
-    chatTranscripts: {},
-    acpMode: {},
-    advisorSessions: {},
-    subagents: {},
-    subagentDetails: {},
-    agentSkills: {},
-    chatBoundAgent: {},
-    chatLockedAgent: {},
-    chatPendingLock: {},
-    agentLockReveal: {},
-    chatChoice: {},
-    seatDiag: 'idle',
-    permissionSeatDiag: 'idle',
-    slashDiag: 'idle',
-  }
+  private state: UiState = createInitialUiState()
 
   private readonly listeners = new Set<Listener>()
   private readonly streamClient: AcpStreamClient
@@ -160,6 +111,7 @@ export class AcpStore {
   private readonly agentAdminService: AgentAdminService
   private readonly chatChoiceService: ChatChoiceService
   private readonly chatSessionsService: ChatSessionsService; private readonly diagnosticsService: DiagnosticsClientService
+  private readonly panelActionsService: PanelActionsService
 
   constructor(private readonly rpc: RpcCall, private readonly locale: (zh: string, en: string) => string) {
     const call = <T>(endpoint: string, payload: unknown = {}): Promise<T> => this.call<T>(endpoint, payload)
@@ -244,6 +196,14 @@ export class AcpStore {
       writeChoice: (dshSessionId, update, agentId) => this.chatChoiceService.writeChoice(dshSessionId, update, agentId),
     })
     this.diagnosticsService = new DiagnosticsClientService({ call, label, flashError })
+    this.panelActionsService = new PanelActionsService({
+      call,
+      mutate,
+      state,
+      flashError,
+      resync: () => this.resync(),
+      selectSession: sessionId => this.selectSession(sessionId),
+    })
     this.streamClient = new AcpStreamClient({
       onOpen: () => {
         this.sseEpoch = undefined
@@ -701,9 +661,7 @@ export class AcpStore {
         foldUpdate(blocks, entry.update)
         this.lastSeq.set(sessionId, Math.max(this.lastSeq.get(sessionId) ?? 0, entry.seq))
       }
-      const sessions = this.state.sessions.some(s => s.sessionId === sessionId)
-        ? this.state.sessions.map(s => (s.sessionId === sessionId ? session : s))
-        : [...this.state.sessions, session]
+      const sessions = upsertById(this.state.sessions, s => s.sessionId === sessionId, session)
       this.mutate({ sessions, blocks, activeSessionId: sessionId })
       this.usageService.sync(this.state) // the ACP panel can see a live session before its frame
     } catch {
@@ -711,60 +669,13 @@ export class AcpStore {
     }
   }
 
-  // ---- Actions ----
+  // ---- Actions (implementation: store/panel-actions.ts) ----
 
-  async startSession(agentId: string, cwd?: string): Promise<void> {
-    try {
-      const { sessionId } = await this.call<{ sessionId: string }>('session/start', { agentId, ...(cwd === undefined || cwd === '' ? {} : { cwd }) })
-      await this.resync()
-      this.selectSession(sessionId)
-    } catch (error) {
-      this.flashError(error)
-    }
-  }
-
-  async sendPrompt(text: string): Promise<void> {
-    const sessionId = this.state.activeSessionId
-    if (sessionId === undefined || text.trim() === '') return
-    this.mutate({ busy: true })
-    try {
-      await this.call('session/prompt', { sessionId, text })
-    } catch (error) {
-      this.flashError(error)
-    } finally {
-      this.mutate({ busy: false })
-    }
-  }
-
-  async cancelActive(): Promise<void> {
-    const sessionId = this.state.activeSessionId
-    if (sessionId === undefined) return
-    try {
-      await this.call('session/cancel', { sessionId })
-    } catch (error) {
-      this.flashError(error)
-    }
-  }
-
-  async closeActive(): Promise<void> {
-    const sessionId = this.state.activeSessionId
-    if (sessionId === undefined) return
-    try {
-      await this.call('session/close', { sessionId })
-    } catch (error) {
-      this.flashError(error)
-    }
-  }
-
-  async setMode(modeId: string): Promise<void> {
-    const sessionId = this.state.activeSessionId
-    if (sessionId === undefined) return
-    try {
-      await this.call('session/mode-set', { sessionId, modeId })
-    } catch (error) {
-      this.flashError(error)
-    }
-  }
+  async startSession(agentId: string, cwd?: string): Promise<void> { return this.panelActionsService.startSession(agentId, cwd) }
+  async sendPrompt(text: string): Promise<void> { return this.panelActionsService.sendPrompt(text) }
+  async cancelActive(): Promise<void> { return this.panelActionsService.cancelActive() }
+  async closeActive(): Promise<void> { return this.panelActionsService.closeActive() }
+  async setMode(modeId: string): Promise<void> { return this.panelActionsService.setMode(modeId) }
 
   // ---- The conversation's ACP sessions (implementation: store/chat-sessions.ts) ----
 
@@ -988,29 +899,9 @@ export class AcpStore {
     return this.chatSessionsService.chatTranscriptOf(dshSessionId)
   }
 
-  async setConfigOption(configId: string, value: string): Promise<void> {
-    const sessionId = this.state.activeSessionId
-    if (sessionId === undefined) return
-    try {
-      await this.call('session/config-set', { sessionId, configId, value })
-    } catch (error) {
-      this.flashError(error)
-    }
-  }
-
-  async respondPermission(requestId: string, optionId?: string, answers?: PermissionAnswersInput): Promise<void> {
-    try {
-      await this.call('permission/respond', {
-        requestId,
-        ...(optionId === undefined ? {} : { optionId }),
-        ...(answers === undefined ? {} : { answers }),
-      })
-    } catch (error) { this.flashError(error); throw error }
-  }
-  async respondElicitation(requestId: string, outcome: ElicitationOutcome): Promise<void> {
-    try { await this.call('elicitation/respond', { requestId, ...outcome }) }
-    catch (error) { this.flashError(error); throw error }
-  }
+  async setConfigOption(configId: string, value: string): Promise<void> { return this.panelActionsService.setConfigOption(configId, value) }
+  async respondPermission(requestId: string, optionId?: string, answers?: PermissionAnswersInput): Promise<void> { return this.panelActionsService.respondPermission(requestId, optionId, answers) }
+  async respondElicitation(requestId: string, outcome: ElicitationOutcome): Promise<void> { return this.panelActionsService.respondElicitation(requestId, outcome) }
 
   async stopAgent(agentId: string): Promise<void> {
     return this.agentAdminService.stopAgent(agentId)
@@ -1238,37 +1129,22 @@ export class AcpStore {
           // The hot-reload guard speaks through `agent/notice`; a log line is
           // invisible unless the user opens the log, so the same fact also
           // becomes a persistent page-top banner.
-          const retryFailure = event.text.includes('retry failed') || event.text.includes('did not start')
-          this.saveBannersService.pushSaveBanner({
-            key: 'hmr-delay',
-            source: 'hmr-delay',
-            level: 'error',
-            title: this.label('热重载被延迟', 'Hot reload delayed'),
-            body: retryFailure
-              ? this.label('热重载重试失败，配置会在本轮对话结束后重新加载。', 'The hot-reload retry failed. The configuration will reload when this turn ends.')
-              : this.label('对话仍在进行，配置热重载已延迟；回合结束后会自动重新加载。', 'A turn is still running, so the configuration reload is delayed. It will reload when the turn ends.'),
-            at: Date.now(),
-            actions: ['dismiss'],
-          })
+          this.saveBannersService.pushSaveBanner(hmrDelayBanner(event.text, this.label, Date.now()))
         }
         this.mutate(this.logService.patch(this.state, event.level, event.text, event.agentId, event))
         return Promise.resolve()
       }
       case 'agent/status': {
         if (event.agent !== undefined) {
-          const agents = this.state.agents.some(a => a.id === event.agent?.id)
-            ? this.state.agents.map(a => (a.id === event.agent?.id ? event.agent : a))
-            : [...this.state.agents, event.agent]
-          this.mutate({ agents })
+          const nextAgent = event.agent
+          this.mutate({ agents: upsertById(this.state.agents, a => a.id === nextAgent.id, nextAgent) })
         } else {
           this.mutate({})
         }
         return Promise.resolve()
       }
       case 'session/created': {
-        const sessions = this.state.sessions.some(s => s.sessionId === event.sessionId)
-          ? this.state.sessions.map(s => (s.sessionId === event.sessionId ? event.session : s))
-          : [...this.state.sessions, event.session]
+        const sessions = upsertById(this.state.sessions, s => s.sessionId === event.sessionId, event.session)
         this.mutate({ sessions, activeSessionId: this.state.activeSessionId ?? event.sessionId })
         return Promise.resolve()
       }
@@ -1277,9 +1153,7 @@ export class AcpStore {
         // resume. The composer's occupancy ring reads the chat-list row, so
         // that row must follow the snapshot's usage too — including an absent
         // one, which must clear an older reading rather than outlive it.
-        const sessions = this.state.sessions.some(s => s.sessionId === event.sessionId)
-          ? this.state.sessions.map(s => (s.sessionId === event.sessionId ? event.session : s))
-          : this.state.sessions
+        const sessions = replaceById(this.state.sessions, s => s.sessionId === event.sessionId, event.session)
         let chatSessions = withSessionUsage(this.state.chatSessions, event.sessionId, event.session.usage)
         chatSessions = withSessionModes(chatSessions, event.sessionId, event.session.modes)
         chatSessions = withSessionPlan(chatSessions, event.sessionId, event.session.plan)
@@ -1333,9 +1207,7 @@ export class AcpStore {
         this.dropPendingUpdates(event.sessionId)
         // The agent process died: keep the session visible (marked released)
         // instead of dropping it — the next prompt resumes it via session/load.
-        const sessions = this.state.sessions.some(s => s.sessionId === event.sessionId)
-          ? this.state.sessions.map(s => (s.sessionId === event.sessionId ? event.session : s))
-          : [...this.state.sessions, event.session]
+        const sessions = upsertById(this.state.sessions, s => s.sessionId === event.sessionId, event.session)
         this.openTurns.delete(event.sessionId)
         // The composer's own list (`session/chat-list` views) must flip too, or
         // the agent tag's live halo keeps breathing for a process that is gone:
@@ -1344,29 +1216,8 @@ export class AcpStore {
         // One runtime-log line per release cause; `idle`, `manual` and
         // `archived` stay silent on purpose (expected lifecycle transitions or
         // the user's own gesture, not faults).
-        const cause = release?.cause ?? 'died'
-        let log: Partial<Pick<UiState, 'logs' | 'logUnread'>> = {}
-        if (cause === 'workspace') {
-          log = this.logService.patch(this.state, 'info', this.locale(
-            'agent 为切换工作区重启，会话已挂起；再次发送消息将自动恢复。',
-            'agent restarted for its workspace; the session is paused and will resume on your next message.',
-          ), event.session.agentId)
-        } else if (cause === 'resume-failed') {
-          log = this.logService.patch(this.state, 'error', this.locale(
-            '会话恢复失败；再次发送消息将重试恢复。',
-            'session resume failed; your next message will retry it.',
-          ), event.session.agentId)
-        } else if (cause === 'stalled') {
-          log = this.logService.patch(this.state, 'error', this.locale(
-            'agent 未响应卡死的回合，会话已挂起；再次发送消息将自动恢复。',
-            'agent did not acknowledge the stalled turn; the session is paused and will resume on your next message.',
-          ), event.session.agentId)
-        } else if (cause === 'died') {
-          log = this.logService.patch(this.state, 'error', this.locale(
-            'agent 进程已退出，会话已挂起；再次发送消息将自动恢复。',
-            'agent process died; the session is paused and will resume on your next message.',
-          ), event.session.agentId)
-        }
+        const logSpec = sessionReleasedLog(release?.cause ?? 'died', this.label)
+        const log = logSpec === undefined ? {} : this.logService.patch(this.state, logSpec.level, logSpec.text, event.session.agentId)
         this.pendingSyncSeq += 1
         this.mutate({
           sessions,
@@ -1388,9 +1239,7 @@ export class AcpStore {
         this.lastSeq.set(event.sessionId, 0)
         this.openTurns.delete(event.sessionId)
         const isActive = event.sessionId === this.state.activeSessionId
-        const sessions = this.state.sessions.some(s => s.sessionId === event.sessionId)
-          ? this.state.sessions.map(s => (s.sessionId === event.sessionId ? event.session : s))
-          : [...this.state.sessions, event.session]
+        const sessions = upsertById(this.state.sessions, s => s.sessionId === event.sessionId, event.session)
         // The agent is about to replay its whole history as fresh updates:
         // an observed transcript must drop both its blocks and its watermark
         // or the replay would be read as a gap and refetched forever.
@@ -1516,21 +1365,8 @@ export class AcpStore {
         // The frame also names BOTH ids, so it refreshes the ACP→chat owner
         // mapping the worker detail index is scoped by.
         this.acpSessionOwners.set(event.sessionId, event.dshSessionId)
-        const prior = this.state.burstStats[event.sessionId]
-        if (event.final === false && prior !== undefined && prior.final === true && prior.turnId === event.turnId) {
-          return Promise.resolve()
-        }
-        this.mutate({
-          burstStats: {
-            ...this.state.burstStats,
-            [event.sessionId]: {
-              outputTokens: event.outputTokens,
-              burstMs: event.burstMs,
-              turnId: event.turnId,
-              final: event.final,
-            },
-          },
-        })
+        const burstStats = nextBurstStats(this.state.burstStats, event)
+        if (burstStats !== undefined) this.mutate({ burstStats })
         return Promise.resolve()
       }
       case 'turn/start': {

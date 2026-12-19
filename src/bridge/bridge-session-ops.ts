@@ -1,0 +1,370 @@
+/**
+ * Pure session-setup, view-mapping, probe, and fork helpers extracted from
+ * `agent-bridge.ts` to keep that module under the file-size cap without
+ * touching its guarded teardown, prompt, or update-routing clusters.
+ *
+ * No runtime reverse-imports of `agent-bridge.ts` are allowed here.
+ */
+
+import { realpathSync } from 'node:fs'
+import {
+  client, methods, PROTOCOL_VERSION,
+  type ClientConnection, type InitializeRequest, type InitializeResponse, type McpServer,
+  type PermissionOption, type RequestPermissionResponse, type SessionNotification,
+} from '@agentclientprotocol/sdk'
+import {
+  AcpError, Transcript, parseCatalogOptions, randomUUID,
+  resolveSessionCwd, usableConfigOptions,
+} from '../impl.ts'
+import type { ElicitationLedger, EventHub } from '../impl.ts'
+import {
+  isCodeBuddyCommand,
+  type AcpAgentDef, type AgentView, type SessionView,
+} from '../protocol.ts'
+import { PLUGIN_VERSION, isSingleSessionProtocolAgent, type BridgeScope } from './identity.ts'
+import type { BridgeState, StartAttempt } from './types.ts'
+import { codebuddyClientCapabilities } from './codebuddy-ask.ts'
+import type { LiveSession } from './turn-stream.ts'
+import { clearAmbientState } from './turn-facts.ts'
+import { freshSessionFacts, markLive } from './session-lifecycle.ts'
+import { handleBridgeElicitationRequest } from './elicitation-bridge.ts'
+import { handleBridgeFsRead, handleBridgeFsWrite } from './agent-bridge-limits.ts'
+
+export type AcpSessionModes = {
+  currentModeId: string
+  availableModes: ReadonlyArray<{ id: string; name: string; description?: string | null }>
+}
+
+export interface ProbeConfigOptionsHost {
+  readonly def: AcpAgentDef
+  readonly conn: () => ClientConnection | undefined
+  readonly ensureReady: () => Promise<void>
+  readonly withStartupTimeout: <T>(request: Promise<T>, what: string) => Promise<T>
+  readonly mcpServersForSession: () => McpServer[]
+}
+
+export interface ForkSessionHost {
+  readonly def: AcpAgentDef
+  readonly transcriptMax: number
+  readonly conn: ClientConnection
+  readonly withStartupTimeout: <T>(request: Promise<T>, what: string) => Promise<T>
+  readonly mcpServersForSession: () => McpServer[]
+  readonly hasAcpSession: (acpSessionId: string) => boolean
+  readonly registerLiveSession: (session: LiveSession, configOptions: unknown) => void
+}
+
+/** Build the ACP `initialize` request payload for one agent definition. */
+export function buildInitializeParams(def: AcpAgentDef, writeTextFile: boolean): InitializeRequest {
+  return {
+    protocolVersion: PROTOCOL_VERSION,
+    // The fs handlers are implemented below behind the same workspace
+    // sandbox that gates session cwds; terminal is not implemented.
+    // `session.configOptions.boolean` advertises the toggle form of
+    // `configOptions`; agents that gate `type: "boolean"` entries on it
+    // would otherwise never publish them.
+    clientCapabilities: {
+      fs: { readTextFile: true, writeTextFile },
+      terminal: false,
+      // Terminal LOGIN is a different axis from the agent→client
+      // terminal above (which stays false: no terminal surface exists
+      // for the agent to drive). Advertising `auth.terminal` is what
+      // makes agents include their terminal auth methods at all —
+      // measured: opencode drops the method's `args`, omp drops the
+      // method entirely, when it is absent. The login itself runs in
+      // the user's own terminal window (see `login-terminal.ts`);
+      // nothing here claims a terminal surface for the agent.
+      auth: { terminal: true },
+      elicitation: { form: {} },
+      session: { configOptions: { boolean: {} }, compaction: {} },
+      // CodeBuddy asks its question tool through the APPROVAL method, and
+      // this flag only decides whether it calls the tool directly or wraps
+      // it in `DeferExecuteTool`. Both shapes are handled, so this is not a
+      // correctness switch — it keeps the tool name the human sees real.
+      // Sent to no other agent: a capability is a claim about the client.
+      ...(isCodeBuddyCommand(def) ? { _meta: codebuddyClientCapabilities() } : {}),
+    },
+    clientInfo: { name: 'dsh-ntr', title: 'DSH NTR', version: PLUGIN_VERSION },
+  }
+}
+
+/** Project one bridge's live status snapshot into the browser-facing `AgentView`. */
+export function buildAgentView(
+  def: AcpAgentDef,
+  state: BridgeState,
+  stderrTail: readonly string[],
+  initResult: InitializeResponse | undefined,
+  sessions: Iterable<LiveSession>,
+  idleTimeoutMs: number,
+): AgentView {
+  return {
+    id: def.id,
+    title: def.title ?? def.id,
+    command: def.command,
+    args: [...(def.args ?? [])],
+    cwd: def.cwd,
+    allowedCwdRoots: [...(def.allowedCwdRoots ?? [])],
+    state,
+    ...(state === 'error' ? { stderrTail: [...stderrTail] } : {}),
+    agentInfo: initResult?.agentInfo
+      ? {
+        name: initResult.agentInfo.name,
+        title: initResult.agentInfo.title ?? undefined,
+        version: initResult.agentInfo.version,
+      }
+      : undefined,
+    agentCapabilities: initResult?.agentCapabilities,
+    liveSessions: [...sessions].filter(session => session.hidden !== true).map(session => session.sessionId),
+    idleTimeoutMs,
+  }
+}
+
+/** Map wire `modes` from `session/new`, `session/fork`, or `session/load` into `SessionView['modes']`. */
+export function mapSessionModes(modes: AcpSessionModes | null | undefined): SessionView['modes'] | undefined {
+  if (modes === undefined || modes === null) return undefined
+  return {
+    currentModeId: modes.currentModeId,
+    availableModes: modes.availableModes.map(m => ({
+      id: m.id,
+      name: m.name,
+      ...(m.description !== null ? { description: m.description } : {}),
+    })),
+  }
+}
+
+/** Construct a fresh `LiveSession` record from a `session/new` or `session/fork` response. */
+export function buildNewLiveSession(params: {
+  agentId: string
+  acpSessionId: string
+  cwd: string
+  transcriptMax: number
+  modes?: AcpSessionModes | null
+  configOptions: unknown
+  dshSessionId?: string
+  delegatedChild?: boolean
+  hidden?: boolean
+}): LiveSession {
+  const modes = mapSessionModes(params.modes)
+  return {
+    sessionId: randomUUID(),
+    agentId: params.agentId,
+    acpSessionId: params.acpSessionId,
+    cwd: params.cwd,
+    running: false,
+    turnSeq: 0,
+    ...freshSessionFacts(),
+    lastAgentActivityAt: Date.now(),
+    activeToolCalls: new Set(),
+    transcript: new Transcript(params.transcriptMax),
+    ...(params.dshSessionId === undefined ? {} : { dshSessionId: params.dshSessionId }),
+    ...(params.delegatedChild === true ? { delegatedChild: true as const } : {}),
+    ...(params.hidden === true ? { hidden: true as const } : {}),
+    ...(modes !== undefined ? { modes } : {}),
+    ...(usableConfigOptions(params.configOptions) ? { configOptions: params.configOptions } : {}),
+  }
+}
+
+/**
+ * Core body of `AgentBridge.probeConfigOptions`. The caller owns
+ * `pendingProbes` tracking and `touch()` around this call so `session/close`
+ * finishes before the idle counter drops.
+ */
+export async function runProbeConfigOptions(host: ProbeConfigOptionsHost, model?: string): Promise<unknown[]> {
+  let probeSession: string | undefined
+  try {
+    await host.ensureReady()
+    const conn = host.conn()
+    if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
+    const resolved = resolveSessionCwd(host.def, undefined, p => realpathSync(p))
+    const result = await host.withStartupTimeout(
+      conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: host.mcpServersForSession() }),
+      'session/new',
+    )
+    probeSession = result.sessionId
+    // `model` asks for ONE model's option set (the thought card's fetch).
+    let configOptions: unknown = result.configOptions
+    const selector = model === undefined ? undefined : parseCatalogOptions(configOptions).model
+    if (model !== undefined) {
+      if (selector === undefined || (selector.choices.length > 0 && !selector.choices.some(choice => choice.value === model))) {
+        throw new AcpError('unknown_model', `acp: agent "${host.def.id}" does not offer model "${model}"`)
+      }
+      if (selector.currentValue !== model) {
+        const answer = await host.withStartupTimeout(
+          conn.agent.request(methods.agent.session.setConfigOption, { sessionId: result.sessionId, configId: selector.configId, value: model }),
+          'session/set_config_option',
+        ) as { configOptions?: unknown }
+        if (usableConfigOptions(answer.configOptions)) configOptions = answer.configOptions
+      }
+    }
+    return Array.isArray(configOptions) ? configOptions : []
+  } finally {
+    if (probeSession !== undefined) {
+      await host.conn()?.agent.request(methods.agent.session.close, { sessionId: probeSession }).catch(() => { /* optional capability */ })
+    }
+  }
+}
+
+/**
+ * Synchronous pre-flight checks for `session/fork`, run before incrementing
+ * `pendingForks`.
+ */
+export function validateForkTarget(
+  def: AcpAgentDef,
+  scope: BridgeScope,
+  initResult: InitializeResponse | undefined,
+  conn: ClientConnection | undefined,
+  parentCwd: string,
+): { conn: ClientConnection; resolved: string } {
+  // Isolated per-conversation processes (A1, `allowChatDelegate`, or
+  // delegated `child` scopes) cannot share one connection for `session/fork`.
+  if (isSingleSessionProtocolAgent(def) || def.allowChatDelegate === true || scope.kind !== 'agent') {
+    throw new AcpError('fork_unsupported', `acp: agent "${def.id}" runs one process per conversation and cannot fork`)
+  }
+  if (initResult?.agentCapabilities?.sessionCapabilities?.fork == null) {
+    throw new AcpError('fork_unsupported', `acp: agent "${def.id}" does not advertise the session/fork capability`)
+  }
+  if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
+  // The child runs where the parent runs: its cwd is the parent's already
+  // validated workspace, re-trusted as its own extra root (the same minimal
+  // trust `resolveSessionCwd` applied when the parent was created — never
+  // the agent's configured sandbox cwd, which is not where the conversation
+  // lives).
+  const resolved = resolveSessionCwd(def, parentCwd, p => realpathSync(p), [parentCwd])
+  return { conn, resolved }
+}
+
+/**
+ * Core body of `AgentBridge.forkSession`. The caller validates via
+ * {@link validateForkTarget} and owns `pendingForks` tracking + `touch()`.
+ */
+export async function runForkSession(
+  host: ForkSessionHost,
+  parent: LiveSession,
+  dshSessionId: string,
+  resolved: string,
+): Promise<LiveSession> {
+  const result = await host.withStartupTimeout(
+    host.conn.agent.request(methods.agent.session.fork, {
+      sessionId: parent.acpSessionId,
+      cwd: resolved,
+      mcpServers: host.mcpServersForSession(),
+    }),
+    'session/fork',
+  )
+  // A fork answer that names the parent (or any session already routed on
+  // this connection) would interleave the parent's updates, asks and
+  // permission cards into the child — refuse it rather than register it.
+  if (typeof result.sessionId !== 'string' || result.sessionId === '') {
+    throw new AcpError('fork_failed', 'acp: session/fork returned no session id')
+  }
+  if (result.sessionId === parent.acpSessionId || host.hasAcpSession(result.sessionId)) {
+    throw new AcpError('fork_id_conflict', 'acp: session/fork returned an id that already exists on this connection')
+  }
+  const session = buildNewLiveSession({
+    agentId: host.def.id,
+    acpSessionId: result.sessionId,
+    cwd: resolved,
+    transcriptMax: host.transcriptMax,
+    modes: result.modes,
+    configOptions: result.configOptions,
+    dshSessionId,
+    // A fork continues in the same directory, so it carries the child's
+    // process-directory rule (see `LiveSession.delegatedChild`).
+    delegatedChild: parent.delegatedChild,
+  })
+  host.registerLiveSession(session, result.configOptions)
+  return session
+}
+
+export interface AcpClientHost {
+  readonly def: AcpAgentDef
+  readonly hub: EventHub
+  readonly elicitations: ElicitationLedger
+  readonly acpIndex: ReadonlyMap<string, LiveSession>
+  readonly elicitationTimeoutMs: () => number
+  readonly onSessionUpdate: (params: SessionNotification) => void
+  readonly onPermissionRequest: (acpSessionId: string, toolCall: unknown, options: PermissionOption[], signal?: AbortSignal) => Promise<RequestPermissionResponse>
+  readonly touch: () => void
+}
+
+/** Wire ACP client notification and request handlers onto a fresh `client()` builder. */
+export function buildAcpClient(host: AcpClientHost, writeTextFile: boolean) {
+  const app = client({ name: 'dsh-ntr' })
+    .onNotification(methods.client.session.update, ctx => {
+      host.onSessionUpdate(ctx.params)
+    })
+    .onRequest(methods.client.session.requestPermission, async ctx => {
+      return host.onPermissionRequest(ctx.params.sessionId, ctx.params.toolCall, ctx.params.options, ctx.signal)
+    })
+    .onRequest(methods.client.elicitation.create, async ctx => {
+      return handleBridgeElicitationRequest({
+        agentId: host.def.id,
+        elicitationTimeoutMs: host.elicitationTimeoutMs(),
+        hub: host.hub,
+        elicitations: host.elicitations,
+        sessionByAcpId: id => host.acpIndex.get(id),
+        touch: () => { host.touch() },
+      }, ctx.params, ctx.signal)
+    })
+    .onRequest(methods.client.fs.readTextFile, async ctx => handleBridgeFsRead(host.def, host.acpIndex, ctx.params))
+  if (writeTextFile) {
+    app.onRequest(methods.client.fs.writeTextFile, async ctx => handleBridgeFsWrite(host.def, host.acpIndex, ctx.params))
+  }
+  return app
+}
+
+/**
+ * Bound one agent-startup request (`initialize`, `session/new`, `session/load`).
+ * On expiry, marks `attempt.timedOut` (when provided), calls `onTimeout` to tear
+ * down the child, and rejects with `agent_timeout`.
+ */
+export function raceStartupTimeout<T>(
+  request: Promise<T>,
+  what: string,
+  timeoutMs: number,
+  agentId: string,
+  stderrTail: readonly string[],
+  onTimeout: () => void,
+  attempt?: StartAttempt,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Marks THE attempt this start owns, not whatever `startAttempt`
+      // points at when the timer fires: a late timer from an older start must
+      // not make a fresh attempt read as timed out.
+      if (attempt !== undefined) attempt.timedOut = true
+      onTimeout()
+      reject(new AcpError('agent_timeout', `acp: agent "${agentId}" did not answer ${what} within ${String(timeoutMs)}ms${stderrTail.length > 0 ? `; stderr: ${stderrTail.slice(-5).join(' | ')}` : ''}`))
+    }, timeoutMs)
+    timer.unref?.()
+  })
+  return Promise.race([request, timeout]).finally(() => {
+    clearTimeout(timer)
+    // The losing request may still reject when the child is torn down below.
+    void request.catch(() => { /* already surfaced through the timeout path */ })
+  })
+}
+
+/** Reset a parked session's turn/transcript/ambient state in place before `session/load`. */
+export function resetSessionForResume(session: LiveSession, resolved: string, transcriptMax: number): void {
+  // Replay arrives as brand-new updates, so the transcript restarts too;
+  // seq keeps meaning "position in the current epoch". What the buffer held
+  // is now the agent's to replay — remember that there IS history before
+  // dropping it, or a failed resume parks an empty buffer back and the
+  // view claims the conversation never happened.
+  session.hasHistory = session.hasHistory === true || session.transcript.since(0).length > 0
+  session.transcript = new Transcript(transcriptMax)
+  session.cwd = resolved
+  session.running = false
+  markLive(session)
+  // A resume is a fresh agent-side state: nothing from the dead process's
+  // turn survives it, including the settle gate and the stall markers. A
+  // background drain belonged to that process too.
+  session.orphanPromptTurnSeq = undefined
+  session.reclaimedTurnSeq = undefined
+  session.activeToolCalls.clear()
+  session.plan = undefined
+  session.planToolCallIds?.clear()
+  clearAmbientState(session)
+  session.lastAgentActivityAt = Date.now()
+}
