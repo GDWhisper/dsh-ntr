@@ -13,7 +13,7 @@
 
 ## 快速命令
 
-- **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：行数门禁 + 两端 build，含 src 类型墙；**不查测试文件的类型**，也不扫 markdown）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（本文件 150 行上限与 `AGENTS/` 拆分阈值都没有门禁，靠自查）
+- **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：体积门禁 + 两端 build，含 src 类型墙；**不查测试文件的类型**）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（`check:size` 含非基线 >850 行预警、>1000 行硬拦、>100 KiB 与 `AGENTS.md` / `AGENTS/` 软预警，已接入 `.githooks/pre-commit` 与 `verify.yml` 的 `main` push）
 - **提交前全量（约 7 分钟，只在收尾跑这一次）**：`npm run verify` = `prepack` + `vitest run tests`，其中 bridge 桶用真实 agent 子进程跑 stdio 全链路（474 例）；`prepack` 另由 `npm pack` / `npm publish` 自动触发，回归不许只挂在那里
 - **改了用户可见文字**：数十个 spec 把中英串逐字钉死（`tests/panel/`、`session-controls.spec.ts`、`acp-menu.spec.tsx` 等），先把改动的串 grep 进 `tests/`、命中即补跑那条 spec（都在 unit 桶、秒级）；唯一必须跑全量的是 `package.json` 的 `description` ↔ `locale/en.json` 的 `meta.description`（钉在 bridge 桶）
 - 定向测试：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`，非 bridge 桶 `npx vitest run --project unit`（约 2 分钟，其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；挂到本地 DSH `dsh plugin --profile web add ./`（只重建浏览器 Bundle：`npx tsdown`）

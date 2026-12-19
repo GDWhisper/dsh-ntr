@@ -21,9 +21,22 @@ if [ "$RC" -gt 1 ]; then
   exit 1
 fi
 
-[ -n "$HIT" ] || exit 0
+if [ -n "$HIT" ]; then
+  echo "[pre-commit] 拒绝提交：暂存内容包含约定词汇" >&2
+  printf '%s\n' "$HIT" | sed 's/^/  /' >&2
+  echo "  换一种说法；确属必要才用 git commit --no-verify 跳过。" >&2
+  exit 1
+fi
 
-echo "[pre-commit] 拒绝提交：暂存内容包含约定词汇" >&2
-printf '%s\n' "$HIT" | sed 's/^/  /' >&2
-echo "  换一种说法；确属必要才用 git commit --no-verify 跳过。" >&2
-exit 1
+# 当暂存区涉及代码文件、基线或 AGENTS 文档时，顺带跑一次工作区体积门禁（<1s）。
+# 注意：check-file-size.mjs 扫描工作树（含非暂存改动），避免为此创建临时 worktree。
+if git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMRD | grep -qE '(\.(ts|tsx|mjs)$|^scripts/(check-file-size\.mjs|file-size-baseline\.json)$|^AGENTS\.md$|^AGENTS/.*\.md$)'; then
+  if command -v node >/dev/null 2>&1 && [ -f scripts/check-file-size.mjs ]; then
+    if ! node scripts/check-file-size.mjs; then
+      echo "[pre-commit] 拒绝提交：文件体积门禁未通过（确属必要才用 git commit --no-verify 跳过）。" >&2
+      exit 1
+    fi
+  fi
+fi
+
+exit 0
