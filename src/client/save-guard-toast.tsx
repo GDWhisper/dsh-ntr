@@ -15,7 +15,8 @@
  * instead of stacking, and closing one does not suppress the next occurrence.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useConversationCorner } from './conversation-corner.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import { isViewingRunningNtrSession, saveGateInterruptTargets } from './store/save-gate.ts'
 import type { AcpStore, SaveBanner } from './store.ts'
@@ -65,7 +66,6 @@ export function SaveGuardToast({ acp, usePanelInfo }: SaveGuardToastProps) {
   const [busy, setBusy] = useState(false)
   const [confirmAll, setConfirmAll] = useState(false)
   const [showAllFailures, setShowAllFailures] = useState(false)
-  const [corner, setCorner] = useState<{ top: number; right: number }>({ top: 16, right: 20 })
 
   // "Save everything" is an explicit, all-or-nothing gesture. One held write is
   // never flushed through the global path: that single agent's save belongs to
@@ -122,53 +122,7 @@ export function SaveGuardToast({ acp, usePanelInfo }: SaveGuardToastProps) {
 
   // Anchor the HMR delay toast to the top-right of the active conversation
   // scrollport (immediately below the header bar and clear of any rightbar).
-  useLayoutEffect(() => {
-    if (!showHmrBanner || typeof document === 'undefined') return
-    let raf: number | undefined
-    let attempts = 0
-    let observedEl: Element | null = null
-    let observer: ResizeObserver | undefined
-    const scheduleAttach = (): void => {
-      if (raf !== undefined || attempts >= 20 || typeof requestAnimationFrame !== 'function') return
-      attempts += 1
-      raf = requestAnimationFrame(() => {
-        raf = undefined
-        measure()
-      })
-    }
-    const measure = (): void => {
-      const scrollEl = document.querySelector('[data-conversation-scroll]')
-      if (scrollEl !== observedEl) {
-        if (observedEl !== null) observer?.unobserve(observedEl)
-        observedEl = scrollEl
-        if (observedEl !== null) observer?.observe(observedEl)
-      }
-      if (scrollEl === null) {
-        setCorner(prev => (prev.top === 16 && prev.right === 20 ? prev : { top: 16, right: 20 }))
-        scheduleAttach()
-        return
-      }
-      const rect = scrollEl.getBoundingClientRect()
-      if (rect.width === 0 && rect.height === 0) {
-        setCorner(prev => (prev.top === 16 && prev.right === 20 ? prev : { top: 16, right: 20 }))
-        return
-      }
-      const top = Math.max(12, Math.round(rect.top) + 12)
-      const right = Math.max(16, Math.round(window.innerWidth - rect.right) + 16)
-      setCorner(prev => (prev.top === top && prev.right === right ? prev : { top, right }))
-    }
-    if (typeof ResizeObserver === 'function') {
-      observer = new ResizeObserver(measure)
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    return () => {
-      if (raf !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
-      window.removeEventListener('resize', measure)
-      observer?.disconnect()
-    }
-  }, [showHmrBanner, ui.stagedSession?.sessionId])
-
+  const corner = useConversationCorner(showHmrBanner, ui.stagedSession?.sessionId)
   const flushAll = (): void => {
     if (busy) return
     setBusy(true)

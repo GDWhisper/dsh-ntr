@@ -592,4 +592,29 @@ describe('advisor store service', () => {
     expect(store.getSnapshot().advisorSessions['chat-1']).toEqual(state)
     expect(store.getSnapshot().notice).toBe('no disk')
   })
+
+  it('re-reads the staged session on resync so a review ended during an outage does not stick', async () => {
+    let state: AcpAdvisorSessionState = {
+      eligible: true,
+      visible: true,
+      enabled: true,
+      configured: true,
+      review: { reviewId: 'r1', startedAt: 10, phase: 'mid', trigger: 'step-cadence' },
+    }
+    const { store, calls } = makeStore(async (endpoint) => {
+      if (endpoint === 'session/advisor') return { ok: true, value: { advisor: state } }
+      if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+      if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+      if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.loadSession('chat-1')
+    store.noteStagedSession({ sessionId: 'chat-1', isAcp: false })
+    expect(store.getSnapshot().advisorSessions['chat-1']?.review?.reviewId).toBe('r1')
+
+    state = { eligible: true, visible: true, enabled: true, configured: true }
+    await store.resync()
+    await expect.poll(() => store.getSnapshot().advisorSessions['chat-1']?.review).toBeUndefined()
+    expect(calls.filter(call => call.endpoint === 'session/advisor').at(-1)?.payload).toEqual({ dshSessionId: 'chat-1' })
+  })
 })

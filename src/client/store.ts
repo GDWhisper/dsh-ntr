@@ -410,6 +410,11 @@ export class AcpStore {
   async resync(): Promise<void> {
     if (this.disposed) return
     void this.advisor.refresh()
+    // The reviewing card reads per-session advisor state; an outage can swallow
+    // the session-updated frame that ended (or started) a review, so re-read
+    // the staged conversation's snapshot from the host on every resync.
+    const advisorSessionId = this.state.stagedSession?.sessionId
+    if (advisorSessionId !== undefined) void this.advisor.loadSession(advisorSessionId, true)
     if (this.streamClient.isClosed()) this.streamClient.reconnect()
     const resyncId = ++this.resyncSeq
     const pendingBefore = this.pendingSyncSeq

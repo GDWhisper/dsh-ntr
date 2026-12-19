@@ -418,9 +418,12 @@ ${ELICITATION_STYLE}
   pointer-events: auto;
 }
 .ntr-save-guard-toast.is-error { border-left-color: var(--dsw-alias-state-error-primary, #b91c1c); }
-/* Conversation-corner HMR delay notice (shell.overlay anchored to scrollport top-right). */
-.ntr-hmr-delay-stack { max-height: calc(100vh - 32px); overflow-y: auto; overscroll-behavior: contain; }
-.ntr-hmr-delay-stack .ntr-save-guard-toast { max-width: min(340px, calc(100vw - 40px)); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1); }
+/* Conversation-corner notices (shell.overlay anchored to scrollport top-right):
+   the HMR delay banner and the advisor reviewing card share the corner. */
+.ntr-hmr-delay-stack,
+.ntr-advisor-corner-stack { max-height: calc(100vh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+.ntr-hmr-delay-stack .ntr-save-guard-toast,
+.ntr-advisor-corner-stack .ntr-save-guard-toast { max-width: min(340px, calc(100vw - 40px)); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1); }
 /* Fold control for the failure rows beyond the six shown by default. */
 .ntr-save-guard-fold {
   align-self: center;

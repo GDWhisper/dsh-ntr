@@ -1,6 +1,14 @@
 /**
- * Global transient advisor overlay (`shell.overlay`): the "advisor reviewing"
- * indicator and the full-chain-failure notice.
+ * Conversation-scoped advisor overlay (`shell.overlay`): the "advisor reviewing"
+ * card and the full-chain-failure notice.
+ *
+ * The reviewing card belongs to the conversation actually running the advisor:
+ * it shows only while that conversation is the staged main view and anchors to
+ * the top-right of the conversation scrollport (the same corner as the HMR
+ * delay notice). Switching away hides it; switching back shows it again while
+ * the review is still active. The per-session review state is the source
+ * because concurrent conversations each have their own active review (the
+ * global `advisorReview` frame only names the earliest one).
  *
  * Purely transient (D3 / D4 / D13): nothing here writes a persistent message.
  * The elapsed second appears only after 15 s and the ceiling hint after 35 s so
@@ -10,6 +18,8 @@
 import { useEffect, useState } from 'react'
 import type { AcpAdvisorReviewPhase, AcpAdvisorTrigger } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
+import { useConversationCorner } from './conversation-corner.ts'
+import type { PanelInfoHook } from './save-guard-toast.tsx'
 import type { AcpStore } from './store.ts'
 
 export const ADVISOR_ELAPSED_VISIBLE_MS = 15_000
@@ -57,16 +67,30 @@ export function advisorOverlayCopy(
   }
 }
 
-export function AdvisorReviewOverlay({ acp }: { acp: AcpStore }) {
+export interface AdvisorReviewOverlayProps {
+  acp: AcpStore
+  /** Host root standard prop: active main panel (`null` while a conversation is on screen). */
+  usePanelInfo?: PanelInfoHook
+}
+
+export function AdvisorReviewOverlay({ acp, usePanelInfo }: AdvisorReviewOverlayProps) {
   ensureAcpStyle()
   const ui = useUi(acp)
-  const review = ui.advisorReview
+  const activePanelId = usePanelInfo ? usePanelInfo(info => info?.activePanelId ?? null) : null
+  const viewedSessionId = activePanelId === null ? ui.stagedSession?.sessionId : undefined
+  const review = viewedSessionId === undefined ? undefined : ui.advisorSessions[viewedSessionId]?.review
   const notice = ui.advisorNotice
-  const active = review !== undefined && review.active === true
+  const active = review !== undefined
   const startedAt = review?.startedAt
+  const corner = useConversationCorner(active, viewedSessionId)
   const [now, setNow] = useState(() => Date.now())
-  const [stopping, setStopping] = useState(false)
-  const [stopError, setStopError] = useState<string>()
+  const reviewKey = viewedSessionId !== undefined && review !== undefined
+    ? `${viewedSessionId}:${review.reviewId}`
+    : undefined
+  const [stoppingKeys, setStoppingKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const [stopErrors, setStopErrors] = useState<Readonly<Record<string, string>>>({})
+  const stopping = reviewKey !== undefined && stoppingKeys.has(reviewKey)
+  const stopError = reviewKey === undefined ? undefined : stopErrors[reviewKey]
 
   useEffect(() => {
     if (!active) return
@@ -82,66 +106,117 @@ export function AdvisorReviewOverlay({ acp }: { acp: AcpStore }) {
     return () => { clearTimeout(timer) }
   }, [noticeAt, acp])
 
+  // The header panel and composer control usually warm this cache first; the
+  // overlay reads the same per-session state, so ask once when a cold view has
+  // not been loaded by either (for example when a host swaps the main view).
+  useEffect(() => {
+    if (viewedSessionId === undefined) return
+    if (ui.advisorSessions[viewedSessionId] !== undefined) return
+    void acp.advisor.loadSession(viewedSessionId)
+  }, [acp, viewedSessionId, ui.advisorSessions])
+
   if (!active && notice === undefined) return null
   const elapsedMs = active && startedAt !== undefined ? Math.max(0, now - startedAt) : 0
   const copy = advisorOverlayCopy(elapsedMs, ui.advisor?.timeoutMs ?? 300_000, (zh, en) => acp.label(zh, en), review?.phase, review?.trigger)
   const stop = async (): Promise<void> => {
-    const id = review?.dshSessionId
-    if (id === undefined || stopping) return
-    setStopping(true)
-    setStopError(undefined)
-    try { await acp.advisor.stopReview(id) } catch (error) { setStopError(error instanceof Error ? error.message : String(error)) } finally { setStopping(false) }
+    const target = viewedSessionId
+    const key = reviewKey
+    if (target === undefined || key === undefined || stoppingKeys.has(key)) return
+    setStoppingKeys(prev => {
+      if (prev.has(key)) return prev
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+    setStopErrors(prev => {
+      if (!(key in prev)) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+    try {
+      await acp.advisor.stopReview(target)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setStopErrors(prev => ({ ...prev, [key]: message }))
+    } finally {
+      setStoppingKeys(prev => {
+        if (!prev.has(key)) return prev
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+    }
   }
 
   return (
-    <div
-      className="ntr-save-guard-stack"
-      style={{
-        position: 'fixed',
-        top: 16,
-        left: '50%',
-        transform: 'translateX(-50%)',
-        zIndex: 1000,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        pointerEvents: 'auto',
-        maxWidth: 'min(420px, calc(100vw - 40px))',
-      }}
-    >
+    <>
       {active && (
         <div
-          className="ntr-save-guard-toast ntr-advisor-toast"
-          role="status"
-          aria-live="polite"
-          aria-label={acp.label('顾问审阅状态', 'Advisor review status')}
+          className="ntr-advisor-corner-stack"
+          style={{
+            position: 'fixed',
+            top: corner.top,
+            right: corner.right,
+            zIndex: 1000,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            pointerEvents: 'none',
+            maxWidth: `min(340px, calc(100vw - ${String(corner.right + 20)}px))`,
+            maxHeight: 'calc(100vh - 32px)',
+            overflowY: 'auto',
+          }}
         >
-          <div className="ntr-save-guard-title">
-            {copy.title}
-            {copy.elapsed !== undefined && <span className="ntr-advisor-elapsed">{` ${copy.elapsed}`}</span>}
+          <div
+            className="ntr-save-guard-toast ntr-advisor-toast"
+            role="status"
+            aria-live="polite"
+            aria-label={acp.label('顾问审阅状态', 'Advisor review status')}
+          >
+            <div className="ntr-save-guard-title">
+              {copy.title}
+              {copy.elapsed !== undefined && <span className="ntr-advisor-elapsed">{` ${copy.elapsed}`}</span>}
+            </div>
+            {copy.detail !== undefined && <div className="ntr-save-guard-body">{copy.detail}</div>}
+            {viewedSessionId !== undefined && (
+              <button type="button" className="dwa-btn dwa-btn-quiet ntr-advisor-stop" disabled={stopping} onClick={() => { void stop() }}>
+                {stopping ? acp.label('正在停止…', 'Stopping…') : copy.stop}
+              </button>
+            )}
+            {stopError !== undefined && <div role="alert" className="ntr-advisor-pop-error">{stopError}</div>}
           </div>
-          {copy.detail !== undefined && <div className="ntr-save-guard-body">{copy.detail}</div>}
-          {review?.dshSessionId !== undefined && (
-            <button type="button" className="dwa-btn dwa-btn-quiet ntr-advisor-stop" disabled={stopping} onClick={() => { void stop() }}>
-              {stopping ? acp.label('正在停止…', 'Stopping…') : copy.stop}
-            </button>
-          )}
-          {stopError !== undefined && <div role="alert" className="ntr-advisor-pop-error">{stopError}</div>}
         </div>
       )}
       {notice !== undefined && (
         <div
-          className="ntr-save-guard-toast is-error ntr-advisor-toast"
-          role="alert"
-          aria-live="assertive"
-          aria-label={acp.label('顾问审阅失败', 'Advisor review failed')}
+          className="ntr-save-guard-stack"
+          style={{
+            position: 'fixed',
+            top: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1000,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            pointerEvents: 'auto',
+            maxWidth: 'min(420px, calc(100vw - 40px))',
+          }}
         >
-          <div className="ntr-save-guard-title">{acp.label('顾问审阅失败', 'Advisor review failed')}</div>
-          <div className="ntr-save-guard-body">
-            {acp.label('候选顾问模型都不可用，本轮未审阅。', 'No candidate advisor model was available; this turn was not reviewed.')}
+          <div
+            className="ntr-save-guard-toast is-error ntr-advisor-toast"
+            role="alert"
+            aria-live="assertive"
+            aria-label={acp.label('顾问审阅失败', 'Advisor review failed')}
+          >
+            <div className="ntr-save-guard-title">{acp.label('顾问审阅失败', 'Advisor review failed')}</div>
+            <div className="ntr-save-guard-body">
+              {acp.label('候选顾问模型都不可用，本轮未审阅。', 'No candidate advisor model was available; this turn was not reviewed.')}
+            </div>
           </div>
         </div>
       )}
-    </div>
+    </>
   )
 }
