@@ -45,3 +45,32 @@ which compares every cell (including both platforms) against the resolver.
 | Devin | `devin` | https://docs.devin.ai/cli | `curl -fsSL https://cli.devin.ai/install.sh \| bash` | `irm https://static.devin.ai/cli/setup.ps1 \| iex` | 官网安装文档 |
 | Mistral Vibe | `vibe` | https://mistral.ai/products/vibe | — | — | PyPI 包未确认会提供 `vibe-acp` |
 | GLM Agent | `glm` | https://github.com/stefandevo/glm-acp-agent | — | — | Registry `glm-acp-agent`（npx），无需安装 |
+| Phanthy Code | `phanthy` | https://code.phanthy.com | `npm install -g @phanthy/phanthy-codeo` | `npm install -g @phanthy/phanthy-codeo` | npm 包 `bin` = `phanthy-codeo`（shebang 需要 Bun 在 PATH） |
+
+## Phanthy Code: the PhanthyWork sidecar
+
+`phanthy-codeo acp` speaks ACP on stdio, but the upstream API only authorizes
+inference through the PhanthyWork desktop app: the app runs a `claude-sidecar`
+child exposing a localhost `/v1/messages` proxy, and the CLI's provider is
+pointed at it with `provider.phanthy.options.baseURL` inside
+`PHANTHY_CODEO_CONFIG_CONTENT`. Without it the CLI is rejected (standalone
+requests get `request_not_authorized`, or “free users cannot use the CLI” on a
+free plan).
+
+The host resolves this for any agent whose id is `phanthy` or whose command is
+`phanthy-codeo` (Windows only, `src/bridge/phanthy-sidecar.ts`):
+
+1. find the `claude-sidecar` process, list its localhost LISTENING ports, and
+   pick the one that answers `POST /v1/messages` with `401`;
+2. if no proxy is listening, locate `PhanthyWork.exe` (common install paths or
+   the uninstall entry's `DisplayIcon` / `InstallLocation`) and start it
+   silently in the tray with `--autostart`, then poll for up to 30 seconds;
+3. inject the proxy `baseURL` into the child env, preserving the rest of the
+   user's `PHANTHY_CODEO_CONFIG_CONTENT`.
+
+If the desktop app is not installed the agent is still launched against the
+direct endpoint, so paid plans that allow standalone CLI keep working. Set
+`PHANTHY_WORK_EXE` to override the desktop executable path, or
+`DSH_NTR_PHANTHY_AUTOSTART=0` to disable the automatic tray start. The desktop
+app must stay running (tray is enough; closing its window does not quit it)
+for the sidecar proxy to exist.
