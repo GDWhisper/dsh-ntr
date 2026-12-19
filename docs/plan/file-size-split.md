@@ -1,6 +1,6 @@
 # 巨型文件拆分计划（第二轮：三件套 / 设置页 / 协议覆盖 / UI 面）
 
-**状态**：**已完成基线清零（仅余冻结的 `tests/update.spec.ts`）**。P0–P5 已完成；后续补拆已将 `src/bridge/manager.ts`、`src/bridge/agent-bridge.ts`、`src/client/store.ts`、`tests/acp-view.spec.ts` 全部压到 ≤1000 有效行并删除基线条目，同时为 `tests/mock-agent.mjs`、`tests/advisor-service.spec.ts`、`tests/advisor-control.spec.tsx` 腾出余量（见 §9 补记）。P6 原清单中的 `src/client/index.tsx` 与 `src/client/session-controls.tsx` 实测远低于上限，已移出拆分范围；`src/client/acp-ui.tsx`（仅 `STYLE`）与接近上限的 `src/bridge/advisor-service.ts`、`src/client/advisor-popover.tsx` 列为按需预防观察项。承接 [bridge-split.md](./archive/bridge-split.md)（第一轮，已完成）的纪律与模式。
+**状态**：**已完成基线清零（仅余冻结的 `tests/update.spec.ts`）**。P0–P5 已完成；后续补拆已将 `src/bridge/manager.ts`、`src/bridge/agent-bridge.ts`、`src/client/store.ts`、`tests/acp-view.spec.ts` 全部压到 ≤1000 有效行并删除基线条目，同时为 `tests/mock-agent.mjs`、`tests/advisor-service.spec.ts`、`tests/advisor-control.spec.tsx` 与 `src/client/acp-ui.tsx`（抽离 `STYLE`）腾出余量（见 §9 补记）。P6 原清单中的 `src/client/index.tsx` 与 `src/client/session-controls.tsx` 实测远低于上限，已移出拆分范围；接近上限的 `src/bridge/advisor-service.ts`、`src/client/advisor-popover.tsx` 列为按需预防观察项。承接 [bridge-split.md](./archive/bridge-split.md)（第一轮，已完成）的纪律与模式。
 **一句话**：把行数基线里**仍在增长**的存量文件按领域簇拆到 ≤1000 行并删除基线条目；功能面已封闭的文件继续锁着不动。
 
 > 写作约定：代码位置一律用「文件 + 符号名」，不写行号。**本文不锁定任何文件的当前行数**——正式执行前代码仍会变动，行数与符号清单在每个子步开工时以 HEAD 实测重新核对；本文锁定的只有「领域簇划分、归属、顺序、停止条件」。索引登记进 [docs/README.md](../README.md)，待办登记进 [docs/todo.md](../todo.md)。
@@ -240,7 +240,9 @@ impl 几乎全是纯函数 + 小类 + 一个自由函数分发器，按领域机
   - `tests/advisor-service.spec.ts`（1000 有效行）拆为 `tests/advisor-service/{harness.ts,review-loop.spec.ts,modes-and-config.spec.ts}`（8 个 describe、43 例不变）。
   - `tests/advisor-control.spec.tsx`（992 有效行）拆为 `tests/advisor-control/{card.spec.tsx,model-pane.spec.tsx,overrides.spec.tsx}`（27 例与 describe 标题不变）。
   - `tests/acp-view.spec.ts`（1183 → 749 有效行，基线条目已删）：composer picker 两簇迁入 `tests/acp-composer-picker.spec.ts`，子代理视图与面板助手两簇迁入 `tests/acp-subagent-view.spec.ts`（115 例总数不变）；`NTR message-actions stylesheet (acp-ui.tsx STYLE)` 留原文件。
-- **按需预防观察项（未开始）**：`src/client/acp-ui.tsx`（922 有效行，若再增长只需单拆 `STYLE` 并同步更新 3 个测试文件共 4 处 `readFileSync` CSS 断言）、`src/bridge/advisor-service.ts`（972 有效行）、`src/client/advisor-popover.tsx`（970 有效行）。
+- **已落地（高频 UI 样式减压）**：
+  - `src/client/acp-ui.tsx`（922 → 414 有效行）：`STYLE`、`styleMounted`、`ensureAcpStyle` 及 7 条样式表导入原样迁入 `src/client/acp-style.ts`（509 有效行），`acp-ui.tsx` 保留 `export { ensureAcpStyle }` 再导出，导出面不变；同步更新 3 个测试文件（`tests/acp-view.spec.ts`、`tests/agent-tag-affordance.spec.tsx`、`tests/branch-action.spec.tsx`，共 4 处 `readFileSync`）与 `AGENTS/ui.md`。
+- **按需预防观察项（未开始）**：`src/bridge/advisor-service.ts`（972 有效行）、`src/client/advisor-popover.tsx`（970 有效行）。
 
 ## 10. 通用验收（每个子步）
 

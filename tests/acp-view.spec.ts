@@ -883,8 +883,8 @@ describe('acpMeterUsage', () => {
  * change or a new language must fail HERE first, loudly, not silently un-hide
  * the icons.
  */
-describe('NTR message-actions stylesheet (acp-ui.tsx STYLE)', () => {
-  const acpUiSource = readFileSync(new URL('../src/client/acp-ui.tsx', import.meta.url), 'utf8')
+describe('NTR message-actions stylesheet (acp-style.ts STYLE)', () => {
+  const acpUiSource = readFileSync(new URL('../src/client/acp-style.ts', import.meta.url), 'utf8')
 
   /** The three host icons' localized labels (zh + en); the branch button is OUR own button's label too. */
   const hiddenLabels: Array<{ label: string; own: boolean }> = [

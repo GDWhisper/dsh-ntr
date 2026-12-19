@@ -12,5 +12,5 @@
 
 ## 待办
 
-当前无阻塞中的已决策待办；巨型文件拆分第二轮的基线阻塞项与 P6 测试项已清零（详见 [docs/plan/file-size-split.md](./plan/file-size-split.md)），`scripts/file-size-baseline.json` 仅保留冻结的 `tests/update.spec.ts`。后续若需预防性减压，可按需评估 `src/client/acp-ui.tsx`（仅拆 `STYLE`）、`src/bridge/advisor-service.ts`、`src/client/advisor-popover.tsx`（均为非基线且接近 1000 有效行上限）。
+当前无阻塞中的已决策待办；巨型文件拆分第二轮的基线阻塞项与 P6 测试/样式项已清零（详见 [docs/plan/file-size-split.md](./plan/file-size-split.md)），`scripts/file-size-baseline.json` 仅保留冻结的 `tests/update.spec.ts`。后续仅剩两个接近 1000 有效行上限的非基线观察项：`src/bridge/advisor-service.ts`、`src/client/advisor-popover.tsx`，待后续改动时按需顺带拆。
 

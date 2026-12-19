@@ -117,9 +117,9 @@ function motionRules(css: string): { selector: string; body: string }[] {
   return rules
 }
 
-/** The `STYLE` template of `acp-ui.tsx`, with the injected sibling stylesheets stubbed out. */
+/** The `STYLE` template of `acp-style.ts`, with the injected sibling stylesheets stubbed out. */
 function acpUiStyle(): string {
-  const source = readFileSync(resolve(process.cwd(), 'src/client/acp-ui.tsx'), 'utf8')
+  const source = readFileSync(resolve(process.cwd(), 'src/client/acp-style.ts'), 'utf8')
   const open = source.indexOf('`', source.indexOf('const STYLE = '))
   const close = source.indexOf('`', open + 1)
   return source.slice(open + 1, close).replace(/\$\{[A-Z_]+\}/g, '/* injected */')
@@ -172,7 +172,7 @@ describe('clickable composer tag affordance', () => {
   })
 
   it('keeps the tag chip inert, painted only by the plate, and mounts the affordance stylesheet', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/client/acp-ui.tsx'), 'utf8')
+    const source = readFileSync(resolve(process.cwd(), 'src/client/acp-style.ts'), 'utf8')
     // The chip paints nothing and owns the plate's stacking context. Both the
     // plain and the static hover must lose the shared wash: the shared static
     // rule is an equal-specificity tie that only a tag-scoped copy can win.

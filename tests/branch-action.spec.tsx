@@ -220,7 +220,7 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
 })
 
 describe('localized host message-action selectors', () => {
-  const acpUiSource = readFileSync(resolve(process.cwd(), 'src/client/acp-ui.tsx'), 'utf8')
+  const acpUiSource = readFileSync(resolve(process.cwd(), 'src/client/acp-style.ts'), 'utf8')
   const nonBranchLabels = [
     '有问题的回答', '取消标记',
     'Bad response', 'Remove rating',
@@ -232,7 +232,7 @@ describe('localized host message-action selectors', () => {
     'Boa resposta', 'Resposta ruim', 'Remover avaliação',
   ]
 
-  it('keeps acp-ui.tsx hiding rules aligned with all 8 host locales and shared label exports', () => {
+  it('keeps acp-style.ts hiding rules aligned with all 8 host locales and shared label exports', () => {
     for (const label of HOST_BRANCH_LABELS) {
       expect(acpUiSource).toContain(`html[data-ntr-acp] [data-turn-tail] button[aria-label="${label}"]:not([data-ntr-branch])`)
     }
