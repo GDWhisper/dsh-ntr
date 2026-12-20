@@ -552,7 +552,7 @@ function AgentDefaultsRow(props: {
           aria-controls={bodyId}
           onClick={onToggle}
         >
-          <AgentAvatar agentId={agentId} title={title} className="dwa-acc-avatar" />
+          <AgentAvatar agentId={agentId} title={title} icon={ui.agents.find(agent => agent.id === agentId)?.icon} className="dwa-acc-avatar" />
           <span className="dwa-acc-titles">
             <span className="dwa-acc-name">{title}</span>
             <span className="dwa-acc-pills">

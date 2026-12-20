@@ -6,6 +6,7 @@ import { formatCommandLine, splitCommandLine } from '../acp-ui.tsx'
 import type { AcpStore } from '../store.ts'
 import { isAntigravityCommand, type ActiveTurnView, type DetectedAgentInfo } from '../../protocol.ts'
 import { AgentDefaultMode } from './agent-default-mode.tsx'
+import { AgentIconField } from './agent-icon-field.tsx'
 import type { AgentForm } from './form.ts'
 import type { AgentTestOutcome } from './permission-mirror.tsx'
 import { sameStringArray } from './shared.ts'
@@ -37,6 +38,7 @@ export function AgentDetails({
   rootsInvalid,
   idleInvalid,
   mcpInvalid,
+  iconInvalid,
   saving,
   savedSuccess,
   saveDeferred,
@@ -72,6 +74,8 @@ export function AgentDetails({
   rootsInvalid: boolean
   idleInvalid: boolean
   mcpInvalid: boolean
+  /** The icon field is non-blank and fails the shared icon contract. */
+  iconInvalid: boolean
   saving: boolean
   savedSuccess: boolean
   saveDeferred: boolean
@@ -144,6 +148,18 @@ export function AgentDetails({
             value={form.title}
             onChange={e => patch({ title: e.target.value })}
             placeholder={detected.name === '' ? acp.label('我的 Agent', 'My Agent') : detected.name}
+          />
+        </div>
+      </div>
+
+      <div className="dwa-form-row">
+        <div className="dwa-form-col">
+          <AgentIconField
+            acp={acp}
+            agentId={form.agentId.trim() === '' ? detected.id : form.agentId.trim()}
+            title={form.title.trim() === '' ? detected.name : form.title.trim()}
+            value={form.icon}
+            onChange={icon => patch({ icon })}
           />
         </div>
       </div>
@@ -352,7 +368,7 @@ export function AgentDetails({
       </div>
 
       {!advancedOpen && (mcpInvalid || idleInvalid) && <p className="dwa-error" role="alert">{acp.label('请检查「高级」中的无效配置。', 'Check the invalid settings in Advanced.')}</p>}
-      {advancedOpen && (!idValid || idTaken || cwdInvalid || rootsInvalid || parsedCommand.command === '') && <p className="dwa-error" role="alert">{acp.label('请检查「连接」中的未完成或无效配置。', 'Check the incomplete or invalid settings in Connection.')}</p>}
+      {advancedOpen && (!idValid || idTaken || cwdInvalid || rootsInvalid || iconInvalid || parsedCommand.command === '') && <p className="dwa-error" role="alert">{acp.label('请检查「连接」中的未完成或无效配置。', 'Check the incomplete or invalid settings in Connection.')}</p>}
       {saveConfirm !== undefined && (
         <div className="dwa-card dwa-card-warn dwa-save-confirm" role="alertdialog" aria-label={acp.label('保存确认', 'Save confirmation')}>
           <div>

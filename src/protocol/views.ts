@@ -35,6 +35,8 @@ export interface AcpPresetStatus {
 export interface AgentView {
   id: string
   title: string
+  /** Configured icon URL/data URL, when the agent has one (see `AcpAgentDef.icon`). */
+  icon?: string
   command: string
   args: string[]
   cwd?: string

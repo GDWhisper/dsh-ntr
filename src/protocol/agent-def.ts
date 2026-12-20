@@ -19,12 +19,57 @@ import type { AcpDelegateAgentDefaults, DelegateGuidance, PermissionTimeoutMode 
  */
 export type AcpAuthRegion = 'cn' | 'intl'
 
+/** Longest accepted agent icon value: a downscaled data URL or a remote link. */
+export const AGENT_ICON_MAX_LENGTH = 200_000
+
+const AGENT_ICON_DATA_URL_PATTERN = /^data:image\/(?:png|jpe?g|webp|gif|bmp|avif|x-icon);base64,[A-Za-z0-9+/]+={0,2}$/i
+
+/**
+ * Schema check for {@link AcpAgentDef.icon}, shared by the host validator and
+ * the settings form. Undefined / blank means "no icon". Only an http(s) URL or
+ * a base64 raster-image data URL is accepted — never `javascript:`, `file:` or
+ * an SVG data URL: the value is persisted in `agents.json` and rendered inside
+ * an `<img>`.
+ */
+export function findAgentIconError(raw: unknown, label = 'agent icon'): string | undefined {
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'string') return `acp: ${label} must be a string`
+  const value = raw.trim()
+  if (value === '') return undefined
+  if (value.length > AGENT_ICON_MAX_LENGTH) return `acp: ${label} exceeds ${String(AGENT_ICON_MAX_LENGTH)} chars`
+  if (/^data:/i.test(value)) {
+    return AGENT_ICON_DATA_URL_PATTERN.test(value)
+      ? undefined
+      : `acp: ${label} data URL must be a base64 png, jpeg, webp, gif, bmp, avif or x-icon image`
+  }
+  if (!/^https?:\/\//i.test(value) || /\s/.test(value)) {
+    return `acp: ${label} must be an http(s) URL or a data:image URL`
+  }
+  try {
+    const parsed = new URL(value)
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.hostname === '') {
+      return `acp: ${label} must be an http(s) URL or a data:image URL`
+    }
+  } catch {
+    return `acp: ${label} must be an http(s) URL or a data:image URL`
+  }
+  return undefined
+}
+
 /** One pre-configured ACP agent executable. */
 export interface AcpAgentDef {
   /** Stable id the browser selects by. `^[a-z0-9][a-z0-9._-]*$`. */
   id: string
   /** Display name (defaults to the id). */
   title?: string
+  /**
+   * Optional icon for this agent: an http(s) URL or a downscaled
+   * `data:image/...;base64,...` URL (see {@link findAgentIconError}). It is
+   * shown in the locked composer nameplate and as the roster avatar. Unset
+   * falls back to the built-in brand mark when the agent family is recognised;
+   * a custom agent with neither keeps the legacy `NTR · <name>` nameplate.
+   */
+  icon?: string
   /**
    * Executable spawned over stdio, as a full command line (`codebuddy --acp`),
    * parsed by `validateAgentDef`. The browser MAY set it — that is exactly

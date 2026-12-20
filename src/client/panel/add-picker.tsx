@@ -66,7 +66,7 @@ function PresetCard({ acp, info, selected, onSelect }: {
       title={info.description}
       onClick={onSelect}
     >
-      <AgentAvatar agentId={info.id} title={info.name} />
+      <AgentAvatar agentId={info.id} title={info.name} icon={info.currentConfig?.icon} />
       <span className="dwa-pick-name">{info.name}</span>
       <span className={`dwa-pick-status dwa-badge${statusTone}`}>{statusText}</span>
     </button>

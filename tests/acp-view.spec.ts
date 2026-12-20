@@ -412,7 +412,7 @@ describe('the ACP view empty state (no transcript to show)', () => {
     // THE F6 case: the ACP session was destroyed (`closeSession` →
     // `forgetDshSession` drops the record, so `chatTranscriptOf` answers
     // undefined) while the host binding still names the agent — the composer
-    // chip says "NTR · Pi" one row above this view.
+    // nameplate names Pi one row above this view.
     expect(boundAgentOf(undefined, 'pi', undefined, [agent])).toEqual({ id: 'pi', title: 'Pi' })
     // A live or parked session outranks the recorded binding.
     expect(boundAgentOf({ agentId: 'omp', agentTitle: 'Omp', sessionId: 's1' }, 'pi', undefined, [agent]))

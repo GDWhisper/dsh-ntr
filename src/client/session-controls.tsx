@@ -59,7 +59,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 // Type-only: pulls the ui-conversation SlotMap merge into this program.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
@@ -79,8 +79,8 @@ import { configChoiceText, configOptionLabel, programKeyForAgent } from './agent
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
 import { AgentIcon } from './agent-icon.tsx'
-import { agentTagChip, agentTagUsageAgent, agentTagUsageAvailable, agentTagVisible } from './agent-tag-chip.ts'
-export { agentTagChip, agentTagUsageAgent, agentTagUsageAvailable, agentTagVisible } from './agent-tag-chip.ts'
+import { agentTagChip, agentTagIcon, agentTagUsageAgent, agentTagUsageAvailable, agentTagVisible } from './agent-tag-chip.ts'
+export { agentTagChip, agentTagIcon, agentTagUsageAgent, agentTagUsageAvailable, agentTagVisible } from './agent-tag-chip.ts'
 
 /**
  * Props every entry in this file receives: the injected face (built in
@@ -569,15 +569,14 @@ export function selectorView(input: SelectorViewInput): {
  * The composer's agent base retires when the conversation's first ACP turn
  * starts, and that turn LOCKS the conversation to its agent (user decision,
  * 2026-10-20): a different agent would have none of the context. This tag is
- * therefore a NAMEPLATE for the locked agent — and it keeps the agent's NAME
- * as text (`NTR · <agent>`), never just a mark: once locked it is the only
- * surface that says whose conversation this is, and a custom roster entry has
- * no known mark (it would fall back to the generic robot and read as
- * nothing). `AgentIcon` belongs to the selector trigger and the root menu's
- * agent row, where a model name sits next to it. Non-agy tags stay static; an
- * agy tag also opens the read-only account-usage card. Switching agents still
- * requires a new conversation. If the turn delivered nothing, the host rolls
- * the lock back and this tag leaves with it.
+ * therefore a NAMEPLATE for the locked agent: a leading icon (the configured
+ * `AcpAgentDef.icon`, else the recognised brand mark) plus the agent's NAME as
+ * readable text — `agentTagIcon` / `agentTagChip`. A custom roster entry with
+ * neither keeps the legacy text-only `NTR · <agent>` nameplate because it has
+ * no mark to lean on. Non-agy tags stay static; an agy tag also opens the
+ * read-only account-usage card. Switching agents still requires a new
+ * conversation. If the turn delivered nothing, the host rolls the lock back
+ * and this tag leaves with it.
  *
  * WHERE IT SITS: the overlay anchor is a zero-height absolute box at the top
  * edge of the composer card, so the tag's wrapper straddles that edge (see
@@ -596,6 +595,9 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   const ui = useUi(acp)
   const running = useSession(snapshot => snapshot.running)
   const [usageAnchor, setUsageAnchor] = useState<HTMLElement>()
+  // A configured icon image that failed to load: fall back to the brand mark
+  // (or, for an iconless custom agent, to the legacy `NTR · <name>` nameplate).
+  const [brokenTagIcon, setBrokenTagIcon] = useState<string>()
   useEffect(() => {
     void acp.loadChatSessions(sessionId)
   }, [acp, sessionId, running])
@@ -627,13 +629,19 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   // until something else read the quota. Re-running is cheap and spawns
   // nothing while the snapshot is fresh: `loadAgentUsage` returns early then.
   const warmUsage = agentTagUsageAgent(ui.acpMode[sessionId], lockedTo, usageAvailable)
-  useEffect(() => { setUsageAnchor(undefined) }, [sessionId, lockedTo, usageAvailable])
+  useEffect(() => { setUsageAnchor(undefined); setBrokenTagIcon(undefined) }, [sessionId, lockedTo, usageAvailable])
   useEffect(() => { if (warmUsage !== undefined) void acp.loadAgentUsage(warmUsage) }, [acp, sessionId, warmUsage])
   // The tag stays away while the base is still breaking apart: the hand-off is
   // base → debris → tag, never both on screen at once.
   if (phase === 'shatter') return null
   if (!agentTagVisible(ui.acpMode[sessionId], lockedTo) || lockedTo === undefined) return null
   const agentTitle = agent?.title ?? bound?.agentTitle ?? lockedTo
+  const configuredIcon = agent?.icon?.trim() ?? ''
+  const tagIcon = agentTagIcon({
+    agentId: lockedTo,
+    title: agentTitle,
+    icon: configuredIcon !== '' && configuredIcon === brokenTagIcon ? undefined : configuredIcon,
+  })
   // The halo rides the settled tag only: while the forming animation owns the
   // chip its `animation` shorthand must not be overridden mid-flight.
   const alive = phase !== 'form' && agentTagAlive(bound, lockedTo)
@@ -642,12 +650,27 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
     <>
       <span className={`ntr-acp-tag${phase === 'form' ? ' is-forming' : ''}${halo.classes}${usageAvailable ? ' is-clickable' : ''}${usageAnchor !== undefined ? ' is-open' : ''}`} data-dsh-adapt="off" style={halo.style} ref={affordance.ref} onPointerEnter={affordance.onPointerEnter} onPointerDown={affordance.onPointerDown}>
         <AcpChip
-          {...agentTagChip(agentTitle, acp, usageAvailable)}
+          {...agentTagChip(agentTitle, acp, usageAvailable, tagIcon)}
           active={usageAnchor !== undefined}
           popup={usageAvailable ? 'dialog' : undefined}
           onClick={usageAvailable ? trigger => { setUsageAnchor(current => current === undefined ? trigger : undefined) } : undefined}
         >
           <span className="ntr-acp-tag-plate" aria-hidden="true">{phase === 'form' && <AcpShatterParts mode="in" />}</span>
+          {tagIcon !== undefined && (
+            <span className="ntr-acp-tag-icon" aria-hidden="true">
+              {tagIcon.kind === 'brand'
+                ? <AgentIcon agentId={tagIcon.agentId} title={tagIcon.title} size={14} />
+                : (
+                  <AgentIcon
+                    agentId={lockedTo}
+                    title={agentTitle}
+                    icon={tagIcon.src}
+                    size={14}
+                    onIconError={() => { setBrokenTagIcon(tagIcon.src) }}
+                  />
+                )}
+            </span>
+          )}
         </AcpChip>
       </span>
       {usageAvailable && usageAnchor !== undefined && (
@@ -788,7 +811,7 @@ export function AcpSessionControls(props: AcpClusterProps) {
       label={agentOnly ? '' : selector.label}
       {...selector.caption === undefined ? {} : { caption: selector.caption }}
       {...selector.showAgentBase
-        ? { prefixIcon: <AgentIcon agentId={route.agentId} title={route.agentTitle} /> }
+        ? { prefixIcon: <AgentIcon agentId={route.agentId} title={route.agentTitle} icon={agents.find(agent => agent.id === route.agentId)?.icon} /> }
         : {}}
       title={selector.title}
       {...shattering ? { className: 'ntr-acp-shatter', decoration: <AcpShatterParts mode="out" /> } : {}}
@@ -869,7 +892,7 @@ function agentSection(context: MenuContext): AcpMenuSection {
     return {
       id: agent.id,
       label: agent.title ?? agent.id,
-      icon: <AgentIcon agentId={agent.id} title={agent.title} size={16} />,
+      icon: <AgentIcon agentId={agent.id} title={agent.title} icon={agent.icon} size={16} />,
       detail: missing ? acp.label('未找到程序', 'Program not found') : agentStateText(acp, agent.state),
       dot: missing ? STATE_COLORS.stopped : STATE_COLORS[agent.state],
       active: route.agentId === agent.id,

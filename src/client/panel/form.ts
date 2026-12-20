@@ -11,13 +11,15 @@
  */
 import { formatCommandLine, splitCommandLine } from '../acp-ui.tsx'
 import type { AcpAgentDef, AcpAuthRegion, AcpMcpServerDef, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
-import { findMcpServersError } from '../../protocol.ts'
+import { findAgentIconError, findMcpServersError } from '../../protocol.ts'
 import { canonicalJson, exposureKey, sameStringArray, sameStringMap } from './shared.ts'
 
 /** Everything the connection form edits, in one object (kept in the row). */
 export interface AgentForm {
   agentId: string
   title: string
+  /** Optional agent icon (http(s) URL or data:image URL); '' = none. */
+  icon: string
   /**
    * ONE command line — program first, arguments after, quoting to keep a path
    * with spaces in one piece (`splitCommandLine`). The old split into
@@ -107,6 +109,11 @@ export function idleValid(raw: string): boolean {
   return value === 0 || (value >= 1_000 && value <= 86_400_000)
 }
 
+/** True when the icon field is neither blank nor a valid icon value. */
+export function iconInvalid(value: string): boolean {
+  return value.trim() !== '' && findAgentIconError(value) !== undefined
+}
+
 /**
  * Canonical comparable form of the MCP server list. Unset and empty mean the
  * same thing host-side (no extra MCP servers), so they share a key — treating
@@ -163,6 +170,7 @@ export function initialForm(detected: DetectedAgentInfo, activeAgent: AgentView 
   return {
     agentId: detected.id,
     title: activeAgent?.title ?? config?.title ?? detected.name,
+    icon: activeAgent?.icon ?? config?.icon ?? '',
     commandLine: formatCommandLine(
       activeAgent?.command ?? config?.command ?? detected.defaultCommand,
       activeAgent?.args ?? config?.args ?? detected.defaultArgs,
@@ -217,6 +225,7 @@ export function initialForm(detected: DetectedAgentInfo, activeAgent: AgentView 
 export function payloadEquals(payload: AgentSavePayload, current: AcpAgentDef): boolean {
   if (payload.command !== current.command) return false
   if ((payload.title ?? payload.id) !== (current.title ?? current.id)) return false
+  if ((payload.icon ?? '') !== (current.icon ?? '')) return false
   if (!sameStringArray(payload.args ?? [], current.args ?? [])) return false
   if ((payload.npmPackage ?? '') !== (current.npmPackage ?? '')) return false
   if ((payload.cwd ?? '') !== (current.cwd ?? '')) return false
@@ -277,6 +286,7 @@ export function buildPayload(form: AgentForm, detected: DetectedAgentInfo, newCu
   const payload: AgentSavePayload = {
     id: newCustom ? form.agentId.trim() : detected.id,
     ...(form.title.trim() === '' ? {} : { title: form.title.trim() }),
+    ...(form.icon.trim() === '' ? {} : { icon: form.icon.trim() }),
     command: parsed.command,
     args: parsed.args,
     ...(form.npmPackage.trim() === '' ? {} : { npmPackage: form.npmPackage.trim() }),

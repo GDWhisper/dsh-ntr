@@ -268,6 +268,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
     const logout = options.agentLogoutView?.[def.id]
     return {
       id: def.id, title: def.title ?? def.id, command: def.command, args: def.args ?? [],
+      ...(def.icon === undefined ? {} : { icon: def.icon }),
       cwd: def.cwd ?? WORKSPACE, allowedCwdRoots: def.allowedCwdRoots ?? [def.cwd ?? WORKSPACE],
       state: states.get(def.id) ?? 'stopped', liveSessions: [], idleTimeoutMs: def.idleTimeoutMs ?? 1_800_000,
       // Absent = the host advertises no verified logout path (the panel then

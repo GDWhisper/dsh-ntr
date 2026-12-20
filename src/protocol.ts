@@ -30,10 +30,12 @@ export type {
   AcpPluginConfig,
 } from './protocol/agent-def.ts'
 export {
+  AGENT_ICON_MAX_LENGTH,
   MCP_SERVER_NAME_MAX,
   MCP_SERVERS_MAX,
   configuredProgramKey,
   effectiveWriteTextFileEnabled,
+  findAgentIconError,
   findMcpServersError,
   isAntigravityCommand,
   isCodeBuddyCommand,

@@ -23,7 +23,7 @@ import { effectiveExposedModels } from '../../protocol.ts'
 import { AgentDetails } from './agent-details.tsx'
 import { AgentAvatar } from './agent-avatar.tsx'
 import type { AgentForm } from './form.ts'
-import { buildPayload, idleText, idleValid, initialForm, mcpTextValid, payloadEquals } from './form.ts'
+import { buildPayload, iconInvalid as iconValueInvalid, idleText, idleValid, initialForm, mcpTextValid, payloadEquals } from './form.ts'
 import { ModelCatalogBlock } from './model-catalog-block.tsx'
 import type { AgentTestOutcome } from './permission-mirror.tsx'
 import { buildAgentTestOutcome } from './permission-mirror.tsx'
@@ -251,7 +251,8 @@ export function AgentRow({
   const rootsInvalid = form.rootsOpen && (rootValues.length === 0 || rootValues.some(root => !isAbsolutePathLike(root)))
   const idleInvalid = !idleValid(form.idleStr)
   const mcpInvalid = !mcpTextValid(form.mcpText)
-  const formIncomplete = splitCommandLine(form.commandLine).command === '' || !idValid || idTaken || idDeleted || cwdInvalid || rootsInvalid || idleInvalid || mcpInvalid
+  const iconInvalid = iconValueInvalid(form.icon)
+  const formIncomplete = splitCommandLine(form.commandLine).command === '' || !idValid || idTaken || idDeleted || cwdInvalid || rootsInvalid || idleInvalid || mcpInvalid || iconInvalid
 
   const payload = buildPayload(form, detected, newCustom)
   const current = persistedDef(detected, activeAgent)
@@ -571,7 +572,7 @@ export function AgentRow({
   return (
     <div className={`dwa-agent-card${open ? ' is-open' : ''}`}>
       <div className="dwa-agent-row">
-        <AgentAvatar agentId={detected.id} title={displayName} />
+        <AgentAvatar agentId={detected.id} title={displayName} icon={activeAgent?.icon ?? detected.currentConfig?.icon} />
         <div className="dwa-agent-summary">
           <div className="dwa-agent-titleline">
             <span className="dwa-agent-name" title={detected.executablePath ?? detected.description}>{displayName}</span>
@@ -784,6 +785,7 @@ export function AgentRow({
             rootsInvalid={rootsInvalid}
             idleInvalid={idleInvalid}
             mcpInvalid={mcpInvalid}
+            iconInvalid={iconInvalid}
             saving={saving}
             savedSuccess={savedSuccess}
             saveDeferred={saveDeferred}

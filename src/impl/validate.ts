@@ -9,7 +9,7 @@
  */
 
 import type { AcpAgentDef, AcpAuthRegion, AcpDelegateAgentDefaults, AcpDelegateConfig, AcpMcpServerDef, AcpPluginConfig, AcpTagHalo, ApprovalDeadlineKey, ApprovalDeadlinePatch, DelegateGuidance, DelegateSetPayload, DelegateSettingKey, PermissionTimeoutMode, QuestionTimeoutMode } from '../protocol.ts'
-import { DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MODE_MAX, DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS, IDLE_RELEASE_MS, findMcpServersError } from '../protocol.ts'
+import { DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MODE_MAX, DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS, IDLE_RELEASE_MS, findAgentIconError, findMcpServersError } from '../protocol.ts'
 import { splitCommandLine } from './command-line.ts'
 import { AcpError } from './errors.ts'
 import { isAbsolutePath } from './paths.ts'
@@ -522,6 +522,12 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
     throw new AcpError('bad_config', `acp: agent "${id}" allowedCwdRoots must be absolute paths`)
   }
   const title = typeof row.title === 'string' && row.title !== '' ? row.title : id
+  // Optional custom icon: an http(s) URL or a downscaled data:image URL. The
+  // browser form enforces the same `findAgentIconError` contract before save.
+  // Blank means "no icon" and is not persisted, so clearing needs no sentinel.
+  const iconError = findAgentIconError(row.icon, `agent "${id}" icon`)
+  if (iconError !== undefined) throw new AcpError('bad_config', iconError)
+  const icon = typeof row.icon === 'string' && row.icon.trim() !== '' ? row.icon.trim() : undefined
   const npmPackageRaw = row.npmPackage
   if (npmPackageRaw !== undefined && (typeof npmPackageRaw !== 'string' || npmPackageRaw.length > 214)) {
     throw new AcpError('bad_config', `acp: agent "${id}" npmPackage must be a string of at most 214 chars`)
@@ -626,6 +632,7 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
   return {
     id,
     title,
+    ...(icon === undefined ? {} : { icon }),
     command: commandLine.command,
     args: args as string[],
     ...(npmPackage !== undefined ? { npmPackage } : {}),

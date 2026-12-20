@@ -35,7 +35,12 @@ const STYLE = `
    painted plate is exactly the box the chip used to paint. min-height: inherit
    keeps the plate as tall as the chip wherever a host rule enlarges the hit
    area (coarse pointers). */
-.ntr-acp-tag-face { position: relative; display: inline-flex; align-items: center; min-width: 0; min-height: inherit; padding: 2px 9px; border-radius: inherit; isolation: isolate; pointer-events: none; }
+.ntr-acp-tag-face { position: relative; display: inline-flex; align-items: center; gap: 4px; min-width: 0; min-height: inherit; padding: 2px 9px; border-radius: inherit; isolation: isolate; pointer-events: none; }
+/* The nameplate's leading glyph (a configured image or the brand mark):
+   flex:none so a long agent name ellipsizes instead of crushing it. */
+.ntr-acp-tag-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; border-radius: 4px; overflow: hidden; }
+.ntr-acp-tag-icon > svg { width: 14px; height: 14px; display: block; }
+.ntr-acp-tag-icon > img { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* The plate paints and nothing else: its ::before is the face (background /
    border / shadow / halo), so the halo owns the face's animation while the
    affordance owns the carrier's. */

@@ -5,7 +5,7 @@
  * artwork itself is a build-time inline SVG, so there is nothing to fetch.
  */
 
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentIcon, agentMark, resolveAgentBrand } from '../src/client/agent-icon.tsx'
 
@@ -66,5 +66,21 @@ describe('agent marks', () => {
   it('labels a generic mark rather than leaving an unnamed image', () => {
     const { container } = render(<AgentIcon agentId="custom" />)
     expect(container.querySelector('svg[data-agent-icon="generic"]')?.getAttribute('aria-label')).toBe('Agent')
+  })
+
+  it('renders a configured icon image instead of the brand mark and falls back on load error', () => {
+    const icon = 'https://example.com/icon.png'
+    const { container } = render(<AgentIcon agentId="claude" title="Claude Code" icon={icon} />)
+    const img = container.querySelector('img[data-agent-icon="custom"]') as HTMLImageElement
+    expect(img.getAttribute('src')).toBe(icon)
+    expect(img.getAttribute('aria-label')).toBe('Claude Code')
+    fireEvent.error(img)
+    expect(container.querySelector('svg[data-agent-icon="claude"]')).not.toBeNull()
+  })
+
+  it('ignores an invalid configured icon value and keeps the brand mark', () => {
+    const { container } = render(<AgentIcon agentId="claude" title="Claude Code" icon="javascript:alert(1)" />)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('svg[data-agent-icon="claude"]')).not.toBeNull()
   })
 })

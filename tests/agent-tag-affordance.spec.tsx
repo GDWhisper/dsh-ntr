@@ -268,7 +268,8 @@ describe('clickable composer tag affordance', () => {
     // would leave the name behind.
     const face = chip.querySelector('.ntr-acp-tag-face') as HTMLElement
     expect(face.querySelector(':scope > .ntr-acp-tag-plate')).not.toBeNull()
-    expect(face.querySelector(':scope > .ntr-acp-chip-label')?.textContent).toContain('NTR · agy')
+    expect(face.querySelector(':scope > .ntr-acp-chip-label')?.textContent).toBe('agy')
+    expect(face.querySelector(':scope > .ntr-acp-tag-icon [data-agent-icon="antigravity"]')).not.toBeNull()
 
     fireEvent.pointerOver(tag as HTMLElement)
     expect(tag?.classList.contains('is-swing')).toBe(true)

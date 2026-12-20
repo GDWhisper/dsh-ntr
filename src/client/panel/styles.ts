@@ -9,6 +9,7 @@
  * Colors follow constraint 34: host alias tokens first, literals only inside a
  * `var()` fallback.
  */
+import { AGENT_ICON_FIELD_STYLE } from './agent-icon-field-style.ts'
 /**
  * The clock ticks the login readout's spinner is painted with: twelve radial
  * strokes on a 16 grid, the leading one solid and the rest fading behind it,
@@ -255,6 +256,8 @@ const STYLE = `
    adapt to both light and dark host themes, while initials keep muted ink. */
 .dwa-agent-avatar.has-brand { color: var(--dsw-alias-label-primary, #111827); }
 .dwa-agent-avatar > svg { width: 22px; height: 22px; display: block; }
+.dwa-agent-avatar.has-custom-icon { overflow: hidden; padding: 0; }
+.dwa-agent-avatar.has-custom-icon > img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .dwa-caret { font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; width: 1em; }
 .dwa-caret-btn { font: inherit; border: none; background: var(--dsw-alias-bg-layer-2, #f3f4f6); width: 28px; height: 28px; padding: 0; border-radius: var(--ntr-radius-sm); display: inline-flex; align-items: center; justify-content: center; color: var(--ntr-muted); cursor: pointer; }
 .dwa-caret-btn:hover { background: var(--dsw-alias-interactive-bg-active, #e5e7eb); color: inherit; }
@@ -768,6 +771,7 @@ const STYLE = `
   margin: 0; padding: 8px 10px; border-radius: 6px; border: var(--ntr-line-quiet);
   background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-secondary, #4b5563);
 }
+${AGENT_ICON_FIELD_STYLE}
 `
 
 let styleMounted = false

@@ -105,7 +105,7 @@ Click it to choose which agent serves this conversation. The menu lists only age
 
 The base appears only in **NTR-mode** conversations. Normal conversations show DSH's native model selector.
 
-**One conversation, one agent.** Until the first message is sent, the base stays put: pick, or change your mind freely. The moment the first turn **starts**, the conversation **locks** to that agent: the base collapses, and the name becomes a **small tag on the top edge of the composer card** (`NTR · <agent>`, straddling the edge) — display-only, not clickable. To switch agents, start a new conversation. The model, thinking-level, and Advanced chips stay in place; they belong to the same agent, so no context moves. If the first turn fails or is cancelled before producing any visible output, the lock rolls back automatically and the base returns for another pick.
+**One conversation, one agent.** Until the first message is sent, the base stays put: pick, or change your mind freely. The moment the first turn **starts**, the conversation **locks** to that agent: the base collapses, and the name becomes a **small tag on the top edge of the composer card** (an icon plus the agent name; a custom agent can set an image link or drop an image in its settings, and without an icon the tag falls back to `NTR · <agent>`, straddling the edge) — display-only, not clickable. To switch agents, start a new conversation. The model, thinking-level, and Advanced chips stay in place; they belong to the same agent, so no context moves. If the first turn fails or is cancelled before producing any visible output, the lock rolls back automatically and the base returns for another pick.
 
 ### `/` commands belong to the agent
 
@@ -171,7 +171,7 @@ By design. In NTR conversations, models are the agent's own concept, so that spo
 
 **Why does the agent name at the composer's end disappear once the first turn starts?**
 
-One conversation, one agent. Before the first turn, the base stays so you can change your pick; the moment the first turn starts, the conversation locks to that agent, and the name becomes the read-only `NTR · <agent>` tag on the top edge of the composer card. Switching agents would lose this side's context, so once locked, you must start a new conversation. The model, thinking-level, and advanced-config chips are unaffected. If the first turn fails or is cancelled with no visible output, the lock rolls back and the base returns.
+One conversation, one agent. Before the first turn, the base stays so you can change your pick; the moment the first turn starts, the conversation locks to that agent, and the name becomes the read-only tag on the top edge of the composer card (icon plus agent name; an iconless custom agent still shows `NTR · <agent>`). Switching agents would lose this side's context, so once locked, you must start a new conversation. The model, thinking-level, and advanced-config chips are unaffected. If the first turn fails or is cancelled with no visible output, the lock rolls back and the base returns.
 
 **How do I switch agents after locking?**
 

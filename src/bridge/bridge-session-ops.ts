@@ -99,6 +99,7 @@ export function buildAgentView(
   return {
     id: def.id,
     title: def.title ?? def.id,
+    ...(def.icon === undefined ? {} : { icon: def.icon }),
     command: def.command,
     args: [...(def.args ?? [])],
     cwd: def.cwd,

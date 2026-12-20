@@ -498,6 +498,15 @@ describe('the agent base retires after the first turn, locks the agent, and the 
       .toEqual({ classes: ' is-alive is-steady', style: {} })
   })
 
+  it('passes the configured agent icon to the agent-menu row', () => {
+    const icon = 'https://example.com/icon.png'
+    const withIcon: AgentView = { id: 'pi', title: 'Pi', command: 'pi-acp', args: [], allowedCwdRoots: [], state: 'ready', liveSessions: [], icon }
+    const menu = menuFor('agent', { acp, agents: [withIcon], route: describeRoute([withIcon], undefined, 'pi') })
+    const row = menu.sections[0]?.items.find(item => item.id === 'pi')
+    expect(row?.icon).toBeTruthy()
+    expect((row?.icon as { props?: { icon?: string } } | undefined)?.props?.icon).toBe(icon)
+  })
+
   it('names the locked agent and says switching is closed', () => {
     const tag = agentTagChip('Pi', acp)
     expect(tag.label).toBe('NTR · Pi')

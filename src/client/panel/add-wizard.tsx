@@ -30,8 +30,9 @@ import { copyTextToClipboard } from '../clipboard.ts'
 import { LoginMethods, readingLoginMethodsLabel } from '../login-panel.tsx'
 import { saveGateIsAvailable, type AcpStore } from '../store.ts'
 import { AddPicker, presetStatus, type PresetStatus } from './add-picker.tsx'
+import { AgentIconField } from './agent-icon-field.tsx'
 import type { AgentForm } from './form.ts'
-import { buildPayload, initialForm } from './form.ts'
+import { buildPayload, iconInvalid as iconValueInvalid, initialForm } from './form.ts'
 import { useUi } from './shared.ts'
 
 type Step = 1 | 2 | 3
@@ -108,7 +109,7 @@ export interface AddWizardProps {
   onDone: () => void
 }
 
-/** The three fields a new agent needs; the rest stays in the roster row's「高级」tab. */
+/** The fields a new agent needs (incl. the optional icon); the rest stays in the roster row's「高级」tab. */
 function ConnectionFields({ acp, form, patch, custom, idValid, idTaken, idDeleted, cwdInvalid, namePlaceholder, disabled = false }: {
   acp: AcpStore
   form: AgentForm
@@ -159,6 +160,16 @@ function ConnectionFields({ acp, form, patch, custom, idValid, idTaken, idDelete
           disabled={disabled}
           onChange={e => patch({ title: e.target.value })}
           placeholder={namePlaceholder}
+        />
+      </div>
+      <div className="dwa-form-col">
+        <AgentIconField
+          acp={acp}
+          agentId={form.agentId.trim() === '' ? 'custom' : form.agentId.trim()}
+          title={form.title.trim() === '' ? namePlaceholder : form.title.trim()}
+          value={form.icon}
+          onChange={icon => patch({ icon })}
+          disabled={disabled}
         />
       </div>
       <div className="dwa-form-col">
@@ -277,8 +288,9 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
   const idTaken = custom && !saved && trimmedId !== '' && ui.agents.some(agent => agent.id === trimmedId)
   const idDeleted = custom && !saved && trimmedId !== '' && ui.deletedAgentIds.includes(trimmedId)
   const cwdInvalid = view !== null && view.form.cwd.trim() !== '' && !isAbsolutePathLike(view.form.cwd.trim())
+  const iconInvalid = view !== null && iconValueInvalid(view.form.icon)
   const commandEmpty = view !== null && splitCommandLine(view.form.commandLine).command === ''
-  const incomplete = commandEmpty || !idValid || idTaken || idDeleted || cwdInvalid
+  const incomplete = commandEmpty || !idValid || idTaken || idDeleted || cwdInvalid || iconInvalid
   const agentId = custom ? trimmedId : (view?.live.id ?? '')
   const customName = acp.label('我的 Agent', 'My Agent')
   const name = view === null ? '' : custom ? (view.form.title.trim() || customName) : view.live.name
@@ -649,7 +661,7 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
                 </div>
               )}
               {!custom && !frozen && incomplete && (
-                <p className="dwa-error" role="alert">{acp.label('请先补全启动命令或修正工作目录。', 'Complete the launch command or fix the workspace path first.')}</p>
+                <p className="dwa-error" role="alert">{acp.label('请先补全启动命令、修正图标链接或工作目录。', 'Complete the launch command, fix the icon link or workspace path first.')}</p>
               )}
             </div>
 

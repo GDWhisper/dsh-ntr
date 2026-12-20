@@ -15,7 +15,8 @@
  * (MIT), https://github.com/lobehub/lobe-icons, except `phanthy`, which is an
  * original mark drawn for this preset.
  */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { findAgentIconError } from '../protocol.ts'
 
 /** Known agent marks for the monochrome composer selector. */
 export type AgentMark = 'claude' | 'openai' | 'gemini' | 'codebuddy' | 'cursor'
@@ -191,12 +192,40 @@ export function agentMark(agentId: string | undefined, agentTitle?: string): Age
 export function AgentIcon(props: {
   agentId?: string
   title?: string
+  /** Configured icon (http(s) or data:image URL); overrides the brand mark. */
+  icon?: string
   size?: number
   className?: string
+  /** Notified when a configured image fails to load; the mark falls back to the brand SVG. */
+  onIconError?: () => void
 }): ReactNode {
+  const [failedIcon, setFailedIcon] = useState<string>()
+  const rawIcon = props.icon?.trim() ?? ''
+  // Defense in depth: an icon from an older/foreign host still has to pass the
+  // shared contract before it becomes an <img src>; otherwise the brand mark
+  // stays in place.
+  const custom = rawIcon !== '' && findAgentIconError(rawIcon) === undefined ? rawIcon : ''
   const mark = agentMark(props.agentId, props.title)
   const paths = mark === 'generic' ? GENERIC : MARKS[mark]
   const label = props.title ?? (mark === 'generic' ? 'Agent' : mark)
+  if (custom !== '' && failedIcon !== custom) {
+    return (
+      <img
+        data-agent-icon="custom"
+        className={props.className}
+        src={custom}
+        width={props.size ?? 16}
+        height={props.size ?? 16}
+        role="img"
+        aria-label={label}
+        draggable={false}
+        onError={() => {
+          setFailedIcon(custom)
+          props.onIconError?.()
+        }}
+      />
+    )
+  }
   return (
     <svg
       data-agent-icon={mark}

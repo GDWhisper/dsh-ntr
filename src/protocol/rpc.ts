@@ -268,6 +268,12 @@ export interface AgentAuthLogoutResult {
 export interface AgentSavePayload {
   id: string
   title?: string
+  /**
+   * Optional agent icon (an http(s) URL, or a downscaled data:image URL).
+   * Unlike the RPC-carried fields, `agent/save` is the edit path for it: an
+   * omitted/blank value clears the icon.
+   */
+  icon?: string
   command: string
   args?: string[]
   npmPackage?: string

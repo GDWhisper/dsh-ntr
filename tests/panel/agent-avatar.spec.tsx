@@ -5,7 +5,7 @@
  * agents fall back to two-letter initials, and all three panel surfaces wire
  * `AgentAvatar` into `.dwa-agent-avatar`.
  */
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentAvatar } from '../../src/client/panel/agent-avatar.tsx'
 import { DEFAULT_KNOWN_PRESETS } from '../../src/client/store/presets.ts'
@@ -69,6 +69,25 @@ describe('AgentAvatar', () => {
     const urlRefs = [...container.innerHTML.matchAll(/url\(#([^)]+)\)/g)].map(m => m[1]!)
     expect(urlRefs.length).toBeGreaterThan(8)
     for (const ref of urlRefs) expect(idSet.has(ref)).toBe(true)
+  })
+
+  it('renders a configured icon image before the brand mark and falls back on a load error', () => {
+    const icon = 'https://example.com/icon.png'
+    const custom = render(<AgentAvatar agentId="my-custom" title="My Custom Agent" icon={icon} />)
+    const img = custom.container.querySelector('.dwa-agent-avatar.has-custom-icon img') as HTMLImageElement
+    expect(img.getAttribute('src')).toBe(icon)
+    fireEvent.error(img)
+    expect(custom.container.querySelector('.dwa-agent-avatar')?.textContent).toBe('MY')
+    expect(custom.container.querySelector('img')).toBeNull()
+
+    const brand = render(<AgentAvatar agentId="claude" title="Claude Code" icon={icon} />)
+    expect(brand.container.querySelector('.dwa-agent-avatar.has-custom-icon img')).not.toBeNull()
+    fireEvent.error(brand.container.querySelector('img') as HTMLElement)
+    expect(brand.container.querySelector('.dwa-agent-avatar.has-brand svg')).not.toBeNull()
+
+    const invalid = render(<AgentAvatar agentId="my-custom" title="My Custom Agent" icon="javascript:alert(1)" />)
+    expect(invalid.container.querySelector('img')).toBeNull()
+    expect(invalid.container.querySelector('.dwa-agent-avatar')?.textContent).toBe('MY')
   })
 })
 

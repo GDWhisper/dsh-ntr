@@ -126,6 +126,7 @@ export function persistedDef(detected: DetectedAgentInfo, activeAgent: AgentView
   return {
     id: activeAgent.id,
     title: activeAgent.title,
+    ...(activeAgent.icon === undefined ? {} : { icon: activeAgent.icon }),
     command: activeAgent.command,
     args: [...activeAgent.args],
     ...(activeAgent.cwd === undefined ? {} : { cwd: activeAgent.cwd }),

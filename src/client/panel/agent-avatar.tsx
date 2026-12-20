@@ -13,8 +13,9 @@
  * `color` to `--dsw-alias-label-primary`, so pure black marks invert cleanly
  * in dark themes without hardcoding theme selectors.
  */
-import { useId, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { MARKS, resolveAgentBrand, type AgentBrand } from '../agent-icon.tsx'
+import { findAgentIconError } from '../../protocol.ts'
 
 type BrandMark = Exclude<AgentBrand, 'generic'>
 
@@ -226,10 +227,22 @@ export function AgentAvatar(props: {
   agentId?: string
   title: string
   className?: string
+  /** Configured agent icon; overrides the brand mark / initials when set. */
+  icon?: string
 }): ReactNode {
   const uid = useId()
+  const [failedIcon, setFailedIcon] = useState<string>()
   const brand = resolveAgentBrand(props.agentId, props.title)
   const baseClass = props.className ? `dwa-agent-avatar ${props.className}` : 'dwa-agent-avatar'
+  const rawIcon = props.icon?.trim() ?? ''
+  const custom = rawIcon !== '' && findAgentIconError(rawIcon) === undefined ? rawIcon : ''
+  if (custom !== '' && failedIcon !== custom) {
+    return (
+      <span className={`${baseClass} has-custom-icon`} aria-hidden>
+        <img src={custom} alt="" draggable={false} onError={() => { setFailedIcon(custom) }} />
+      </span>
+    )
+  }
   if (brand === 'generic') {
     const initials = (props.title || props.agentId || '?').slice(0, 2).toUpperCase()
     return <span className={baseClass} aria-hidden>{initials}</span>

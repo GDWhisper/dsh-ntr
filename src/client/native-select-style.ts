@@ -70,6 +70,16 @@ export const NATIVE_SELECT_STYLE = `
   width: 14px;
   height: 14px;
 }
+/* Configured agent icon (AgentIcon's <img> branch): same box as the brand
+   glyph, cover-cropped so a non-square image is not squashed. */
+.ntr-nselect-prefix-icon img,
+.ntr-nselect-icon img {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: cover;
+}
 /* The host permission trigger turns icon-only at this composer width; NTR's
    permission seat follows the same rule instead of wrapping to a second row. */
 @container (max-width: 460px) {
@@ -243,6 +253,13 @@ export const NATIVE_SELECT_STYLE = `
 .ntr-nselect-option-icon svg {
   width: 16px;
   height: 16px;
+}
+.ntr-nselect-option-icon img {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: cover;
 }
 .ntr-nselect-option-copy {
   display: flex;
