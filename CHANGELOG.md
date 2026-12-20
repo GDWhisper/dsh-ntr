@@ -2,6 +2,36 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.2] - 2026-12-20
+
+这一版让 ACP 顾问在多次审阅之间复用同一个隐藏会话，并在宿主重启后接着原会话继续，同时修好了 agy 并发派发时子智能体清单的状态错乱。
+
+### 改进
+
+- **advisor**：ACP 顾问为每个被审会话只保留一个隐藏会话，后续审阅只发送新增的对话、工作区改动与本轮说明；锚点失效、压缩、预算超限或顾问配置变化时按全量快照重建。([ce4331c](https://github.com/GDWhisper/dsh-ntr/commit/ce4331c))
+- **advisor**：ACP 顾问会话会记进插件状态目录，宿主重启后仍能接着原来的会话继续审阅；记录里只存摘要，不存对话原文。([0e2e7fd](https://github.com/GDWhisper/dsh-ntr/commit/0e2e7fd))
+
+### 修复
+
+- **agy**：并发派出多个子智能体时，创建步骤按完成时间与派发配对，清单不会再出现四个子智能体都在运行、却显示成两个运行两个等待的错乱。([420f5ef](https://github.com/GDWhisper/dsh-ntr/commit/420f5ef))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.1...v0.8.2
+
+---
+
+This patch lets ACP advisor reviews reuse one hidden session per conversation and carry on with the same session after the host restarts, and fixes the agy subagent list going wrong when several children are dispatched at once.
+
+### Improved
+
+- **advisor**: ACP advisor keeps a single hidden session per reviewed conversation, and later reviews send only new messages, workspace changes and the round's note; a changed anchor, compaction, an exhausted budget or a settings change rebuilds from a full snapshot. ([ce4331c](https://github.com/GDWhisper/dsh-ntr/commit/ce4331c))
+- **advisor**: ACP advisor sessions are recorded in the plugin state directory, so reviews continue on the same session after a host restart; the record keeps digests only, never transcript text. ([0e2e7fd](https://github.com/GDWhisper/dsh-ntr/commit/0e2e7fd))
+
+### Fixed
+
+- **agy**: when several subagents are dispatched at once, creation steps pair with their dispatches by completion time, so the list no longer shows two running and two waiting while all four children are live. ([420f5ef](https://github.com/GDWhisper/dsh-ntr/commit/420f5ef))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.1...v0.8.2
+
 ## [0.8.1] - 2026-12-19
 
 这一版补齐了 DSH 0.3.0 的剩余适配，让 CodeBuddy 的权限与配置文案跟随界面语言，并把顾问的审阅提示收回到所属会话。
