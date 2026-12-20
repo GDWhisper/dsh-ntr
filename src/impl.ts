@@ -268,6 +268,7 @@ export {
   ADVISOR_TOOL_MCP_DESCRIPTION,
   ADVISOR_TOOL_NAME,
   advisorAcpSystemPrompt,
+  ADVISOR_ACP_CONTINUATION_NOTE,
   advisorConsultNote,
   advisorRelayPreamble,
   advisorReviewNote,
@@ -311,6 +312,23 @@ export {
   estimateAdvisorTokens,
   formatAdvisorWorkspaceDiff,
 } from './impl/advisor-transcript.ts'
+
+export type {
+  AdvisorDeltaCursor,
+  AdvisorDeltaInput,
+  AdvisorDeltaPlan,
+  AdvisorDeltaStats,
+} from './impl/advisor-delta.ts'
+export {
+  ADVISOR_DELTA_DIFF_CLEARED,
+  ADVISOR_DELTA_PREFACE,
+  advanceAdvisorDeltaCursor,
+  advisorAnchorOf,
+  advisorMessageId,
+  advisorMessageSignature,
+  initialAdvisorDeltaCursor,
+  prepareAdvisorDelta,
+} from './impl/advisor-delta.ts'
 
 // ---- Runtime: transcript, event hub, permission ledger ----
 

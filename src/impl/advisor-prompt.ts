@@ -108,6 +108,13 @@ export function advisorAcpSystemPrompt(mode: AcpAdvisorInterventionMode): string
   return buildAdvisorSystemPrompt(mode, false, 'workspace-read')
 }
 
+/** Appended only for the ACP channel, whose hidden session is reused across reviews. */
+export const ADVISOR_ACP_CONTINUATION_NOTE = [
+  'This conversation may continue across several reviews of the same work.',
+  'After this first message, runtime follow-ups contain only new material since your previous review (or a short note that nothing changed); earlier content is not repeated unless it changed.',
+  'Those follow-ups are the same review conversation: your earlier replies are your own previous verdicts, and the instructions and reply format above still apply.',
+].join(' ')
+
 /**
  * The on-demand (tool mode) advisor prompt: a consultation, not a silent-first
  * review. It deliberately differs from the review prompt (MiniMax parity: the

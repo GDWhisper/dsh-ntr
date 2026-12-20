@@ -150,6 +150,12 @@ export interface LiveSession {
    */
   hidden?: true
   /**
+   * This session was created with `alignSpawnCwd: true`: its `cwd` is also the
+   * directory a resumed agent PROCESS must start in. In-memory phase-1 marker
+   * (persisted later with the advisor binding record).
+   */
+  alignSpawnCwd?: true
+  /**
    * Delegation-only session policy (`acp_delegate` external leaf and
    * `acp-local` child); absent = use the bridge-level approval knobs.
    * Local children set it before each prompt according to the current sender.

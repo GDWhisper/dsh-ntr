@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BridgeManager, type BridgeTuning } from '../../src/bridge.ts'
 import { type AcpAgentDef, type AcpEvent, type SubagentRecord } from '../../src/protocol.ts'
@@ -655,6 +656,66 @@ describe('idle release (isolated manager)', () => {
       expect(manager.agentViews()[0]).toMatchObject({ state: 'ready', liveSessions: [sessionId] })
     } finally {
       await manager.shutdownAll()
+    }
+  }, 30_000)
+
+  it('releases a bridge whose only live session is a hidden advisor session without loadSession', async () => {
+    const { events, manager } = idleManager('idle-hidden-no-load', { idleTimeoutMs: 200 }, { env: { MOCK_NO_LOAD: '1' } })
+    try {
+      const { sessionId } = await manager.startSession('idle-hidden-no-load', undefined, { hidden: true, alignSpawnCwd: true })
+      expect(await waitUntil(() => manager.agentViews()[0]?.state === 'stopped')).toBe(true)
+      expect(await waitUntil(() => events.some(event => event.type === 'session/closed' && event.sessionId === sessionId))).toBe(true)
+      expect(events.some(event => event.type === 'session/released' && event.sessionId === sessionId)).toBe(false)
+    } finally {
+      await manager.shutdownAll()
+    }
+  }, 30_000)
+
+  it('resumes an alignSpawnCwd hidden session after idle release from a workspace outside the configured roots', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-ntr-align-ws-'))
+    const agentDir = mkdtempSync(join(tmpdir(), 'dsh-ntr-align-agent-'))
+    const hub = new EventHub()
+    const events: AcpEvent[] = []
+    hub.subscribe(event => { events.push(event) })
+    const manager = new BridgeManager(
+      [{ ...def, id: 'idle-align-ws', cwd: agentDir, allowedCwdRoots: [agentDir] }],
+      hub, 500, undefined, undefined, false, { idleTimeoutMs: 200 },
+    )
+    try {
+      const { sessionId } = await manager.startSession('idle-align-ws', workspace, {
+        extraRoots: [workspace], alignSpawnCwd: true, hidden: true,
+      })
+      expect(await waitUntil(() => manager.agentViews()[0]?.state === 'stopped')).toBe(true)
+      await manager.prompt(sessionId, 'back after idle release')
+      expect(await waitUntil(() => events.some(event => event.type === 'turn/end'
+        && event.sessionId === sessionId && event.stopReason === 'end_turn'))).toBe(true)
+      expect(manager.agentViews()[0]).toMatchObject({ state: 'ready', liveSessions: [] })
+    } finally {
+      await manager.shutdownAll()
+      rmSync(workspace, { recursive: true, force: true })
+      rmSync(agentDir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('lets a hidden-only shared bridge switch workspaces instead of pinning the old spawn cwd', async () => {
+    const workspaceA = mkdtempSync(join(tmpdir(), 'dsh-ntr-hidden-ws-a-'))
+    const workspaceB = mkdtempSync(join(tmpdir(), 'dsh-ntr-hidden-ws-b-'))
+    const { events, manager } = idleManager('idle-hidden-ws', { idleTimeoutMs: 60_000 })
+    try {
+      const hidden = await manager.startSession('idle-hidden-ws', workspaceA, {
+        extraRoots: [workspaceA], alignSpawnCwd: true, hidden: true,
+      })
+      const next = await manager.startSession('idle-hidden-ws', workspaceB, {
+        extraRoots: [workspaceB], alignSpawnCwd: true,
+      })
+      expect(next.cwd.replaceAll('\\', '/')).toBe(workspaceB.replaceAll('\\', '/'))
+      expect(events.some(event => event.type === 'agent/notice' && event.text.includes('restarts in'))).toBe(true)
+      expect(events.some(event => event.type === 'session/released'
+        && event.sessionId === hidden.sessionId && event.cause === 'workspace')).toBe(true)
+    } finally {
+      await manager.shutdownAll()
+      rmSync(workspaceA, { recursive: true, force: true })
+      rmSync(workspaceB, { recursive: true, force: true })
     }
   }, 30_000)
 

@@ -1,12 +1,12 @@
 # 顾问缓存：调查结论与后续观察
 
-> 最后核对：2026-12-16。本文记录调查事实与阶段性处置决定，不是缓存适配设计；设计约束见 [advisor-mode.md](./advisor-mode.md)，代码事实以当前 HEAD 为准。
+> 最后核对：2026-12-20（ACP 顾问会话复用更新）。本文记录调查事实与阶段性处置决定，不是缓存适配设计；设计约束见 [advisor-mode.md](./advisor-mode.md)，代码事实以当前 HEAD 为准。
 >
 > **阶段性决定：暂停排查，暂按 Vertex AI 服务侧问题处理，不做专项缓存适配。** 当前适配成本较高，没有必要为这条路径改造顾问；这是工程取舍，不代表根因已完全隔离。
 
 **新会话接手摘要**
 
-- `dsh-ntr` 原生顾问每轮发 `[system, 单条 user]`、`purpose: 'advisor'`、不传 `sessionId`；ACP 顾问每轮新建临时会话。顾问没有固定对话 id，但这**不是**缓存不命中的可修复原因。
+- `dsh-ntr` 原生顾问每轮发 `[system, 单条 user]`、`purpose: 'advisor'`、不传 `sessionId`；ACP 顾问已改为每个被审根会话在内存内复用一条隐藏顾问会话（首轮全量、后续增量，严格边界见 [AGENTS/architecture.md §9](../../AGENTS/architecture.md)）。本页的缓存调查结论针对原生通道的请求形态；跨 host 重启续用仍属第二阶段。
 - 当前路由是 本机 magpie（`openai-completions`）→ pax magpie（远程 magpie 链接）→ `@ai-sdk/google-vertex` → Vertex AI，模型 `google-vertex/gemini-4-neon`。实测共享文本前缀、只改尾部时缓存命中为 0；完全相同请求或沿用上一轮完整消息续写时可命中约 8.7k tokens。同路径 DeepSeek 对照在改尾部时仍命中约 5.1k tokens。
 - 经本机 magpie 转发时，带五种会话头或 `prompt_cache_key` 均未使改尾部请求命中；但未验证这些字段是否被 remote-magpie 转发层保留，也未做 pax / Vertex 直连抓包。pax 的 Vertex provider 是单账号单项目（排除跨 GCP project），同项目内的路由/副本/缓存域差异未排除。**精确重复 / 整列表续写命中 vs 改尾部归零的整齐分界，目前不能只用“隐式缓存 best-effort”解释；根因仍未完全隔离。** 不要靠给顾问传会话 id 当修复方向（当前配置不发送，当前路径带头请求也未改变结果）。
 - 本地代码已补齐 `cacheReadTokens` / `cacheWriteTokens` 日志与活动记录，并修复 NTR 尾段 chunk 换行导致前缀变化的问题（提交 `d9cb9ff`）。注意：native 路径的 `dsh-llm-pi-ai` 在 cache 值为 0 时会省略 cache 字段，日志里看不到 `cache read` 是预期表现。
@@ -17,7 +17,7 @@
 ### 请求形态与 provider 配置
 
 - 原生顾问通道：`src/bridge/advisor-native.ts` · `AcpAdvisorNativeRunner.execute` 发 `llm.stream({ ..., system, messages: [{ role: 'user', content }], purpose: 'advisor' })`；不传 `sessionId`（[advisor-mode.md](./advisor-mode.md) 的 D20 明确如此），不传 tools。每轮由 `src/impl/advisor-transcript.ts` · `buildAdvisorTranscript` 把整篇转录重新拼成一条 `user` 消息。
-- ACP 顾问通道：`src/bridge/advisor-acp.ts` · `AcpAdvisorAcpRunner` 每轮 `startSession` 建隐藏临时会话，结束后 `closeSession`，不跨轮复用会话。
+- ACP 顾问通道：`src/bridge/advisor-acp.ts` · `AcpAdvisorAcpRunner` 经 `AdvisorAcpSessions` 在每个被审根会话内复用一条隐藏顾问会话；首轮完整快照，之后由 `src/impl/advisor-delta.ts` · `prepareAdvisorDelta` 只发增量，失效/失败才丢弃重建。调查当时（2026-12-16）的实现是每轮新建临时会话并关闭，这一段缓存观察不代表当前请求形态。
 - 调查时本机 `~/.dsh/settings.yaml` 的 `magpie` provider 是 `api: openai-completions`、`baseURL: http://127.0.0.1:3425/v1`，未设置 `cacheRetention`、`compat` 或 `promptCacheKeyMode`。DSH 内置 `@earendil-works/pi-ai@1.9.0` 的 `openai-completions` 在 `auto`（默认）下只在 baseURL 含 `api.openai.com` 或 long retention + 兼容位支持时发 `prompt_cache_key`；`sendSessionAffinityHeaders` 默认只对 OpenRouter 打开，DSH 的 openai-completions compat gate 又把它标为 withhold。当前配置下，即使给顾问传 `sessionId`，也到不了请求字段。
   - 这不是 DSH 架构上的封死：`promptCacheKeyMode`、`supportsLongCacheRetention`、`cacheControlFormat` 在该 compat gate 里是可配置项，宿主还暴露了能读取 `purpose` / `sessionId` 的 `llm-pi-ai/request-headers` waterfall 钩子；只是当前 provider 配置未启用这些项。
 - pax 不是独立厂商网关，而是另一台 magpie；本机通过 remote-magpie 链接共享 provider。pax 的 `google-vertex` provider 是单账号、单 GCP project（调查时）。magpie 的 Vertex 定义在 `models.json` 里是 `npm: @ai-sdk/google-vertex`。

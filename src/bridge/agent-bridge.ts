@@ -819,7 +819,7 @@ export class AgentBridge {
     cwd: string | undefined,
     extraRoots: readonly string[] = [],
     spawnCwd?: string,
-    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean; hidden?: boolean },
+    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean; hidden?: boolean; alignSpawnCwd?: boolean },
   ): Promise<LiveSession> {
     // Readiness (and its possible restart into `spawnCwd`, see `ensureReady`)
     // comes FIRST: `isQuiet` must not count THIS call's in-flight `session/new`
@@ -861,7 +861,7 @@ export class AgentBridge {
   private async openSession(
     cwd: string | undefined,
     extraRoots: readonly string[],
-    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean; hidden?: boolean },
+    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean; hidden?: boolean; alignSpawnCwd?: boolean },
   ): Promise<LiveSession> {
     const conn = this.conn
     if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
@@ -888,6 +888,7 @@ export class AgentBridge {
         dshSessionId: sessionMeta?.dshSessionId,
         delegatedChild: sessionMeta?.delegatedChild,
         hidden: sessionMeta?.hidden,
+        alignSpawnCwd: sessionMeta?.alignSpawnCwd,
       })
       this.registerLiveSession(session)
       return session
@@ -1175,7 +1176,7 @@ export class AgentBridge {
       // PARENT's workspace, and agents can key their whole project scope on the
       // directory the PROCESS started in — resuming them elsewhere silently opens
       // an EMPTY agent-side session that still answers "success".
-      const processCwd = session.delegatedChild === true ? session.cwd : workspaceRoot
+      const processCwd = session.delegatedChild === true || session.alignSpawnCwd === true ? session.cwd : workspaceRoot
       await this.ensureReady(processCwd)
       // The CONNECTION first: a teardown that landed during the start leaves no
       // `initResult` either, and reporting that as `resume_unsupported` would
@@ -1289,6 +1290,12 @@ export class AgentBridge {
       // it would mark it resumable, and `doResumeSession` marks the record live
       // again — an idle release resurrecting a closed session.
       if (lifecycleOf(session) === 'closed') continue
+      if (cause === 'idle' && session.hidden === true && !this.supportsSessionLoad()) {
+        // Hidden advisor sessions are disposable and cannot be resumed without
+        // session/load: an idle release must close them, not park them forever.
+        void this.closeSession(session, 'closed').catch(() => undefined)
+        continue
+      }
       // The process that owed the turn is gone, so no worker is still running:
       // every still-open dispatch becomes `unknown` before the turn/end below.
       this.onSessionBackgroundTeardown?.(session, 'unknown')

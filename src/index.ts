@@ -566,9 +566,11 @@ export function apply(ctx: Context, config?: unknown): void {
       sessionOptions: sessionId => manager.sessionOptions(sessionId),
       setConfigOption: (sessionId, configId, value) => manager.setConfigOption(sessionId, configId, value),
       prompt: (sessionId, text) => manager.prompt(sessionId, text),
+      ensureLive: sessionId => manager.ensureSessionLive(sessionId),
       cancel: sessionId => manager.cancel(sessionId),
       closeSession: sessionId => manager.closeSession(sessionId),
       transcript: (sessionId, afterSeq) => manager.transcript(sessionId, afterSeq),
+      transcriptHead: sessionId => manager.transcriptHead(sessionId),
       subscribe: sink => hub.subscribe(sink),
       readWorkspaceStatus: readAdvisorWorkspaceStatus,
       serialize: (agentId, command, signal, task) => delegateService.runSerialized(agentId, command, signal, task),
@@ -596,6 +598,7 @@ export function apply(ctx: Context, config?: unknown): void {
     setSession: (dshSessionId, enabled, route, reasoningEffort) => advisor.setSession(dshSessionId, enabled, route, reasoningEffort),
     stopReview: dshSessionId => advisor.stopReview(dshSessionId),
     settleAdvice: (dshSessionId, reviewId, accept) => advisor.settleAdvice(dshSessionId, reviewId, accept),
+    invalidateAgent: agentId => advisor.invalidateAgent(agentId),
   }
   ctx.effect(() => {
     const dispose = advisor.attach()

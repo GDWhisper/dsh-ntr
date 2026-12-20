@@ -142,6 +142,7 @@ export function buildNewLiveSession(params: {
   dshSessionId?: string
   delegatedChild?: boolean
   hidden?: boolean
+  alignSpawnCwd?: boolean
 }): LiveSession {
   const modes = mapSessionModes(params.modes)
   return {
@@ -158,6 +159,7 @@ export function buildNewLiveSession(params: {
     ...(params.dshSessionId === undefined ? {} : { dshSessionId: params.dshSessionId }),
     ...(params.delegatedChild === true ? { delegatedChild: true as const } : {}),
     ...(params.hidden === true ? { hidden: true as const } : {}),
+    ...(params.alignSpawnCwd === true ? { alignSpawnCwd: true as const } : {}),
     ...(modes !== undefined ? { modes } : {}),
     ...(usableConfigOptions(params.configOptions) ? { configOptions: params.configOptions } : {}),
   }

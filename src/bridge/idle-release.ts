@@ -278,14 +278,20 @@ export class IdleReleaseService {
   }
 
   /**
-   * Nothing depends on this child's identity right now: no live session and no
-   * work. This is the WORKSPACE MOVE's predicate. It stays stricter than the
-   * idle release on purpose: an idle live session still pins the process to its
-   * spawn cwd, so moving would trade workspace-aware agent state for a restart
-   * on every cross-workspace turn.
-   */
+  * Nothing depends on this child's identity right now: no live session and no
+  * work. This is the WORKSPACE MOVE's predicate. It stays stricter than the
+  * idle release on purpose: an idle live session still pins the process to its
+  * spawn cwd, so moving would trade workspace-aware agent state for a restart
+  * on every cross-workspace turn.
+  */
   isQuiet(): boolean {
-    return this.host.sessions().size === 0 && !this.hasActiveWork()
+    if (this.hasActiveWork()) return false
+    // Hidden advisor sessions are disposable: a workspace move may drop their
+    // bindings instead of letting one pin this shared process to the old cwd.
+    for (const session of this.host.sessions().values()) {
+      if (session.hidden !== true) return false
+    }
+    return true
   }
 
   /**
@@ -294,7 +300,7 @@ export class IdleReleaseService {
    * agent-wide holder is never dropped because it IS the agent's process slot.
    */
   isDiscardable(): boolean {
-    return this.isQuiet() && this.host.released().size === 0
+    return this.host.sessions().size === 0 && !this.hasActiveWork() && this.host.released().size === 0
   }
 
   /**
@@ -318,7 +324,15 @@ export class IdleReleaseService {
   /** The idle timer's own eligibility, plus the reason an on-demand release must skip. */
   blocker(): 'busy' | 'no-resume' | undefined {
     if (this.hasActiveWork(false)) return 'busy'
-    return this.host.sessions().size > 0 && !this.host.supportsLoad() ? 'no-resume' : undefined
+    if (!this.host.supportsLoad()) {
+      // Hidden advisor sessions are disposable: an agent that cannot
+      // session/load them must still be allowed to idle-release. Its hidden
+      // record is closed lazily by the advisor's resume path when next used.
+      for (const session of this.host.sessions().values()) {
+        if (session.hidden !== true) return 'no-resume'
+      }
+    }
+    return undefined
   }
 
   /**

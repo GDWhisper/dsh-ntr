@@ -162,6 +162,7 @@ export class AdvisorReviewRunner {
           emitLog,
           ...(deps.readWorkspaceDiff === undefined ? {} : { readWorkspaceDiff: deps.readWorkspaceDiff }),
           ...(opts.messages === undefined ? {} : { messages: opts.messages }),
+          sessionKind: deps.sessionKind(session),
           onSessionHidden: id => { deps.onSessionHidden(id) },
           onSessionVisible: id => { deps.onSessionVisible(id) },
           onWorkspaceChanged: (summary, candidate) => {

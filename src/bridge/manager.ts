@@ -787,6 +787,7 @@ export class BridgeManager {
   /** Save one definition; the gate semantics live in `AgentAdminService.saveAgent`. */
   async saveAgent(def: AcpAgentDef, mode: AgentSaveMode = 'direct'): Promise<AgentSaveResult> {
     const result = await this.admin.saveAgent(def, mode)
+    this.advisor?.invalidateAgent?.(def.id)
     this.delegateRegistration?.sync() // the roster (id / title) must reach the NEXT request header
     return result
   }
@@ -822,6 +823,7 @@ export class BridgeManager {
   /** Delete one definition and every pointer into it. */
   async deleteAgent(agentId: string): Promise<void> {
     await this.admin.deleteAgent(agentId)
+    this.advisor?.invalidateAgent?.(agentId)
     this.delegateRegistration?.sync()
   }
 
@@ -843,6 +845,10 @@ export class BridgeManager {
 
   async prompt(sessionId: string, prompt: string | ContentBlock[]): Promise<{ turnId: string }> {
     return this.rpc.prompt(sessionId, prompt)
+  }
+
+  async ensureSessionLive(sessionId: string): Promise<void> {
+    return this.rpc.ensureLive(sessionId)
   }
 
   /** The late answer landed (or failed): the turn is no longer an orphan. */
@@ -873,6 +879,10 @@ export class BridgeManager {
 
   transcript(sessionId: string, afterSeq: number | undefined): { session: unknown; entries: Array<{ seq: number; update: unknown }> } {
     return this.rpc.transcript(sessionId, afterSeq)
+  }
+
+  transcriptHead(sessionId: string): number {
+    return this.rpc.transcriptHead(sessionId)
   }
 
   sessions(): unknown[] {

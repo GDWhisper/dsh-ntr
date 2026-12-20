@@ -181,7 +181,7 @@ function normalizePath(path: unknown): string {
 }
 
 describe('NTR × ACP advisor wiring (real host loop + shared mock ACP process)', () => {
-  it('reviews the NTR transcript tail in a hidden temp session and reopens the main ACP turn with the relay', async () => {
+  it('reviews the NTR transcript tail in a hidden reused advisor session and reopens the main ACP turn with the relay', async () => {
     const logDir = mkdtempSync(join(tmpdir(), 'dsh-ntr-adv-ntr-acp-'))
     cleanups.push(() => { try { rmSync(logDir, { recursive: true, force: true }) } catch { /* temp */ } })
     const logPath = join(logDir, 'agent.jsonl')
@@ -248,7 +248,8 @@ describe('NTR × ACP advisor wiring (real host loop + shared mock ACP process)',
     expect(entriesOf('config')).toContainEqual(expect.objectContaining({
       sessionId: advisorSid, configId: 'model', value: 'm1',
     }))
-    expect(entriesOf('close').map(entry => entry.sessionId)).toContain(advisorSid)
+    // A clean review keeps the hidden advisor session bound for the next review.
+    expect(entriesOf('close').map(entry => entry.sessionId)).not.toContain(advisorSid)
     expect(entriesOf('cancel').map(entry => entry.sessionId)).toContain(mainSid)
 
     const created = harness.events.filter((event): event is Extract<AcpEvent, { type: 'session/created' }> =>

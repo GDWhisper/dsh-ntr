@@ -26,6 +26,8 @@ export interface AdvisorMessageSourceLike {
 }
 
 export interface AdvisorMessageLike {
+  /** Host message id (stable across derivations); absent on NTR's uncommitted tail. */
+  id?: unknown
   role?: unknown
   content?: readonly AdvisorBlockLike[]
   source?: AdvisorMessageSourceLike
@@ -45,6 +47,14 @@ export interface AdvisorTranscriptInput {
   contextWindow?: number
   /** Optional bounded workspace diff section (D22). */
   diffText?: string
+  /**
+   * False for an incremental fragment: it is not a whole conversation, so its
+   * first real user message must not become a new task head and messages
+   * before it must not be dropped. Defaults to the whole-conversation rule.
+   */
+  scopeToFirstUser?: boolean
+  /** Extra source for the tool-call → name map when rendering an incremental fragment. */
+  toolNameMessages?: readonly AdvisorMessageLike[]
 }
 
 export interface AdvisorTranscriptResult {
@@ -55,6 +65,8 @@ export interface AdvisorTranscriptResult {
   omitted: number
   /** Conversation messages kept in the transcript. */
   included: number
+  /** Original indexes of the messages that actually made it into the text. */
+  includedMessageIndices: number[]
   /** Estimated tokens of the composed text (diagnostics / tests). */
   estimatedTokens: number
   /** Image facts for the bounded activity summary; actual blocks are not retained. */
@@ -104,6 +116,7 @@ type EntryPart =
   | { kind: 'image-omitted' }
 
 interface RenderedEntry {
+  messageIndex: number
   role: 'user' | 'assistant' | 'tool'
   sourceKind?: string
   toolName?: string
@@ -192,7 +205,7 @@ function entryTokens(parts: EntryPart[]): number {
   return total
 }
 
-function renderEntry(message: AdvisorMessageLike, role: RenderedEntry['role'], toolNames: ReadonlyMap<string, string>, seesImages: boolean): RenderedEntry {
+function renderEntry(message: AdvisorMessageLike, role: RenderedEntry['role'], toolNames: ReadonlyMap<string, string>, seesImages: boolean, messageIndex: number): RenderedEntry {
   const sourceKind = typeof message.source?.kind === 'string' ? message.source.kind : undefined
   let parts = renderParts(message, seesImages)
   if (role === 'tool') parts = capToolResult(parts)
@@ -202,6 +215,7 @@ function renderEntry(message: AdvisorMessageLike, role: RenderedEntry['role'], t
       ? message.source.callId
       : undefined
   return {
+    messageIndex,
     role,
     ...(sourceKind === undefined ? {} : { sourceKind }),
     ...(role === 'tool' ? { toolName: (callId !== undefined ? toolNames.get(callId) : undefined) ?? 'tool' } : {}),
@@ -238,7 +252,7 @@ function composeEntry(entry: RenderedEntry, imageCounter: { n: number }, images:
 /** Build the advisor's quoted transcript message (text + optional image blocks). */
 export function buildAdvisorTranscript(input: AdvisorTranscriptInput): AdvisorTranscriptResult {
   const toolNames = new Map<string, string>()
-  for (const message of input.messages) {
+  for (const message of input.toolNameMessages ?? input.messages) {
     const content = Array.isArray(message.content) ? message.content : []
     for (const block of content) {
       if (block !== null && typeof block === 'object' && block.type === 'tool-call') {
@@ -247,13 +261,16 @@ export function buildAdvisorTranscript(input: AdvisorTranscriptInput): AdvisorTr
     }
   }
   const entries: RenderedEntry[] = []
-  for (const message of input.messages) {
+  for (let messageIndex = 0; messageIndex < input.messages.length; messageIndex += 1) {
+    const message = input.messages[messageIndex]!
     const role = message.role === 'user' ? 'user' : message.role === 'assistant' ? 'assistant' : message.role === 'tool' ? 'tool' : undefined
     if (role === undefined) continue
-    entries.push(renderEntry(message, role, toolNames, input.seesImages))
+    entries.push(renderEntry(message, role, toolNames, input.seesImages, messageIndex))
   }
-  const realUserIndex = entries.findIndex(entry =>
-    entry.role === 'user' && (entry.sourceKind === undefined || entry.sourceKind === '' || entry.sourceKind === 'user'))
+  const realUserIndex = input.scopeToFirstUser === false
+    ? -1
+    : entries.findIndex(entry =>
+      entry.role === 'user' && (entry.sourceKind === undefined || entry.sourceKind === '' || entry.sourceKind === 'user'))
   // The task head starts the transcript: anything older than the first real
   // user message (runtime reminders / injected context) is skipped so the kept
   // middle history stays chronological after the head (D23).
@@ -280,12 +297,13 @@ export function buildAdvisorTranscript(input: AdvisorTranscriptInput): AdvisorTr
   }
 
   const lines: string[] = [ADVISOR_TRANSCRIPT_INTRO, '', '<transcript>']
+  const keptEntries: RenderedEntry[] = []
   const images: AdvisorBlockLike[] = []
   const imageCounter = { n: 0 }
-  if (head !== undefined) lines.push(composeEntry(head, imageCounter, images))
+  if (head !== undefined) { keptEntries.push(head); lines.push(composeEntry(head, imageCounter, images)) }
   if (omitted > 0) lines.push(ADVISOR_OMITTED_MARKER(omitted))
-  for (const entry of middle) lines.push(composeEntry(entry, imageCounter, images))
-  if (latest !== undefined && latest !== head) lines.push(composeEntry(latest, imageCounter, images))
+  for (const entry of middle) { keptEntries.push(entry); lines.push(composeEntry(entry, imageCounter, images)) }
+  if (latest !== undefined && latest !== head) { keptEntries.push(latest); lines.push(composeEntry(latest, imageCounter, images)) }
   lines.push('</transcript>')
   if (diffText !== '') {
     lines.push('', '<workspace_diff>', escapeAdvisorTranscriptText(diffText), '</workspace_diff>')
@@ -298,6 +316,7 @@ export function buildAdvisorTranscript(input: AdvisorTranscriptInput): AdvisorTr
     images,
     omitted,
     included,
+    includedMessageIndices: keptEntries.map(entry => entry.messageIndex),
     estimatedTokens: estimateAdvisorTokens(text),
     imagesIncluded: images.length,
     imagesOmitted: entries.reduce((count, entry) => count + entry.parts.filter(part => part.kind === 'image-omitted').length, 0),

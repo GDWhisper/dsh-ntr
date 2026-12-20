@@ -169,6 +169,7 @@ export class AdvisorConsultSurface {
             session,
             state,
             kind: 'consult',
+            sessionKind: this.deps.sessionKind(session),
             settings: live,
             controller,
             ...(signal === undefined ? {} : { signal }),

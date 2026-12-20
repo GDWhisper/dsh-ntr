@@ -52,6 +52,7 @@ import type { AdvisorMessageLike } from '../impl.ts'
 import { appendAdvisorSessionConfig } from './advisor-record.ts'
 import { AdvisorSessionCache } from './advisor-session-cache.ts'
 import { AcpAdvisorAcpRunner, type AdvisorAcpPort } from './advisor-acp.ts'
+import { advisorCompactionSignal, advisorSettingsContextKey, hiddenWorkspaceReleaseSessionId } from './advisor-acp-session.ts'
 import { AcpAdvisorNativeRunner } from './advisor-native.ts'
 import { AdvisorActivityStore, type AdvisorActivityInput } from './advisor-activity.ts'
 import { AdvisorConsultSurface } from './advisor-consult.ts'
@@ -155,6 +156,7 @@ export class AcpAdvisorService {
   private reviewingActive = false
   private attached = false
   private lastMode: AcpAdvisorMode | undefined
+  private settingsContextKey: string | undefined
   private modeEpoch = 0
 
   constructor(private readonly host: AcpAdvisorHost) {
@@ -254,7 +256,11 @@ export class AcpAdvisorService {
         try { this.host.hub.broadcast({ type: 'advisor/notice', kind: 'chain_failed', at: this.now() }) } catch { /* ignore */ }
       },
     })
-    try { this.lastMode = this.host.settings().mode } catch { this.lastMode = undefined }
+    try {
+      const initial = this.host.settings()
+      this.lastMode = initial.mode
+      this.settingsContextKey = advisorSettingsContextKey(initial)
+    } catch { this.lastMode = undefined }
   }
 
   private isAborted(signal: AbortSignal | undefined): boolean {
@@ -299,9 +305,15 @@ export class AcpAdvisorService {
     }) as never)
     try {
       const unsubscribe = this.host.hub.subscribe(event => {
-        if (event.type === 'session/closed' && event.dshSessionId !== undefined) {
-          this.revokeSessionWork(undefined, event.dshSessionId)
+        if (event.type === 'session/closed') {
+          if (event.dshSessionId !== undefined) this.revokeSessionWork(undefined, event.dshSessionId)
+          if (typeof event.sessionId === 'string' && event.sessionId !== '') {
+            this.acpRunner.invalidateBySessionId(event.sessionId)
+            this.hiddenSessions.delete(event.sessionId)
+          }
         }
+        const hiddenRelease = hiddenWorkspaceReleaseSessionId(event, this.hiddenSessions)
+        if (hiddenRelease !== undefined) this.acpRunner.invalidateBySessionId(hiddenRelease)
       })
       if (typeof unsubscribe === 'function') disposers.push(unsubscribe)
     } catch { /* missing hub face must not break plugin load */ }
@@ -327,6 +339,7 @@ export class AcpAdvisorService {
     }
     this.controllers.clear()
     this.activeReviews.clear()
+    this.acpRunner.dispose()
     if (this.reviewingActive) {
       this.reviewingActive = false
       try { this.host.hub.broadcast({ type: 'advisor/reviewing', active: false }) } catch { /* ignore */ }
@@ -365,6 +378,11 @@ export class AcpAdvisorService {
   /** Run one on-demand (tool mode) consultation; always resolves with advice or a neutral sentence. */
   async consult(session: AdvisorSessionLike | undefined, signal?: AbortSignal): Promise<string> {
     return await this.consultSurface.consult(session, signal)
+  }
+
+  /** An agent definition was saved or deleted: its long-lived advisor sessions are stale. */
+  invalidateAgent(agentId: string): void {
+    this.acpRunner.invalidateAgent(agentId)
   }
 
   /** Whether the on-demand tool may be used for this live root conversation. */
@@ -510,6 +528,7 @@ export class AcpAdvisorService {
     }
     const effortChanged = effectiveReasoningEffort !== undefined && previous.reasoningEffort !== next.reasoningEffort
     this.sessionCache.setRecord(session, next)
+    this.acpRunner.invalidate(session)
     const liveSettings = this.host.settings()
     const effectiveSettings = advisorSessionSettings(liveSettings, next.route, next.reasoningEffort)
     const effectiveEnabled = advisorAvailable(liveSettings)
@@ -562,6 +581,11 @@ export class AcpAdvisorService {
   onSettingsChanged(): void {
     let settings: AcpAdvisorSettings | undefined
     try { settings = this.host.settings() } catch { settings = undefined }
+    if (settings !== undefined) {
+      const key = advisorSettingsContextKey(settings)
+      if (this.settingsContextKey !== undefined && key !== this.settingsContextKey) this.acpRunner.invalidateAll()
+      this.settingsContextKey = key
+    }
     const modeChanged = settings !== undefined && this.lastMode !== undefined && settings.mode !== this.lastMode
     if (settings !== undefined) this.lastMode = settings.mode
     if (modeChanged) {
@@ -894,19 +918,18 @@ export class AcpAdvisorService {
       const session = rawSession as AdvisorSessionLike
       if (event.type === 'agent-preset/selected') {
         this.sessionCache.invalidateKind(session)
+        this.acpRunner.invalidate(session)
         try { this.host.onSessionKindChanged?.(session) } catch { /* observer failures stay contained */ }
       }
       const sessionType = this.sessionCache.kindOf(session)
+      if (advisorCompactionSignal(event.type, event.data)) this.acpRunner.invalidate(session)
       if (sessionType === 'ntr') {
         this.ntrController.handleSessionEvent(session, event)
         return
       }
       if (sessionType !== 'native') return
       if (event.type !== 'compaction/end' && event.type !== 'compaction/summary') return
-      if (event.type === 'compaction/end') {
-        const data = event.data as { error?: unknown } | undefined
-        if (data !== undefined && data !== null && data.error !== undefined && data.error !== null) return
-      }
+      if (!advisorCompactionSignal(event.type, event.data)) return
       if (this.host.settings().mode !== 'proactive') return
       const state = this.stateFor(session)
       state.pendingCompaction = true
@@ -923,6 +946,8 @@ export class AcpAdvisorService {
       const live = this.liveSession(sessionId)
       if (live !== undefined) targets.add(live as object)
     }
+    for (const target of targets) this.acpRunner.invalidate(target as AdvisorSessionLike)
+    if (sessionId !== undefined) this.acpRunner.invalidateByReviewedId(sessionId)
     for (const key of targets) {
       const state = this.states.get(key)
       if (state === undefined) continue

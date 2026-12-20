@@ -92,11 +92,15 @@ export class BridgeRpcService {
     const bridge = this.host.bridgeRegistry.bridgeFor(agentId, scope)
     const extraRoots = opts.extraRoots ?? []
     const resolved = resolveSessionCwd(bridge.def, cwd, p => realpathSync(p), extraRoots)
+    const sessionMeta = {
+      ...(opts.hidden === true ? { hidden: true } : {}),
+      ...(opts.alignSpawnCwd === true ? { alignSpawnCwd: true } : {}),
+    }
     const session = await bridge.createSession(
       resolved,
       extraRoots,
       opts.alignSpawnCwd === true ? resolved : undefined,
-      opts.hidden === true ? { hidden: true } : undefined,
+      Object.keys(sessionMeta).length === 0 ? undefined : sessionMeta,
     )
     return { sessionId: session.sessionId, cwd: session.cwd }
   }
@@ -245,6 +249,11 @@ export class BridgeRpcService {
     return { turnId }
   }
 
+  /** Bring a parked hidden advisor session live (session/load) without starting a turn. */
+  async ensureLive(sessionId: string): Promise<void> {
+    await this.host.bridgeRegistry.locateOrResume(sessionId)
+  }
+
   /** The late answer landed (or failed): the turn is no longer an orphan. */
   clearOrphanPrompt(session: LiveSession, turnGen: number): void {
     if (session.orphanPromptTurnSeq === turnGen) session.orphanPromptTurnSeq = undefined
@@ -374,6 +383,17 @@ export class BridgeRpcService {
       if (released !== undefined) {
         return { session: snapshot(released), entries: released.transcript.since(afterSeq ?? 0) }
       }
+    }
+    throw new AcpError('unknown_session', `acp: no live session ${sessionId}`)
+  }
+
+  /** Highest transcript seq right now, for an attempt to ignore replay/older entries. */
+  transcriptHead(sessionId: string): number {
+    const live = this.host.bridgeRegistry.tryLocate(sessionId)
+    if (live !== undefined) return live.session.transcript.head
+    for (const bridge of this.host.bridgeRegistry.bridges.values()) {
+      const released = bridge.hasReleased(sessionId)
+      if (released !== undefined) return released.transcript.head
     }
     throw new AcpError('unknown_session', `acp: no live session ${sessionId}`)
   }

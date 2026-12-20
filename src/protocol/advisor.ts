@@ -439,4 +439,6 @@ export interface AcpAdvisorRpcFace {
   setSession(dshSessionId: string, enabled: boolean | null | undefined, route?: AcpAdvisorSessionRoute | null, reasoningEffort?: string | null): Promise<AcpAdvisorSessionState | undefined>
   stopReview(dshSessionId: string): Promise<void>
   settleAdvice(dshSessionId: string, reviewId: string, accept: boolean): Promise<AcpAdvisorSessionState | undefined>
+  /** Drop long-lived ACP advisor sessions of an edited or deleted agent. */
+  invalidateAgent?(agentId: string): void
 }
