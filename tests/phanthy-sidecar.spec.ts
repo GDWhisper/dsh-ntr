@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  execFileText,
   findPhanthyDesktopExecutable,
   findPhanthyProxyPort,
   hasExplicitPhanthyBaseUrl,
@@ -68,6 +69,45 @@ describe('sidecar discovery parsing', () => {
     }) as typeof fetch
     await expect(probeSidecarProxyPort([2187, 14594], fetchImpl)).resolves.toBe(14594)
   })
+
+  it('stops probing immediately when the AbortSignal fires', async () => {
+    const controller = new AbortController()
+    const calls: string[] = []
+    let receivedAbort = false
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push(String(input))
+      init?.signal?.addEventListener('abort', () => { receivedAbort = true })
+      controller.abort()
+      throw new Error('aborted')
+    }) as typeof fetch
+    await expect(probeSidecarProxyPort([2187, 14594], fetchImpl, controller.signal)).resolves.toBeUndefined()
+    expect(receivedAbort).toBe(true)
+    expect(calls).toEqual(['http://127.0.0.1:2187/v1/messages'])
+  })
+
+  it('skips fetch when pre-aborted and ignores a 401 after abort', async () => {
+    const preAborted = new AbortController()
+    preAborted.abort()
+    let called = false
+    const neverFetch = (async () => { called = true; return new Response('{}', { status: 401 }) }) as typeof fetch
+    await expect(probeSidecarProxyPort([2187], neverFetch, preAborted.signal)).resolves.toBeUndefined()
+    expect(called).toBe(false)
+
+    const lateAbort = new AbortController()
+    const abortingResponse = (async () => {
+      lateAbort.abort()
+      return new Response('{}', { status: 401 })
+    }) as typeof fetch
+    await expect(probeSidecarProxyPort([2187], abortingResponse, lateAbort.signal)).resolves.toBeUndefined()
+  })
+})
+
+describe('execFileText cancellation', () => {
+  it('rejects immediately when given a pre-aborted AbortSignal', async () => {
+    const controller = new AbortController()
+    controller.abort(new Error('already cancelled'))
+    await expect(execFileText(process.execPath, ['-e', 'process.exit(0)'], controller.signal)).rejects.toThrow('already cancelled')
+  })
 })
 
 describe('findPhanthyProxyPort', () => {
@@ -91,6 +131,29 @@ describe('findPhanthyProxyPort', () => {
     await expect(findPhanthyProxyPort(noSidecar, (async () => new Response('{}', { status: 401 })) as typeof fetch)).resolves.toBeUndefined()
     const failing: ExecFileAsync = async () => { throw new Error('tasklist failed') }
     await expect(findPhanthyProxyPort(failing, fetch as typeof fetch)).resolves.toBeUndefined()
+  })
+
+  it('forwards AbortSignal and stops before netstat or fetch when aborted', async () => {
+    const controller = new AbortController()
+    const commands: string[] = []
+    const exec: ExecFileAsync = async (file, _args, signal) => {
+      commands.push(file)
+      expect(signal).toBe(controller.signal)
+      controller.abort()
+      return TASKLIST
+    }
+    await expect(findPhanthyProxyPort(exec, fetch as typeof fetch, controller.signal)).resolves.toBeUndefined()
+    expect(commands).toEqual(['tasklist'])
+
+    const netstatAbort = new AbortController()
+    let fetchCalled = false
+    const netstatExec: ExecFileAsync = async (file) => {
+      if (file === 'netstat') netstatAbort.abort()
+      return file === 'tasklist' ? TASKLIST : NETSTAT
+    }
+    const fetchImpl = (async () => { fetchCalled = true; return new Response('{}', { status: 401 }) }) as typeof fetch
+    await expect(findPhanthyProxyPort(netstatExec, fetchImpl, netstatAbort.signal)).resolves.toBeUndefined()
+    expect(fetchCalled).toBe(false)
   })
 })
 
@@ -144,6 +207,18 @@ describe('withPhanthySidecarBaseUrl', () => {
     const nonObjectLogs: string[] = []
     withPhanthySidecarBaseUrl({ PHANTHY_CODEO_CONFIG_CONTENT: '["x"]' }, 2656, line => nonObjectLogs.push(line))
     expect(nonObjectLogs).toEqual(['phanthy: PHANTHY_CODEO_CONFIG_CONTENT is not a JSON object; replacing it with the sidecar config'])
+  })
+
+  it('keeps the latest value and removes every case variant of the config key', () => {
+    const env = withPhanthySidecarBaseUrl({
+      phanthy_codeo_config_content: JSON.stringify({ theme: 'light', fromHost: true }),
+      PHANTHY_CODEO_CONFIG_CONTENT: JSON.stringify({ theme: 'dark' }),
+    }, 2656)
+    expect(Object.keys(env)).toEqual(['PHANTHY_CODEO_CONFIG_CONTENT'])
+    expect(JSON.parse(env.PHANTHY_CODEO_CONFIG_CONTENT ?? '')).toEqual({
+      theme: 'dark',
+      provider: { phanthy: { options: { baseURL: 'http://127.0.0.1:2656/v1' } } },
+    })
   })
 })
 
@@ -233,6 +308,109 @@ describe('findPhanthyDesktopExecutable', () => {
     expect(exe).toBe('D:\\Program Files\\PhanthyWork\\PhanthyWork.exe')
   })
 
+  it('matches Windows env keys case-insensitively on plain objects from childEnv', async () => {
+    const overrideExe = await findPhanthyDesktopExecutable(
+      { phanthy_work_exe: 'E:/custom/PhanthyWork.exe' },
+      (async () => '') as ExecFileAsync,
+      path => path === 'E:/custom/PhanthyWork.exe',
+      'win32',
+    )
+    expect(overrideExe).toBe('E:/custom/PhanthyWork.exe')
+
+    const localExe = await findPhanthyDesktopExecutable(
+      { LocalAppData: 'C:\\Users\\a\\AppData\\Local' },
+      (async () => '') as ExecFileAsync,
+      path => path === 'C:\\Users\\a\\AppData\\Local\\Programs\\PhanthyWork\\PhanthyWork.exe',
+      'win32',
+    )
+    expect(localExe).toBe('C:\\Users\\a\\AppData\\Local\\Programs\\PhanthyWork\\PhanthyWork.exe')
+  })
+
+  it('scans multiple uninstall subkeys without letting a stale entry shadow a valid one', async () => {
+    const regOutput = [
+      'hkey_local_machine\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PhanthyWork-Old',
+      '    DisplayIcon    REG_SZ    "C:\\Removed\\PhanthyWork.exe"',
+      '    InstallLocation    REG_SZ    "C:\\Removed"',
+      '',
+      'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PhanthyWork-New',
+      '    UninstallString    REG_SZ    "C:\\Wrong\\PhanthyWork.exe" --uninstall',
+      '    DisplayIcon    REG_SZ    "D:\\Apps\\PhanthyWork\\PhanthyWork.exe",0',
+      '    InstallLocation    REG_SZ    "D:\\Apps\\PhanthyWork"',
+      '',
+      'End of search: 2 match(es) found.',
+    ].join('\r\n')
+    const exec: ExecFileAsync = async (file) => (file === 'reg' ? regOutput : '')
+    const exe = await findPhanthyDesktopExecutable(
+      { ProgramFiles: 'C:\\Program Files' },
+      exec,
+      path => path === 'D:\\Apps\\PhanthyWork\\PhanthyWork.exe',
+      'win32',
+    )
+    expect(exe).toBe('D:\\Apps\\PhanthyWork\\PhanthyWork.exe')
+  })
+
+  it('handles unquoted DisplayIcon index suffixes, ignores empty InstallLocation, and keeps ,0 in InstallLocation', async () => {
+    const checked: string[] = []
+    const iconReg = [
+      'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PhanthyWork',
+      '    DisplayIcon    REG_SZ    D:\\IconDir\\PhanthyWork.exe,0',
+      '    InstallLocation    REG_SZ    ""',
+    ].join('\r\n')
+    const iconExe = await findPhanthyDesktopExecutable(
+      {},
+      async file => (file === 'reg' ? iconReg : ''),
+      (path) => { checked.push(path); return path === 'D:\\IconDir\\PhanthyWork.exe' },
+      'win32',
+    )
+    expect(iconExe).toBe('D:\\IconDir\\PhanthyWork.exe')
+
+    checked.length = 0
+    const emptyLocReg = [
+      'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PhanthyWork',
+      '    DisplayIcon    REG_SZ    PhanthyWork.exe',
+      '    InstallLocation    REG_SZ    ""',
+    ].join('\r\n')
+    await findPhanthyDesktopExecutable(
+      {},
+      async file => (file === 'reg' ? emptyLocReg : ''),
+      (path) => { checked.push(path); return false },
+      'win32',
+    )
+    expect(checked).not.toContain('PhanthyWork.exe')
+
+    const commaDirReg = [
+      'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PhanthyWork',
+      '    InstallLocation    REG_SZ    D:\\Apps\\PhanthyWork,0',
+    ].join('\r\n')
+    const commaExe = await findPhanthyDesktopExecutable(
+      {},
+      async file => (file === 'reg' ? commaDirReg : ''),
+      path => path === 'D:\\Apps\\PhanthyWork,0\\PhanthyWork.exe',
+      'win32',
+    )
+    expect(commaExe).toBe('D:\\Apps\\PhanthyWork,0\\PhanthyWork.exe')
+  })
+
+  it('stops querying remaining uninstall roots when aborted', async () => {
+    const controller = new AbortController()
+    let regCalls = 0
+    const exec: ExecFileAsync = async () => {
+      regCalls += 1
+      controller.abort()
+      return ''
+    }
+    const exe = await findPhanthyDesktopExecutable(
+      {},
+      exec,
+      () => false,
+      'win32',
+      () => undefined,
+      controller.signal,
+    )
+    expect(exe).toBeUndefined()
+    expect(regCalls).toBe(1)
+  })
+
   it('does not query the Windows registry on other platforms', async () => {
     let execCalls = 0
     const exe = await findPhanthyDesktopExecutable(
@@ -274,6 +452,42 @@ describe('startPhanthyDesktopOnce', () => {
     const failing = (): boolean => { calls += 1; return false }
     await expect(startPhanthyDesktopOnce(exe, failing, () => 0, 10_000)).resolves.toBe(false)
     await expect(startPhanthyDesktopOnce(exe, failing, () => 0, 10_000)).resolves.toBe(false)
+    expect(calls).toBe(2)
+  })
+
+  it('clears the dedupe cache and logs when spawn emits an async error', async () => {
+    let calls = 0
+    const logs: string[] = []
+    let triggerError: ((error: Error) => void) | undefined
+    const exe = 'C:/dedupe-test-3/PhanthyWork.exe'
+    const start = (_exe: string, onAsyncError?: (error: Error) => void): boolean => {
+      calls += 1
+      triggerError = onAsyncError
+      return true
+    }
+    await expect(startPhanthyDesktopOnce(exe, start, () => 0, 10_000, line => logs.push(line))).resolves.toBe(true)
+    triggerError?.(new Error('spawn EACCES'))
+    expect(logs).toEqual(['phanthy: failed to start C:/dedupe-test-3/PhanthyWork.exe: spawn EACCES'])
+    await expect(startPhanthyDesktopOnce(exe, start, () => 100, 10_000, line => logs.push(line))).resolves.toBe(true)
+    expect(calls).toBe(2)
+  })
+
+  it('does not let a stale async error evict a newer launch entry', async () => {
+    const errors: Array<((error: Error) => void) | undefined> = []
+    const logs: string[] = []
+    const exe = 'C:/dedupe-test-4/PhanthyWork.exe'
+    let calls = 0
+    const start = (_exe: string, onAsyncError?: (error: Error) => void): boolean => {
+      calls += 1
+      errors.push(onAsyncError)
+      return true
+    }
+    await startPhanthyDesktopOnce(exe, start, () => 0, 10_000, line => logs.push(line))
+    await startPhanthyDesktopOnce(exe, start, () => 10_000, 10_000, line => logs.push(line))
+    expect(calls).toBe(2)
+    errors[0]?.(new Error('old spawn failed'))
+    expect(logs).toEqual(['phanthy: failed to start C:/dedupe-test-4/PhanthyWork.exe: old spawn failed'])
+    await startPhanthyDesktopOnce(exe, start, () => 10_100, 10_000, line => logs.push(line))
     expect(calls).toBe(2)
   })
 })
@@ -435,9 +649,9 @@ describe('preparePhanthyLaunchEnv', () => {
     expect(startedWith).toEqual([process.execPath])
   })
 
-  it('skips discovery/injection when DSH_NTR_PHANTHY_SIDECAR=0', async () => {
+  it('skips discovery/injection when DSH_NTR_PHANTHY_SIDECAR=0 (case-insensitive)', async () => {
     let probed = false
-    const env = { PATH: 'x', DSH_NTR_PHANTHY_SIDECAR: '0' }
+    const env = { PATH: 'x', dsh_ntr_phanthy_sidecar: '0' }
     const result = await preparePhanthyLaunchEnv(
       { command: 'phanthy-codeo' },
       env,
@@ -445,6 +659,72 @@ describe('preparePhanthyLaunchEnv', () => {
     )
     expect(result).toBe(env)
     expect(probed).toBe(false)
+  })
+
+  it('respects lowercase DSH_NTR_PHANTHY_AUTOSTART=0 on plain objects', async () => {
+    let started = false
+    const result = await preparePhanthyLaunchEnv(
+      { command: 'phanthy-codeo' },
+      { PATH: 'x', dsh_ntr_phanthy_autostart: '0' },
+      {
+        platform: 'win32',
+        findProxyPort: async () => undefined,
+        findDesktop: () => 'D:/PhanthyWork.exe',
+        startDesktop: () => { started = true; return true },
+      },
+    )
+    expect(result.PATH).toBe('x')
+    expect(started).toBe(false)
+  })
+
+  it('lets deps.env override duplicate case-variant keys in env (including explicit undefined)', async () => {
+    let probed = false
+    const env = { PATH: 'x', DSH_NTR_PHANTHY_SIDECAR: '1', dsh_ntr_phanthy_sidecar: '1' }
+    const disabled = await preparePhanthyLaunchEnv(
+      { command: 'phanthy-codeo' },
+      env,
+      {
+        platform: 'win32',
+        env: { DSH_NTR_PHANTHY_SIDECAR: '0' },
+        findProxyPort: async () => { probed = true; return 2656 },
+      },
+    )
+    expect(disabled).toBe(env)
+    expect(probed).toBe(false)
+
+    const reEnabled = await preparePhanthyLaunchEnv(
+      { command: 'phanthy-codeo' },
+      { PATH: 'x', DSH_NTR_PHANTHY_SIDECAR: '0', dsh_ntr_phanthy_sidecar: '0' },
+      {
+        platform: 'win32',
+        env: { DSH_NTR_PHANTHY_SIDECAR: undefined },
+        findProxyPort: async () => { probed = true; return 2656 },
+      },
+    )
+    expect(probed).toBe(true)
+    expect(JSON.parse(reEnabled.PHANTHY_CODEO_CONFIG_CONTENT ?? '')).toMatchObject({
+      provider: { phanthy: { options: { baseURL: 'http://127.0.0.1:2656/v1' } } },
+    })
+  })
+
+  it('aborts an in-flight wait when isCancelled flips during an async probe', async () => {
+    let cancelled = false
+    const env = { PATH: 'x' }
+    const result = await preparePhanthyLaunchEnv(
+      { command: 'phanthy-codeo' },
+      env,
+      {
+        platform: 'win32',
+        isCancelled: () => cancelled,
+        findProxyPort: async () => {
+          await new Promise(resolve => setTimeout(resolve, 10))
+          cancelled = true
+          await new Promise(resolve => setTimeout(resolve, 80))
+          return 2656
+        },
+      },
+    )
+    expect(result).toBe(env)
   })
 
   it('keeps an explicit baseURL configured in def.env instead of overwriting it', async () => {

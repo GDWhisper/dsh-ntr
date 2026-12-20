@@ -42,7 +42,7 @@ const SIDECAR_ENV = 'DSH_NTR_PHANTHY_SIDECAR'
 const AUTOSTART_ENV = 'DSH_NTR_PHANTHY_AUTOSTART'
 
 /** Run a helper command asynchronously and resolve with its stdout text. */
-export type ExecFileAsync = (file: string, args: readonly string[]) => Promise<string>
+export type ExecFileAsync = (file: string, args: readonly string[], signal?: AbortSignal) => Promise<string>
 
 export interface PhanthySidecarDeps {
   platform?: NodeJS.Platform
@@ -69,9 +69,13 @@ export interface PhanthySidecarDeps {
  * milliseconds on a busy Windows host and would stall SSE, RPC and every
  * other session in the Node process.
  */
-export function execFileText(file: string, args: readonly string[]): Promise<string> {
+export function execFileText(file: string, args: readonly string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(file, [...args], { encoding: 'utf8', windowsHide: true, timeout: EXEC_TIMEOUT_MS }, (error, stdout) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('aborted'))
+      return
+    }
+    execFile(file, [...args], { encoding: 'utf8', windowsHide: true, timeout: EXEC_TIMEOUT_MS, signal }, (error, stdout) => {
       if (error !== null) reject(error)
       else resolve(String(stdout))
     })
@@ -116,9 +120,13 @@ export function parseSidecarListenPorts(netstatOutput: string, pids: readonly st
 export async function probeSidecarProxyPort(
   ports: readonly number[],
   fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<number | undefined> {
   for (const port of ports) {
+    if (signal?.aborted) return undefined
     const controller = new AbortController()
+    const onAbort = (): void => { controller.abort(signal?.reason) }
+    signal?.addEventListener('abort', onAbort, { once: true })
     const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
     try {
       const response = await fetchImpl(`http://127.0.0.1:${port}/v1/messages`, {
@@ -128,11 +136,14 @@ export async function probeSidecarProxyPort(
         signal: controller.signal,
       })
       await response.body?.cancel?.().catch(() => undefined)
+      if (signal?.aborted) return undefined
       if (response.status === 401) return port
     } catch {
-      // Unreachable or not the proxy; try the next listener.
+      // Unreachable, aborted, or not the proxy; try the next listener unless cancelled.
+      if (signal?.aborted) return undefined
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
     }
   }
   return undefined
@@ -142,25 +153,73 @@ export async function probeSidecarProxyPort(
 export async function findPhanthyProxyPort(
   exec: ExecFileAsync = execFileText,
   fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<number | undefined> {
+  if (signal?.aborted) return undefined
   let pids: string[]
   try {
-    pids = parseSidecarPids(await exec('tasklist', ['/FI', `IMAGENAME eq ${SIDECAR_IMAGE}`, '/FO', 'CSV', '/NH']))
+    pids = parseSidecarPids(await exec('tasklist', ['/FI', `IMAGENAME eq ${SIDECAR_IMAGE}`, '/FO', 'CSV', '/NH'], signal))
   } catch {
     return undefined
   }
-  if (pids.length === 0) return undefined
+  if (pids.length === 0 || signal?.aborted) return undefined
   let netstat = ''
   try {
-    netstat = await exec('netstat', ['-ano', '-p', 'TCP'])
+    netstat = await exec('netstat', ['-ano', '-p', 'TCP'], signal)
   } catch {
     return undefined
   }
-  return probeSidecarProxyPort(parseSidecarListenPorts(netstat, pids), fetchImpl)
+  if (signal?.aborted) return undefined
+  return probeSidecarProxyPort(parseSidecarListenPorts(netstat, pids), fetchImpl, signal)
 }
 
-/** Read one `REG_SZ` / `REG_EXPAND_SZ` value by field name from `reg query` output. */
-function regStringField(output: string, field: string): string | undefined {
+/** Case-insensitive env lookup; plain objects from `childEnv` lose Windows' case-insensitivity. */
+function envValue(env: Record<string, string | undefined>, name: string): string | undefined {
+  const target = name.toUpperCase()
+  let found: string | undefined
+  // Keep the last match so later overrides (e.g. `def.env` over host env) win.
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === target) found = value
+  }
+  return found
+}
+
+/** Merge two env records case-insensitively so `override` always beats duplicate keys in `base`. */
+function mergeControlEnv(
+  base: Record<string, string | undefined>,
+  override: Record<string, string | undefined> | undefined,
+): Record<string, string | undefined> {
+  if (override === undefined) return base
+  const merged: Record<string, string | undefined> = {}
+  const overrideKeys = new Set(Object.keys(override).map(key => key.toUpperCase()))
+  for (const [key, value] of Object.entries(base)) {
+    if (!overrideKeys.has(key.toUpperCase())) merged[key] = value
+  }
+  for (const [key, value] of Object.entries(override)) {
+    merged[key] = value
+  }
+  return merged
+}
+
+/** Split `reg query /s` output into per-key sections so fields never mix across subkeys. */
+function parseRegSections(output: string): string[] {
+  const sections: string[] = []
+  let current: string[] = []
+  for (const line of output.split(/\r?\n/)) {
+    // Key headers start at column 0 in `reg query` output; value lines are indented.
+    if (/^HKEY_/i.test(line)) {
+      if (current.length > 0) sections.push(current.join('\n'))
+      current = [line]
+    } else if (current.length > 0 || line.trim() !== '') {
+      current.push(line)
+    }
+  }
+  if (current.length > 0) sections.push(current.join('\n'))
+  return sections
+}
+
+/** Read one `REG_SZ` / `REG_EXPAND_SZ` value by field name from a `reg query` section. */
+function regStringField(output: string, field: string, stripIconIndex = false): string | undefined {
   const match = new RegExp(`^\\s*${field}\\s+REG_(?:EXPAND_)?SZ\\s+(.*?)\\s*$`, 'im').exec(output)
   const raw = match?.[1]?.trim()
   if (raw === undefined || raw === '') return undefined
@@ -168,8 +227,8 @@ function regStringField(output: string, field: string): string | undefined {
     const end = raw.indexOf('"', 1)
     return end === -1 ? undefined : raw.slice(1, end)
   }
-  // An unquoted DisplayIcon may carry an icon index suffix: `path.exe,0`.
-  return raw.replace(/,\s*-?\d+$/, '').trim()
+  // Only an unquoted DisplayIcon may carry an icon index suffix: `path.exe,0`.
+  return stripIconIndex ? raw.replace(/,\s*-?\d+$/, '').trim() : raw
 }
 
 /**
@@ -184,17 +243,19 @@ export async function findPhanthyDesktopExecutable(
   exists: (path: string) => boolean = existsSync,
   platform: NodeJS.Platform = process.platform,
   log: (line: string) => void = () => undefined,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const override = env.PHANTHY_WORK_EXE
+  const override = envValue(env, 'PHANTHY_WORK_EXE')
   if (override !== undefined && override !== '') {
     if (exists(override)) return override
     log(`phanthy: PHANTHY_WORK_EXE does not exist: ${override}`)
   }
 
+  const localAppData = envValue(env, 'LOCALAPPDATA')
   const roots = [
-    env.ProgramFiles,
-    env['ProgramFiles(x86)'],
-    env.LOCALAPPDATA === undefined ? undefined : win32.join(env.LOCALAPPDATA, 'Programs'),
+    envValue(env, 'ProgramFiles'),
+    envValue(env, 'ProgramFiles(x86)'),
+    localAppData === undefined ? undefined : win32.join(localAppData, 'Programs'),
   ]
   for (const root of roots) {
     if (root === undefined || root === '') continue
@@ -209,31 +270,39 @@ export async function findPhanthyDesktopExecutable(
     'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
   ]
   for (const root of uninstallRoots) {
+    if (signal?.aborted) return undefined
     let output = ''
     try {
-      output = await exec('reg', ['query', root, '/s', '/f', 'PhanthyWork', '/d'])
+      output = await exec('reg', ['query', root, '/s', '/f', 'PhanthyWork', '/d'], signal)
     } catch {
+      if (signal?.aborted) return undefined
       continue
     }
-    // DisplayIcon is the executable itself; InstallLocation is its folder.
-    const icon = regStringField(output, 'DisplayIcon')
-    if (icon !== undefined && /(?:^|[\\/])PhanthyWork\.exe$/i.test(icon) && exists(icon)) return icon
-    const dir = regStringField(output, 'InstallLocation')
-    if (dir !== undefined) {
-      const candidate = win32.join(dir, DESKTOP_EXE)
-      if (exists(candidate)) return candidate
+    if (signal?.aborted) return undefined
+    for (const section of parseRegSections(output)) {
+      // DisplayIcon is the executable itself; InstallLocation is its folder.
+      const icon = regStringField(section, 'DisplayIcon', true)
+      if (icon !== undefined && /[\\/]PhanthyWork\.exe$/i.test(icon) && exists(icon)) return icon
+      const dir = regStringField(section, 'InstallLocation')
+      if (dir !== undefined && dir !== '') {
+        const candidate = win32.join(dir, DESKTOP_EXE)
+        if (exists(candidate)) return candidate
+      }
     }
   }
   return undefined
 }
 
 /** Start PhanthyWork silently in the tray (`--autostart`). Never throws. */
-export function startPhanthyDesktop(executable: string): boolean {
+export function startPhanthyDesktop(
+  executable: string,
+  onError?: (error: Error) => void,
+): boolean {
   try {
     const child = spawn(executable, ['--autostart'], { detached: true, stdio: 'ignore', windowsHide: true })
     // A spawn failure is emitted asynchronously; without a listener it would
-    // crash the host process.
-    child.on('error', () => undefined)
+    // crash the host process. Forward it so callers can clear dedupe state and log it.
+    child.on('error', (error) => { onError?.(error) })
     child.unref()
     return true
   } catch {
@@ -246,21 +315,27 @@ const recentStarts = new Map<string, { at: number; pending: Promise<boolean> }>(
 /**
  * Start the desktop at most once per executable within `dedupeMs`. Two
  * Phanthy sessions cold-starting together then share one `--autostart` launch
- * instead of each spawning PhanthyWork. A failed spawn is not cached.
+ * instead of each spawning PhanthyWork. A failed spawn (sync or async) is not
+ * cached.
  */
 export function startPhanthyDesktopOnce(
   executable: string,
-  start: (exe: string) => boolean = startPhanthyDesktop,
+  start: (exe: string, onAsyncError?: (error: Error) => void) => boolean = startPhanthyDesktop,
   now: () => number = Date.now,
   dedupeMs: number = PHANTHY_START_DEDUPE_MS,
+  log: (line: string) => void = () => undefined,
 ): Promise<boolean> {
   const key = executable.toLowerCase()
   const current = now()
   const existing = recentStarts.get(key)
   if (existing !== undefined && current - existing.at < dedupeMs) return existing.pending
   let pending: Promise<boolean>
+  const onAsyncError = (error: Error): void => {
+    if (recentStarts.get(key)?.pending === pending) recentStarts.delete(key)
+    log(`phanthy: failed to start ${executable}: ${error.message}`)
+  }
   pending = Promise.resolve()
-    .then(() => start(executable))
+    .then(() => start(executable, onAsyncError))
     .catch(() => false)
     .then((ok) => {
       if (!ok && recentStarts.get(key)?.pending === pending) recentStarts.delete(key)
@@ -275,8 +350,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function readConfigObject(env: Record<string, string | undefined>): Record<string, unknown> | undefined {
-  const key = Object.keys(env).find(name => name.toUpperCase() === CONFIG_ENV)
-  const raw = key === undefined ? undefined : env[key]
+  const raw = envValue(env, CONFIG_ENV)
   if (raw === undefined || raw.trim() === '') return undefined
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -307,9 +381,8 @@ export function withPhanthySidecarBaseUrl(
   port: number,
   log: (line: string) => void = () => undefined,
 ): Record<string, string> {
-  const existingKey = Object.keys(env).find(key => key.toUpperCase() === CONFIG_ENV)
   let config: Record<string, unknown> = {}
-  const raw = existingKey === undefined ? undefined : env[existingKey]
+  const raw = envValue(env, CONFIG_ENV)
   if (raw !== undefined && raw.trim() !== '') {
     try {
       const parsed: unknown = JSON.parse(raw)
@@ -331,7 +404,7 @@ export function withPhanthySidecarBaseUrl(
   }
   const result: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
-    if (key === existingKey) continue
+    if (key.toUpperCase() === CONFIG_ENV) continue
     result[key] = value
   }
   result[CONFIG_ENV] = JSON.stringify(next)
@@ -339,6 +412,23 @@ export function withPhanthySidecarBaseUrl(
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+
+/** Create an AbortController that aborts promptly when `isCancelled` turns true. */
+function createCancelController(isCancelled?: () => boolean): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController()
+  if (isCancelled === undefined) return { signal: controller.signal, dispose: () => undefined }
+  if (isCancelled()) {
+    controller.abort()
+    return { signal: controller.signal, dispose: () => undefined }
+  }
+  const timer = setInterval(() => {
+    if (!isCancelled()) return
+    controller.abort()
+    clearInterval(timer)
+  }, CANCEL_SLICE_MS)
+  timer.unref?.()
+  return { signal: controller.signal, dispose: () => clearInterval(timer) }
+}
 
 /** Sleep in short slices so a teardown during the 30s wait returns promptly. */
 async function sleepCancellable(
@@ -382,50 +472,69 @@ export async function preparePhanthyLaunchEnv(
   // `env` is already the child env (host env + `def.env`), so control vars set
   // in the settings panel's agent env are honoured; `deps.env` lets tests
   // inject them without touching the process environment.
-  const controlEnv: Record<string, string | undefined> = deps.env === undefined ? env : { ...env, ...deps.env }
-  if (controlEnv[SIDECAR_ENV] === '0') return env
+  const controlEnv = mergeControlEnv(env, deps.env)
+  if (envValue(controlEnv, SIDECAR_ENV) === '0') return env
   if (hasExplicitPhanthyBaseUrl(def.env)) return env
 
   const log = deps.log ?? (() => undefined)
-  const cancelled = (): boolean => deps.isCancelled?.() === true
-  const findProxyPort = deps.findProxyPort ?? (() => findPhanthyProxyPort())
-  if (cancelled()) return env
-  let port = await findProxyPort()
-  if (cancelled()) return env
+  const cancel = createCancelController(deps.isCancelled)
+  const cancelled = (): boolean => cancel.signal.aborted || deps.isCancelled?.() === true
+  const findProxyPort = deps.findProxyPort ?? (() => findPhanthyProxyPort(execFileText, fetch, cancel.signal))
+  try {
+    if (cancelled()) return env
+    let port = await findProxyPort()
+    if (cancelled()) return env
 
-  if (port === undefined) {
-    const autostart = controlEnv[AUTOSTART_ENV] !== '0'
-    if (autostart) {
-      const findDesktop = deps.findDesktop
-        ?? (() => findPhanthyDesktopExecutable(controlEnv, execFileText, existsSync, platform, log))
-      const executable = await findDesktop()
-      if (cancelled()) return env
-      if (executable !== undefined) {
-        const now = deps.now ?? Date.now
-        const startDesktop = deps.startDesktop ?? ((exe: string) => startPhanthyDesktopOnce(exe, startPhanthyDesktop, now))
-        const started = await startDesktop(executable)
+    if (port === undefined) {
+      const autostart = envValue(controlEnv, AUTOSTART_ENV) !== '0'
+      if (autostart) {
+        const findDesktop = deps.findDesktop
+          ?? (() => findPhanthyDesktopExecutable(controlEnv, execFileText, existsSync, platform, log, cancel.signal))
+        const executable = await findDesktop()
         if (cancelled()) return env
-        if (started) {
-          const sleep = deps.sleep ?? defaultSleep
-          const timeoutMs = deps.timeoutMs ?? PHANTHY_SIDECAR_WAIT_MS
-          const pollMs = deps.pollMs ?? PHANTHY_SIDECAR_POLL_MS
-          const deadline = now() + timeoutMs
-          while (now() < deadline) {
-            if (!await sleepCancellable(pollMs, sleep, cancelled)) return env
-            port = await findProxyPort()
-            if (cancelled()) return env
-            if (port !== undefined) break
+        if (executable !== undefined) {
+          const now = deps.now ?? Date.now
+          let spawnFailed = false
+          const startDesktop = deps.startDesktop
+            ?? ((exe: string) => startPhanthyDesktopOnce(
+              exe,
+              (target, onAsyncError) => startPhanthyDesktop(target, (error) => {
+                spawnFailed = true
+                onAsyncError?.(error)
+              }),
+              now,
+              PHANTHY_START_DEDUPE_MS,
+              log,
+            ))
+          const started = await startDesktop(executable)
+          if (cancelled()) return env
+          if (started && !spawnFailed) {
+            const sleep = deps.sleep ?? defaultSleep
+            const timeoutMs = deps.timeoutMs ?? PHANTHY_SIDECAR_WAIT_MS
+            const pollMs = deps.pollMs ?? PHANTHY_SIDECAR_POLL_MS
+            const deadline = now() + timeoutMs
+            while (now() < deadline && !spawnFailed) {
+              if (!await sleepCancellable(pollMs, sleep, () => cancelled() || spawnFailed)) {
+                return env
+              }
+              if (spawnFailed) return env
+              port = await findProxyPort()
+              if (cancelled() || spawnFailed) return env
+              if (port !== undefined) break
+            }
+            if (port === undefined && !spawnFailed) {
+              log('phanthy: PhanthyWork was started but its sidecar proxy did not appear; using the direct endpoint')
+            }
           }
-          if (port === undefined) {
-            log('phanthy: PhanthyWork was started but its sidecar proxy did not appear; using the direct endpoint')
-          }
+        } else {
+          log('phanthy: PhanthyWork desktop not found; using the direct endpoint')
         }
-      } else {
-        log('phanthy: PhanthyWork desktop not found; using the direct endpoint')
       }
     }
-  }
 
-  if (port === undefined) return env
-  return withPhanthySidecarBaseUrl(env, port, log)
+    if (port === undefined) return env
+    return withPhanthySidecarBaseUrl(env, port, log)
+  } finally {
+    cancel.dispose()
+  }
 }
