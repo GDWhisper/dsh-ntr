@@ -1,52 +1,51 @@
 // @vitest-environment jsdom
 /**
- * The composer shows an agent mark instead of spending trigger width on the
- * agent name. These tests pin the family map and the accessible name; the
- * artwork itself is a build-time inline SVG, so there is nothing to fetch.
+ * Agent brand artwork: AGENT_ART (colored layers) is the single source. The
+ * composer glyph (AgentIcon) is derived from the same layers, while
+ * AgentBrandLogo paints the colored artwork used by settings avatars.
  */
 
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AgentIcon, agentMark, resolveAgentBrand } from '../src/client/agent-icon.tsx'
+import { AGENT_ART, AgentBrandLogo, AgentIcon, resolveAgentBrand } from '../src/client/agent-icon.tsx'
 
 afterEach(cleanup)
 
 describe('agent marks', () => {
-  it('maps preset ids and renamed families to their mark', () => {
-    expect(agentMark('claude', 'Claude Code')).toBe('claude')
-    expect(agentMark('codex', 'Codex')).toBe('openai')
+  it('maps preset ids and renamed families to their brand', () => {
+    expect(resolveAgentBrand('claude', 'Claude Code')).toBe('claude')
     expect(resolveAgentBrand('codex', 'Codex')).toBe('codex')
-    expect(agentMark('gemini', 'Gemini CLI')).toBe('gemini')
-    expect(agentMark('codebuddy', 'CodeBuddy Code')).toBe('codebuddy')
-    expect(agentMark('pi', 'Pi Coding Agent')).toBe('pi')
-    expect(agentMark('omp', 'Oh My Pi')).toBe('pi')
-    expect(agentMark('agy', 'Antigravity CLI')).toBe('antigravity')
-    expect(agentMark('qoder-cn', 'Qoder CN')).toBe('qoder')
-    expect(agentMark('copilot', 'GitHub Copilot')).toBe('copilot')
-    expect(agentMark('cline', 'Cline')).toBe('cline')
-    expect(agentMark('kilo', 'Kilo Code')).toBe('kilo')
-    expect(agentMark('kimi', 'Kimi Code')).toBe('kimi')
-    expect(agentMark('auggie', 'Auggie CLI')).toBe('auggie')
-    expect(agentMark('goose', 'Goose')).toBe('goose')
-    expect(agentMark('junie', 'JetBrains Junie')).toBe('junie')
-    expect(agentMark('devin', 'Devin')).toBe('devin')
-    expect(agentMark('vibe', 'Mistral Vibe')).toBe('vibe')
-    expect(agentMark('glm', 'GLM Agent')).toBe('glm')
-    expect(agentMark('phanthy', 'Phanthy Code')).toBe('phanthy')
-    expect(agentMark('phanthy-codeo', 'Phanthy Code')).toBe('phanthy')
-    expect(agentMark('my-claude', 'Work')).toBe('claude')
+    expect(resolveAgentBrand('gemini', 'Gemini CLI')).toBe('gemini')
+    expect(resolveAgentBrand('codebuddy', 'CodeBuddy Code')).toBe('codebuddy')
+    expect(resolveAgentBrand('pi', 'Pi Coding Agent')).toBe('pi')
+    expect(resolveAgentBrand('omp', 'Oh My Pi')).toBe('pi')
+    expect(resolveAgentBrand('agy', 'Antigravity CLI')).toBe('antigravity')
+    expect(resolveAgentBrand('qoder-cn', 'Qoder CN')).toBe('qoder')
+    expect(resolveAgentBrand('copilot', 'GitHub Copilot')).toBe('copilot')
+    expect(resolveAgentBrand('cline', 'Cline')).toBe('cline')
+    expect(resolveAgentBrand('kilo', 'Kilo Code')).toBe('kilo')
+    expect(resolveAgentBrand('kimi', 'Kimi Code')).toBe('kimi')
+    expect(resolveAgentBrand('auggie', 'Auggie CLI')).toBe('auggie')
+    expect(resolveAgentBrand('goose', 'Goose')).toBe('goose')
+    expect(resolveAgentBrand('junie', 'JetBrains Junie')).toBe('junie')
+    expect(resolveAgentBrand('devin', 'Devin')).toBe('devin')
+    expect(resolveAgentBrand('vibe', 'Mistral Vibe')).toBe('vibe')
+    expect(resolveAgentBrand('glm', 'GLM Agent')).toBe('glm')
+    expect(resolveAgentBrand('phanthy', 'Phanthy Code')).toBe('phanthy')
+    expect(resolveAgentBrand('phanthy-codeo', 'Phanthy Code')).toBe('phanthy')
+    expect(resolveAgentBrand('my-claude', 'Work')).toBe('claude')
     expect(resolveAgentBrand('my-openai-codex', 'OpenAI Codex')).toBe('codex')
     expect(resolveAgentBrand(undefined, 'OpenAI Codex')).toBe('codex')
-    expect(agentMark(undefined, 'Anthropic Claude')).toBe('claude')
+    expect(resolveAgentBrand(undefined, 'Anthropic Claude')).toBe('claude')
   })
 
   it('uses a neutral mark for a custom agent instead of guessing from a broad word, substring, or Object.prototype key', () => {
-    expect(agentMark('my-agent', 'My custom ACP agent')).toBe('generic')
-    expect(agentMark('my-prompt', 'Prompt Runner')).toBe('generic')
-    expect(agentMark('api-proxy', 'API Strategy Agent')).toBe('generic')
-    expect(agentMark('decline', 'Incline Mongoose Kilobyte Vibes')).toBe('generic')
-    expect(agentMark('constructor', 'toString hasOwnProperty')).toBe('generic')
-    expect(agentMark(undefined, undefined)).toBe('generic')
+    expect(resolveAgentBrand('my-agent', 'My custom ACP agent')).toBe('generic')
+    expect(resolveAgentBrand('my-prompt', 'Prompt Runner')).toBe('generic')
+    expect(resolveAgentBrand('api-proxy', 'API Strategy Agent')).toBe('generic')
+    expect(resolveAgentBrand('decline', 'Incline Mongoose Kilobyte Vibes')).toBe('generic')
+    expect(resolveAgentBrand('constructor', 'toString hasOwnProperty')).toBe('generic')
+    expect(resolveAgentBrand(undefined, undefined)).toBe('generic')
   })
 
   it('names the mark for screen readers and exposes the family as a data hook', () => {
@@ -82,5 +81,90 @@ describe('agent marks', () => {
     const { container } = render(<AgentIcon agentId="claude" title="Claude Code" icon="javascript:alert(1)" />)
     expect(container.querySelector('img')).toBeNull()
     expect(container.querySelector('svg[data-agent-icon="claude"]')).not.toBeNull()
+  })
+})
+
+describe('AGENT_ART is the single source of brand artwork', () => {
+  it('derives the monochrome glyph from the colored layers', () => {
+    for (const brand of ['claude', 'kiro', 'vibe'] as const) {
+      const art = AGENT_ART[brand]
+      const mono = art.layers.filter(layer => layer.mono !== false)
+      const { container, unmount } = render(<AgentIcon agentId={brand} title={brand} />)
+      const paths = [...container.querySelectorAll('svg[data-agent-icon="' + brand + '"] path')]
+      expect(paths.map(path => path.getAttribute('d'))).toEqual(mono.map(layer => layer.d))
+      // Monochrome: no colored fill leaks from the source layers (the SVG
+      // parent paints them with currentColor instead).
+      expect(paths.every(path => path.getAttribute('fill') === null)).toBe(true)
+      unmount()
+    }
+  })
+
+  it('omits colored-only layers from the mono glyph but keeps them in the colored logo', () => {
+    const kiro = AGENT_ART.kiro
+    expect(kiro.layers.filter(layer => layer.mono === false)).toHaveLength(2)
+    const mono = render(<AgentIcon agentId="kiro" title="Kiro" />)
+    expect(mono.container.querySelectorAll('svg path')).toHaveLength(1)
+    expect(mono.container.querySelector('svg path')?.getAttribute('d')).toBe(kiro.layers[1]!.d)
+    mono.unmount()
+    const color = render(<AgentBrandLogo brand="kiro" />)
+    const fills = [...color.container.querySelectorAll('path')].map(path => path.getAttribute('fill'))
+    expect(fills).toEqual(['#9046FF', '#fff', '#000'])
+  })
+
+  it('paints the same layers in color and reuses the path for a gradient mark', () => {
+    const claude = render(<AgentBrandLogo brand="claude" />)
+    const path = claude.container.querySelector('path')!
+    expect(path.getAttribute('d')).toBe(AGENT_ART.claude.layers[0]!.d)
+    expect(path.getAttribute('fill')).toBe('#D97757')
+    claude.unmount()
+
+    const codex = render(<AgentBrandLogo brand="codex" />)
+    expect(codex.container.innerHTML).toContain('linearGradient')
+    expect(codex.container.querySelector('path')?.getAttribute('d')).toBe(AGENT_ART.codex.layers[0]!.d)
+    codex.unmount()
+
+    // The same path powers the mono glyph, without the gradient paint.
+    const mono = render(<AgentIcon agentId="codex" title="Codex" />)
+    expect(mono.container.querySelector('svg[data-agent-icon="codex"] path')?.getAttribute('d')).toBe(AGENT_ART.codex.layers[0]!.d)
+  })
+
+  it('gives every brand non-empty artwork and derives each mono path from its layer', () => {
+    for (const [brand, art] of Object.entries(AGENT_ART)) {
+      expect(art.layers.length, brand).toBeGreaterThan(0)
+      const mono = art.layers.filter(layer => layer.mono !== false)
+      expect(mono.length, brand).toBeGreaterThan(0)
+      const { container, unmount } = render(<AgentIcon agentId={brand} title={brand} />)
+      const svg = container.querySelector('svg[data-agent-icon="' + brand + '"]')
+      expect(svg?.getAttribute('fill'), brand).toBe('currentColor')
+      expect(svg?.getAttribute('fill-rule'), brand).toBe('evenodd')
+      const paths = [...(svg?.querySelectorAll('path') ?? [])]
+      expect(paths.map(path => path.getAttribute('d')), brand).toEqual(mono.map(layer => layer.d))
+      expect(paths.map(path => path.getAttribute('opacity')), brand)
+        .toEqual(mono.map(layer => layer.opacity === undefined ? null : String(layer.opacity)))
+      unmount()
+    }
+  })
+
+  it('paints every non-special colored logo from its source layers (fill, opacity, fill-rule)', () => {
+    for (const [brand, art] of Object.entries(AGENT_ART)) {
+      if (art.colored !== undefined) continue
+      const { container, unmount } = render(<AgentBrandLogo brand={brand as keyof typeof AGENT_ART} />)
+      const svg = container.querySelector('svg')
+      expect(svg?.getAttribute('fill-rule'), brand).toBe(art.fillRule ?? null)
+      const paths = [...(svg?.querySelectorAll('path') ?? [])]
+      expect(paths.map(path => path.getAttribute('d')), brand).toEqual(art.layers.map(layer => layer.d))
+      expect(paths.map(path => path.getAttribute('fill')), brand)
+        .toEqual(art.layers.map(layer => layer.fill ?? 'currentColor'))
+      expect(paths.map(path => path.getAttribute('opacity')), brand)
+        .toEqual(art.layers.map(layer => layer.opacity === undefined ? null : String(layer.opacity)))
+      unmount()
+    }
+  })
+
+  it('keeps layer opacity in the derived mono glyph (opencode inner square at 25%)', () => {
+    const { container } = render(<AgentIcon agentId="opencode" title="OpenCode" />)
+    const paths = [...container.querySelectorAll('svg[data-agent-icon="opencode"] path')]
+    expect(paths.map(path => path.getAttribute('d'))).toEqual(AGENT_ART.opencode.layers.map(layer => layer.d))
+    expect(paths.map(path => path.getAttribute('opacity'))).toEqual(['0.25', null])
   })
 })

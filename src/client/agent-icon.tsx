@@ -1,38 +1,59 @@
 /**
- * The agent marks used by the composer selector.
+ * Agent brand artwork, and the one-color glyphs the composer derives from it.
  *
- * WHAT THIS IS: a small, currentColor artwork set for the agent families the
- * presets and the composer commonly show, so the composer can show WHO serves
- * the conversation as a glyph instead of spending trigger width on its name.
- * The paths are inlined (no network, no image assets, no new dependency). The
- * generic robot is the fallback for any roster entry with no mark of its own —
- * including a preset added without artwork (most of the registry-aligned ones).
+ * SINGLE SOURCE: AGENT_ART is the only place a brand mark is defined. Each
+ * entry carries the COLORED artwork — layers with their fills/opacity, or a
+ * `colored` painter for marks that need gradients / masks / blur filters.
+ * AgentBrandLogo (settings avatars) paints those layers in color. AgentIcon
+ * (composer trigger, agent menu, locked nameplate) derives the one-color glyph
+ * from the SAME layers: every layer not marked `mono: false` is repainted with
+ * `currentColor` (opacity kept). Add or change a brand once here; both
+ * surfaces follow. No separate monochrome path table exists.
  *
- * WHY currentColor: the composer trigger owns the tone (`label-secondary`,
- * `label-dimmed` while disabled), and brand colours would decode the host's
- * theme tokens. The marks identify the agent by shape; the text label next to
- * them identifies the selected model. Glyphs from @lobehub/icons-static-svg
- * (MIT), https://github.com/lobehub/lobe-icons, except `phanthy`, which is an
- * original mark drawn for this preset.
+ * The few brands whose colored art is a gradient/mask/logo keep their mono
+ * silhouette in `layers` and reuse those same path constants in the `colored`
+ * painter below, so no geometry is copied. Backgrounds, highlight overlays and
+ * eyes that exist only in color are `mono: false`.
+ *
+ * WHY currentColor for the mono glyph: the composer trigger owns the tone
+ * (label-secondary, label-dimmed while disabled), and the mark identifies the
+ * agent by shape while the adjacent text names it. Glyphs from
+ * @lobehub/icons-static-svg (MIT), https://github.com/lobehub/lobe-icons,
+ * except `phanthy`, which is an original mark drawn for this preset.
  */
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { findAgentIconError } from '../protocol.ts'
 
-/** Known agent marks for the monochrome composer selector. */
-export type AgentMark = 'claude' | 'openai' | 'gemini' | 'codebuddy' | 'cursor'
+/** Brand family resolved from an agent id / display name. */
+export type AgentBrand = 'claude' | 'openai' | 'gemini' | 'codebuddy' | 'cursor'
   | 'qwen' | 'kiro' | 'qoder' | 'antigravity' | 'pi' | 'grok' | 'opencode'
   | 'copilot' | 'cline' | 'kilo' | 'kimi' | 'auggie' | 'goose' | 'junie'
-  | 'devin' | 'vibe' | 'glm' | 'phanthy' | 'generic'
+  | 'devin' | 'vibe' | 'glm' | 'phanthy' | 'codex' | 'generic'
 
-/**
- * Brand family resolved from an agent id / display name. Separates `codex`
- * from `openai` so the panel avatar can show Codex's dedicated purple-blue mark
- * while the monochrome composer icon keeps `openai` (pinned by tests).
- */
-export type AgentBrand = AgentMark | 'codex'
+type BrandMark = Exclude<AgentBrand, 'generic'>
 
-/** One `d` per path; a mark may consist of several paths. */
-export const MARKS: Record<Exclude<AgentMark, 'generic'>, readonly string[]> = {
+/** One path of a brand's colored artwork, and whether the mono glyph uses it. */
+interface BrandLayer {
+  /** SVG path data — the geometry shared by the colored and mono renderings. */
+  d: string
+  /** Colored fill (currentColor = theme ink); the mono glyph always repaints it. */
+  fill?: string
+  opacity?: number
+  /** false = decorative colored-only part (background, highlight, eyes). */
+  mono?: boolean
+}
+
+interface BrandArt {
+  viewBox?: string
+  /** Colored fill-rule: the old mono fallback used evenodd; color layers default nonzero. */
+  fillRule?: 'evenodd' | 'nonzero'
+  layers: readonly BrandLayer[]
+  /** Colored painter for marks that need gradients / masks / blur filters. */
+  colored?: (ids: { uid: string }) => ReactNode
+}
+
+/** Path geometry shared by the colored and mono renderings (see AGENT_ART). */
+const PATHS = {
   claude: [
     'M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z',
   ],
@@ -52,9 +73,6 @@ export const MARKS: Record<Exclude<AgentMark, 'generic'>, readonly string[]> = {
   qwen: [
     'M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z',
   ],
-  kiro: [
-    'M4.594 6.677C6.67-2.226 18.746-2.211 21.16 6.632c.353 1.297 1.725 7.582-1.673 13.747-1.545 2.797-5.841 5.49-6.99 1.883C8.6 25.477 3.315 24.1 5.789 18.609l-.318.143c-3.57 1.305-3.863-1.208-3.173-2.513.45-.84.727-1.335.937-1.897.353-.975.458-1.568.593-2.498.27-1.837.277-3.607.765-5.167zm8.37.01a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.214-.705 1.214-1.89 0-.622-.127-1.125-.367-1.455a1.014 1.014 0 00-.855-.435zm4.08 0a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.215-.705 1.215-1.89 0-.622-.128-1.125-.368-1.455a1.014 1.014 0 00-.855-.435z',
-  ],
   qoder: [
     'M23.376 14.458v-4.056c0-2.304-1.003-4.154-2.748-5.075L11.612.574l-.046.086-.045.086c1.68.886 2.644 2.673 2.644 4.902v4.056a7.928 7.928 0 01-.014.454l-.005.061c-.005.081-.01.164-.018.245a4.897 4.897 0 01-.011.1l-.01.076c-.008.068-.015.135-.025.203l-.018.113-.01.058a9.99 9.99 0 01-.098.513l-.007.03a7.209 7.209 0 01-.074.294l-.024.086c-.027.099-.056.197-.087.296l-.027.085a9.592 9.592 0 01-.111.323l-.033.085-.018.046c-.032.082-.064.166-.098.248-.019.048-.04.096-.061.145l-.007.017a6 6 0 01-.084.187c-.024.056-.05.11-.077.165-.03.061-.058.122-.089.182a9.423 9.423 0 01-.176.332c-.03.056-.062.111-.094.167-.031.053-.062.108-.095.16-.033.055-.066.11-.101.164-.033.053-.065.104-.1.155-.034.055-.07.107-.111.169l-.099.144a15.193 15.193 0 01-.34.457c-.04.05-.08.102-.121.151l-.107.128-.007.008a6.987 6.987 0 01-.262.298l-.149.16-.116.12a9.562 9.562 0 01-.204.198l-.03.03-.072.069a9.05 9.05 0 01-.263.235l-.025.022-.029.026-.042.035a11.7 11.7 0 01-.22.18l-.07.055-.018.013a8.904 8.904 0 01-.194.146c-.029.02-.057.042-.086.063a7.7 7.7 0 01-.22.152l-.057.04a8.865 8.865 0 01-.293.185l-.062.037a10.424 10.424 0 01-.307.173l-.037.02-.196.103-.108.052-.012.006a6.196 6.196 0 01-.315.143c-.065.028-.13.054-.196.08l-.035.014-.086.034c-.07.026-.143.05-.215.075l-.039.014-.064.023a8.056 8.056 0 01-.323.097l-.63.173a7.285 7.285 0 01-.33.08l-.07.015c-.053.012-.104.023-.157.032l-.065.011-.085.015a2.332 2.332 0 01-.194.027l-.085.01a4.715 4.715 0 01-.16.018l-.034.003a4.861 4.861 0 01-.246.016h-.033a2.714 2.714 0 01-.155.005h-.106a3.384 3.384 0 01-.225-.007H4.86l-.15-.012-.066-.006a5.586 5.586 0 01-.187-.02l-.04-.005a5.14 5.14 0 01-.219-.035l-.054-.01a6.943 6.943 0 01-.347-.082l-.03-.008-.038-.01a5.034 5.034 0 01-.269-.086l-.063-.023a4.216 4.216 0 01-.188-.073l-.071-.031-.016-.007a4.959 4.959 0 01-.16-.074l-.026-.013a.164.164 0 00-.014-.007l-.671-.351.486.486h.016l8.995 4.742.093.048.03.014.02.01c.056.026.111.052.169.076l.016.008.073.032.195.076.022.008a.718.718 0 01.03.012l.014.004a4.693 4.693 0 00.323.1l.027.007c.073.02.147.038.22.055l.018.004.027.006.066.013.088.016c.075.014.15.026.226.038l.042.004c.064.009.128.016.193.022l.126.012.06.003.05.002.098.005c.046.002.094.002.14.003h.12c.05 0 .1-.002.161-.005h.033l.07-.004a6.17 6.17 0 00.184-.014l.033-.003a.753.753 0 00.058-.005l.108-.012.081-.01.08-.01.129-.021.082-.014.071-.012c.054-.01.107-.021.16-.033l.066-.013.059-.013c.096-.022.192-.046.287-.073l.63-.172a7.354 7.354 0 00.397-.122l.04-.015c.075-.025.149-.051.222-.078.032-.011.062-.024.093-.037l.03-.012c.067-.027.135-.054.2-.082l.128-.056.195-.09.021-.01.102-.05c.068-.034.135-.069.202-.105l.037-.02.073-.038c.08-.044.16-.092.24-.139l.026-.015a8.086 8.086 0 00.322-.2l.065-.045 1.98.902a1.748 1.748 0 002.472-1.59v-7.33l.004.004z',
     'M11.617.576a3.904 3.904 0 00-.093-.047c-.016-.009-.033-.016-.05-.024a5.854 5.854 0 00-.166-.077l-.09-.04a4.094 4.094 0 00-.194-.074c-.017-.006-.035-.015-.053-.02l-.013-.005a5.18 5.18 0 00-.277-.088l-.07-.019a4.034 4.034 0 00-.219-.053c-.015-.003-.03-.008-.044-.012L10.253.1l-.057-.011a5.177 5.177 0 00-.225-.036L9.928.047a5.972 5.972 0 00-.191-.022L9.669.02a1.33 1.33 0 00-.058-.005L9.515.009a4.058 4.058 0 00-.111-.005C9.354 0 9.304 0 9.254 0h-.109c-.052 0-.106.004-.16.004L8.884.01A5.32 5.32 0 008.7.022l-.083.006h-.008c-.05.005-.1.013-.15.019l-.12.014c-.056.008-.112.018-.169.028-.037.006-.074.011-.11.018a7.054 7.054 0 00-.572.133l-.63.172c-.111.031-.22.064-.33.1-.037.011-.072.025-.108.037a12.91 12.91 0 00-.345.126c-.067.027-.133.054-.2.083l-.128.055a11.916 11.916 0 00-.318.15 7.376 7.376 0 00-.311.163c-.082.045-.16.092-.24.14a9.424 9.424 0 00-.35.218l-.016.01-.06.04a9.242 9.242 0 00-.51.37 12.54 12.54 0 00-.315.254l-.043.034-.01.007-.045.041c-.09.078-.18.158-.268.24l-.106.101c-.07.067-.139.135-.207.204l-.056.054-.063.067-.153.164-.12.133-.148.17c-.024.03-.049.057-.073.086l-.043.053a5.96 5.96 0 00-.123.155l-.118.151c-.04.053-.08.106-.118.16l-.075.101-.038.056-.107.155-.11.164a9.91 9.91 0 00-.168.265c-.012.02-.023.043-.037.063a12.43 12.43 0 00-.192.335l-.09.168c-.019.034-.04.07-.057.105-.011.022-.02.043-.032.065l-.092.188-.08.167a19.15 19.15 0 00-.083.192c-.017.038-.035.076-.05.115-.008.016-.014.034-.021.051-.035.083-.067.167-.1.253l-.051.134c-.04.11-.077.22-.113.33l-.02.057c0 .002 0 .005-.002.007l-.008.026c-.032.1-.06.2-.09.301l-.023.089c-.027.1-.052.2-.075.301l-.007.03a7.63 7.63 0 00-.057.267l-.008.048c-.015.074-.026.148-.038.223L.082 8.4c-.011.078-.02.156-.029.234-.006.051-.013.103-.017.154a6.57 6.57 0 00-.02.26c-.003.044-.007.086-.009.13-.004.128-.007.257-.007.386v4.056c0 1.478.42 2.741 1.138 3.692A4.75 4.75 0 002.73 18.67l9.015 4.753c-1.656-.874-2.728-2.685-2.73-5.051v-4.056c0-.13.004-.26.01-.39.002-.043.006-.085.01-.128.005-.088.01-.174.019-.261l.017-.155c.01-.077.018-.155.029-.234l.026-.164c.013-.074.025-.15.039-.223.02-.105.04-.21.064-.313l.008-.031c.023-.1.048-.201.075-.301l.023-.088c.028-.1.058-.202.09-.302l.008-.025.021-.063c.036-.11.073-.22.113-.33l.052-.134c.031-.085.065-.169.1-.253.022-.056.047-.111.07-.166a13.856 13.856 0 01.164-.358c.03-.063.06-.126.092-.188l.088-.172a9.22 9.22 0 01.187-.338l.096-.164c.034-.057.069-.112.104-.168l.1-.159a10.49 10.49 0 01.567-.786l.123-.155.116-.139c.05-.057.098-.115.148-.171a14.092 14.092 0 01.272-.297 9.706 9.706 0 01.432-.425c.088-.083.177-.163.268-.241l.054-.048a10.08 10.08 0 01.553-.435l.092-.068c.075-.053.15-.105.226-.156.019-.013.038-.028.06-.04a9.18 9.18 0 01.362-.227c.08-.047.16-.094.241-.139l.11-.058a7.643 7.643 0 01.521-.256l.126-.056a7.509 7.509 0 01.546-.208l.107-.037c.11-.036.22-.069.33-.1l.63-.172c.095-.026.191-.05.287-.072l.097-.02c.062-.014.125-.029.187-.04l.114-.018c.055-.01.11-.02.166-.028.04-.006.08-.01.12-.014.053-.007.105-.014.157-.019l.083-.006c.061-.005.123-.01.184-.013.034-.003.067-.003.101-.004l.16-.006h.11a3.187 3.187 0 01.261.008l.153.01.067.007c.064.006.128.013.192.022l.043.005a5.232 5.232 0 01.281.047l.141.03c.073.016.146.035.218.053l.07.019c.094.026.187.055.278.087l.067.025a4.326 4.326 0 01.449.19l.143.072L11.617.576z',
@@ -68,9 +86,6 @@ export const MARKS: Record<Exclude<AgentMark, 'generic'>, readonly string[]> = {
   ],
   grok: [
     'M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815',
-  ],
-  opencode: [
-    'M16 6H8v12h8V6zm4 16H4V2h16v20z',
   ],
   copilot: [
     'M19.245 5.364c1.322 1.36 1.877 3.216 2.11 5.817.622 0 1.2.135 1.592.654l.73.964c.21.278.323.61.323.955v2.62c0 .339-.173.669-.453.868C20.239 19.602 16.157 21.5 12 21.5c-4.6 0-9.205-2.583-11.547-4.258-.28-.2-.452-.53-.453-.868v-2.62c0-.345.113-.679.321-.956l.73-.963c.392-.517.974-.654 1.593-.654l.029-.297c.25-2.446.81-4.213 2.082-5.52 2.461-2.54 5.71-2.851 7.146-2.864h.198c1.436.013 4.685.323 7.146 2.864zm-7.244 4.328c-.284 0-.613.016-.962.05-.123.447-.305.85-.57 1.108-1.05 1.023-2.316 1.18-2.994 1.18-.638 0-1.306-.13-1.851-.464-.516.165-1.012.403-1.044.996a65.882 65.882 0 00-.063 2.884l-.002.48c-.002.563-.005 1.126-.013 1.69.002.326.204.63.51.765 2.482 1.102 4.83 1.657 6.99 1.657 2.156 0 4.504-.555 6.985-1.657a.854.854 0 00.51-.766c.03-1.682.006-3.372-.076-5.053-.031-.596-.528-.83-1.046-.996-.546.333-1.212.464-1.85.464-.677 0-1.942-.157-2.993-1.18-.266-.258-.447-.661-.57-1.108-.32-.032-.64-.049-.96-.05zm-2.525 4.013c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zm5 0c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zM7.635 5.087c-1.05.102-1.935.438-2.385.906-.975 1.037-.765 3.668-.21 4.224.405.394 1.17.657 1.995.657h.09c.649-.013 1.785-.176 2.73-1.11.435-.41.705-1.433.675-2.47-.03-.834-.27-1.52-.63-1.813-.39-.336-1.275-.482-2.265-.394zm6.465.394c-.36.292-.6.98-.63 1.813-.03 1.037.24 2.06.675 2.47.968.957 2.136 1.104 2.776 1.11h.044c.825 0 1.59-.263 1.995-.657.555-.556.765-3.187-.21-4.224-.45-.468-1.335-.804-2.385-.906-.99-.088-1.875.058-2.265.394zM12 7.615c-.24 0-.525.015-.84.044.03.16.045.336.06.526l-.001.159a2.94 2.94 0 01-.014.25c.225-.022.425-.027.612-.028h.366c.187 0 .387.006.612.028-.015-.146-.015-.277-.015-.409.015-.19.03-.365.06-.526a9.29 9.29 0 00-.84-.044z',
@@ -122,11 +137,204 @@ const GENERIC: readonly string[] = [
   'M12 2.25a4.75 4.75 0 0 1 4.75 4.75v.75h.75A3.5 3.5 0 0 1 21 11.25v6a3.5 3.5 0 0 1-3.5 3.5h-11A3.5 3.5 0 0 1 3 17.25v-6a3.5 3.5 0 0 1 3.5-3.5h.75V7A4.75 4.75 0 0 1 12 2.25Zm-5.25 5.5A1.75 1.75 0 0 0 5 9.5v7.5c0 .966.784 1.75 1.75 1.75h10.5A1.75 1.75 0 0 0 19 17V9.5a1.75 1.75 0 0 0-1.75-1.75h-10.5ZM9 11.25a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Zm6 0a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Zm-3 3.25c1.38 0 2.5 1.12 2.5 2.5h-5c0-1.38 1.12-2.5 2.5-2.5Z',
 ]
 
-const MARK_VIEWBOXES = new Map<AgentMark, string>([
-  ['auggie', '0 0 16 16'],
-])
+// Colored-only logo painters and their extra blob data. Every path constant used
+// here is shared with the brand's layers in AGENT_ART below.
+const CODEX_PATH = 'M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z'
 
-const BRAND_BY_ID = new Map<string, Exclude<AgentBrand, 'generic'>>([
+const ANTIGRAVITY_BLOBS = [
+  { d: 'M-1.018-3.992c-.408 3.591 2.686 6.89 6.91 7.37 4.225.48 7.98-2.043 8.387-5.633.408-3.59-2.686-6.89-6.91-7.37-4.225-.479-7.98 2.043-8.387 5.633z', fill: '#FFE432', x: -3.288, y: -11.917, w: 19.838, h: 17.587, std: 1.117 },
+  { d: 'M15.269 7.747c1.058 4.557 5.691 7.374 10.348 6.293 4.657-1.082 7.575-5.653 6.516-10.21-1.058-4.556-5.691-7.374-10.348-6.292-4.657 1.082-7.575 5.653-6.516 10.21z', fill: '#FC413D', x: 4.251, y: -13.493, w: 38.9, h: 38.565, std: 5.4 },
+  { d: 'M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z', fill: '#00B95C', x: -21.889, y: -10.592, w: 40.955, h: 36.517, std: 4.591 },
+  { d: 'M-7.608 14.703c3.352 3.424 9.126 3.208 12.896-.483 3.77-3.69 4.108-9.459.756-12.883C2.69-2.087-3.083-1.871-6.853 1.82c-3.77 3.69-4.108 9.458-.755 12.883z', fill: '#00B95C', x: -19.099, y: -10.278, w: 36.632, h: 36.595, std: 4.591 },
+  { d: 'M9.932 27.617c1.04 4.482 5.384 7.303 9.7 6.3 4.316-1.002 6.971-5.448 5.93-9.93-1.04-4.483-5.384-7.304-9.7-6.301-4.316 1.002-6.971 5.448-5.93 9.93z', fill: '#3186FF', x: 0.981, y: 8.758, w: 33.533, h: 34.087, std: 4.363 },
+  { d: 'M2.572-8.185C.392-3.329 2.778 2.472 7.9 4.771c5.122 2.3 11.042.227 13.222-4.63 2.18-4.855-.205-10.656-5.327-12.955-5.122-2.3-11.042-.227-13.222 4.63z', fill: '#FBBC04', x: -6.143, y: -21.659, w: 35.978, h: 35.276, std: 3.954 },
+  { d: 'M-3.267 38.686c-5.277-2.072 3.742-19.117 5.984-24.83 2.243-5.712 8.34-8.664 13.616-6.592 5.278 2.071 11.533 13.482 9.29 19.195-2.242 5.713-23.613 14.298-28.89 12.227z', fill: '#3186FF', x: -11.96, y: -0.46, w: 45.114, h: 46.523, std: 3.531 },
+  { d: 'M28.71 17.471c-1.413 1.649-5.1.808-8.236-1.878-3.135-2.687-4.531-6.201-3.118-7.85 1.412-1.649 5.1-.808 8.235 1.878s4.532 6.2 3.119 7.85z', fill: '#749BFF', x: 10.485, y: 0.58, w: 25.094, h: 24.054, std: 3.159 },
+  { d: 'M18.163 9.077c5.81 3.93 12.502 4.19 14.946.577 2.443-3.612-.287-9.727-6.098-13.658-5.81-3.931-12.502-4.19-14.946-.577-2.443 3.612.287 9.727 6.098 13.658z', fill: '#FC413D', x: 5.833, y: -12.467, w: 33.508, h: 30.007, std: 2.669 },
+  { d: 'M-.915 2.684c-1.44 3.473-.97 6.967 1.05 7.804 2.02.837 4.824-1.3 6.264-4.772 1.44-3.473.97-6.967-1.05-7.804-2.02-.837-4.824 1.3-6.264 4.772z', fill: '#FFEE48', x: -8.355, y: -8.876, w: 22.194, h: 26.151, std: 3.303 },
+] as const
+
+const CODEX_VIEWBOX = '2 2 20 20'
+
+function CodexLogo({ uid }: { uid: string }) {
+  const gradId = `${uid}-codex`
+  return (
+    <svg viewBox={CODEX_VIEWBOX} fill="none">
+      <defs>
+        <linearGradient id={gradId} x1="12" x2="12" y1="3" y2="21" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#B1A7FF" />
+          <stop offset="0.5" stopColor="#7A9DFF" />
+          <stop offset="1" stopColor="#3941FF" />
+        </linearGradient>
+      </defs>
+      <path d={CODEX_PATH} fill={`url(#${gradId})`} />
+    </svg>
+  )
+}
+
+function GeminiLogo({ uid }: { uid: string }) {
+  const g0 = `${uid}-gem-0`
+  const g1 = `${uid}-gem-1`
+  const g2 = `${uid}-gem-2`
+  const star = PATHS.gemini[0]!
+  return (
+    <svg viewBox="0 0 24 24" fill="none">
+      <defs>
+        <linearGradient id={g0} x1="7" x2="11" y1="15.5" y2="12" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#08B962" />
+          <stop offset="1" stopColor="#08B962" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={g1} x1="8" x2="11.5" y1="5.5" y2="11" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#F94543" />
+          <stop offset="1" stopColor="#F94543" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={g2} x1="3.5" x2="17.5" y1="13.5" y2="12" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#FABC12" />
+          <stop offset="0.46" stopColor="#FABC12" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={star} fill="#3186FF" />
+      <path d={star} fill={`url(#${g0})`} />
+      <path d={star} fill={`url(#${g1})`} />
+      <path d={star} fill={`url(#${g2})`} />
+    </svg>
+  )
+}
+
+function CodeBuddyLogo({ uid }: { uid: string }) {
+  const gradId = `${uid}-cb`
+  return (
+    <svg viewBox="0 0 24 24" fill="none">
+      <defs>
+        <radialGradient
+          id={gradId}
+          cx="0"
+          cy="0"
+          r="1"
+          gradientUnits="userSpaceOnUse"
+          gradientTransform="matrix(-9.00009 -16 16 -9.00009 21 24.5)"
+        >
+          <stop stopColor="#2EA99D" />
+          <stop offset="1" stopColor="#6C4DFF" />
+        </radialGradient>
+      </defs>
+      <path
+        d="M18.821 0H5.18A5.179 5.179 0 000 5.179V18.82A5.179 5.179 0 005.179 24H18.82A5.179 5.179 0 0024 18.821V5.18A5.179 5.179 0 0018.821 0z"
+        fill={`url(#${gradId})`}
+      />
+      {PATHS.codebuddy.map(d => <path key={d.slice(0, 24)} d={d} fill="#fff" />)}
+    </svg>
+  )
+}
+
+function AntigravityLogo({ uid }: { uid: string }) {
+  const maskId = `${uid}-ag-m`
+  return (
+    <svg viewBox="0 0 24 24" fill="none">
+      <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="1" width="24" height="23">
+        <path d={PATHS.antigravity[0]!} fill="#fff" />
+      </mask>
+      <g mask={`url(#${maskId})`}>
+        {ANTIGRAVITY_BLOBS.map((blob, idx) => (
+          <g key={idx} filter={`url(#${uid}-ag-${idx})`}>
+            <path d={blob.d} fill={blob.fill} />
+          </g>
+        ))}
+      </g>
+      <defs>
+        {ANTIGRAVITY_BLOBS.map((blob, idx) => (
+          <filter
+            key={idx}
+            id={`${uid}-ag-${idx}`}
+            x={blob.x}
+            y={blob.y}
+            width={blob.w}
+            height={blob.h}
+            filterUnits="userSpaceOnUse"
+            colorInterpolationFilters="sRGB"
+          >
+            <feFlood floodOpacity="0" result="BackgroundImageFix" />
+            <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+            <feGaussianBlur stdDeviation={blob.std} />
+          </filter>
+        ))}
+      </defs>
+    </svg>
+  )
+}
+
+/**
+ * The single source of truth for brand artwork: COLORED layers per brand.
+ *
+ * mono: false excludes decorative colored-only layers from the derived composer
+ * glyph (kiro's rounded-square background + eyes). For the special logos the
+ * layers are the one-color silhouette/paths and colored paints the same path
+ * constants with gradients/masks.
+ */
+export const AGENT_ART: Record<BrandMark, BrandArt> = {
+  claude: { layers: [{ d: PATHS.claude[0]!, fill: '#D97757' }] },
+  openai: { fillRule: 'evenodd', layers: [{ d: PATHS.openai[0]! }] },
+  gemini: { layers: [{ d: PATHS.gemini[0]! }], colored: GeminiLogo },
+  codebuddy: { layers: PATHS.codebuddy.map(d => ({ d })), colored: CodeBuddyLogo },
+  cursor: { fillRule: 'evenodd', layers: [{ d: PATHS.cursor[0]! }] },
+  qwen: { layers: [{ d: PATHS.qwen[0]!, fill: '#082DFF' }] },
+  kiro: {
+    layers: [
+      { d: 'M18.8 0H5.2A5.2 5.2 0 000 5.2v13.6A5.2 5.2 0 005.2 24h13.6a5.2 5.2 0 005.2-5.2V5.2A5.2 5.2 0 0018.8 0z', fill: '#9046FF', mono: false },
+      { d: 'M7.97 16.376c-1.644 3.642 1.86 4.556 4.443 2.424.76 2.39 3.608.607 4.631-1.247 2.251-4.084 1.342-8.249 1.108-9.108-1.6-5.859-9.6-5.869-10.976.03-.323 1.033-.328 2.206-.507 3.423-.09.617-.16 1.009-.393 1.655-.139.373-.323.7-.62 1.257-.458.865-.264 2.53 2.101 1.665l.224-.1h-.01l-.001.001z', fill: '#fff' },
+      { d: 'M12.722 10.985c-.656 0-.755-.785-.755-1.252 0-.423.074-.756.218-.97a.61.61 0 01.537-.283c.229 0 .428.095.567.289.159.218.243.55.243.964 0 .785-.303 1.252-.805 1.252h-.005zm2.703 0c-.656 0-.755-.785-.755-1.252 0-.423.074-.756.219-.97a.61.61 0 01.536-.283c.229 0 .428.095.567.289.159.218.243.55.243.964 0 .785-.303 1.252-.805 1.252h-.005z', fill: '#000', mono: false },
+    ],
+  },
+  qoder: {
+    layers: [
+      { d: PATHS.qoder[0]!, fill: '#2ADB5C' },
+      { d: PATHS.qoder[1]!, fill: 'currentColor' },
+    ],
+  },
+  antigravity: { layers: [{ d: PATHS.antigravity[0]! }], colored: AntigravityLogo },
+  pi: { fillRule: 'evenodd', layers: PATHS.pi.map(d => ({ d })) },
+  grok: { fillRule: 'evenodd', layers: [{ d: PATHS.grok[0]! }] },
+  opencode: {
+    viewBox: '0 0 32 40',
+    layers: [
+      { d: 'M24 32H8V16H24V32Z', opacity: 0.25 },
+      { d: 'M24 8H8V32H24V8ZM32 40H0V0H32V40Z' },
+    ],
+  },
+  copilot: { fillRule: 'evenodd', layers: [{ d: PATHS.copilot[0]! }] },
+  cline: { fillRule: 'evenodd', layers: PATHS.cline.map(d => ({ d })) },
+  kilo: { fillRule: 'evenodd', layers: [{ d: PATHS.kilo[0]! }] },
+  kimi: {
+    layers: [
+      { d: PATHS.kimi[0]!, fill: '#1783FF' },
+      { d: PATHS.kimi[1]!, fill: 'currentColor' },
+    ],
+  },
+  auggie: { viewBox: '0 0 16 16', fillRule: 'evenodd', layers: PATHS.auggie.map(d => ({ d })) },
+  goose: { fillRule: 'evenodd', layers: [{ d: PATHS.goose[0]! }] },
+  junie: { layers: [{ d: PATHS.junie[0]!, fill: '#47E054' }] },
+  devin: {
+    layers: [
+      { d: PATHS.devin[0]!, fill: '#3969CA' },
+      { d: PATHS.devin[1]!, fill: '#21C19A' },
+      { d: PATHS.devin[2]!, fill: '#0294DE' },
+    ],
+  },
+  vibe: {
+    layers: [
+      { d: PATHS.vibe[0]!, fill: '#FFD800' },
+      { d: PATHS.vibe[1]!, fill: '#FFAF00' },
+      { d: PATHS.vibe[2]!, fill: '#FF8205' },
+      { d: PATHS.vibe[3]!, fill: '#FA500F' },
+      { d: PATHS.vibe[4]!, fill: '#E10500' },
+    ],
+  },
+  glm: { layers: [{ d: PATHS.glm[0]!, fill: '#3859FF' }] },
+  phanthy: { fillRule: 'evenodd', layers: [{ d: PATHS.phanthy[0]! }] },
+  codex: { viewBox: CODEX_VIEWBOX, layers: [{ d: CODEX_PATH }], colored: CodexLogo },
+}
+
+const BRAND_BY_ID = new Map<string, BrandMark>([
   ['claude', 'claude'], ['claude-code', 'claude'], ['anthropic', 'claude'],
   ['codex', 'codex'], ['codex-cli', 'codex'], ['openai', 'openai'],
   ['gemini', 'gemini'], ['gemini-cli', 'gemini'], ['google', 'gemini'],
@@ -150,12 +358,12 @@ const BRAND_BY_ID = new Map<string, Exclude<AgentBrand, 'generic'>>([
   ['phanthy', 'phanthy'], ['phanthy-code', 'phanthy'], ['phanthy-codeo', 'phanthy'],
 ])
 
-function matchBrandTokens(raw: string | undefined): Exclude<AgentBrand, 'generic'> | undefined {
+function matchBrandTokens(raw: string | undefined): BrandMark | undefined {
   const lower = (raw ?? '').toLowerCase()
   if (lower === '') return undefined
   const exact = BRAND_BY_ID.get(lower)
   if (exact !== undefined) return exact
-  let firstMatch: Exclude<AgentBrand, 'generic'> | undefined
+  let firstMatch: BrandMark | undefined
   for (const token of lower.split(/[^a-z0-9]+/)) {
     if (token === '') continue
     const hit = BRAND_BY_ID.get(token)
@@ -169,25 +377,58 @@ function matchBrandTokens(raw: string | undefined): Exclude<AgentBrand, 'generic
 /**
  * Resolve an agent id / display name onto a brand family.
  *
- * Ids from `AGENT_PRESETS` are exact; whole-token fallback covers deployments
- * that renamed an entry (`my-claude`) without giving it a new family. The id
- * wins so an id like `codex` can never be misread from a title mentioning
- * another family, `codex` outranks generic `openai` within a token list, and
- * `Map.get` avoids `Object.prototype` collisions on names like `constructor`.
+ * Ids from AGENT_PRESETS are exact; whole-token fallback covers deployments
+ * that renamed an entry (my-claude) without giving it a new family. The id
+ * wins so an id like codex can never be misread from a title mentioning
+ * another family, codex outranks generic openai within a token list, and
+ * Map.get avoids Object.prototype collisions on names like constructor.
  */
 export function resolveAgentBrand(agentId: string | undefined, agentTitle?: string): AgentBrand {
   return matchBrandTokens(agentId) ?? matchBrandTokens(agentTitle) ?? 'generic'
 }
 
-/** Map an agent id / display name onto a monochrome composer mark. */
-export function agentMark(agentId: string | undefined, agentTitle?: string): AgentMark {
-  const brand = resolveAgentBrand(agentId, agentTitle)
-  return brand === 'codex' ? 'openai' : brand
+/**
+ * The colored brand artwork (settings avatars), painted from the AGENT_ART
+ * layers. Special logos receive a per-mount id so gradients/masks stay unique.
+ */
+export function AgentBrandLogo(props: { brand: BrandMark }): ReactNode {
+  const uid = useId()
+  const art = AGENT_ART[props.brand]
+  if (art.colored !== undefined) return art.colored({ uid })
+  return (
+    <svg viewBox={art.viewBox ?? '0 0 24 24'} fill="none" fillRule={art.fillRule}>
+      {art.layers.map((layer, index) => (
+        <path key={index} d={layer.d} fill={layer.fill ?? 'currentColor'} opacity={layer.opacity} />
+      ))}
+    </svg>
+  )
+}
+
+/** One-color glyph derived from the AGENT_ART layers (see the module header). */
+function AgentMonoMark(props: { brand: BrandMark; label: string; className?: string; size?: number }): ReactNode {
+  const art = AGENT_ART[props.brand]
+  const layers = art.layers.filter(layer => layer.mono !== false)
+  return (
+    <svg
+      data-agent-icon={props.brand}
+      className={props.className}
+      role="img"
+      aria-label={props.label}
+      width={props.size ?? 16}
+      height={props.size ?? 16}
+      viewBox={art.viewBox ?? '0 0 24 24'}
+      fill="currentColor"
+      fillRule="evenodd"
+    >
+      {layers.map((layer, index) => <path key={index} d={layer.d} opacity={layer.opacity} />)}
+    </svg>
+  )
 }
 
 /**
- * One agent mark. It participates in the trigger's accessible name (the agent
- * identity is no longer visible text), so `title` is the agent's display name.
+ * One agent mark for the composer surfaces. It participates in the trigger's
+ * accessible name (the agent identity is not always visible text), so title is
+ * the agent's display name. A configured icon image overrides the brand glyph.
  */
 export function AgentIcon(props: {
   agentId?: string
@@ -196,18 +437,17 @@ export function AgentIcon(props: {
   icon?: string
   size?: number
   className?: string
-  /** Notified when a configured image fails to load; the mark falls back to the brand SVG. */
+  /** Notified when a configured image fails to load; the mark falls back to the brand glyph. */
   onIconError?: () => void
 }): ReactNode {
   const [failedIcon, setFailedIcon] = useState<string>()
   const rawIcon = props.icon?.trim() ?? ''
   // Defense in depth: an icon from an older/foreign host still has to pass the
-  // shared contract before it becomes an <img src>; otherwise the brand mark
+  // shared contract before it becomes an <img src>; otherwise the brand glyph
   // stays in place.
   const custom = rawIcon !== '' && findAgentIconError(rawIcon) === undefined ? rawIcon : ''
-  const mark = agentMark(props.agentId, props.title)
-  const paths = mark === 'generic' ? GENERIC : MARKS[mark]
-  const label = props.title ?? (mark === 'generic' ? 'Agent' : mark)
+  const brand = resolveAgentBrand(props.agentId, props.title)
+  const label = props.title ?? (brand === 'generic' ? 'Agent' : brand)
   if (custom !== '' && failedIcon !== custom) {
     return (
       <img
@@ -226,19 +466,22 @@ export function AgentIcon(props: {
       />
     )
   }
-  return (
-    <svg
-      data-agent-icon={mark}
-      className={props.className}
-      role="img"
-      aria-label={label}
-      width={props.size ?? 16}
-      height={props.size ?? 16}
-      viewBox={MARK_VIEWBOXES.get(mark) ?? '0 0 24 24'}
-      fill="currentColor"
-      fillRule="evenodd"
-    >
-      {paths.map(path => <path key={path.slice(0, 24)} d={path} />)}
-    </svg>
-  )
+  if (brand === 'generic') {
+    return (
+      <svg
+        data-agent-icon="generic"
+        className={props.className}
+        role="img"
+        aria-label={label}
+        width={props.size ?? 16}
+        height={props.size ?? 16}
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        fillRule="evenodd"
+      >
+        {GENERIC.map(d => <path key={d.slice(0, 24)} d={d} />)}
+      </svg>
+    )
+  }
+  return <AgentMonoMark brand={brand} label={label} className={props.className} size={props.size} />
 }
