@@ -10,6 +10,7 @@
  * and getters onto the SAME Map instances, because tests introspect and patch
  * them through the manager.
  */
+import { randomUUID } from 'node:crypto'
 import type { EventHub } from '../impl.ts'
 import { AcpError } from '../impl.ts'
 import type { AcpAgentDef, AgentLogoutView, AgentView, ChatReleaseResult, SessionView } from '../protocol.ts'
@@ -22,6 +23,7 @@ import { localChildRegistry } from './registries.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
 import type { LiveSession, TurnStreamController } from './turn-stream.ts'
+import type { AdvisorAcpSessionRestore } from './advisor-acp-session.ts'
 
 /**
  * The manager capabilities this service leans on. Every member is a callback,
@@ -355,6 +357,36 @@ export class BridgeRegistryService {
       }
     }
     throw new AcpError('unknown_session', `acp: no live session ${sessionId}`)
+  }
+
+  /**
+   * Bring a hidden advisor session live. After a host restart no in-memory
+   * record exists yet, so rebuild the parked record from the durable binding
+   * (same host-minted id, same agent-side ACP session id and cwd) and let
+   * `locateOrResume` run `session/load` through the normal retry path.
+   */
+  async ensureAdvisorSessionLive(sessionId: string, restore?: AdvisorAcpSessionRestore): Promise<void> {
+    let known = false
+    for (const bridge of this.bridges.values()) {
+      if (bridge.hasSession(sessionId) !== undefined || bridge.hasReleased(sessionId) !== undefined || bridge.inflightResume(sessionId) !== undefined) {
+        known = true
+        break
+      }
+    }
+    if (!known) {
+      if (restore === undefined) throw new AcpError('unknown_session', `acp: no live session ${sessionId}`)
+      if (this.stoppingAgents.has(restore.agentId)) throw this.stoppingError(restore.agentId)
+      const def = this.defOf(restore.agentId)
+      if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${restore.agentId}" is not configured`)
+      // A1 agents keep one session per process: a restored session starts a
+      // fresh ephemeral holder, exactly like the original `startSession`.
+      const scope: BridgeScope = isSingleSessionProtocolAgent(def)
+        ? { kind: 'ephemeral', token: randomUUID() }
+        : { kind: 'agent' }
+      const bridge = this.bridgeFor(restore.agentId, scope)
+      bridge.restoreHiddenSession({ sessionId, acpSessionId: restore.acpSessionId, cwd: restore.cwd })
+    }
+    await this.locateOrResume(sessionId)
   }
 
   /** The one refusal every acquisition path gives while a stop owns the agent. */

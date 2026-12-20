@@ -67,6 +67,7 @@ import { AdvisorReviewRunner, type AdvisorReviewOptions } from './advisor-review
 import { emitAdvisorWorkspaceChanged } from './advisor-workspace.ts'
 import { AdvisorRpcSurface, type AdvisorActiveReviewEntry } from './advisor-rpc.ts'
 import type {
+  AcpAdvisorHost,
   AdviceReceipt,
   AdvisorAgentLike,
   AdvisorLlmLike,
@@ -78,6 +79,7 @@ import type {
   AdvisorState,
   ReviewResult,
 } from './advisor-types.ts'
+export type { AcpAdvisorHost } from './advisor-types.ts'
 import {
   advisorEffectiveRoute,
   advisorRouteKey,
@@ -102,36 +104,6 @@ declare module '@deepseek-ai/dsh-llm/types' {
   }
 }
 
-export interface AcpAdvisorHost {
-  hub: EventHub
-  /** Effective global advisor settings (read live; hot changes apply next review). */
-  settings: () => AcpAdvisorSettings
-  /** The host LLM runtime (`ctx.get('llm')`), probed per call. */
-  getLlm: () => AdvisorLlmLike | undefined
-  /** Subscribe to a host event; returns the disposer when the host returns one. */
-  onEvent: (name: string, listener: (...args: never[]) => unknown) => unknown
-  /** Live session store (`ctx.sessions`), for the per-session switch RPCs. */
-  sessions: () => AdvisorSessionStoreLike | undefined
-  /** Bounded workspace diff capture; absent in tests without git. */
-  readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
-  /** ACP agent channel port; absent = ACP channel unavailable (fail-open). */
-  acp?: AdvisorAcpPort
-  /** NTR-side seam (live transcript tail + filtered tool completion hook). */
-  ntr?: AdvisorNtrPort
-  /** Resolve the live host agent for an NTR conversation (advice injection). */
-  ntrAgent?: (dshSessionId: string) => AdvisorAgentLike | undefined
-  now?: () => number
-  newId?: () => string
-  record?: {
-    read: (session: unknown) => Promise<AcpAdvisorSessionConfig | undefined>
-    append: (session: unknown, patch: AcpAdvisorSessionPatch) => Promise<boolean>
-  }
-  /** The per-session advisor switch changed; wake any native tool-visibility reconciliation. */
-  onSessionSwitchChanged?: (session: AdvisorSessionLike) => void
-  /** The session's preset changed (native <-> NTR); wake tool-visibility reconciliation too. */
-  onSessionKindChanged?: (session: AdvisorSessionLike) => void
-}
-
 function isAdvisorRelayMessage(message: unknown): boolean {
   if (message === null || typeof message !== 'object') return false
   return isAdvisorRelaySource((message as { source?: unknown }).source)
@@ -151,7 +123,7 @@ export class AcpAdvisorService {
   private readonly reviewRunner: AdvisorReviewRunner
   private readonly hiddenSessions = new Set<string>()
   private readonly nativeRunner = new AcpAdvisorNativeRunner()
-  private readonly acpRunner = new AcpAdvisorAcpRunner()
+  private readonly acpRunner: AcpAdvisorAcpRunner
   private nextReviewId = 1
   private reviewingActive = false
   private attached = false
@@ -160,6 +132,7 @@ export class AcpAdvisorService {
   private modeEpoch = 0
 
   constructor(private readonly host: AcpAdvisorHost) {
+    this.acpRunner = new AcpAdvisorAcpRunner(this.host.bindingStore)
     this.sessionCache = new AdvisorSessionCache({ read: this.host.record?.read })
     this.ntrController = new AdvisorNtrController({
       settings: session => this.settingsForSession(session),
@@ -334,12 +307,14 @@ export class AcpAdvisorService {
 
   /** Abort every in-flight review and clear the global overlay state. */
   dispose(): void {
+    // Detach first: aborting would drop in-flight bindings and send session/close.
+    // Host shutdown only parks/kills; durable checkpoints stay loadable on next boot.
+    this.acpRunner.detach()
     for (const controller of this.controllers) {
       try { controller.abort() } catch { /* ignore */ }
     }
     this.controllers.clear()
     this.activeReviews.clear()
-    this.acpRunner.dispose()
     if (this.reviewingActive) {
       this.reviewingActive = false
       try { this.host.hub.broadcast({ type: 'advisor/reviewing', active: false }) } catch { /* ignore */ }

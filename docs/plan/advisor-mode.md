@@ -195,7 +195,7 @@
 
 ### D24 会话级顾问配置的存储与继承
 
-会话持久化两个独立轴：「本会话是否启用」与「顾问通道 / 模型选择」。未设的轴跟随全局默认；单轴恢复默认不得抹掉另一轴，fork / resume 继承两轴。优先写会话插件记录 `plugin:dsh-ntr/advisor`；宿主跨包 `appendPluginRecord` 失败时回落插件状态目录的 `advisor-sessions.json`，fork 经 `header.parentSession` 继承，恢复默认的墓碑防止再次继承父值；已有布尔记录仍保留开关意图（详见 [AGENTS/state.md](../../AGENTS/state.md)）。全局默认通道 / 模型、兜底等仍落 `agents.json` 顶层 `advisor`。显式改会话选模或恢复模型默认时，中止旧顾问工作、撤销待确认建议并清除该会话的模型锁，使下次调用按新选择执行；不取消主任务。锁定游标与审阅活动只活在会话内存，不承诺跨重启的活动历史。
+会话持久化两个独立轴：「本会话是否启用」与「顾问通道 / 模型选择」。未设的轴跟随全局默认；单轴恢复默认不得抹掉另一轴，fork / resume 继承两轴。优先写会话插件记录 `plugin:dsh-ntr/advisor`；宿主跨包 `appendPluginRecord` 失败时回落插件状态目录的 `advisor-sessions.json`，fork 经 `header.parentSession` 继承，恢复默认的墓碑防止再次继承父值；已有布尔记录仍保留开关意图（详见 [AGENTS/state.md](../../AGENTS/state.md)）。全局默认通道 / 模型、兜底等仍落 `agents.json` 顶层 `advisor`。显式改会话选模或恢复模型默认时，中止旧顾问工作、撤销待确认建议并清除该会话的模型锁，使下次调用按新选择执行；不取消主任务。步骤锁定游标与审阅活动只活在会话内存，不承诺跨重启的活动历史；ACP 隐藏会话的增量游标是例外，按 `advisor-bindings.json` 持久化（见 [AGENTS/state.md](../../AGENTS/state.md) 与 [AGENTS/architecture.md](../../AGENTS/architecture.md) §9）。
 
 ### 2.1 前两格实施口径（规则缺口已钉死）
 

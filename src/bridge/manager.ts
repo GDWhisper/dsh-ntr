@@ -46,6 +46,7 @@ import type { ArchiveReleaseService } from './archive-release-service.ts'
 import { AgentBridge } from './agent-bridge.ts'
 import type { BridgeRegistryService } from './bridge-registry-service.ts'
 import type { BridgeRpcService } from './bridge-rpc-service.ts'
+import type { AdvisorAcpSessionRestore } from './advisor-acp-session.ts'
 import type { TurnWatchdogService } from './turn-watchdog-service.ts'
 import type { ModelCatalogService } from './catalog-service.ts'
 import type { SubagentService } from './subagent-service.ts'
@@ -847,8 +848,13 @@ export class BridgeManager {
     return this.rpc.prompt(sessionId, prompt)
   }
 
-  async ensureSessionLive(sessionId: string): Promise<void> {
-    return this.rpc.ensureLive(sessionId)
+  async ensureSessionLive(sessionId: string, restore?: AdvisorAcpSessionRestore): Promise<void> {
+    return this.rpc.ensureLive(sessionId, restore)
+  }
+
+  /** The agent-side ACP id behind a live host session id (persisted for advisor resume). */
+  acpSessionIdOf(sessionId: string): string | undefined {
+    return this.bridgeRegistry.tryLocate(sessionId)?.session.acpSessionId
   }
 
   /** The late answer landed (or failed): the turn is no longer an orphan. */

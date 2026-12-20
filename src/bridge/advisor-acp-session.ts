@@ -1,15 +1,30 @@
 /**
- * In-process binding pool for the ACP advisor channel: one long-lived hidden
- * ACP session per reviewed root conversation. All durable-looking state lives
- * in the binding object so a later phase can serialise it; this phase keeps
- * the pool strictly in memory and drops a dirty binding before its next use.
+ * Binding pool for the ACP advisor channel: one long-lived hidden ACP session
+ * per reviewed root conversation. In memory a binding is keyed by its owner
+ * object (plus the reviewed DSH session id when it has one); the same object
+ * is also the serialisable record the durable store writes after a clean turn
+ * and reads back after a host restart.
  */
-import type { AdvisorDeltaCursor } from '../impl.ts'
+import type { AdvisorDeltaCursor, AdvisorMessageLike } from '../impl.ts'
 import type { AcpAdvisorSettings } from '../protocol.ts'
+import type { AcpAdvisorBindingStore, StoredAdvisorAcpBinding } from './advisor-acp-store.ts'
+import { digestAdvisorDeltaCursor, restoreAdvisorDeltaCursor } from './advisor-acp-cursor.ts'
 
 export interface AdvisorBindingPort {
   cancel(sessionId: string): Promise<void>
   closeSession(sessionId: string): Promise<void>
+  /** Live status probe for the post-detach safety sweep (older/test ports may omit it). */
+  sessionOptions?(sessionId: string): unknown
+}
+
+/** The connection-independent facts needed to rebuild a hidden session before `session/load`. */
+export interface AdvisorAcpSessionRestore {
+  /** Host-minted session id of the hidden ACP session. */
+  sessionId: string
+  /** Agent-side ACP session id to load. */
+  acpSessionId: string
+  agentId: string
+  cwd: string
 }
 
 /**
@@ -52,8 +67,14 @@ export interface AdvisorAcpBinding {
   /** The reviewed host session id when it has one; invalidated on its disposal. */
   reviewedSessionId?: string
   sessionId: string
+  /** Agent-side ACP session id, persisted for `session/load` after a host restart. */
+  acpSessionId?: string
+  /** Resolved cwd of the hidden session, needed to rebuild it before load. */
+  cwd?: string
   agentId: string
   model: string
+  /** Effort actually used by the last clean answer; null = model default. */
+  effort?: string | null
   /** Settings/definition snapshot the binding was created under. */
   fingerprint: string
   cursor: AdvisorDeltaCursor
@@ -62,6 +83,8 @@ export interface AdvisorAcpBinding {
   /** A prompt is in flight (or a cancel/close teardown should send cancel). */
   busy: boolean
   retired: boolean
+  /** Loaded from the durable store after a restart (its bridge record is not warm yet). */
+  restoredFromDisk?: true
 }
 
 function isGone(error: unknown): boolean {
@@ -69,29 +92,154 @@ function isGone(error: unknown): boolean {
   return error instanceof Error && error.message.includes('unknown_session')
 }
 
+/** The `session/load` descriptor for a binding once both session ids and cwd are known. */
+export function advisorSessionRestoreOf(binding: AdvisorAcpBinding): AdvisorAcpSessionRestore | undefined {
+  if (binding.acpSessionId === undefined || binding.cwd === undefined || binding.cwd === '') return undefined
+  return { sessionId: binding.sessionId, acpSessionId: binding.acpSessionId, agentId: binding.agentId, cwd: binding.cwd }
+}
+
 /**
- * Bindings are keyed by the live host session object (a WeakMap-like Map with
- * explicit invalidation: enumeration is needed for mode/agent-wide drops). The
- * owner is strongly held until invalidation, exactly like the service's state
- * map — a reviewed session that disappears always goes through an
- * invalidation hook (session disposed / closed / replaced).
+ * Bindings are keyed by the live host session object and, when present, by the
+ * reviewed DSH session id. The id index is what lets a binding written by a
+ * previous host process be found again on the next review.
  */
 export class AdvisorAcpSessions {
   private readonly byOwner = new Map<object, AdvisorAcpBinding>()
+  private readonly byReviewed = new Map<string, AdvisorAcpBinding>()
+  /** Reviewed ids whose disk checkpoint could not be removed: never reload them here. */
+  private readonly invalidated = new Set<string>()
 
-  get(owner: object): AdvisorAcpBinding | undefined {
-    return this.byOwner.get(owner)
+  constructor(private readonly store?: AcpAdvisorBindingStore) {}
+
+  private deleteStored(reviewedSessionId: string): boolean {
+    if (this.store === undefined) return true
+    const ok = this.store.delete(reviewedSessionId)
+    if (ok) this.invalidated.delete(reviewedSessionId)
+    else this.invalidated.add(reviewedSessionId)
+    return ok
+  }
+
+  private settleStoreDelete(ok: boolean, entries: readonly StoredAdvisorAcpBinding[]): void {
+    for (const entry of entries) {
+      if (ok) this.invalidated.delete(entry.reviewedSessionId)
+      else this.invalidated.add(entry.reviewedSessionId)
+    }
+  }
+
+  get(owner: object, reviewedSessionId?: string): AdvisorAcpBinding | undefined {
+    const direct = this.byOwner.get(owner)
+    if (direct !== undefined) return direct
+    if (reviewedSessionId === undefined) return undefined
+    const existing = this.byReviewed.get(reviewedSessionId)
+    if (existing === undefined) return undefined
+    // The host handed us a different session object for the same conversation.
+    this.byOwner.delete(existing.owner)
+    existing.owner = owner
+    this.byOwner.set(owner, existing)
+    return existing
+  }
+
+  /** Index one binding without writing it back (loading from disk must not rewrite the cursor). */
+  private index(binding: AdvisorAcpBinding): void {
+    this.byOwner.set(binding.owner, binding)
+    if (binding.reviewedSessionId !== undefined) this.byReviewed.set(binding.reviewedSessionId, binding)
+  }
+
+  private unindex(binding: AdvisorAcpBinding): void {
+    if (this.byOwner.get(binding.owner) === binding) this.byOwner.delete(binding.owner)
+    if (binding.reviewedSessionId !== undefined && this.byReviewed.get(binding.reviewedSessionId) === binding) {
+      this.byReviewed.delete(binding.reviewedSessionId)
+    }
   }
 
   put(owner: object, binding: AdvisorAcpBinding): void {
-    this.byOwner.set(owner, binding)
+    binding.owner = owner
+    this.index(binding)
+    this.save(binding)
+  }
+
+  /** Rebuild a binding from the durable cache when no in-process one exists. */
+  restore(
+    owner: object,
+    reviewedSessionId: string | undefined,
+    port: AdvisorBindingPort,
+    cursorContext: { messages: readonly AdvisorMessageLike[]; diffText: string | undefined },
+    onSessionVisible?: (sessionId: string) => void,
+  ): AdvisorAcpBinding | undefined {
+    const existing = this.get(owner, reviewedSessionId)
+    if (existing !== undefined) return existing
+    if (reviewedSessionId === undefined) return undefined
+    if (this.invalidated.has(reviewedSessionId)) {
+      // A failed deletion left a stale checkpoint on disk; retry, but never
+      // resurrect it in this process while it is still known invalid.
+      this.deleteStored(reviewedSessionId)
+      return undefined
+    }
+    const stored = this.store?.get(reviewedSessionId)
+    if (stored === undefined) return undefined
+    const cursor = restoreAdvisorDeltaCursor(stored.cursor, cursorContext)
+    if (cursor === undefined) {
+      // The transcript moved past what the checkpoint describes (anchor gone/
+      // rewritten, tail changed). Delete it and rebuild from a full snapshot.
+      this.deleteStored(reviewedSessionId)
+      return undefined
+    }
+    const binding: AdvisorAcpBinding = {
+      owner,
+      reviewedSessionId,
+      sessionId: stored.sessionId,
+      acpSessionId: stored.acpSessionId,
+      cwd: stored.cwd,
+      agentId: stored.agentId,
+      model: stored.model,
+      effort: stored.effort,
+      fingerprint: stored.fingerprint,
+      cursor,
+      port,
+      ...(onSessionVisible === undefined ? {} : { onSessionVisible }),
+      busy: false,
+      retired: false,
+      restoredFromDisk: true,
+    }
+    this.index(binding)
+    return binding
+  }
+
+  /** Persist a clean success (new or updated cursor). No-op unless all load fields are known. */
+  save(binding: AdvisorAcpBinding): boolean {
+    if (this.store === undefined) return true
+    const { reviewedSessionId, acpSessionId, cwd, effort } = binding
+    if (reviewedSessionId === undefined || acpSessionId === undefined || cwd === undefined || effort === undefined) return true
+    const entry: StoredAdvisorAcpBinding = {
+      reviewedSessionId,
+      sessionId: binding.sessionId,
+      acpSessionId,
+      agentId: binding.agentId,
+      model: binding.model,
+      effort,
+      cwd,
+      fingerprint: binding.fingerprint,
+      cursor: digestAdvisorDeltaCursor(binding.cursor),
+    }
+    const ok = this.store?.save(entry) ?? true
+    if (ok) this.invalidated.delete(reviewedSessionId)
+    return ok
+  }
+
+  /** A prompt is about to be sent: the durable record is no longer a clean checkpoint. */
+  forget(binding: AdvisorAcpBinding): boolean {
+    if (binding.reviewedSessionId === undefined) return true
+    return this.deleteStored(binding.reviewedSessionId)
   }
 
   /** Remove one binding and tear its hidden session down in the background. */
   drop(binding: AdvisorAcpBinding): void {
     if (binding.retired) return
     binding.retired = true
-    if (this.byOwner.get(binding.owner) === binding) this.byOwner.delete(binding.owner)
+    this.unindex(binding)
+    if (binding.reviewedSessionId !== undefined && this.byReviewed.get(binding.reviewedSessionId) === undefined) {
+      this.deleteStored(binding.reviewedSessionId)
+    }
     void this.teardown(binding)
   }
 
@@ -113,9 +261,13 @@ export class AdvisorAcpSessions {
   }
 
   /** Drop whichever binding a reviewed host session currently owns. */
-  invalidate(owner: object): void {
-    const binding = this.byOwner.get(owner)
-    if (binding !== undefined) this.drop(binding)
+  invalidate(owner: object, reviewedSessionId?: string): void {
+    const binding = this.get(owner, reviewedSessionId)
+    if (binding !== undefined) {
+      this.drop(binding)
+      return
+    }
+    if (reviewedSessionId !== undefined) this.deleteStored(reviewedSessionId)
   }
 
   /** Drop the binding naming one ACP session id (e.g. a hub session/closed). */
@@ -123,6 +275,9 @@ export class AdvisorAcpSessions {
     for (const binding of [...this.byOwner.values()]) {
       if (binding.sessionId === sessionId) this.drop(binding)
     }
+    if (this.store === undefined) return
+    const affected = this.store.list().filter(entry => entry.sessionId === sessionId)
+    this.settleStoreDelete(this.store.deleteBySessionId(sessionId), affected)
   }
 
   /** Drop every binding of one reviewed DSH session id. */
@@ -130,6 +285,7 @@ export class AdvisorAcpSessions {
     for (const binding of [...this.byOwner.values()]) {
       if (binding.reviewedSessionId === dshSessionId) this.drop(binding)
     }
+    this.deleteStored(dshSessionId)
   }
 
   /** Drop bindings belonging to one advisor agent (agent edit / delete). */
@@ -137,10 +293,53 @@ export class AdvisorAcpSessions {
     for (const binding of [...this.byOwner.values()]) {
       if (binding.agentId === agentId) this.drop(binding)
     }
+    if (this.store === undefined) return
+    const affected = this.store.list().filter(entry => entry.agentId === agentId)
+    this.settleStoreDelete(this.store.deleteByAgentId(agentId), affected)
   }
 
   invalidateAll(): void {
     for (const binding of [...this.byOwner.values()]) this.drop(binding)
+    if (this.store === undefined) return
+    const affected = this.store.list()
+    if (this.store.clear()) this.invalidated.clear()
+    else for (const entry of affected) this.invalidated.add(entry.reviewedSessionId)
+  }
+
+  /**
+   * Host shutdown / plugin teardown: forget the in-process pool WITHOUT sending
+   * `session/close` or deleting the durable checkpoint. The bridge teardown
+   * parks and kills the child, so the next host can `session/load` the same
+   * session. This ordering is deliberate: `dispose` runs concurrently with
+   * `shutdownAll` in the host's effect flush.
+   */
+  detachAll(): AdvisorAcpBinding[] {
+    const detached = [...this.byOwner.values()]
+    for (const binding of detached) {
+      binding.retired = true
+      this.unindex(binding)
+    }
+    this.byOwner.clear()
+    this.byReviewed.clear()
+    return detached
+  }
+
+  /**
+   * Safety net for a dispose not paired with `shutdownAll`: after the host's
+   * effect flush, close only sessions that are still LIVE. A normal shutdown
+   * parks them before the timer fires, so this is a no-op and the checkpoint
+   * stays loadable.
+   */
+  reapDetached(detached: readonly AdvisorAcpBinding[]): void {
+    for (const binding of detached) {
+      let live = false
+      try { live = binding.port.sessionOptions?.(binding.sessionId) !== undefined } catch { live = false }
+      if (!live) continue
+      // This teardown really destroys a session with no host shutdown behind it;
+      // its checkpoint must not point the next host at a closed ACP session.
+      if (binding.reviewedSessionId !== undefined) this.deleteStored(binding.reviewedSessionId)
+      void this.teardown(binding)
+    }
   }
 
   get size(): number {

@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpAdvisorService, AcpAdvisorToolRegistration, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpAdvisorBindingStore, AcpAdvisorService, AcpAdvisorToolRegistration, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -533,6 +533,7 @@ export function apply(ctx: Context, config?: unknown): void {
   const advisor = new AcpAdvisorService({
     hub,
     settings: () => manager.advisorSettings(),
+    bindingStore: new AcpAdvisorBindingStore(),
     onSessionSwitchChanged: () => { advisorToolRegistration?.sync() },
     onSessionKindChanged: () => { advisorToolRegistration?.sync() },
     getLlm: () => {
@@ -564,9 +565,10 @@ export function apply(ctx: Context, config?: unknown): void {
       startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
       setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
       sessionOptions: sessionId => manager.sessionOptions(sessionId),
+      acpSessionId: sessionId => manager.acpSessionIdOf(sessionId),
       setConfigOption: (sessionId, configId, value) => manager.setConfigOption(sessionId, configId, value),
       prompt: (sessionId, text) => manager.prompt(sessionId, text),
-      ensureLive: sessionId => manager.ensureSessionLive(sessionId),
+      ensureLive: (sessionId, restore) => manager.ensureSessionLive(sessionId, restore),
       cancel: sessionId => manager.cancel(sessionId),
       closeSession: sessionId => manager.closeSession(sessionId),
       transcript: (sessionId, afterSeq) => manager.transcript(sessionId, afterSeq),

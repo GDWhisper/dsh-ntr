@@ -28,6 +28,7 @@ import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import { sessionClosedEvent } from './session-events.ts'
 import type { LiveSession } from './turn-stream.ts'
 import type { TurnWatchdogService } from './turn-watchdog-service.ts'
+import type { AdvisorAcpSessionRestore } from './advisor-acp-session.ts'
 
 /**
  * The manager capabilities this service leans on. Every member is a value or
@@ -250,8 +251,8 @@ export class BridgeRpcService {
   }
 
   /** Bring a parked hidden advisor session live (session/load) without starting a turn. */
-  async ensureLive(sessionId: string): Promise<void> {
-    await this.host.bridgeRegistry.locateOrResume(sessionId)
+  async ensureLive(sessionId: string, restore?: AdvisorAcpSessionRestore): Promise<void> {
+    await this.host.bridgeRegistry.ensureAdvisorSessionLive(sessionId, restore)
   }
 
   /** The late answer landed (or failed): the turn is no longer an orphan. */

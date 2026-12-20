@@ -47,6 +47,7 @@ import {
   buildAgentView,
   buildInitializeParams,
   buildNewLiveSession,
+  buildRestoredHiddenSession,
   mapSessionModes,
   raceStartupTimeout,
   resetSessionForResume,
@@ -1348,6 +1349,21 @@ export class AgentBridge {
    */
   parkReleased(session: LiveSession): void {
     markParked(session, this.released)
+  }
+
+  /**
+   * Re-create a hidden advisor session parked by a previous host process so
+   * `resumeSession` can bring it back through `session/load`. The host-minted
+   * session id and the agent-side ACP session id are both durable facts; the
+   * restored record starts parked and carries the same cwd/spawn alignment
+   * the original create used.
+   */
+  restoreHiddenSession(input: { sessionId: string; acpSessionId: string; cwd: string }): LiveSession {
+    const existing = this.sessions.get(input.sessionId) ?? this.released.get(input.sessionId)
+    if (existing !== undefined) return existing
+    const session = buildRestoredHiddenSession({ ...input, agentId: this.def.id, transcriptMax: this.transcriptMax })
+    markParked(session, this.released)
+    return session
   }
 
   get releasedList(): LiveSession[] {

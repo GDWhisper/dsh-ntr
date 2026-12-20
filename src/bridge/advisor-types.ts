@@ -7,12 +7,16 @@
  * import them without a cycle.
  */
 
-import type { AdvisorMessageLike } from '../impl.ts'
+import type { AdvisorMessageLike, EventHub } from '../impl.ts'
 import type {
   AcpAdvisorAcpConfig,
+  AcpAdvisorSessionConfig,
+  AcpAdvisorSessionPatch,
   AcpAdvisorSessionRoute,
   AcpAdvisorSettings,
 } from '../protocol.ts'
+import type { AdvisorAcpPort } from './advisor-acp.ts'
+import type { AcpAdvisorBindingStore } from './advisor-acp-store.ts'
 
 export interface AdvisorLlmUsage {
   inputTokens?: number
@@ -89,6 +93,38 @@ export interface AdvisorNtrPort {
 
 export interface AdvisorSessionStoreLike {
   get?(sessionId: unknown): unknown
+}
+
+export interface AcpAdvisorHost {
+  hub: EventHub
+  /** Effective global advisor settings (read live; hot changes apply next review). */
+  settings: () => AcpAdvisorSettings
+  /** The host LLM runtime (`ctx.get('llm')`), probed per call. */
+  getLlm: () => AdvisorLlmLike | undefined
+  /** Subscribe to a host event; returns the disposer when the host returns one. */
+  onEvent: (name: string, listener: (...args: never[]) => unknown) => unknown
+  /** Live session store (`ctx.sessions`), for the per-session switch RPCs. */
+  sessions: () => AdvisorSessionStoreLike | undefined
+  /** Bounded workspace diff capture; absent in tests without git. */
+  readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
+  /** ACP agent channel port; absent = ACP channel unavailable (fail-open). */
+  acp?: AdvisorAcpPort
+  /** Durable cache of reusable ACP advisor bindings; absent = reuse stays in-process only. */
+  bindingStore?: AcpAdvisorBindingStore
+  /** NTR-side seam (live transcript tail + filtered tool completion hook). */
+  ntr?: AdvisorNtrPort
+  /** Resolve the live host agent for an NTR conversation (advice injection). */
+  ntrAgent?: (dshSessionId: string) => AdvisorAgentLike | undefined
+  now?: () => number
+  newId?: () => string
+  record?: {
+    read: (session: unknown) => Promise<AcpAdvisorSessionConfig | undefined>
+    append: (session: unknown, patch: AcpAdvisorSessionPatch) => Promise<boolean>
+  }
+  /** The per-session advisor switch changed; wake any native tool-visibility reconciliation. */
+  onSessionSwitchChanged?: (session: AdvisorSessionLike) => void
+  /** The session's preset changed (native <-> NTR); wake tool-visibility reconciliation too. */
+  onSessionKindChanged?: (session: AdvisorSessionLike) => void
 }
 
 /** Lock for the native model channel (D18): first success sticks for the session. */

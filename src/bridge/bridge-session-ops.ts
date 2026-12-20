@@ -165,6 +165,31 @@ export function buildNewLiveSession(params: {
   }
 }
 
+/** Rebuild the parked hidden advisor record kept by a previous host process. */
+export function buildRestoredHiddenSession(params: {
+  sessionId: string
+  acpSessionId: string
+  agentId: string
+  cwd: string
+  transcriptMax: number
+}): LiveSession {
+  return {
+    sessionId: params.sessionId,
+    agentId: params.agentId,
+    acpSessionId: params.acpSessionId,
+    cwd: params.cwd,
+    running: false,
+    turnSeq: 0,
+    ...freshSessionFacts(),
+    lastAgentActivityAt: Date.now(),
+    activeToolCalls: new Set(),
+    transcript: new Transcript(params.transcriptMax),
+    hasHistory: true,
+    hidden: true,
+    alignSpawnCwd: true,
+  }
+}
+
 /**
  * Core body of `AgentBridge.probeConfigOptions`. The caller owns
  * `pendingProbes` tracking and `touch()` around this call so `session/close`

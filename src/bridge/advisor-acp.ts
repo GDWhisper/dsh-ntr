@@ -46,7 +46,9 @@ import {
   type AdvisorDeltaCursor,
   type DelegateLiveOptions,
 } from '../impl.ts'
-import { AdvisorAcpSessions, type AdvisorAcpBinding } from './advisor-acp-session.ts'
+import { AdvisorAcpSessions, advisorSessionRestoreOf, type AdvisorAcpBinding, type AdvisorAcpSessionRestore } from './advisor-acp-session.ts'
+import type { AcpAdvisorBindingStore } from './advisor-acp-store.ts'
+import { advisorBindingFingerprint, advisorCandidateChain, advisorCandidateConfigured, advisorReviewedSessionId, type AcpCandidate } from './advisor-acp-selection.ts'
 import { autoPolicyFor } from './delegate-service.ts'
 import { isSingleSessionProtocolAgent } from './identity.ts'
 import { ensureDefaultWorkspace } from './state-paths.ts'
@@ -68,13 +70,15 @@ export interface AdvisorAcpPort {
   startSession(agentId: string, cwd: string | undefined, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }>
   setPermissionPolicy(sessionId: string, policy: AcpDelegatePolicy): void
   sessionOptions(sessionId: string): DelegateLiveOptions | undefined
+  /** The agent-side ACP id behind a host-minted session id (persisted for later `session/load`). */
+  acpSessionId?(sessionId: string): string | undefined
   setConfigOption(sessionId: string, configId: string, value: string): Promise<void>
   prompt(sessionId: string, text: string): Promise<{ turnId: string }>
   cancel(sessionId: string): Promise<void>
   closeSession(sessionId: string): Promise<void>
   transcript(sessionId: string, afterSeq?: number): { entries: Array<{ seq: number; update: unknown }> }
   /** Bring a parked hidden advisor session live (session/load) before its next prompt. */
-  ensureLive?(sessionId: string): Promise<void>
+  ensureLive?(sessionId: string, restore?: AdvisorAcpSessionRestore): Promise<void>
   /** Highest transcript seq right now; the attempt collects only seq > this baseline. */
   transcriptHead?(sessionId: string): number
   subscribe(sink: (event: AcpEvent) => void): () => void
@@ -113,11 +117,6 @@ export interface AdvisorAcpExecuteArgs {
   probe?: boolean
 }
 
-interface AcpCandidate {
-  agentId: string
-  model: string
-}
-
 type AcpAttemptUsage = {
   inputTokens: number
   outputTokens: number
@@ -133,6 +132,8 @@ type AcpAttemptResult =
     downgraded: boolean
     usage?: AcpAttemptUsage
     sessionId: string
+    acpSessionId?: string
+    cwd?: string
   }
   | { kind: 'model_unavailable'; reason: string }
   | { kind: 'provider_error'; reason: string }
@@ -160,10 +161,6 @@ interface AcpAttemptInput {
   keepOnSuccess?: boolean
 }
 
-function candidateKey(candidate: AcpCandidate): string {
-  return `${candidate.agentId}\u0000${candidate.model}`
-}
-
 function isUnknownSessionError(error: unknown): boolean {
   if (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'unknown_session') return true
   return error instanceof Error && error.message.includes('unknown_session')
@@ -171,11 +168,15 @@ function isUnknownSessionError(error: unknown): boolean {
 
 export class AcpAdvisorAcpRunner {
   private readonly queues = new Map<string, Promise<void>>()
-  private readonly bindings = new AdvisorAcpSessions()
+  private readonly bindings: AdvisorAcpSessions
+
+  constructor(store?: AcpAdvisorBindingStore) {
+    this.bindings = new AdvisorAcpSessions(store)
+  }
 
   /** Drop the reusable session bound to one reviewed host session (event-driven invalidation). */
   invalidate(session: AdvisorSessionLike): void {
-    this.bindings.invalidate(session as object)
+    this.bindings.invalidate(session as object, advisorReviewedSessionId(session))
   }
 
   invalidateBySessionId(sessionId: string): void {
@@ -191,7 +192,14 @@ export class AcpAdvisorAcpRunner {
   }
 
   invalidateAll(): void { this.bindings.invalidateAll() }
-  dispose(): void { this.bindings.invalidateAll() }
+
+  /** Host teardown: forget in-process bindings without closing or erasing durable checkpoints. */
+  detach(): void {
+    const detached = this.bindings.detachAll()
+    if (detached.length === 0) return
+    const timer = setTimeout(() => { this.bindings.reapDetached(detached) }, 0)
+    ;(timer as { unref?: () => void }).unref?.()
+  }
 
   async execute(args: AdvisorAcpExecuteArgs): Promise<AttemptOutcome> {
     const { acp, session, state, kind, settings, controller, signal, startedAt, progress, now, emitLog } = args
@@ -229,7 +237,18 @@ export class AcpAdvisorAcpRunner {
       .filter((message): message is AdvisorMessageLike => message !== undefined)
     const canKeepFreshBinding = args.probe !== true && advisorAnchorOf(includedMessages) !== undefined
     const owner = session as object
-    const chain = this.candidateChain(settings, state)
+    const reviewedSessionId = advisorReviewedSessionId(session)
+    let binding = args.probe === true ? undefined : this.bindings.restore(owner, reviewedSessionId, acp, { messages, diffText }, args.onSessionVisible)
+    if (binding !== undefined) {
+      if (binding.restoredFromDisk === true && !advisorCandidateConfigured(settings, binding.agentId, binding.model)) {
+        this.bindings.drop(binding)
+        binding = undefined
+      } else {
+        try { args.onSessionHidden?.(binding.sessionId) } catch { /* best effort */ }
+      }
+    }
+    const preferred = binding?.restoredFromDisk === true ? { agentId: binding.agentId, model: binding.model } : undefined
+    const chain = advisorCandidateChain(settings, state, preferred)
     if (chain.length === 0) {
       return { kind: 'full_failure', outcome: 'model_unavailable', skips: [], detail: 'no ACP advisor configured' }
     }
@@ -242,20 +261,29 @@ export class AcpAdvisorAcpRunner {
       lastModel = candidateLog
       progress.lastModel = candidateLog
       const moreCandidates = index < chain.length - 1
-      const fromLock = state.acpLock !== undefined
+      const stateLocked = state.acpLock !== undefined
         && state.acpLock.agentId === candidate.agentId
         && state.acpLock.model === candidate.model
+      // A restored binding's candidate is only a preference for this attempt.
+      // The real lock is installed after a clean success, so a failed resume
+      // or a changed fingerprint cannot strand the session on an old candidate.
+      let restoredLock = state.acpLock === undefined
+        && binding?.restoredFromDisk === true
+        && binding.agentId === candidate.agentId
+        && binding.model === candidate.model
       const definition = acp.defOf?.(candidate.agentId) ?? null
-      const effortKey = fromLock ? (state.acpLock?.effort ?? null) : (settings.reasoningEffort ?? null)
-      const fingerprint = this.bindingFingerprint({ candidate, effortKey, settings, kind, cwd, sessionKind: args.sessionKind, definition })
-      let binding = args.probe === true ? undefined : this.bindings.get(owner)
+      const effortKey = restoredLock
+        ? (binding?.effort ?? null)
+        : stateLocked ? (state.acpLock?.effort ?? null) : (settings.reasoningEffort ?? null)
+      const fingerprint = advisorBindingFingerprint({ candidate, effortKey, settings, kind, cwd, sessionKind: args.sessionKind, definition })
       if (binding !== undefined && binding.fingerprint !== fingerprint) {
         this.bindings.drop(binding)
         binding = undefined
+        restoredLock = false
       }
       if (binding !== undefined && typeof acp.ensureLive === 'function') {
         try {
-          await acp.ensureLive(binding.sessionId)
+          await acp.ensureLive(binding.sessionId, advisorSessionRestoreOf(binding))
         } catch {
           // A parked session that cannot be resumed is not a failed candidate:
           // discard it and fall through to a fresh full-snapshot session below.
@@ -263,6 +291,12 @@ export class AcpAdvisorAcpRunner {
           binding = undefined
         }
         if (isStopped()) return { kind: 'stopped' }
+      }
+      if (binding !== undefined && !this.bindings.forget(binding)) {
+        // The old checkpoint could not be invalidated. Never send a delta on
+        // top of it: close the old session and rebuild from a full snapshot.
+        this.bindings.drop(binding)
+        binding = undefined
       }
       let attemptPrompt = prompt
       let attemptInput = input
@@ -278,6 +312,8 @@ export class AcpAdvisorAcpRunner {
           deltaCursor = plan.cursor
         }
       }
+      const fromLock = stateLocked || (restoredLock && binding !== undefined)
+      const lockedEffort = stateLocked ? state.acpLock?.effort : restoredLock && binding !== undefined ? binding.effort : undefined
       let attempt: AcpAttemptResult
       try {
         attempt = await this.runAttempt({
@@ -286,7 +322,7 @@ export class AcpAdvisorAcpRunner {
           cwd,
           prompt: attemptPrompt,
           fromLock,
-          lockedEffort: fromLock ? state.acpLock?.effort : undefined,
+          lockedEffort,
           requestedEffort: settings.reasoningEffort,
           signal: controller.signal,
           isStopped,
@@ -329,27 +365,31 @@ export class AcpAdvisorAcpRunner {
         else await this.closeStoppedSuccess(acp, attempt.sessionId, args.onSessionVisible)
         return { kind: 'stopped' }
       }
-      if (binding !== undefined && (binding.retired || this.bindings.get(owner) !== binding)) {
+      if (binding !== undefined && (binding.retired || this.bindings.get(owner, reviewedSessionId) !== binding)) {
         return { kind: 'stopped' }
       }
       let activeBinding = binding
+      const acpSessionId = attempt.acpSessionId ?? acp.acpSessionId?.(attempt.sessionId)
+      const sessionCwd = attempt.cwd ?? binding?.cwd
       if (activeBinding === undefined && args.probe !== true) {
         const cursor = initialAdvisorDeltaCursor({ messages, diffText, prompt: attemptPrompt, replyText: attempt.text, includedMessageIndices: transcript.includedMessageIndices })
         if (cursor !== undefined) {
           activeBinding = {
             owner,
-            ...(typeof session.id === 'string' && session.id !== '' ? { reviewedSessionId: session.id } : {}),
+            ...(reviewedSessionId === undefined ? {} : { reviewedSessionId }),
             sessionId: attempt.sessionId,
+            ...(acpSessionId === undefined ? {} : { acpSessionId }),
+            ...(sessionCwd === undefined ? {} : { cwd: sessionCwd }),
             agentId: candidate.agentId,
             model: candidate.model,
-            fingerprint: this.bindingFingerprint({ candidate, effortKey: attempt.effort ?? null, settings, kind, cwd, sessionKind: args.sessionKind, definition }),
+            effort: attempt.effort ?? null,
+            fingerprint: advisorBindingFingerprint({ candidate, effortKey: attempt.effort ?? null, settings, kind, cwd, sessionKind: args.sessionKind, definition }),
             cursor,
             port: acp,
             ...(args.onSessionVisible === undefined ? {} : { onSessionVisible: args.onSessionVisible }),
             busy: false,
             retired: false,
           }
-          this.bindings.put(owner, activeBinding)
         }
       }
       const verdict = isConsult ? undefined : parseAdvisorVerdict(attempt.text)
@@ -394,8 +434,13 @@ export class AcpAdvisorAcpRunner {
       }
       if (activeBinding !== undefined) {
         if (deltaCursor !== undefined) activeBinding.cursor = advanceAdvisorDeltaCursor(deltaCursor, attempt.text)
-        activeBinding.fingerprint = this.bindingFingerprint({ candidate, effortKey: attempt.effort ?? null, settings, kind, cwd, sessionKind: args.sessionKind, definition })
+        activeBinding.fingerprint = advisorBindingFingerprint({ candidate, effortKey: attempt.effort ?? null, settings, kind, cwd, sessionKind: args.sessionKind, definition })
+        if (acpSessionId !== undefined) activeBinding.acpSessionId = acpSessionId
+        if (sessionCwd !== undefined) activeBinding.cwd = sessionCwd
+        activeBinding.effort = attempt.effort ?? null
         activeBinding.busy = false
+        delete activeBinding.restoredFromDisk
+        this.bindings.put(owner, activeBinding)
       }
       const durationMs = Math.max(0, now() - startedAt)
       if (verdict?.kind === 'no_concerns') {
@@ -449,51 +494,6 @@ export class AcpAdvisorAcpRunner {
     }
   }
 
-  private candidateChain(settings: AcpAdvisorSettings, state: AdvisorState): AcpCandidate[] {
-    const primary = settings.acp
-    if (primary?.agentId === undefined || primary.model === undefined) return []
-    const refs: AcpCandidate[] = [{ agentId: primary.agentId, model: primary.model }]
-    for (const ref of settings.acpFallbacks) refs.push({ agentId: ref.agentId, model: ref.model })
-    const seen = new Set<string>()
-    const unique = refs.filter(ref => {
-      const key = candidateKey(ref)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    if (state.acpLock !== undefined) {
-      const locked = { agentId: state.acpLock.agentId, model: state.acpLock.model }
-      const lockKey = candidateKey(locked)
-      const index = unique.findIndex(ref => candidateKey(ref) === lockKey)
-      if (index >= 0) return unique.slice(index)
-      return [locked, ...unique.filter(ref => candidateKey(ref) !== lockKey)]
-    }
-    return unique
-  }
-
-  /** Everything that makes reusing the bound conversation semantically wrong when changed. */
-  private bindingFingerprint(input: {
-    candidate: AcpCandidate
-    effortKey: string | null
-    settings: AcpAdvisorSettings
-    kind: AdvisorRunKind
-    cwd: string | undefined
-    sessionKind: 'native' | 'ntr' | 'none' | undefined
-    definition: unknown
-  }): string {
-    return JSON.stringify([
-      input.candidate.agentId,
-      input.candidate.model,
-      input.effortKey,
-      input.settings.mode,
-      input.settings.interventionMode,
-      input.kind === 'consult' ? 'consult' : 'review',
-      input.cwd ?? null,
-      input.sessionKind ?? null,
-      input.definition ?? null,
-    ])
-  }
-
   private async runAttempt(input: AcpAttemptInput): Promise<AcpAttemptResult> {
     const candidate = input.candidate
     const def = input.port.defOf?.(candidate.agentId)
@@ -521,6 +521,8 @@ export class AcpAdvisorAcpRunner {
       return { kind: 'stopped' }
     }
     let sessionId: string | undefined = binding?.sessionId
+    let acpSessionId: string | undefined = binding?.acpSessionId
+    let sessionCwd: string | undefined = binding?.cwd
     let hadSession = binding !== undefined
     let hidden = binding !== undefined
     let closed = false
@@ -589,6 +591,8 @@ export class AcpAdvisorAcpRunner {
             hidden: true,
           })
           sessionId = started.sessionId
+          sessionCwd = started.cwd
+          acpSessionId = port.acpSessionId?.(sessionId) ?? acpSessionId
           hadSession = true
           hidden = true
           try { input.onSessionHidden?.(sessionId) } catch { /* ignore */ }
@@ -597,10 +601,16 @@ export class AcpAdvisorAcpRunner {
         }
       } else {
         try {
-          if (typeof port.ensureLive === 'function') await port.ensureLive(binding.sessionId)
+          // The pre-delta check already revived the session; only re-resume if
+          // an idle release parked it again while the workspace status read ran.
+          if (typeof port.ensureLive === 'function' && port.sessionOptions(binding.sessionId) === undefined) {
+            await port.ensureLive(binding.sessionId, advisorSessionRestoreOf(binding))
+          }
         } catch (error) {
           return { kind: 'provider_error', reason: this.describeError(error) }
         }
+        acpSessionId = binding.acpSessionId ?? port.acpSessionId?.(binding.sessionId) ?? acpSessionId
+        sessionCwd = binding.cwd ?? sessionCwd
         try { input.onSessionHidden?.(binding.sessionId) } catch { /* idempotent hidden set */ }
       }
       if (input.isStopped()) return { kind: 'stopped' }
@@ -753,6 +763,8 @@ export class AcpAdvisorAcpRunner {
           downgraded,
           ...(tokens === undefined ? {} : { usage: tokens }),
           sessionId,
+          ...(acpSessionId === undefined ? {} : { acpSessionId }),
+          ...(sessionCwd === undefined ? {} : { cwd: sessionCwd }),
         }
       }
       return { kind: 'provider_error', reason: failureDetail ?? 'ACP prompt failed' }
