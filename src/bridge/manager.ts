@@ -6,7 +6,7 @@ import type {
   RosterPresetRow,
 } from '../impl.ts'
 import type {
-  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
+  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpHeroBackdrop, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpAdvisorPatch, AcpAdvisorRpcFace, AcpAdvisorSettings,
@@ -909,6 +909,8 @@ export class BridgeManager {
   async setTagHalo(halo: AcpTagHalo): Promise<void> {
     return this.settings.setTagHalo(halo)
   }
+  heroBackdrop(): AcpHeroBackdrop { return this.settings.heroBackdrop() }
+  async setHeroBackdrop(backdrop: AcpHeroBackdrop): Promise<void> { return this.settings.setHeroBackdrop(backdrop) }
 
   /** Whether generated NTR session titles carry the badge (settings page toggle). */
   sessionTitlePrefix(): boolean {

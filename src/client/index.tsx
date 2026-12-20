@@ -55,6 +55,7 @@ import type { SlashSource } from './slash-isolation.ts'
 import { SETTINGS_NAV_LABEL, installSettingsNavIcon } from './settings-nav-icon.ts'
 import { installAcpToolView } from './acp-tool-view.tsx'
 import { installSessionReleaseMenu } from './session-release.ts'
+import { HERO_FRAME_SLOT, HERO_PARTICLES_ID, NtrHeroParticles } from './hero-particles.tsx'
 
 export const name = 'dsh-ntr-client'
 export const inject = ['slots', 'connection']
@@ -328,6 +329,16 @@ export function apply(ctx: Context): void {
   }, AcpSettingsSection)), 'dsh-ntr: settings section')
   ctx.effect(() => installSettingsNavIcon(), 'dsh-ntr: settings nav icon')
   ctx.effect(() => installAcpToolView(ctx, store), 'dsh-ntr: ACP tool view')
+  // Empty-hero agent-icon particle backdrop. Registered unconditionally at
+  // order -1 (wrapping PixelWhale via display:contents) so the React tree
+  // depth never shifts across mode transitions; the component mounts no canvas
+  // outside confirmed NTR hero state.
+  ctx.effect(() => ctx.slots.inject(HERO_FRAME_SLOT, () => ctx.slots.register({
+    name: HERO_FRAME_SLOT,
+    id: HERO_PARTICLES_ID,
+    order: -1,
+    inject: () => ({ acp: store }),
+  }, NtrHeroParticles as unknown as SlotComponent<any>)), 'dsh-ntr: hero agent particles')
 
   // The same NTR settings, opened from the composer when the agent roster is
   // empty (the agent base's picker action). It rides the frame's overlay layer

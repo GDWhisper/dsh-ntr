@@ -337,6 +337,29 @@ describe('AcpSettingsSection editing', () => {
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
   })
 
+  it('switches and disables the welcome backdrop effect through ui/hero-backdrop-set', async () => {
+    const fixture = await mountPanel()
+    await category('对话外观')
+    const group = screen.getByRole('group', { name: '欢迎页背景' })
+    await click(within(group).getByRole('button', { name: '动态流光' }))
+    expect(within(group).queryByText('粒子密度')).toBeNull()
+    await click(within(group).getByRole('button', { name: '星座网格' }))
+    expect(within(group).getByText('星点密度')).toBeDefined()
+    await click(within(group).getByRole('button', { name: '偏大' }))
+    await click(within(group).getByRole('button', { name: '关闭' }))
+    expect(within(group).queryByText('图标大小')).toBeNull()
+    expect(payloads(fixture, 'ui/hero-backdrop-set')).toEqual([
+      { backdrop: { enabled: true, style: 'aurora', size: 'huge', density: 'normal', motion: 'lively' } },
+      { backdrop: { enabled: true, style: 'constellation', size: 'huge', density: 'normal', motion: 'lively' } },
+      { backdrop: { enabled: true, style: 'constellation', size: 'large', density: 'normal', motion: 'lively' } },
+      { backdrop: { enabled: false, style: 'constellation', size: 'large', density: 'normal', motion: 'lively' } },
+    ])
+    await act(async () => { await fixture.store.resync() })
+    expect(fixture.store.getSnapshot().heroBackdrop).toEqual({
+      enabled: false, style: 'constellation', size: 'large', density: 'normal', motion: 'lively',
+    })
+  })
+
   it('shows every published model as selected when exposedModels is unset', async () => {
     // Issue #23: a fresh agent carries no filter, so the default-open rule must
     // fill the card with the whole catalog instead of an empty selection.

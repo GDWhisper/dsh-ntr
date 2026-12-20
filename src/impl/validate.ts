@@ -8,7 +8,7 @@
  * APIs, no ACP SDK runtime values.
  */
 
-import type { AcpAgentDef, AcpAuthRegion, AcpDelegateAgentDefaults, AcpDelegateConfig, AcpMcpServerDef, AcpPluginConfig, AcpTagHalo, ApprovalDeadlineKey, ApprovalDeadlinePatch, DelegateGuidance, DelegateSetPayload, DelegateSettingKey, PermissionTimeoutMode, QuestionTimeoutMode } from '../protocol.ts'
+import type { AcpAgentDef, AcpAuthRegion, AcpDelegateAgentDefaults, AcpDelegateConfig, AcpHeroBackdrop, AcpMcpServerDef, AcpPluginConfig, AcpTagHalo, ApprovalDeadlineKey, ApprovalDeadlinePatch, DelegateGuidance, DelegateSetPayload, DelegateSettingKey, PermissionTimeoutMode, QuestionTimeoutMode } from '../protocol.ts'
 import { DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MODE_MAX, DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS, IDLE_RELEASE_MS, findAgentIconError, findMcpServersError } from '../protocol.ts'
 import { splitCommandLine } from './command-line.ts'
 import { AcpError } from './errors.ts'
@@ -88,6 +88,31 @@ export function validateTagHalo(value: unknown): AcpTagHalo {
   if (mode !== 'breath' && mode !== 'steady') throw new AcpError('bad_payload', 'acp: tag halo mode must be "breath" or "steady"')
   if (speed !== 'slow' && speed !== 'normal' && speed !== 'fast') throw new AcpError('bad_payload', 'acp: tag halo speed must be "slow", "normal" or "fast"')
   return { mode, speed }
+}
+
+export function validateHeroBackdrop(value: unknown): AcpHeroBackdrop {
+  if (value === null || typeof value !== 'object') throw new AcpError('bad_payload', 'acp: hero backdrop must be an object')
+  const { enabled, style, size, density, motion } = value as {
+    enabled?: unknown
+    style?: unknown
+    size?: unknown
+    density?: unknown
+    motion?: unknown
+  }
+  if (typeof enabled !== 'boolean') throw new AcpError('bad_payload', 'acp: hero backdrop enabled must be a boolean')
+  if (style !== 'particles' && style !== 'aurora' && style !== 'constellation') {
+    throw new AcpError('bad_payload', 'acp: hero backdrop style must be "particles", "aurora" or "constellation"')
+  }
+  if (size !== 'compact' && size !== 'large' && size !== 'huge') {
+    throw new AcpError('bad_payload', 'acp: hero backdrop size must be "compact", "large" or "huge"')
+  }
+  if (density !== 'sparse' && density !== 'normal' && density !== 'dense') {
+    throw new AcpError('bad_payload', 'acp: hero backdrop density must be "sparse", "normal" or "dense"')
+  }
+  if (motion !== 'calm' && motion !== 'normal' && motion !== 'lively') {
+    throw new AcpError('bad_payload', 'acp: hero backdrop motion must be "calm", "normal" or "lively"')
+  }
+  return { enabled, style, size, density, motion }
 }
 
 /**

@@ -12,20 +12,20 @@
 
 import type {
   AcpAdvisorRpcFace,
-  AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
+  AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
 } from '../protocol.ts'
 import type { PendingPermissionView } from './permission.ts'
-import { DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl } from '../protocol.ts'
+import { DEFAULT_HERO_BACKDROP, DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl } from '../protocol.ts'
 import { subagentToolCallId } from '../subagent-records.ts'
 import { parseCodebuddyAnswers } from './codebuddy-ask.ts'
 import { validateElicitationOutcome } from './elicitation.ts'
 import { AcpError } from './errors.ts'
 import type { PromptContentBlock } from './image.ts'
 import {
-  normalizeExposedModels, validateAgentDef, validateApprovalDeadlines, validateDelegateSettings, validateIdleReleaseMs, validateMcpServers, validatePermissionTimeoutMode, validateQuestionTimeoutMode, validateTagHalo,
+  normalizeExposedModels, validateAgentDef, validateApprovalDeadlines, validateDelegateSettings, validateHeroBackdrop, validateIdleReleaseMs, validateMcpServers, validatePermissionTimeoutMode, validateQuestionTimeoutMode, validateTagHalo,
 } from './validate.ts'
 import { validateAdvisorEffort, validateAdvisorModelRef, validateAdvisorPatch, validateAdvisorSessionRoute } from './advisor-settings.ts'
 
@@ -90,6 +90,10 @@ export interface AcpManager {
   tagHalo?(): AcpTagHalo
   /** Write the halo preference (persisted with the agent registry). */
   setTagHalo?(halo: AcpTagHalo): Promise<void>
+  /** Welcome-screen agent-icon backdrop preference (plugin-private). */
+  heroBackdrop?(): AcpHeroBackdrop
+  /** Write the welcome-screen backdrop preference (persisted with the agent registry). */
+  setHeroBackdrop?(backdrop: AcpHeroBackdrop): Promise<void>
   /**
    * Whether generated NTR session titles carry the {@link SESSION_TITLE_PREFIX}
    * badge (plugin-private setting, persisted with the agent registry).
@@ -894,6 +898,12 @@ export async function dispatchRpc(
         return ok({ halo: manager.tagHalo?.() ?? DEFAULT_TAG_HALO })
       case 'ui/tag-halo-set': {
         await manager.setTagHalo?.(validateTagHalo(body.halo))
+        return ok({ done: true })
+      }
+      case 'ui/hero-backdrop':
+        return ok({ backdrop: manager.heroBackdrop?.() ?? { ...DEFAULT_HERO_BACKDROP } })
+      case 'ui/hero-backdrop-set': {
+        await manager.setHeroBackdrop?.(validateHeroBackdrop(body.backdrop))
         return ok({ done: true })
       }
       case 'ui/session-title-prefix':

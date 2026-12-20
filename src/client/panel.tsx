@@ -37,6 +37,7 @@ import { ensureStyle } from './panel/styles.ts'
 import { SkillsMcpPreference } from './skills-mcp-preference.tsx'
 import { SharedMcpPreference } from './shared-mcp-preference.tsx'
 import { SubagentCard } from './panel/subagent-card.tsx'
+import { HeroBackdropSettings } from './panel/hero-backdrop-settings.tsx'
 
 interface WithStore { acp: AcpStore; initialPage?: AcpSettingsPage }
 
@@ -370,6 +371,7 @@ export function AcpSettingsSection(props: WithStore) {
             </div>
           </div>
         </div>
+        <HeroBackdropSettings acp={acp} ui={ui} />
       </section>
       {/* Conditional on purpose: this list can hold 200 rows, and keeping it
           mounted through a `hidden` page would re-render every line on each

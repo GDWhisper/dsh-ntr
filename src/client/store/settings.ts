@@ -16,6 +16,7 @@
 import type {
   AcpDelegateAgentDefaults,
   AcpDelegateSettings,
+  AcpHeroBackdrop,
   AcpTagHalo,
   ApprovalDeadlinesResult,
   ApprovalDeadlinesSetPayload,
@@ -119,6 +120,21 @@ export class SettingsService {
       await this.host.call('ui/tag-halo-set', { halo })
     } catch (error) {
       this.host.mutate({ tagHalo: previous })
+      this.host.flashError(error)
+    }
+  }
+
+  private heroBackdropWriteSeq = 0
+
+  async setHeroBackdrop(backdrop: AcpHeroBackdrop): Promise<void> {
+    const seq = ++this.heroBackdropWriteSeq
+    const previous = this.host.state().heroBackdrop
+    this.host.mutate({ heroBackdrop: backdrop })
+    try {
+      await this.host.call('ui/hero-backdrop-set', { backdrop })
+    } catch (error) {
+      if (seq !== this.heroBackdropWriteSeq) return
+      this.host.mutate({ heroBackdrop: previous })
       this.host.flashError(error)
     }
   }

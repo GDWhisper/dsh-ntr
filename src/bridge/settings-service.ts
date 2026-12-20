@@ -28,6 +28,7 @@ import {
   validateMcpServers,
   validatePermissionTimeoutMode,
   validateQuestionTimeoutMode,
+  validateHeroBackdrop,
   validateTagHalo,
 } from '../impl.ts'
 import type { RosterPresetRow } from '../impl.ts'
@@ -41,6 +42,7 @@ import type {
   AcpMcpServerDef,
   AcpPresetStatus,
   AcpSharedMcpSettings,
+  AcpHeroBackdrop,
   AcpTagHalo,
   ApprovalDeadlineKey,
   ApprovalDeadlinePatch,
@@ -59,6 +61,7 @@ import {
   DEFAULT_ADVISOR_SETTINGS,
   DEFAULT_DELEGATE_GUIDANCE,
   DEFAULT_SESSION_TITLE_PREFIX,
+  DEFAULT_HERO_BACKDROP,
   DEFAULT_TAG_HALO,
   DELEGATE_GUIDANCE,
   DELEGATE_TIMEOUT_MAX_MS,
@@ -122,6 +125,7 @@ export interface SettingsHost {
 export interface PersistedSettings {
   defaultAgentId?: string
   tagHalo: AcpTagHalo
+  heroBackdrop?: AcpHeroBackdrop
   sessionTitlePrefix: boolean
   /**
    * The built-in `dsh-skills` MCP switch. Absent while the user never wrote it,
@@ -146,6 +150,7 @@ export class SettingsService {
   private defaultAgentId?: string
   /** The agent tag's halo preference (persisted; see `persistedSettings`). */
   private tagHaloSetting: AcpTagHalo = { ...DEFAULT_TAG_HALO }
+  private heroBackdropSetting?: AcpHeroBackdrop
   /**
    * Whether generated NTR session titles carry the badge (persisted; see
    * `persistedSettings`). Read at title-request time, so a settings toggle
@@ -413,6 +418,16 @@ export class SettingsService {
     // RPC route used, whatever the caller (a direct consumer today, a future
     // non-RPC path tomorrow).
     this.tagHaloSetting = validateTagHalo(halo)
+    this.host.persistAgents()
+  }
+
+  /** Welcome-screen agent-icon backdrop preference (plugin-private). */
+  heroBackdrop(): AcpHeroBackdrop {
+    return this.heroBackdropSetting ?? { ...DEFAULT_HERO_BACKDROP }
+  }
+
+  async setHeroBackdrop(backdrop: AcpHeroBackdrop): Promise<void> {
+    this.heroBackdropSetting = validateHeroBackdrop(backdrop)
     this.host.persistAgents()
   }
 
@@ -941,6 +956,15 @@ export class SettingsService {
     } catch {
       this.tagHaloSetting = { ...DEFAULT_TAG_HALO }
     }
+    if (parsed.heroBackdrop !== undefined) {
+      try {
+        this.heroBackdropSetting = validateHeroBackdrop(parsed.heroBackdrop)
+      } catch {
+        this.heroBackdropSetting = undefined
+      }
+    } else {
+      this.heroBackdropSetting = undefined
+    }
     // The settings page's title-prefix toggle. Written only as a boolean; an
     // explicit boolean is honored as-is, while a missing or hand-edited
     // non-boolean falls back to the default — the same user-editable-file rule
@@ -1041,6 +1065,7 @@ export class SettingsService {
     return {
       ...(this.defaultAgentId === undefined ? {} : { defaultAgentId: this.defaultAgentId }),
       tagHalo: this.tagHaloSetting,
+      ...(this.heroBackdropSetting === undefined ? {} : { heroBackdrop: this.heroBackdropSetting }),
       sessionTitlePrefix: this.sessionTitlePrefixEnabled,
       ...(this.skillsMcpEnabledSetting === undefined
         ? {}

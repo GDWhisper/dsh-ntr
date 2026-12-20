@@ -485,3 +485,98 @@ export function AgentIcon(props: {
   }
   return <AgentMonoMark brand={brand} label={label} className={props.className} size={props.size} />
 }
+
+function escapeXmlAttr(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+/**
+ * Serialize a brand (or generic fallback) into a standalone colored SVG string
+ * suitable for offscreen image rasterization (e.g. hero particle sampling).
+ *
+ * Reuses AGENT_ART, GENERIC, PATHS, CODEX_PATH, and ANTIGRAVITY_BLOBS directly
+ * so no brand geometry is duplicated outside this module. Because the output is
+ * loaded as an isolated image data URL, the gradient/mask/filter ids are fixed.
+ */
+export function agentLogoSvgMarkup(brand: AgentBrand, ink = '#111827', opts?: { cutoutBadges?: boolean }): string {
+  const safeInk = escapeXmlAttr(ink)
+  const sizeAttr = 'xmlns="http://www.w3.org/2000/svg" width="128" height="128"'
+  const cutout = opts?.cutoutBadges === true
+  if (brand === 'generic') {
+    const paths = GENERIC.map(d => `<path d="${escapeXmlAttr(d)}" fill="${safeInk}"/>`).join('')
+    return `<svg ${sizeAttr} viewBox="0 0 24 24" fill="none" fill-rule="evenodd">${paths}</svg>`
+  }
+  if (brand === 'codex') {
+    return `<svg ${sizeAttr} viewBox="${CODEX_VIEWBOX}" fill="none">`
+      + '<defs><linearGradient id="codex" x1="12" x2="12" y1="3" y2="21" gradientUnits="userSpaceOnUse">'
+      + '<stop stop-color="#B1A7FF"/><stop offset="0.5" stop-color="#7A9DFF"/><stop offset="1" stop-color="#3941FF"/>'
+      + '</linearGradient></defs>'
+      + `<path d="${escapeXmlAttr(CODEX_PATH)}" fill="url(#codex)"/></svg>`
+  }
+  if (brand === 'gemini') {
+    const star = escapeXmlAttr(PATHS.gemini[0]!)
+    return `<svg ${sizeAttr} viewBox="0 0 24 24" fill="none">`
+      + '<defs>'
+      + '<linearGradient id="g0" x1="7" x2="11" y1="15.5" y2="12" gradientUnits="userSpaceOnUse">'
+      + '<stop stop-color="#08B962"/><stop offset="1" stop-color="#08B962" stop-opacity="0"/></linearGradient>'
+      + '<linearGradient id="g1" x1="8" x2="11.5" y1="5.5" y2="11" gradientUnits="userSpaceOnUse">'
+      + '<stop stop-color="#F94543"/><stop offset="1" stop-color="#F94543" stop-opacity="0"/></linearGradient>'
+      + '<linearGradient id="g2" x1="3.5" x2="17.5" y1="13.5" y2="12" gradientUnits="userSpaceOnUse">'
+      + '<stop stop-color="#FABC12"/><stop offset="0.46" stop-color="#FABC12" stop-opacity="0"/></linearGradient>'
+      + '</defs>'
+      + `<path d="${star}" fill="#3186FF"/>`
+      + `<path d="${star}" fill="url(#g0)"/>`
+      + `<path d="${star}" fill="url(#g1)"/>`
+      + `<path d="${star}" fill="url(#g2)"/></svg>`
+  }
+  if (brand === 'codebuddy') {
+    const badgePath = 'M18.821 0H5.18A5.179 5.179 0 000 5.179V18.82A5.179 5.179 0 005.179 24H18.82A5.179 5.179 0 0024 18.821V5.18A5.179 5.179 0 0018.821 0z'
+    const grad = '<radialGradient id="cb" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"'
+      + ' gradientTransform="matrix(-9.00009 -16 16 -9.00009 21 24.5)">'
+      + '<stop stop-color="#2EA99D"/><stop offset="1" stop-color="#6C4DFF"/></radialGradient>'
+    if (cutout) {
+      const holes = PATHS.codebuddy.map(d => `<path d="${escapeXmlAttr(d)}" fill="#000"/>`).join('')
+      return `<svg ${sizeAttr} viewBox="0 0 24 24" fill="none">`
+        + `<defs>${grad}<mask id="cb-m" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">`
+        + `<rect x="0" y="0" width="24" height="24" fill="#fff"/>${holes}</mask></defs>`
+        + `<path d="${badgePath}" fill="url(#cb)" mask="url(#cb-m)"/></svg>`
+    }
+    const paths = PATHS.codebuddy.map(d => `<path d="${escapeXmlAttr(d)}" fill="#fff"/>`).join('')
+    return `<svg ${sizeAttr} viewBox="0 0 24 24" fill="none"><defs>${grad}</defs>`
+      + `<path d="${badgePath}" fill="url(#cb)"/>${paths}</svg>`
+  }
+  if (brand === 'kiro' && cutout) {
+    const [bg, ghost, eyes] = AGENT_ART.kiro.layers
+    return `<svg ${sizeAttr} viewBox="0 0 24 24" fill="none">`
+      + '<defs><mask id="kiro-m" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">'
+      + `<rect x="0" y="0" width="24" height="24" fill="#fff"/>`
+      + `<path d="${escapeXmlAttr(ghost!.d)}" fill="#000"/>`
+      + `<path d="${escapeXmlAttr(eyes!.d)}" fill="#fff"/>`
+      + '</mask></defs>'
+      + `<path d="${escapeXmlAttr(bg!.d)}" fill="${escapeXmlAttr(bg!.fill ?? '#9046FF')}" mask="url(#kiro-m)"/></svg>`
+  }
+  if (brand === 'antigravity') {
+    const blobs = ANTIGRAVITY_BLOBS.map((blob, idx) =>
+      `<g filter="url(#ag-${idx})"><path d="${escapeXmlAttr(blob.d)}" fill="${blob.fill}"/></g>`,
+    ).join('')
+    const filters = ANTIGRAVITY_BLOBS.map((blob, idx) =>
+      `<filter id="ag-${idx}" x="${blob.x}" y="${blob.y}" width="${blob.w}" height="${blob.h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">`
+      + '<feFlood flood-opacity="0" result="BackgroundImageFix"/>'
+      + '<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>'
+      + `<feGaussianBlur stdDeviation="${blob.std}"/></filter>`,
+    ).join('')
+    return `<svg ${sizeAttr} viewBox="0 0 24 24" fill="none">`
+      + `<mask id="ag-m" maskUnits="userSpaceOnUse" x="0" y="1" width="24" height="23"><path d="${escapeXmlAttr(PATHS.antigravity[0]!)}" fill="#fff"/></mask>`
+      + `<g mask="url(#ag-m)">${blobs}</g><defs>${filters}</defs></svg>`
+  }
+  const art = AGENT_ART[brand]
+  const viewBox = escapeXmlAttr(art.viewBox ?? '0 0 24 24')
+  const fillRule = art.fillRule !== undefined ? ` fill-rule="${art.fillRule}"` : ''
+  const paths = art.layers.map((layer) => {
+    const rawFill = layer.fill ?? 'currentColor'
+    const fill = rawFill === 'currentColor' ? safeInk : escapeXmlAttr(rawFill)
+    const opacity = layer.opacity !== undefined ? ` opacity="${layer.opacity}"` : ''
+    return `<path d="${escapeXmlAttr(layer.d)}" fill="${fill}"${opacity}/>`
+  }).join('')
+  return `<svg ${sizeAttr} viewBox="${viewBox}" fill="none"${fillRule}>${paths}</svg>`
+}

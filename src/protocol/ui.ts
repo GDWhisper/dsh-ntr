@@ -50,6 +50,66 @@ export type TagHaloResult = { halo: AcpTagHalo }
 /** `ui/tag-halo-set`: write the halo preference. */
 export interface TagHaloSetPayload { halo: AcpTagHalo }
 
+/** Visual style rendered behind the NTR blank welcome screen. */
+export type AcpHeroBackdropStyle = 'particles' | 'aurora' | 'constellation'
+/** Display scale preset for the NTR blank welcome screen backdrop. */
+export type AcpHeroBackdropSize = 'compact' | 'large' | 'huge'
+/** Particle / star count preset for particle and constellation backdrops. */
+export type AcpHeroBackdropDensity = 'sparse' | 'normal' | 'dense'
+/** Animation intensity preset for all backdrop styles. */
+export type AcpHeroBackdropMotion = 'calm' | 'normal' | 'lively'
+
+/**
+ * How the NTR blank welcome screen paints the selected agent's icon behind
+ * the hero title and composer card. Plugin-private display preference,
+ * persisted with the agent registry.
+ */
+export interface AcpHeroBackdrop {
+  enabled: boolean
+  style: AcpHeroBackdropStyle
+  size: AcpHeroBackdropSize
+  density: AcpHeroBackdropDensity
+  motion: AcpHeroBackdropMotion
+}
+
+/** Default when nothing was ever saved: huge lively particle icon backdrop. */
+export const DEFAULT_HERO_BACKDROP: AcpHeroBackdrop = {
+  enabled: true,
+  style: 'particles',
+  size: 'huge',
+  density: 'normal',
+  motion: 'lively',
+}
+
+/**
+ * Browser-safe normalizer for persisted or RPC-returned welcome backdrop settings.
+ * Falls back field-by-field to {@link DEFAULT_HERO_BACKDROP} so partial or future
+ * enum values can never crash the canvas renderer.
+ */
+export function normalizeHeroBackdrop(value: unknown): AcpHeroBackdrop {
+  if (value === null || typeof value !== 'object') return { ...DEFAULT_HERO_BACKDROP }
+  const raw = value as Record<string, unknown>
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_HERO_BACKDROP.enabled,
+    style: raw.style === 'particles' || raw.style === 'aurora' || raw.style === 'constellation'
+      ? raw.style
+      : DEFAULT_HERO_BACKDROP.style,
+    size: raw.size === 'compact' || raw.size === 'large' || raw.size === 'huge'
+      ? raw.size
+      : DEFAULT_HERO_BACKDROP.size,
+    density: raw.density === 'sparse' || raw.density === 'normal' || raw.density === 'dense'
+      ? raw.density
+      : DEFAULT_HERO_BACKDROP.density,
+    motion: raw.motion === 'calm' || raw.motion === 'normal' || raw.motion === 'lively'
+      ? raw.motion
+      : DEFAULT_HERO_BACKDROP.motion,
+  }
+}
+/** `ui/hero-backdrop`: read the welcome backdrop preference. */
+export type HeroBackdropResult = { backdrop: AcpHeroBackdrop }
+/** `ui/hero-backdrop-set`: write the welcome backdrop preference. */
+export interface HeroBackdropSetPayload { backdrop: AcpHeroBackdrop }
+
 /**
  * The badge prepended to an NTR session's generated title when the settings
  * toggle is on. The title is host-owned session data (the `session/title`

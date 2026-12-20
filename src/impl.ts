@@ -36,6 +36,7 @@ export {
   validateMcpServers,
   validatePermissionTimeoutMode,
   validateQuestionTimeoutMode,
+  validateHeroBackdrop,
   validateTagHalo,
 } from './impl/validate.ts'
 

@@ -48,8 +48,8 @@ import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
 import { PluginReloadService } from "./store/reload.ts"
 import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
-import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
-import { DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
+import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
+import { DEFAULT_HERO_BACKDROP, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, normalizeHeroBackdrop } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
 import { effectiveDefault } from './route-reasoning.ts'
 
@@ -422,7 +422,7 @@ export class AcpStore {
     const resyncId = ++this.resyncSeq
     const pendingBefore = this.pendingSyncSeq
     try {
-      const [{ agents }, { sessions }, defaultAgentInfo, autoDefaultInfo, detectResult, presetResult, tagHaloResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult, pendingResult] = await Promise.all([
+      const [{ agents }, { sessions }, defaultAgentInfo, autoDefaultInfo, detectResult, presetResult, tagHaloResult, heroBackdropResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult, pendingResult] = await Promise.all([
         this.call<{ agents: AgentView[] }>('agents/list'),
         this.call<{ sessions: SessionView[] }>('sessions/list'),
         // The plugin's OWN default ACP agent — a plugin-private id, not a DSH
@@ -435,6 +435,7 @@ export class AcpStore {
         this.call<{ preset: AcpPresetStatus | null }>('preset/status').catch(() => null),
         // Host without the endpoint (older half) keeps the local default.
         this.call<{ halo: AcpTagHalo }>('ui/tag-halo').catch(() => ({ halo: { ...DEFAULT_TAG_HALO } })),
+        this.call<{ backdrop: AcpHeroBackdrop }>('ui/hero-backdrop').catch(() => ({ backdrop: { ...DEFAULT_HERO_BACKDROP } })),
         // Host without the endpoint (older half) keeps the local default (on).
         this.call<{ titlePrefix: boolean }>('ui/session-title-prefix').catch(() => ({ titlePrefix: DEFAULT_SESSION_TITLE_PREFIX })),
         this.call<{ skillsMcpEnabled: boolean }>('ui/skills-mcp').catch(() => ({} as { skillsMcpEnabled?: boolean })),
@@ -475,6 +476,7 @@ export class AcpStore {
         detectedAgents,
         preset: presetResult?.preset ?? undefined,
         tagHalo: tagHaloResult?.halo ?? { ...DEFAULT_TAG_HALO },
+        heroBackdrop: normalizeHeroBackdrop(heroBackdropResult?.backdrop),
         titlePrefix: titlePrefixResult?.titlePrefix ?? DEFAULT_SESSION_TITLE_PREFIX,
         ...(skillsMcpResult.skillsMcpEnabled === undefined ? {} : { skillsMcpEnabled: skillsMcpResult.skillsMcpEnabled }),
         sharedMcp: sharedMcpResult.sharedMcp,
@@ -973,6 +975,7 @@ export class AcpStore {
   async setTagHalo(halo: AcpTagHalo): Promise<void> {
     return this.settingsService.setTagHalo(halo)
   }
+  async setHeroBackdrop(backdrop: AcpHeroBackdrop): Promise<void> { return this.settingsService.setHeroBackdrop(backdrop) }
 
   /** Write the title-prefix toggle (optimistic, like {@link setTagHalo}). */
   async setTitlePrefix(value: boolean): Promise<void> {

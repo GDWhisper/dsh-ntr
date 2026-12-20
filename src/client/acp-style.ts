@@ -57,6 +57,14 @@ const STYLE = `
    host's native ContextMeter (which now sees request/context.contextWindow
    needed by non-NTR compaction-basic) without affecting ActivityPill or AcpContextMeter. */
 html[data-ntr-acp] [data-composer-dock] > span:not(.ntr-acp-meter):has(button[aria-haspopup="dialog"]) { display: none; }
+/* NTR empty-hero agent-icon particle layer (src/client/hero-particles.tsx).
+   display:contents keeps the host scrollBody as a direct flex item of .body;
+   suppressing the official PixelWhale only when a particle canvas is mounted
+   shrinks its canvas to 0x0 so its drawable() guard skips atlas fetches/rAF,
+   while an empty roster or cold boot before agents/list keeps the whale. */
+.ntr-hero-frame { display: contents; }
+.ntr-hero-particles { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; display: block; pointer-events: none; color: var(--dsw-alias-label-primary, #111827); }
+html[data-ntr-acp][data-ntr-hero-particles-active] canvas[data-home-whale] { display: none; }
 /* The lock hand-off (src/client/agent-lock-anim.ts): the outgoing agent base
    breaks into debris for 460ms, then the edge tag condenses from the same
    particles. Both halves read one shared clock in that module; these durations

@@ -267,6 +267,7 @@ export class PersistenceService {
         // until a turn has actually run, so a fresh file stays unchanged.
         ...(lastUsed === undefined ? {} : { lastUsedAgent: lastUsed }),
         tagHalo: persistedSettings.tagHalo,
+        ...(persistedSettings.heroBackdrop === undefined ? {} : { heroBackdrop: persistedSettings.heroBackdrop }),
         sessionTitlePrefix: persistedSettings.sessionTitlePrefix,
         // The built-in skills MCP switch: absent while never written, so a
         // deployment that never touched it keeps its state file unchanged.

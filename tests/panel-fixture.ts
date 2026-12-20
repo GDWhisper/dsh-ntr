@@ -7,6 +7,7 @@ import type {
   AcpAgentDef,
   AcpApprovalDeadlines,
   AcpEvent,
+  AcpHeroBackdrop,
   AcpPresetStatus,
   AcpTagHalo,
   AgentCatalogResult,
@@ -26,8 +27,10 @@ import type {
   PluginReleaseNotes,
   PluginUpdateState,
   SessionTitlePrefixSetPayload,
+  HeroBackdropSetPayload,
   TagHaloSetPayload,
 } from '../src/protocol.ts'
+import { DEFAULT_HERO_BACKDROP } from '../src/protocol.ts'
 
 export type PanelPermissionRequest = Extract<AcpEvent, { type: 'permission/request' }>
 type PanelElicitationRequest = Extract<AcpEvent, { type: 'elicitation/request' }>
@@ -60,6 +63,7 @@ export interface PanelFixtureOptions {
   /** null simulates an older host without `plugin/release-notes` (the default). */
   pluginReleaseNotes?: PluginReleaseNotes | null
   tagHalo?: AcpTagHalo
+  heroBackdrop?: AcpHeroBackdrop
   /** The deployment-wide `dsh-skills` switch; off (the host default) otherwise. */
   skillsMcp?: boolean
   permissions?: PanelPermissionRequest[]
@@ -230,6 +234,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
   let firstAgentRead = true
   let defaultAgentId = options.defaultAgentId === null ? undefined : options.defaultAgentId ?? 'codebuddy'
   let halo = structuredClone<AcpTagHalo>(options.tagHalo ?? { mode: 'breath', speed: 'normal' })
+  let heroBackdrop = structuredClone<AcpHeroBackdrop>(options.heroBackdrop ?? DEFAULT_HERO_BACKDROP)
   let titlePrefix = false
   let skillsMcpEnabled = options.skillsMcp === true
   const preset = options.preset === null ? null : structuredClone<AcpPresetStatus>(options.preset ?? {
@@ -626,6 +631,10 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         case 'ui/tag-halo': return ok({ halo })
         case 'ui/tag-halo-set':
           halo = structuredClone((payload as TagHaloSetPayload).halo)
+          return ok({ done: true })
+        case 'ui/hero-backdrop': return ok({ backdrop: heroBackdrop })
+        case 'ui/hero-backdrop-set':
+          heroBackdrop = structuredClone((payload as HeroBackdropSetPayload).backdrop)
           return ok({ done: true })
         case 'ui/session-title-prefix': return ok({ titlePrefix })
         case 'ui/session-title-prefix-set':
