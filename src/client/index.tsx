@@ -26,6 +26,7 @@ import { AcpSessionMenu } from './session-menu.tsx'
 import { AcpConversationView } from './acp-view.tsx'
 import { AcpSettingsDialog } from './settings-dialog.tsx'
 import { SaveGuardToast } from './save-guard-toast.tsx'
+import { installPluginReloadGuard, PluginReloadPrompt } from './plugin-reload.tsx'
 import { AdvisorReviewOverlay } from './advisor-overlay.tsx'
 import { AdvisorControl } from './advisor-control.tsx'
 import { AdvisorPanel } from './advisor-panel.tsx'
@@ -251,6 +252,7 @@ export function apply(ctx: Context): void {
   }
 
   const store = new AcpStore(call, label); store.start()
+  installPluginReloadGuard(ctx, store)
   // The quota cadence outlives components but not the bundle; a hot reload must not leave two pollers.
   ctx.effect(() => () => { store.dispose() }, 'dsh-ntr: agy usage cadence')
 
@@ -350,6 +352,13 @@ export function apply(ctx: Context): void {
     order: 40,
     inject: () => ({ acp: store }),
   }, SaveGuardToast as unknown as SlotComponent<any>)), 'dsh-ntr: save guard toast')
+
+  ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'acp-plugin-reload',
+    order: 42,
+    inject: () => ({ acp: store }),
+  }, PluginReloadPrompt as unknown as SlotComponent<any>)), 'dsh-ntr: post-update page reload')
 
   // Advisor mode's transient overlay: the reviewing indicator and the
   // full-chain-failure notice (D13 / D18). Renders null when idle.

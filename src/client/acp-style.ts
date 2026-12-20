@@ -647,6 +647,12 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remover avaliação"] {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #2563eb));
   outline-offset: 2px;
 }
+.ntr-plugin-reload { position: fixed; inset: auto 20px 20px auto; z-index: 1002; width: min(420px, calc(100vw - 40px)); max-height: calc(100dvh - 40px); overflow-y: auto; box-sizing: border-box; }
+.ntr-plugin-reload-tasks { margin: 8px 0; padding-inline-start: 20px; max-height: 160px; overflow-y: auto; overflow-wrap: anywhere; font-size: 13px; }
+.ntr-plugin-reload .ntr-save-guard-actions { flex-wrap: wrap; }
+.ntr-plugin-reload .ntr-save-guard-title { font-weight: 500; }
+.ntr-plugin-reload .ntr-acp-more.is-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-fill, #2563eb); }
+.ntr-plugin-reload button:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #2563eb)); outline-offset: 2px; }
 ${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}${CONTEXT_METER_STYLE}${PLAN_DOCK_STYLE}${ADVISOR_STYLE}
 `
 

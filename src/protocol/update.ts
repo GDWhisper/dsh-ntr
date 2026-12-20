@@ -45,6 +45,18 @@ export interface PluginUpdateState {
   message?: string
 }
 
+export interface PluginReloadActivity {
+  sessionId: string
+  kind: string
+  label?: string
+  count: number
+}
+
+export interface PluginReloadStatus {
+  activities: PluginReloadActivity[]
+  complete: boolean
+}
+
 /**
  * 某个版本的发布说明（`plugin/release-notes`）。正文保持 GitHub Release 的
  * 原始形状：中文在前、单独一行 `---`、英文在后——选哪种语言是浏览器的事。

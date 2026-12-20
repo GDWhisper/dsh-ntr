@@ -38,6 +38,9 @@ export interface UpdateHost {
   state(): UiState
   /** The store's locale-bound label resolver (a stable reference across renders). */
   label(zh: string, en: string): string
+  prepareReload?(version: string): void
+  clearReloadIntent?(): void
+  requestReload?(version?: string, verified?: boolean): void
 }
 
 export class UpdateService {
@@ -129,10 +132,13 @@ export class UpdateService {
     if (previous !== undefined) {
       this.host.mutate({ pluginUpdate: { ...previous, status: 'applying' } })
     }
+    this.host.prepareReload?.(version)
     try {
       const pluginUpdate = await this.host.call<PluginUpdateState>('plugin/update-apply', { version })
       this.fetchedAt = Date.now()
       this.host.mutate({ pluginUpdate })
+      if (pluginUpdate.status === 'applied') this.host.requestReload?.(pluginUpdate.installed ?? version, true)
+      else this.host.clearReloadIntent?.()
       return pluginUpdate
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -152,6 +158,7 @@ export class UpdateService {
           'The update request was interrupted. Reload the page to confirm the installed version.',
         ),
       })
+      this.host.requestReload?.(version, false)
       return undefined
     } finally {
       // Invalidate reads that STARTED during the install: their "applying"

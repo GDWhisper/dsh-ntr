@@ -177,6 +177,8 @@ export type {
 
 export type {
   PluginReleaseNotes,
+  PluginReloadActivity,
+  PluginReloadStatus,
   PluginUpdateState,
   PluginUpdateStatus,
 } from './protocol/update.ts'

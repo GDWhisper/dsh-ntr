@@ -12,6 +12,7 @@ import type { PendingPermission } from "./permission.ts"
 import { DEFAULT_KNOWN_PRESETS } from "./presets.ts"
 import type { SaveBanner } from "./save-gate.ts"
 import type { SubagentDetailState } from "./subagent.ts"
+import type { PluginReloadState } from "./reload.ts"
 
 /** Cap on retained runtime-log lines; older entries fall off the front. */
 export const LOG_MAX_ENTRIES = 200
@@ -416,6 +417,7 @@ export interface UiState {
    * of offering an install this browser cannot perform.
    */
   pluginUpdate?: PluginUpdateState
+  pluginReload?: PluginReloadState
 }
 
 /** Build a fresh initial {@link UiState} snapshot for a new `AcpStore`. */

@@ -69,9 +69,9 @@ export function PluginUpdateCard(props: { acp: AcpStore; update: PluginUpdateSta
     ? new Date(update.publishedAt).toLocaleDateString()
     : undefined
   const copy = update.status === 'available'
-    ? acp.label('更新会卸载并重装插件，之后可能需要重启 DSH。', 'Updating uninstalls and reinstalls the plugin, and may require restarting DSH.')
+    ? acp.label('更新会卸载并重装插件；成功后会提示并刷新页面，有任务占用时等待，也可能需要重启 DSH。', 'Updating reinstalls the plugin. Success prompts a page reload, deferred for running tasks; DSH may still need a restart.')
     : update.status === 'applied'
-      ? acp.label('已应用，刷新页面即可使用新版本。', 'Applied. Reload the page to use the new version.')
+      ? acp.label('已应用，正在检查任务占用并准备刷新页面。', 'Applied. Checking task activity before reloading the page.')
       : update.status === 'restart-required'
         ? update.installed !== undefined
           ? acp.label(
@@ -132,6 +132,11 @@ export function PluginUpdateCard(props: { acp: AcpStore; update: PluginUpdateSta
         {update.status === 'available' && (
           <button type="button" className="dwa-btn dwa-btn-primary" onClick={() => { void apply() }}>
             {acp.label('更新', 'Update')}
+          </button>
+        )}
+        {(update.status === 'applied' || (update.status === 'restart-required' && update.installed === undefined)) && (
+          <button type="button" className="dwa-btn dwa-btn-primary" onClick={() => acp.pluginReload.request(update.installed ?? update.latest, update.status === 'applied')}>
+            {acp.label('刷新页面', 'Reload page')}
           </button>
         )}
         {applying && (

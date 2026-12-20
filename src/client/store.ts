@@ -46,6 +46,7 @@ import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
+import { PluginReloadService } from "./store/reload.ts"
 import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
 import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
 import { DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from '../protocol.ts'
@@ -102,6 +103,7 @@ export class AcpStore {
   private readonly settingsService: SettingsService
   /** Advisor mode service (settings writes, session switch, transient frames). */
   readonly advisor: AdvisorService
+  readonly pluginReload: PluginReloadService
   private readonly updateService: UpdateService; private readonly usageService: UsageService
   private readonly catalogService: CatalogService
   private readonly authService: AuthService
@@ -121,7 +123,8 @@ export class AcpStore {
     const label = (zh: string, en: string): string => this.label(zh, en)
     this.settingsService = new SettingsService({ call, mutate, state, flashError })
     this.advisor = new AdvisorService({ call, mutate, state, flashError })
-    this.updateService = new UpdateService({ call, mutate, state, label }); this.usageService = new UsageService({
+    this.pluginReload = new PluginReloadService({ call, mutate, state })
+    this.updateService = new UpdateService({ call, mutate, state, label, prepareReload: version => this.pluginReload.prepare(version), clearReloadIntent: () => this.pluginReload.clearPrepared(), requestReload: (version, verified) => this.pluginReload.request(version, verified) }); this.usageService = new UsageService({
       call,
       mutate,
       state,
@@ -391,7 +394,7 @@ export class AcpStore {
    * reload installs a new store; the old one must not keep consuming frames.
    */
   dispose(): void {
-    this.disposed = true; this.streamClient.dispose(); this.usageService.dispose()
+    this.disposed = true; this.streamClient.dispose(); this.usageService.dispose(); this.pluginReload.dispose()
   }
 
   private async call<T>(endpoint: string, payload: unknown = {}): Promise<T> {

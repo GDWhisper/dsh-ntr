@@ -13,7 +13,7 @@
 import type {
   AcpAdvisorRpcFace,
   AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
-  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, RpcResult,
+  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
 } from '../protocol.ts'
@@ -464,7 +464,7 @@ export async function dispatchRpc(
   manager: AcpManager,
   endpoint: string,
   payload: unknown,
-  options?: { streamEpoch?: string },
+  options?: { streamEpoch?: string; readReloadStatus?: () => Promise<PluginReloadStatus> },
 ): Promise<RpcResult<unknown>> {
   const body = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
   try {
@@ -836,6 +836,8 @@ export async function dispatchRpc(
         }
         return ok({ idle: await manager.saveGateWaitIdle(timeoutMs as number | undefined) })
       }
+      case 'plugin/reload-status':
+        return ok(await (options?.readReloadStatus?.() ?? { activities: [], complete: false }))
       case 'plugin/update-check':
         // An older host half answers `unsupported` rather than failing: the
         // settings card then hides the update section.

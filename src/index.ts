@@ -18,6 +18,7 @@ import { createAcpSseStreamController, registerAcpSseRoute } from './sse-stream.
 import type { ApprovalDeadlineKey } from './protocol.ts'
 import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
+import { readPluginReloadStatus } from './reload-status.ts'
 import type { UpdateManagerLike } from './update.ts'
 
 export const name = 'dsh-ntr'
@@ -1004,7 +1005,10 @@ export function apply(ctx: Context, config?: unknown): void {
     () => {
       const handler: ConnectionRpcHandler = (endpoint, payload, signal) => {
         if (signal.aborted) return Promise.resolve({ ok: false, error: { code: 'aborted', message: 'acp: request aborted', details: {} } })
-        return dispatchRpc(manager, endpoint, payload, { streamEpoch: sseStreams.epoch })
+        return dispatchRpc(manager, endpoint, payload, {
+          streamEpoch: sseStreams.epoch,
+          readReloadStatus: () => readPluginReloadStatus(ctx, manager.activeTurnViews()),
+        })
       }
       const connection = ctx.connection as ChannelRegisteringConnection
       // `rpc.handle` binds the route owner through Connection's traceable shadow,
