@@ -32,6 +32,8 @@ describe('agent marks', () => {
     expect(agentMark('devin', 'Devin')).toBe('devin')
     expect(agentMark('vibe', 'Mistral Vibe')).toBe('vibe')
     expect(agentMark('glm', 'GLM Agent')).toBe('glm')
+    expect(agentMark('phanthy', 'Phanthy Code')).toBe('phanthy')
+    expect(agentMark('phanthy-codeo', 'Phanthy Code')).toBe('phanthy')
     expect(agentMark('my-claude', 'Work')).toBe('claude')
     expect(resolveAgentBrand('my-openai-codex', 'OpenAI Codex')).toBe('codex')
     expect(resolveAgentBrand(undefined, 'OpenAI Codex')).toBe('codex')

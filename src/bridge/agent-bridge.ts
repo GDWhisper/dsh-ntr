@@ -18,6 +18,7 @@ import {
   type PermissionTimeoutMode, type QuestionTimeoutMode, type SessionView,
 } from '../protocol.ts'
 import { perSessionLaunchArgs, perSessionLaunchEnv, type BridgeScope } from './identity.ts'
+import { preparePhanthyLaunchEnv } from './phanthy-sidecar.ts'
 import type { BridgeState, BridgeTuning, SessionWorkspaceResolver, StartAttempt } from './types.ts'
 import { chatWorkspaceRoot, safeSpawnCwd } from './state-paths.ts'
 import { sessionClosedEvent } from './session-events.ts'
@@ -585,11 +586,22 @@ export class AgentBridge {
     const cwd = safeSpawnCwd(this.def, this.wantedSpawnCwd)
     this.spawnCwd = cwd
     const launch = windowsShimLaunch(command, perSessionLaunchArgs(this.def.args ?? [], this.def))
+    // Phanthy Code is only authorized through PhanthyWork's sidecar proxy;
+    // resolve (and, if needed, start) that proxy before spawning. Every other
+    // agent gets its env back untouched, and the await opens a teardown window
+    // like the executable resolution above; the cancellation probe stops the
+    // sidecar wait as soon as this attempt is torn down.
+    const childEnvironment = await preparePhanthyLaunchEnv(
+      this.def,
+      perSessionLaunchEnv(childEnv(process.env, this.def.env ?? {}), this.def),
+      { log: line => this.noteStderr(line), isCancelled: () => this.teardownEpoch !== epoch },
+    )
+    if (this.teardownEpoch !== epoch) return
     let child: ChildProcess
     try {
       child = spawn(launch.command, launch.args, {
         cwd,
-        env: perSessionLaunchEnv(childEnv(process.env, this.def.env ?? {}), this.def),
+        env: childEnvironment,
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         shell: false,

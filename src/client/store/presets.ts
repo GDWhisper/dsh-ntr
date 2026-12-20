@@ -207,4 +207,12 @@ export const DEFAULT_KNOWN_PRESETS: DetectedAgentInfo[] = [
     defaultCommand: 'npx',
     defaultArgs: ['-y', 'glm-acp-agent'],
   },
+  {
+    id: 'phanthy',
+    name: 'Phanthy Code',
+    description: 'Phanthy Code — run as `phanthy-codeo acp` over stdio; routes through the PhanthyWork desktop sidecar (Windows; needs Bun on PATH)',
+    detected: false,
+    defaultCommand: 'phanthy-codeo',
+    defaultArgs: ['acp'],
+  },
 ]
