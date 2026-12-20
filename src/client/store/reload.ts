@@ -1,6 +1,11 @@
 import type { PluginReloadStatus } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
+export interface PluginPageReplacement {
+  key: string
+  revision: string
+}
+
 export interface PluginReloadState {
   version?: string
   verified: boolean
@@ -9,9 +14,12 @@ export interface PluginReloadState {
   complete: boolean
   risks: string[]
   seconds?: number
+  replacement?: PluginPageReplacement
+  installation?: 'pending' | 'applied' | 'restart-required' | 'failed' | 'unknown'
 }
 
 const RELOAD_INTENT_KEY = 'dsh-ntr.pending-page-reload'
+const DISMISSED_REPLACEMENT_KEY = 'dsh-ntr.dismissed-page-replacement'
 
 interface ReloadHost {
   call<T>(endpoint: string, payload?: unknown): Promise<T>
@@ -24,6 +32,7 @@ export class PluginReloadService {
   private timer?: ReturnType<typeof setTimeout>
   private readonly queryTimers = new Set<ReturnType<typeof setTimeout>>()
   private disposed = false
+  private lastReplacementKey?: string
   private readRisks?: () => string[]
   private persistDrafts?: () => void
   private reload = (): void => { window.location.reload() }
@@ -63,11 +72,23 @@ export class PluginReloadService {
     }
   }
 
-  request(version?: string, verified = true): void {
+  observeReplacement(replacement: PluginPageReplacement): void {
+    if (this.disposed || this.host.state().pluginReload !== undefined || this.lastReplacementKey === replacement.key) return
+    this.lastReplacementKey = replacement.key
+    try {
+      if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(DISMISSED_REPLACEMENT_KEY) === replacement.key) return
+    } catch (_storageUnavailable) {
+      // The instance-local key still suppresses duplicate observations.
+    }
+    this.request(undefined, false, replacement)
+  }
+
+  request(version?: string, verified = true, replacement?: PluginPageReplacement): void {
     if (this.disposed || this.host.state().pluginReload?.phase === 'reloading') return
     this.clearTimer()
     this.generation++
-    this.host.mutate({ pluginReload: { version, verified, phase: 'checking', activities: [], complete: false, risks: [] } })
+    this.host.mutate({ pluginReload: { version, verified, phase: 'checking', activities: [], complete: false, risks: [],
+      ...(replacement === undefined ? {} : { replacement, installation: 'pending' as const }) } })
     void this.check()
   }
 
@@ -76,6 +97,13 @@ export class PluginReloadService {
     this.clearTimer()
     this.generation++
     const current = this.host.state().pluginReload
+    if (current?.replacement !== undefined) {
+      try {
+        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(DISMISSED_REPLACEMENT_KEY, current.replacement.key)
+      } catch (_storageUnavailable) {
+        // The paused state remains authoritative for this instance.
+      }
+    }
     if (current !== undefined) this.host.mutate({ pluginReload: { ...current, phase: 'paused', seconds: undefined } })
   }
 
@@ -93,13 +121,15 @@ export class PluginReloadService {
     let complete = false
     let activities: PluginReloadStatus['activities'] = []
     let verified = current.verified
+    let version = current.version
+    let installation = current.installation
     try {
       let timeout: ReturnType<typeof setTimeout> | undefined
       try {
         const snapshot = await Promise.race([
           Promise.all([
             this.host.call<PluginReloadStatus>('plugin/reload-status'),
-            current.version !== undefined ? this.host.call<{ version?: string }>('plugin/version') : Promise.resolve(undefined),
+            current.version !== undefined || current.replacement !== undefined ? this.host.call<{ version?: string }>('plugin/version') : Promise.resolve(undefined),
           ]),
           new Promise<undefined>(resolve => {
             timeout = setTimeout(() => resolve(undefined), 5000)
@@ -112,7 +142,18 @@ export class PluginReloadService {
           complete = status.complete
           activities = status.activities
         }
-        verified = current.version !== undefined && snapshot?.[1]?.version === current.version
+        if (current.replacement !== undefined) {
+          const result = status?.installation
+          const matches = result?.revision === current.replacement.revision
+          const application = matches ? result?.application : undefined
+          installation = status?.installationTracking !== true ? 'unknown'
+            : application === 'applied' || application === 'restart-required' || application === 'unknown'
+              ? application : application === 'failed' || application === 'cancelled' || application === 'overridden' ? 'failed' : 'pending'
+          version = matches && typeof result?.version === 'string' && result.version !== '' ? result.version : undefined
+          verified = installation === 'applied' && version !== undefined && snapshot?.[1]?.version === version
+        } else {
+          verified = version !== undefined && snapshot?.[1]?.version === version
+        }
       } finally {
         if (timeout !== undefined) { clearTimeout(timeout); this.queryTimers.delete(timeout) }
       }
@@ -129,8 +170,11 @@ export class PluginReloadService {
     }
     if (risks.includes('unknown')) complete = false
     const blocked = !complete || !verified || activities.length > 0 || risks.length > 0 || (typeof document !== 'undefined' && document.hidden)
-    this.host.mutate({ pluginReload: { ...current, verified, complete, activities, risks, phase: blocked ? 'waiting' : 'countdown', seconds: blocked ? undefined : 5 } })
-    if (!complete) return
+    const terminal = installation === 'restart-required' || installation === 'failed' || installation === 'unknown'
+    this.host.mutate({ pluginReload: { ...current, version, verified, complete, activities, risks,
+      ...(installation === undefined ? {} : { installation }),
+      phase: terminal ? 'paused' : blocked ? 'waiting' : 'countdown', seconds: blocked || terminal ? undefined : 5 } })
+    if (!complete || terminal) return
     if (!blocked && reloadOnIdle) { this.performReload(); return }
     if (blocked) this.timer = setTimeout(() => { void this.check() }, 2000)
     else this.tick(generation)

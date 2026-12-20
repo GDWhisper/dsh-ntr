@@ -18,7 +18,7 @@ import { createAcpSseStreamController, registerAcpSseRoute } from './sse-stream.
 import type { ApprovalDeadlineKey } from './protocol.ts'
 import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
-import { readPluginReloadStatus } from './reload-status.ts'
+import { installPluginReloadObserver, readPluginReloadStatus } from './reload-status.ts'
 import type { UpdateManagerLike } from './update.ts'
 
 export const name = 'dsh-ntr'
@@ -103,6 +103,7 @@ const COLD_READ_MAX_EVENTS = 4096
 export function apply(ctx: Context, config?: unknown): void {
   const resolved = validateConfig(config)
   const hub = new EventHub()
+  const readInstallation = installPluginReloadObserver(ctx)
   const manager = new BridgeManager(
     resolved.agents,
     hub,
@@ -1007,7 +1008,7 @@ export function apply(ctx: Context, config?: unknown): void {
         if (signal.aborted) return Promise.resolve({ ok: false, error: { code: 'aborted', message: 'acp: request aborted', details: {} } })
         return dispatchRpc(manager, endpoint, payload, {
           streamEpoch: sseStreams.epoch,
-          readReloadStatus: () => readPluginReloadStatus(ctx, manager.activeTurnViews()),
+          readReloadStatus: () => readPluginReloadStatus(ctx, manager.activeTurnViews(), readInstallation),
         })
       }
       const connection = ctx.connection as ChannelRegisteringConnection

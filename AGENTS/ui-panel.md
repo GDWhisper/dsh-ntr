@@ -67,6 +67,7 @@
 - 检查随设置页挂载自动触发（`AcpSettingsSection` 的 `useEffect`）；两个入口（宿主外壳 / 对话内对话框）挂同一个组件，store 的 10 分钟节流与 in-flight 去重因此只按一份算。双击「更新」被 store 的 `pluginUpdateApplying` 挡住；apply RPC 因插件被卸载而中断时，store 写 `restart-required` + notice「更新请求已中断；请刷新页面确认当前版本。」并清掉 `installed`，卡片只说「更新可能已完成，请刷新页面确认当前版本」，不编磁盘版本。`pluginUpdateGeneration` 让晚到的 check 结果无法覆盖 apply 的终态。旧宿主没有这个端点：`checkPluginUpdate` 静默吞掉 `unknown endpoint` 并回 `undefined`，面板把更新入口整块藏掉，不写 notice。
 
 - **升级后页面刷新**：`PluginReloadPrompt`（`src/client/plugin-reload.tsx`）挂 `shell.overlay`，右下角常驻提示，不依赖设置页保持打开。确认升级成功且任务 / 页面状态可用、无占用时显示 5 秒倒计时，刷新前再查一次；任务占用列出会话与活动种类，附件、输入内容或打开的对话框同样延迟，隐藏页面不自动刷新。未知状态保留重试与强制刷新；「稍后刷新」暂停，「强制刷新」先说明断连、回合与附件风险，二次确认才调用 `window.location.reload()`。更新卡的「刷新页面」进入同一协调器。文字草稿由宿主持久化，附件与未保存编辑不承诺保留。
+- **旧版首次升级提示**：新版前端在模块对账结束后检测本页已有 NTR artifact 的替换，不依赖旧客户端写刷新标记；仅检测到替换时显示「插件界面已更新」并等待安装确认，仍可二次确认手动刷新。匹配修订的安装成功且运行版本吻合才进入原倒计时；失败/未知明确暂停，需重启明确说明页面刷新不足。缺失模块接口、初装或冷启动不自动创建此提示。
 
 ### 8.2 已知边界
 

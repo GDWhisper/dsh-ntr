@@ -52,9 +52,18 @@ export interface PluginReloadActivity {
   count: number
 }
 
+export interface PluginReloadInstallation {
+  operationId: string
+  application: 'applied' | 'restart-required' | 'failed' | 'cancelled' | 'overridden' | 'unknown'
+  version?: string
+  revision?: string
+}
+
 export interface PluginReloadStatus {
   activities: PluginReloadActivity[]
   complete: boolean
+  installation?: PluginReloadInstallation
+  installationTracking?: boolean
 }
 
 /**

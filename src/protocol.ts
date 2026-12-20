@@ -178,6 +178,7 @@ export type {
 export type {
   PluginReleaseNotes,
   PluginReloadActivity,
+  PluginReloadInstallation,
   PluginReloadStatus,
   PluginUpdateState,
   PluginUpdateStatus,

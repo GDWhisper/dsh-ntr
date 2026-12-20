@@ -2,12 +2,29 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AcpStore } from '../src/client/store.ts'
-import { installPluginReloadGuard, PluginReloadPrompt } from '../src/client/plugin-reload.tsx'
-import { readPluginReloadStatus } from '../src/reload-status.ts'
+import { installPluginReloadGuard, pagePluginReplacement, PluginReloadPrompt } from '../src/client/plugin-reload.tsx'
+import { installPluginReloadObserver, readPluginReloadStatus } from '../src/reload-status.ts'
 import type { PluginReloadStatus } from '../src/protocol.ts'
 
-beforeEach(() => { vi.useFakeTimers(); sessionStorage.clear() })
-afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks() })
+let bootDescriptor: PropertyDescriptor | undefined
+const stores = new Set<AcpStore>()
+const disposers: (() => void)[] = []
+beforeEach(() => {
+  vi.useFakeTimers()
+  sessionStorage.clear()
+  bootDescriptor = Object.getOwnPropertyDescriptor(window, '__DSH_BOOT__')
+})
+afterEach(() => {
+  cleanup()
+  for (const store of stores) store.dispose()
+  stores.clear()
+  for (const dispose of disposers.splice(0)) dispose()
+  if (bootDescriptor === undefined) delete (window as { __DSH_BOOT__?: unknown }).__DSH_BOOT__
+  else Object.defineProperty(window, '__DSH_BOOT__', bootDescriptor)
+  vi.clearAllTimers()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 function fixture(initial: PluginReloadStatus = { activities: [], complete: true }) {
   let status = initial
@@ -18,11 +35,12 @@ function fixture(initial: PluginReloadStatus = { activities: [], complete: true 
   const persist = vi.fn()
   const store = new AcpStore(async (_channel, endpoint) => {
     endpoints.push(endpoint)
-    if (endpoint === 'plugin/reload-status') return { ok: true, value: status }
+    if (endpoint === 'plugin/reload-status') return { ok: true, value: { installationTracking: true, ...status } }
     if (endpoint === 'plugin/version') return { ok: true, value: { version } }
     if (endpoint === 'plugin/update-apply') return { ok: true, value: { status: 'applied', current: '0.8.3', installed: '0.9.0' } }
     return { ok: true, value: {} }
   }, zh => zh)
+  stores.add(store)
   store.pluginReload.setPageGuard(() => risks, persist, reload)
   return { store, reload, persist, endpoints, setVersion: (next: string) => { version = next }, setStatus: (next: PluginReloadStatus) => { status = next }, setRisks: (next: string[]) => { risks = next } }
 }
@@ -180,6 +198,218 @@ describe('post-update page reload', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(store.getSnapshot().pluginReload).toMatchObject({ complete: false, phase: 'waiting' })
     expect(reload).not.toHaveBeenCalled()
+  })
+})
+
+describe('first upgrade without an old-client reload marker', () => {
+  const release = { version: '0.3.0-rc.4', commit: 'host-build' }
+  const boot = { release, entries: [{ id: 'dsh-ntr', rev: 'old-artifact' }] }
+  const manifest = { release, modules: [{ id: 'dsh-ntr', rev: 'new-artifact' }] }
+  const applied = { operationId: 'install-1', application: 'applied' as const, version: '0.9.0', revision: 'new-artifact' }
+
+  function pageHost(initial: { syncing: boolean; failures: { id: string }[] } = { syncing: false, failures: [] }) {
+    let snapshot = initial
+    const listeners = new Set<() => void>()
+    const modules = { manifest, entries: { state: {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    } } }
+    const ctx = {
+      get: (name: string) => name === 'modules' ? modules : {
+        list: { getSnapshot: () => ({ byId: {} }) },
+        retainInfo: () => ({ getSnapshot: () => ({ retainedBy: {} }) }),
+      },
+      effect: (setup: () => (() => void) | undefined) => { const dispose = setup(); if (dispose) disposers.push(dispose) },
+    }
+    Object.defineProperty(window, '__DSH_BOOT__', { configurable: true, writable: true, value: boot })
+    return { ctx, update: (next: typeof snapshot) => { snapshot = next; for (const listener of listeners) listener() } }
+  }
+
+  it('recognizes only a changed existing artifact within the same host release', () => {
+    expect(pagePluginReplacement(boot, manifest)).toEqual({ key: JSON.stringify(['old-artifact', 'new-artifact']), revision: 'new-artifact' })
+    expect(pagePluginReplacement(boot, { release, modules: boot.entries })).toBeUndefined()
+    expect(pagePluginReplacement({ release, entries: [] }, manifest)).toBeUndefined()
+    expect(pagePluginReplacement(boot, { release, modules: [{ id: 'another-plugin', rev: 'new-artifact' }] })).toBeUndefined()
+    expect(pagePluginReplacement(boot, { ...manifest, release: { version: '0.3.0-rc.5' } })).toBeUndefined()
+    expect(pagePluginReplacement(undefined, manifest)).toBeUndefined()
+    expect(pagePluginReplacement(boot, {})).toBeUndefined()
+  })
+
+  it('shows the refresh prompt on the first old-release upgrade without requiring a marker', async () => {
+    const f = fixture({ complete: true, activities: [{ sessionId: 'other', kind: 'job', label: '后台任务', count: 1 }], installation: applied })
+    const host = pageHost()
+    expect(sessionStorage.getItem('dsh-ntr.pending-page-reload')).toBeNull()
+    installPluginReloadGuard(host.ctx as never, f.store)
+    await f.store.pluginReload.check()
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ version: '0.9.0', verified: true, phase: 'waiting', installation: 'applied' })
+    render(<PluginReloadPrompt acp={f.store} />)
+    expect(screen.getByRole('region', { name: '升级后页面刷新' })).toBeDefined()
+    expect(screen.getByRole('list', { name: '任务占用' }).textContent).toContain('后台任务')
+    fireEvent.click(screen.getByRole('button', { name: '强制刷新' }))
+    expect(f.reload).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '确认强制刷新' }))
+    expect(f.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for native module reconciliation to settle before creating the prompt', async () => {
+    const f = fixture({ complete: true, activities: [], installation: applied })
+    const host = pageHost({ syncing: true, failures: [] })
+    installPluginReloadGuard(host.ctx as never, f.store)
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+    host.update({ syncing: false, failures: [{ id: 'dsh-ntr' }] })
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+    host.update({ syncing: false, failures: [] })
+    await f.store.pluginReload.check()
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('countdown')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not infer installation success from frontend replacement alone', async () => {
+    const f = fixture()
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await f.store.pluginReload.check()
+    render(<PluginReloadPrompt acp={f.store} />)
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ verified: false, installation: 'pending' })
+    expect(screen.getByText('插件界面已更新')).toBeDefined()
+    expect(screen.getByRole('button', { name: '强制刷新' })).toBeDefined()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(f.reload).not.toHaveBeenCalled()
+    f.setStatus({ complete: true, activities: [], installation: applied })
+    await act(async () => { await f.store.pluginReload.check(); await vi.advanceTimersByTimeAsync(5000) })
+    expect(f.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops automatic checks when the host does not expose installation tracking', async () => {
+    const f = fixture({ complete: true, activities: [], installationTracking: false })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await f.store.pluginReload.check()
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ verified: false, phase: 'paused', installation: 'unknown' })
+    const calls = f.endpoints.length
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(f.endpoints).toHaveLength(calls)
+    expect(f.reload).not.toHaveBeenCalled()
+  })
+
+  it('rejects an installation record belonging to another artifact or runtime version', async () => {
+    const f = fixture({ complete: true, activities: [], installation: { ...applied, revision: 'another-artifact' } })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await f.store.pluginReload.check()
+    expect(f.store.getSnapshot().pluginReload?.verified).toBe(false)
+    f.setStatus({ complete: true, activities: [], installation: applied })
+    f.setVersion('0.8.3')
+    await f.store.pluginReload.check()
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(f.reload).not.toHaveBeenCalled()
+  })
+
+  it.each(['failed', 'cancelled', 'overridden', 'unknown', 'restart-required'] as const)('keeps %s outcomes visible without auto-refreshing', async application => {
+    const f = fixture({ complete: true, activities: [], installation: { ...applied, application } })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await f.store.pluginReload.check()
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ verified: false, phase: 'paused' })
+    render(<PluginReloadPrompt acp={f.store} />)
+    expect(screen.getByRole('button', { name: '强制刷新' })).toBeDefined()
+    expect(screen.getByRole('status').textContent).toContain(application === 'restart-required' ? '升级需要重启 DSH' : '暂停自动刷新')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(f.reload).not.toHaveBeenCalled()
+  })
+
+  it('does not show a prompt on cold startup, first installation, or a dismissed replacement', async () => {
+    const f = fixture({ complete: true, activities: [], installation: applied })
+    const host = pageHost()
+    Object.defineProperty(window, '__DSH_BOOT__', { configurable: true, value: { release, entries: manifest.modules } })
+    installPluginReloadGuard(host.ctx as never, f.store)
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+    Object.defineProperty(window, '__DSH_BOOT__', { configurable: true, value: { release, entries: [] } })
+    host.update({ syncing: false, failures: [] })
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+    Object.defineProperty(window, '__DSH_BOOT__', { configurable: true, value: boot })
+    host.update({ syncing: false, failures: [] })
+    await f.store.pluginReload.check()
+    f.store.pluginReload.pause()
+    const again = fixture({ complete: true, activities: [], installation: applied })
+    installPluginReloadGuard(pageHost().ctx as never, again.store)
+    expect(again.store.getSnapshot().pluginReload).toBeUndefined()
+    host.update({ syncing: false, failures: [] })
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('paused')
+  })
+
+  it('ignores unsupported native module-observer shapes', () => {
+    const f = fixture()
+    const host = pageHost()
+    const unknown = { get: (name: string) => name === 'modules' ? { manifest, entries: { state: {} } } : host.ctx.get(name) }
+    expect(() => installPluginReloadGuard(unknown as never, f.store)).not.toThrow()
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+    installPluginReloadGuard(host.ctx as never, f.store)
+    f.store.pluginReload.dismiss()
+    host.update({ syncing: undefined as never, failures: [] })
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+  })
+
+  it('releases the native entry observer with the plugin effect', () => {
+    const f = fixture()
+    const host = pageHost({ syncing: true, failures: [] })
+    installPluginReloadGuard(host.ctx as never, f.store)
+    for (const dispose of disposers.splice(0)) dispose()
+    host.update({ syncing: false, failures: [] })
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+  })
+})
+
+describe('host installation completion observer', () => {
+  function observer(readGraph = () => ({ entries: [{ id: 'dsh-ntr', rev: 'new-artifact' }] })) {
+    let listener: ((operation: unknown) => void) | undefined
+    const ctx = {
+      get: () => ({ graph: readGraph }),
+      on: (_name: string, callback: (operation: unknown) => void) => { listener = callback; return () => { listener = undefined } },
+      effect: (setup: () => (() => void) | undefined) => { const dispose = setup(); if (dispose) disposers.push(dispose) },
+    }
+    const read = installPluginReloadObserver(ctx as never)
+    return { read, emit: (operation: unknown) => { listener?.(operation) } }
+  }
+  const settled = { id: 'install-1', reason: 'install', target: 'dsh-ntr', version: '0.9.0', phase: 'settled', application: 'applied' }
+
+  it('captures the native completion and binds it to the installed client artifact', () => {
+    const host = observer()
+    host.emit({ ...settled, phase: 'started' })
+    expect(host.read()).toBeUndefined()
+    host.emit(settled)
+    expect(host.read()).toEqual({ operationId: 'install-1', application: 'applied', version: '0.9.0', revision: 'new-artifact' })
+    host.emit({ ...settled, id: 'next-install', phase: 'started' })
+    expect(host.read()).toBeUndefined()
+  })
+
+  it('publishes installation tracking and completion even when task services are unavailable', async () => {
+    const host = observer()
+    host.emit(settled)
+    const status = await readPluginReloadStatus({ get: () => undefined } as never, [], host.read)
+    expect(status).toMatchObject({ complete: false, installationTracking: true, installation: { operationId: 'install-1', revision: 'new-artifact', application: 'applied' } })
+    const unavailable = installPluginReloadObserver({ effect: vi.fn() } as never)
+    expect(await readPluginReloadStatus({ get: () => undefined } as never, [], unavailable)).toEqual({ complete: false, activities: [], installationTracking: false })
+  })
+
+  it('reports unavailable tracking when the runtime has no event listener API', () => {
+    const effect = vi.fn()
+    const read = installPluginReloadObserver({ effect } as never)
+    expect(read.available).toBe(false)
+    expect(read()).toBeUndefined()
+    expect(effect).not.toHaveBeenCalled()
+  })
+
+  it('does not turn removal, another package or malformed events into installation success', () => {
+    const host = observer()
+    for (const value of [null, {}, { ...settled, reason: 'remove' }, { ...settled, target: 'another-plugin' }, { ...settled, application: 'future-result' }]) host.emit(value)
+    expect(host.read()).toBeUndefined()
+  })
+
+  it('reports unknown outcomes and does not guess a missing artifact revision', () => {
+    const host = observer(() => { throw new Error('graph unavailable') })
+    host.emit({ ...settled, phase: 'unknown' })
+    expect(host.read()).toEqual({ operationId: 'install-1', application: 'unknown', version: '0.9.0' })
+    for (const dispose of disposers.splice(0)) dispose()
+    host.emit(settled)
+    expect(host.read()?.application).toBe('unknown')
   })
 })
 
