@@ -222,7 +222,7 @@ describe('first upgrade without an old-client reload marker', () => {
       effect: (setup: () => (() => void) | undefined) => { const dispose = setup(); if (dispose) disposers.push(dispose) },
     }
     Object.defineProperty(window, '__DSH_BOOT__', { configurable: true, writable: true, value: boot })
-    return { ctx, update: (next: typeof snapshot) => { snapshot = next; for (const listener of listeners) listener() } }
+    return { ctx, modules, update: (next: typeof snapshot) => { snapshot = next; for (const listener of listeners) listener() } }
   }
 
   it('recognizes only a changed existing artifact within the same host release', () => {
@@ -249,6 +249,74 @@ describe('first upgrade without an old-client reload marker', () => {
     expect(f.reload).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '确认强制刷新' }))
     expect(f.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['force', 'automatic'] as const)('does not repeat after %s reload when the boot revision changes but the target does not', async method => {
+    const f = fixture({ complete: true, activities: [], installation: applied })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await f.store.pluginReload.check()
+    if (method === 'force') {
+      render(<PluginReloadPrompt acp={f.store} />)
+      fireEvent.click(screen.getByRole('button', { name: '强制刷新' }))
+      expect(f.reload).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: '确认强制刷新' }))
+      cleanup()
+    } else await vi.advanceTimersByTimeAsync(5000)
+    expect(f.reload).toHaveBeenCalledTimes(1)
+    f.store.dispose()
+    const next = fixture({ complete: true, activities: [], installationTracking: false })
+    const host = pageHost()
+    Object.defineProperty(window, '__DSH_BOOT__', { configurable: true, value: { release, entries: [{ id: 'dsh-ntr', rev: 'intermediate-artifact' }] } })
+    installPluginReloadGuard(host.ctx as never, next.store)
+    host.update({ syncing: false, failures: [] })
+    expect(next.store.getSnapshot().pluginReload).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(next.reload).not.toHaveBeenCalled()
+    expect(next.endpoints).toEqual([])
+    host.modules.manifest = { release, modules: [{ id: 'dsh-ntr', rev: 'later-artifact' }] }
+    host.update({ syncing: false, failures: [] })
+    await next.store.pluginReload.check()
+    expect(next.store.getSnapshot().pluginReload).toMatchObject({ replacement: { revision: 'later-artifact' }, installation: 'unknown', phase: 'paused' })
+  })
+
+  it('remembers a direct forced reload without relying on the confirmation button to pause first', async () => {
+    const f = fixture({ complete: true, activities: [], installationTracking: false })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await f.store.pluginReload.check()
+    f.store.pluginReload.force()
+    expect(f.reload).toHaveBeenCalledTimes(1)
+    const next = fixture()
+    installPluginReloadGuard(pageHost().ctx as never, next.store)
+    expect(next.store.getSnapshot().pluginReload).toBeUndefined()
+  })
+
+  it('does not acknowledge a revision when the reload call fails', async () => {
+    const f = fixture({ complete: true, activities: [], installationTracking: false })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await f.store.pluginReload.check()
+    f.reload.mockImplementationOnce(() => { throw new Error('reload unavailable') })
+    f.store.pluginReload.force()
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('paused')
+    f.store.dispose()
+    const next = fixture()
+    installPluginReloadGuard(pageHost().ctx as never, next.store)
+    expect(next.store.getSnapshot().pluginReload?.replacement?.revision).toBe('new-artifact')
+  })
+
+  it('dismisses the prompt on Later and still allows an explicit reload request', async () => {
+    const f = fixture({ complete: true, activities: [], installationTracking: false })
+    const host = pageHost()
+    installPluginReloadGuard(host.ctx as never, f.store)
+    await f.store.pluginReload.check()
+    render(<PluginReloadPrompt acp={f.store} />)
+    fireEvent.click(screen.getByRole('button', { name: '稍后刷新' }))
+    expect(screen.queryByRole('region', { name: '升级后页面刷新' })).toBeNull()
+    host.update({ syncing: false, failures: [] })
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(f.reload).not.toHaveBeenCalled()
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+    await act(async () => { f.store.pluginReload.request('0.9.0'); await f.store.pluginReload.check() })
+    expect(screen.getByRole('region', { name: '升级后页面刷新' })).toBeDefined()
   })
 
   it('waits for native module reconciliation to settle before creating the prompt', async () => {

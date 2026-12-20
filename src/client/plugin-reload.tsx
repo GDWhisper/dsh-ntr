@@ -129,7 +129,7 @@ export function PluginReloadPrompt({ acp }: { acp: AcpStore }) {
         </div>
       ) : (
         <div className="ntr-save-guard-actions">
-          <button type="button" className="ntr-acp-more" disabled={reloading} onClick={() => acp.pluginReload.pause()}>{acp.label('稍后刷新', 'Later')}</button>
+          <button type="button" className="ntr-acp-more" disabled={reloading} onClick={() => acp.pluginReload.dismiss()}>{acp.label('稍后刷新', 'Later')}</button>
           <button type="button" className="ntr-acp-more" disabled={reloading || state.phase === 'checking'} onClick={() => { void acp.pluginReload.check() }}>{acp.label('重新检查', 'Check again')}</button>
           <button type="button" className="ntr-acp-more is-primary" disabled={reloading} onClick={() => { acp.pluginReload.pause(); setConfirm(true) }}>{acp.label('强制刷新', 'Force reload')}</button>
         </div>

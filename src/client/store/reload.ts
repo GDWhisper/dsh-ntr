@@ -20,6 +20,7 @@ export interface PluginReloadState {
 
 const RELOAD_INTENT_KEY = 'dsh-ntr.pending-page-reload'
 const DISMISSED_REPLACEMENT_KEY = 'dsh-ntr.dismissed-page-replacement'
+const RELOADED_REVISION_KEY = 'dsh-ntr.reloaded-page-revision'
 
 interface ReloadHost {
   call<T>(endpoint: string, payload?: unknown): Promise<T>
@@ -76,7 +77,8 @@ export class PluginReloadService {
     if (this.disposed || this.host.state().pluginReload !== undefined || this.lastReplacementKey === replacement.key) return
     this.lastReplacementKey = replacement.key
     try {
-      if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(DISMISSED_REPLACEMENT_KEY) === replacement.key) return
+      if (typeof sessionStorage !== 'undefined' && (sessionStorage.getItem(DISMISSED_REPLACEMENT_KEY) === replacement.key
+        || sessionStorage.getItem(RELOADED_REVISION_KEY) === replacement.revision)) return
     } catch (_storageUnavailable) {
       // The instance-local key still suppresses duplicate observations.
     }
@@ -217,6 +219,12 @@ export class PluginReloadService {
       this.clearPrepared()
       this.host.mutate({ pluginReload: { ...current, phase: 'reloading', seconds: undefined } })
       this.reload()
+      // Navigation commits after this script; a throwing reload must not acknowledge the revision.
+      try {
+        if (current.replacement !== undefined && typeof sessionStorage !== 'undefined') sessionStorage.setItem(RELOADED_REVISION_KEY, current.replacement.revision)
+      } catch (_storageUnavailable) {
+        // Disabled storage cannot suppress observations in the next document.
+      }
     } catch {
       this.host.mutate({ pluginReload: { ...current, phase: 'paused', complete: false, seconds: undefined } })
     }
