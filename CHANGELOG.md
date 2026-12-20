@@ -2,6 +2,44 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.3] - 2026-12-20
+
+这一版新增了 Phanthy Code 预设与自定义智能体图标，并统一了品牌图标的显示。
+
+### 新增
+
+- **acp**：新增 Phanthy Code（`phanthy-codeo acp`）预设，Windows 下启动时自动连接 PhanthyWork 桌面端本地代理（未运行时静默拉起并等待就绪），也支持通过环境变量关闭或保留自定义直连地址。([1506266](https://github.com/GDWhisper/dsh-ntr/commit/1506266))
+- **ui**：智能体设置支持配置自定义图标（图片链接或拖拽 / 选择本地图片），已锁定会话的输入框铭牌会在名称旁显示自定义图标或品牌图标，图片加载失败时自动回退。([4ac1fa2](https://github.com/GDWhisper/dsh-ntr/commit/4ac1fa2))
+
+### 改进
+
+- **ui**：Codex、Kiro 与 OpenCode 在输入框中的单色图标与设置页彩色图标保持同一套轮廓。([2c82354](https://github.com/GDWhisper/dsh-ntr/commit/2c82354))
+
+### 贡献者
+
+- [@yang11235](https://github.com/yang11235)
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.2...v0.8.3
+
+---
+
+This patch adds the Phanthy Code preset and custom agent icons, and unifies brand icon rendering across surfaces.
+
+### Added
+
+- **acp**: added the Phanthy Code (`phanthy-codeo acp`) preset; on Windows it automatically connects to the PhanthyWork desktop local proxy (starting the app silently in the tray if needed) and can be disabled or overridden with a direct endpoint via environment variables. ([1506266](https://github.com/GDWhisper/dsh-ntr/commit/1506266))
+- **ui**: agent settings now accept a custom icon from an image URL or by dropping/picking a local image; the locked composer nameplate shows the custom icon or recognised brand mark beside the agent name and falls back automatically if the image fails to load. ([4ac1fa2](https://github.com/GDWhisper/dsh-ntr/commit/4ac1fa2))
+
+### Improved
+
+- **ui**: Codex, Kiro, and OpenCode monochrome glyphs in the composer now share the same contours as their colored settings avatars. ([2c82354](https://github.com/GDWhisper/dsh-ntr/commit/2c82354))
+
+### Contributors
+
+- [@yang11235](https://github.com/yang11235)
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.2...v0.8.3
+
 ## [0.8.2] - 2026-12-20
 
 这一版让 ACP 顾问在多次审阅之间复用同一个隐藏会话，并在宿主重启后接着原会话继续，同时修好了 agy 并发派发时子智能体清单的状态错乱。
