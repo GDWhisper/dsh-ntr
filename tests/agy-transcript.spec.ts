@@ -516,6 +516,26 @@ describe('creation recovery from the parent GENERIC step', () => {
     expect(creation?.second).toBe(Math.floor(Date.parse('2026-11-17T07:38:14Z') / 1_000))
   })
 
+  it('keys the claim window on Completed At, not the creation start', () => {
+    // Measured agy 1.5.5 batch (session-1647b29e): created_at is when agy
+    // began creating the child; Completed At is when the creation result
+    // was emitted — the instant a dispatch's startedAt measures.
+    const creation = parseAgyCreation(creationStep('850da60d-da50-4c6e-892b-7e571d654b53', {
+      createdAt: '2026-12-20T05:24:54Z',
+      content: 'Created At: 2026-12-20T13:24:54+08:00\nCompleted At: 2026-12-20T13:25:13+08:00\nCreated the following subagent:\n{\n  "conversationId": "850da60d-da50-4c6e-892b-7e571d654b53"\n}',
+    }))
+    expect(creation?.second).toBe(Math.floor(Date.parse('2026-12-20T05:25:13Z') / 1_000))
+  })
+
+  it('falls back to created_at when Completed At is absent or unreadable', () => {
+    const absent = parseAgyCreation(creationStep('child-1'))
+    expect(absent?.second).toBe(Math.floor(Date.parse('2026-11-17T07:38:14Z') / 1_000))
+    const unreadable = parseAgyCreation(creationStep('child-1', {
+      content: 'Completed At: not a date\nCreated the following subagent:\n{"conversationId":"child-1"}',
+    }))
+    expect(unreadable?.second).toBe(Math.floor(Date.parse('2026-11-17T07:38:14Z') / 1_000))
+  })
+
   it('ignores a GENERIC tool result with no creation payload', () => {
     expect(parseAgyCreation(creationStep('x', { content: 'Command exited with code 0.' }))).toBeUndefined()
     expect(parseAgyCreation(creationStep('x', { type: 'PLANNER_RESPONSE' }))).toBeUndefined()

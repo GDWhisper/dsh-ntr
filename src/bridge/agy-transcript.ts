@@ -225,8 +225,25 @@ export function transcriptStepSecond(createdAt: string | undefined): number | un
 export interface AgyCreation {
   stepIndex: number
   childId: string
-  /** Whole-second `created_at`; `undefined` when the line carries no usable date. */
+  /**
+   * Whole-second claim time: the step content's `Completed At` when it has
+   * one (when the creation result could reach the wire), else its `created_at`.
+   */
   second?: number
+}
+
+/**
+ * The `Completed At:` instant of a creation step, in whole seconds.
+ *
+ * The step's `created_at` is when agy STARTED creating the child; a concurrent
+ * batch is created serially, so the first steps can be tens of seconds older
+ * than the wire frames (measured 19s for four children, session-1647b29e).
+ * `Completed At` is when the step — and with it the creation result — was
+ * emitted, the instant `startedAt` measures. Claim on that, not `created_at`.
+ */
+function agyCreationCompletedSecond(content: string): number | undefined {
+  const match = /(?:^|\n)\s*Completed At:\s*([^\r\n]+)/.exec(content)
+  return match === null ? undefined : transcriptStepSecond(match[1].trim())
 }
 
 /**
@@ -245,7 +262,7 @@ export function parseAgyCreation(step: TranscriptStep): AgyCreation | undefined 
   if (!step.content.includes('Created the following subagent:')) return undefined
   const childId = parseAgyConversationId(step.content)
   if (childId === undefined) return undefined
-  const second = transcriptStepSecond(step.createdAt)
+  const second = agyCreationCompletedSecond(step.content) ?? transcriptStepSecond(step.createdAt)
   return { stepIndex: step.stepIndex, childId, ...(second === undefined ? {} : { second }) }
 }
 

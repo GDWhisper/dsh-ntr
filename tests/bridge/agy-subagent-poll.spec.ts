@@ -500,6 +500,27 @@ describe('Antigravity subagent transcript polling', () => {
     expect(unexpectedSubagentFrames(subject.events, since)).toEqual([])
   }, 30_000)
 
+  it('a concurrent dispatch batch claims each creation by its Completed At, not its start date', async () => {
+    // Measured agy 1.5.5 (session-1647b29e): four dispatches land together,
+    // while their serial creation steps began 19/16/14/11s earlier. Reading
+    // created_at skipped the first two and mis-paired the other two; the
+    // shared Completed At instant is what startedAt measures.
+    const subject = harness()
+    const dshSessionId = 'dsh-agy-poll-batch'
+    const since = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_DISPATCHBATCH please')
+    await until(() => subject.manager.subagentsFor(dshSessionId).filter(row => row.status === 'running').length === 4)
+    const acpSessionId = subject.manager.chatTranscripts(dshSessionId)[0]?.session.acpSessionId ?? 'missing'
+    const rows = subject.manager.subagentsFor(dshSessionId)
+    expect(rows).toHaveLength(4)
+    for (let i = 0; i < 4; i += 1) {
+      const row = rows.find(item => item.childId === `acp:agy_dispatch_batch_${i + 1}`)
+      expect(row?.label).toBe(`Batch Researcher ${i + 1}`)
+      expect(row?.childConversationId).toBe(`agy-child-${acpSessionId}-${i + 1}`)
+    }
+    expect(unexpectedSubagentFrames(subject.events, since)).toEqual([])
+  }, 30_000)
+
   it('recovers a wireless creation behind a growing parent transcript backlog', async () => {
     const subject = harness()
     const dshSessionId = 'dsh-agy-poll-backlog'

@@ -48,15 +48,15 @@ export const AGY_ADAPTER_ID = 'agy'
  * no longer carries the conversationId (agy 1.5.5, measured), so the poll
  * claims it from the parent transcript's `GENERIC` creation step instead.
  *
- * The EARLY side covers agy writing that step BEFORE the wire frame reaches
- * the plugin: a dispatch's `startedAt` is when the plugin SAW the `tool_call`,
- * not when agy created the child, and concurrent dispatches land their frames
- * together so the gap grows with the batch (measured: three concurrent
- * children whose steps were dated 6s before `startedAt`, session-366e025d —
- * at 2s those creations were dropped as history and the rows stayed `pending`
- * with no child tail, no counters and no report to complete them). The WINDOW
- * side covers a slow spawn. A creation outside the gate is left for another
- * dispatch (or dropped as history) rather than risk a cross-claim.
+ * Both sides use the time the creation RESULT was emitted: `startedAt` is
+ * when the plugin saw the `tool_call`, and the creation step's `second` is
+ * its `Completed At`. Its `created_at` is when agy began creating the child —
+ * a serial batch makes that tens of seconds earlier (measured: four
+ * concurrent children at 19/16/14/11s, session-1647b29e; claiming on that
+ * date skipped the first two steps and mis-paired the last two). The EARLY
+ * side covers residual skew; the WINDOW side covers a slow spawn. A creation
+ * outside the gate is left for another dispatch (or dropped as history)
+ * rather than risk a cross-claim.
  */
 const CREATION_CLAIM_EARLY_S = 15
 const CREATION_CLAIM_WINDOW_S = 60

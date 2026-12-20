@@ -31,6 +31,9 @@
  * the wire frame reaches the plugin — concurrent children),
  * AGY_DISPATCHWIRELESSTOOOLD (the same, dated 600s before — the poll must
  * still drop it as history and leave the row pending),
+ * AGY_DISPATCHBATCH (four concurrent wireless dispatches whose creation
+ * steps started 19/16/14/11s before the shared Completed At instant — the
+ * session-1647b29e mis-pairing regression),
  * AGY_DISPATCHBACKLOG (the test delays creation while growing the parent file).
  * Under MOCK_AGY_STORE the in-turn variants also write the child's brain
  * transcript (task 2): the file appears with its first step at creation-result
@@ -63,6 +66,9 @@ const AGY_CALL_ID = 'call_agy_1'
 /** The dispatch call ids the AGY_DISPATCH scenarios open. */
 const AGY_DISPATCH_ID = 'agy_dispatch_1'
 const AGY_DISPATCH_ID_TWO = 'agy_dispatch_2'
+const AGY_BATCH_IDS = ['agy_dispatch_batch_1', 'agy_dispatch_batch_2', 'agy_dispatch_batch_3', 'agy_dispatch_batch_4']
+/** Session-1647b29e: Created At ages of the four serial creation steps. */
+const AGY_BATCH_AGES = [19, 16, 14, 11]
 const agyStepIndex = new Map()
 const agyLateAnswers = new Map()
 /** Thinking of the late step, replayed beside its content (measured agy shape). */
@@ -109,23 +115,28 @@ function agyDispatchResult(toolCallId, sessionId, suffix, wireless = false) {
  * The parent-transcript GENERIC creation step agy writes beside the wire
  * result. The poll recovers the conversationId from here when the wire frame
  * carries no content. Uses the parent step counter so indices stay ordered.
- * `ageSeconds` backdates the step: agy writes it BEFORE the wire frame reaches
- * the plugin, so a real dispatch's `startedAt` is later than the step's date.
+ * `ageSeconds` backdates the step (its created_at and `Created At` line): agy
+ * writes it BEFORE the wire frame reaches the plugin. `completedAgeSeconds`
+ * (default: the same age) backdates the content's `Completed At` line, the
+ * instant the poll's claim window keys on. `baseMs` pins both to one instant
+ * so a batch can share it (the regression must not depend on write timing).
  */
-function agyCreationStep(sessionId, childId, ageSeconds = 0) {
+function agyCreationStep(sessionId, childId, ageSeconds = 0, completedAgeSeconds = ageSeconds, baseMs = Date.now()) {
   if (AGY_STORE === undefined) return
   try {
     ensureAgyTranscript(sessionId)
     const index = (agyParentStep.get(sessionId) ?? 0) + 1
     agyParentStep.set(sessionId, index)
-    const content = `Created the following subagent:\n${JSON.stringify({
+    const created = new Date(baseMs - ageSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+    const completed = new Date(baseMs - completedAgeSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+    const content = `Created At: ${created}\nCompleted At: ${completed}\nCreated the following subagent:\n${JSON.stringify({
       conversationId: childId,
       logAbsoluteUri: `file:///mock/brain/${childId}/.system_generated/logs/transcript.jsonl`,
       workspaceUris: [],
     })}`
     const dir = join(AGY_STORE, 'brain', sessionId, '.system_generated', 'logs')
     const dated = ageSeconds > 0
-      ? { created_at: new Date(Date.now() - ageSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z') }
+      ? { created_at: created }
       : {}
     appendFileSync(join(dir, 'transcript_full.jsonl'), agyStepLine(index, 'GENERIC', 'DONE', content, 'MODEL', dated))
   } catch {
@@ -325,6 +336,23 @@ export async function agyPrompt(send, sessionId, text, cancelWait) {
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } })
   }
   if (text.includes('AGY_DISPATCH')) {
+    if (text.includes('AGY_DISPATCHBATCH')) {
+      const batchBase = Date.now()
+      for (let i = 0; i < AGY_BATCH_IDS.length; i += 1) {
+        await send(agyDispatchCall(AGY_BATCH_IDS[i], `Batch Researcher ${i + 1}`))
+      }
+      await sleep(120)
+      for (let i = 0; i < AGY_BATCH_IDS.length; i += 1) {
+        await send(agyDispatchResult(AGY_BATCH_IDS[i], sessionId, String(i + 1), true))
+      }
+      if (AGY_STORE !== undefined) {
+        for (let i = 0; i < AGY_BATCH_IDS.length; i += 1) {
+          agyCreationStep(sessionId, `agy-child-${sessionId}-${i + 1}`, AGY_BATCH_AGES[i], 0, batchBase)
+        }
+      }
+      await send(agyDispatchAck)
+      return true
+    }
     if (text.includes('AGY_DISPATCHBACKLOG')) {
       await send(agyDispatchCall(AGY_DISPATCH_ID, 'License Migrator'))
       ensureAgyTranscript(sessionId)
