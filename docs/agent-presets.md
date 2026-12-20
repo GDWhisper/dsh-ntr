@@ -45,3 +45,48 @@ which compares every cell (including both platforms) against the resolver.
 | Devin | `devin` | https://docs.devin.ai/cli | `curl -fsSL https://cli.devin.ai/install.sh \| bash` | `irm https://static.devin.ai/cli/setup.ps1 \| iex` | 官网安装文档 |
 | Mistral Vibe | `vibe` | https://mistral.ai/products/vibe | — | — | PyPI 包未确认会提供 `vibe-acp` |
 | GLM Agent | `glm` | https://github.com/stefandevo/glm-acp-agent | — | — | Registry `glm-acp-agent`（npx），无需安装 |
+| Phanthy Code | `phanthy` | https://code.phanthy.com | `npm install -g @phanthy/phanthy-codeo` | `npm install -g @phanthy/phanthy-codeo` | npm 包 `bin` = `phanthy-codeo`（shebang 需要 Bun 在 PATH） |
+
+## Phanthy Code: the PhanthyWork sidecar
+
+`phanthy-codeo acp` speaks ACP on stdio, but the upstream API only authorizes
+inference through the PhanthyWork desktop app: the app runs a `claude-sidecar`
+child exposing a localhost `/v1/messages` proxy, and the CLI's provider is
+pointed at it with `provider.phanthy.options.baseURL` inside
+`PHANTHY_CODEO_CONFIG_CONTENT`. Without it the CLI is rejected (standalone
+requests get `request_not_authorized`, or “free users cannot use the CLI” on a
+free plan).
+
+The host resolves this for any agent whose configured program name
+(`configuredProgramKey(def.command)`) is `phanthy-codeo` — the preset id alone
+is not enough, so a custom agent named `phanthy` that runs another binary is
+never touched (Windows only, `src/bridge/phanthy-sidecar.ts`):
+
+1. find the `claude-sidecar` process, list its localhost LISTENING ports, and
+   pick the one that answers `POST /v1/messages` with `401` (async `tasklist` /
+   `netstat` calls, so the host event loop is never blocked);
+2. if no proxy is listening, locate `PhanthyWork.exe` (common install paths or
+   the uninstall entry's `DisplayIcon` / `InstallLocation`) and start it
+   silently in the tray with `--autostart` (concurrent cold starts of the same
+   executable share one launch), then poll for up to 30 seconds — a teardown
+   of the starting agent cancels the wait immediately;
+3. inject the proxy `baseURL` into the child env, preserving the rest of the
+   user's `PHANTHY_CODEO_CONFIG_CONTENT` (malformed JSON is logged before it
+   is replaced).
+
+If the desktop app is not installed the agent is still launched against the
+direct endpoint, so paid plans that allow standalone CLI keep working; the
+fallback is written to the agent's stderr log. Environment variables are read
+from the host env and the agent's own `env` (settings panel) with `def.env`
+winning:
+
+- `PHANTHY_WORK_EXE` — override the desktop executable path (a missing path is
+  logged);
+- `DSH_NTR_PHANTHY_AUTOSTART=0` — never start the desktop automatically;
+- `DSH_NTR_PHANTHY_SIDECAR=0` — disable the whole discovery/injection path;
+- an explicit `provider.phanthy.options.baseURL` in the agent's
+  `PHANTHY_CODEO_CONFIG_CONTENT` is kept as-is (e.g. a paid plan pointing at
+  the direct endpoint) instead of being overwritten.
+
+The desktop app must stay running (tray is enough; closing its window does not
+quit it) for the sidecar proxy to exist.

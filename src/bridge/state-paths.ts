@@ -579,4 +579,15 @@ export const AGENT_PRESETS: AgentPreset[] = [
     defaultCommand: 'npx',
     defaultArgs: ['-y', 'glm-acp-agent'],
   },
+  {
+    id: 'phanthy',
+    name: 'Phanthy Code',
+    homepage: 'https://code.phanthy.com',
+    description: 'Phanthy Code — run as `phanthy-codeo acp` over stdio; routes through the PhanthyWork desktop sidecar (Windows; needs Bun on PATH)',
+    executables: ['phanthy-codeo'],
+    defaultCommand: 'phanthy-codeo',
+    defaultArgs: ['acp'],
+    // npm package `bin` is `phanthy-codeo`; its shebang requires Bun on PATH.
+    install: { kind: 'npm', package: '@phanthy/phanthy-codeo' },
+  },
 ]

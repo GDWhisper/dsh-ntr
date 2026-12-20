@@ -233,5 +233,13 @@ describe('AcpStore agent management', () => {
       defaultArgs: ['-y', 'glm-acp-agent'],
       description: 'GLM Agent ACP bridge — run as `npx -y glm-acp-agent` over stdio',
     })
+    expect(AGENT_PRESETS.find(p => p.id === 'phanthy')).toMatchObject({
+      name: 'Phanthy Code',
+      homepage: 'https://code.phanthy.com',
+      executables: ['phanthy-codeo'],
+      defaultCommand: 'phanthy-codeo',
+      defaultArgs: ['acp'],
+      install: { kind: 'npm', package: '@phanthy/phanthy-codeo' },
+    })
   })
 })
