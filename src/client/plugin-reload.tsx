@@ -63,7 +63,7 @@ export function PluginReloadPrompt({ acp }: { acp: AcpStore }) {
   const ui = useUi(acp)
   const state = ui.pluginReload
   const [confirm, setConfirm] = useState(false)
-  if (state === undefined) return null
+  if (state === undefined || state.unconfirmed) return null
   const reloading = state.phase === 'reloading'
   const title = state.verified
     ? acp.label(`插件已更新${state.version ? ` v${state.version}` : ''}`, `Plugin updated${state.version ? ` v${state.version}` : ''}`)

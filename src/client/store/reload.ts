@@ -16,11 +16,16 @@ export interface PluginReloadState {
   seconds?: number
   replacement?: PluginPageReplacement
   installation?: 'pending' | 'applied' | 'restart-required' | 'failed' | 'unknown'
+  /** True while a bare page replacement still waits for a matching host installation record. */
+  unconfirmed?: boolean
 }
 
 const RELOAD_INTENT_KEY = 'dsh-ntr.pending-page-reload'
 const DISMISSED_REPLACEMENT_KEY = 'dsh-ntr.dismissed-page-replacement'
 const RELOADED_REVISION_KEY = 'dsh-ntr.reloaded-page-revision'
+const OBSERVATION_WINDOW_MS = 10_000
+const OBSERVATION_RETRY_MIN_MS = 250
+const OBSERVATION_RETRY_MAX_MS = 3000
 
 interface ReloadHost {
   call<T>(endpoint: string, payload?: unknown): Promise<T>
@@ -34,6 +39,8 @@ export class PluginReloadService {
   private readonly queryTimers = new Set<ReturnType<typeof setTimeout>>()
   private disposed = false
   private lastReplacementKey?: string
+  private observationDeadline?: number
+  private observationAttempt = 0
   private readRisks?: () => string[]
   private persistDrafts?: () => void
   private reload = (): void => { window.location.reload() }
@@ -82,6 +89,8 @@ export class PluginReloadService {
     } catch (_storageUnavailable) {
       // The instance-local key still suppresses duplicate observations.
     }
+    this.observationDeadline = Date.now() + OBSERVATION_WINDOW_MS
+    this.observationAttempt = 0
     this.request(undefined, false, replacement)
   }
 
@@ -90,7 +99,7 @@ export class PluginReloadService {
     this.clearTimer()
     this.generation++
     this.host.mutate({ pluginReload: { version, verified, phase: 'checking', activities: [], complete: false, risks: [],
-      ...(replacement === undefined ? {} : { replacement, installation: 'pending' as const }) } })
+      ...(replacement === undefined ? {} : { replacement, installation: 'pending' as const, unconfirmed: true }) } })
     void this.check()
   }
 
@@ -119,12 +128,13 @@ export class PluginReloadService {
     if (this.disposed || current === undefined || current.phase === 'reloading') return
     this.clearTimer()
     const generation = ++this.generation
-    this.host.mutate({ pluginReload: { ...current, phase: 'checking', seconds: undefined } })
+    if (current.unconfirmed !== true) this.host.mutate({ pluginReload: { ...current, phase: 'checking', seconds: undefined } })
     let complete = false
     let activities: PluginReloadStatus['activities'] = []
     let verified = current.verified
     let version = current.version
     let installation = current.installation
+    let hostStatus: PluginReloadStatus | undefined
     try {
       let timeout: ReturnType<typeof setTimeout> | undefined
       try {
@@ -139,6 +149,7 @@ export class PluginReloadService {
           }),
         ])
         const status = snapshot?.[0]
+        hostStatus = status
         if (typeof status?.complete === 'boolean' && Array.isArray(status.activities)
           && status.activities.every(item => typeof item.sessionId === 'string' && typeof item.kind === 'string' && typeof item.count === 'number')) {
           complete = status.complete
@@ -163,6 +174,28 @@ export class PluginReloadService {
       complete = false
     }
     if (this.disposed || generation !== this.generation) return
+    if (current.unconfirmed === true) {
+      const evidence = current.replacement !== undefined && hostStatus?.installationTracking === true
+        && hostStatus.installation?.revision === current.replacement.revision
+      if (!evidence) {
+        if (hostStatus !== undefined && hostStatus.installationTracking !== true) {
+          this.observationDeadline = undefined
+          this.host.mutate({ pluginReload: undefined })
+          return
+        }
+        const remaining = (this.observationDeadline ?? 0) - Date.now()
+        if (remaining > 0) {
+          const delay = Math.min(OBSERVATION_RETRY_MIN_MS * 2 ** this.observationAttempt, OBSERVATION_RETRY_MAX_MS)
+          this.observationAttempt++
+          this.timer = setTimeout(() => { void this.check() }, Math.min(delay, remaining))
+          return
+        }
+        this.observationDeadline = undefined
+        this.host.mutate({ pluginReload: undefined })
+        return
+      }
+      this.observationDeadline = undefined
+    }
     let risks: string[] = []
     try {
       if (this.readRisks === undefined) complete = false
@@ -173,7 +206,8 @@ export class PluginReloadService {
     if (risks.includes('unknown')) complete = false
     const blocked = !complete || !verified || activities.length > 0 || risks.length > 0 || (typeof document !== 'undefined' && document.hidden)
     const terminal = installation === 'restart-required' || installation === 'failed' || installation === 'unknown'
-    this.host.mutate({ pluginReload: { ...current, version, verified, complete, activities, risks,
+    this.host.mutate({ pluginReload: { ...current, ...(current.unconfirmed === true ? { unconfirmed: false } : {}),
+      version, verified, complete, activities, risks,
       ...(installation === undefined ? {} : { installation }),
       phase: terminal ? 'paused' : blocked ? 'waiting' : 'countdown', seconds: blocked || terminal ? undefined : 5 } })
     if (!complete || terminal) return

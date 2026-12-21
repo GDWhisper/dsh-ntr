@@ -264,7 +264,7 @@ describe('first upgrade without an old-client reload marker', () => {
     } else await vi.advanceTimersByTimeAsync(5000)
     expect(f.reload).toHaveBeenCalledTimes(1)
     f.store.dispose()
-    const next = fixture({ complete: true, activities: [], installationTracking: false })
+    const next = fixture({ complete: true, activities: [], installation: applied })
     const host = pageHost()
     Object.defineProperty(window, '__DSH_BOOT__', { configurable: true, value: { release, entries: [{ id: 'dsh-ntr', rev: 'intermediate-artifact' }] } })
     installPluginReloadGuard(host.ctx as never, next.store)
@@ -275,12 +275,15 @@ describe('first upgrade without an old-client reload marker', () => {
     expect(next.endpoints).toEqual([])
     host.modules.manifest = { release, modules: [{ id: 'dsh-ntr', rev: 'later-artifact' }] }
     host.update({ syncing: false, failures: [] })
-    await next.store.pluginReload.check()
-    expect(next.store.getSnapshot().pluginReload).toMatchObject({ replacement: { revision: 'later-artifact' }, installation: 'unknown', phase: 'paused' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(next.store.getSnapshot().pluginReload?.unconfirmed).toBe(true)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(next.store.getSnapshot().pluginReload).toBeUndefined()
+    expect(next.reload).not.toHaveBeenCalled()
   })
 
   it('remembers a direct forced reload without relying on the confirmation button to pause first', async () => {
-    const f = fixture({ complete: true, activities: [], installationTracking: false })
+    const f = fixture({ complete: true, activities: [], installation: applied })
     installPluginReloadGuard(pageHost().ctx as never, f.store)
     await f.store.pluginReload.check()
     f.store.pluginReload.force()
@@ -291,20 +294,20 @@ describe('first upgrade without an old-client reload marker', () => {
   })
 
   it('does not acknowledge a revision when the reload call fails', async () => {
-    const f = fixture({ complete: true, activities: [], installationTracking: false })
+    const f = fixture({ complete: true, activities: [], installation: applied })
     installPluginReloadGuard(pageHost().ctx as never, f.store)
     await f.store.pluginReload.check()
     f.reload.mockImplementationOnce(() => { throw new Error('reload unavailable') })
     f.store.pluginReload.force()
     expect(f.store.getSnapshot().pluginReload?.phase).toBe('paused')
     f.store.dispose()
-    const next = fixture()
+    const next = fixture({ complete: true, activities: [], installation: applied })
     installPluginReloadGuard(pageHost().ctx as never, next.store)
     expect(next.store.getSnapshot().pluginReload?.replacement?.revision).toBe('new-artifact')
   })
 
   it('dismisses the prompt on Later and still allows an explicit reload request', async () => {
-    const f = fixture({ complete: true, activities: [], installationTracking: false })
+    const f = fixture({ complete: true, activities: [], installation: applied })
     const host = pageHost()
     installPluginReloadGuard(host.ctx as never, f.store)
     await f.store.pluginReload.check()
@@ -333,26 +336,77 @@ describe('first upgrade without an old-client reload marker', () => {
     expect(f.reload).toHaveBeenCalledTimes(1)
   })
 
-  it('does not infer installation success from frontend replacement alone', async () => {
+  it('keeps a bare replacement hidden until the host reports the matching installation', async () => {
     const f = fixture()
     installPluginReloadGuard(pageHost().ctx as never, f.store)
-    await f.store.pluginReload.check()
     render(<PluginReloadPrompt acp={f.store} />)
-    expect(f.store.getSnapshot().pluginReload).toMatchObject({ verified: false, installation: 'pending' })
-    expect(screen.getByText('插件界面已更新')).toBeDefined()
-    expect(screen.getByRole('button', { name: '强制刷新' })).toBeDefined()
-    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ verified: false, installation: 'pending', unconfirmed: true })
+    expect(screen.queryByRole('region', { name: '升级后页面刷新' })).toBeNull()
     expect(f.reload).not.toHaveBeenCalled()
     f.setStatus({ complete: true, activities: [], installation: applied })
-    await act(async () => { await f.store.pluginReload.check(); await vi.advanceTimersByTimeAsync(5000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(screen.getByText('插件已更新 v0.9.0')).toBeDefined()
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ verified: true, unconfirmed: false })
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     expect(f.reload).toHaveBeenCalledTimes(1)
   })
 
-  it('stops automatic checks when the host does not expose installation tracking', async () => {
+  it('ignores a replacement when the host cannot report installations', async () => {
     const f = fixture({ complete: true, activities: [], installationTracking: false })
     installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
+    const calls = f.endpoints.length
+    expect(calls).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(f.endpoints).toHaveLength(calls)
+    expect(f.reload).not.toHaveBeenCalled()
+  })
+
+  it('keeps an explicit reload request visible without installation tracking', async () => {
+    const f = fixture({ complete: true, activities: [], installationTracking: false })
+    f.store.pluginReload.request('0.9.0')
     await f.store.pluginReload.check()
-    expect(f.store.getSnapshot().pluginReload).toMatchObject({ verified: false, phase: 'paused', installation: 'unknown' })
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ version: '0.9.0', verified: true, phase: 'countdown' })
+    render(<PluginReloadPrompt acp={f.store} />)
+    expect(screen.getByText('插件已更新 v0.9.0')).toBeDefined()
+  })
+
+  it('lets an explicit reload request take over a hidden replacement observation', async () => {
+    const f = fixture({ complete: true, activities: [] })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    render(<PluginReloadPrompt acp={f.store} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(screen.queryByRole('region', { name: '升级后页面刷新' })).toBeNull()
+    await act(async () => { f.store.pluginReload.request('0.9.0'); await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('插件已更新 v0.9.0')).toBeDefined()
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ version: '0.9.0', verified: true })
+    expect(f.store.getSnapshot().pluginReload?.unconfirmed).toBeUndefined()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(f.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops hidden observation when the store is disposed', async () => {
+    const f = fixture({ complete: true, activities: [] })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await vi.advanceTimersByTimeAsync(250)
+    f.store.dispose()
+    const calls = f.endpoints.length
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(f.endpoints).toHaveLength(calls)
+    expect(f.reload).not.toHaveBeenCalled()
+  })
+
+  it('stops checking silently when no installation record matches the replacement', async () => {
+    const f = fixture({ complete: true, activities: [] })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    render(<PluginReloadPrompt acp={f.store} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000) })
+    expect(f.store.getSnapshot().pluginReload?.unconfirmed).toBe(true)
+    expect(screen.queryByRole('region', { name: '升级后页面刷新' })).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(f.store.getSnapshot().pluginReload).toBeUndefined()
     const calls = f.endpoints.length
     await vi.advanceTimersByTimeAsync(10000)
     expect(f.endpoints).toHaveLength(calls)
