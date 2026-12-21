@@ -27,6 +27,7 @@ import { existsSync } from 'node:fs'
 import {
   AgyTranscriptTail,
   agyChildProgress,
+  agyReportTimestampMs,
   agySystemFailureText,
   agyTranscriptPaths,
   foldAgyOpenToolSteps,
@@ -60,6 +61,27 @@ export const AGY_ADAPTER_ID = 'agy'
  */
 const CREATION_CLAIM_EARLY_S = 15
 const CREATION_CLAIM_WINDOW_S = 60
+
+/**
+ * Slack for comparing a report's embedded timestamp with `reactivatedAt`: agy
+ * stamps reports at WHOLE-SECOND precision, so a fresh report can read as up
+ * to a second earlier than the re-open that caused it.
+ */
+const REACTIVATION_REPORT_SLACK_MS = 1_000
+
+/**
+ * Highest parent step index already in the transcript. A watch created to
+ * continue a reactivated dispatch must not match the older report that closed
+ * its first run, so it ignores steps at or below this floor.
+ */
+function agyParentStepCeiling(storeRoot: string | undefined, acpSessionId: string): number | undefined {
+  if (storeRoot === undefined) return undefined
+  const path = agyTranscriptPaths(storeRoot, acpSessionId).find(candidate => existsSync(candidate))
+  if (path === undefined) return undefined
+  const probe = new AgyTranscriptTail(path)
+  probe.baseline()
+  return probe.lastStepIndex
+}
 
 /** The external capabilities the poll needs (manager closures, no import back). */
 export interface AgySubagentPollWiring {
@@ -133,6 +155,12 @@ export class AgySubagentPollService {
   arm(session: LiveSession, dispatch: BackgroundDispatch): void {
     if (lifecycleOf(session) !== 'live') return
     if (dispatch.terminal !== undefined) return
+    if (dispatch.reactivatedAt !== undefined && dispatch.reportFloorStepIndex === undefined) {
+      // Ignore everything already in the parent transcript: the report that
+      // closed the previous run (or any earlier one) is not this run's end.
+      const ceiling = agyParentStepCeiling(this.deps.storeRoot(session), session.acpSessionId)
+      if (ceiling !== undefined) dispatch.reportFloorStepIndex = ceiling
+    }
     let watch = this.watches.get(session.sessionId)
     if (watch === undefined) {
       const created: SessionWatch = {
@@ -208,8 +236,17 @@ export class AgySubagentPollService {
           // A terminal row is history: the second signal of the same finish
           // (both may land in one tick) never counts a completion twice.
           if (dispatch.terminal !== undefined) continue
+          if (dispatch.reportFloorStepIndex !== undefined && step.stepIndex <= dispatch.reportFloorStepIndex) continue
           const childId = dispatch.childConversationId
           if (childId === undefined) continue
+          if (dispatch.reactivatedAt !== undefined) {
+            // A report stamped before this re-open belongs to the previous run
+            // (the old run may have been closed by its child-DONE fallback and
+            // only then had its report appended). A fresh report always carries
+            // a newer stamp; missing/unreadable preserves fail-open matching.
+            const reportedAt = agyReportTimestampMs(step)
+            if (reportedAt !== undefined && reportedAt + REACTIVATION_REPORT_SLACK_MS < dispatch.reactivatedAt) continue
+          }
           if (isAgyChildReport(step, childId)) {
             this.deps.terminalize(session, dispatch.toolCallId, 'completed')
             continue
@@ -357,6 +394,13 @@ export class AgySubagentPollService {
     const path = agyTranscriptPaths(watch.storeRoot, childId).find(candidate => existsSync(candidate))
     if (path === undefined) return undefined
     const child: ChildWatch = { tail: new AgyTranscriptTail(path), lastStepIndex: 0 }
+    if (dispatch.reactivatedAt !== undefined) {
+      // A new run of an EXISTING child: the file already holds the previous
+      // run's steps and its DONE planner. Start at the current end so the old
+      // work is neither re-counted nor taken as this run's completion.
+      child.tail.baseline()
+      child.lastStepIndex = child.tail.lastStepIndex
+    }
     watch.children.set(dispatch.toolCallId, child)
     return child
   }

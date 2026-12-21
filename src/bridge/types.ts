@@ -468,6 +468,25 @@ export interface BackgroundDispatch {
    * child history later detail reads use. CodeBuddy dispatches never set it.
    */
   childConversationId?: string
+  /**
+   * Antigravity only: when the agent's own `send_message` (rawInput
+   * `Recipient` = this child's conversationId) re-opened a terminal dispatch.
+   * A fresh poll watch built for it baselines the child transcript and skips
+   * older parent reports instead of re-counting the previous run.
+   */
+  reactivatedAt?: number
+  /**
+   * Antigravity only: every `send_message` toolCallId already consumed for
+   * this row — a replay of any earlier opening frame must not re-open it
+   * again. Insertion-ordered and bounded by its writer.
+   */
+  reactivationCallIds?: Set<string>
+  /**
+   * Antigravity only: highest parent transcript step index present when this
+   * row was reactivated; older SYSTEM_MESSAGE reports cannot finish the new
+   * run. Recomputed on every reactivation, never persisted.
+   */
+  reportFloorStepIndex?: number
   /** Per-worker counters; only `updates` moves per chunk and none of them writes the state file. */
   counts: { updates: number; toolCalls: number; textChars: number }
   /** The status last announced through `subagents/record` (creation included). */

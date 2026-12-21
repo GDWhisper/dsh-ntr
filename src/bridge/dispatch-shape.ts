@@ -23,6 +23,10 @@ export function dispatchRecord(dispatch: BackgroundDispatch, dshSessionId: strin
     startedAt: dispatch.startedAt,
     lastActivityAt: dispatch.lastActivityAt,
     ...(dispatch.endedAt === undefined ? {} : { endedAt: dispatch.endedAt }),
+    ...(dispatch.reactivatedAt === undefined ? {} : { reactivatedAt: dispatch.reactivatedAt }),
+    ...(dispatch.reactivationCallIds === undefined || dispatch.reactivationCallIds.size === 0
+      ? {}
+      : { reactivationCallIds: [...dispatch.reactivationCallIds] }),
     ...(dispatch.error === undefined ? {} : { error: dispatch.error }),
     counts: { ...dispatch.counts },
   }

@@ -62,6 +62,17 @@ export interface SubagentRecord {
   /** When a terminal status was written; absent while pending / running. */
   endedAt?: number
   /**
+   * Antigravity only: when a native `send_message` re-opened this row for
+   * another run. Rows never re-opened carry no such field.
+   */
+  reactivatedAt?: number
+  /**
+   * Antigravity only: bounded list of already-consumed `send_message`
+   * toolCallIds for this row. Persisted so a host restart keeps the replay
+   * guard (the in-memory dispatch Set is rebuilt from it).
+   */
+  reactivationCallIds?: string[]
+  /**
    * The terminal frame's `tool_call_update.content`, VERBATIM: a string, an
    * object or an array all survive (constraint 29). Absent means the agent
    * gave no reason — the panel says so rather than guessing. The agy failure

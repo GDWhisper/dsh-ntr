@@ -65,9 +65,20 @@ export interface SubagentDetailState {
  * A terminal record is never downgraded by a stale non-terminal frame: the
  * worker already reported, and the panel must not start claiming it is
  * running again. Everything else is last-wins (frames arrive in order).
+ *
+ * The exception is a REACTIVATED row (agy's `send_message` starts another run
+ * of the same child): its reopened frame carries a newer reactivatedAt than
+ * the row it replaces, while a stale in-flight frame still carries the old
+ * value (or none).
  */
 export function isSubagentDowngrade(existing: SubagentRecord | undefined, incoming: SubagentRecord): boolean {
-  return existing !== undefined && existing.endedAt !== undefined && incoming.endedAt === undefined
+  if (existing === undefined || existing.endedAt === undefined || incoming.endedAt !== undefined) return false
+  // A REACTIVATED row (agy's `send_message` starts another run of the same
+  // child) carries a newer `reactivatedAt`; a stale running frame of the
+  // previous run carries the old value (or none) and stays refused.
+  if (incoming.reactivatedAt !== undefined
+    && (existing.reactivatedAt === undefined || incoming.reactivatedAt > existing.reactivatedAt)) return false
+  return true
 }
 
 /**

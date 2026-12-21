@@ -53,6 +53,12 @@
  * the whole story). AGY_DISPATCHTWO also scripts the SECOND child's own
  * transcript (an open tool step, then silence): the first child finishes
  * via its report while the sibling stays running.
+ * AGY_REAUDIT (after an AGY_DISPATCHREPORT run) scripts agy's own native
+ * `send_message` (rawInput Message + Recipient = the existing child id) plus
+ * the child's new steps; the test appends the parent report itself, after it
+ * has seen the reopened row count those steps: the finished row must go back
+ * to running and then complete again. AGY_REAUDITREPLAY[=<callId>] re-sends
+ * an older send_message opening frame's id instead of opening a new call.
  * MOCK_AGY_LOAD_REPLAY=1: `session/load` replays the dispatch + result frames
  * (agy's real replay shape is unmeasured; the plugin must skip the whole
  * load window fail-open).
@@ -70,6 +76,8 @@ const AGY_BATCH_IDS = ['agy_dispatch_batch_1', 'agy_dispatch_batch_2', 'agy_disp
 /** Session-1647b29e: Created At ages of the four serial creation steps. */
 const AGY_BATCH_AGES = [19, 16, 14, 11]
 const agyStepIndex = new Map()
+/** send_message toolCallIds seen per session (AGY_REAUDIT / replay). */
+const agySendIds = new Map()
 const agyLateAnswers = new Map()
 /** Thinking of the late step, replayed beside its content (measured agy shape). */
 const agyLateThoughts = new Map()
@@ -334,6 +342,49 @@ export async function agyPrompt(send, sessionId, text, cancelWait) {
   // drop the echo instead of folding its raw JSON into the answer.
   if (text.includes('AGY_ECHO')) {
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } })
+  }
+  if (text.includes('AGY_REAUDIT')) {
+    const childId = `agy-child-${sessionId}-1`
+    const recipient = text.includes('AGY_REAUDITUNKNOWN') ? 'agy-child-not-known' : childId
+    const ids = agySendIds.get(sessionId) ?? []
+    // AGY_REAUDITREPLAY re-sends the OLDEST send_message opening frame's id:
+    // the replay shape a completed turn's tool frame has on the next prompt.
+    const explicitReplayId = /AGY_REAUDITREPLAY=([\w-]+)/.exec(text)?.[1]
+    const replay = explicitReplayId !== undefined || (text.includes('AGY_REAUDITREPLAY') && ids.length > 0)
+    const toolCallId = explicitReplayId ?? (replay ? ids[0] : `agy_send_${ids.length + 1}`)
+    if (!replay) {
+      ids.push(toolCallId)
+      agySendIds.set(sessionId, ids)
+    }
+    await send({
+      sessionUpdate: 'tool_call',
+      toolCallId,
+      title: 'Run send_message',
+      name: 'send_message',
+      kind: 'other',
+      status: 'pending',
+      rawInput: { Message: 'Please re-audit the updated diff', Recipient: recipient },
+    })
+    await sleep(120)
+    await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+    if (AGY_STORE !== undefined && !replay && !text.includes('AGY_REAUDITUNKNOWN')) {
+      const childDir = join(AGY_STORE, 'brain', childId, '.system_generated', 'logs')
+      const child = (stepIndex, type, status, content, extra) => {
+        try {
+          appendFileSync(join(childDir, 'transcript.jsonl'), agyStepLine(stepIndex, type, status, content, 'MODEL', extra))
+        } catch {
+          // Best effort: a transcript write never changes the agent's answer.
+        }
+      }
+      setTimeout(() => child(4, 'GENERIC', 'RUNNING', '', { tool_calls: [{ name: 'run_command', args: { CommandLine: 'git diff' } }] }), 250)
+      setTimeout(() => child(5, 'GENERIC', 'DONE', 'diff'), 400)
+      // No report is scheduled here: the test appends it only after it has
+      // observed the reopened row count these new steps (a fixed timer could
+      // land in the same poll tick as the steps and hide them).
+      setTimeout(() => child(6, 'PLANNER_RESPONSE', 'DONE', 'Re-audit complete: no must-fix items remain.'), 600)
+    }
+    await send({ sessionUpdate: 'agent_message_chunk', messageId: 'm-agy-reaudit', content: { type: 'text', text: 'AGY-REAUDIT-ACK' } })
+    return true
   }
   if (text.includes('AGY_DISPATCH')) {
     if (text.includes('AGY_DISPATCHBATCH')) {

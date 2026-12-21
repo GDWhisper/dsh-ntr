@@ -100,6 +100,22 @@ describe('AcpStore subagent lifecycle records (the panel data layer)', () => {
     expect(recordsOf(store, 'chat-1')).toHaveLength(1)
   })
 
+  it('accepts a reopened run with a newer reactivatedAt, still refusing stale frames', async () => {
+    const { store, apply } = makeStore()
+    await apply({ type: 'subagents/record', dshSessionId: 'chat-1', record: record({ status: 'completed', endedAt: 2_000, lastActivityAt: 1_500 }) })
+    // agy's `send_message` re-opens the same row: no endedAt, a newer reactivatedAt.
+    await apply({ type: 'subagents/record', dshSessionId: 'chat-1', record: record({ status: 'running', lastActivityAt: 3_000, reactivatedAt: 3_000 }) })
+    expect(recordOf(store, 'acp:call-1')?.status).toBe('running')
+    expect(recordOf(store, 'acp:call-1')?.endedAt).toBeUndefined()
+    await apply({ type: 'subagents/record', dshSessionId: 'chat-1', record: record({ status: 'completed', endedAt: 4_000, lastActivityAt: 3_500, reactivatedAt: 3_000 }) })
+    // A stale non-terminal frame of the previous run is still refused.
+    await apply({ type: 'subagents/record', dshSessionId: 'chat-1', record: record({ status: 'running', lastActivityAt: 2_500 }) })
+    expect(recordOf(store, 'acp:call-1')?.status).toBe('completed')
+    // Even the reopened run's own earlier running frame cannot undo its completion.
+    await apply({ type: 'subagents/record', dshSessionId: 'chat-1', record: record({ status: 'running', lastActivityAt: 3_000, reactivatedAt: 3_000 }) })
+    expect(recordOf(store, 'acp:call-1')?.status).toBe('completed')
+  })
+
 })
 
 describe('AcpStore observed ACP transcripts (the ACP view tab)', () => {

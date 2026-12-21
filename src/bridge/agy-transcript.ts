@@ -291,6 +291,20 @@ export function isAgyChildReport(step: TranscriptStep, childConversationId: stri
 }
 
 /**
+ * Wall-clock instant of a parent report's `[Message] timestamp=<ISO>` envelope,
+ * in ms, or `undefined` when the step carries no readable timestamp. Used to
+ * tell a re-opened run's fresh report from an OLD run's report that was only
+ * appended after the re-open. Fail-open: no readable stamp means no verdict.
+ */
+export function agyReportTimestampMs(step: TranscriptStep): number | undefined {
+  if (step.type !== 'SYSTEM_MESSAGE') return undefined
+  const match = /(?:^|\s)timestamp=(\S+)/.exec(step.content)
+  if (match === null) return undefined
+  const at = Date.parse(match[1] ?? '')
+  return Number.isFinite(at) ? at : undefined
+}
+
+/**
  * The measured BACKGROUND-FAILURE report (session-a12ff72b): a `SYSTEM_MESSAGE`
  * with `sender=system` whose body names a child and says it `encountered an
  * error`. Measured body: `The subagent <label> (<type>) with id "<childId>"

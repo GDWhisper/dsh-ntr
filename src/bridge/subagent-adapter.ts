@@ -32,6 +32,13 @@ export interface SubagentAdapterContext {
   reportCatalog(session: LiveSession, childId: string, label: string): boolean
   /** Broadcast a failure / diagnostic notice for the session's agent. */
   broadcastNotice(session: LiveSession, level: 'info' | 'error', text: string): void
+  /**
+   * A persisted lifecycle record for one child conversation (host restart, or
+   * an in-memory dispatch row evicted by the cap). Lets an adapter rebuild its
+   * dispatch when a later `send_message` re-opens the child. Absent when no
+   * record is available (old host seam / tests).
+   */
+  recordForChild?(dshSessionId: string, childConversationId: string): SubagentRecord | undefined
 }
 
 /**

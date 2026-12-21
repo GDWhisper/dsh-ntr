@@ -113,6 +113,9 @@ export class SubagentService {
       broadcastNotice: (session, level, text) => {
         this.host.hub.broadcast({ type: 'agent/notice', agentId: session.agentId, level, text })
       },
+      recordForChild: (dshSessionId, childConversationId) => {
+        return this.records.get(dshSessionId)?.find(row => row.childConversationId === childConversationId)
+      },
     }
     // Both fact-source adapters register HERE (not in the manager): each
     // poll wiring arrives as a constructor seam so the manager only passes

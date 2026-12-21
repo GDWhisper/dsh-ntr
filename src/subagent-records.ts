@@ -53,6 +53,10 @@ export function normalizeSubagentRecord(raw: unknown): SubagentRecord | undefine
   const startedAt = finiteNumber(row.startedAt)
   if (startedAt === undefined) return undefined
   const endedAt = finiteNumber(row.endedAt)
+  const reactivatedAt = finiteNumber(row.reactivatedAt)
+  const reactivationCallIds = Array.isArray(row.reactivationCallIds)
+    ? row.reactivationCallIds.filter((value): value is string => typeof value === 'string' && value !== '').slice(-16)
+    : undefined
   const counts = row.counts !== null && typeof row.counts === 'object' && !Array.isArray(row.counts)
     ? row.counts as Record<string, unknown>
     : {}
@@ -71,6 +75,8 @@ export function normalizeSubagentRecord(raw: unknown): SubagentRecord | undefine
     startedAt,
     lastActivityAt: finiteNumber(row.lastActivityAt) ?? startedAt,
     ...(endedAt === undefined ? {} : { endedAt }),
+    ...(reactivatedAt === undefined ? {} : { reactivatedAt }),
+    ...(reactivationCallIds === undefined || reactivationCallIds.length === 0 ? {} : { reactivationCallIds }),
     // Constraint 29: the reason keeps whatever shape the agent used (a string,
     // an object, an array); the display layer folds it, this layer never does.
     ...(row.error === undefined ? {} : { error: row.error }),

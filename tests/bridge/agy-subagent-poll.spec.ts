@@ -33,10 +33,12 @@ interface PollHarness {
  * parent report under it (MOCK_AGY_STORE). The poll cadence is shortened so
  * the ceiling tests run in seconds, not minutes.
  */
-function pollHarness(options: { tuning?: BridgeTuning } = {}): PollHarness {
-  const workspace = mkdtempSync(join(tmpdir(), 'dsh-ntr-agy-poll-'))
-  const store = join(workspace, 'store')
-  const storage = join(workspace, 'agents.json')
+interface PollPaths { workspace: string; store: string; storage: string }
+
+function pollHarness(options: { tuning?: BridgeTuning; paths?: PollPaths } = {}): PollHarness {
+  const workspace = options.paths?.workspace ?? mkdtempSync(join(tmpdir(), 'dsh-ntr-agy-poll-'))
+  const store = options.paths?.store ?? join(workspace, 'store')
+  const storage = options.paths?.storage ?? join(workspace, 'agents.json')
   const hub = new EventHub()
   const events: AcpEvent[] = []
   hub.subscribe(event => { events.push(event) })
@@ -144,11 +146,28 @@ describe('Antigravity subagent transcript polling', () => {
     appendFileSync(childFile(subject, childConversationId), `${line}\n`)
   }
 
-  /** Append the parent's authoritative report frame for one child. */
-  function appendParentReport(subject: PollHarness, dshSessionId: string, childConversationId: string): void {
-    const content = `[Message] timestamp=${new Date().toISOString()} sender=${childConversationId} priority=MESSAGE_PRIORITY_HIGH content=done`
-    const line = JSON.stringify({ step_index: 99, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content })
-    appendFileSync(parentFile(subject, dshSessionId), `${line}\n`)
+  /** Append the parent's authoritative report frame for one child (next free step index). */
+  function appendParentReport(subject: PollHarness, dshSessionId: string, childConversationId: string, timestamp = new Date().toISOString()): void {
+    const file = parentFile(subject, dshSessionId)
+    let stepIndex = 99
+    try {
+      let highest = 0
+      for (const raw of readFileSync(file, 'utf-8').split('\n')) {
+        if (raw.trim() === '') continue
+        try {
+          const row = JSON.parse(raw) as { step_index?: unknown }
+          if (typeof row.step_index === 'number' && row.step_index > highest) highest = row.step_index
+        } catch {
+          // A partial trailing line is the writer mid-append.
+        }
+      }
+      stepIndex = highest + 1
+    } catch {
+      // The caller already has a parent transcript; the fallback keeps 99.
+    }
+    const content = `[Message] timestamp=${timestamp} sender=${childConversationId} priority=MESSAGE_PRIORITY_HIGH content=done`
+    const line = JSON.stringify({ step_index: stepIndex, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content })
+    appendFileSync(file, `${line}\n`)
   }
 
   it('the parent report completes the child; both signals in one tick count ONE completion', async () => {
@@ -174,6 +193,198 @@ describe('Antigravity subagent transcript polling', () => {
     await until(() => armedCount(subject) === 0)
   }, 30_000)
 
+  it('a send_message to a completed child re-opens its row and counts only the new run', async () => {
+    const subject = harness({ tuning: { agyLateOutputQuietMs: 10_000 } })
+    const dshSessionId = 'dsh-agy-poll-reaudit'
+    const since = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_DISPATCHREPORT please')
+    await until(() => recordFrames(subject.events, since).some(frame => frame.status === 'completed'))
+    const first = subject.manager.subagentsFor(dshSessionId)[0]!
+    await until(() => armedCount(subject) === 0)
+    await runTurn(subject, dshSessionId, 'AGY_REAUDIT please')
+    // Wait until the re-opened row has counted ALL new child steps, with no
+    // report in the transcript yet: a fixed timer would race the poll tick.
+    await until(() => subject.manager.subagentsFor(dshSessionId)[0]?.counts.updates === first.counts.updates + 4)
+    expect(subject.manager.subagentsFor(dshSessionId)[0]?.status).toBe('running')
+    // A report of the PREVIOUS run that only lands now (its envelope timestamp
+    // predates the re-open) must not finish the re-opened row.
+    appendParentReport(subject, dshSessionId, first.childConversationId!, new Date(first.startedAt - 60_000).toISOString())
+    await sleep(150)
+    expect(subject.manager.subagentsFor(dshSessionId)[0]?.status).toBe('running')
+    appendParentReport(subject, dshSessionId, first.childConversationId!)
+    await until(() => recordFrames(subject.events, since).filter(frame => frame.status === 'completed').length === 2)
+    const frames = recordFrames(subject.events, since)
+    // The agy-native `send_message` opens NO dispatch call: it re-opens the
+    // child's existing row through the same child conversation id.
+    expect(frames.map(frame => frame.status)).toEqual(['pending', 'running', 'completed', 'running', 'completed'])
+    const reopened = frames[3]!
+    expect(reopened.childConversationId).toBe(first.childConversationId)
+    expect(reopened.startedAt).toBe(first.startedAt)
+    expect(reopened.endedAt).toBeUndefined()
+    expect(reopened.error).toBeUndefined()
+    expect(reopened.counts.updates).toBe(first.counts.updates + 1)
+    const done = frames[4]!
+    // Baseline, not from the top: only the three new child steps counted.
+    expect(done.counts.updates).toBe(first.counts.updates + 4)
+    expect(done.counts.toolCalls).toBe(first.counts.toolCalls + 1)
+    expect(done.counts.textChars).toBeGreaterThan(first.counts.textChars)
+    expect(done.endedAt).toBeGreaterThanOrEqual(reopened.lastActivityAt)
+    expect(subject.manager.subagentsFor(dshSessionId)[0]?.status).toBe('completed')
+    expect(unexpectedSubagentFrames(subject.events, since)).toEqual([])
+    await until(() => armedCount(subject) === 0)
+  }, 30_000)
+
+  it('a send_message after a resume re-opens the child but ignores the old completion report', async () => {
+    const subject = harness({ tuning: { agyLateOutputQuietMs: 10_000 } })
+    const dshSessionId = 'dsh-agy-poll-reaudit-resume'
+    const since = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_DISPATCHREPORT please')
+    await until(() => recordFrames(subject.events, since).some(frame => frame.status === 'completed'))
+    const first = subject.manager.subagentsFor(dshSessionId)[0]!
+    releaseAll(subject)
+    // A completed row stays completed through the release (terminal rows are
+    // history); wait for the parked session state before resuming it.
+    await until(() => subject.manager.chatSessions(dshSessionId)[0]?.released === true)
+    await subject.manager.resumeChatSession(dshSessionId)
+    const resumeSince = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_REAUDIT please')
+    // The old `sender=<child>` report is still in the parent transcript: a
+    // fresh watch that re-read it would flip the row straight to completed
+    // instead of ever counting the new child steps.
+    await until(() => subject.manager.subagentsFor(dshSessionId)[0]?.counts.updates === first.counts.updates + 4)
+    await sleep(150)
+    expect(subject.manager.subagentsFor(dshSessionId)[0]?.status).toBe('running')
+    appendParentReport(subject, dshSessionId, first.childConversationId!)
+    await until(() => recordFrames(subject.events, resumeSince).some(frame => frame.status === 'completed'))
+    const frames = recordFrames(subject.events, resumeSince)
+    expect(frames.map(frame => frame.status)).toEqual(['running', 'completed'])
+    expect(frames[0]?.childConversationId).toBe(first.childConversationId)
+    expect(frames[1]?.counts.updates).toBe(first.counts.updates + 4)
+    expect(unexpectedSubagentFrames(subject.events, resumeSince)).toEqual([])
+  }, 30_000)
+
+  it('a send_message naming no known child creates no record', async () => {
+    const subject = harness({ tuning: { agyLateOutputQuietMs: 10_000 } })
+    const dshSessionId = 'dsh-agy-poll-reaudit-unknown'
+    const since = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_REAUDITUNKNOWN please')
+    await sleep(200)
+    expect(recordFrames(subject.events, since)).toEqual([])
+    expect(subject.manager.subagentsFor(dshSessionId)).toEqual([])
+    expect(armedCount(subject)).toBe(0)
+  }, 30_000)
+
+  it('a replayed send_message opening frame does not re-open the completed child again', async () => {
+    const subject = harness({ tuning: { agyLateOutputQuietMs: 10_000 } })
+    const dshSessionId = 'dsh-agy-poll-reaudit-replay'
+    const since = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_DISPATCHREPORT please')
+    await until(() => recordFrames(subject.events, since).some(frame => frame.status === 'completed'))
+    const first = subject.manager.subagentsFor(dshSessionId)[0]!
+    await runTurn(subject, dshSessionId, 'AGY_REAUDIT please')
+    await until(() => subject.manager.subagentsFor(dshSessionId)[0]?.counts.updates === first.counts.updates + 4)
+    appendParentReport(subject, dshSessionId, first.childConversationId!)
+    await until(() => recordFrames(subject.events, since).filter(frame => frame.status === 'completed').length === 2)
+    const replaySince = subject.events.length
+    // Same toolCallId again: the next prompt's replay of a completed turn's
+    // frame. It is not a new instruction to the child.
+    await runTurn(subject, dshSessionId, 'AGY_REAUDITREPLAY please')
+    await sleep(300)
+    expect(recordFrames(subject.events, replaySince)).toEqual([])
+    expect(subject.manager.subagentsFor(dshSessionId)[0]?.status).toBe('completed')
+  }, 30_000)
+
+  it('a replay of an older send_message after a resume does not re-open the child', async () => {
+    const subject = harness({ tuning: { agyLateOutputQuietMs: 10_000 } })
+    const dshSessionId = 'dsh-agy-poll-reaudit-replay-resume'
+    const since = subject.events.length
+    await runTurn(subject, dshSessionId, 'AGY_DISPATCHREPORT please')
+    await until(() => recordFrames(subject.events, since).some(frame => frame.status === 'completed'))
+    const first = subject.manager.subagentsFor(dshSessionId)[0]!
+    for (let round = 0; round < 2; round += 1) {
+      const base = subject.manager.subagentsFor(dshSessionId)[0]!.counts.updates
+      await runTurn(subject, dshSessionId, 'AGY_REAUDIT please')
+      await until(() => subject.manager.subagentsFor(dshSessionId)[0]?.counts.updates === base + 4)
+      appendParentReport(subject, dshSessionId, first.childConversationId!)
+      await until(() => recordFrames(subject.events, since).filter(frame => frame.status === 'completed').length === 2 + round)
+    }
+    releaseAll(subject)
+    await until(() => subject.manager.chatSessions(dshSessionId)[0]?.released === true)
+    await subject.manager.resumeChatSession(dshSessionId)
+    const replaySince = subject.events.length
+    // After a resume `knownToolCalls` is cleared; only the per-row consumed
+    // call ids remember both sends. The OLDER call id must not re-open the row.
+    await runTurn(subject, dshSessionId, 'AGY_REAUDITREPLAY please')
+    await sleep(300)
+    expect(recordFrames(subject.events, replaySince)).toEqual([])
+    expect(subject.manager.subagentsFor(dshSessionId)[0]?.status).toBe('completed')
+  }, 30_000)
+
+  it('a host restart restores the child row and a later send_message re-opens it', async () => {
+    const first = pollHarness({ tuning: { agyLateOutputQuietMs: 10_000 } })
+    const dshSessionId = 'dsh-agy-poll-reaudit-restart'
+    const since = first.events.length
+    await runTurn(first, dshSessionId, 'AGY_DISPATCHREPORT please')
+    await until(() => recordFrames(first.events, since).some(frame => frame.status === 'completed'))
+    const original = first.manager.subagentsFor(dshSessionId)[0]!
+    await first.manager.shutdownAll()
+    const second = pollHarness({ tuning: { agyLateOutputQuietMs: 10_000 }, paths: { workspace: first.workspace, store: first.store, storage: first.storage } })
+    cleanups.push(async () => {
+      await first.manager.shutdownAll()
+      await second.manager.shutdownAll()
+      rmSync(first.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    })
+    // A host restart keeps the persisted record but loses the in-memory
+    // dispatch map: only the record's childConversationId links the later
+    // send_message to the row.
+    expect(second.manager.subagentsFor(dshSessionId)[0]).toMatchObject({
+      status: 'completed',
+      childConversationId: original.childConversationId,
+    })
+    await second.manager.resumeChatSession(dshSessionId)
+    const resumeSince = second.events.length
+    await runTurn(second, dshSessionId, 'AGY_REAUDIT please')
+    await until(() => recordFrames(second.events, resumeSince).some(frame => frame.status === 'running'))
+    const reopened = recordFrames(second.events, resumeSince).find(frame => frame.status === 'running')!
+    expect(reopened.childConversationId).toBe(original.childConversationId)
+    await until(() => second.manager.subagentsFor(dshSessionId)[0]?.counts.updates === original.counts.updates + 4)
+    appendParentReport(second, dshSessionId, original.childConversationId!)
+    await until(() => recordFrames(second.events, resumeSince).some(frame => frame.status === 'completed'))
+    expect(unexpectedSubagentFrames(second.events, resumeSince)).toEqual([])
+  }, 30_000)
+  it('a host restart keeps the persisted send_message replay guard', async () => {
+    const first = pollHarness({ tuning: { agyLateOutputQuietMs: 10_000 } })
+    const dshSessionId = 'dsh-agy-poll-reaudit-restart-replay'
+    const since = first.events.length
+    await runTurn(first, dshSessionId, 'AGY_DISPATCHREPORT please')
+    await until(() => recordFrames(first.events, since).some(frame => frame.status === 'completed'))
+    const original = first.manager.subagentsFor(dshSessionId)[0]!
+    await runTurn(first, dshSessionId, 'AGY_REAUDIT please')
+    await until(() => first.manager.subagentsFor(dshSessionId)[0]?.counts.updates === original.counts.updates + 4)
+    appendParentReport(first, dshSessionId, original.childConversationId!)
+    await until(() => recordFrames(first.events, since).filter(frame => frame.status === 'completed').length === 2)
+    expect(first.manager.subagentsFor(dshSessionId)[0]?.reactivationCallIds).toEqual(['agy_send_1'])
+    await first.manager.shutdownAll()
+    const second = pollHarness({
+      tuning: { agyLateOutputQuietMs: 10_000 },
+      paths: { workspace: first.workspace, store: first.store, storage: first.storage },
+    })
+    cleanups.push(async () => {
+      await first.manager.shutdownAll()
+      await second.manager.shutdownAll()
+      rmSync(first.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    })
+    expect(second.manager.subagentsFor(dshSessionId)[0]?.reactivationCallIds).toEqual(['agy_send_1'])
+    await second.manager.resumeChatSession(dshSessionId)
+    const replaySince = second.events.length
+    // Same opening frame id that re-opened it last time. The restarted host's
+    // knownToolCalls is fresh (empty): only the persisted consumed-id list
+    // seeded back into the rebuilt dispatch can block this replay.
+    await runTurn(second, dshSessionId, 'AGY_REAUDITREPLAY=agy_send_1 please')
+    await sleep(300)
+    expect(recordFrames(second.events, replaySince)).toEqual([])
+    expect(second.manager.subagentsFor(dshSessionId)[0]?.status).toBe('completed')
+  }, 30_000)
   it('the child DONE fallback completes when the parent report never lands', async () => {
     // A short quiet window keeps the gate observable: the DONE planner is the
     // newest step, so the fallback fires — but only AFTER the window, never

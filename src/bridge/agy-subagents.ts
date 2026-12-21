@@ -41,6 +41,9 @@ import type { BackgroundDispatch } from './types.ts'
 /** The dispatch title measured on the agy wire (the `invoke_subagent` tool). */
 const AGY_DISPATCH_TITLE = 'Run invoke_subagent'
 
+/** Bound on the consumed `send_message` call ids kept per re-activated row. */
+const MAX_AGY_REACTIVATION_CALLS = 16
+
 /**
  * The structured input of an Antigravity `invoke_subagent` dispatch, or
  * `undefined` when the frame is not one. Recognition reads title / rawInput
@@ -74,6 +77,22 @@ export function agyDispatchLabel(update: Record<string, unknown>): SubagentFactL
   }
 }
 
+/**
+ * The existing child conversation an Antigravity `send_message` tool call
+ * targets (`rawInput.Recipient`), or `undefined` for any other frame.
+ *
+ * `send_message` is agy's OWN subagent tool (params `Message` + `Recipient`),
+ * not the plugin's `dsh-acp-subagents` `send_message` (`agent` + `message`).
+ * It is the one wire fact that starts another run of a child that already has
+ * a row: no new `invoke_subagent` frame is sent.
+ */
+export function agySendMessageRecipient(update: Record<string, unknown>): string | undefined {
+  const input = rawInputObjectOf(update)
+  if (input === undefined) return undefined
+  if (nonEmptyStringOf(input.Message) === undefined) return undefined
+  return nonEmptyStringOf(input.Recipient)
+}
+
 /** What the tracker needs from its owning service, injected. */
 export interface AgySubagentHost {
   /** Record rows; announce / persist only on state transitions (shared rule). */
@@ -85,6 +104,8 @@ export interface AgySubagentHost {
    * no poll wiring was provided; the wire states still work without it.
    */
   poll?(session: LiveSession, dispatch: BackgroundDispatch): void
+  /** Persisted record lookup for a restored child (host restart / evicted row). */
+  recordForChild?(dshSessionId: string, childConversationId: string): SubagentRecord | undefined
 }
 
 function nonEmpty(value: unknown): string | undefined {
@@ -100,6 +121,42 @@ function nonEmpty(value: unknown): string | undefined {
 export function agyDispatchStatus(dispatch: BackgroundDispatch): SubagentStatus {
   if (dispatch.terminal !== undefined) return dispatch.terminal
   return dispatch.childConversationId === undefined ? 'pending' : 'running'
+}
+
+/**
+ * Rebuild an agy dispatch row from its persisted record. A host restart drops
+ * the in-memory fact map (and the cap may evict a terminal row), while the
+ * record keeps childConversationId and the lifecycle; a later native
+ * `send_message` names the same child and must still find the row to re-open.
+ */
+export function agyDispatchFromRecord(record: SubagentRecord): BackgroundDispatch {
+  const terminal = record.status === 'completed' || record.status === 'failed'
+    || record.status === 'cancelled' || record.status === 'unknown'
+    ? record.status
+    : undefined
+  return {
+    toolCallId: record.toolCallId,
+    status: '',
+    completed: false,
+    detached: true,
+    sawWorkerUpdate: false,
+    catalogLabel: record.label,
+    catalogLabelIdentified: true,
+    catalogReported: true,
+    startedAt: record.startedAt,
+    lastActivityAt: record.lastActivityAt,
+    ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
+    ...(terminal === undefined ? {} : { terminal }),
+    ...(record.error === undefined ? {} : { error: record.error }),
+    ...(record.type === undefined ? {} : { subagentType: record.type }),
+    ...(record.childConversationId === undefined ? {} : { childConversationId: record.childConversationId }),
+    ...(record.reactivatedAt === undefined ? {} : { reactivatedAt: record.reactivatedAt }),
+    ...(record.reactivationCallIds === undefined
+      ? {}
+      : { reactivationCallIds: new Set(record.reactivationCallIds) }),
+    counts: { ...record.counts },
+    reportedStatus: record.status,
+  }
 }
 
 export class AgySubagentTracker {
@@ -142,6 +199,21 @@ export class AgySubagentTracker {
       // Idempotent: a later frame retries a child tail whose file appeared.
       this.host.poll?.(session, known)
       return
+    }
+    // agy's native `send_message` re-enters an existing child conversation
+    // and sends no new invoke_subagent frame; without this the finished row
+    // would stay `completed` through a whole re-review. Only the call's own
+    // opening frame qualifies (restated rawInput on updates carries no timing
+    // evidence), and only a recipient that names a known child: a stray
+    // send_message creates nothing.
+    if (kind === 'tool_call') {
+      const recipient = agySendMessageRecipient(raw)
+      if (recipient !== undefined) {
+        if (session.knownToolCalls?.has(toolCallId) !== true) {
+          this.reactivateChild(session, dispatches, recipient, toolCallId, now)
+        }
+        return
+      }
     }
     // Creation only on the dispatch's own opening frame: a stray update with
     // no known id is no evidence a dispatch began (fail-open, transcript-only).
@@ -186,6 +258,69 @@ export class AgySubagentTracker {
    */
   refresh(session: LiveSession, dispatch: BackgroundDispatch): void {
     this.sync(session, dispatch)
+  }
+
+  /**
+   * One `send_message` addressed to an existing child starts its next run. A
+   * terminal row (completed / failed / cancelled / unknown) is the common
+   * case: it goes back to `running` and the poll re-arms with a fresh,
+   * baselined tail. A still-live row only records the activity (its watch is
+   * already armed).
+   */
+  private reactivate(session: LiveSession, dispatch: BackgroundDispatch, toolCallId: string, now: number): void {
+    const consumed = dispatch.reactivationCallIds ??= new Set<string>()
+    if (consumed.has(toolCallId)) return
+    consumed.add(toolCallId)
+    while (consumed.size > MAX_AGY_REACTIVATION_CALLS) {
+      const oldest = consumed.values().next().value
+      if (oldest === undefined) break
+      consumed.delete(oldest)
+    }
+    if (dispatch.terminal !== undefined) {
+      dispatch.terminal = undefined
+      dispatch.endedAt = undefined
+      dispatch.error = undefined
+      dispatch.reactivatedAt = now
+      dispatch.reportFloorStepIndex = undefined
+      dispatch.openWorkerToolCalls?.clear()
+      // A cancel this turn must end the re-opened run like a fresh dispatch.
+      session.turnController?.noteTurnDispatch(dispatch.toolCallId)
+    }
+    dispatch.lastActivityAt = now
+    dispatch.counts.updates += 1
+    this.sync(session, dispatch)
+    this.host.poll?.(session, dispatch)
+  }
+
+  /**
+   * Resolve the row a native `send_message` names and hand it to
+   * {@link reactivate}. The in-memory dispatch map is the first source; after
+   * a host restart (or a cap eviction) the persisted lifecycle record still
+   * carries the child id and is rebuilt into a dispatch row here.
+   */
+  private reactivateChild(
+    session: LiveSession,
+    dispatches: Map<string, BackgroundDispatch>,
+    recipient: string,
+    toolCallId: string,
+    now: number,
+  ): void {
+    for (const dispatch of dispatches.values()) {
+      if (dispatch.childConversationId !== recipient) continue
+      this.reactivate(session, dispatch, toolCallId, now)
+      return
+    }
+    const record = session.dshSessionId === undefined
+      ? undefined
+      : this.host.recordForChild?.(session.dshSessionId, recipient)
+    if (record === undefined) return
+    const dispatch = agyDispatchFromRecord(record)
+    dispatches.set(dispatch.toolCallId, dispatch)
+    pruneSessionDispatches(dispatches)
+    // At full cap with no terminal row the just-rebuilt row would be evicted:
+    // never reactivate an object that is no longer the map's entry.
+    if (dispatches.get(dispatch.toolCallId) !== dispatch) return
+    this.reactivate(session, dispatch, toolCallId, now)
   }
 
   /**
@@ -259,6 +394,9 @@ export function createAgySubagentAdapter(options: AgySubagentAdapterOptions): Su
     noteRecords: (records, opts) => { options.ctx.noteRecords(records, opts) },
     reportCatalog: (session, childId, label) => options.ctx.reportCatalog(session, childId, label),
     ...(options.poll === undefined ? {} : { poll: (session, dispatch) => { poll?.arm(session, dispatch) } }),
+    ...(options.ctx.recordForChild === undefined ? {} : {
+      recordForChild: (dshSessionId, childConversationId) => options.ctx.recordForChild?.(dshSessionId, childConversationId),
+    }),
   })
   if (options.poll !== undefined) {
     const pollWiring = options.poll
