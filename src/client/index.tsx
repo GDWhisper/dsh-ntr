@@ -253,9 +253,10 @@ export function apply(ctx: Context): void {
   }
 
   const store = new AcpStore(call, label); store.start()
-  installPluginReloadGuard(ctx, store)
-  // The quota cadence outlives components but not the bundle; a hot reload must not leave two pollers.
+  // The quota cadence outlives components but not the bundle; register teardown
+  // before optional guards so a failure there cannot leak the store or stream.
   ctx.effect(() => () => { store.dispose() }, 'dsh-ntr: agy usage cadence')
+  installPluginReloadGuard(ctx, store)
 
   // The sidebar session menu's release row. Self-gated to conversations with a
   // live ACP session, so a host without the shared menu (or a native

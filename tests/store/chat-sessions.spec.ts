@@ -651,3 +651,60 @@ describe('AcpStore session release gesture', () => {
     expect(store.getSnapshot().sessions[0]?.released).toBe(true)
   })
 })
+
+describe('AcpStore chat-list failure semantics', () => {
+  it('preserves existing chatSessions on transient errors and clears only when the endpoint is missing', async () => {
+    let mode: 'ok' | 'transient' | 'missing' | 'unsupported' = 'ok'
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint !== 'session/chat-list') return { ok: true, value: {} }
+      if (mode === 'ok') {
+        return { ok: true, value: { sessions: [{ agentId: 'pi', sessionId: 'acp-1' }], acpMode: true } }
+      }
+      if (mode === 'transient') {
+        return { ok: false, error: { code: 'internal', message: 'reloading' } }
+      }
+      return { ok: false, error: { code: mode === 'missing' ? 'unknown_endpoint' : 'unsupported', message: 'absent' } }
+    }, zh => zh)
+
+    await store.loadChatSessions('chat-1')
+    expect(store.getSnapshot().chatSessions).toEqual([{ agentId: 'pi', sessionId: 'acp-1' }])
+    expect(store.getSnapshot().chatSessionsFor).toBe('chat-1')
+
+    mode = 'transient'
+    await store.loadChatSessions('chat-1', { settleVerdict: true })
+    expect(store.getSnapshot().chatSessions).toEqual([{ agentId: 'pi', sessionId: 'acp-1' }])
+    expect(store.getSnapshot().chatSessionsFor).toBe('chat-1')
+    expect(store.getSnapshot().acpMode['chat-1']).toBe(true)
+
+    // A transient failure for another session must not reassign chat-1's rows or lock out a retry.
+    await store.loadChatSessions('chat-2', { settleVerdict: true })
+    expect(store.getSnapshot().chatSessionsFor).toBe('chat-1')
+    expect(store.getSnapshot().chatSessions).toEqual([{ agentId: 'pi', sessionId: 'acp-1' }])
+    expect(store.hasAcpModeVerdict('chat-2')).toBe(false)
+
+    // A rejected transport promise without an error code preserves existing rows too.
+    const throwingStore = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint !== 'session/chat-list') return { ok: true, value: {} }
+      if (mode === 'ok') return { ok: true, value: { sessions: [{ agentId: 'pi', sessionId: 'acp-1' }] } }
+      throw new Error('network down')
+    }, zh => zh)
+    mode = 'ok'
+    await throwingStore.loadChatSessions('chat-1')
+    mode = 'transient'
+    await throwingStore.loadChatSessions('chat-1')
+    expect(throwingStore.getSnapshot().chatSessions).toEqual([{ agentId: 'pi', sessionId: 'acp-1' }])
+
+    // Older hosts without the endpoint still clear to empty.
+    mode = 'missing'
+    await store.loadChatSessions('chat-1')
+    expect(store.getSnapshot().chatSessions).toEqual([])
+    expect(store.getSnapshot().chatSessionsFor).toBe('chat-1')
+
+    mode = 'ok'
+    await store.loadChatSessions('chat-1')
+    expect(store.getSnapshot().chatSessions).toEqual([{ agentId: 'pi', sessionId: 'acp-1' }])
+    mode = 'unsupported'
+    await store.loadChatSessions('chat-1')
+    expect(store.getSnapshot().chatSessions).toEqual([])
+  })
+})

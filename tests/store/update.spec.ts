@@ -202,4 +202,25 @@ describe('AcpStore plugin updates', () => {
     // An older host is a normal deployment, not an error to flash.
     expect(store.getSnapshot().notice).toBeUndefined()
   })
+
+  it.each(['bad_payload', 'unknown_endpoint', 'unsupported'] as const)(
+    'clears reload intent without prompting when apply fails before install (%s)',
+    async code => {
+      const store = new AcpStore(async (_channel, endpoint) => {
+        if (endpoint === 'plugin/update-check') {
+          return { ok: true, value: { status: 'available', current: '0.2.1', installed: '0.2.1', latest: '9.9.9' } }
+        }
+        return { ok: false, error: { code, message: 'rejected before install' } }
+      }, zh => zh)
+      const clearSpy = vi.spyOn(store.pluginReload, 'clearPrepared')
+      const reqSpy = vi.spyOn(store.pluginReload, 'request')
+
+      await store.checkPluginUpdate()
+      expect(await store.applyPluginUpdate('9.9.9')).toBeUndefined()
+      expect(clearSpy).toHaveBeenCalledTimes(1)
+      expect(reqSpy).not.toHaveBeenCalled()
+      expect(store.getSnapshot().pluginUpdate).toMatchObject({ status: 'failed', current: '0.2.1', installed: '0.2.1' })
+      expect(store.getSnapshot().notice).toBeUndefined()
+    },
+  )
 })

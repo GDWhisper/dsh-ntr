@@ -477,6 +477,209 @@ describe('first upgrade without an old-client reload marker', () => {
     host.update({ syncing: false, failures: [] })
     expect(f.store.getSnapshot().pluginReload).toBeUndefined()
   })
+
+  it('isolates throwing modules state/manifest and keeps subscription cleanup armed', async () => {
+    const f = fixture()
+    const listeners = new Set<() => void>()
+    const brokenManifest = {
+      get manifest() { throw new Error('manifest exploded') },
+      entries: { state: {
+        getSnapshot: () => ({ syncing: false, failures: [] }),
+        subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      } },
+    }
+    const ctx = {
+      get: (name: string) => name === 'modules' ? brokenManifest : {
+        list: { getSnapshot: () => ({ byId: {} }) },
+        retainInfo: () => ({ getSnapshot: () => ({ retainedBy: {} }) }),
+      },
+      effect: (setup: () => (() => void) | undefined) => { const dispose = setup(); if (dispose) disposers.push(dispose) },
+    }
+    expect(() => installPluginReloadGuard(ctx as never, f.store)).not.toThrow()
+    expect(listeners.size).toBe(1)
+    for (const dispose of disposers.splice(0)) dispose()
+    expect(listeners.size).toBe(0)
+
+    const throwingSnapshot = {
+      get: (name: string) => name === 'modules' ? {
+        manifest,
+        entries: { state: {
+          getSnapshot: () => { throw new Error('snapshot exploded') },
+          subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+        } },
+      } : {
+        list: { getSnapshot: () => ({ byId: {} }) },
+        retainInfo: () => ({ getSnapshot: () => ({ retainedBy: {} }) }),
+      },
+      effect: (setup: () => (() => void) | undefined) => { const dispose = setup(); if (dispose) disposers.push(dispose) },
+    }
+    expect(() => installPluginReloadGuard(throwingSnapshot as never, f.store)).not.toThrow()
+    expect(listeners.size).toBe(1)
+    for (const dispose of disposers.splice(0)) dispose()
+    expect(listeners.size).toBe(0)
+    await start(f.store)
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('countdown')
+  })
+
+  it('acknowledges manifest and host revisions after a regular applied update reload', async () => {
+    const f = fixture({ complete: true, activities: [], installation: applied })
+    const host = pageHost({ syncing: true, failures: [] })
+    installPluginReloadGuard(host.ctx as never, f.store)
+    await f.store.applyPluginUpdate('0.9.0')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.reload).toHaveBeenCalledTimes(1)
+    f.store.dispose()
+
+    const next = fixture({ complete: true, activities: [], installation: applied })
+    installPluginReloadGuard(pageHost().ctx as never, next.store)
+    expect(next.store.getSnapshot().pluginReload).toBeUndefined()
+  })
+
+  it('stores dismissed keys and reloaded revisions as bounded sets while reading legacy scalar values', async () => {
+    const legacyKey = JSON.stringify(['old-artifact', 'new-artifact'])
+    sessionStorage.setItem('dsh-ntr.dismissed-page-replacement', legacyKey)
+    const legacyDismissed = fixture({ complete: true, activities: [], installation: applied })
+    installPluginReloadGuard(pageHost().ctx as never, legacyDismissed.store)
+    expect(legacyDismissed.store.getSnapshot().pluginReload).toBeUndefined()
+    legacyDismissed.store.dispose()
+    sessionStorage.clear()
+
+    sessionStorage.setItem('dsh-ntr.reloaded-page-revision', 'new-artifact')
+    const legacy = fixture({ complete: true, activities: [], installation: applied })
+    installPluginReloadGuard(pageHost().ctx as never, legacy.store)
+    expect(legacy.store.getSnapshot().pluginReload).toBeUndefined()
+    legacy.store.dispose()
+    sessionStorage.clear()
+
+    for (let i = 1; i <= 18; i++) {
+      const rev = `rev-${i}`
+      const fi = fixture({ complete: true, activities: [], installation: { ...applied, revision: rev } })
+      const hi = pageHost()
+      hi.modules.manifest = { release, modules: [{ id: 'dsh-ntr', rev }] }
+      installPluginReloadGuard(hi.ctx as never, fi.store)
+      await fi.store.pluginReload.check()
+      fi.store.pluginReload.force()
+      fi.store.dispose()
+    }
+    const stored = JSON.parse(sessionStorage.getItem('dsh-ntr.reloaded-page-revision') ?? '{}') as { v: number; ids: string[] }
+    expect(stored.v).toBe(1)
+    expect(stored.ids).toHaveLength(16)
+    expect(stored.ids[0]).toBe('rev-3')
+    expect(stored.ids[15]).toBe('rev-18')
+
+    // Suppressed entries survive a stale boot graph.
+    const check18 = fixture({ complete: true, activities: [], installation: { ...applied, revision: 'rev-18' } })
+    const hc18 = pageHost()
+    hc18.modules.manifest = { release, modules: [{ id: 'dsh-ntr', rev: 'rev-18' }] }
+    installPluginReloadGuard(hc18.ctx as never, check18.store)
+    expect(check18.store.getSnapshot().pluginReload).toBeUndefined()
+    check18.store.dispose()
+  })
+
+  it('recovers from a cancelled reload after timeout, rolls back only newly added revisions, and commits on pagehide', async () => {
+    const readIds = (): string[] => (JSON.parse(sessionStorage.getItem('dsh-ntr.reloaded-page-revision') ?? '{"ids":[]}') as { ids: string[] }).ids
+    sessionStorage.setItem('dsh-ntr.reloaded-page-revision', JSON.stringify({ v: 1, ids: ['earlier-rev'] }))
+    const f = fixture({ complete: true, activities: [], installation: applied })
+    installPluginReloadGuard(pageHost().ctx as never, f.store)
+    await f.store.pluginReload.check()
+    f.store.pluginReload.force()
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('reloading')
+    expect(readIds()).toEqual(['earlier-rev', 'new-artifact'])
+    f.store.pluginReload.pause()
+    f.store.pluginReload.dismiss()
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('reloading')
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('paused')
+    expect(readIds()).toEqual(['earlier-rev'])
+
+    // A late pagehide (user eventually confirmed beforeunload) re-records the revision.
+    window.dispatchEvent(new Event('pagehide'))
+    expect(readIds()).toEqual(['earlier-rev', 'new-artifact'])
+    f.store.dispose()
+
+    // A new request clears any lingering pagehide listener from a previous timeout.
+    sessionStorage.clear()
+    const fStale = fixture({ complete: true, activities: [], installation: applied })
+    installPluginReloadGuard(pageHost().ctx as never, fStale.store)
+    await fStale.store.pluginReload.check()
+    fStale.store.pluginReload.force()
+    await vi.advanceTimersByTimeAsync(15_000)
+    fStale.store.pluginReload.request('0.9.1', false)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(readIds()).toEqual([])
+    fStale.store.dispose()
+
+    // Direct pagehide before timeout cancels recovery and preserves reloading state.
+    const f2 = fixture({ complete: true, activities: [], installation: { ...applied, revision: 'rev-2' } })
+    const h2 = pageHost()
+    h2.modules.manifest = { release, modules: [{ id: 'dsh-ntr', rev: 'rev-2' }] }
+    installPluginReloadGuard(h2.ctx as never, f2.store)
+    await f2.store.pluginReload.check()
+    f2.store.pluginReload.force()
+    window.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(f2.store.getSnapshot().pluginReload?.phase).toBe('reloading')
+    expect(readIds()).toContain('rev-2')
+  })
+
+  it('does not acknowledge manifest revisions for unverified regular reloads or stale host revisions', async () => {
+    const f = fixture({ complete: true, activities: [], installation: applied })
+    const host = pageHost({ syncing: true, failures: [] })
+    installPluginReloadGuard(host.ctx as never, f.store)
+    f.setVersion('0.8.3')
+    f.store.pluginReload.request('0.9.0', false)
+    await f.store.pluginReload.check()
+    f.setStatus({ complete: true, activities: [] })
+    await f.store.pluginReload.check()
+    f.store.pluginReload.force()
+    expect(sessionStorage.getItem('dsh-ntr.reloaded-page-revision')).toBeNull()
+  })
+
+  it('pauses polling while document is hidden and resumes on visibilitychange', async () => {
+    const f = fixture({ complete: true, activities: [{ sessionId: 'other', kind: 'job', count: 1 }] })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    try {
+      await start(f.store)
+      expect(f.store.getSnapshot().pluginReload?.phase).toBe('waiting')
+      const before = f.endpoints.filter(e => e === 'plugin/reload-status').length
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(f.endpoints.filter(e => e === 'plugin/reload-status')).toHaveLength(before)
+
+      f.setStatus({ complete: true, activities: [] })
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(f.endpoints.filter(e => e === 'plugin/reload-status').length).toBeGreaterThan(before)
+      expect(f.store.getSnapshot().pluginReload?.phase).toBe('countdown')
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+    }
+  })
+
+  it('backs off and pauses unverified waits instead of polling forever', async () => {
+    const f = fixture()
+    f.setVersion('0.8.3')
+    await start(f.store)
+    expect(f.store.getSnapshot().pluginReload).toMatchObject({ verified: false, phase: 'waiting' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('paused')
+    const afterPause = f.endpoints.filter(e => e === 'plugin/reload-status').length
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(f.endpoints.filter(e => e === 'plugin/reload-status')).toHaveLength(afterPause)
+    expect(sessionStorage.getItem('dsh-ntr.dismissed-page-replacement')).toBeNull()
+  })
+
+  it('stops polling verified waits after the maximum wait cap without dismissing the prompt', async () => {
+    const f = fixture({ complete: true, activities: [{ sessionId: 'other', kind: 'job', count: 1 }] })
+    await start(f.store)
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('waiting')
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('paused')
+    const afterPause = f.endpoints.filter(e => e === 'plugin/reload-status').length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.endpoints.filter(e => e === 'plugin/reload-status')).toHaveLength(afterPause)
+  })
 })
 
 describe('host installation completion observer', () => {
@@ -533,6 +736,56 @@ describe('host installation completion observer', () => {
     host.emit(settled)
     expect(host.read()?.application).toBe('unknown')
   })
+
+  it('refreshes a lagging or missing revision within the settle grace window and latches once updated', () => {
+    let rev: string | undefined = 'old-artifact'
+    let now = 1_000
+    let listener: ((operation: unknown) => void) | undefined
+    const ctx = {
+      get: () => ({ graph: () => ({ entries: rev === undefined ? [] : [{ id: 'dsh-ntr', rev }] }) }),
+      on: (_name: string, callback: (operation: unknown) => void) => { listener = callback; return () => { listener = undefined } },
+      effect: (setup: () => (() => void) | undefined) => { const dispose = setup(); if (dispose) disposers.push(dispose) },
+    }
+    const read = installPluginReloadObserver(ctx as never, () => now)
+    listener?.({ ...settled, phase: 'started' })
+    listener?.(settled)
+    expect(read()?.revision).toBe('old-artifact')
+    rev = 'new-artifact'
+    now += 500
+    expect(read()?.revision).toBe('new-artifact')
+    // Once updated past startedRevision, a later HMR rebuild must not inherit this installation.
+    rev = 'later-dev-rebuild'
+    now += 500
+    expect(read()?.revision).toBe('new-artifact')
+
+    // A second install missing `started` must not reuse the prior install's startedRevision.
+    rev = 'rev-1'
+    listener?.({ ...settled, id: 'install-1b', phase: 'started' })
+    rev = 'rev-2'
+    listener?.({ ...settled, id: 'install-2' })
+    expect(read()?.revision).toBe('rev-2')
+    rev = 'rev-2-updated'
+    now += 500
+    expect(read()?.revision).toBe('rev-2-updated')
+
+    // Missing started event + lagging applied revision expires after the grace window.
+    rev = 'old-2'
+    const read2 = installPluginReloadObserver(ctx as never, () => now)
+    listener?.({ ...settled, id: 'install-2b' })
+    expect(read2()?.revision).toBe('old-2')
+    now += 16_000
+    rev = 'too-late-rev'
+    expect(read2()?.revision).toBe('old-2')
+
+    // Missing revision at settle recovers once graph() populates inside the grace window.
+    rev = undefined
+    const read3 = installPluginReloadObserver(ctx as never, () => now)
+    listener?.({ ...settled, id: 'install-3', phase: 'unknown' })
+    expect(read3()?.revision).toBeUndefined()
+    rev = 'recovered-rev'
+    now += 1_000
+    expect(read3()?.revision).toBe('recovered-rev')
+  })
 })
 
 describe('page reload loss guards', () => {
@@ -559,6 +812,32 @@ describe('page reload loss guards', () => {
     screen.getByRole('button', { name: '稍后' }).focus()
     await start(f.store)
     expect(f.store.getSnapshot().pluginReload?.risks).toEqual(expect.arrayContaining(['editing', 'dialog', 'focus']))
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('waiting')
+  })
+
+  it('ignores non-text, hidden, disabled, and readonly inputs while keeping contenteditable editing checks', async () => {
+    const f = fixture()
+    installPluginReloadGuard(pageHost() as never, f.store)
+    render(<>
+      <input type="hidden" defaultValue="csrf-token" />
+      <input type="button" defaultValue="Click" />
+      <input type="submit" defaultValue="Send" />
+      <input type="reset" defaultValue="Reset" />
+      <input type="range" defaultValue="50" />
+      <input type="color" defaultValue="#ff0000" />
+      <input type="HIDDEN" defaultValue="normalized-hidden" />
+      <input type="text" readOnly defaultValue="prefilled" />
+      <input type="text" disabled defaultValue="disabled" />
+      <textarea readOnly defaultValue="readonly text" />
+    </>)
+    await start(f.store)
+    expect(f.store.getSnapshot().pluginReload?.risks).toEqual([])
+    expect(f.store.getSnapshot().pluginReload?.phase).toBe('countdown')
+
+    cleanup()
+    render(<div contentEditable="TRUE" suppressContentEditableWarning>未保存草稿</div>)
+    await start(f.store)
+    expect(f.store.getSnapshot().pluginReload?.risks).toEqual(['editing'])
     expect(f.store.getSnapshot().pluginReload?.phase).toBe('waiting')
   })
 

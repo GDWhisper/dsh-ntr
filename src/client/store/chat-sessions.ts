@@ -251,11 +251,14 @@ export class ChatSessionsService {
       if (acpMode === undefined && settle) {
         this.host.verdicts.markUnsettled(dshSessionId)
       }
-    } catch {
-      // A host without this surface (older build) has nothing to show; the
-      // control simply renders nothing rather than an error nobody can act on.
+    } catch (error) {
       if (read.dropped) return
-      this.host.mutate({ chatSessions: [], chatSessionsFor: dshSessionId })
+      const code = (error as { code?: unknown } | null)?.code
+      if (code === 'unknown_endpoint' || code === 'unsupported') {
+        // A host without this surface (older build) has nothing to show; the
+        // control simply renders nothing rather than an error nobody can act on.
+        this.host.mutate({ chatSessions: [], chatSessionsFor: dshSessionId })
+      }
       if (settle) {
         this.host.verdicts.markUnsettled(dshSessionId)
       }

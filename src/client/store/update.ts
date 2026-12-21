@@ -142,6 +142,18 @@ export class UpdateService {
       return pluginUpdate
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      const code = (error as { code?: unknown } | null)?.code
+      // Pre-install rejections never began modifying the bundle, so do not
+      // leave a stale reload intent armed for the next ten minutes.
+      if (code === 'bad_payload' || code === 'unknown_endpoint' || code === 'unsupported') {
+        this.host.clearReloadIntent?.()
+        const failed: PluginUpdateState = previous !== undefined
+          ? { ...previous, status: 'failed', message }
+          : { status: 'failed', current: this.host.state().pluginVersion ?? '?', message }
+        this.fetchedAt = 0
+        this.host.mutate({ pluginUpdate: failed })
+        return undefined
+      }
       // The disk state is UNKNOWN here: the install may have completed before
       // the response was cut. Keep `latest` for display, drop `installed` so no
       // surface can claim a disk version we never read, and reset the throttle

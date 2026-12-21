@@ -18,7 +18,33 @@ export function pagePluginReplacement(boot: unknown, manifest: unknown): PluginP
   return { key: JSON.stringify([before.rev, after.rev]), revision: after.rev }
 }
 
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'hidden', 'button', 'submit', 'reset', 'image', 'range', 'color'])
+
+interface ReloadModulesLike {
+  manifest: unknown
+  entries?: { state?: { getSnapshot(): { syncing: boolean; failures: readonly { id: string }[] }; subscribe(listener: () => void): () => void } }
+}
+
+function readManifestRevision(modules: ReloadModulesLike | undefined): string | undefined {
+  try {
+    const list = (modules?.manifest as { modules?: unknown } | undefined)?.modules
+    if (!Array.isArray(list)) return undefined
+    const own = list.find((row): row is { id: string; rev: string } => typeof row === 'object' && row !== null
+      && (row as { id?: unknown }).id === 'dsh-ntr' && typeof (row as { rev?: unknown }).rev === 'string')
+    return own !== undefined && own.rev !== '' ? own.rev : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function installPluginReloadGuard(ctx: Context, acp: AcpStore): void {
+  const getModules = (): ReloadModulesLike | undefined => {
+    try {
+      return ctx.get('modules') as ReloadModulesLike | undefined
+    } catch {
+      return undefined
+    }
+  }
   acp.pluginReload.setPageGuard(() => {
     const sessions = ctx.get('sessions') as {
       list?: { getSnapshot(): { byId: Record<string, unknown> } }
@@ -27,34 +53,47 @@ export function installPluginReloadGuard(ctx: Context, acp: AcpStore): void {
     const risks: string[] = []
     if (sessions?.list === undefined || sessions.retainInfo === undefined) risks.push('unknown')
     else if (Object.keys(sessions.list.getSnapshot().byId).some(id => (sessions.retainInfo!(id).getSnapshot().retainedBy.draft ?? 0) > 0)) risks.push('attachments')
-    if (Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox]):not([type=radio]), textarea')).some(node => node.value.trim() !== '')) risks.push('editing')
-    if (Array.from(document.querySelectorAll<HTMLElement>('[contenteditable=true]')).some(node => node.textContent?.trim())) risks.push('editing')
+    if (Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')).some(node => {
+      if (node.disabled || node.readOnly) return false
+      if (node.tagName === 'INPUT' && NON_TEXT_INPUT_TYPES.has((node as HTMLInputElement).type.toLowerCase())) return false
+      return node.value.trim() !== ''
+    })) risks.push('editing')
+    if (Array.from(document.querySelectorAll<HTMLElement>('[contenteditable]')).some(node => {
+      const mode = (node.getAttribute('contenteditable') ?? '').trim().toLowerCase()
+      return (mode === '' || mode === 'true' || mode === 'plaintext-only') && Boolean(node.textContent?.trim())
+    })) risks.push('editing')
     if (document.querySelector('[role=dialog], [role=alertdialog]') !== null) risks.push('dialog')
     if (document.activeElement?.closest('.ntr-plugin-reload')) risks.push('focus')
     return [...new Set(risks)]
-  })
-  let modules: {
-    manifest: unknown
-    entries?: { state?: { getSnapshot(): { syncing: boolean; failures: readonly { id: string }[] }; subscribe(listener: () => void): () => void } }
-  } | undefined
+  }, undefined, undefined, () => readManifestRevision(getModules()))
+  const modules = getModules()
+  let state: NonNullable<ReloadModulesLike['entries']>['state']
   try {
-    modules = ctx.get('modules') as typeof modules
+    state = modules?.entries?.state
   } catch {
     return
   }
-  const state = modules?.entries?.state
   if (state === undefined || typeof state.getSnapshot !== 'function' || typeof state.subscribe !== 'function' || typeof window === 'undefined') return
   ctx.effect(() => {
     const inspect = (): void => {
-      const snapshot = state.getSnapshot()
-      if (snapshot?.syncing !== false || !Array.isArray(snapshot.failures)
-        || snapshot.failures.some(failure => failure.id === 'dsh-ntr' || failure.id === 'graph')) return
-      const replacement = pagePluginReplacement((window as { __DSH_BOOT__?: unknown }).__DSH_BOOT__, modules?.manifest)
-      if (replacement !== undefined) acp.pluginReload.observeReplacement(replacement)
+      try {
+        const snapshot = state.getSnapshot()
+        if (snapshot?.syncing !== false || !Array.isArray(snapshot.failures)
+          || snapshot.failures.some(failure => failure.id === 'dsh-ntr' || failure.id === 'graph')) return
+        const replacement = pagePluginReplacement((window as { __DSH_BOOT__?: unknown }).__DSH_BOOT__, modules?.manifest)
+        if (replacement !== undefined) acp.pluginReload.observeReplacement(replacement)
+      } catch {
+        // Optional module reconciliation state must never abort plugin activation or leak subscriptions.
+      }
     }
-    const stop = state.subscribe(inspect)
+    let stop: (() => void) | undefined
+    try {
+      stop = state.subscribe(inspect)
+    } catch {
+      return () => {}
+    }
     inspect()
-    return stop
+    return typeof stop === 'function' ? stop : () => {}
   }, 'dsh-ntr: page-local plugin replacement')
 }
 

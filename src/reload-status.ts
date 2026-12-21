@@ -12,33 +12,79 @@ export interface PluginInstallationReader {
   readonly available: boolean
 }
 
-export function installPluginReloadObserver(ctx: Context): PluginInstallationReader {
+const REVISION_SETTLE_GRACE_MS = 15_000
+
+function readClientRevision(ctx: Context): string | undefined {
+  try {
+    const modules = ctx.get('clientModules') as { graph?(): { entries?: { id?: string; rev?: string }[] } } | undefined
+    const entries = modules?.graph?.()?.entries
+    if (!Array.isArray(entries)) return undefined
+    const rev = entries.find(row => row?.id === 'dsh-ntr')?.rev
+    return typeof rev === 'string' && rev !== '' ? rev : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function installPluginReloadObserver(ctx: Context, now: () => number = Date.now): PluginInstallationReader {
   let installation: PluginReloadInstallation | undefined
+  let startedOperationId: string | undefined
+  let startedRevision: string | undefined
+  let settledFromRevision: string | undefined
+  let settledAt: number | undefined
+  let revisionLatched = false
   const events = ctx as unknown as { on?(name: string, listener: (value: unknown) => void): () => void }
-  const read = Object.assign(() => installation, { available: typeof events.on === 'function' })
+  const readInstallation = (): PluginReloadInstallation | undefined => {
+    if (installation === undefined || revisionLatched || settledAt === undefined) return installation
+    if (now() - settledAt > REVISION_SETTLE_GRACE_MS) {
+      revisionLatched = true
+      return installation
+    }
+    const canRefresh = installation.revision === undefined
+      || (settledFromRevision !== undefined && installation.revision === settledFromRevision)
+      || (settledFromRevision === undefined && installation.application === 'applied')
+    if (!canRefresh) {
+      revisionLatched = true
+      return installation
+    }
+    const nextRevision = readClientRevision(ctx)
+    if (nextRevision !== undefined && nextRevision !== installation.revision) {
+      installation = { ...installation, revision: nextRevision }
+      if (settledFromRevision === undefined || nextRevision !== settledFromRevision) revisionLatched = true
+    }
+    return installation
+  }
+  const read = Object.assign(readInstallation, { available: typeof events.on === 'function' })
   if (typeof events.on !== 'function') return read
   const on = events.on.bind(ctx)
   ctx.effect(() => on('plugin-manager/operation', value => {
     if (typeof value !== 'object' || value === null) return
     const operation = value as Record<string, unknown>
     if (operation.reason !== 'install' || operation.target !== 'dsh-ntr' || typeof operation.id !== 'string') return
-    if (operation.phase === 'started') { installation = undefined; return }
+    if (operation.phase === 'started') {
+      installation = undefined
+      settledFromRevision = undefined
+      settledAt = undefined
+      revisionLatched = false
+      startedOperationId = operation.id
+      startedRevision = readClientRevision(ctx)
+      return
+    }
     if (operation.phase !== 'settled' && operation.phase !== 'unknown') return
     const application = operation.phase === 'unknown' ? 'unknown' : operation.application
     if (application !== 'applied' && application !== 'restart-required' && application !== 'failed'
       && application !== 'cancelled' && application !== 'overridden' && application !== 'unknown') return
-    let revision: string | undefined
-    try {
-      const modules = ctx.get('clientModules') as { graph?(): { entries: { id: string; rev: string }[] } } | undefined
-      revision = modules?.graph?.().entries.find(row => row.id === 'dsh-ntr')?.rev
-    } catch {
-      revision = undefined
-    }
+    settledFromRevision = startedOperationId === operation.id ? startedRevision : undefined
+    startedOperationId = undefined
+    startedRevision = undefined
+    const revision = readClientRevision(ctx)
+    settledAt = now()
+    revisionLatched = revision !== undefined && settledFromRevision !== undefined && revision !== settledFromRevision
     installation = {
       operationId: operation.id,
       application,
       ...(typeof operation.version === 'string' ? { version: operation.version } : {}),
-      ...(typeof revision === 'string' ? { revision } : {}),
+      ...(revision === undefined ? {} : { revision }),
     }
   }), 'dsh-ntr: post-update installation observer')
   return read
