@@ -2,6 +2,36 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.4] - 2026-12-21
+
+这一版为插件更新加上带任务占用保护的页面刷新提示，为 NTR 欢迎页带来可切换的智能体图标背景特效，并修好了 agy 子智能体经 send_message 重新唤醒后状态不更新的问题。
+
+### 新增
+
+- **update**：插件更新成功后，右下角会出现页面刷新提示，没有进行中的任务时倒计时结束自动刷新；有正在运行或等待的会话任务、未发送的附件、未保存的输入或打开的对话框时会先等待，可稍后刷新，也可确认风险后强制刷新；首次从旧版升级同样能检测到更新，开发热重载不会触发。([0c55669](https://github.com/GDWhisper/dsh-ntr/commit/0c55669))
+- **ui**：NTR 欢迎页背景可换成本次所选智能体的图标特效，提供粒子、极光与星座连线三种样式，可在「NTR 设置 → 对话外观」中切换或关闭（恢复原生鲸鱼），并调节大小、密度与动态幅度。([60a3e41](https://github.com/GDWhisper/dsh-ntr/commit/60a3e41))
+
+### 修复
+
+- **agy**：用 agy 原生的 send_message 让已完成的子智能体继续工作时，子智能体清单会把它重新标为运行中并继续累计进度直到结束；重启宿主后仍保持正确状态。([4d36213](https://github.com/GDWhisper/dsh-ntr/commit/4d36213))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.3...v0.8.4
+
+---
+
+This patch adds a guarded page reload prompt after plugin updates, a switchable agent-icon backdrop for the NTR welcome screen, and fixes agy subagent rows staying completed when a run is reopened by send_message.
+
+### Added
+
+- **update**: after a plugin update succeeds, a reload prompt appears in the bottom-right corner and refreshes automatically when the countdown ends and nothing is active; it waits while sessions have running or waiting tasks, or while unsent attachments, editable input or open dialogs are present, and lets you reload later or force a reload after confirming the risks; the prompt also detects the first upgrade from an older client and stays silent on development hot reloads. ([0c55669](https://github.com/GDWhisper/dsh-ntr/commit/0c55669))
+- **ui**: the NTR welcome screen backdrop can now render the selected agent's icon as particles, aurora or a constellation mesh, with switches in NTR Settings → Appearance to pick a style or turn it off (restoring the native whale) and to tune size, density and motion amplitude. ([60a3e41](https://github.com/GDWhisper/dsh-ntr/commit/60a3e41))
+
+### Fixed
+
+- **agy**: when agy's native send_message re-enters a completed subagent, the subagent list marks it running again and keeps counting progress until it finishes; the state also survives a host restart. ([4d36213](https://github.com/GDWhisper/dsh-ntr/commit/4d36213))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.3...v0.8.4
+
 ## [0.8.3] - 2026-12-20
 
 这一版新增了 Phanthy Code 预设与自定义智能体图标，并统一了品牌图标的显示。
