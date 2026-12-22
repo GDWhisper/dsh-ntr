@@ -316,45 +316,50 @@ export function AcpSettingsSection(props: WithStore) {
             <p className="dwa-section-copy">{acp.label('设置 NTR 在对话与侧栏里的可见标识。', 'Choose how NTR marks itself up in the conversation and sidebar.')}</p>
           </div>
         </div>
-        <div className="dwa-preferences">
-          <div className="dwa-preference-row">
-            <div>
-              <div className="dwa-preference-label">{acp.label('挂牌光晕', 'Tag halo')}</div>
-              <div className="dwa-preference-copy">{acp.label('呼吸为脉动光，常亮为恒定光。', 'Breathe pulses gently; steady keeps a constant glow.')}</div>
-            </div>
-            <div className="dwa-seg">
-              {(['breath', 'steady'] as const).map(mode => (
-                <button
-                  key={mode}
-                  type="button"
-                  className={ui.tagHalo.mode === mode ? 'is-on' : ''}
-                  onClick={() => void acp.setTagHalo({ ...ui.tagHalo, mode })}
-                >
-                  {mode === 'breath' ? acp.label('呼吸', 'Breathe') : acp.label('常亮', 'Steady')}
-                </button>
-              ))}
+        <div className="dwa-group-stack">
+          <div>
+            <div className="dwa-group-label">{acp.label('挂牌光晕', 'Tag halo')}</div>
+            <div className="dwa-preferences">
+              <div className="dwa-preference-row">
+                <div>
+                  <div className="dwa-preference-label">{acp.label('模式', 'Mode')}</div>
+                  <div className="dwa-preference-copy">{acp.label('呼吸为脉动光，常亮为恒定光。', 'Breathe pulses gently; steady keeps a constant glow.')}</div>
+                </div>
+                <div className="dwa-seg">
+                  {(['breath', 'steady'] as const).map(mode => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={ui.tagHalo.mode === mode ? 'is-on' : ''}
+                      onClick={() => void acp.setTagHalo({ ...ui.tagHalo, mode })}
+                    >
+                      {mode === 'breath' ? acp.label('呼吸', 'Breathe') : acp.label('常亮', 'Steady')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {ui.tagHalo.mode === 'breath' && (
+                <div className="dwa-preference-row">
+                  <div>
+                    <div className="dwa-preference-label">{acp.label('呼吸频率', 'Breathing speed')}</div>
+                    <div className="dwa-preference-copy">{acp.label('控制光晕的脉动速度。', 'Controls how quickly the halo pulses.')}</div>
+                  </div>
+                  <div className="dwa-seg">
+                    {(['slow', 'normal', 'fast'] as const).map(speed => (
+                      <button
+                        key={speed}
+                        type="button"
+                        className={ui.tagHalo.speed === speed ? 'is-on' : ''}
+                        onClick={() => void acp.setTagHalo({ ...ui.tagHalo, speed })}
+                      >
+                        {speed === 'slow' ? acp.label('慢速', 'Slow') : speed === 'normal' ? acp.label('正常', 'Normal') : acp.label('快速', 'Fast')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-          {ui.tagHalo.mode === 'breath' && (
-            <div className="dwa-preference-row">
-              <div>
-                <div className="dwa-preference-label">{acp.label('呼吸频率', 'Breathing speed')}</div>
-                <div className="dwa-preference-copy">{acp.label('控制光晕的脉动速度。', 'Controls how quickly the halo pulses.')}</div>
-              </div>
-              <div className="dwa-seg">
-                {(['slow', 'normal', 'fast'] as const).map(speed => (
-                  <button
-                    key={speed}
-                    type="button"
-                    className={ui.tagHalo.speed === speed ? 'is-on' : ''}
-                    onClick={() => void acp.setTagHalo({ ...ui.tagHalo, speed })}
-                  >
-                    {speed === 'slow' ? acp.label('慢速', 'Slow') : speed === 'normal' ? acp.label('正常', 'Normal') : acp.label('快速', 'Fast')}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           <TitlePrefixSettings
             acp={acp}
             ui={ui}
@@ -363,8 +368,8 @@ export function AcpSettingsSection(props: WithStore) {
               name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
             }))}
           />
+          <HeroBackdropSettings acp={acp} ui={ui} />
         </div>
-        <HeroBackdropSettings acp={acp} ui={ui} />
       </section>
       {/* Conditional on purpose: this list can hold 200 rows, and keeping it
           mounted through a `hidden` page would re-render every line on each

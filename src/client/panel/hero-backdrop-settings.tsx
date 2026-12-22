@@ -47,114 +47,116 @@ export function HeroBackdropSettings(props: { acp: AcpStore; ui: UiState }): Rea
         : acp.label('以当前智能体图标组成的悬浮粒子云。', 'A floating particle cloud shaped like the selected agent icon.')
 
   return (
-    <div className="dwa-preferences" style={{ marginTop: 12 }} role="group" aria-label={acp.label('欢迎页背景', 'Welcome backdrop')}>
-      <div className="dwa-preference-row">
-        <div>
-          <div className="dwa-preference-label">{acp.label('欢迎页背景特效', 'Welcome backdrop effect')}</div>
-          <div className="dwa-preference-copy">{styleDesc}</div>
-        </div>
-        <div
-          className="dwa-seg"
-          style={{ flexWrap: 'wrap', maxWidth: '100%' }}
-          role="group"
-          aria-label={acp.label('欢迎页背景特效', 'Welcome backdrop effect')}
-        >
-          {styleOptions.map(opt => (
-            <button
-              key={opt.key}
-              type="button"
-              aria-pressed={currentStyle === opt.key}
-              className={currentStyle === opt.key ? 'is-on' : ''}
-              onClick={() => {
-                if (opt.key === 'off') update({ enabled: false })
-                else update({ enabled: true, style: opt.key })
-              }}
-            >
-              {acp.label(opt.zh, opt.en)}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {backdrop.enabled && (
-        <>
-          <div className="dwa-preference-row">
-            <div>
-              <div className="dwa-preference-label">{acp.label('图标大小', 'Backdrop size')}</div>
-              <div className="dwa-preference-copy">{acp.label('控制背景图标在欢迎页中的占比。', 'Controls how large the backdrop icon spans.')}</div>
-            </div>
-            <div className="dwa-seg" role="group" aria-label={acp.label('图标大小', 'Backdrop size')}>
-              {sizeOptions.map(opt => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  aria-pressed={backdrop.size === opt.key}
-                  className={backdrop.size === opt.key ? 'is-on' : ''}
-                  onClick={() => update({ size: opt.key })}
-                >
-                  {acp.label(opt.zh, opt.en)}
-                </button>
-              ))}
-            </div>
+    <div role="group" aria-label={acp.label('欢迎页背景', 'Welcome backdrop')}>
+      <div className="dwa-group-label">{acp.label('欢迎页背景', 'Welcome backdrop')}</div>
+      <div className="dwa-preferences">
+        <div className="dwa-preference-row is-wrap-narrow">
+          <div>
+            <div className="dwa-preference-label">{acp.label('欢迎页背景特效', 'Welcome backdrop effect')}</div>
+            <div className="dwa-preference-copy">{styleDesc}</div>
           </div>
+          <div
+            className="dwa-seg"
+            role="group"
+            aria-label={acp.label('欢迎页背景特效', 'Welcome backdrop effect')}
+          >
+            {styleOptions.map(opt => (
+              <button
+                key={opt.key}
+                type="button"
+                aria-pressed={currentStyle === opt.key}
+                className={currentStyle === opt.key ? 'is-on' : ''}
+                onClick={() => {
+                  if (opt.key === 'off') update({ enabled: false })
+                  else update({ enabled: true, style: opt.key })
+                }}
+              >
+                {acp.label(opt.zh, opt.en)}
+              </button>
+            ))}
+          </div>
+        </div>
 
-          {backdrop.style !== 'aurora' && (
+        {backdrop.enabled && (
+          <>
             <div className="dwa-preference-row">
               <div>
-                <div className="dwa-preference-label">
-                  {backdrop.style === 'constellation'
-                    ? acp.label('星点密度', 'Star density')
-                    : acp.label('粒子密度', 'Particle density')}
-                </div>
-                <div className="dwa-preference-copy">
-                  {backdrop.style === 'constellation'
-                    ? acp.label('调整星点与连线网的疏密程度。', 'Controls how many star nodes form the mesh.')
-                    : acp.label('调整构成图标的粒子数量。', 'Controls how many particles form the icon.')}
-                </div>
+                <div className="dwa-preference-label">{acp.label('图标大小', 'Backdrop size')}</div>
+                <div className="dwa-preference-copy">{acp.label('控制背景图标在欢迎页中的占比。', 'Controls how large the backdrop icon spans.')}</div>
               </div>
-              <div
-                className="dwa-seg"
-                role="group"
-                aria-label={backdrop.style === 'constellation'
-                  ? acp.label('星点密度', 'Star density')
-                  : acp.label('粒子密度', 'Particle density')}
-              >
-                {densityOptions.map(opt => (
+              <div className="dwa-seg" role="group" aria-label={acp.label('图标大小', 'Backdrop size')}>
+                {sizeOptions.map(opt => (
                   <button
                     key={opt.key}
                     type="button"
-                    aria-pressed={backdrop.density === opt.key}
-                    className={backdrop.density === opt.key ? 'is-on' : ''}
-                    onClick={() => update({ density: opt.key })}
+                    aria-pressed={backdrop.size === opt.key}
+                    className={backdrop.size === opt.key ? 'is-on' : ''}
+                    onClick={() => update({ size: opt.key })}
                   >
                     {acp.label(opt.zh, opt.en)}
                   </button>
                 ))}
               </div>
             </div>
-          )}
 
-          <div className="dwa-preference-row">
-            <div>
-              <div className="dwa-preference-label">{acp.label('动态幅度', 'Motion intensity')}</div>
-              <div className="dwa-preference-copy">{acp.label('调节流动速度、漂浮幅度与鼠标互动范围。', 'Adjusts drift speed, amplitude, and pointer response.')}</div>
-            </div>
-            <div className="dwa-seg" role="group" aria-label={acp.label('动态幅度', 'Motion intensity')}>
-              {motionOptions.map(opt => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  aria-pressed={backdrop.motion === opt.key}
-                  className={backdrop.motion === opt.key ? 'is-on' : ''}
-                  onClick={() => update({ motion: opt.key })}
+            {backdrop.style !== 'aurora' && (
+              <div className="dwa-preference-row">
+                <div>
+                  <div className="dwa-preference-label">
+                    {backdrop.style === 'constellation'
+                      ? acp.label('星点密度', 'Star density')
+                      : acp.label('粒子密度', 'Particle density')}
+                  </div>
+                  <div className="dwa-preference-copy">
+                    {backdrop.style === 'constellation'
+                      ? acp.label('调整星点与连线网的疏密程度。', 'Controls how many star nodes form the mesh.')
+                      : acp.label('调整构成图标的粒子数量。', 'Controls how many particles form the icon.')}
+                  </div>
+                </div>
+                <div
+                  className="dwa-seg"
+                  role="group"
+                  aria-label={backdrop.style === 'constellation'
+                    ? acp.label('星点密度', 'Star density')
+                    : acp.label('粒子密度', 'Particle density')}
                 >
-                  {acp.label(opt.zh, opt.en)}
-                </button>
-              ))}
+                  {densityOptions.map(opt => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={backdrop.density === opt.key}
+                      className={backdrop.density === opt.key ? 'is-on' : ''}
+                      onClick={() => update({ density: opt.key })}
+                    >
+                      {acp.label(opt.zh, opt.en)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="dwa-preference-row">
+              <div>
+                <div className="dwa-preference-label">{acp.label('动态幅度', 'Motion intensity')}</div>
+                <div className="dwa-preference-copy">{acp.label('调节流动速度、漂浮幅度与鼠标互动范围。', 'Adjusts drift speed, amplitude, and pointer response.')}</div>
+              </div>
+              <div className="dwa-seg" role="group" aria-label={acp.label('动态幅度', 'Motion intensity')}>
+                {motionOptions.map(opt => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={backdrop.motion === opt.key}
+                    className={backdrop.motion === opt.key ? 'is-on' : ''}
+                    onClick={() => update({ motion: opt.key })}
+                  >
+                    {acp.label(opt.zh, opt.en)}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

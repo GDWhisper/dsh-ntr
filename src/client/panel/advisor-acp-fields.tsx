@@ -164,7 +164,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
 
   return (
     <>
-      <div className="dwa-preference-row" style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
+      <div className="dwa-preference-note">
         <div className="dwa-preference-copy">
           {acp.label(
             'ACP 顾问在临时会话中与受审会话共用工作区，可以读取文件核实；提示词要求它不写文件、不运行改动状态的命令——但这只是依赖对端 agent 自律的只读约束，插件无法阻止它修改工作区。',
@@ -198,7 +198,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
         </select>
       </div>
       {agentId !== undefined && (
-        <div className="dwa-preference-row" style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
+        <div className="dwa-preference-row is-stack">
           <div>
             <div className="dwa-preference-label">{acp.label('ACP 顾问模型', 'ACP advisor model')}</div>
             <div className="dwa-preference-copy">
@@ -271,7 +271,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
           ))}
         </select>
       </div>
-      <div className="dwa-preference-row" style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
+      <div className="dwa-preference-row is-stack">
         <div>
           <div className="dwa-preference-label">{acp.label('兜底 ACP 顾问', 'Fallback ACP advisors')}</div>
           <div className="dwa-preference-copy">{acp.label('当前顾问不可用或调用出错时按顺序尝试；成功后，本会话之后的顾问调用优先用它。回复格式不对不会换模型。', 'Tried in order when the current advisor is unavailable or the call fails. After a success, later advisor calls in this conversation prefer it. A malformed reply does not trigger a fallback.')}</div>

@@ -1,10 +1,11 @@
 /**
  * The settings page's stylesheet.
  *
- * One string, injected once per document: the host's micro-frontend gives the
- * plugin no CSS entry point, so `ensureStyle` appends a `<style>` node on the
- * first render of the section. The module-level `styleMounted` guard is what
- * keeps a remount from stacking a second copy of every rule.
+ * One string, replaced atomically per document: the host's micro-frontend gives
+ * the plugin no CSS entry point, so `ensureStyle` mounts a tagged `<style>`
+ * node on first render, removes any prior tagged or legacy anonymous panel
+ * sheet left behind by a live plugin reload, and keeps a module-level node
+ * reference so normal remounts avoid extra work.
  *
  * Colors follow constraint 34: host alias tokens first, literals only inside a
  * `var()` fallback.
@@ -551,8 +552,8 @@ const STYLE = `
   from { transform: translateX(0); }
   to { transform: translateX(var(--dwa-id-shift, 0px)); }
 }
-.dwa-seg { display: inline-flex; gap: 4px; padding: 4px; box-sizing: border-box; border-radius: var(--ntr-radius-sm); border: var(--ntr-line); background: var(--dsw-alias-bg-layer-2, #f3f4f6); vertical-align: middle; }
-.dwa-seg > button { min-height: 32px; font: inherit; font-size: var(--ntr-font-sm); color: var(--ntr-muted); border: 1px solid transparent; border-radius: 4px; background: transparent; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
+.dwa-seg { display: inline-flex; gap: 2px; padding: 3px; box-sizing: border-box; border-radius: var(--ntr-radius-sm); border: var(--ntr-line); background: var(--dsw-alias-bg-layer-2, #f3f4f6); vertical-align: middle; }
+.dwa-seg > button { min-height: 28px; font: inherit; font-size: var(--ntr-font-sm); color: var(--ntr-muted); border: 1px solid transparent; border-radius: 5px; background: transparent; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
 .dwa-seg > button:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
 .dwa-seg > button.is-on { background: var(--dsw-alias-bg-layer-1, #fff); border: var(--ntr-line); color: var(--dsw-alias-label-primary, #111827); font-weight: 550; }
 /* Every settings row on every page lives in one of these: the card is the
@@ -560,13 +561,40 @@ const STYLE = `
  * lighter than the card's own edge. The container owns the boundary now, which
  * is why the blocks carry padding instead of their own top rules. */
 .dwa-preferences { border: var(--ntr-line); border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: var(--ntr-shadow); overflow: hidden; }
-.dwa-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; }
+.dwa-preference-row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
+.dwa-preference-row > :first-child { min-width: 0; flex: 1 1 auto; }
+.dwa-preference-row > .dwa-seg,
+.dwa-preference-row > .dwa-input,
+.dwa-preference-row > .dwa-pill { flex: none; }
+/* Never use flex-basis on .dwa-select: if the row switches to column layout
+   at any breakpoint, a horizontal basis turns into a giant vertical height. */
+.dwa-preference-row > .dwa-select { flex: 0 0 auto; width: 220px; min-width: 140px; max-width: 100%; align-self: center; }
+.dwa-preference-row.is-stack { align-items: stretch; flex-direction: column; gap: 8px; }
+.dwa-preference-row.is-stack > :first-child { flex: none; width: 100%; }
+.dwa-preference-row.is-stack > .dwa-select { width: 100%; align-self: stretch; }
+.dwa-preference-row.is-wrap-narrow > .dwa-seg { flex-wrap: wrap; max-width: 100%; }
 .dwa-preference-row + .dwa-preference-row { border-top: var(--ntr-line-quiet); }
 /* A control that needs the whole row: the label sits above it, not beside
    it. A right-aligned segmented control squeezed its labels into two lines
    each (中/止, 自动推/进), which read as broken rather than as choices. */
-.dwa-preference-block { padding: 16px; }
+.dwa-preference-block { padding: 14px 16px; }
 .dwa-preference-block + .dwa-preference-block { border-top: var(--ntr-line-quiet); }
+/* One card per logical feature with a quiet external label above it; inner
+   rows stay horizontal inside the ~540px settings modal without nested boxes,
+   grey slabs, or vertical guide rails. */
+.dwa-group-stack { display: flex; flex-direction: column; gap: 16px; }
+.dwa-group-label {
+  margin: 0 0 6px 4px;
+  font-size: var(--ntr-font-xs);
+  font-weight: 500;
+  color: var(--ntr-muted);
+}
+.dwa-preference-note { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; }
+.dwa-preference-row + .dwa-preference-note,
+.dwa-preference-note + .dwa-preference-row { border-top: var(--ntr-line-quiet); }
+@media (forced-colors: active) {
+  .dwa-title-short-bracket:focus-within { outline: 2px solid Highlight; outline-offset: 1px; }
+}
 /* INLINE on purpose: the readout beside it is an inline pill, so a row's label
    and the row's own state share one line instead of stacking as two blocks. */
 .dwa-preference-label { font-size: var(--ntr-font); font-weight: 600; display: inline; }
@@ -604,22 +632,23 @@ const STYLE = `
 .dwa-deadline-warn.is-success { background: var(--dsw-alias-state-success-tertiary, #dcfce7); color: var(--ntr-success); }
 .dwa-deadline-warn.is-danger { background: var(--dsw-alias-interactive-bg-hover-danger, #fee2e2); color: var(--ntr-danger); }
 .dwa-deadline-reset { display: flex; justify-content: flex-end; margin-top: 8px; }
-/* A reset that closes a whole card's rows is a footer band, not a floating
-   button: it gets the same divider and padding the rows above it have. */
+/* A reset directly inside a card footer or group stack lets its parent own the gap. */
 .dwa-preferences > .dwa-deadline-reset { margin-top: 0; padding: 12px 16px; border-top: var(--ntr-line-quiet); }
-/* Per-agent title short-name editor under「对话外观 → 标题标识」.
-   Compact 2-column grid of inline [short] pills so a long roster fits
-   without turning into a wall of stacked full-width inputs. */
-.dwa-title-short-panel { padding: 10px 14px 12px; border-top: var(--ntr-line-quiet); background: var(--dsw-alias-bg-layer-2, #f3f4f6); }
-.dwa-title-short-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.dwa-group-stack > .dwa-deadline-reset { margin-top: 0; }
+/* Per-agent title short-name editor inside the「标题标识」card.
+   The reset button lives in a fixed-width slot to the LEFT of the [short]
+   pill so every pill keeps one aligned right edge and toggling custom/preset
+   never shifts neighboring layout. */
+.dwa-title-short-panel { padding: 10px 16px 14px; border-top: var(--ntr-line-quiet); background: transparent; }
+.dwa-title-short-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; margin-bottom: 8px; }
 .dwa-title-short-restore-all { padding: 2px 8px; min-height: 24px; font-size: var(--ntr-font-xs); flex-shrink: 0; }
-.dwa-title-short-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.dwa-title-short-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 6px; }
 .dwa-title-short-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .dwa-title-short-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-width: 0; min-height: 32px; padding: 3px 6px 3px 10px;
+  display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 0; min-height: 32px; padding: 3px 6px 3px 8px;
   border: var(--ntr-line-quiet); border-radius: var(--ntr-radius-sm);
-  background: var(--dsw-alias-bg-layer-1, #fff);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, #111827) 2%, transparent);
 }
 .dwa-title-short-row.is-custom {
   border-color: color-mix(in srgb, var(--ntr-warn) 45%, var(--dsw-alias-border-l2, #e5e7eb));
@@ -628,16 +657,17 @@ const STYLE = `
   border-color: var(--ntr-danger);
 }
 .dwa-title-short-name {
-  flex: 1; min-width: 0; font-size: var(--ntr-font-xs); font-weight: 550;
-  color: var(--dsw-alias-label-primary, #111827);
+  flex: 1; min-width: 0; font-size: var(--ntr-font-xs); font-weight: 500;
+  color: var(--dsw-alias-label-secondary, #4b5563);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.dwa-title-short-controls { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.dwa-title-short-controls { display: flex; align-items: center; gap: 3px; flex-shrink: 0; width: auto; }
+.dwa-title-short-reset-slot { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 22px; flex: none; }
 .dwa-title-short-bracket {
   display: inline-flex; align-items: center; gap: 1px;
   height: 24px; padding: 0 5px;
   border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 5px;
-  background: var(--dsw-alias-bg-layer-2, #f3f4f6);
+  background: var(--dsw-alias-bg-layer-1, #fff);
   color: var(--ntr-muted);
   font-family: var(--ds-font-family-code, ui-monospace, monospace);
   font-size: var(--ntr-font-xs);
@@ -649,7 +679,7 @@ const STYLE = `
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ntr-accent) 20%, transparent);
 }
 .dwa-title-short-input {
-  width: 74px; height: 22px; min-height: 0; padding: 0 2px;
+  flex: none; width: 60px; height: 22px; min-height: 0; padding: 0 2px;
   border: 0; background: transparent; box-shadow: none; outline: none;
   text-align: center;
   font-family: var(--ds-font-family-code, ui-monospace, monospace);
@@ -659,7 +689,7 @@ const STYLE = `
 .dwa-root .dwa-title-short-input:focus-visible { outline: none; }
 .dwa-title-short-reset {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; padding: 0;
+  width: 18px; height: 22px; padding: 0;
   border: 0; border-radius: 4px;
   background: transparent; color: var(--ntr-warn);
   font-size: 13px; line-height: 1; cursor: pointer;
@@ -740,6 +770,20 @@ const STYLE = `
 @media (max-width: 640px) {
   .dwa-root { padding: 20px 16px; }
 }
+@container (max-width: 480px) {
+  .dwa-preference-row:has(> .dwa-select) { align-items: stretch; flex-direction: column; gap: 8px; }
+  .dwa-preference-row:has(> .dwa-select) > :first-child { flex: none; width: 100%; }
+  .dwa-preference-row > .dwa-select { flex: none; width: 100%; min-width: 0; max-width: 100%; align-self: stretch; }
+}
+@container (max-width: 420px) {
+  .dwa-preference-row { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .dwa-preference-row > :first-child { flex: none; width: 100%; }
+  .dwa-preference-row > .dwa-select { flex: none; width: 100%; min-width: 0; max-width: 100%; align-self: stretch; }
+  .dwa-skills-agents .dwa-preference-row { flex-direction: row; align-items: center; }
+  .dwa-skills-agents .dwa-preference-row > :first-child { flex: 1; width: auto; }
+  .dwa-row-split.is-keep-row { flex-direction: column; align-items: stretch; }
+  .dwa-row-split.is-keep-row > .dwa-row-main { flex: none; }
+}
 @container (max-width: 640px) {
   .dwa-page-header { align-items: flex-start; flex-wrap: wrap; }
   /* The roster card owns its own padding now, so a stacked body must keep the
@@ -768,12 +812,10 @@ const STYLE = `
   /* The option/explanation pair stacks: the left column's floor plus a readable
      copy column do not both fit, and a squeezed copy was the original problem. */
   .dwa-model-switch { grid-template-columns: minmax(0, 1fr); }
-  .dwa-preference-row { align-items: flex-start; flex-direction: column; }
-  /* The 技能 rows are the one exception: a name and a 34px pill fit side by
-     side at any width the panel realistically gets, and the pill never
-     deforms, so a long agent name wraps on its own side instead of pushing the
-     switch onto a second line. */
-  .dwa-skills-agents .dwa-preference-row { flex-direction: row; align-items: center; }
+  /* Keep ordinary setting rows horizontal inside the ~540px modal dialog; only
+     stack wide 4-choice segmented rows or truly phone-narrow viewports below. */
+  .dwa-preference-row.is-wrap-narrow { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .dwa-preference-row.is-wrap-narrow > :first-child { flex: none; width: 100%; }
   .dwa-default-hint { align-items: flex-start; flex-direction: column; }
   /* The wizard's two cards stack; the step labels shrink rather than wrap. */
   .dwa-wiz-grid { grid-template-columns: minmax(0, 1fr); }
@@ -781,11 +823,11 @@ const STYLE = `
   /* The three axes stack rather than shrink: three selects of ~90px each
      truncate every model name into noise. */
   .dwa-axis-grid { grid-template-columns: minmax(0, 1fr); }
-  .dwa-row-split { flex-direction: column; align-items: stretch; }
+  .dwa-row-split:not(.is-keep-row) { flex-direction: column; align-items: stretch; }
   /* The split's halves are sized by its ROW axis (flex-basis 220px); once the
      split stacks, that basis becomes a HEIGHT and leaves a dead gap under a
      one-line label. */
-  .dwa-row-split > .dwa-row-main { flex: none; }
+  .dwa-row-split:not(.is-keep-row) > .dwa-row-main { flex: none; }
   .dwa-row-side-select { flex: none; width: 100%; min-width: 0; }
   /* The slider's scale: up to eight rungs with full unit words ("15 分钟")
      need a smaller face before they can collide on a narrow panel. Labels
@@ -848,11 +890,31 @@ const STYLE = `
 ${AGENT_ICON_FIELD_STYLE}
 `
 
-let styleMounted = false
+const PANEL_STYLE_ID = 'panel'
+
+let mountedNode: HTMLStyleElement | null = null
+
+function isLegacyPanelStyle(node: Element): boolean {
+  if (node.hasAttribute('data-dsh-ntr-style')) return false
+  const text = node.textContent ?? ''
+  return text.includes('.dwa-root') && text.includes('.dwa-preferences') && text.includes('.dwa-preference-row')
+}
+
 export function ensureStyle(): void {
-  if (styleMounted || typeof document === 'undefined') return
-  styleMounted = true
+  if (typeof document === 'undefined' || !document.head) return
+  if (mountedNode !== null) {
+    if (mountedNode.isConnected) return
+    // A newer plugin module instance already replaced our sheet; do not overwrite it with stale CSS.
+    if (document.head.querySelector(`style[data-dsh-ntr-style="${PANEL_STYLE_ID}"]`) !== null) return
+  }
+  for (const node of Array.from(document.head.querySelectorAll('style'))) {
+    if (node.getAttribute('data-dsh-ntr-style') === PANEL_STYLE_ID || isLegacyPanelStyle(node)) {
+      node.remove()
+    }
+  }
   const node = document.createElement('style')
+  node.setAttribute('data-dsh-ntr-style', PANEL_STYLE_ID)
   node.textContent = STYLE
   document.head.appendChild(node)
+  mountedNode = node
 }

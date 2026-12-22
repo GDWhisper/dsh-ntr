@@ -259,7 +259,7 @@ export function SubagentCard(props: { acp: AcpStore; ui: UiState }) {
           {/* Label and value on one line, the hand-filled box opposite it: the
               row reads as "this setting = this value" before the sentence that
               explains when it fires. */}
-          <div className="dwa-row-split">
+          <div className="dwa-row-split is-keep-row">
             <div className="dwa-row-main">
               <div className="dwa-preference-label">
                 {acp.label('单次时限', 'Time limit')}

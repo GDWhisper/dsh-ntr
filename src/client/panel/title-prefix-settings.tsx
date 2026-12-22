@@ -90,33 +90,35 @@ export function TitlePrefixSettings(props: {
       : acp.label('生成的会话标题带 [NTR] 前缀。', 'Generated session titles gain the [NTR] prefix.')
 
   return (
-    <>
-      <div className="dwa-preference-row">
-        <div>
-          <div className="dwa-preference-label">{acp.label('标题标识', 'Title badge')}</div>
-          <div className="dwa-preference-copy">{description}</div>
+    <div>
+      <div className="dwa-group-label">{acp.label('标题标识', 'Title badge')}</div>
+      <div className="dwa-preferences">
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('前缀模式', 'Prefix mode')}</div>
+            <div className="dwa-preference-copy">{description}</div>
+          </div>
+          <div
+            className="dwa-seg"
+            role="group"
+            aria-label={acp.label('标题标识', 'Title badge')}
+          >
+            {options.map(opt => (
+              <button
+                key={opt.key}
+                type="button"
+                aria-pressed={mode === opt.key}
+                className={mode === opt.key ? 'is-on' : ''}
+                onClick={() => { void acp.setTitlePrefixMode(opt.key) }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <div
-          className="dwa-seg"
-          role="group"
-          aria-label={acp.label('标题标识', 'Title badge')}
-        >
-          {options.map(opt => (
-            <button
-              key={opt.key}
-              type="button"
-              aria-pressed={mode === opt.key}
-              className={mode === opt.key ? 'is-on' : ''}
-              onClick={() => { void acp.setTitlePrefixMode(opt.key) }}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      </div>
 
-      {mode === 'agent' && (
-        <div className="dwa-title-short-panel" role="group" aria-label={acp.label('智能体标题简写', 'Agent title short names')}>
+        {mode === 'agent' && (
+          <div className="dwa-title-short-panel" role="group" aria-label={acp.label('智能体标题简写', 'Agent title short names')}>
           <div className="dwa-title-short-head">
             <span className="dwa-preference-copy">
               {acp.label(
@@ -163,6 +165,20 @@ export function TitlePrefixSettings(props: {
                       <div className={`dwa-title-short-row${customized ? ' is-custom' : ''}${tooLong ? ' is-invalid' : ''}`}>
                         <span className="dwa-title-short-name" title={agent.name}>{agent.name}</span>
                         <div className="dwa-title-short-controls">
+                          <span className="dwa-title-short-reset-slot">
+                            {customized && (
+                              <button
+                                type="button"
+                                className="dwa-title-short-reset"
+                                aria-label={resetAria}
+                                title={resetLabel}
+                                onMouseDown={event => event.preventDefault()}
+                                onClick={() => restoreAgent(agent.id)}
+                              >
+                                <span aria-hidden="true">↺</span>
+                              </button>
+                            )}
+                          </span>
                           <label className="dwa-title-short-bracket" title={customized ? acp.label('已自定义', 'Custom') : undefined}>
                             <span aria-hidden="true">[</span>
                             <input
@@ -201,18 +217,6 @@ export function TitlePrefixSettings(props: {
                             />
                             <span aria-hidden="true">]</span>
                           </label>
-                          {customized && (
-                            <button
-                              type="button"
-                              className="dwa-title-short-reset"
-                              aria-label={resetAria}
-                              title={resetLabel}
-                              onMouseDown={event => event.preventDefault()}
-                              onClick={() => restoreAgent(agent.id)}
-                            >
-                              <span aria-hidden="true">↺</span>
-                            </button>
-                          )}
                         </div>
                       </div>
                       {tooLong && (
@@ -228,8 +232,9 @@ export function TitlePrefixSettings(props: {
                 })}
               </div>
             )}
-        </div>
-      )}
-    </>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }

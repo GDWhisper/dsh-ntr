@@ -462,23 +462,33 @@ export function ApprovalDeadlinesCard(props: { acp: AcpStore; ui: UiState }) {
           </p>
         </div>
       </div>
-      <div className="dwa-preferences">
-        <DeadlineModeBlock acp={acp} mode={deadlines.mode} override={modeNote} />
-        <DeadlineSliderBlock
-          acp={acp}
-          value={waitMode ? undefined : deadlines.permissionTimeoutMs}
-          mode={deadlines.mode}
-          override={baselineNote}
-        />
+      <div className="dwa-group-stack">
+        <div>
+          <div className="dwa-group-label">{acp.label('权限请求', 'Permission requests')}</div>
+          <div className="dwa-preferences">
+            <DeadlineModeBlock acp={acp} mode={deadlines.mode} override={modeNote} />
+            <DeadlineSliderBlock
+              acp={acp}
+              value={waitMode ? undefined : deadlines.permissionTimeoutMs}
+              mode={deadlines.mode}
+              override={baselineNote}
+            />
+          </div>
+        </div>
         {deadlines.elicitationTimeoutMs !== undefined && (
-          <ElicitationDeadlineBlock acp={acp} value={deadlines.elicitationTimeoutMs} override={elicitationNote} />
-        )}
-        {deadlines.elicitationTimeoutMs !== undefined && deadlines.questionTimeoutMode !== undefined && (
-          <QuestionExpiryBlock
-            acp={acp}
-            mode={deadlines.questionTimeoutMode}
-            windowMs={deadlines.elicitationTimeoutMs}
-          />
+          <div>
+            <div className="dwa-group-label">{acp.label('表单提问', 'Form questions')}</div>
+            <div className="dwa-preferences">
+              <ElicitationDeadlineBlock acp={acp} value={deadlines.elicitationTimeoutMs} override={elicitationNote} />
+              {deadlines.questionTimeoutMode !== undefined && (
+                <QuestionExpiryBlock
+                  acp={acp}
+                  mode={deadlines.questionTimeoutMode}
+                  windowMs={deadlines.elicitationTimeoutMs}
+                />
+              )}
+            </div>
+          </div>
         )}
         {facts.overridden && (
           <div className="dwa-deadline-reset">
