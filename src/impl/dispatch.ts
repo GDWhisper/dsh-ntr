@@ -17,9 +17,10 @@ import type {
   AgentSessionCapsResult, AgentSessionDeleteResult, AgentSessionListResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
+  SessionTitlePrefixMode, SessionTitlePrefixSetPayload,
 } from '../protocol.ts'
 import type { PendingPermissionView } from './permission.ts'
-import { DEFAULT_HERO_BACKDROP, DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl, SESSION_ADMIN_CURSOR_MAX, SESSION_ADMIN_CWD_MAX, SESSION_ADMIN_ID_MAX } from '../protocol.ts'
+import { DEFAULT_HERO_BACKDROP, DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, isValidTitleShortNameKey, normalizeTitleShortName, pluginReleaseUrl, SESSION_ADMIN_CURSOR_MAX, SESSION_ADMIN_CWD_MAX, SESSION_ADMIN_ID_MAX, SESSION_TITLE_PREFIX_MODES, SESSION_TITLE_SHORT_NAME_MAX } from '../protocol.ts'
 import { subagentToolCallId } from '../subagent-records.ts'
 import { parseCodebuddyAnswers } from './codebuddy-ask.ts'
 import { validateElicitationOutcome } from './elicitation.ts'
@@ -100,8 +101,14 @@ export interface AcpManager {
    * badge (plugin-private setting, persisted with the agent registry).
    */
   sessionTitlePrefix?(): boolean
+  /** Active 3-way session title prefix mode. */
+  sessionTitlePrefixMode?(): SessionTitlePrefixMode
+  /** Custom per-agent title short-name overrides. */
+  sessionTitleShortNames?(): Record<string, string>
   /** Write the title-prefix toggle (persisted with the agent registry). */
   setSessionTitlePrefix?(value: boolean): Promise<void>
+  /** Write the 3-way title-prefix mode and/or per-agent short-name overrides. */
+  setSessionTitlePrefixConfig?(patch: SessionTitlePrefixSetPayload): Promise<void>
   /**
    * Whether the built-in read-only `dsh-skills` MCP server is offered to
    * agents (default off). Applies to sessions created from now on; a live
@@ -925,14 +932,71 @@ export async function dispatchRpc(
         await manager.setHeroBackdrop?.(validateHeroBackdrop(body.backdrop))
         return ok({ done: true })
       }
-      case 'ui/session-title-prefix':
-        // Absent on a host half from before the setting existed: the browser
-        // shows off rather than guessing a value it cannot trust.
-        return ok({ titlePrefix: manager.sessionTitlePrefix?.() ?? DEFAULT_SESSION_TITLE_PREFIX })
+      case 'ui/session-title-prefix': {
+        const titlePrefix = manager.sessionTitlePrefix?.() ?? DEFAULT_SESSION_TITLE_PREFIX
+        const mode = manager.sessionTitlePrefixMode?.()
+        const shortNames = manager.sessionTitleShortNames?.()
+        return ok({
+          titlePrefix,
+          ...(mode === undefined ? {} : { mode }),
+          ...(shortNames === undefined || Object.keys(shortNames).length === 0 ? {} : { shortNames }),
+        })
+      }
       case 'ui/session-title-prefix-set': {
-        if (typeof body.titlePrefix !== 'boolean') throw new AcpError('bad_payload', 'acp: titlePrefix must be boolean')
-        await manager.setSessionTitlePrefix?.(body.titlePrefix)
-        return ok({ titlePrefix: manager.sessionTitlePrefix?.() ?? DEFAULT_SESSION_TITLE_PREFIX })
+        const patch: SessionTitlePrefixSetPayload = {}
+        const hasTitlePrefix = body.titlePrefix !== undefined
+        const hasMode = body.mode !== undefined
+        const hasShortNames = body.shortNames !== undefined
+        if (!hasTitlePrefix && !hasMode && !hasShortNames) {
+          throw new AcpError('bad_payload', 'acp: titlePrefix, mode or shortNames is required')
+        }
+        if (hasTitlePrefix) {
+          if (typeof body.titlePrefix !== 'boolean') throw new AcpError('bad_payload', 'acp: titlePrefix must be boolean')
+          patch.titlePrefix = body.titlePrefix
+        }
+        if (hasMode) {
+          if (typeof body.mode !== 'string' || !(SESSION_TITLE_PREFIX_MODES as readonly string[]).includes(body.mode)) {
+            throw new AcpError('bad_payload', 'acp: mode must be off, ntr or agent')
+          }
+          patch.mode = body.mode as SessionTitlePrefixMode
+        }
+        if (hasShortNames) {
+          if (body.shortNames === null || typeof body.shortNames !== 'object' || Array.isArray(body.shortNames)) {
+            throw new AcpError('bad_payload', 'acp: shortNames must be an object')
+          }
+          const cleaned: Record<string, string | null> = {}
+          for (const [id, raw] of Object.entries(body.shortNames as Record<string, unknown>)) {
+            if (!isValidTitleShortNameKey(id)) {
+              throw new AcpError('bad_payload', `acp: invalid shortNames key "${id}"`)
+            }
+            if (raw === null) {
+              cleaned[id] = null
+              continue
+            }
+            if (typeof raw !== 'string') {
+              throw new AcpError('bad_payload', `acp: shortNames["${id}"] must be a string or null`)
+            }
+            const clean = normalizeTitleShortName(raw)
+            if (Array.from(clean).length > SESSION_TITLE_SHORT_NAME_MAX) {
+              throw new AcpError('bad_payload', `acp: shortNames["${id}"] exceeds ${String(SESSION_TITLE_SHORT_NAME_MAX)} chars`)
+            }
+            cleaned[id] = clean === '' ? null : clean
+          }
+          patch.shortNames = cleaned
+        }
+        if (manager.setSessionTitlePrefixConfig !== undefined) {
+          await manager.setSessionTitlePrefixConfig(patch)
+        } else if (patch.mode !== undefined || patch.titlePrefix !== undefined) {
+          await manager.setSessionTitlePrefix?.(patch.mode !== undefined ? patch.mode !== 'off' : patch.titlePrefix!)
+        }
+        const titlePrefix = manager.sessionTitlePrefix?.() ?? DEFAULT_SESSION_TITLE_PREFIX
+        const mode = manager.sessionTitlePrefixMode?.()
+        const shortNames = manager.sessionTitleShortNames?.()
+        return ok({
+          titlePrefix,
+          ...(mode === undefined ? {} : { mode }),
+          ...(shortNames === undefined || Object.keys(shortNames).length === 0 ? {} : { shortNames }),
+        })
       }
       case 'ui/skills-mcp':
         // Absent on a host half from before the switch existed: off, never a

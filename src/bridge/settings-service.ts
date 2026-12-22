@@ -60,15 +60,24 @@ import type { SessionMcpLiveContext } from './mcp.ts'
 import {
   DEFAULT_ADVISOR_SETTINGS,
   DEFAULT_DELEGATE_GUIDANCE,
-  DEFAULT_SESSION_TITLE_PREFIX,
+  DEFAULT_SESSION_TITLE_PREFIX_MODE,
   DEFAULT_HERO_BACKDROP,
   DEFAULT_TAG_HALO,
   DELEGATE_GUIDANCE,
   DELEGATE_TIMEOUT_MAX_MS,
   DELEGATE_TIMEOUT_MIN_MS,
   IDLE_RELEASE_MS,
+  SESSION_TITLE_SHORT_NAME_MAX,
+  AGENT_TITLE_SHORT_NAMES,
+  hasPresetTitleShortName,
+  isValidTitleShortNameKey,
+  normalizeTitleShortName,
+  normalizeTitleShortNames,
   pluginReleaseUrl,
+  resolveSessionTitlePrefix,
+  resolveTitlePrefixMode,
 } from '../protocol.ts'
+import type { SessionTitlePrefixMode, SessionTitlePrefixSetPayload } from '../protocol.ts'
 import type { UpdateService } from '../update.ts'
 import { PLUGIN_VERSION } from './identity.ts'
 import { routeBindingRegistry } from './registries.ts'
@@ -127,6 +136,10 @@ export interface PersistedSettings {
   tagHalo: AcpTagHalo
   heroBackdrop?: AcpHeroBackdrop
   sessionTitlePrefix: boolean
+  /** Present only when `'ntr'` is selected (`'off'`/`'agent'` are carried by the legacy boolean). */
+  sessionTitlePrefixMode?: SessionTitlePrefixMode
+  /** Custom per-agent title short names (omitted when empty). */
+  sessionTitleShortNames?: Record<string, string>
   /**
    * The built-in `dsh-skills` MCP switch. Absent while the user never wrote it,
    * so a fresh deployment's state file stays exactly what it was.
@@ -152,13 +165,15 @@ export class SettingsService {
   private tagHaloSetting: AcpTagHalo = { ...DEFAULT_TAG_HALO }
   private heroBackdropSetting?: AcpHeroBackdrop
   /**
-   * Whether generated NTR session titles carry the badge (persisted; see
+   * How generated NTR session titles are prefixed (persisted; see
    * `persistedSettings`). Read at title-request time, so a settings toggle
    * reaches the next generated title without restarting anything — but
    * already-accepted titles are durable `session/title` events the host owns,
    * so flipping the switch never rewrites existing rows.
    */
-  private sessionTitlePrefixEnabled = DEFAULT_SESSION_TITLE_PREFIX
+  private sessionTitlePrefixModeSetting: SessionTitlePrefixMode = DEFAULT_SESSION_TITLE_PREFIX_MODE
+  /** Custom per-agent title short-name overrides (only entries differing from preset/default). */
+  private sessionTitleShortNamesSetting: Record<string, string> = {}
   /**
    * The built-in `dsh-skills` MCP switch (persisted; see `persistedSettings`).
    * `undefined` means the user never wrote it, which runs as OFF — the same
@@ -406,6 +421,11 @@ export class SettingsService {
       if (Object.keys(next).length === 0) delete this.delegateOverride.agentDefaults
       else this.delegateOverride.agentDefaults = next
     }
+    if (Object.hasOwn(this.sessionTitleShortNamesSetting, agentId)) {
+      const next = { ...this.sessionTitleShortNamesSetting }
+      delete next[agentId]
+      this.sessionTitleShortNamesSetting = next
+    }
   }
 
   /** The agent tag's halo preference (composer display, plugin-private). */
@@ -431,15 +451,71 @@ export class SettingsService {
     this.host.persistAgents()
   }
 
-  /** Whether generated NTR session titles carry the badge (settings page toggle). */
+  /** Whether generated NTR session titles carry a prefix (legacy boolean view). */
   sessionTitlePrefix(): boolean {
-    return this.sessionTitlePrefixEnabled
+    return this.sessionTitlePrefixModeSetting !== 'off'
+  }
+
+  /** Active 3-way session title prefix mode. */
+  sessionTitlePrefixMode(): SessionTitlePrefixMode {
+    return this.sessionTitlePrefixModeSetting
+  }
+
+  /** Copy of custom per-agent title short-name overrides. */
+  sessionTitleShortNames(): Record<string, string> {
+    return { ...this.sessionTitleShortNamesSetting }
+  }
+
+  /** Resolve the title prefix string (with trailing space) for one agent. */
+  resolveSessionTitlePrefix(agentId: string, agentTitle?: string): string {
+    return resolveSessionTitlePrefix(
+      this.sessionTitlePrefixModeSetting,
+      agentId,
+      agentTitle,
+      this.sessionTitleShortNamesSetting,
+    )
   }
 
   async setSessionTitlePrefix(value: boolean): Promise<void> {
-    // Same gate as the RPC route (the one validation a boolean needs), and the
-    // same persisted-with-the-registry story as every other settings toggle.
-    this.sessionTitlePrefixEnabled = value === true
+    await this.setSessionTitlePrefixConfig({ titlePrefix: value === true })
+  }
+
+  async setSessionTitlePrefixConfig(patch: SessionTitlePrefixSetPayload): Promise<void> {
+    let nextMode = this.sessionTitlePrefixModeSetting
+    if (patch.mode !== undefined) {
+      nextMode = patch.mode
+    } else if (patch.titlePrefix !== undefined) {
+      nextMode = patch.titlePrefix ? DEFAULT_SESSION_TITLE_PREFIX_MODE : 'off'
+    }
+    // Validate everything into locals before mutating state so a rejected
+    // short name never leaves `nextMode` half-applied in memory.
+    let nextShortNames = this.sessionTitleShortNamesSetting
+    if (patch.shortNames !== undefined) {
+      const updated = { ...this.sessionTitleShortNamesSetting }
+      for (const [id, raw] of Object.entries(patch.shortNames)) {
+        if (!isValidTitleShortNameKey(id)) continue
+        if (raw === null) {
+          delete updated[id]
+          continue
+        }
+        const clean = normalizeTitleShortName(raw)
+        if (clean === '') {
+          delete updated[id]
+          continue
+        }
+        if (Array.from(clean).length > SESSION_TITLE_SHORT_NAME_MAX) {
+          throw new AcpError('bad_payload', `acp: title short name for "${id}" exceeds ${String(SESSION_TITLE_SHORT_NAME_MAX)} chars`)
+        }
+        if (hasPresetTitleShortName(id) && AGENT_TITLE_SHORT_NAMES[id] === clean) {
+          delete updated[id]
+        } else {
+          updated[id] = clean
+        }
+      }
+      nextShortNames = updated
+    }
+    this.sessionTitlePrefixModeSetting = nextMode
+    this.sessionTitleShortNamesSetting = nextShortNames
     this.host.persistAgents()
   }
 
@@ -969,9 +1045,14 @@ export class SettingsService {
     // explicit boolean is honored as-is, while a missing or hand-edited
     // non-boolean falls back to the default — the same user-editable-file rule
     // the halo preference hydrates by.
-    const storedTitlePrefix = parsed.sessionTitlePrefix
-    this.sessionTitlePrefixEnabled =
-      typeof storedTitlePrefix === 'boolean' ? storedTitlePrefix : DEFAULT_SESSION_TITLE_PREFIX
+    // `sessionTitlePrefixMode` wins when it holds a valid 3-way value;
+    // otherwise fall back to the legacy boolean `sessionTitlePrefix` (and then
+    // the default `'ntr'`).
+    this.sessionTitlePrefixModeSetting = resolveTitlePrefixMode(
+      parsed.sessionTitlePrefixMode,
+      parsed.sessionTitlePrefix,
+    )
+    this.sessionTitleShortNamesSetting = normalizeTitleShortNames(parsed.sessionTitleShortNames)
     // The built-in skills MCP switch: default OFF on every unreadable shape.
     // A hand-edited string / number / object must not turn the server on; an
     // absent key runs off too, and only a real boolean is adopted as-is (so an
@@ -1066,7 +1147,13 @@ export class SettingsService {
       ...(this.defaultAgentId === undefined ? {} : { defaultAgentId: this.defaultAgentId }),
       tagHalo: this.tagHaloSetting,
       ...(this.heroBackdropSetting === undefined ? {} : { heroBackdrop: this.heroBackdropSetting }),
-      sessionTitlePrefix: this.sessionTitlePrefixEnabled,
+      sessionTitlePrefix: this.sessionTitlePrefixModeSetting !== 'off',
+      ...(this.sessionTitlePrefixModeSetting === 'ntr'
+        ? { sessionTitlePrefixMode: 'ntr' as const }
+        : {}),
+      ...(Object.keys(this.sessionTitleShortNamesSetting).length === 0
+        ? {}
+        : { sessionTitleShortNames: { ...this.sessionTitleShortNamesSetting } }),
       ...(this.skillsMcpEnabledSetting === undefined
         ? {}
         : { skillsMcpEnabled: this.skillsMcpEnabledSetting }),

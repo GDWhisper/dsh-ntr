@@ -341,6 +341,35 @@ describe('dispatchRpc', () => {
     await expect(dispatchRpc({ ...manager, sessionTitlePrefix: () => false }, 'ui/session-title-prefix-set', { titlePrefix: false })).resolves.toEqual({ ok: true, value: { titlePrefix: false } })
     await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { titlePrefix: 'yes' })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { mode: 'emoji' })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { shortNames: ['bad'] })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { shortNames: { '': 'X' } })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { shortNames: { '   ': 'X' } })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { shortNames: JSON.parse('{"__proto__":null}') })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { shortNames: { constructor: 'X' } })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { shortNames: { pi: 'a'.repeat(25) } })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { shortNames: { pi: '😀'.repeat(25) } })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'ui/session-title-prefix-set', { shortNames: { pi: 42 } })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    const configCalls: unknown[] = []
+    const modeManager = {
+      ...manager,
+      sessionTitlePrefix: () => true,
+      sessionTitlePrefixMode: () => 'agent' as const,
+      sessionTitleShortNames: () => ({ codebuddy: 'Buddy' }),
+      setSessionTitlePrefixConfig: async (patch: unknown) => { configCalls.push(patch) },
+    }
+    await expect(dispatchRpc(modeManager, 'ui/session-title-prefix', {})).resolves.toEqual({
+      ok: true,
+      value: { titlePrefix: true, mode: 'agent', shortNames: { codebuddy: 'Buddy' } },
+    })
+    await expect(dispatchRpc(modeManager, 'ui/session-title-prefix-set', {
+      mode: 'agent',
+      shortNames: { codebuddy: '  Buddy  ', claude: '   ', pi: '😀'.repeat(24) },
+    })).resolves.toEqual({
+      ok: true,
+      value: { titlePrefix: true, mode: 'agent', shortNames: { codebuddy: 'Buddy' } },
+    })
+    expect(configCalls).toEqual([{ mode: 'agent', shortNames: { codebuddy: 'Buddy', claude: null, pi: '😀'.repeat(24) } }])
     // The approval deadlines: read is `undefined` on an older host half (which
     // hides the card), and a write is validated before it reaches the manager —
     // the same range the config file is held to, so a value the card can send is

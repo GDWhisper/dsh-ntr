@@ -607,6 +607,65 @@ const STYLE = `
 /* A reset that closes a whole card's rows is a footer band, not a floating
    button: it gets the same divider and padding the rows above it have. */
 .dwa-preferences > .dwa-deadline-reset { margin-top: 0; padding: 12px 16px; border-top: var(--ntr-line-quiet); }
+/* Per-agent title short-name editor under「对话外观 → 标题标识」.
+   Compact 2-column grid of inline [short] pills so a long roster fits
+   without turning into a wall of stacked full-width inputs. */
+.dwa-title-short-panel { padding: 10px 14px 12px; border-top: var(--ntr-line-quiet); background: var(--dsw-alias-bg-layer-2, #f3f4f6); }
+.dwa-title-short-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.dwa-title-short-restore-all { padding: 2px 8px; min-height: 24px; font-size: var(--ntr-font-xs); flex-shrink: 0; }
+.dwa-title-short-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.dwa-title-short-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dwa-title-short-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-width: 0; min-height: 32px; padding: 3px 6px 3px 10px;
+  border: var(--ntr-line-quiet); border-radius: var(--ntr-radius-sm);
+  background: var(--dsw-alias-bg-layer-1, #fff);
+}
+.dwa-title-short-row.is-custom {
+  border-color: color-mix(in srgb, var(--ntr-warn) 45%, var(--dsw-alias-border-l2, #e5e7eb));
+}
+.dwa-title-short-row.is-invalid {
+  border-color: var(--ntr-danger);
+}
+.dwa-title-short-name {
+  flex: 1; min-width: 0; font-size: var(--ntr-font-xs); font-weight: 550;
+  color: var(--dsw-alias-label-primary, #111827);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dwa-title-short-controls { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.dwa-title-short-bracket {
+  display: inline-flex; align-items: center; gap: 1px;
+  height: 24px; padding: 0 5px;
+  border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 5px;
+  background: var(--dsw-alias-bg-layer-2, #f3f4f6);
+  color: var(--ntr-muted);
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  font-size: var(--ntr-font-xs);
+  cursor: text;
+}
+.dwa-title-short-bracket:focus-within {
+  border-color: var(--ntr-accent);
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ntr-accent) 20%, transparent);
+}
+.dwa-title-short-input {
+  width: 74px; height: 22px; min-height: 0; padding: 0 2px;
+  border: 0; background: transparent; box-shadow: none; outline: none;
+  text-align: center;
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  font-size: var(--ntr-font-xs);
+  color: var(--dsw-alias-label-primary, #111827);
+}
+.dwa-root .dwa-title-short-input:focus-visible { outline: none; }
+.dwa-title-short-reset {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 4px;
+  background: transparent; color: var(--ntr-warn);
+  font-size: 13px; line-height: 1; cursor: pointer;
+}
+.dwa-title-short-reset:hover { background: var(--dsw-alias-state-warn-tertiary, #fffbeb); }
+.dwa-title-short-flag { font-size: var(--ntr-font-xs); font-weight: 550; color: var(--ntr-warn); padding-left: 2px; }
 /* Runtime log: one bounded list, newest first. The time column never wraps;
    the message is the only cell that may break anywhere. */
 .dwa-log-list { list-style: none; margin: 0; padding: 0; border: var(--ntr-line); border-radius: var(--ntr-radius); overflow: hidden; }

@@ -68,11 +68,23 @@ describe('AcpStore agent management', () => {
     await store.resync()
     expect(store.getSnapshot().titlePrefix).toBe(true)
 
-    // The write lands optimistically and the RPC carries the boolean under
-    // the key the host route validates — a store↔host key drift fails here.
+    // The write lands optimistically and the RPC carries both the 3-way mode
+    // and the legacy boolean — a store↔host key drift fails here.
     await store.setTitlePrefix(false)
     expect(store.getSnapshot().titlePrefix).toBe(false)
-    expect(sent).toEqual([{ titlePrefix: false }])
+    expect(store.getSnapshot().titlePrefixMode).toBe('off')
+    expect(sent).toEqual([{ mode: 'off', titlePrefix: false }])
+
+    await store.setTitlePrefixMode('agent')
+    expect(store.getSnapshot().titlePrefix).toBe(true)
+    expect(store.getSnapshot().titlePrefixMode).toBe('agent')
+    await store.setTitleShortNames({ codebuddy: 'Buddy' })
+    expect(store.getSnapshot().titleShortNames).toEqual({ codebuddy: 'Buddy' })
+    expect(sent).toEqual([
+      { mode: 'off', titlePrefix: false },
+      { mode: 'agent', titlePrefix: true },
+      { shortNames: { codebuddy: 'Buddy' } },
+    ])
 
     // A failed write reverts to the previous setting instead of leaving the
     // row showing something the host refused.
@@ -88,9 +100,65 @@ describe('AcpStore agent management', () => {
     )
     await failing.resync()
     await failing.setTitlePrefix(false)
-    // The revert target is what resync last knew: the default (on), because
+    // The revert target is what resync last knew: the default (agent), because
     // this mock never answers `ui/session-title-prefix`.
     expect(failing.getSnapshot().titlePrefix).toBe(true)
+    expect(failing.getSnapshot().titlePrefixMode).toBe('agent')
+
+    // Invalid `mode` falls back to legacy `titlePrefix` boolean (matching host).
+    const invalidModeStore = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'ui/session-title-prefix') return { ok: true, value: { titlePrefix: false, mode: 'bogus' } }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await invalidModeStore.resync()
+    expect(invalidModeStore.getSnapshot().titlePrefixMode).toBe('off')
+    expect(invalidModeStore.getSnapshot().titlePrefix).toBe(false)
+
+    // New-host mode response with omitted `shortNames` clears stale overrides.
+    const clearingStore = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'ui/session-title-prefix') return { ok: true, value: { titlePrefix: true, mode: 'agent', shortNames: { pi: 'P1' } } }
+        if (endpoint === 'ui/session-title-prefix-set') return { ok: true, value: { titlePrefix: true, mode: 'agent' } }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await clearingStore.resync()
+    expect(clearingStore.getSnapshot().titleShortNames).toEqual({ pi: 'P1' })
+    await clearingStore.setTitlePrefixMode('agent')
+    expect(clearingStore.getSnapshot().titleShortNames).toEqual({})
+
+    // Concurrent failures on distinct keys revert both keys and never swallow errors.
+    const pendingResolvers: Array<() => void> = []
+    const concurrentStore = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'ui/session-title-prefix-set') {
+          await new Promise<void>(resolve => { pendingResolvers.push(resolve) })
+          return { ok: false, error: { code: 'persist_failed', message: 'boom' } }
+        }
+        return { ok: true, value: {} }
+      },
+      (zh) => zh,
+    )
+    await concurrentStore.resync()
+    const p1 = concurrentStore.setTitleShortNames({ pi: 'P1' })
+    const p2 = concurrentStore.setTitleShortNames({ codebuddy: 'CB2' })
+    for (const resolve of pendingResolvers) resolve()
+    await Promise.all([p1, p2])
+    expect(concurrentStore.getSnapshot().titleShortNames).toEqual({})
+    expect(concurrentStore.getSnapshot().notice).toContain('boom')
   })
 
   it('reads the approval deadlines on resync and writes one back optimistically', async () => {

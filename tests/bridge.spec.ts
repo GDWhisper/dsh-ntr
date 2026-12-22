@@ -717,8 +717,8 @@ describe('ACP bridge over stdio (mock agent)', () => {
     }
     expect(titleChunks.map(c => c.type)).toEqual(['block-start', 'text-delta', 'block-end', 'finish'])
     const titleText = titleChunks.find((c): c is Extract<StreamChunk, { type: 'text-delta' }> => c.type === 'text-delta')?.text
-    // The badge is on by default, so the placeholder answer carries it.
-    expect(titleText).toBe(`${SESSION_TITLE_PREFIX}给这个仓库写一份测试指南`)
+    // Agent-name mode is the default, so the placeholder answer carries `[Mock] `.
+    expect(titleText).toBe('[Mock] 给这个仓库写一份测试指南')
     const titleFinish = titleChunks.find((c): c is Extract<StreamChunk, { type: 'finish' }> => c.type === 'finish')
     expect(titleFinish?.reason).toMatchObject({ kind: 'stop' })
 
@@ -743,8 +743,46 @@ describe('ACP bridge over stdio (mock agent)', () => {
     }
     const bareText = bareChunks.find((c): c is Extract<StreamChunk, { type: 'text-delta' }> => c.type === 'text-delta')?.text
     expect(bareText).toBe('给这个仓库写一份测试指南')
-    // Back on, so the shared manager's later tests see the default again.
-    await manager.setSessionTitlePrefix(true)
+    // Explicit `[NTR]` mode remains selectable as an option and fallback.
+    await manager.setSessionTitlePrefixConfig({ mode: 'ntr' })
+    const ntrChunks: StreamChunk[] = []
+    for await (const chunk of adapter.stream({
+      provider: 'acp',
+      model: 'mock',
+      sessionId,
+      purpose: 'session-title',
+      messages: [{
+        role: 'user',
+        source: { kind: 'plugin', plugin: 'dsh-session-title-llm' },
+        content: [{ type: 'text', text: 'Generate the session title from this JSON array of human messages: ["给这个仓库写一份测试指南","second human line"]' }],
+      }],
+    })) {
+      ntrChunks.push(chunk)
+    }
+    expect(ntrChunks.find((c): c is Extract<StreamChunk, { type: 'text-delta' }> => c.type === 'text-delta')?.text)
+      .toBe(`${SESSION_TITLE_PREFIX}给这个仓库写一份测试指南`)
+
+    // Custom short names override the default agent display name.
+    await manager.setSessionTitlePrefixConfig({ mode: 'agent', shortNames: { mock: 'MK' } })
+    const customNamedChunks: StreamChunk[] = []
+    for await (const chunk of adapter.stream({
+      provider: 'acp',
+      model: 'mock',
+      sessionId,
+      purpose: 'session-title',
+      messages: [{
+        role: 'user',
+        source: { kind: 'plugin', plugin: 'dsh-session-title-llm' },
+        content: [{ type: 'text', text: 'Generate the session title from this JSON array of human messages: ["给这个仓库写一份测试指南","second human line"]' }],
+      }],
+    })) {
+      customNamedChunks.push(chunk)
+    }
+    expect(customNamedChunks.find((c): c is Extract<StreamChunk, { type: 'text-delta' }> => c.type === 'text-delta')?.text)
+      .toBe('[MK] 给这个仓库写一份测试指南')
+
+    // Back to default (`'agent'`), so later tests see the default again.
+    await manager.setSessionTitlePrefixConfig({ mode: 'agent', shortNames: { mock: null } })
 
     // A title prompt without a parseable human-message array keeps the old
     // refusal, and compaction is refused outright: the adapter must never turn
@@ -840,7 +878,7 @@ describe('ACP bridge over stdio (mock agent)', () => {
     })) titleChunks.push(chunk)
     expect(titleChunks.map(chunk => chunk.type)).toEqual(['block-start', 'text-delta', 'block-end', 'finish'])
     expect(titleChunks.find((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')?.text)
-      .toBe(`${SESSION_TITLE_PREFIX}匿名标题`)
+      .toBe('[Mock] 匿名标题')
   }, 30_000)
 
   it('handles cancellation in adapter.stream via AbortSignal', async () => {

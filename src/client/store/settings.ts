@@ -27,12 +27,20 @@ import type {
   IdleReleaseSetPayload,
   PermissionTimeoutMode,
   QuestionTimeoutMode,
+  SessionTitlePrefixMode,
+  SessionTitlePrefixResult,
   SharedMcpResult,
   SharedMcpSetPayload,
   SkillsMcpResult,
 } from '../../protocol.ts'
 import {
   DEFAULT_DELEGATE_GUIDANCE,
+  DEFAULT_SESSION_TITLE_PREFIX_MODE,
+  isValidTitleShortNameKey,
+  normalizeSessionTitlePrefixMode,
+  normalizeTitleShortName,
+  normalizeTitleShortNames,
+  resolveTitlePrefixMode,
 } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
@@ -139,19 +147,126 @@ export class SettingsService {
     }
   }
 
+  private titlePrefixModeWriteSeq = 0
+  private titleShortNameWriteSeq = 0
+  private readonly shortNameKeySeq = new Map<string, number>()
+
+  /** Monotonic snapshot so a stale `resync()` cannot clobber in-flight title-prefix writes. */
+  titlePrefixWriteSeqSnapshot(): { mode: number; shortNames: number } {
+    return {
+      mode: this.titlePrefixModeWriteSeq,
+      shortNames: this.titleShortNameWriteSeq,
+    }
+  }
+
   /**
-   * Write the title-prefix toggle (settings page). Optimistic like
-   * {@link setTagHalo}: the row flips with the click and reverts to the host
-   * answer on a failure. The host persists the pick and applies it from the
-   * next title generation on.
+   * Write the title-prefix toggle (legacy boolean wrapper around
+   * {@link setTitlePrefixMode}).
    */
   async setTitlePrefix(value: boolean): Promise<void> {
-    const previous = this.host.state().titlePrefix
-    this.host.mutate({ titlePrefix: value === true })
+    return this.setTitlePrefixMode(value === true ? DEFAULT_SESSION_TITLE_PREFIX_MODE : 'off')
+  }
+
+  /** Write the 3-way session title prefix mode (optimistic with per-axis sequence guard). */
+  async setTitlePrefixMode(mode: SessionTitlePrefixMode): Promise<void> {
+    const seq = ++this.titlePrefixModeWriteSeq
+    const shortNamesBefore = this.titleShortNameWriteSeq
+    const state = this.host.state()
+    const prevMode = state.titlePrefixMode
+    const prevPrefix = state.titlePrefix
+    this.host.mutate({ titlePrefixMode: mode, titlePrefix: mode !== 'off' })
     try {
-      await this.host.call('ui/session-title-prefix-set', { titlePrefix: value === true })
+      const result = await this.host.call<SessionTitlePrefixResult>('ui/session-title-prefix-set', {
+        mode,
+        titlePrefix: mode !== 'off',
+      })
+      if (result === null || typeof result !== 'object') return
+      const patch: Partial<UiState> = {}
+      if (seq === this.titlePrefixModeWriteSeq && ('mode' in result || 'titlePrefix' in result)) {
+        const nextMode = resolveTitlePrefixMode(result.mode, result.titlePrefix)
+        patch.titlePrefixMode = nextMode
+        patch.titlePrefix = nextMode !== 'off'
+      }
+      // On a new host (`'mode' in result`), an omitted `shortNames` means the
+      // map is empty on the host — sync it unless a local short-name write started.
+      if (shortNamesBefore === this.titleShortNameWriteSeq && 'mode' in result) {
+        patch.titleShortNames = normalizeTitleShortNames(result.shortNames)
+      }
+      if (Object.keys(patch).length > 0) this.host.mutate(patch)
     } catch (error) {
-      this.host.mutate({ titlePrefix: previous })
+      if (seq === this.titlePrefixModeWriteSeq) {
+        this.host.mutate({ titlePrefixMode: prevMode, titlePrefix: prevPrefix })
+      }
+      this.host.flashError(error)
+    }
+  }
+
+  /**
+   * Set or clear one or more custom per-agent title short names (optimistic with
+   * per-key rollback so concurrent writes never strand failed values or drop errors).
+   */
+  async setTitleShortNames(patch: Record<string, string | null>): Promise<void> {
+    const batchSeq = ++this.titleShortNameWriteSeq
+    const modeBefore = this.titlePrefixModeWriteSeq
+    const prev = this.host.state().titleShortNames
+    const optimistic = { ...prev }
+    const wirePatch: Record<string, string | null> = {}
+    const keySeqs = new Map<string, number>()
+    const prevValues = new Map<string, string | undefined>()
+    for (const [id, raw] of Object.entries(patch)) {
+      if (!isValidTitleShortNameKey(id)) continue
+      const nextKeySeq = (this.shortNameKeySeq.get(id) ?? 0) + 1
+      this.shortNameKeySeq.set(id, nextKeySeq)
+      keySeqs.set(id, nextKeySeq)
+      prevValues.set(id, Object.hasOwn(prev, id) ? prev[id] : undefined)
+      if (raw === null) {
+        delete optimistic[id]
+        wirePatch[id] = null
+        continue
+      }
+      const clean = normalizeTitleShortName(raw)
+      if (clean === '') {
+        delete optimistic[id]
+        wirePatch[id] = null
+      } else {
+        optimistic[id] = clean
+        wirePatch[id] = clean
+      }
+    }
+    if (Object.keys(wirePatch).length === 0) return
+    this.host.mutate({ titleShortNames: optimistic })
+    try {
+      const result = await this.host.call<SessionTitlePrefixResult>('ui/session-title-prefix-set', {
+        shortNames: wirePatch,
+      })
+      if (result === null || typeof result !== 'object') return
+      const update: Partial<UiState> = {}
+      if (batchSeq === this.titleShortNameWriteSeq && 'titlePrefix' in result) {
+        update.titleShortNames = normalizeTitleShortNames(result.shortNames)
+      }
+      if (modeBefore === this.titlePrefixModeWriteSeq && result.mode !== undefined) {
+        const nextMode = resolveTitlePrefixMode(result.mode, result.titlePrefix)
+        update.titlePrefixMode = nextMode
+        update.titlePrefix = nextMode !== 'off'
+      }
+      if (Object.keys(update).length > 0) this.host.mutate(update)
+    } catch (error) {
+      const reverted = { ...this.host.state().titleShortNames }
+      let changed = false
+      for (const [id, seq] of keySeqs.entries()) {
+        if (this.shortNameKeySeq.get(id) !== seq) continue
+        const before = prevValues.get(id)
+        if (before === undefined) {
+          if (Object.hasOwn(reverted, id)) {
+            delete reverted[id]
+            changed = true
+          }
+        } else if (reverted[id] !== before) {
+          reverted[id] = before
+          changed = true
+        }
+      }
+      if (changed) this.host.mutate({ titleShortNames: reverted })
       this.host.flashError(error)
     }
   }

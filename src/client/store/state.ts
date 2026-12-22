@@ -4,8 +4,8 @@
  * (split plan P3a), which re-exports the types and constants unchanged.
  */
 
-import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSessionCapsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, NativeSessionItemView, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
-import { DEFAULT_HERO_BACKDROP, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from "../../protocol.ts"
+import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSessionCapsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, NativeSessionItemView, PluginUpdateState, SaveGateStatus, SessionTitlePrefixMode, SessionView, SubagentRecord } from "../../protocol.ts"
+import { DEFAULT_HERO_BACKDROP, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_SESSION_TITLE_PREFIX_MODE, DEFAULT_TAG_HALO } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
 import type { PendingPermission } from "./permission.ts"
@@ -253,6 +253,10 @@ export interface UiState {
    * already accepted are durable and stay as they are.
    */
   titlePrefix: boolean
+  /** Exact 3-way prefix mode (`'off' | 'ntr' | 'agent'`). */
+  titlePrefixMode: SessionTitlePrefixMode
+  /** Custom per-agent title short-name overrides keyed by agent id. */
+  titleShortNames: Record<string, string>
   /**
    * Whether the built-in read-only `dsh-skills` MCP server is offered to
    * agents (settings toggle, default off). Absent until the host answered —
@@ -482,6 +486,8 @@ export function createInitialUiState(): UiState {
     tagHalo: { ...DEFAULT_TAG_HALO },
     heroBackdrop: { ...DEFAULT_HERO_BACKDROP },
     titlePrefix: DEFAULT_SESSION_TITLE_PREFIX,
+    titlePrefixMode: DEFAULT_SESSION_TITLE_PREFIX_MODE,
+    titleShortNames: {},
     approvalDeadlines: undefined,
     idleRelease: undefined,
     saveGate: {

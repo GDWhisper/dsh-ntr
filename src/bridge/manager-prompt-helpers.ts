@@ -13,7 +13,6 @@ import type {
   GenerateOptions,
   StreamChunk,
 } from '../protocol.ts'
-import { SESSION_TITLE_PREFIX } from '../protocol.ts'
 import type { BridgeTuning } from './types.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import {
@@ -106,12 +105,12 @@ export function resolvePromptRoute(
 export function localPurposeChunks(
   purpose: NonNullable<GenerateOptions['purpose']>,
   messages: GenerateOptions['messages'],
-  titlePrefixEnabled: () => boolean,
+  titlePrefix: () => string,
 ): StreamChunk[] {
   if (purpose === 'session-title') {
     const title = extractSessionTitlePlaceholder(
       messages ?? [],
-      titlePrefixEnabled() ? SESSION_TITLE_PREFIX : '',
+      titlePrefix(),
     )
     if (title !== undefined) return textStopChunks(title)
   }

@@ -945,13 +945,13 @@ export class BridgeManager {
   heroBackdrop(): AcpHeroBackdrop { return this.settings.heroBackdrop() }
   async setHeroBackdrop(backdrop: AcpHeroBackdrop): Promise<void> { return this.settings.setHeroBackdrop(backdrop) }
 
-  /** Whether generated NTR session titles carry the badge (settings page toggle). */
-  sessionTitlePrefix(): boolean {
-    return this.settings.sessionTitlePrefix()
-  }
-
-  async setSessionTitlePrefix(value: boolean): Promise<void> {
-    return this.settings.setSessionTitlePrefix(value)
+  /** Whether generated NTR session titles carry a prefix (legacy boolean view). */
+  sessionTitlePrefix(): boolean { return this.settings.sessionTitlePrefix() }
+  sessionTitlePrefixMode() { return this.settings.sessionTitlePrefixMode() }
+  sessionTitleShortNames() { return this.settings.sessionTitleShortNames() }
+  async setSessionTitlePrefix(value: boolean): Promise<void> { return this.settings.setSessionTitlePrefix(value) }
+  async setSessionTitlePrefixConfig(patch: import('../protocol.ts').SessionTitlePrefixSetPayload): Promise<void> {
+    return this.settings.setSessionTitlePrefixConfig(patch)
   }
 
   /** Declare the deployment baseline for the idle-release window (see `SettingsService`). */
@@ -1067,7 +1067,7 @@ export class BridgeManager {
 
     // Auxiliary host calls ride the logged route but must never spend an ACP turn.
     if (options.purpose !== undefined) {
-      yield* localPurposeChunks(options.purpose, options.messages, () => this.settings.sessionTitlePrefix())
+      yield* localPurposeChunks(options.purpose, options.messages, () => this.settings.resolveSessionTitlePrefix(agentId, def.title))
       return
     }
 

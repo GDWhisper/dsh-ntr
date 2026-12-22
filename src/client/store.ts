@@ -49,8 +49,8 @@ import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
 import { PluginReloadService } from "./store/reload.ts"
 import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
-import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
-import { DEFAULT_HERO_BACKDROP, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, normalizeHeroBackdrop } from '../protocol.ts'
+import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionTitlePrefixMode, SessionTitlePrefixResult, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
+import { DEFAULT_HERO_BACKDROP, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, normalizeHeroBackdrop, normalizeTitleShortNames, resolveTitlePrefixMode } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
 import { effectiveDefault } from './route-reasoning.ts'
 
@@ -425,6 +425,7 @@ export class AcpStore {
     if (this.streamClient.isClosed()) this.streamClient.reconnect()
     const resyncId = ++this.resyncSeq
     const pendingBefore = this.pendingSyncSeq
+    const titleSeqBefore = this.settingsService.titlePrefixWriteSeqSnapshot()
     try {
       const [{ agents }, { sessions }, defaultAgentInfo, autoDefaultInfo, detectResult, presetResult, tagHaloResult, heroBackdropResult, titlePrefixResult, skillsMcpResult, sharedMcpResult, deadlinesResult, idleReleaseResult, delegateResult, saveGateResult, versionResult, pendingResult] = await Promise.all([
         this.call<{ agents: AgentView[] }>('agents/list'),
@@ -441,7 +442,7 @@ export class AcpStore {
         this.call<{ halo: AcpTagHalo }>('ui/tag-halo').catch(() => ({ halo: { ...DEFAULT_TAG_HALO } })),
         this.call<{ backdrop: AcpHeroBackdrop }>('ui/hero-backdrop').catch(() => ({ backdrop: { ...DEFAULT_HERO_BACKDROP } })),
         // Host without the endpoint (older half) keeps the local default (on).
-        this.call<{ titlePrefix: boolean }>('ui/session-title-prefix').catch(() => ({ titlePrefix: DEFAULT_SESSION_TITLE_PREFIX })),
+        this.call<SessionTitlePrefixResult>('ui/session-title-prefix').catch((): SessionTitlePrefixResult => ({ titlePrefix: DEFAULT_SESSION_TITLE_PREFIX })),
         this.call<{ skillsMcpEnabled: boolean }>('ui/skills-mcp').catch(() => ({} as { skillsMcpEnabled?: boolean })),
         this.call<SharedMcpResult>('ui/shared-mcp').catch(() => ({ sharedMcp: undefined })),
         // `undefined` (older half) hides the deadline card instead of showing a
@@ -470,6 +471,9 @@ export class AcpStore {
       const nextSaveGate = saveGateResult?.status === undefined
         ? undefined
         : normalizeSaveGateStatus(saveGateResult.status)
+      const titleSeqAfter = this.settingsService.titlePrefixWriteSeqSnapshot()
+      const titlePrefixMode = resolveTitlePrefixMode(titlePrefixResult?.mode, titlePrefixResult?.titlePrefix)
+      const titleShortNames = normalizeTitleShortNames(titlePrefixResult?.shortNames)
       // Absent on an older host: keep the settings-panel card (degraded path).
       this.mutate({
         agents,
@@ -481,7 +485,12 @@ export class AcpStore {
         preset: presetResult?.preset ?? undefined,
         tagHalo: tagHaloResult?.halo ?? { ...DEFAULT_TAG_HALO },
         heroBackdrop: normalizeHeroBackdrop(heroBackdropResult?.backdrop),
-        titlePrefix: titlePrefixResult?.titlePrefix ?? DEFAULT_SESSION_TITLE_PREFIX,
+        ...(titleSeqAfter.mode === titleSeqBefore.mode
+          ? { titlePrefix: titlePrefixMode !== 'off', titlePrefixMode }
+          : {}),
+        ...(titleSeqAfter.shortNames === titleSeqBefore.shortNames
+          ? { titleShortNames }
+          : {}),
         ...(skillsMcpResult.skillsMcpEnabled === undefined ? {} : { skillsMcpEnabled: skillsMcpResult.skillsMcpEnabled }),
         sharedMcp: sharedMcpResult.sharedMcp,
         approvalDeadlines: deadlinesResult.deadlines,
@@ -988,10 +997,10 @@ export class AcpStore {
   }
   async setHeroBackdrop(backdrop: AcpHeroBackdrop): Promise<void> { return this.settingsService.setHeroBackdrop(backdrop) }
 
-  /** Write the title-prefix toggle (optimistic, like {@link setTagHalo}). */
-  async setTitlePrefix(value: boolean): Promise<void> {
-    return this.settingsService.setTitlePrefix(value)
-  }
+  /** Write the title-prefix toggle (legacy boolean wrapper). */
+  async setTitlePrefix(value: boolean): Promise<void> { return this.settingsService.setTitlePrefix(value) }
+  async setTitlePrefixMode(mode: SessionTitlePrefixMode): Promise<void> { return this.settingsService.setTitlePrefixMode(mode) }
+  async setTitleShortNames(patch: Record<string, string | null>): Promise<void> { return this.settingsService.setTitleShortNames(patch) }
 
   async setSkillsMcpEnabled(value: boolean): Promise<void> { return this.settingsService.setSkillsMcp(value) }
   async refreshSharedMcp(): Promise<void> { return this.settingsService.refreshSharedMcp() }

@@ -269,6 +269,12 @@ export class PersistenceService {
         tagHalo: persistedSettings.tagHalo,
         ...(persistedSettings.heroBackdrop === undefined ? {} : { heroBackdrop: persistedSettings.heroBackdrop }),
         sessionTitlePrefix: persistedSettings.sessionTitlePrefix,
+        ...(persistedSettings.sessionTitlePrefixMode === undefined
+          ? {}
+          : { sessionTitlePrefixMode: persistedSettings.sessionTitlePrefixMode }),
+        ...(persistedSettings.sessionTitleShortNames === undefined || Object.keys(persistedSettings.sessionTitleShortNames).length === 0
+          ? {}
+          : { sessionTitleShortNames: persistedSettings.sessionTitleShortNames }),
         // The built-in skills MCP switch: absent while never written, so a
         // deployment that never touched it keeps its state file unchanged.
         ...(persistedSettings.skillsMcpEnabled === undefined

@@ -120,12 +120,168 @@ export interface HeroBackdropSetPayload { backdrop: AcpHeroBackdrop }
 export const SESSION_TITLE_PREFIX = '[NTR] '
 /** Default when nothing was ever saved: on, so titles carry the [NTR] prefix. */
 export const DEFAULT_SESSION_TITLE_PREFIX = true
+/** How generated NTR session titles are prefixed. */
+export type SessionTitlePrefixMode = 'off' | 'ntr' | 'agent'
+export const SESSION_TITLE_PREFIX_MODES: readonly SessionTitlePrefixMode[] = ['off', 'ntr', 'agent']
+/** Default prefix mode when nothing was ever saved: use the agent short name (`[NTR] ` is the fallback and an option). */
+export const DEFAULT_SESSION_TITLE_PREFIX_MODE: SessionTitlePrefixMode = 'agent'
+/** Longest accepted custom agent short name in Unicode code points. */
+export const SESSION_TITLE_SHORT_NAME_MAX = 24
+/**
+ * Built-in short display names for preset agents when `SessionTitlePrefixMode`
+ * is `'agent'`. Short-word-first: drops redundant `Code` / `CLI` / `Agent`
+ * suffixes and abbreviates multi-word names (`CodeBuddy Code` → `CB`,
+ * `Antigravity CLI` → `AGY`, `Oh My Pi` → `OMP`).
+ */
+export const AGENT_TITLE_SHORT_NAMES: Readonly<Record<string, string>> = {
+  pi: 'Pi',
+  omp: 'OMP',
+  codebuddy: 'CB',
+  claude: 'Claude',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  cursor: 'Cursor',
+  qwen: 'Qwen',
+  kiro: 'Kiro',
+  qoder: 'Qoder',
+  'qoder-cn': 'QoderCN',
+  agy: 'AGY',
+  grok: 'Grok',
+  gemini: 'Gemini',
+  copilot: 'Copilot',
+  cline: 'Cline',
+  kilo: 'Kilo',
+  kimi: 'Kimi',
+  auggie: 'Auggie',
+  goose: 'Goose',
+  junie: 'Junie',
+  devin: 'Devin',
+  vibe: 'Vibe',
+  glm: 'GLM',
+  phanthy: 'Phanthy',
+}
+
+const RESERVED_SHORT_NAME_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'toLocaleString',
+])
+
+/** True when `agentId` is safe to store as a short-name map key (non-blank, non-prototype). */
+export function isValidTitleShortNameKey(agentId: string): boolean {
+  return agentId !== '' && agentId.trim() === agentId && !RESERVED_SHORT_NAME_KEYS.has(agentId)
+}
+
+/** True when `agentId` ships a built-in title short-name preset. */
+export function hasPresetTitleShortName(agentId: string): boolean {
+  return Object.hasOwn(AGENT_TITLE_SHORT_NAMES, agentId)
+}
+
+/** Sanitize a single short name: strip control/zero-width/bidi chars, collapse spaces, and trim. */
+export function normalizeTitleShortName(raw: string): string {
+  return raw
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Resolve the built-in short name for `agentId`, falling back to `fallbackName`
+ * (typically the agent's display title, capped to {@link SESSION_TITLE_SHORT_NAME_MAX}
+ * code points) or the raw `agentId`.
+ */
+export function presetTitleShortName(agentId: string, fallbackName?: string): string {
+  if (hasPresetTitleShortName(agentId)) return AGENT_TITLE_SHORT_NAMES[agentId]
+  const cleanFallback = typeof fallbackName === 'string' ? normalizeTitleShortName(fallbackName) : ''
+  const base = cleanFallback !== '' ? cleanFallback : agentId
+  const chars = Array.from(base)
+  return chars.length > SESSION_TITLE_SHORT_NAME_MAX
+    ? chars.slice(0, SESSION_TITLE_SHORT_NAME_MAX).join('').trim()
+    : base
+}
+
+/**
+ * Coerce a persisted or RPC title-prefix mode (including legacy booleans).
+ * Missing or unreadable values fall back to {@link DEFAULT_SESSION_TITLE_PREFIX_MODE}.
+ */
+export function normalizeSessionTitlePrefixMode(raw: unknown): SessionTitlePrefixMode {
+  if (raw === 'off' || raw === 'ntr' || raw === 'agent') return raw
+  if (raw === true) return DEFAULT_SESSION_TITLE_PREFIX_MODE
+  if (raw === false) return 'off'
+  return DEFAULT_SESSION_TITLE_PREFIX_MODE
+}
+
+/**
+ * Resolve the effective mode from a pair of `(mode, legacyBoolean)` fields:
+ * a valid 3-way `mode` wins; otherwise fall back to `legacyBoolean` (and then
+ * {@link DEFAULT_SESSION_TITLE_PREFIX_MODE}).
+ */
+export function resolveTitlePrefixMode(mode: unknown, legacyBoolean: unknown): SessionTitlePrefixMode {
+  if (mode === 'off' || mode === 'ntr' || mode === 'agent') return mode
+  return normalizeSessionTitlePrefixMode(legacyBoolean)
+}
+
+/**
+ * Browser-safe normalizer for persisted or RPC-returned custom short-name maps.
+ * Drops blank, reserved prototype, non-string, or overlong entries instead of throwing.
+ */
+export function normalizeTitleShortNames(raw: unknown): Record<string, string> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, string> = {}
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isValidTitleShortNameKey(id) || typeof value !== 'string') continue
+    const clean = normalizeTitleShortName(value)
+    if (clean === '' || Array.from(clean).length > SESSION_TITLE_SHORT_NAME_MAX) continue
+    out[id] = clean
+  }
+  return out
+}
+
+/**
+ * Resolve the actual prefix string prepended to a generated session title
+ * (including its trailing space), given the active mode and agent identity.
+ */
+export function resolveSessionTitlePrefix(
+  mode: SessionTitlePrefixMode,
+  agentId: string,
+  agentTitle?: string,
+  shortNameOverrides?: Readonly<Record<string, string>>,
+): string {
+  if (mode === 'off') return ''
+  if (mode === 'ntr') return SESSION_TITLE_PREFIX
+  const override = shortNameOverrides !== undefined && Object.hasOwn(shortNameOverrides, agentId)
+    ? normalizeTitleShortName(shortNameOverrides[agentId])
+    : ''
+  const label = override !== '' ? override : presetTitleShortName(agentId, agentTitle)
+  return label === '' ? SESSION_TITLE_PREFIX : `[${label}] `
+}
+
 /** Maximum length of an agent-defined mode id (the default-mode field and `session/set_mode`). */
 export const DEFAULT_MODE_MAX = 128
-/** `ui/session-title-prefix`: read the toggle in force. */
-export type SessionTitlePrefixResult = { titlePrefix: boolean }
-/** `ui/session-title-prefix-set`: write the toggle. */
-export interface SessionTitlePrefixSetPayload { titlePrefix: boolean }
+/** `ui/session-title-prefix`: read the title-prefix setting in force. */
+export interface SessionTitlePrefixResult {
+  /** Legacy boolean view: `true` whenever a prefix is active (`mode !== 'off'`). */
+  titlePrefix: boolean
+  /** Exact 3-way mode; absent on older hosts. */
+  mode?: SessionTitlePrefixMode
+  /** Custom per-agent short-name overrides (only entries differing from preset/default). */
+  shortNames?: Record<string, string>
+}
+/** `ui/session-title-prefix-set`: update the prefix mode and/or per-agent short names. */
+export interface SessionTitlePrefixSetPayload {
+  /** Legacy boolean write (`true` → default `'agent'`, `false` → `'off'`). */
+  titlePrefix?: boolean
+  /** Explicit 3-way mode write (takes precedence over `titlePrefix` if both are sent). */
+  mode?: SessionTitlePrefixMode
+  /** Patch map: string sets override; `null` or blank restores preset/default. */
+  shortNames?: Record<string, string | null>
+}
 
 /**
  * `ui/skills-mcp`: whether the built-in read-only `dsh-skills` MCP server is

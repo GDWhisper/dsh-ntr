@@ -326,15 +326,94 @@ describe('AcpSettingsSection editing', () => {
     expect(payloads(fixture, 'ui/tag-halo-set')).toEqual([
       { halo: { mode: 'breath', speed: 'fast' } }, { halo: { mode: 'steady', speed: 'fast' } },
     ])
-    await click(screen.getByRole('button', { name: '开启' }))
-    expect(payloads(fixture, 'ui/session-title-prefix-set')).toEqual([{ titlePrefix: true }])
+    await click(screen.getByRole('button', { name: '[NTR]' }))
+    expect(payloads(fixture, 'ui/session-title-prefix-set')).toEqual([{ mode: 'ntr', titlePrefix: true }])
     await act(async () => { await fixture.store.resync() })
     expect(fixture.store.getSnapshot().defaultAgent).toBe('pi')
     expect(fixture.store.getSnapshot().tagHalo).toEqual({ mode: 'steady', speed: 'fast' })
     expect(fixture.store.getSnapshot().titlePrefix).toBe(true)
+    expect(fixture.store.getSnapshot().titlePrefixMode).toBe('ntr')
     expect(screen.queryByRole('button', { name: '快速' })).toBeNull()
     expect(payloads(fixture, 'agent/save')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
+  })
+
+  it('switches title prefix to agent mode, edits short names, and restores presets', async () => {
+    const fixture = await mountPanel()
+    await category('对话外观')
+    expect(screen.queryByRole('group', { name: '智能体标题简写' })).toBeNull()
+    await click(screen.getByRole('button', { name: '智能体名' }))
+    expect(payloads(fixture, 'ui/session-title-prefix-set')).toEqual([{ mode: 'agent', titlePrefix: true }])
+
+    const group = screen.getByRole('group', { name: '智能体标题简写' })
+    const piInput = within(group).getByLabelText('pi 标题简写') as HTMLInputElement
+    const cbInput = within(group).getByLabelText('CodeBuddy 标题简写') as HTMLInputElement
+    expect(piInput.value).toBe('Pi')
+    expect(cbInput.value).toBe('CB')
+    expect(within(group).queryByRole('button', { name: /恢复/ })).toBeNull()
+
+    await act(async () => {
+      fireEvent.change(piInput, { target: { value: 'PiBot' } })
+    })
+    await act(async () => {
+      fireEvent.keyDown(piInput, { key: 'Enter' })
+      fireEvent.blur(piInput)
+    })
+    expect(payloads(fixture, 'ui/session-title-prefix-set')).toEqual([
+      { mode: 'agent', titlePrefix: true },
+      { shortNames: { pi: 'PiBot' } },
+    ])
+    expect(piInput.value).toBe('PiBot')
+    expect(piInput.closest('.dwa-title-short-row')?.classList.contains('is-custom')).toBe(true)
+
+    await click(within(group).getByRole('button', { name: '恢复 pi 的预设简写' }))
+    expect(payloads(fixture, 'ui/session-title-prefix-set').at(-1)).toEqual({ shortNames: { pi: null } })
+    expect(piInput.value).toBe('Pi')
+    expect(within(group).queryByRole('button', { name: /恢复/ })).toBeNull()
+
+    // Modify both and verify「全部恢复预设」clears them in one RPC.
+    await act(async () => {
+      fireEvent.change(piInput, { target: { value: 'P1' } })
+      fireEvent.blur(piInput)
+    })
+    await act(async () => {
+      fireEvent.change(cbInput, { target: { value: 'Buddy' } })
+      fireEvent.blur(cbInput)
+    })
+    await click(within(group).getByRole('button', { name: '全部恢复预设' }))
+    expect(payloads(fixture, 'ui/session-title-prefix-set').at(-1)).toEqual({
+      shortNames: { pi: null, codebuddy: null },
+    })
+    expect(piInput.value).toBe('Pi')
+    expect(cbInput.value).toBe('CB')
+    expect(within(group).queryByRole('button', { name: '全部恢复预设' })).toBeNull()
+
+    // Escape prevents default (so the settings dialog stays open) and reverts draft.
+    await act(async () => {
+      fireEvent.change(piInput, { target: { value: 'TempName' } })
+    })
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => {
+      piInput.dispatchEvent(esc)
+    })
+    expect(esc.defaultPrevented).toBe(true)
+    expect(piInput.value).toBe('Pi')
+
+    // IME composition Enter must not commit prematurely.
+    const countBeforeIme = payloads(fixture, 'ui/session-title-prefix-set').length
+    await act(async () => {
+      fireEvent.change(piInput, { target: { value: 'PiIme' } })
+      fireEvent.keyDown(piInput, { key: 'Enter', isComposing: true })
+    })
+    expect(payloads(fixture, 'ui/session-title-prefix-set').length).toBe(countBeforeIme)
+
+    // Code-point length alert (>24 emoji) blocks sending a doomed RPC.
+    await act(async () => {
+      fireEvent.change(piInput, { target: { value: '😀'.repeat(25) } })
+      fireEvent.blur(piInput)
+    })
+    expect(within(group).getByRole('alert').textContent).toContain('最多 24 个字符')
+    expect(payloads(fixture, 'ui/session-title-prefix-set').length).toBe(countBeforeIme)
   })
 
   it('switches and disables the welcome backdrop effect through ui/hero-backdrop-set', async () => {

@@ -82,7 +82,62 @@ describe('pre-chat pick persistence (isolated manager)', () => {
     writeFileSync(storage, readFileSync(storage, 'utf-8').replace(/"sessionTitlePrefix": ?false/, '"sessionTitlePrefix":"false"'))
     const coerced = new BridgeManager([{ ...def, id: 'picked' }], pickHub, 500, storage)
     expect(coerced.sessionTitlePrefix()).toBe(true)
+    expect(coerced.sessionTitlePrefixMode()).toBe('agent')
     await coerced.shutdownAll()
+
+    // Explicit `[NTR]` mode is persisted via `sessionTitlePrefixMode: 'ntr'`;
+    // default `'agent'` mode omits it (older hosts read `sessionTitlePrefix: true`).
+    await gm.setSessionTitlePrefixConfig({ mode: 'ntr' })
+    const rawNtr = JSON.parse(readFileSync(storage, 'utf-8')) as Record<string, unknown>
+    expect(rawNtr.sessionTitlePrefix).toBe(true)
+    expect(rawNtr.sessionTitlePrefixMode).toBe('ntr')
+    const ntrReloaded = new BridgeManager([{ ...def, id: 'picked' }], pickHub, 500, storage)
+    expect(ntrReloaded.sessionTitlePrefixMode()).toBe('ntr')
+    await ntrReloaded.shutdownAll()
+
+    // Invalid mode with legacy boolean `true` falls back to default `'agent'`.
+    writeFileSync(storage, readFileSync(storage, 'utf-8').replace(/"sessionTitlePrefixMode": ?"ntr"/, '"sessionTitlePrefixMode":"bogus"'))
+    const badModeReloaded = new BridgeManager([{ ...def, id: 'picked' }], pickHub, 500, storage)
+    expect(badModeReloaded.sessionTitlePrefixMode()).toBe('agent')
+    await badModeReloaded.shutdownAll()
+
+    // Agent mode + custom short names survive reload; setting a preset value
+    // or null clears the override; default `'agent'` omits `sessionTitlePrefixMode`.
+    await gm.setSessionTitlePrefixConfig({ mode: 'agent', shortNames: { codebuddy: 'Buddy', pi: 'Pi', custom: 'MyAgt' } })
+    const rawAgent = JSON.parse(readFileSync(storage, 'utf-8')) as Record<string, unknown>
+    expect(rawAgent.sessionTitlePrefix).toBe(true)
+    expect('sessionTitlePrefixMode' in rawAgent).toBe(false)
+    const agentReloaded = new BridgeManager([{ ...def, id: 'picked' }], pickHub, 500, storage)
+    expect(agentReloaded.sessionTitlePrefix()).toBe(true)
+    expect(agentReloaded.sessionTitlePrefixMode()).toBe('agent')
+    expect(agentReloaded.sessionTitleShortNames()).toEqual({ codebuddy: 'Buddy', custom: 'MyAgt' })
+    await agentReloaded.setSessionTitlePrefixConfig({ shortNames: { codebuddy: null } })
+    expect(agentReloaded.sessionTitleShortNames()).toEqual({ custom: 'MyAgt' })
+    await agentReloaded.shutdownAll()
+
+    // Invalid mode with legacy boolean `false` falls back to `'off'`, and a
+    // failed config write does not half-mutate mode in memory.
+    await gm.setSessionTitlePrefixConfig({ mode: 'ntr' })
+    writeFileSync(
+      storage,
+      readFileSync(storage, 'utf-8')
+        .replace(/"sessionTitlePrefix": ?true/, '"sessionTitlePrefix":false')
+        .replace(/"sessionTitlePrefixMode": ?"ntr"/, '"sessionTitlePrefixMode":"bogus"'),
+    )
+    const badModeOff = new BridgeManager([{ ...def, id: 'picked' }], pickHub, 500, storage)
+    expect(badModeOff.sessionTitlePrefixMode()).toBe('off')
+    await expect(badModeOff.setSessionTitlePrefixConfig({ mode: 'ntr', shortNames: { picked: 'x'.repeat(25) } }))
+      .rejects.toThrow()
+    expect(badModeOff.sessionTitlePrefixMode()).toBe('off')
+    await badModeOff.shutdownAll()
+
+    // Downgrade hygiene: `'off'` and `'agent'` omit `sessionTitlePrefixMode`;
+    // empty overrides omit `sessionTitleShortNames`.
+    await gm.setSessionTitlePrefixConfig({ mode: 'off', shortNames: { codebuddy: null, custom: null } })
+    const rawOff = JSON.parse(readFileSync(storage, 'utf-8')) as Record<string, unknown>
+    expect(rawOff.sessionTitlePrefix).toBe(false)
+    expect('sessionTitlePrefixMode' in rawOff).toBe(false)
+    expect('sessionTitleShortNames' in rawOff).toBe(false)
     await gm.shutdownAll()
   })
 

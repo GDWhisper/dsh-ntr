@@ -33,7 +33,12 @@ import type {
   HeroBackdropSetPayload,
   TagHaloSetPayload,
 } from '../src/protocol.ts'
-import { DEFAULT_HERO_BACKDROP } from '../src/protocol.ts'
+import {
+  AGENT_TITLE_SHORT_NAMES,
+  DEFAULT_HERO_BACKDROP,
+  hasPresetTitleShortName,
+  normalizeTitleShortName,
+} from '../src/protocol.ts'
 
 export type PanelPermissionRequest = Extract<AcpEvent, { type: 'permission/request' }>
 type PanelElicitationRequest = Extract<AcpEvent, { type: 'elicitation/request' }>
@@ -247,6 +252,8 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
   let halo = structuredClone<AcpTagHalo>(options.tagHalo ?? { mode: 'breath', speed: 'normal' })
   let heroBackdrop = structuredClone<AcpHeroBackdrop>(options.heroBackdrop ?? DEFAULT_HERO_BACKDROP)
   let titlePrefix = false
+  let titlePrefixMode: 'off' | 'ntr' | 'agent' = 'off'
+  let titleShortNames: Record<string, string> = {}
   let skillsMcpEnabled = options.skillsMcp === true
   const preset = options.preset === null ? null : structuredClone<AcpPresetStatus>(options.preset ?? {
     id: 'acp', source: 'dsh-ntr/presets/acp/acp.patch.yml', installed: true,
@@ -647,10 +654,37 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         case 'ui/hero-backdrop-set':
           heroBackdrop = structuredClone((payload as HeroBackdropSetPayload).backdrop)
           return ok({ done: true })
-        case 'ui/session-title-prefix': return ok({ titlePrefix })
-        case 'ui/session-title-prefix-set':
-          titlePrefix = (payload as SessionTitlePrefixSetPayload).titlePrefix === true
-          return ok({ titlePrefix })
+        case 'ui/session-title-prefix':
+          return ok({
+            titlePrefix,
+            mode: titlePrefixMode,
+            ...(Object.keys(titleShortNames).length === 0 ? {} : { shortNames: { ...titleShortNames } }),
+          })
+        case 'ui/session-title-prefix-set': {
+          const req = payload as SessionTitlePrefixSetPayload
+          if (req.mode !== undefined) {
+            titlePrefixMode = req.mode
+            titlePrefix = req.mode !== 'off'
+          } else if (req.titlePrefix !== undefined) {
+            titlePrefix = req.titlePrefix === true
+            titlePrefixMode = titlePrefix ? 'agent' : 'off'
+          }
+          if (req.shortNames !== undefined) {
+            for (const [id, val] of Object.entries(req.shortNames)) {
+              const clean = val === null ? '' : normalizeTitleShortName(val)
+              if (clean === '' || (hasPresetTitleShortName(id) && AGENT_TITLE_SHORT_NAMES[id] === clean)) {
+                delete titleShortNames[id]
+              } else {
+                titleShortNames[id] = clean
+              }
+            }
+          }
+          return ok({
+            titlePrefix,
+            mode: titlePrefixMode,
+            ...(Object.keys(titleShortNames).length === 0 ? {} : { shortNames: { ...titleShortNames } }),
+          })
+        }
         case 'ui/skills-mcp': return ok({ skillsMcpEnabled })
         case 'ui/skills-mcp-set':
           skillsMcpEnabled = (payload as { skillsMcpEnabled: boolean }).skillsMcpEnabled === true

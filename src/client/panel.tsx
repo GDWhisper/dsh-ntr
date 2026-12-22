@@ -39,6 +39,7 @@ import { SkillsMcpPreference } from './skills-mcp-preference.tsx'
 import { SharedMcpPreference } from './shared-mcp-preference.tsx'
 import { SubagentCard } from './panel/subagent-card.tsx'
 import { HeroBackdropSettings } from './panel/hero-backdrop-settings.tsx'
+import { TitlePrefixSettings } from './panel/title-prefix-settings.tsx'
 
 interface WithStore { acp: AcpStore; initialPage?: AcpSettingsPage }
 
@@ -354,24 +355,14 @@ export function AcpSettingsSection(props: WithStore) {
               </div>
             </div>
           )}
-          <div className="dwa-preference-row">
-            <div>
-              <div className="dwa-preference-label">{acp.label('标题标识', 'Title badge')}</div>
-              <div className="dwa-preference-copy">{acp.label('生成的会话标题带 [NTR] 前缀。', 'Generated session titles gain the [NTR] prefix.')}</div>
-            </div>
-            <div className="dwa-seg">
-              {([false, true] as const).map(value => (
-                <button
-                  key={String(value)}
-                  type="button"
-                  className={ui.titlePrefix === value ? 'is-on' : ''}
-                  onClick={() => void acp.setTitlePrefix(value)}
-                >
-                  {value ? acp.label('开启', 'On') : acp.label('关闭', 'Off')}
-                </button>
-              ))}
-            </div>
-          </div>
+          <TitlePrefixSettings
+            acp={acp}
+            ui={ui}
+            agents={configured.map(({ info }) => ({
+              id: info.id,
+              name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
+            }))}
+          />
         </div>
         <HeroBackdropSettings acp={acp} ui={ui} />
       </section>
