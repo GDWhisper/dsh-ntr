@@ -338,9 +338,9 @@ function ChatDelegateSection(props: { acp: AcpStore; ui: UiState }) {
             {acp.label('对话内 ACP 委派', 'In-chat ACP delegation')}
           </h4>
           <p className="dwa-section-copy">
-            {acp.label('开启后，插件会向对应智能体注入名为 dsh-acp-subagents 的 MCP 服务，可在 NTR 对话中', 'Allow these agents to receive the built-in dsh-acp-subagents MCP server and ')}
+            {acp.label('开启后，可在 NTR 对话中', 'When enabled, the agent can ')}
             <strong>{acp.label('调用其他智能体作为 worker', 'delegate work to other configured agents')}</strong>
-            {acp.label('（使用独立进程）。委派工具随对话建立下发，已在进行的对话不会生效，需新开对话。', ' in NTR chats (isolated processes). Delegation tools ship when a chat is created — open chats are not upgraded, start a new one.')}
+            {acp.label('（使用独立进程）。插件会向对应智能体注入名为 dsh-acp-subagents 的 MCP 服务。委派工具随对话建立下发，已在进行的对话不会生效，需新开对话。', ' in NTR chats (isolated processes). The plugin injects the built-in dsh-acp-subagents MCP server into the agent. Delegation tools ship when a chat is created — open chats are not upgraded, start a new one.')}
           </p>
         </div>
         <Tooltip

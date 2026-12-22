@@ -395,6 +395,8 @@ describe('SubagentCard', () => {
     const section = heading.closest('.dwa-mcp-agents') as HTMLElement
     expect(section.textContent).toContain('dsh-acp-subagents')
     expect(section.querySelector('strong')?.textContent).toBe('调用其他智能体作为 worker')
+    const copy = section.querySelector('.dwa-section-copy')?.textContent ?? ''
+    expect(copy.indexOf('调用其他智能体作为 worker')).toBeLessThan(copy.indexOf('dsh-acp-subagents'))
     expect(section.textContent).toContain('委派工具随对话建立下发，已在进行的对话不会生效，需新开对话')
     const rows = Array.from(section.querySelectorAll('.dwa-skills-agents .dwa-preference-label')).map(el => el.textContent)
     expect(rows).toEqual(['pi', 'CodeBuddy'])
