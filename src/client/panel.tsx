@@ -28,6 +28,7 @@ import { AddWizard } from './panel/add-wizard.tsx'
 import { AdvisorCard } from './panel/advisor-card.tsx'
 import { ApprovalDeadlinesCard } from './panel/approval-deadlines-card.tsx'
 import { AgentRow } from './panel/agent-row.tsx'
+import { NtrBrandMark } from './panel/brand-mark.tsx'
 import { DiagnosticsCard } from './panel/diagnostics-card.tsx'
 import { IdleReleaseCard } from './panel/idle-release-card.tsx'
 import { PermissionMirrorCard } from './panel/permission-mirror.tsx'
@@ -119,6 +120,7 @@ export function AcpSettingsSection(props: WithStore) {
       <header className="dwa-page-header">
         <div className="dwa-page-heading">
           <h2 className="dwa-page-title" aria-label={acp.label('NTR 设置', 'NTR settings')}>
+            <NtrBrandMark />
             {acp.label('NTR 设置', 'NTR settings')}
             {ui.pluginVersion !== undefined && (
               versionOpensUpdate
