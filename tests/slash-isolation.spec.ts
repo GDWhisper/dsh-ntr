@@ -110,7 +110,7 @@ describe('commandCandidates', () => {
       .toEqual(['autocompact', 'compact', '_compact'])
   })
 
-  it('survives malformed rows instead of dropping the whole menu', () => {
+  it('survives malformed command rows instead of dropping the whole menu', () => {
     const malformed = [null, 'model', { name: 42 }, { name: 'ok' }] as unknown as AgentCommand[]
     expect(commandCandidates(malformed, '')).toEqual([{ name: 'ok' }])
   })
@@ -409,7 +409,7 @@ describe('skillCandidates', () => {
     ])
   })
 
-  it('survives malformed rows instead of dropping the whole menu', () => {
+  it('survives malformed skill rows instead of dropping the whole menu', () => {
     const malformed = [null, 3, { token: '' }, { token: 'ok', name: 'ok', scope: 'project', folder: 'ok', insertion: 'x' }] as unknown as AgentSkillEntry[]
     expect(skillCandidates(malformed, '')).toEqual([{ name: 'ok', description: 'ok', hint: 'project' }])
   })

@@ -18,7 +18,7 @@ const teamMemberTick = {
 }
 
 describe('mergeUsageSample', () => {
-  it('accepts a zero used count with a real window (a legitimate 0% reading)', () => {
+  it('mergeUsageSample accepts a zero used count with a real window (a legitimate 0% reading)', () => {
     expect(mergeUsageSample(undefined, { used: 0, size: 1_000 })).toEqual({ used: 0, size: 1_000 })
   })
 
@@ -67,7 +67,7 @@ describe('mergeUsageSample', () => {
 })
 
 describe('usageFromUpdate (browser fold)', () => {
-  it('accepts a zero used count with a real window (a legitimate 0% reading)', () => {
+  it('usageFromUpdate accepts a zero used count with a real window (a legitimate 0% reading)', () => {
     expect(usageFromUpdate({ used: 0, size: 1_000 })).toEqual({ used: 0, size: 1_000 })
   })
 

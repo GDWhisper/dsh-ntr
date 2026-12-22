@@ -18,7 +18,7 @@ const ALIAS = {
  * taxing the other's work.
  *
  * `bridge`: specs that drive real agent child processes over the real clock
- * (spawn ≈ 0.23 s each, ~3 per case; 474 cases). This bucket runs in ONE fork
+ * (spawn ≈ 0.23 s each, ~3 per case; 922 cases). This bucket runs in ONE fork
  * and never more. That is measured, not inherited caution: with two forks, 4
  * of 8 full-suite runs went red — `a1-per-session` timing out on liveness, and
  * panel renders blowing the 5 s default once the extra fork's child churn
