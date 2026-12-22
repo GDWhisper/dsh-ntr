@@ -61,11 +61,12 @@ dsh plugin --profile web add dsh-ntr@latest
 
 在 [DSH（DeepSeek Harness）](https://github.com/deepseek-ai/deepseek-harness) 网页/桌面端里直接接入 CodeBuddy、Pi、Oh My Pi、Claude Code、OpenCode、Qoder 等 ACP agent，**不写入 DSH 全局模型设置**。
 
-```mermaid
-flowchart LR
-  DSH["DSH 界面层（会话 / 输入框 / 侧栏）"] <-->|"/acp · SSE"| NTR["dsh-ntr 桥接与呈现"]
-  NTR <-->|"ACP (stdio JSON-RPC)"| Agent["任意 ACP Agent（独立进程自治）"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/arch-zh-dark.svg" />
+    <img src="./docs/images/arch-zh-light.svg" alt="DSH 界面层通过 /acp 与 SSE 经 dsh-ntr 桥接至独立进程中的任意 ACP Agent" width="100%" />
+  </picture>
+</p>
 
 <table>
   <tr>

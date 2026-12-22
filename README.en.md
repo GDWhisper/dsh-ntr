@@ -61,11 +61,12 @@ dsh plugin --profile web add dsh-ntr@latest
 
 Connect CodeBuddy, Pi, Oh My Pi, Claude Code, OpenCode, Qoder, and other ACP agents inside the [DSH (DeepSeek Harness)](https://github.com/deepseek-ai/deepseek-harness) web/desktop app — **never touching DSH's global model settings**.
 
-```mermaid
-flowchart LR
-  DSH["DSH UI Shell (sessions / composer / sidebar)"] <-->|"/acp · SSE"| NTR["dsh-ntr bridge & rendering"]
-  NTR <-->|"ACP (stdio JSON-RPC)"| Agent["Any ACP Agent (autonomous process)"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/arch-en-dark.svg" />
+    <img src="./docs/images/arch-en-light.svg" alt="DSH UI shell connects via /acp and SSE through dsh-ntr to any autonomous ACP agent process" width="100%" />
+  </picture>
+</p>
 
 <table>
   <tr>
