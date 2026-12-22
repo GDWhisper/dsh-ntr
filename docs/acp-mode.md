@@ -78,7 +78,7 @@ DSH 的"模式"就是 **agent preset**：一条 `@deepseek-ai/dsh-agent-preset` 
 | --- | --- | --- |
 | `conversation.input.model` | `src/client/session-controls.tsx` 的 `AcpSessionControls` | **NTR 底座：它的菜单里只有 agent 一级**（`menuFor('agent')` 只返回 agent 列表，2026-10-17 按用户要求收敛：一个控件一件事）。agent 自己的模型、思考等级是同一个 cluster 里各自独立的芯片（`menuFor('model')` / `menuFor('thought')`），各开自己的菜单。它占的是原生模型底座那个座位（composer bar 行尾、提交键左边），且只在 NTR 模式下由 `createModelSeatClaim` 注册。**首轮开始时 agent chip 退场并锁定会话**（`agentBaseHidden` / `lockedAgentOf`：ACP 会话 materialize 即锁，`chat/agent-locked` 广播；插件默认 agent 和首轮前的 pick 都不算锁定），首轮前保留以便改选；首轮没有任何可见输出就结束（报错 / 静默失败 / 取消）时宿主回滚锁定（`chat/agent-unlocked`），底座回来 |
 | `conversation.input.left` | `src/client/composer-mode.tsx` 的 `AcpComposerMode` | agent 自己的 `session/set_mode` 模式控件（与底座分开，留在工具行） |
-| `conversation.input.overlay` | `src/client/session-controls.tsx` 的 `AcpComposerAgentTag` | 底座退场后的当前 agent 挂牌：`[图标] <agent>`（无图标的自定义 agent 仍是 `NTR · <agent>`）骑在 composer 卡片上边缘（`.ntr-acp-tag`，一半在卡片外）。**只读**——首轮开始后会话锁定在该 agent 上，换 agent 只能新建会话；首轮无可见输出时锁定回滚，挂牌随之消失、底座回来。自带 ACP 闸门（显式 `acpMode === false` 压过残留会话记录） |
+| `conversation.input.overlay` | `src/client/session-controls.tsx` 的 `AcpComposerAgentTag` | 底座退场后的当前 agent 挂牌：`[图标] <agent>`（无图标的自定义 agent 回落到单色 NTR logo）骑在 composer 卡片上边缘（`.ntr-acp-tag`，一半在卡片外）。**只读**——首轮开始后会话锁定在该 agent 上，换 agent 只能新建会话；首轮无可见输出时锁定回滚，挂牌随之消失、底座回来。自带 ACP 闸门（显式 `acpMode === false` 压过残留会话记录） |
 | `conversation.input.overlay` | `src/client/session-controls.tsx` 的 `AcpSessionMenu` | 底座与模型 / 思考芯片的下拉选择器（浮在 composer 卡片上方，与 `/` 命令菜单同一个锚点）；锁定后底座退场，它只剩模型 / 思考菜单 |
 | `conversation.view` | `src/client/acp-view.tsx` | **NTR tab**：对端 agent 的真实工具调用 / 计划 / unified diff / 用量 |
 

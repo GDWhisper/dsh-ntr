@@ -79,6 +79,7 @@ import { configChoiceText, configOptionLabel, programKeyForAgent } from './agent
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
 import { AgentIcon } from './agent-icon.tsx'
+import { NTR_GLYPH_PATHS } from './settings-nav-icon.ts'
 import { agentTagChip, agentTagIcon, agentTagUsageAgent, agentTagUsageAvailable, agentTagVisible } from './agent-tag-chip.ts'
 export { agentTagChip, agentTagIcon, agentTagUsageAgent, agentTagUsageAvailable, agentTagVisible } from './agent-tag-chip.ts'
 
@@ -570,10 +571,9 @@ export function selectorView(input: SelectorViewInput): {
  * starts, and that turn LOCKS the conversation to its agent (user decision,
  * 2026-10-20): a different agent would have none of the context. This tag is
  * therefore a NAMEPLATE for the locked agent: a leading icon (the configured
- * `AcpAgentDef.icon`, else the recognised brand mark) plus the agent's NAME as
- * readable text — `agentTagIcon` / `agentTagChip`. A custom roster entry with
- * neither keeps the legacy text-only `NTR · <agent>` nameplate because it has
- * no mark to lean on. Non-agy tags stay static; an agy tag also opens the
+ * `AcpAgentDef.icon`, else the recognised brand mark, else the monochrome NTR
+ * logo) plus the agent's NAME as readable text — `agentTagIcon` /
+ * `agentTagChip`. Non-agy tags stay static; an agy tag also opens the
  * read-only account-usage card. Switching agents still requires a new
  * conversation. If the turn delivered nothing, the host rolls the lock back
  * and this tag leaves with it.
@@ -596,7 +596,7 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
   const running = useSession(snapshot => snapshot.running)
   const [usageAnchor, setUsageAnchor] = useState<HTMLElement>()
   // A configured icon image that failed to load: fall back to the brand mark
-  // (or, for an iconless custom agent, to the legacy `NTR · <name>` nameplate).
+  // (or, for an iconless custom agent, to the monochrome NTR logo).
   const [brokenTagIcon, setBrokenTagIcon] = useState<string>()
   useEffect(() => {
     void acp.loadChatSessions(sessionId)
@@ -650,16 +650,31 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
     <>
       <span className={`ntr-acp-tag${phase === 'form' ? ' is-forming' : ''}${halo.classes}${usageAvailable ? ' is-clickable' : ''}${usageAnchor !== undefined ? ' is-open' : ''}`} data-dsh-adapt="off" style={halo.style} ref={affordance.ref} onPointerEnter={affordance.onPointerEnter} onPointerDown={affordance.onPointerDown}>
         <AcpChip
-          {...agentTagChip(agentTitle, acp, usageAvailable, tagIcon)}
+          {...agentTagChip(agentTitle, acp, usageAvailable)}
           active={usageAnchor !== undefined}
           popup={usageAvailable ? 'dialog' : undefined}
           onClick={usageAvailable ? trigger => { setUsageAnchor(current => current === undefined ? trigger : undefined) } : undefined}
         >
           <span className="ntr-acp-tag-plate" aria-hidden="true">{phase === 'form' && <AcpShatterParts mode="in" />}</span>
-          {tagIcon !== undefined && (
-            <span className="ntr-acp-tag-icon" aria-hidden="true">
-              {tagIcon.kind === 'brand'
-                ? <AgentIcon agentId={tagIcon.agentId} title={tagIcon.title} size={14} />
+          <span className="ntr-acp-tag-icon" aria-hidden="true">
+            {tagIcon.kind === 'brand'
+              ? <AgentIcon agentId={tagIcon.agentId} title={tagIcon.title} size={14} />
+              : tagIcon.kind === 'ntr'
+                ? (
+                  <svg width={14} height={14} viewBox="0 0 24 24" fill="none" data-ntr-logo="1" aria-hidden="true">
+                    <path d={NTR_GLYPH_PATHS.shell} stroke="currentColor" strokeWidth={2.0} strokeLinecap="round" strokeLinejoin="round" />
+                    <path d={NTR_GLYPH_PATHS.n} stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+                    <rect
+                      x={NTR_GLYPH_PATHS.core.x}
+                      y={NTR_GLYPH_PATHS.core.y}
+                      width={NTR_GLYPH_PATHS.core.size}
+                      height={NTR_GLYPH_PATHS.core.size}
+                      rx={NTR_GLYPH_PATHS.core.rx}
+                      transform={`rotate(45 ${NTR_GLYPH_PATHS.core.cx} ${NTR_GLYPH_PATHS.core.cy})`}
+                      fill="currentColor"
+                    />
+                  </svg>
+                )
                 : (
                   <AgentIcon
                     agentId={lockedTo}
@@ -669,8 +684,7 @@ export function AcpComposerAgentTag(props: AcpClusterProps) {
                     onIconError={() => { setBrokenTagIcon(tagIcon.src) }}
                   />
                 )}
-            </span>
-          )}
+          </span>
         </AcpChip>
       </span>
       {usageAvailable && usageAnchor !== undefined && (

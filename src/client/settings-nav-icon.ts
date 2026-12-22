@@ -35,6 +35,18 @@ const GLYPH_ATTR = 'data-dsh-ntr-nav-icon'
 const GLYPH_MARK = 'data-dsh-ntr-glyph'
 
 /**
+ * Shared 24x24 monochrome geometry for the open-frame N mark with floating
+ * diamond core (`currentColor` only per AGENTS.md constraint 34; no masks or
+ * ids so multiple instances never collide). Consumed by both the settings nav
+ * row and the locked composer nameplate fallback.
+ */
+export const NTR_GLYPH_PATHS = {
+  shell: 'M10.7 3.7 H7.0 A4 4 0 0 0 3.0 7.7 V17.0 A4 4 0 0 0 7.0 21.0 H16.3 A4 4 0 0 0 20.3 17.0 V12.8',
+  n: 'M7.7 16.7 V8.4 L15.3 16.7 V11.5',
+  core: { x: 15.0, y: 3.2, size: 6.2, rx: 1.5, cx: 18.1, cy: 6.3 },
+} as const
+
+/**
  * Open-frame N with floating diamond core, drawn in the shell's idiom:
  * 24 grid, `currentColor` only (AGENTS.md constraint 34), no masks or ids so
  * multiple instances never collide. Mirrors `icon.svg` and `logo-badge.svg`
@@ -42,9 +54,9 @@ const GLYPH_MARK = 'data-dsh-ntr-glyph'
  */
 const NTR_NAV_GLYPH_MARKUP =
   '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-  '<path d="M10.7 3.7 H7.0 A4 4 0 0 0 3.0 7.7 V17.0 A4 4 0 0 0 7.0 21.0 H16.3 A4 4 0 0 0 20.3 17.0 V12.8" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" />' +
-  '<path d="M7.7 16.7 V8.4 L15.3 16.7 V11.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />' +
-  '<rect x="15.0" y="3.2" width="6.2" height="6.2" rx="1.5" transform="rotate(45 18.1 6.3)" fill="currentColor" />' +
+  `<path d="${NTR_GLYPH_PATHS.shell}" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" />` +
+  `<path d="${NTR_GLYPH_PATHS.n}" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />` +
+  `<rect x="${NTR_GLYPH_PATHS.core.x}" y="${NTR_GLYPH_PATHS.core.y}" width="${NTR_GLYPH_PATHS.core.size}" height="${NTR_GLYPH_PATHS.core.size}" rx="${NTR_GLYPH_PATHS.core.rx}" transform="rotate(45 ${NTR_GLYPH_PATHS.core.cx} ${NTR_GLYPH_PATHS.core.cy})" fill="currentColor" />` +
   '</svg>'
 
 interface SwappedGlyph {

@@ -67,7 +67,7 @@ export interface AcpAgentDef {
    * `data:image/...;base64,...` URL (see {@link findAgentIconError}). It is
    * shown in the locked composer nameplate and as the roster avatar. Unset
    * falls back to the built-in brand mark when the agent family is recognised;
-   * a custom agent with neither keeps the legacy `NTR · <name>` nameplate.
+   * a custom agent with neither falls back to the monochrome NTR logo.
    */
   icon?: string
   /**

@@ -41,42 +41,39 @@ export function agentTagUsageAgent(
   return usageAvailable && agentTagVisible(acpMode, lockedTo) ? lockedTo : undefined
 }
 
-/** A nameplate's leading mark: a configured image, or the built-in brand mark. */
+/** A nameplate's leading mark: a configured image, a built-in brand mark, or the NTR logo. */
 export type AgentTagIcon =
   | { kind: 'image'; src: string }
   | { kind: 'brand'; agentId: string; title: string }
+  | { kind: 'ntr' }
 
 /**
- * Decide whether the locked composer nameplate leads with an icon and which
- * one. An explicit, valid `icon` wins; otherwise a recognised agent family
- * gets its brand mark. A custom agent with neither returns `undefined`, which
- * keeps the legacy text-only `NTR · <name>` nameplate — the fallback the user
- * asked to preserve for iconless custom agents.
+ * Decide which leading mark the locked composer nameplate shows. An explicit,
+ * valid `icon` wins; otherwise a recognised agent family gets its brand mark.
+ * A custom agent with neither falls back to the monochrome NTR logo so the
+ * nameplate always leads with a mark instead of a `NTR · ` text prefix.
  *
- * A custom roster entry whose id/title matches a known brand family DOES have
- * a mark (the same `resolveAgentBrand` read as `AgentAvatar`), so it is not
- * iconless and drops the `NTR · ` prefix as well; only an entry with neither a
- * configured icon nor a recognised family stays text-only.
+ * A custom roster entry whose id/title matches a known brand family uses that
+ * family's mark (the same `resolveAgentBrand` read as `AgentAvatar`).
  */
-export function agentTagIcon(subject: { agentId: string; title: string; icon?: string }): AgentTagIcon | undefined {
+export function agentTagIcon(subject: { agentId: string; title: string; icon?: string }): AgentTagIcon {
   const icon = subject.icon?.trim() ?? ''
   if (icon !== '' && findAgentIconError(icon) === undefined) return { kind: 'image', src: icon }
   if (resolveAgentBrand(subject.agentId, subject.title) !== 'generic') {
     return { kind: 'brand', agentId: subject.agentId, title: subject.title }
   }
-  return undefined
+  return { kind: 'ntr' }
 }
 
 export function agentTagChip(
   agentTitle: string,
   acp: AcpChatInjected['acp'],
   usageAvailable = false,
-  icon: AgentTagIcon | undefined = undefined,
 ): { label: string; title: string } {
   return {
-    // With an icon the mark carries the identity and the name stands alone;
-    // without one (custom agent, no icon) the legacy `NTR · <name>` stays.
-    label: icon === undefined ? `NTR · ${agentTitle}` : agentTitle,
+    // The nameplate always leads with a mark (configured image, brand mark, or
+    // NTR logo fallback), so the readable name stands alone.
+    label: agentTitle,
     title: usageAvailable
       ? acp.label(
         `这条会话已锁定在 ${agentTitle}；点击查看 agy 账号用量。换 agent 请新建会话。`,

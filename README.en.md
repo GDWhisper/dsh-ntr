@@ -178,7 +178,7 @@ To upgrade: `git pull` → `npm run build` → restart `dsh web` (`add ./` insta
 
 | UI / Concept | Behavior |
 |---|---|
-| **NTR base & session lock** | Shown only in NTR mode (normal chats keep DSH's native selector). **One conversation, one agent**: the first turn locks the agent into a read-only tag on the composer's top edge (custom icon or `NTR · <agent>`); start a new chat to switch agents. Empty failed/cancelled first turns roll back the lock. |
+| **NTR base & session lock** | Shown only in NTR mode (normal chats keep DSH's native selector). **One conversation, one agent**: the first turn locks the agent into a read-only tag on the composer's top edge (custom/brand icon or NTR logo + `<agent>`); start a new chat to switch agents. Empty failed/cancelled first turns roll back the lock. |
 | **Model / thinking / Advanced** | Independent chips populated directly by the agent; extra config options appear under an **Advanced** base on the left. All remain switchable after locking. |
 | **`/` commands** | Pops the agent's own declared commands (cached before the first turn) and sends the full line verbatim; DSH's same-named commands (`/model`, `/permission`, etc.) are not intercepted. |
 | **Approvals & permission modes** | Approval cards appear above the composer (mirrored in Settings) with the agent's exact options. Permission modes (e.g. `Always Ask` / `Plan`) are agent-defined; set a starting point under Settings **Advanced → Default Mode**. |
