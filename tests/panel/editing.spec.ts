@@ -1,21 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { category, click, detail, expectHiddenButMounted, mountPanel, payloads, textbox } from './harness.ts'
+import { allByRole, byRole, category, click, detail, expectHiddenButMounted, mountPanel, payloads, queryByRole, textbox } from './harness.ts'
 
 afterEach(cleanup)
 
 describe('AcpSettingsSection editing', () => {
   it('preserves connection and partial MCP drafts across detail tabs, categories, and collapse', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('连接')
     const title = textbox('显示名')
     const command = textbox('启动命令（程序 + 参数）')
     fireEvent.change(title, { target: { value: 'CodeBuddy 本地草稿' } })
     fireEvent.change(command, { target: { value: 'codebuddy --acp --verbose' } })
     await detail('高级')
-    const mcp = screen.getByRole('textbox', { name: 'MCP 服务器（JSON）' }) as HTMLTextAreaElement
+    const mcp = byRole('textbox', 'MCP 服务器（JSON）') as HTMLTextAreaElement
     const partialJson = '[{"name":"unfinished"'
     fireEvent.change(mcp, { target: { value: partialJson } })
     await detail('模型')
@@ -25,16 +25,16 @@ describe('AcpSettingsSection editing', () => {
     await category('审批时限')
     await category('对话外观')
     await category('智能体')
-    await click(screen.getByRole('button', { name: '收起 CodeBuddy' }))
+    await click(byRole('button', '收起 CodeBuddy'))
     expectHiddenButMounted(mcp)
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('连接')
     expect(textbox('显示名')).toBe(title)
     expect(title.value).toBe('CodeBuddy 本地草稿')
     expect(textbox('启动命令（程序 + 参数）')).toBe(command)
     expect(command.value).toBe('codebuddy --acp --verbose')
     await detail('高级')
-    expect(screen.getByRole('textbox', { name: 'MCP 服务器（JSON）' })).toBe(mcp)
+    expect(byRole('textbox', 'MCP 服务器（JSON）')).toBe(mcp)
     expect(mcp.value).toBe(partialJson)
     expect(payloads(fixture, 'agent/save')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
@@ -42,38 +42,38 @@ describe('AcpSettingsSection editing', () => {
 
   it('preserves the model search itself when the row or category is hidden', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     const search = textbox('搜索模型')
     fireEvent.change(search, { target: { value: 'sonnet' } })
     await detail('连接')
     expectHiddenButMounted(search)
     await category('对话外观')
     await category('智能体')
-    await click(screen.getByRole('button', { name: '收起 CodeBuddy' }))
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '收起 CodeBuddy'))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('模型')
     expect(textbox('搜索模型')).toBe(search)
     expect(search.value).toBe('sonnet')
-    expect(screen.getByRole('button', { name: /Claude Sonnet 4/ })).toBeDefined()
+    expect(byRole('button', /Claude Sonnet 4/)).toBeDefined()
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
   })
 
   it('disables unchanged saves and enables Save changes only while the form is dirty', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('连接')
-    const save = screen.getByRole('button', { name: /^保存/ }) as HTMLButtonElement
+    const save = byRole('button', /^保存/) as HTMLButtonElement
     expect(save.disabled).toBe(true)
     const title = textbox('显示名')
     fireEvent.change(title, { target: { value: 'CodeBuddy 已编辑' } })
-    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((byRole('button', '保存更改') as HTMLButtonElement).disabled).toBe(false)
     fireEvent.change(title, { target: { value: 'CodeBuddy' } })
     expect(save.disabled).toBe(true)
     fireEvent.change(title, { target: { value: 'CodeBuddy 已编辑' } })
-    await click(screen.getByRole('button', { name: '保存更改' }))
+    await click(byRole('button', '保存更改'))
     expect(payloads(fixture, 'agent/save')).toHaveLength(1)
     expect(payloads(fixture, 'agent/save')[0]).toMatchObject({ id: 'codebuddy', title: 'CodeBuddy 已编辑', command: 'codebuddy', args: ['--acp'] })
-    expect(screen.getByRole('button', { name: '收起 CodeBuddy 已编辑' })).toBeDefined()
+    expect(byRole('button', '收起 CodeBuddy 已编辑')).toBeDefined()
     await act(async () => { await fixture.store.resync() })
     expect(textbox('显示名').value).toBe('CodeBuddy 已编辑')
     expect(save.disabled).toBe(true)
@@ -84,9 +84,9 @@ describe('AcpSettingsSection editing', () => {
       id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'],
       cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'], idleTimeoutMs: 0,
     }] })
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('高级')
-    const save = screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement
+    const save = byRole('button', '保存更改') as HTMLButtonElement
     expect(save.disabled).toBe(true)
     fireEvent.change(textbox('空闲释放覆盖（毫秒）'), { target: { value: '' } })
     expect(save.disabled).toBe(false)
@@ -101,23 +101,23 @@ describe('AcpSettingsSection editing', () => {
   // whole settings section in jsdom — hence the explicit timeout.
   it('mounts Add only on demand and retains its draft on return', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '添加智能体' }))
-    expect(screen.queryByRole('button', { name: '管理 CodeBuddy' })).toBeNull()
-    await click(screen.getByRole('button', { name: /自定义/ }))
-    await click(screen.getByRole('button', { name: '下一步' }))
+    await click(byRole('button', '添加智能体'))
+    expect(queryByRole('button', '管理 CodeBuddy')).toBeNull()
+    await click(byRole('button', /自定义/))
+    await click(byRole('button', '下一步'))
     const id = textbox('Agent ID')
     const title = textbox('显示名')
     const command = textbox('启动命令（程序 + 参数）')
     fireEvent.change(id, { target: { value: 'local-helper' } })
     fireEvent.change(title, { target: { value: '我的本地助手' } })
     fireEvent.change(command, { target: { value: 'local-acp --stdio' } })
-    await click(screen.getByRole('button', { name: '返回智能体列表' }))
+    await click(byRole('button', '返回智能体列表'))
     expectHiddenButMounted(title)
     expectHiddenButMounted(command)
-    expect(screen.getByRole('button', { name: '管理 CodeBuddy' })).toBeDefined()
+    expect(byRole('button', '管理 CodeBuddy')).toBeDefined()
     await category('对话外观')
     await category('智能体')
-    await click(screen.getByRole('button', { name: '添加智能体' }))
+    await click(byRole('button', '添加智能体'))
     expect(textbox('显示名')).toBe(title)
     expect(title.value).toBe('我的本地助手')
     expect(textbox('启动命令（程序 + 参数）')).toBe(command)
@@ -128,41 +128,41 @@ describe('AcpSettingsSection editing', () => {
 
   it('saves a custom agent and finishes from the done card', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '添加智能体' }))
-    await click(screen.getByRole('button', { name: /自定义/ }))
-    await click(screen.getByRole('button', { name: '下一步' }))
+    await click(byRole('button', '添加智能体'))
+    await click(byRole('button', /自定义/))
+    await click(byRole('button', '下一步'))
     fireEvent.change(textbox('Agent ID'), { target: { value: 'local-helper' } })
     fireEvent.change(textbox('显示名'), { target: { value: '我的本地助手' } })
     fireEvent.change(textbox('启动命令（程序 + 参数）'), { target: { value: 'local-acp --stdio' } })
-    await click(screen.getByRole('button', { name: '保存并启用' }))
+    await click(byRole('button', '保存并启用'))
     await waitFor(() => expect(payloads(fixture, 'agent/save')).toHaveLength(1))
     expect(payloads(fixture, 'agent/save')[0]).toMatchObject({ id: 'local-helper', title: '我的本地助手', command: 'local-acp', args: ['--stdio'] })
     // Saving no longer throws the user back to the list: it lands on the done
     // card (login is on offer there, never pushed), and the list is one click away.
     expect(screen.getByText('我的本地助手 已添加')).toBeDefined()
     expect(payloads(fixture, 'agent/auth-methods')).toEqual([])
-    await click(screen.getByRole('button', { name: '完成' }))
-    expect(screen.getByRole('button', { name: '管理 我的本地助手' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: '返回智能体列表' })).toBeNull()
-    expect(screen.getByRole('region', { name: '已接入的智能体' })).toBeDefined()
+    await click(byRole('button', '完成'))
+    expect(byRole('button', '管理 我的本地助手')).toBeDefined()
+    expect(queryByRole('button', '返回智能体列表')).toBeNull()
+    expect(byRole('region', '已接入的智能体')).toBeDefined()
   }, 30_000)
 
   it('persists model selection and auto-discovery only through lightweight RPCs', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
-    await click(screen.getByRole('button', { name: /Claude Sonnet 4/ }))
+    await click(byRole('button', '管理 CodeBuddy'))
+    await click(byRole('button', /Claude Sonnet 4/))
     // Selecting every published model collapses back to the unset default-open
     // state (`exposedModels` absent), not to an explicit full list.
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([
       { agentId: 'codebuddy' },
     ]))
-    await click(screen.getByRole('button', { name: '全部取消' }))
+    await click(byRole('button', '全部取消'))
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models').at(-1)).toEqual({ agentId: 'codebuddy', exposedModels: [] }))
-    await click(screen.getByRole('checkbox', { name: '自动发现新模型' }))
+    await click(byRole('checkbox', '自动发现新模型'))
     expect(payloads(fixture, 'agent/set-auto-discover-models')).toEqual([{ agentId: 'codebuddy', autoDiscoverModels: false }])
     await act(async () => { await fixture.store.resync() })
-    expect((screen.getByRole('checkbox', { name: '自动发现新模型' }) as HTMLInputElement).checked).toBe(false)
-    expect((screen.getByRole('button', { name: '全部取消' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((byRole('checkbox', '自动发现新模型') as HTMLInputElement).checked).toBe(false)
+    expect((byRole('button', '全部取消') as HTMLButtonElement).disabled).toBe(true)
     expect(payloads(fixture, 'agent/save')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
     expect(payloads(fixture, 'agent/stop')).toEqual([])
@@ -170,12 +170,12 @@ describe('AcpSettingsSection editing', () => {
 
   it('marks nativeVisible as experimental and shows its compatibility limits when enabled', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     // The switch lives with the model surfaces it governs, not under Advanced.
     await detail('模型')
     expect(screen.queryByText(/实验性兼容限制/)).toBeNull()
 
-    const box = screen.getByRole('checkbox', { name: '原生模型选择器可见' }) as HTMLInputElement
+    const box = byRole('checkbox', '原生模型选择器可见') as HTMLInputElement
     expect(within(box.closest('.dwa-model-switch') as HTMLElement).getByText('实验性')).toBeDefined()
     expect(box.checked).toBe(false)
     await click(box)
@@ -193,21 +193,21 @@ describe('AcpSettingsSection editing', () => {
     expect(payloads(fixture, 'agent/save')).toEqual([])
     // The lightweight RPC keeps the form clean, so a later full save stays disabled.
     await detail('连接')
-    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((byRole('button', '保存更改') as HTMLButtonElement).disabled).toBe(true)
 
     // Advanced no longer carries it, and the add wizard has no model surface
     // to hang it on yet.
     await detail('高级')
-    expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
-    await click(screen.getByRole('button', { name: '添加智能体' }))
-    expect(screen.queryByRole('checkbox', { name: '原生模型选择器可见' })).toBeNull()
+    expect(queryByRole('checkbox', '原生模型选择器可见')).toBeNull()
+    await click(byRole('button', '添加智能体'))
+    expect(queryByRole('checkbox', '原生模型选择器可见')).toBeNull()
   })
 
   it('rolls the nativeVisible switch back on a failed write and keeps the form clean on external updates', async () => {
     const fixture = await mountPanel({ agentNativeVisibleError: 'acp: write failed' })
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('模型')
-    const box = screen.getByRole('checkbox', { name: '原生模型选择器可见' }) as HTMLInputElement
+    const box = byRole('checkbox', '原生模型选择器可见') as HTMLInputElement
     const row = box.closest('.dwa-model-switch') as HTMLElement
     expect(box.checked).toBe(false)
 
@@ -237,14 +237,14 @@ describe('AcpSettingsSection editing', () => {
     expect(within(row).queryByText('acp: write failed')).toBeNull()
     // Still no dirty form: the value rode in through the event, not the editor.
     await detail('连接')
-    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((byRole('button', '保存更改') as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('does not render allowChatDelegate in AgentDetails Advanced tab and preserves it across agent/exposure and agent/save', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('高级')
-    expect(screen.queryByRole('checkbox', { name: '允许在对话中委派 ACP 子智能体' })).toBeNull()
+    expect(queryByRole('checkbox', '允许在对话中委派 ACP 子智能体')).toBeNull()
 
     // External `agent/exposure` updates keep the agent form clean and preserve the flag on full saves.
     await act(async () => {
@@ -257,11 +257,11 @@ describe('AcpSettingsSection editing', () => {
         allowChatDelegate: true,
       })
     })
-    expect((screen.getByRole('button', { name: '保存更改' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((byRole('button', '保存更改') as HTMLButtonElement).disabled).toBe(true)
 
     await detail('连接')
     fireEvent.change(textbox('显示名'), { target: { value: 'CodeBuddy 改名' } })
-    await click(screen.getByRole('button', { name: '保存更改' }))
+    await click(byRole('button', '保存更改'))
     expect(payloads(fixture, 'agent/save')).toHaveLength(1)
     expect(payloads(fixture, 'agent/save')[0]).toMatchObject({ id: 'codebuddy', allowChatDelegate: true })
     await act(async () => { await fixture.store.resync() })
@@ -275,29 +275,29 @@ describe('AcpSettingsSection editing', () => {
         sharedMcpEnabled: true,
       })
     })
-    const card = screen.getByRole('button', { name: '收起 CodeBuddy 改名' }).closest('.dwa-agent-card') as HTMLElement
+    const card = byRole('button', '收起 CodeBuddy 改名').closest('.dwa-agent-card') as HTMLElement
     expect(within(card).getByText('配置已保存')).toBeDefined()
-    expect((within(card).getByRole('button', { name: /保存/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect((byRole('button', /保存/, card) as HTMLButtonElement).disabled).toBe(true)
 
-    await click(screen.getByRole('button', { name: '添加智能体' }))
-    expect(screen.queryByRole('checkbox', { name: '允许在对话中委派 ACP 子智能体' })).toBeNull()
+    await click(byRole('button', '添加智能体'))
+    expect(queryByRole('checkbox', '允许在对话中委派 ACP 子智能体')).toBeNull()
   })
 
   it('clears the plugin default by pressing the「默认」badge itself', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '管理 pi' }))
-    await click(screen.getByRole('button', { name: '设为默认智能体' }))
+    await click(byRole('button', '管理 pi'))
+    await click(byRole('button', '设为默认智能体'))
     expect(payloads(fixture, 'default/agent-set')).toEqual([{ agentId: 'pi' }])
     // The badge IS the un-set gesture: no second button exists beside it, and
     // pressing it sends the EMPTY payload that clears the pointer.
-    const badge = screen.getByRole('button', { name: '取消 pi 的默认智能体身份' })
+    const badge = byRole('button', '取消 pi 的默认智能体身份')
     expect(within(badge).getByText('默认')).toBeDefined()
     await click(badge)
     expect(payloads(fixture, 'default/agent-set')).toEqual([{ agentId: 'pi' }, {}])
     expect(fixture.store.getSnapshot().defaultAgent).toBeUndefined()
     // With no explicit default the card says so instead of implying the user
     // chose this agent — the fact has to be visible next to the gesture.
-    await click(screen.getByRole('button', { name: '设为默认智能体' }))
+    await click(byRole('button', '设为默认智能体'))
     expect(screen.queryByText('未设默认，自动沿用上次使用的智能体')).toBeNull()
   })
 
@@ -307,33 +307,33 @@ describe('AcpSettingsSection editing', () => {
     expect(fixture.store.getSnapshot().defaultAgent).toBeUndefined()
     // The host's derived answer is the FIRST configured agent (CodeBuddy here),
     // so its card carries the reason; a collapsed card carries nothing.
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     const hint = screen.getByText('未设默认，自动选用名册中的第一个智能体')
     // Collapsing keeps the body mounted (the panel preserves drafts), so the hint
     // is hidden rather than unmounted — same contract as the other card bodies.
-    await click(screen.getByRole('button', { name: '收起 CodeBuddy' }))
+    await click(byRole('button', '收起 CodeBuddy'))
     expectHiddenButMounted(hint)
   })
 
   it('persists the plugin default and appearance through their own RPCs', async () => {
     const fixture = await mountPanel()
-    await click(screen.getByRole('button', { name: '管理 pi' }))
-    await click(screen.getByRole('button', { name: '设为默认智能体' }))
+    await click(byRole('button', '管理 pi'))
+    await click(byRole('button', '设为默认智能体'))
     expect(payloads(fixture, 'default/agent-set')).toEqual([{ agentId: 'pi' }])
     await category('对话外观')
-    await click(screen.getByRole('button', { name: '快速' }))
-    await click(screen.getByRole('button', { name: '常亮' }))
+    await click(byRole('button', '快速'))
+    await click(byRole('button', '常亮'))
     expect(payloads(fixture, 'ui/tag-halo-set')).toEqual([
       { halo: { mode: 'breath', speed: 'fast' } }, { halo: { mode: 'steady', speed: 'fast' } },
     ])
-    await click(screen.getByRole('button', { name: '[NTR]' }))
+    await click(byRole('button', '[NTR]'))
     expect(payloads(fixture, 'ui/session-title-prefix-set')).toEqual([{ mode: 'ntr', titlePrefix: true }])
     await act(async () => { await fixture.store.resync() })
     expect(fixture.store.getSnapshot().defaultAgent).toBe('pi')
     expect(fixture.store.getSnapshot().tagHalo).toEqual({ mode: 'steady', speed: 'fast' })
     expect(fixture.store.getSnapshot().titlePrefix).toBe(true)
     expect(fixture.store.getSnapshot().titlePrefixMode).toBe('ntr')
-    expect(screen.queryByRole('button', { name: '快速' })).toBeNull()
+    expect(queryByRole('button', '快速')).toBeNull()
     expect(payloads(fixture, 'agent/save')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
   })
@@ -341,16 +341,16 @@ describe('AcpSettingsSection editing', () => {
   it('switches title prefix to agent mode, edits short names, and restores presets', async () => {
     const fixture = await mountPanel()
     await category('对话外观')
-    expect(screen.queryByRole('group', { name: '智能体标题简写' })).toBeNull()
-    await click(screen.getByRole('button', { name: '智能体名' }))
+    expect(queryByRole('group', '智能体标题简写')).toBeNull()
+    await click(byRole('button', '智能体名'))
     expect(payloads(fixture, 'ui/session-title-prefix-set')).toEqual([{ mode: 'agent', titlePrefix: true }])
 
-    const group = screen.getByRole('group', { name: '智能体标题简写' })
+    const group = byRole('group', '智能体标题简写')
     const piInput = within(group).getByLabelText('pi 标题简写') as HTMLInputElement
     const cbInput = within(group).getByLabelText('CodeBuddy 标题简写') as HTMLInputElement
     expect(piInput.value).toBe('Pi')
     expect(cbInput.value).toBe('CB')
-    expect(within(group).queryByRole('button', { name: /恢复/ })).toBeNull()
+    expect(queryByRole('button', /恢复/, group)).toBeNull()
 
     await act(async () => {
       fireEvent.change(piInput, { target: { value: 'PiBot' } })
@@ -366,10 +366,10 @@ describe('AcpSettingsSection editing', () => {
     expect(piInput.value).toBe('PiBot')
     expect(piInput.closest('.dwa-title-short-row')?.classList.contains('is-custom')).toBe(true)
 
-    await click(within(group).getByRole('button', { name: '恢复 pi 的预设简写' }))
+    await click(byRole('button', '恢复 pi 的预设简写', group))
     expect(payloads(fixture, 'ui/session-title-prefix-set').at(-1)).toEqual({ shortNames: { pi: null } })
     expect(piInput.value).toBe('Pi')
-    expect(within(group).queryByRole('button', { name: /恢复/ })).toBeNull()
+    expect(queryByRole('button', /恢复/, group)).toBeNull()
 
     // Modify both and verify「全部恢复预设」clears them in one RPC.
     await act(async () => {
@@ -380,13 +380,13 @@ describe('AcpSettingsSection editing', () => {
       fireEvent.change(cbInput, { target: { value: 'Buddy' } })
       fireEvent.blur(cbInput)
     })
-    await click(within(group).getByRole('button', { name: '全部恢复预设' }))
+    await click(byRole('button', '全部恢复预设', group))
     expect(payloads(fixture, 'ui/session-title-prefix-set').at(-1)).toEqual({
       shortNames: { pi: null, codebuddy: null },
     })
     expect(piInput.value).toBe('Pi')
     expect(cbInput.value).toBe('CB')
-    expect(within(group).queryByRole('button', { name: '全部恢复预设' })).toBeNull()
+    expect(queryByRole('button', '全部恢复预设', group)).toBeNull()
 
     // Escape prevents default (so the settings dialog stays open) and reverts draft.
     await act(async () => {
@@ -419,13 +419,13 @@ describe('AcpSettingsSection editing', () => {
   it('switches and disables the welcome backdrop effect through ui/hero-backdrop-set', async () => {
     const fixture = await mountPanel()
     await category('对话外观')
-    const group = screen.getByRole('group', { name: '欢迎页背景' })
-    await click(within(group).getByRole('button', { name: '动态流光' }))
+    const group = byRole('group', '欢迎页背景')
+    await click(byRole('button', '动态流光', group))
     expect(within(group).queryByText('粒子密度')).toBeNull()
-    await click(within(group).getByRole('button', { name: '星座网格' }))
+    await click(byRole('button', '星座网格', group))
     expect(within(group).getByText('星点密度')).toBeDefined()
-    await click(within(group).getByRole('button', { name: '偏大' }))
-    await click(within(group).getByRole('button', { name: '关闭' }))
+    await click(byRole('button', '偏大', group))
+    await click(byRole('button', '关闭', group))
     expect(within(group).queryByText('图标大小')).toBeNull()
     expect(payloads(fixture, 'ui/hero-backdrop-set')).toEqual([
       { backdrop: { enabled: true, style: 'aurora', size: 'huge', density: 'normal', motion: 'lively' } },
@@ -448,16 +448,16 @@ describe('AcpSettingsSection editing', () => {
         cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
       }],
     })
-    const card = screen.getByRole('button', { name: '管理 CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
+    const card = byRole('button', '管理 CodeBuddy').closest('.dwa-agent-card') as HTMLElement
     // Collapsed default-open rows have not read the catalog cache yet: they
     // must say "All models by default" rather than falsely claiming 0 selected.
     expect(within(card).getByText('默认全部模型')).toBeDefined()
     expect(payloads(fixture, 'agent/cached-models')).toEqual([])
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('模型')
     expect(within(card).getByText('2 个已选模型')).toBeDefined()
     expect(screen.getByText('已选 2/2')).toBeDefined()
-    for (const row of screen.getAllByRole('button', { name: /DeepSeek V3/ })) {
+    for (const row of allByRole('button', /DeepSeek V3/)) {
       expect(row.className).toContain('is-on')
     }
     expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([])
@@ -487,8 +487,8 @@ describe('AcpSettingsSection editing', () => {
       ],
       catalogs: { codebuddy: singleCatalog },
     })
-    const cbCard = screen.getByRole('button', { name: '管理 CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
-    const piCard = screen.getByRole('button', { name: '管理 pi' }).closest('.dwa-agent-card') as HTMLElement
+    const cbCard = byRole('button', '管理 CodeBuddy').closest('.dwa-agent-card') as HTMLElement
+    const piCard = byRole('button', '管理 pi').closest('.dwa-agent-card') as HTMLElement
     expect(within(cbCard).getByText('默认全部模型')).toBeDefined()
     expect(within(piCard).getByText('0 个已选模型')).toBeDefined()
 
@@ -505,14 +505,14 @@ describe('AcpSettingsSection editing', () => {
     })
     expect(within(piCard).getByText('2 个已选模型')).toBeDefined()
 
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     expect(within(cbCard).getByText('1 个已选模型')).toBeDefined()
     expect(within(cbCard).getByText('已选 1/1')).toBeDefined()
 
     // Unchecking the sole model sets exposedModels=[]; checking it again
     // collapses back to undefined — the row summary must track both transitions
     // and survive the debounced RPC + resync round-trip.
-    await click(within(cbCard).getByRole('button', { name: /Gemini 4 Hydrogen/ }))
+    await click(byRole('button', /Gemini 4 Hydrogen/, cbCard))
     expect(within(cbCard).getByText('0 个已选模型')).toBeDefined()
     expect(within(cbCard).getByText('已选 0/1')).toBeDefined()
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([
@@ -520,7 +520,7 @@ describe('AcpSettingsSection editing', () => {
     ]))
     expect(within(cbCard).getByText('0 个已选模型')).toBeDefined()
 
-    await click(within(cbCard).getByRole('button', { name: /Gemini 4 Hydrogen/ }))
+    await click(byRole('button', /Gemini 4 Hydrogen/, cbCard))
     expect(within(cbCard).getByText('1 个已选模型')).toBeDefined()
     expect(within(cbCard).getByText('已选 1/1')).toBeDefined()
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([
@@ -529,7 +529,7 @@ describe('AcpSettingsSection editing', () => {
     ]))
     expect(within(cbCard).getByText('1 个已选模型')).toBeDefined()
 
-    await click(within(cbCard).getByRole('button', { name: '收起 CodeBuddy' }))
+    await click(byRole('button', '收起 CodeBuddy', cbCard))
     expect(within(cbCard).getByText('1 个已选模型')).toBeDefined()
     expect(payloads(fixture, 'agent/save')).toEqual([])
   })
@@ -543,9 +543,9 @@ describe('AcpSettingsSection editing', () => {
       catalogs: { codebuddy: null },
       locale: (_zh, en) => en,
     })
-    const card = screen.getByRole('button', { name: 'Manage CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
+    const card = byRole('button', 'Manage CodeBuddy').closest('.dwa-agent-card') as HTMLElement
     expect(within(card).getByText('All models by default')).toBeDefined()
-    await click(screen.getByRole('button', { name: 'Manage CodeBuddy' }))
+    await click(byRole('button', 'Manage CodeBuddy'))
     expect(within(card).getByText('All models by default')).toBeDefined()
     expect(within(card).getByText('All by default')).toBeDefined()
 
@@ -574,16 +574,16 @@ describe('AcpSettingsSection editing', () => {
       },
       locale: (_zh, en) => en,
     })
-    const enCard = screen.getByRole('button', { name: 'Manage CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
-    const enPiCard = screen.getByRole('button', { name: 'Manage pi' }).closest('.dwa-agent-card') as HTMLElement
-    await click(screen.getByRole('button', { name: 'Manage CodeBuddy' }))
+    const enCard = byRole('button', 'Manage CodeBuddy').closest('.dwa-agent-card') as HTMLElement
+    const enPiCard = byRole('button', 'Manage pi').closest('.dwa-agent-card') as HTMLElement
+    await click(byRole('button', 'Manage CodeBuddy'))
     expect(within(enCard).getByText('1 selected model')).toBeDefined()
-    await click(within(enCard).getByRole('button', { name: /Gemini 4 Hydrogen/ }))
+    await click(byRole('button', /Gemini 4 Hydrogen/, enCard))
     expect(within(enCard).getByText('0 selected models')).toBeDefined()
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models')).toEqual([
       { agentId: 'codebuddy', exposedModels: [] },
     ]))
-    await click(within(enPiCard).getByRole('button', { name: 'Manage pi' }))
+    await click(byRole('button', 'Manage pi', enPiCard))
     expect(within(enPiCard).getByText('2 selected models')).toBeDefined()
   })
 
@@ -594,10 +594,10 @@ describe('AcpSettingsSection editing', () => {
     // exposedModels — while the list's own empty copy said the catalog had
     // never been read.
     const fixture = await mountPanel({ catalogs: { codebuddy: null } })
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('模型')
 
-    const card = screen.getByRole('button', { name: '收起 CodeBuddy' }).closest('.dwa-agent-card') as HTMLElement
+    const card = byRole('button', '收起 CodeBuddy').closest('.dwa-agent-card') as HTMLElement
     expect(within(card).getByText('尚未读取模型目录，点「检测可用模型」从 Agent 读取。')).toBeDefined()
     // Nothing is accused of having been withdrawn…
     expect(within(card).queryByText(/已下架但仍选中/)).toBeNull()
@@ -625,7 +625,7 @@ describe('AcpSettingsSection editing', () => {
         exposedModels: ['deepseek-v3', 'retired-model'],
       }],
     })
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('模型')
 
     // 已选 1/2 = one of the two published models is checked; the third selected
@@ -635,7 +635,7 @@ describe('AcpSettingsSection editing', () => {
     expect(screen.getByText(/已下架但仍选中 1 个/)).toBeDefined()
 
     // Removing it from the strip deselects it like any other row would.
-    await click(screen.getByRole('button', { name: '取消勾选 retired-model' }))
+    await click(byRole('button', '取消勾选 retired-model'))
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models').at(-1)).toEqual({
       agentId: 'codebuddy', exposedModels: ['deepseek-v3'],
     }))
@@ -676,12 +676,12 @@ describe('AcpSettingsSection editing', () => {
         exposedModels: ['deepseek-v3', 'retired-model'],
       }],
     })
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('模型')
 
     // Check the one published model that is not yet selected: now the selection
     // covers the whole catalogue AND carries a stale value.
-    await click(screen.getByRole('button', { name: /Claude Sonnet 4/ }))
+    await click(byRole('button', /Claude Sonnet 4/))
     await waitFor(() => expect(payloads(fixture, 'agent/set-exposed-models').at(-1)).toEqual({
       agentId: 'codebuddy', exposedModels: ['deepseek-v3', 'retired-model', 'claude-sonnet-4'],
     }))

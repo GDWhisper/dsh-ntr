@@ -135,8 +135,12 @@ describe('AcpChildPolicyService (real stdio mock)', () => {
     const senderAgent = harness.ctx.agents.get(sender.childId)
     expect(senderAgent).toBeDefined()
     await harness.sendMessage(first.childId, 'other sender follow-up', senderAgent)
-    await harness.waitForIdle()
     const registry = (harness.manager as unknown as { registry: { sessionAt(id: string, agentId: string): LiveSession | undefined } }).registry
-    expect(registry.sessionAt(first.childId, 'mock')?.permissionPolicy).toEqual({ mode: 'wait', windowMs: 0, preferOnce: true })
+    // Wait only for the follow-up admission to apply its sender policy: the
+    // sibling's SLOW turn stays busy for 5s, and afterEach disposal cancels the
+    // in-flight follow-up/sibling instead of waiting for natural settlement.
+    await vi.waitFor(() => {
+      expect(registry.sessionAt(first.childId, 'mock')?.permissionPolicy).toEqual({ mode: 'wait', windowMs: 0, preferOnce: true })
+    }, { timeout: 30_000 })
   }, 90_000)
 })

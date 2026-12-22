@@ -10,23 +10,9 @@ import { buildPayload, iconInvalid, initialForm, payloadEquals } from '../src/cl
 import { persistedDef } from '../src/client/panel/shared.ts'
 import { buildAgentView } from '../src/bridge/bridge-session-ops.ts'
 import type { AcpAgentDef, AgentView, DetectedAgentInfo } from '../src/protocol.ts'
+import { configWith, detected } from './form-fixtures.ts'
 
 const DATA_ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-
-function detected(config: AcpAgentDef | undefined): DetectedAgentInfo {
-  return {
-    id: 'pi',
-    name: 'pi',
-    detected: true,
-    defaultCommand: 'pi-acp',
-    defaultArgs: [],
-    currentConfig: config,
-  }
-}
-
-function configWith(extra: Partial<AcpAgentDef> = {}): AcpAgentDef {
-  return { id: 'pi', title: 'pi', command: 'pi-acp', args: [], env: {}, allowedCwdRoots: [], ...extra }
-}
 
 describe('findAgentIconError', () => {
   it('accepts blank, http(s) links and base64 raster data URLs', () => {

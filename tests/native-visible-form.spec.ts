@@ -16,22 +16,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildPayload, initialForm, payloadEquals } from '../src/client/panel/form.ts'
 import { validateAgentDef } from '../src/impl/validate.ts'
-import type { AcpAgentDef, DetectedAgentInfo } from '../src/protocol.ts'
-
-function detected(config: AcpAgentDef | undefined): DetectedAgentInfo {
-  return {
-    id: 'pi',
-    name: 'pi',
-    detected: true,
-    defaultCommand: 'pi-acp',
-    defaultArgs: [],
-    currentConfig: config,
-  }
-}
-
-function configWith(extra: Partial<AcpAgentDef> = {}): AcpAgentDef {
-  return { id: 'pi', title: 'pi', command: 'pi-acp', args: [], env: {}, allowedCwdRoots: [], ...extra }
-}
+import { configWith, detected } from './form-fixtures.ts'
 
 describe('the native-selector visibility switch in the agent form', () => {
   it('seeds an agent that never opted in as OFF, and an opted-in one as ON', () => {

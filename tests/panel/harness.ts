@@ -1,7 +1,7 @@
 // Shared harness for the settings-panel clusters: mount the section against a
 // fixture store and drive it the way a keyboard user would.
 import { createElement } from 'react'
-import { act, fireEvent, isInaccessible, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, isInaccessible, queryAllByRole, render, screen, waitFor } from '@testing-library/react'
 import { expect, vi } from 'vitest'
 import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import { AcpStore, type RpcCall } from '../../src/client/store.ts'
@@ -30,15 +30,183 @@ export async function click(element: HTMLElement): Promise<void> {
 }
 
 export async function category(name: string): Promise<void> {
-  await click(within(screen.getByRole('navigation', { name: 'NTR 设置分类' })).getByRole('button', { name }))
+  await click(byRole('button', name, byRole('navigation', 'NTR 设置分类')))
 }
 
 export async function detail(name: string, agent = 'CodeBuddy'): Promise<void> {
-  await click(within(screen.getByRole('navigation', { name: `${agent} 配置` })).getByRole('button', { name }))
+  await click(byRole('button', name, byRole('navigation', `${agent} 配置`)))
 }
 
 export function textbox(name: string): HTMLInputElement {
-  return screen.getByRole('textbox', { name }) as HTMLInputElement
+  return byRole<HTMLInputElement>('textbox', name)
+}
+
+/**
+ * Cheap, panel-scoped role helpers with a `name` (`byRole` / `queryByRole` /
+ * `findByRole` / `allByRole` / `allVisibleByRole`).
+ *
+ * jsdom re-runs the whole 72 KiB panel stylesheet on every `getComputedStyle`
+ * call, and Testing Library's ARIA name algorithm asks for computed styles
+ * throughout every candidate's subtree — a single full-tree role query with a
+ * name costs hundreds of milliseconds, and `waitFor` polls it repeatedly. These
+ * helpers take the role's candidates from Testing Library (no name, no style
+ * filter), read the name from DOM attributes/text, and only run `isInaccessible`
+ * on the few candidates whose name matched.
+ *
+ * They are a narrow subset, NOT a drop-in replacement for Testing Library:
+ * - Only `includeHidden` and `where` options exist. There is no `exact: false`,
+ *   no `pressed` / `expanded` / `checked` / `selected` state filtering (use
+ *   `where` on the native attribute; DOM checks do not model implicit ARIA
+ *   state), and `findByRole` does not forward `waitFor` options such as
+ *   `timeout` (pass a wrapper if a custom bound is needed).
+ * - Accessible names cover `aria-labelledby` (including hidden referenced
+ *   text), `aria-label`, host `<label>`, visible subtree text, `title` fallback,
+ *   `img[alt]`, and `input[type=button|submit|reset]` values. They do not
+ *   implement the complete W3C AccName algorithm (e.g. `aria-describedby`,
+ *   embedded-control traversal, `<fieldset>/<legend>` naming, and SVG role/title
+ *   nuances are not modelled).
+ * - Visibility delegates to Testing Library's `isInaccessible` (no local
+ *   ancestor shortcut), matching its hidden / aria-hidden / computed-style
+ *   rules; stateful RegExp `g` / `y` flags are stripped so candidate matching
+ *   cannot leak `lastIndex` across elements.
+ */
+const BLOCK_TAGS = new Set([
+  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DIV', 'DL', 'FIELDSET', 'FIGCAPTION', 'FIGURE',
+  'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV',
+  'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'UL',
+])
+
+function collapsedName(text: string): string {
+  return text.trim().replace(/\s+/g, ' ')
+}
+
+function readableText(node: Node, ignoreHidden = false): string {
+  if (node.nodeType === 3) return node.textContent ?? ''
+  if (node.nodeType !== 1) return ''
+  const element = node as Element
+  if (!ignoreHidden && (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true')) return ''
+  const tag = element.tagName.toUpperCase()
+  if (tag === 'IMG') return element.getAttribute('alt') ?? ''
+  if (tag === 'INPUT') {
+    const type = (element.getAttribute('type') ?? 'text').toLowerCase()
+    if (type === 'button' || type === 'submit' || type === 'reset') {
+      return (element as HTMLInputElement).value ?? ''
+    }
+  }
+  let text = ''
+  for (const child of Array.from(element.childNodes)) {
+    const part = readableText(child, ignoreHidden)
+    if (part === '') continue
+    text += child.nodeType === 1 && BLOCK_TAGS.has((child as Element).tagName.toUpperCase()) ? ` ${part} ` : part
+  }
+  return text
+}
+
+function accessibleNameOf(element: Element): string {
+  const labelledBy = element.getAttribute('aria-labelledby')
+  if (labelledBy !== null) {
+    const referenced = labelledBy.trim().split(/\s+/)
+      .map(id => element.ownerDocument.getElementById(id))
+      .map(node => (node === null ? '' : readableText(node, true)))
+      .join(' ')
+    if (collapsedName(referenced) !== '') return collapsedName(referenced)
+  }
+  const ariaLabel = element.getAttribute('aria-label')
+  if (ariaLabel !== null && collapsedName(ariaLabel) !== '') return collapsedName(ariaLabel)
+  const labels = (element as { labels?: NodeListOf<HTMLLabelElement> | null }).labels
+  if (labels !== undefined && labels !== null && labels.length > 0) {
+    const text = Array.from(labels).map(label => readableText(label)).join(' ')
+    if (collapsedName(text) !== '') return collapsedName(text)
+  }
+  const content = collapsedName(readableText(element))
+  if (content !== '') return content
+  return collapsedName(element.getAttribute('title') ?? '')
+}
+
+function matchesName(element: Element, name: string | RegExp, matcher: RegExp | null): boolean {
+  const actual = accessibleNameOf(element)
+  return typeof name === 'string' ? actual === collapsedName(name) : matcher!.test(actual)
+}
+
+function isVisibleElement(element: Element): boolean {
+  return !isInaccessible(element)
+}
+
+interface RoleQueryOptions {
+  includeHidden?: boolean
+  where?: (element: HTMLElement) => boolean
+}
+
+function namedVisible(
+  role: string,
+  name: string | RegExp,
+  root: HTMLElement,
+  options: RoleQueryOptions = {},
+): HTMLElement[] {
+  const matcher = typeof name === 'string'
+    ? null
+    : name.global || name.sticky
+      ? new RegExp(name.source, name.flags.replace(/[gy]/g, ''))
+      : name
+  return queryAllByRole(root, role as Parameters<typeof queryAllByRole>[1], { hidden: true })
+    .filter(element => matchesName(element, name, matcher))
+    .filter(element => options.where === undefined || options.where(element))
+    .filter(element => options.includeHidden === true || isVisibleElement(element))
+}
+
+function describeName(name: string | RegExp): string {
+  return typeof name === 'string' ? `"${name}"` : String(name)
+}
+
+export function byRole<T extends HTMLElement = HTMLElement>(
+  role: string,
+  name: string | RegExp,
+  root: HTMLElement = document.body,
+  options: RoleQueryOptions = {},
+): T {
+  const visible = namedVisible(role, name, root, options)
+  if (visible.length === 0) throw new Error(`Unable to find a visible ${role} named ${describeName(name)}`)
+  if (visible.length > 1) throw new Error(`Found ${visible.length} visible ${role}s named ${describeName(name)}`)
+  return visible[0] as T
+}
+
+export function queryByRole<T extends HTMLElement = HTMLElement>(
+  role: string,
+  name: string | RegExp,
+  root: HTMLElement = document.body,
+  options: RoleQueryOptions = {},
+): T | null {
+  const visible = namedVisible(role, name, root, options)
+  if (visible.length > 1) throw new Error(`Found ${visible.length} visible ${role}s named ${describeName(name)}`)
+  return (visible[0] as T | undefined) ?? null
+}
+
+export async function findByRole<T extends HTMLElement = HTMLElement>(
+  role: string,
+  name: string | RegExp,
+  root: HTMLElement = document.body,
+  options: RoleQueryOptions = {},
+): Promise<T> {
+  return waitFor(() => byRole<T>(role, name, root, options))
+}
+
+export function allByRole<T extends HTMLElement = HTMLElement>(
+  role: string,
+  name: string | RegExp,
+  root: HTMLElement = document.body,
+  options: RoleQueryOptions = {},
+): T[] {
+  return namedVisible(role, name, root, options) as T[]
+}
+
+export function allVisibleByRole<T extends HTMLElement = HTMLElement>(
+  role: string,
+  root: HTMLElement = document.body,
+  where?: (element: HTMLElement) => boolean,
+): T[] {
+  return queryAllByRole(root, role as Parameters<typeof queryAllByRole>[1], { hidden: true })
+    .filter(element => where === undefined || where(element))
+    .filter(isVisibleElement) as T[]
 }
 
 export function payloads(fixture: PanelFixture, endpoint: string): unknown[] {
