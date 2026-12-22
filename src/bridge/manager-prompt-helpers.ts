@@ -42,6 +42,7 @@ import {
   type sampleAgyDbBaseline,
   settleClassifiedRefusal,
 } from './agy-failure.ts'
+import { looksLikeAgyAuthExpiredReply } from './agy-session-db.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 
 export type ChatPromptResult = Awaited<ReturnType<AgentBridge['runPrompt']>>
@@ -225,7 +226,7 @@ export function settleChatPromptResponse(
     agentId,
     agyBaseline,
     result,
-    result.stopReason !== 'cancelled' && !controller.hasAgentProse,
+    result.stopReason !== 'cancelled' && (!controller.hasAgentProse || looksLikeAgyAuthExpiredReply(controller.handoffText)),
     hub,
   )
   const classified = applyRefusalFailure(resolvedFailure, session, hub, id => ctx.clearLastAuth(id))

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, describe, expect, it } from 'vitest'
 import { BridgeManager } from '../../src/bridge.ts'
+import { sampleAgyDbBaseline } from '../../src/bridge/agy-failure.ts'
 import { EventHub, dispatchRpc } from '../../src/impl.ts'
 import type { AcpAgentDef, AcpEvent, ChatSessionView, StreamChunk } from '../../src/protocol.ts'
 
@@ -62,6 +63,39 @@ const conn = new AgentSideConnection(agentConn => ({
           }],
         },
       }))
+      return { stopReason: 'end_turn' }
+    }
+    if (text === 'trigger-auth-expired') {
+      appendErrorStep(
+        params.sessionId,
+        'Authentication expired. Please log back in. oauth2: "unauthorized_client" "Unauthorized"',
+      )
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Authentication ' } },
+      })
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'expired. Please log back in.' } },
+      })
+      return { stopReason: 'end_turn' }
+    }
+    if (text === 'trigger-auth-expired-cancelled') {
+      appendErrorStep(
+        params.sessionId,
+        'Authentication expired. Please log back in. oauth2: "unauthorized_client" "Unauthorized"',
+      )
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Authentication expired. Please log back in.' } },
+      })
+      return { stopReason: 'cancelled' }
+    }
+    if (text === 'quote-auth-expired') {
+      await agentConn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Authentication expired. Please log back in.' } },
+      })
       return { stopReason: 'end_turn' }
     }
     await agentConn.sessionUpdate({
@@ -199,5 +233,120 @@ describe('Antigravity DB-backed structured failure & QuotaBanner integration', (
 
     const meta = [...slice].reverse().find(e => e.type === 'session/meta' && e.sessionId === sessionId) as Extract<AcpEvent, { type: 'session/meta' }> | undefined
     expect(meta?.session.quotaRefusal?.message).toContain('Individual quota reached')
+  })
+
+  it('warns to try releasing the session on DB auth_expired inline reply without auto-releasing (chat & /acp)', async () => {
+    const mark = events.length
+    const chunks = await drainStream(manager.streamPrompt({
+      model: 'agy-mock',
+      sessionId: 'dsh-auth-exp-1',
+      messages: [{ role: 'user', content: 'trigger-auth-expired', source: { kind: 'user' } }],
+    }))
+
+    const finish = chunks.find(c => c.type === 'finish') as Extract<StreamChunk, { type: 'finish' }> | undefined
+    expect(finish?.reason.kind).toBe('error')
+    if (finish?.reason.kind === 'error') {
+      expect(finish.reason.failure.code).toBe('AUTH_EXPIRED')
+      expect(finish.reason.failure.message).toContain('oauth2: unauthorized_client')
+      expect(finish.reason.failure.message).toContain("releasing this session's ACP process")
+    }
+
+    const slice = events.slice(mark)
+    const notice = slice.find(e => e.type === 'agent/notice') as Extract<AcpEvent, { type: 'agent/notice' }> | undefined
+    expect(notice?.level).toBe('error')
+    expect(notice?.text).toContain("releasing this session's ACP process")
+    // Never auto-release, never rollback the first-turn lock, and never raise
+    // the "not signed in" card that wipes lastAuth.
+    expect(slice.some(e => e.type === 'session/released')).toBe(false)
+    expect(slice.some(e => e.type === 'chat/agent-unlocked')).toBe(false)
+    const lastMeta = [...slice].reverse().find(e => e.type === 'session/meta') as Extract<AcpEvent, { type: 'session/meta' }> | undefined
+    expect(lastMeta?.session.authRefusal).toBeUndefined()
+
+    // Cancelled turns ignore inline auth-expired prose and DB errors.
+    const markCancel = events.length
+    const cancelChunks = await drainStream(manager.streamPrompt({
+      model: 'agy-mock',
+      sessionId: 'dsh-auth-exp-1',
+      messages: [{ role: 'user', content: 'trigger-auth-expired-cancelled', source: { kind: 'user' } }],
+    }))
+    const cancelFinish = cancelChunks.find(c => c.type === 'finish') as Extract<StreamChunk, { type: 'finish' }> | undefined
+    expect(cancelFinish?.reason.kind).not.toBe('error')
+    expect(events.slice(markCancel).some(e => e.type === 'agent/notice')).toBe(false)
+
+    // Corrupt existing DB returns undefined baseline instead of -1.
+    writeFileSync(join(convDir, 'corrupt-baseline-sess.db'), 'not a sqlite file')
+    expect(sampleAgyDbBaseline({ isAntigravity: true, storeRoot }, 'corrupt-baseline-sess')).toBeUndefined()
+    // Missing DB (brand-new session) still uses -1 so first-turn errors are caught.
+    expect(sampleAgyDbBaseline({ isAntigravity: true, storeRoot }, 'missing-baseline-sess')?.stepIndex).toBe(-1)
+
+    const chatRows = await dispatchRpc(manager, 'session/chat-list', { dshSessionId: 'dsh-auth-exp-1' })
+    expect(chatRows.ok).toBe(true)
+    const rows = (chatRows.value as { sessions: ChatSessionView[] }).sessions
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.closed).not.toBe(true)
+    expect(rows[0]?.released).not.toBe(true)
+
+    // Without a DB step_type=17 entry, quoting the exact text must NOT trigger an error.
+    const quoteChunks = await drainStream(manager.streamPrompt({
+      model: 'agy-mock',
+      sessionId: 'dsh-auth-exp-1',
+      messages: [{ role: 'user', content: 'quote-auth-expired', source: { kind: 'user' } }],
+    }))
+    const quoteFinish = quoteChunks.find(c => c.type === 'finish') as Extract<StreamChunk, { type: 'finish' }> | undefined
+    expect(quoteFinish?.reason.kind).toBe('stop')
+
+    // Symmetrical /acp RPC path: inline auth-expired reply + DB step_type=17.
+    const started = await dispatchRpc(manager, 'session/start', { agentId: 'agy-mock', cwd: workDir })
+    expect(started.ok).toBe(true)
+    const rpcSessionId = (started.value as { sessionId: string }).sessionId
+    const markRpc = events.length
+    const sent = await dispatchRpc(manager, 'session/prompt', { sessionId: rpcSessionId, text: 'trigger-auth-expired' })
+    expect(sent.ok).toBe(true)
+    await new Promise<void>((resolve, reject) => {
+      const deadline = Date.now() + 5000
+      const check = (): void => {
+        if (events.slice(markRpc).some(e => e.type === 'turn/end' && e.sessionId === rpcSessionId)) {
+          resolve()
+          return
+        }
+        if (Date.now() > deadline) {
+          reject(new Error('timeout waiting for /acp auth_expired turn/end'))
+          return
+        }
+        setTimeout(check, 20)
+      }
+      check()
+    })
+    const rpcSlice = events.slice(markRpc)
+    const rpcEnd = rpcSlice.find(e => e.type === 'turn/end' && e.sessionId === rpcSessionId) as Extract<AcpEvent, { type: 'turn/end' }> | undefined
+    expect(rpcEnd?.error).toContain('oauth2: unauthorized_client')
+    expect(rpcEnd?.error).toContain("releasing this session's ACP process")
+    expect(rpcEnd?.errorKind).toBeUndefined()
+    expect(rpcSlice.some(e => e.type === 'session/released' && e.sessionId === rpcSessionId)).toBe(false)
+    const rpcNotice = rpcSlice.find(e => e.type === 'agent/notice') as Extract<AcpEvent, { type: 'agent/notice' }> | undefined
+    expect(rpcNotice?.level).toBe('error')
+
+    // /acp quoting the banner without a DB step_type=17 error must not fail.
+    const markRpcQuote = events.length
+    const sentQuote = await dispatchRpc(manager, 'session/prompt', { sessionId: rpcSessionId, text: 'quote-auth-expired' })
+    expect(sentQuote.ok).toBe(true)
+    await new Promise<void>((resolve, reject) => {
+      const deadline = Date.now() + 5000
+      const check = (): void => {
+        if (events.slice(markRpcQuote).some(e => e.type === 'turn/end' && e.sessionId === rpcSessionId)) {
+          resolve()
+          return
+        }
+        if (Date.now() > deadline) {
+          reject(new Error('timeout waiting for /acp quote-auth-expired turn/end'))
+          return
+        }
+        setTimeout(check, 20)
+      }
+      check()
+    })
+    const rpcQuoteEnd = events.slice(markRpcQuote).find(e => e.type === 'turn/end' && e.sessionId === rpcSessionId) as Extract<AcpEvent, { type: 'turn/end' }> | undefined
+    expect(rpcQuoteEnd?.error).toBeUndefined()
+    expect(rpcQuoteEnd?.stopReason).toBe('end_turn')
   })
 })

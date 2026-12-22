@@ -8,7 +8,7 @@
  */
 import type { EventHub } from '../impl.ts'
 import type { AcpAgentDef, AgentRefusalDetail } from '../protocol.ts'
-import { readAgyDbErrorAfter, readAgyDbLastStepIndex, type AgyDbStepFailure } from './agy-session-db.ts'
+import { readAgyDbErrorAfter, readAgyDbLastStepIndex, resolveAgyDbPath, type AgyDbStepFailure } from './agy-session-db.ts'
 import { agyStoreRoot, isAntigravityAgent } from './agy-transcript.ts'
 import { authRefusalDetailOf, authRefusedTurnError, isAuthRequiredError } from './auth-facts.ts'
 import { describeError } from './errors.ts'
@@ -109,8 +109,14 @@ export function sampleAgyDbBaseline(
   acpSessionId: string,
 ): AgyTurnBaseline | undefined {
   if (!ctx.isAntigravity || ctx.storeRoot === undefined || ctx.storeRoot === '') return undefined
+  if (resolveAgyDbPath(ctx.storeRoot, acpSessionId) === undefined) {
+    return { storeRoot: ctx.storeRoot, acpSessionId, stepIndex: -1 }
+  }
   const idx = readAgyDbLastStepIndex(ctx.storeRoot, acpSessionId)
-  return { storeRoot: ctx.storeRoot, acpSessionId, stepIndex: idx ?? -1 }
+  // Existing DB could not be read (e.g. busy lock or corrupt file): skip
+  // post-turn probing instead of falling back to -1 and matching old errors.
+  if (idx === undefined) return undefined
+  return { storeRoot: ctx.storeRoot, acpSessionId, stepIndex: idx }
 }
 
 function failureFromDbStep(
@@ -129,6 +135,10 @@ function failureFromDbStep(
   if (step.kind === 'validation') {
     hub.broadcast({ type: 'agent/notice', agentId, level: 'error', text: step.message })
     return { kind: 'error', message: step.message, code: 'VALIDATION_REQUIRED' }
+  }
+  if (step.kind === 'auth_expired') {
+    hub.broadcast({ type: 'agent/notice', agentId, level: 'error', text: step.message })
+    return { kind: 'error', message: step.message, code: 'AUTH_EXPIRED' }
   }
   return {
     kind: 'error',

@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import {
   AGY_STEP_ERROR_MESSAGE,
   classifyAgyErrorText,
+  looksLikeAgyAuthExpiredReply,
   readAgyDbErrorAfter,
   readAgyDbLastStepIndex,
   resolveAgyDbPath,
@@ -109,9 +110,41 @@ describe('agy-session-db read-only parser & guards', () => {
     const sig = classifyAgyErrorText('messages.2.content.0.thinking.signature: Field required', 4)
     expect(sig?.kind).toBe('thinking_signature')
 
+    const authExpired = classifyAgyErrorText(
+      'Authentication expired. Please log back in. agent executor error: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": oauth2: "unauthorized_client" "Unauthorized"',
+      6,
+    )
+    expect(authExpired).toMatchObject({ kind: 'auth_expired', statusName: 'AUTH_EXPIRED' })
+    expect(authExpired?.message).toContain('oauth2: unauthorized_client')
+    expect(authExpired?.message).toContain("releasing this session's ACP process")
+
+    const authExpiredOnly = classifyAgyErrorText('Authentication expired. Please log back in.', 7)
+    expect(authExpiredOnly).toMatchObject({ kind: 'auth_expired', statusName: 'AUTH_EXPIRED' })
+    expect(authExpiredOnly?.message).not.toContain('unauthorized_client')
+    expect(authExpiredOnly?.message).toContain("releasing this session's ACP process")
+
+    const unauthorizedOnly = classifyAgyErrorText('token refresh failed: oauth2: "unauthorized_client" "Unauthorized"', 8)
+    expect(unauthorizedOnly).toMatchObject({ kind: 'auth_expired', statusName: 'AUTH_EXPIRED' })
+    expect(unauthorizedOnly?.message).toContain('oauth2: unauthorized_client')
+
+    const escapedUnauthorized = classifyAgyErrorText(
+      'Error 401, Message: oauth2: \\"unauthorized_client\\" \\"Unauthorized\\", Status: UNAUTHENTICATED',
+      9,
+    )
+    expect(escapedUnauthorized).toMatchObject({ kind: 'auth_expired', statusName: 'AUTH_EXPIRED', statusCode: 401 })
+    expect(escapedUnauthorized?.message).toContain('oauth2: unauthorized_client')
+
     const api = classifyAgyErrorText('Error 502, Message: Upstream gateway timeout, Status: 502 Bad Gateway', 5)
     expect(api).toMatchObject({ kind: 'api_error', statusCode: 502 })
     expect(api?.message).toContain('Upstream gateway timeout')
+  })
+
+  it('matches only short inline auth-expired replies in looksLikeAgyAuthExpiredReply', () => {
+    expect(looksLikeAgyAuthExpiredReply('⚠ Authentication expired. Please log back in.')).toBe(true)
+    expect(looksLikeAgyAuthExpiredReply('  Authentication expired. Please log back in.\n')).toBe(true)
+    expect(looksLikeAgyAuthExpiredReply(undefined)).toBe(false)
+    expect(looksLikeAgyAuthExpiredReply('Recovered answer')).toBe(false)
+    expect(looksLikeAgyAuthExpiredReply(`${'a'.repeat(200)} Authentication expired. Please log back in.`)).toBe(false)
   })
 
   it('fails open on corrupt DB files and missing steps tables', () => {

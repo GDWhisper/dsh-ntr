@@ -32,6 +32,9 @@ const API_ERROR_RE = /Error (\d{3}), Message: ((?:(?!, Status: |Error \d{3}, Mes
 const STATUS_ERROR_RE = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\): (\P{Cc}+)/u
 const QUOTA_EXHAUSTED_RE = /\b(?:reason:QUOTA_EXHAUSTED|QUOTA_EXHAUSTED|RESOURCE_EXHAUSTED)\b/
 const INVALID_THINKING_SIG_RE = /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/
+const AGY_AUTH_EXPIRED_RE = /\bAuthentication expired\.\s*Please log back in\./i
+const AGY_OAUTH_UNAUTHORIZED_CLIENT_RE = /\boauth2:\s*\\?"unauthorized_client\\?"/i
+const AGY_AUTH_EXPIRED_REPLY_MAX = 200
 const RESET_TIMESTAMP_RE = /\bquotaResetTimeStamp:([^\s\]]+)/
 const RESET_DELAY_RE = /\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/
 const RETRY_DELAY_RE = /\bretryDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/
@@ -49,7 +52,7 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
   h: 3_600_000,
 }
 
-export type AgyDbFailureKind = 'quota' | 'validation' | 'thinking_signature' | 'api_error'
+export type AgyDbFailureKind = 'quota' | 'validation' | 'thinking_signature' | 'auth_expired' | 'api_error'
 
 export interface AgyDbStepFailure {
   idx: number
@@ -243,6 +246,19 @@ function extractCleanText(raw: string): string {
   return segments.slice(0, 4).join(' ').slice(0, 400).trim()
 }
 
+/**
+ * Fast pre-check for an Antigravity prose reply that looks like its inline
+ * auth-expired banner (`⚠ Authentication expired. Please log back in.`).
+ * Used only to decide whether to inspect the read-only session DB for a new
+ * `step_type = 17` error — never as standalone failure evidence.
+ */
+export function looksLikeAgyAuthExpiredReply(text: string | undefined): boolean {
+  if (text === undefined) return false
+  const trimmed = text.trim()
+  if (trimmed === '' || trimmed.length > AGY_AUTH_EXPIRED_REPLY_MAX) return false
+  return AGY_AUTH_EXPIRED_RE.test(trimmed)
+}
+
 /** Pure classifier for decoded `step_type = 17` error payload text. */
 export function classifyAgyErrorText(raw: string, idx: number, nowMs: number = Date.now()): AgyDbStepFailure | undefined {
   if (raw.trim() === '') return undefined
@@ -307,6 +323,20 @@ export function classifyAgyErrorText(raw: string, idx: number, nowMs: number = D
       message: 'Session history carries an invalid thinking block signature (INVALID_THINKING_SIGNATURE); start a fresh session to continue.',
       statusCode,
       statusName: 'INVALID_THINKING_SIGNATURE',
+    }
+  }
+
+  if (AGY_AUTH_EXPIRED_RE.test(raw) || AGY_OAUTH_UNAUTHORIZED_CLIENT_RE.test(raw)) {
+    const unauthorizedClient = AGY_OAUTH_UNAUTHORIZED_CLIENT_RE.test(raw)
+    const label = unauthorizedClient
+      ? 'Antigravity authentication expired (oauth2: unauthorized_client).'
+      : 'Antigravity authentication expired.'
+    return {
+      idx,
+      kind: 'auth_expired',
+      message: `${label} If you are still signed in or already logged back in elsewhere, this session may still be using a stale agent process with old credentials — try releasing this session's ACP process (the next message will restart it and reload fresh credentials). If it still fails, sign in again.`,
+      ...(statusCode === undefined ? {} : { statusCode }),
+      statusName: 'AUTH_EXPIRED',
     }
   }
 

@@ -24,6 +24,8 @@ import {
   sampleAgyDbBaseline,
   type AgyStoreContext,
 } from './agy-failure.ts'
+import { looksLikeAgyAuthExpiredReply } from './agy-session-db.ts'
+import { chunkTextOf } from './turn-facts.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import { sessionClosedEvent } from './session-events.ts'
 import type { LiveSession } from './turn-stream.ts'
@@ -192,15 +194,27 @@ export class BridgeRpcService {
         }
         if (session.turnSeq !== turnGen) return
         this.clearOrphanPrompt(session, turnGen)
-        const hadVisibleReply = session.transcript.since(startSeq).some(entry => {
+        const turnEntries = session.transcript.since(startSeq)
+        const hadVisibleReply = turnEntries.some(entry => {
           const kind = (entry.update as { sessionUpdate?: unknown }).sessionUpdate
           return kind === 'agent_message_chunk' || kind === 'agent_thought_chunk' || kind === 'tool_call'
         })
+        let shouldInspectDb = result.stopReason !== 'cancelled' && !hadVisibleReply
+        if (result.stopReason !== 'cancelled' && hadVisibleReply) {
+          let replyText = ''
+          for (const entry of turnEntries) {
+            const update = entry.update as { sessionUpdate?: unknown; content?: unknown }
+            if (update.sessionUpdate !== 'agent_message_chunk') continue
+            replyText += chunkTextOf(update.content)
+            if (replyText.length > 264) break
+          }
+          shouldInspectDb = looksLikeAgyAuthExpiredReply(replyText)
+        }
         const resolved = resolveAgyTurnFailureFromResponse(
           session.agentId,
           agyBaseline,
           result,
-          result.stopReason !== 'cancelled' && !hadVisibleReply,
+          shouldInspectDb,
           this.host.hub,
         )
         const refusal = applyRefusalFailure(resolved, session, this.host.hub, id => this.host.clearLastAuth?.(id))
