@@ -40,18 +40,18 @@ describe('installSettingsNavIcon', () => {
     expect(glyph!.getAttribute('height')).toBe('16')
     expect(glyph!.getAttribute('class')).toBe('navIcon')
     expect(glyph!.getAttribute('aria-hidden')).toBe('true')
-    // Three interlocking rings in a TRIANGLE: three distinct centres, and two of
-    // them sharing a row — a row arrangement would put all three on one. The
-    // masked circles are the three outlines (the wash is unmasked).
-    const rings = Array.from(glyph!.querySelectorAll('circle[mask]'))
-    expect(rings.length).toBe(3)
-    expect(new Set(rings.map(ring => `${ring.getAttribute('cx')},${ring.getAttribute('cy')}`)).size).toBe(3)
-    expect(new Set(rings.map(ring => ring.getAttribute('cy'))).size).toBe(2)
-    // The weave: every outline is cut at exactly the two crossings it passes
-    // UNDER. Three cuts would dash a ring, one would leave it on top everywhere.
-    const masks = Array.from(glyph!.querySelectorAll('mask'))
-    expect(masks.length).toBe(3)
-    for (const mask of masks) expect(mask.querySelectorAll('circle').length).toBe(2)
+    // Open-frame N with floating diamond core: two stroked paths (shell + N)
+    // and one rotated rounded diamond rect, using currentColor with no masks or ids.
+    expect(glyph!.getAttribute('viewBox')).toBe('0 0 24 24')
+    expect(glyph!.getAttribute('fill')).toBe('none')
+    const paths = Array.from(glyph!.querySelectorAll('path'))
+    expect(paths.length).toBe(2)
+    for (const path of paths) expect(path.getAttribute('stroke')).toBe('currentColor')
+    const core = glyph!.querySelector('rect')
+    expect(core).not.toBeNull()
+    expect(core!.getAttribute('fill')).toBe('currentColor')
+    expect(core!.getAttribute('transform')).toContain('rotate(45')
+    expect(glyph!.querySelectorAll('mask, defs, [id]').length).toBe(0)
     expect(button.hasAttribute('data-dsh-ntr-nav-icon')).toBe(true)
     cleanup()
   })
@@ -174,7 +174,8 @@ describe('installSettingsNavIcon', () => {
     await flushRaf()
 
     expect(second.button.hasAttribute('data-dsh-ntr-nav-icon')).toBe(true)
-    expect(second.button.querySelectorAll('circle[mask]').length).toBe(3)
+    expect(second.button.querySelectorAll('path').length).toBe(2)
+    expect(second.button.querySelector('rect')).not.toBeNull()
     cleanup()
   })
 })

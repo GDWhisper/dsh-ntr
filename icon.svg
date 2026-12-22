@@ -1,22 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
   <title>dsh-ntr</title>
   <defs>
-    <linearGradient id="ntr-shell" x1="5" y1="6" x2="29" y2="30" gradientUnits="userSpaceOnUse">
+    <linearGradient id="ntr-shell" x1="4" y1="5" x2="31" y2="32" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#4D6BFE"/>
       <stop offset="1" stop-color="#6366F1"/>
     </linearGradient>
-    <linearGradient id="ntr-beam" x1="11" y1="12" x2="23" y2="25" gradientUnits="userSpaceOnUse">
+    <linearGradient id="ntr-beam" x1="11" y1="12" x2="24" y2="25" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#4D6BFE"/>
       <stop offset="1" stop-color="#06B6D4"/>
     </linearGradient>
-    <linearGradient id="ntr-core" x1="21" y1="5" x2="31" y2="15" gradientUnits="userSpaceOnUse">
+    <linearGradient id="ntr-core" x1="22" y1="4" x2="32" y2="14" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#22D3EE"/>
       <stop offset="1" stop-color="#0284C7"/>
     </linearGradient>
   </defs>
-  <path d="M16.5 7 H11.5 A6 6 0 0 0 5.5 13 V24 A6 6 0 0 0 11.5 30 H22.5 A6 6 0 0 0 28.5 24 V19" stroke="url(#ntr-shell)" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M12.2 24 V13.2" stroke="#4D6BFE" stroke-width="3.2" stroke-linecap="round"/>
-  <path d="M21.8 24 V17.2" stroke="#6366F1" stroke-width="3.2" stroke-linecap="round"/>
-  <path d="M12.2 13.2 L21.8 24" stroke="url(#ntr-beam)" stroke-width="3.2" stroke-linecap="round"/>
-  <rect x="21.4" y="5.7" width="8.6" height="8.6" rx="2.2" transform="rotate(45 25.7 10.0)" fill="url(#ntr-core)"/>
+  <path d="M16 5.5 H10.5 A6 6 0 0 0 4.5 11.5 V25.5 A6 6 0 0 0 10.5 31.5 H24.5 A6 6 0 0 0 30.5 25.5 V19.2" stroke="url(#ntr-shell)" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M11.6 25 V12.6" stroke="#4D6BFE" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M23.0 25 V17.2" stroke="#6366F1" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M11.6 12.6 L23.0 25" stroke="url(#ntr-beam)" stroke-width="3.4" stroke-linecap="round"/>
+  <rect x="22.6" y="4.8" width="9.2" height="9.2" rx="2.3" transform="rotate(45 27.2 9.4)" fill="url(#ntr-core)"/>
 </svg>
