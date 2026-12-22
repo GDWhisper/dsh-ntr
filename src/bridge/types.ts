@@ -536,3 +536,31 @@ export interface BridgeReleaseReport {
   released: BridgeReleasedEntry[]
   skipped: BridgeSkippedEntry[]
 }
+
+// ---- Native session management (`session/list` / `session/delete`) ----
+
+/** Whether one DSH conversation still exists in the host's session corpus. */
+export type DshSessionExistence = 'present' | 'absent' | 'unknown'
+
+/**
+ * Answers whether one DSH conversation exists. Built per list / delete
+ * request so a page of parked rows shares ONE corpus snapshot (see
+ * `createDshSessionExistsProbe`), never a per-row full scan.
+ */
+export type DshSessionExistsProbe = (dshSessionId: string) => Promise<DshSessionExistence>
+
+/** A fresh per-request existence probe. Absent wiring answers `unknown` (fail-closed). */
+export type DshSessionExistsResolver = () => DshSessionExistsProbe
+
+/**
+ * The advisor's read-only ownership query and best-effort invalidation for
+ * one agent-side session id. The advisor binding store lives in the host entry
+ * (`src/index.ts`), so the manager receives these two callbacks instead of
+ * holding the store.
+ */
+export interface AdvisorSessionHooks {
+  /** `owned` = a persisted advisor checkpoint names this agent + ACP session; `unverified` = the file could not be trusted. */
+  inspectByAcpSessionId(agentId: string, acpSessionId: string): 'owned' | 'none' | 'unverified'
+  /** Best-effort fallback after a successful native delete (no binding = no-op). */
+  invalidateByAcpSessionId(agentId: string, acpSessionId: string): void
+}

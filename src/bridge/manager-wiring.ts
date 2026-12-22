@@ -8,7 +8,9 @@ import type {
 import { advisorToolActive, advisorToolAvailable } from '../protocol.ts'
 import type { BridgeScope } from './identity.ts'
 import type {
+  AdvisorSessionHooks,
   BridgeTuning,
+  DshSessionExistsResolver,
   SessionWorkspaceResolver,
 } from './types.ts'
 import {
@@ -38,6 +40,7 @@ import { ChatChoiceService } from './chat-choice-service.ts'
 import { AgentAdminService } from './agent-admin-service.ts'
 import { createAuthService, type AuthService } from './auth-service.ts'
 import { SessionRegistryService } from './session-registry-service.ts'
+import { SessionAdminService, collectSessionAdminCwds } from './session-admin-service.ts'
 import { PersistenceService } from './persistence-service.ts'
 import { AutoDefaultService } from './auto-default-service.ts'
 import { SkillsService } from './skills-service.ts'
@@ -57,6 +60,10 @@ export interface ManagerWiringHost {
   activeTurnViews(): ActiveTurnView[]
   stopAgent(agentId: string, persist?: boolean, keepReleased?: boolean): Promise<void>
   probeAgentModels(agentId: string): Promise<AgentProbeModelsResult>
+  /** Native session admin: advisor ownership/invalidation hooks, wired by the host entry. */
+  advisorSessionHooks(): AdvisorSessionHooks | undefined
+  /** Native session admin: fresh per-request DSH existence probe factory, wired by the host entry. */
+  dshSessionExistsResolver(): DshSessionExistsResolver | undefined
 }
 
 export interface ManagerWiringInput {
@@ -91,6 +98,7 @@ export interface ManagerServices {
   admin: AgentAdminService
   auth: AuthService
   persistence: PersistenceService
+  sessionAdmin: SessionAdminService
 }
 
 /**
@@ -204,6 +212,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
           if (key !== undefined) bridgeRegistry.pruneBridge(key)
         })
     },
+    dropReleasedHolder: (agentId, acpSessionId) => { bridgeRegistry.dropReleasedFor(agentId, acpSessionId) },
   })
   // Failure diagnostics (see `DiagnosticsFacade`), built BEFORE the watchdog: that one auto-writes a report when it force-finalizes a turn.
   const diagnostics = new DiagnosticsFacade({
@@ -508,6 +517,44 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     applyPersistedLastUsed: raw => { autoDefault.loadPersistedLastUsed(raw) },
   }, configStoragePath, transcriptMax)
 
+  // Native session management (`session/list` / `session/delete`): probe-
+  // scoped wire calls plus ownership / orphan-cleanup orchestration. Every
+  // capability arrives as a closure so the service never imports the manager.
+  const sessionAdmin = new SessionAdminService({
+    defOf: agentId => defOf(agentId),
+    isAgentDeleted: agentId => admin.isAgentDeleted(agentId),
+    liveBridgeCaps: agentId => {
+      for (const bridge of bridgeRegistry.bridgesOf(agentId)) {
+        if (bridge.initResult === undefined) continue
+        const caps = bridge.initResult.agentCapabilities?.sessionCapabilities
+        return { list: caps?.list != null, delete: caps?.delete != null }
+      }
+      return undefined
+    },
+    cachedBridgeCaps: agentId => catalog.sessionCapsOf(agentId),
+    probeBridge: agentId => bridgeRegistry.bridgeFor(agentId, { kind: 'probe' }),
+    releaseProbe: agentId => bridgeRegistry.pruneProbeBridge(agentId),
+    localSessions: () => {
+      const seen = new Set<string>()
+      const out: LiveSession[] = []
+      const add = (session: LiveSession): void => {
+        if (seen.has(session.sessionId)) return
+        seen.add(session.sessionId)
+        out.push(session)
+      }
+      for (const session of registry.sessions()) add(session)
+      for (const session of bridgeRegistry.snapshotSessions()) add(session)
+      return out
+    },
+    advisorOwnership: (agentId, acpSessionId) => host.advisorSessionHooks()?.inspectByAcpSessionId(agentId, acpSessionId) ?? 'none',
+    beginDshSessionExistenceCheck: () => host.dshSessionExistsResolver()?.() ?? (async () => 'unknown' as const),
+    knownCwds: agentId => collectSessionAdminCwds(agentId, defOf(agentId), registry.sessions()),
+    pruneOrphanRecords: (agentId, acpSessionId, goneDshSessionIds) =>
+      registry.forgetConfirmedGoneAcpSession(agentId, acpSessionId, goneDshSessionIds),
+    invalidateAdvisorBinding: (agentId, acpSessionId) => { host.advisorSessionHooks()?.invalidateByAcpSessionId(agentId, acpSessionId) },
+    hub,
+  })
+
   return {
     usage,
     catalog,
@@ -528,5 +575,6 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     admin,
     auth,
     persistence,
+    sessionAdmin,
   }
 }

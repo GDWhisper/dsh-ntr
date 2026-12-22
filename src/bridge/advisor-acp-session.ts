@@ -280,6 +280,22 @@ export class AdvisorAcpSessions {
     this.settleStoreDelete(this.store.deleteBySessionId(sessionId), affected)
   }
 
+  /**
+   * Drop every binding naming one agent-side ACP session id of ONE agent.
+   * Several reviewed host sessions can share the same `acpSessionId`, so every
+   * matching checkpoint is deleted together; a failed store delete leaves each
+   * reviewed id tombstoned through {@link settleStoreDelete}. The agent id is
+   * part of the key: two agents may mint the same short session id.
+   */
+  dropByAcpSessionId(agentId: string, acpSessionId: string): void {
+    for (const binding of [...this.byOwner.values()]) {
+      if (binding.agentId === agentId && binding.acpSessionId === acpSessionId) this.drop(binding)
+    }
+    if (this.store === undefined) return
+    const affected = this.store.list().filter(entry => entry.agentId === agentId && entry.acpSessionId === acpSessionId)
+    this.settleStoreDelete(this.store.deleteByAcpSessionId(agentId, acpSessionId), affected)
+  }
+
   /** Drop every binding of one reviewed DSH session id. */
   dropByReviewedId(dshSessionId: string): void {
     for (const binding of [...this.byOwner.values()]) {

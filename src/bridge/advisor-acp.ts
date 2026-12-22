@@ -183,6 +183,11 @@ export class AcpAdvisorAcpRunner {
     this.bindings.dropBySessionId(sessionId)
   }
 
+  /** Drop every binding naming one agent-side ACP session id of one agent (native delete fallback). */
+  invalidateByAcpSessionId(agentId: string, acpSessionId: string): void {
+    this.bindings.dropByAcpSessionId(agentId, acpSessionId)
+  }
+
   invalidateByReviewedId(dshSessionId: string): void {
     this.bindings.dropByReviewedId(dshSessionId)
   }

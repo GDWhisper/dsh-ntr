@@ -15,6 +15,9 @@ import type {
   AgentProbeModelsResult,
   AgentSavePayload,
   AgentInstallResult,
+  AgentSessionCapsResult,
+  AgentSessionDeleteResult,
+  AgentSessionListResult,
   AgentTestResult,
   AgentView,
   SaveGateStatus,
@@ -153,6 +156,14 @@ export interface PanelFixtureOptions {
   advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
   /** Answer for the explicit advisor connectivity test; absent = unsupported host. */
   advisorTest?: AcpAdvisorTestResult
+  /** `agent/session-caps` answer; `null` simulates an older host without the endpoint. */
+  sessionCaps?: AgentSessionCapsResult | null
+  /** `agent/session-list` answer; absent = an empty page for the requested cwd. `{ error }` simulates a refused list. */
+  sessionList?: (payload: { agentId: string; cwd?: string; cursor?: string }) =>
+    AgentSessionListResult | { error: { code: string; message: string } } | Promise<AgentSessionListResult | { error: { code: string; message: string } }>
+  /** `agent/session-delete` answer; absent = a successful delete. `{ error }` simulates a refused delete. */
+  sessionDelete?: (payload: { agentId: string; sessionId: string }) =>
+    AgentSessionDeleteResult | { error: { code: string; message: string } } | Promise<AgentSessionDeleteResult | { error: { code: string; message: string } }>
 }
 
 export interface PanelFixture {
@@ -705,6 +716,36 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         }
         case 'ui/advisor-test':
           return options.advisorTest === undefined ? unsupported() : ok({ result: options.advisorTest })
+        case 'agent/session-caps': {
+          if (options.sessionCaps === null) return unsupported()
+          const { agentId } = payload as { agentId: string }
+          const def = definitions.get(agentId)
+          const cwd = def?.cwd ?? WORKSPACE
+          return ok(options.sessionCaps ?? {
+            agentId,
+            known: true,
+            canList: true,
+            canDelete: true,
+            defaultCwd: cwd,
+            cwds: [cwd, ...(def?.allowedCwdRoots ?? []).filter(root => root !== cwd)],
+          })
+        }
+        case 'agent/session-list': {
+          const request = payload as { agentId: string; cwd?: string; cursor?: string }
+          if (options.sessionList !== undefined) {
+            const answer = await options.sessionList(request)
+            return 'error' in answer ? { ok: false, error: answer.error } : ok(answer)
+          }
+          return ok({ agentId: request.agentId, cwd: request.cwd ?? WORKSPACE, sessions: [], canList: true, canDelete: true })
+        }
+        case 'agent/session-delete': {
+          const request = payload as { agentId: string; sessionId: string }
+          if (options.sessionDelete !== undefined) {
+            const answer = await options.sessionDelete(request)
+            return 'error' in answer ? { ok: false, error: answer.error } : ok(answer)
+          }
+          return ok({ deleted: true, cleanedOrphan: false })
+        }
         case 'ui/approval-deadlines':
           return options.approvalDeadlines === null ? unsupported() : ok({ deadlines: approvalDeadlines() })
         case 'ui/approval-deadlines-set': {

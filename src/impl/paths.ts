@@ -8,7 +8,7 @@
  * APIs, no ACP SDK runtime values.
  */
 
-import type { AcpAgentDef } from '../protocol.ts'
+import { SESSION_ADMIN_CWD_MAX, type AcpAgentDef } from '../protocol.ts'
 import { AcpError } from './errors.ts'
 
 // ---- Workspace guard ----
@@ -192,6 +192,43 @@ function safeRealpath(realpath: (p: string) => string, p: string): string {
     return realpath(p)
   } catch {
     return p
+  }
+}
+
+/**
+ * Canonicalize the cwd handed to ACP `session/list`.
+ *
+ * DELIBERATELY NO allowed-root containment: the native session list is a
+ * read-only query about sessions the AGENT saved, and the DSH workspace a
+ * listed row names usually sits outside the agent's configured roots (that is
+ * why chat sessions pass their workspace as an extra root). Only the shape is
+ * checked: non-empty, bounded, absolute (constraint 24). An existing path is
+ * folded through `realpath`; a missing one is still answered with its lexically
+ * normalized absolute form so the agent can judge it itself.
+ *
+ * `candidate` is the requested cwd or the agent's configured default; an empty
+ * or missing candidate is `no_cwd` (the caller tries `def.cwd` / a known cwd
+ * first).
+ */
+export function resolveSessionAdminCwd(candidate: string | undefined, realpath: (p: string) => string): string {
+  if (candidate === undefined || candidate === '') {
+    throw new AcpError('no_cwd', 'acp: no cwd to list native sessions for; configure a default cwd')
+  }
+  if (candidate.length > SESSION_ADMIN_CWD_MAX) {
+    throw new AcpError('bad_cwd', `acp: session cwd exceeds ${String(SESSION_ADMIN_CWD_MAX)} characters`)
+  }
+  if (!isAbsolutePath(candidate)) throw new AcpError('bad_cwd', 'acp: session cwd must be absolute')
+  const parsed = segmentize(candidate)
+  if (parsed === undefined) {
+    throw new AcpError('bad_cwd', `acp: session cwd is a form this layer cannot resolve: ${candidate}`)
+  }
+  const lexical = unsegmentize(parsed, collapseSegments(parsed.segments))
+  try {
+    return foldSeparators(realpath(lexical))
+  } catch {
+    // A missing directory is not proof of a bad query: the agent owns that
+    // answer. Hand it the normalized absolute path.
+    return lexical
   }
 }
 

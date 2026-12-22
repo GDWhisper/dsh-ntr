@@ -73,7 +73,7 @@ export { delegateAgentDoc, delegateAgentDocs, delegateAgentDocLine, delegateRost
 // ---- Workspace guard ----
 
 export type { LocalFileUrlHead } from './impl/paths.ts'
-export { canonicalizeFsPath, classifyLocalFileUrlHead, isAbsolutePath, isUnderPath, resolveFsPath, resolveSessionCwd } from './impl/paths.ts'
+export { canonicalizeFsPath, classifyLocalFileUrlHead, isAbsolutePath, isUnderPath, resolveFsPath, resolveSessionAdminCwd, resolveSessionCwd } from './impl/paths.ts'
 
 // ---- Child environment ----
 

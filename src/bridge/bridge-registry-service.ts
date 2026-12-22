@@ -228,6 +228,36 @@ export class BridgeRegistryService {
     return undefined
   }
 
+  /**
+   * Every session record any bridge currently holds (live + parked), for the
+   * native-session ownership scan. The caller de-duplicates by `sessionId`
+   * when combining this with the session registry's own list.
+   */
+  snapshotSessions(): LiveSession[] {
+    const out: LiveSession[] = []
+    for (const bridge of this.bridges.values()) out.push(...bridge.sessionList, ...bridge.releasedList)
+    return out
+  }
+
+  /**
+   * Drop parked records naming one agent-side session and prune the holders
+   * they leave empty. Returns how many records were dropped. The shared
+   * `{ kind: 'agent' }` slot is never pruned (see `pruneBridge`), so this can
+   * only reclaim isolated holders.
+   */
+  dropReleasedFor(agentId: string, acpSessionId: string): number {
+    let dropped = 0
+    for (const bridge of this.bridgesOf(agentId)) {
+      for (const session of bridge.releasedList) {
+        if (session.acpSessionId !== acpSessionId) continue
+        if (bridge.dropReleased(session.sessionId)) dropped += 1
+      }
+      const key = this.keyOfBridge(bridge)
+      if (key !== undefined) this.pruneBridge(key)
+    }
+    return dropped
+  }
+
   /** Whether a stop currently owns this agent (see `stopAgent`). */
   isStopping(agentId: string): boolean {
     return this.stoppingAgents.has(agentId)

@@ -45,6 +45,10 @@
   - 为什么：根 NTR 聊天会话无法在对话内将子任务派给其他配置好的 ACP agent；全代理改每会话独立进程内存代价过高，且异步结算直接走 `steer` 会在显示切段处打断主会话运行
   - 怎么做：新增 per-agent 开关 `allowChatDelegate`（仅开启方会话/探测与被调起 `child` 子代理隔离进程，普通代理维持单进程默认）；自建 `127.0.0.1:0` 回环 HTTP MCP + stdio 桥（仅根会话注入，深度 = 1），提供 `delegate_task`（支持短等 `wait` 模式）/ `wait_task` / `send_message` / `list_agents` / `interrupt_agent`；`agent/inbox/inserted` 消费 `wait` 已取走通知，并将运行中根会话的 `subagent-settled` 转 `next-turn` 避免打断本轮
   - 状态：设计已定稿（已通过独立对抗审查修订）；新会话从文内 §0 接手协议进入
+- [方案：ACP 原生会话管理（session/list + session/delete，已实施）](./plan/acp-native-session-management.md)
+  - 为什么：归档/删除 DSH 会话都不碰 agent 侧会话记录，`agents.json` 里的 released 行与 agent 自己保存的会话历史会一直残留；SDK 已有 `session/list` / `session/delete`，本插件现已接入
+  - 怎么做：设置页 agent 卡片新增「原生会话」页，按 `cwd` 列出原生会话、分页、显式确认后单条删除；能力位由 `initialize` 采集并随 `model-catalog.json` 持久化（最后已知值），仅 `sessionCapabilities.list/delete` 声明时才可用；删除前做本地所有权检查（live/归档中的 DSH 对话/顾问绑定一律拒绝，宿主确认对话已不存在才允许并清孤儿记录）；probe 作用域、`pendingProbes` 守护、同 agent 串行与 UI 世代/在途删除过滤防竞态
+  - 状态：已实施（宿主 / RPC / 浏览器 store / 设置页 UI）；接口契约、改动文件、分步验证与风险见文内 §2–§9
 - [上游实测：CodeBuddy 多会话串话](./upstream/codebuddy-acp-multi-session-prompt-cross-talk.md)
   - 一条 ACP 连接只有一个 `currentSession` 的现场证据：新建会话的首条 prompt 被旧会话接走并以 `end_turn` 零输出返回，新建会话还会取消旧会话的后台任务
   - 用途：A1（每 DSH 会话一个进程）与 A2（单进程多连接）的判定依据；证据原文与复现步骤见文内

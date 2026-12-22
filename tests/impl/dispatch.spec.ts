@@ -715,6 +715,98 @@ describe('dispatchRpc', () => {
     })
   })
 
+  describe('native session endpoints (agent/session-*)', () => {
+    const caps = {
+      agentId: 'mock',
+      known: true,
+      canList: true,
+      canDelete: true,
+      defaultCwd: '/work',
+      cwds: ['/work'],
+    }
+    const listResult = {
+      agentId: 'mock',
+      cwd: '/work',
+      sessions: [],
+      canList: true,
+      canDelete: true,
+    }
+    const withSessionAdmin = () => {
+      const base = fakeManager()
+      const manager = {
+        ...base,
+        calls: base.calls,
+        agentSessionCaps(this: { calls: Array<[string, unknown]> }, agentId: string) {
+          this.calls.push(['sessionCaps', agentId])
+          return { ...caps, agentId }
+        },
+        async listAgentSessions(this: { calls: Array<[string, unknown]> }, agentId: string, input: { cwd?: string; cursor?: string }) {
+          this.calls.push(['sessionList', { agentId, input }])
+          return { ...listResult, agentId }
+        },
+        async deleteAgentSession(this: { calls: Array<[string, unknown]> }, agentId: string, sessionId: string) {
+          this.calls.push(['sessionDelete', { agentId, sessionId }])
+          return { deleted: true as const, cleanedOrphan: false }
+        },
+      }
+      return manager
+    }
+
+    it('routes caps / list / delete to the manager methods with the receiver kept', async () => {
+      const manager = withSessionAdmin()
+      await expect(dispatchRpc(manager, 'agent/session-caps', { agentId: 'mock' }))
+        .resolves.toEqual({ ok: true, value: caps })
+      expect(manager.calls).toContainEqual(['sessionCaps', 'mock'])
+
+      await expect(dispatchRpc(manager, 'agent/session-list', { agentId: 'mock', cwd: '/work', cursor: '2' }))
+        .resolves.toEqual({ ok: true, value: listResult })
+      expect(manager.calls).toContainEqual(['sessionList', { agentId: 'mock', input: { cwd: '/work', cursor: '2' } }])
+
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a' }))
+        .resolves.toEqual({ ok: true, value: { deleted: true, cleanedOrphan: false } })
+      expect(manager.calls).toContainEqual(['sessionDelete', { agentId: 'mock', sessionId: 'native-a' }])
+    })
+
+    it('normalizes an empty cwd to undefined instead of failing bad_cwd', async () => {
+      const manager = withSessionAdmin()
+      await expect(dispatchRpc(manager, 'agent/session-list', { agentId: 'mock', cwd: '', cursor: '' }))
+        .resolves.toEqual({ ok: true, value: listResult })
+      expect(manager.calls).toContainEqual(['sessionList', { agentId: 'mock', input: {} }])
+    })
+
+    it('validates the payload before calling the manager', async () => {
+      const manager = withSessionAdmin()
+      await expect(dispatchRpc(manager, 'agent/session-caps', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      await expect(dispatchRpc(manager, 'agent/session-list', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      await expect(dispatchRpc(manager, 'agent/session-list', { agentId: 'mock', cwd: 42 })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      await expect(dispatchRpc(manager, 'agent/session-list', { agentId: 'mock', cwd: `/${'a'.repeat(5000)}` })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock' })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 's'.repeat(300) })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      expect(manager.calls).toEqual([])
+    })
+
+    it('answers unsupported on an older host half without the optional methods', async () => {
+      const manager = fakeManager()
+      await expect(dispatchRpc(manager, 'agent/session-caps', { agentId: 'mock' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+      await expect(dispatchRpc(manager, 'agent/session-list', { agentId: 'mock' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    })
+
+    it('passes the service error codes through unchanged', async () => {
+      const manager = {
+        ...withSessionAdmin(),
+        async deleteAgentSession(): Promise<never> {
+          throw new AcpError('session_owner_unverified', 'acp: cannot confirm the DSH conversation')
+        },
+      }
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'session_owner_unverified', message: expect.stringContaining('cannot confirm') } })
+    })
+  })
+
   describe('pending/list', () => {
     it('answers unsupported on a host half without pending view getters', async () => {
       await expect(dispatchRpc(fakeManager(), 'pending/list', {}))

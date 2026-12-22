@@ -336,6 +336,28 @@ export type {
 export { effectiveExposedModels } from './protocol/catalog.ts'
 
 export type {
+  AgentSessionCapsResult,
+  AgentSessionDeletePayload,
+  AgentSessionDeleteResult,
+  AgentSessionListPayload,
+  AgentSessionListResult,
+  NativeSessionItemView,
+  NativeSessionListPage,
+  NativeSessionOwnerView,
+  NativeSessionRow,
+} from './protocol/session-admin.ts'
+export {
+  SESSION_ADMIN_CURSOR_MAX,
+  SESSION_ADMIN_CWDS_MAX,
+  SESSION_ADMIN_CWD_MAX,
+  SESSION_ADMIN_DIRS_MAX,
+  SESSION_ADMIN_ID_MAX,
+  SESSION_ADMIN_LIST_MAX,
+  SESSION_ADMIN_TITLE_MAX,
+  SESSION_ADMIN_UPDATED_MAX,
+} from './protocol/session-admin.ts'
+
+export type {
   AgentUsageBucket,
   AgentUsageGroup,
   AgentUsagePayload,

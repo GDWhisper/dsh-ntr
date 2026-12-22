@@ -11,6 +11,7 @@ import {
   isAbsolutePath,
   isUnderPath,
   resolveFsPath,
+  resolveSessionAdminCwd,
   resolveSessionCwd,
   validateAgentDef,
 } from '../../src/impl.ts'
@@ -52,6 +53,42 @@ describe('resolveSessionCwd', () => {
     const def = agentDef({ cwd: undefined, allowedCwdRoots: [] })
     expect(() => resolveSessionCwd(def, undefined, realpath)).toThrow(/no default cwd/)
     expect(resolveSessionCwd(def, '/elsewhere', realpath, ['/elsewhere'])).toBe('/elsewhere')
+  })
+})
+
+describe('resolveSessionAdminCwd', () => {
+  const realpath = (p: string): string => {
+    if (p === '/work/link') return '/work/real'
+    if (p === '/missing/parent/child') throw new Error('ENOENT')
+    return p
+  }
+
+  it('requires a candidate absolute cwd', () => {
+    expect(() => resolveSessionAdminCwd(undefined, realpath)).toThrow(/no cwd/)
+    expect(() => resolveSessionAdminCwd('', realpath)).toThrow(/no cwd/)
+    expect(() => resolveSessionAdminCwd('relative/dir', realpath)).toThrow(/absolute/)
+  })
+
+  it('folds an existing path through realpath and normalizes separators', () => {
+    expect(resolveSessionAdminCwd('/work/link', realpath)).toBe('/work/real')
+    expect(resolveSessionAdminCwd('C:\\work\\sub', p => p)).toBe('C:/work/sub')
+  })
+
+  it('keeps a missing path as its normalized absolute form', () => {
+    expect(resolveSessionAdminCwd('/missing/parent/child', realpath)).toBe('/missing/parent/child')
+    expect(resolveSessionAdminCwd('/work/./sub/../other', realpath)).toBe('/work/other')
+  })
+
+  it('rejects overlong and uninterpretable spellings with bad_cwd', () => {
+    expect(() => resolveSessionAdminCwd(`/${'a'.repeat(5000)}`, realpath)).toThrow(/exceeds/)
+    expect(() => resolveSessionAdminCwd('\\\\?\\C:\\work', realpath)).toThrow(/absolute|resolve/)
+    expect(() => resolveSessionAdminCwd('\\\\host', realpath)).toThrow(/resolve/)
+  })
+
+  it('does not apply allowedCwdRoots containment', () => {
+    // The native session list is a read-only query: a workspace outside the
+    // agent's own roots is a legitimate question, not an escape.
+    expect(resolveSessionAdminCwd('/etc', realpath)).toBe('/etc')
   })
 })
 

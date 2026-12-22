@@ -14,11 +14,12 @@ import type {
   AcpAdvisorRpcFace,
   AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
   AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
+  AgentSessionCapsResult, AgentSessionDeleteResult, AgentSessionListResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
 } from '../protocol.ts'
 import type { PendingPermissionView } from './permission.ts'
-import { DEFAULT_HERO_BACKDROP, DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl } from '../protocol.ts'
+import { DEFAULT_HERO_BACKDROP, DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, pluginReleaseUrl, SESSION_ADMIN_CURSOR_MAX, SESSION_ADMIN_CWD_MAX, SESSION_ADMIN_ID_MAX } from '../protocol.ts'
 import { subagentToolCallId } from '../subagent-records.ts'
 import { parseCodebuddyAnswers } from './codebuddy-ask.ts'
 import { validateElicitationOutcome } from './elicitation.ts'
@@ -243,6 +244,24 @@ export interface AcpManager {
    * agent has run in that chat yet.
    */
   chatSessions?(dshSessionId: string): ChatSessionView[]
+  /**
+   * Native session management (`agent/session-caps`): memory-only capability
+   * bits + candidate cwds for the settings page's 「原生会话」 tab. Never spawns
+   * a process. Absent on an older host half -> `unsupported`.
+   */
+  agentSessionCaps?(agentId: string): AgentSessionCapsResult
+  /**
+   * Native session management (`agent/session-list`): probe-scoped `session/list`
+   * with the host-computed ownership verdict per row. Absent on an older host
+   * half -> `unsupported`.
+   */
+  listAgentSessions?(agentId: string, input: { cwd?: string; cursor?: string }): Promise<AgentSessionListResult>
+  /**
+   * Native session management (`agent/session-delete`): one confirmed
+   * `session/delete` plus orphan-record cleanup. Absent on an older host half
+   * -> `unsupported`.
+   */
+  deleteAgentSession?(agentId: string, sessionId: string): Promise<AgentSessionDeleteResult>
   /**
    * Whether ONE DSH chat session runs the ACP agent preset (asked by chat
    * session id). Read-only report for `session/chat-list`; the browser's
@@ -1142,6 +1161,38 @@ export async function dispatchRpc(
         // conversation asks for it on every mount, so it must never spawn (a
         // probe only ever runs in the background behind it).
         return ok(manager.agentCatalog(str(body, 'agentId', 64)))
+      case 'agent/session-caps': {
+        // Memory-only caps read for the settings page's native-sessions tab:
+        // never spawns; an older host half answers `unsupported`.
+        const agentId = str(body, 'agentId', 64)
+        if (manager.agentSessionCaps === undefined) {
+          return fail('unsupported', 'acp: agent/session-caps is not available')
+        }
+        return ok(manager.agentSessionCaps(agentId))
+      }
+      case 'agent/session-list': {
+        const agentId = str(body, 'agentId', 64)
+        // `cwd: ""` normalizes to `undefined` (the service then defaults it),
+        // NOT `bad_cwd`; only a real non-absolute / overlong path fails there.
+        const cwd = optionalStr(body, 'cwd', SESSION_ADMIN_CWD_MAX)
+        const cursor = optionalStr(body, 'cursor', SESSION_ADMIN_CURSOR_MAX)
+        if (manager.listAgentSessions === undefined) {
+          return fail('unsupported', 'acp: agent/session-list is not available')
+        }
+        // Invoked as a method to keep the manager receiver (see probe-models).
+        return ok(await manager.listAgentSessions(agentId, {
+          ...(cwd === undefined ? {} : { cwd }),
+          ...(cursor === undefined ? {} : { cursor }),
+        }))
+      }
+      case 'agent/session-delete': {
+        const agentId = str(body, 'agentId', 64)
+        const sessionId = str(body, 'sessionId', SESSION_ADMIN_ID_MAX)
+        if (manager.deleteAgentSession === undefined) {
+          return fail('unsupported', 'acp: agent/session-delete is not available')
+        }
+        return ok(await manager.deleteAgentSession(agentId, sessionId))
+      }
       case 'agent/usage': {
         if (manager.agentUsage === undefined) {
           return fail('unsupported', 'acp: agent/usage is not available')

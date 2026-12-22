@@ -44,6 +44,7 @@ import { SettingsService } from "./store/settings.ts"
 import { AdvisorService } from "./store/advisor.ts"
 import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
+import { NativeSessionsService } from "./store/session-admin.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
 import { PluginReloadService } from "./store/reload.ts"
@@ -111,6 +112,7 @@ export class AcpStore {
   private readonly subagentDetailService: SubagentDetailService
   private readonly saveBannersService: SaveBannersService
   private readonly agentAdminService: AgentAdminService
+  private readonly nativeSessionsService: NativeSessionsService
   private readonly chatChoiceService: ChatChoiceService
   private readonly chatSessionsService: ChatSessionsService; private readonly diagnosticsService: DiagnosticsClientService
   private readonly panelActionsService: PanelActionsService
@@ -166,6 +168,7 @@ export class AcpStore {
       // into the roster itself.
       retryAgentSave: (payload, mode) => this.agentAdminService.saveAgent(payload, mode),
     })
+    this.nativeSessionsService = new NativeSessionsService({ call, mutate, state, label, flashError })
     this.agentAdminService = new AgentAdminService({
       call,
       mutate,
@@ -175,6 +178,7 @@ export class AcpStore {
       resync: () => this.resync(),
       probeModels: (agentId, model) => this.probeModels(agentId, model),
       invalidateSeatCatalog: agentId => this.catalogService.invalidateSeatCatalog(agentId),
+      resetAgentSessions: agentId => this.nativeSessionsService.reset(agentId),
     }, this.saveBannersService)
     this.chatChoiceService = new ChatChoiceService({ call, mutate, state, flashError })
     this.chatSessionsService = new ChatSessionsService({
@@ -627,6 +631,13 @@ export class AcpStore {
   async deleteAgent(agentId: string): Promise<void> {
     return this.agentAdminService.deleteAgent(agentId)
   }
+
+  /** Native session management (`agent/session-caps`): memory-only capability + cwd read. */
+  async loadAgentSessionCaps(agentId: string): Promise<void> { return this.nativeSessionsService.loadCaps(agentId) }
+  /** Native session management (`agent/session-list`): one page of the agent's saved sessions. */
+  async listAgentSessions(agentId: string, opts?: { cwd?: string; cursor?: string; reset?: boolean }): Promise<void> { return this.nativeSessionsService.list(agentId, opts) }
+  /** Native session management (`agent/session-delete`): one confirmed native session delete. */
+  async deleteAgentSession(agentId: string, sessionId: string): Promise<void> { return this.nativeSessionsService.deleteSession(agentId, sessionId) }
 
   // ---- Panel lifecycle ----
 
@@ -1471,7 +1482,7 @@ export type { SaveBanner, SaveBannerAction, SaveBannerSource, SaveGateInterruptT
 export { composeSaveBanners, saveGateAgentId, saveGateInterruptTargets, saveGateIsAvailable, saveGateOutcomeForLabel, saveGateOutcomeSuperseded, saveGateTransitions } from "./store/save-gate.ts"
 export type { AgentCommand } from "./store/skills.ts"
 export { MAX_SKILL_KEYS, SKILL_MENU_TTL_MS, skillRowsKey } from "./store/skills.ts"
-export type { AcpLogEntry, ChatRowFrame, ChatTranscript, RpcCall, UiState } from "./store/state.ts"
+export type { AcpLogEntry, AgentSessionsUiState, ChatRowFrame, ChatTranscript, RpcCall, UiState } from "./store/state.ts"
 export { LOG_MAX_ENTRIES } from "./store/state.ts"
 export type { LiveSubagentDetailEntry, SubagentDetailState } from "./store/subagent.ts"
 export { MAX_SUBAGENT_DETAIL_WORKERS, SUBAGENT_RAW_MAX, boundedDetailEntry, compactDetailValue, mergeSubagentSnapshot, subagentKey, subagentToolCallId } from "./store/subagent.ts"

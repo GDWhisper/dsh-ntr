@@ -4,7 +4,7 @@
  * (split plan P3a), which re-exports the types and constants unchanged.
  */
 
-import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
+import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSessionCapsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, NativeSessionItemView, PluginUpdateState, SaveGateStatus, SessionView, SubagentRecord } from "../../protocol.ts"
 import { DEFAULT_HERO_BACKDROP, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
@@ -70,6 +70,27 @@ export interface AcpLogEntry {
   quiet?: boolean
   /** Structured advisor review facts, rendered field by field (D17/R5). */
   advisor?: AcpAdvisorCallLog
+}
+
+/**
+ * One agent's 「原生会话」 settings tab state (memory-only, never persisted):
+ * the capability read, the cwd query and the last listed page. The list is
+ * owned by `NativeSessionsService`; the panel only renders it.
+ */
+export interface AgentSessionsUiState {
+  /** Old host without the endpoints / explicit `unsupported` → false; absent = newer host, page not read yet. */
+  supported?: boolean
+  caps?: AgentSessionCapsResult
+  cwd: string
+  items: NativeSessionItemView[]
+  nextCursor?: string
+  loaded: boolean
+  loading: boolean
+  loadingMore: boolean
+  error?: string
+  deletingSessionId?: string
+  deleteError?: string
+  notice?: string
 }
 
 export interface UiState {
@@ -420,6 +441,8 @@ export interface UiState {
    */
   pluginUpdate?: PluginUpdateState
   pluginReload?: PluginReloadState
+  /** Per-agent 「原生会话」 tab state (memory-only; never persisted). */
+  agentSessions: Record<string, AgentSessionsUiState>
 }
 
 /** Build a fresh initial {@link UiState} snapshot for a new `AcpStore`. */
@@ -483,5 +506,6 @@ export function createInitialUiState(): UiState {
     seatDiag: 'idle',
     permissionSeatDiag: 'idle',
     slashDiag: 'idle',
+    agentSessions: {},
   }
 }

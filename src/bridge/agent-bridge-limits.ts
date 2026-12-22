@@ -26,6 +26,16 @@ export const FS_MAX_WRITE_BYTES = 2 * 1024 * 1024
 export const SESSION_CLOSE_TIMEOUT_MS = 5_000
 
 /**
+ * How long a native session management request (`session/list` /
+ * `session/delete`) may stay unanswered before the host gives up WAITING.
+ *
+ * Kept separate from the startup budget and, crucially, expiry does NOT kill
+ * the child: a non-isolated agent serves these calls on the shared chat
+ * connection, where a slow answer must not take a running conversation down.
+ */
+export const SESSION_ADMIN_TIMEOUT_MS = 30_000
+
+/**
  * Fire-and-forget kill: the whole disposal budget for the non-teardown paths
  * (see `KILL_ESCALATION_GRACE_MS` for how it splits). Same 3s the old inline
  * SIGKILL timer used before escalating.

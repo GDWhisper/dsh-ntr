@@ -360,6 +360,11 @@ export class AcpAdvisorService {
     this.acpRunner.invalidateAgent(agentId)
   }
 
+  /** Best-effort fallback after a native session delete: drop bindings naming that agent + agent-side session. */
+  invalidateByAcpSessionId(agentId: string, acpSessionId: string): void {
+    this.acpRunner.invalidateByAcpSessionId(agentId, acpSessionId)
+  }
+
   /** Whether the on-demand tool may be used for this live root conversation. */
   async toolEligible(session: AdvisorSessionLike, kind?: 'native' | 'ntr'): Promise<boolean> {
     const settings = this.host.settings()

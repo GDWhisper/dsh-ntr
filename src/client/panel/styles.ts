@@ -344,6 +344,21 @@ const STYLE = `
 .dwa-form-actions .dwa-btn-primary { min-width: 88px; }
 .dwa-save-confirm { margin-top: 12px; }
 .dwa-save-confirm-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+/* 「原生会话」 tab: the cwd toolbar / row actions are plain flex rows (the
+   shared .dwa-form-actions adds a dividing rule that belongs to form footers,
+   not to a toolbar above the list or a button under one row). */
+.dwa-native-sessions { display: flex; flex-direction: column; gap: var(--ntr-gap-2); }
+.dwa-native-sessions-toolbar { display: flex; align-items: center; gap: var(--ntr-gap-2); flex-wrap: wrap; }
+.dwa-native-sessions-toolbar > .dwa-input { flex: 1 1 220px; min-width: 0; width: auto; }
+.dwa-native-sessions-toolbar > .dwa-select, .dwa-native-sessions-toolbar > .dwa-btn { flex: none; width: auto; }
+.dwa-native-sessions-list { list-style: none; margin: var(--ntr-gap-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--ntr-gap-2); }
+.dwa-native-session-row { display: flex; flex-direction: column; gap: 4px; }
+.dwa-native-session-head { display: flex; align-items: center; gap: var(--ntr-gap-2); flex-wrap: wrap; min-width: 0; }
+.dwa-native-session-title { min-width: 0; overflow-wrap: anywhere; }
+.dwa-native-session-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--ntr-gap-2); flex-wrap: wrap; margin-top: 4px; }
+.dwa-native-session-confirm { display: flex; flex-direction: column; gap: var(--ntr-gap-2); margin-top: var(--ntr-gap-2); padding: var(--ntr-gap-2) var(--ntr-gap-3); border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-state-warn-tertiary, #fffbeb); }
+.dwa-native-session-reason { font-size: var(--ntr-font-xs); line-height: 1.55; color: var(--ntr-warn); }
 .dwa-save-confirm-sessions { word-break: break-all; }
 /* The keep-or-replace texts: a preset description and the one it would replace,
    both shown in full. Pre-wrap keeps a hand-written multi-sentence description

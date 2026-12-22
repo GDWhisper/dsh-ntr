@@ -103,9 +103,9 @@ describe('settings-row login panel', () => {
     const tab = screen.getByRole('button', { name: '登录' })
     expect(tab.closest('.dwa-agent-body')).toBeTruthy()
     expect(tab.getAttribute('aria-pressed')).toBe('false')
-    // 模型 · 连接 · 登录 · 高级: the catch-all stays last.
+    // 模型 · 连接 · 登录 · 原生会话 · 高级: the catch-all stays last.
     expect([...document.querySelectorAll('.dwa-detail-tabs > button')].map(node => node.textContent))
-      .toEqual(['模型', '连接', '登录', '高级'])
+      .toEqual(['模型', '连接', '登录', '原生会话', '高级'])
 
     await click(tab)
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())

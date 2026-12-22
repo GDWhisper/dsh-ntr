@@ -6,7 +6,7 @@ import type {
   RosterPresetRow,
 } from '../impl.ts'
 import type {
-  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpHeroBackdrop, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
+  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpHeroBackdrop, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSessionCapsResult, AgentSessionDeleteResult, AgentSessionListResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpAdvisorPatch, AcpAdvisorRpcFace, AcpAdvisorSettings,
@@ -20,9 +20,11 @@ import type { BridgeScope } from './identity.ts'
 
 import type {
   AcpModeResolver,
+  AdvisorSessionHooks,
   BridgeReleaseReport,
   BridgeTuning,
   DshAgentLike,
+  DshSessionExistsResolver,
   SessionWorkspaceResolver,
   SubagentCatalogReporter,
 } from './types.ts'
@@ -55,6 +57,7 @@ import type { ChatChoiceService } from './chat-choice-service.ts'
 import type { AgentAdminService } from './agent-admin-service.ts'
 import type { AuthService } from './auth-service.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
+import type { SessionAdminService } from './session-admin-service.ts'
 import type { PersistenceService } from './persistence-service.ts'
 import type { AutoDefaultService, AutoDefaultAnswer } from './auto-default-service.ts'
 import type { SkillsService } from './skills-service.ts'
@@ -106,6 +109,10 @@ export class BridgeManager {
   private delegateRegistration?: { sync(): void; readonly toolAvailable: boolean; readonly restrictAvailable: boolean; readonly continuableAvailable?: boolean }
   /** Advisor RPC face wired by the host entry (settings + runtime; see `AcpAdvisorRpcFace`). */
   advisor?: AcpAdvisorRpcFace
+  /** Advisor ownership/invalidation hooks for native session management (wired by the host entry). */
+  private advisorSessionHooks?: AdvisorSessionHooks
+  /** Fresh per-request DSH session existence probe (wired by the host entry; absent → `unknown`). */
+  private dshSessionExistsResolver?: DshSessionExistsResolver
   /** Chat-choice cluster: the conversation's bottom-bar selection, the request-path route pin and the ACP-mode verdict cache (see `ChatChoiceService`); it operates on the session registry's pick map (passed by reference). */
   private readonly choices: ChatChoiceService
   /** Chat-session registry + conversation binding + first-turn lock (see `SessionRegistryService`): the DSH session records, the persisted picks and the lock helpers; the process table and the start / resume / retry flows stay here and the service reaches them through host callbacks. */
@@ -123,6 +130,8 @@ export class BridgeManager {
    * order and its "absent while never written" rules have ONE owner.
    */
   private readonly persistence: PersistenceService
+  /** Native session management (see `SessionAdminService`): caps / list / delete + orphan cleanup. */
+  private readonly sessionAdmin: SessionAdminService
   /** `agent/skills` answers (see `SkillsService`): the per-agent + workspace scan cache. */
   private readonly skills: SkillsService
   /** Failure diagnostics (see `DiagnosticsFacade`): the settings page's snapshot and its bounded retained reports. */
@@ -265,6 +274,8 @@ export class BridgeManager {
         activeTurnViews: () => this.activeTurnViews(),
         stopAgent: (agentId, persist, keepReleased) => this.stopAgent(agentId, persist, keepReleased),
         probeAgentModels: agentId => this.probeAgentModels(agentId),
+        advisorSessionHooks: () => this.advisorSessionHooks,
+        dshSessionExistsResolver: () => this.dshSessionExistsResolver,
       },
     })
     this.usage = wired.usage
@@ -286,6 +297,7 @@ export class BridgeManager {
     this.admin = wired.admin
     this.auth = wired.auth
     this.persistence = wired.persistence
+    this.sessionAdmin = wired.sessionAdmin
     this.persistence.loadPersistedAgents()
     this.catalog.loadPersistedCatalogs()
     // Persisted overrides must reach the tuning the bridges are built from,
@@ -329,7 +341,7 @@ export class BridgeManager {
       this.interopTokens, () => this.interopUrlEnsurer,
       () => advisorToolActive(this.settings.advisorSettings())
         || (scope.kind === 'chat' && this.advisor?.sessionToolActive?.(scope.dshSessionId) === true),
-    ))
+    ), (observedAgentId, caps) => this.catalog.noteSessionCapabilities(observedAgentId, caps))
   }
 
   /** Configured agent definition by id (used by `InteropMcpAccessGate`). */
@@ -344,6 +356,10 @@ export class BridgeManager {
   setSessionWorkspaceResolver(resolver?: SessionWorkspaceResolver): void { this.sessionWorkspaceResolver = resolver }
   setAttachmentResolver(resolver?: unknown): void { this.attachmentResolver = resolver }
   setAcpModeResolver(resolver?: AcpModeResolver): void { this.choices.setAcpModeResolver(resolver) }
+  /** Native session management: fresh per-request DSH session existence probe (host entry wiring). */
+  setDshSessionExistsResolver(resolver?: DshSessionExistsResolver): void { this.dshSessionExistsResolver = resolver }
+  /** Native session management: advisor ownership/invalidation hooks (host entry wiring). */
+  setAdvisorSessionHooks(hooks?: AdvisorSessionHooks): void { this.advisorSessionHooks = hooks }
 
   /**
    * Optional host integration: report a detached ACP worker as an EXTERNAL
@@ -731,6 +747,23 @@ export class BridgeManager {
 
   agentCatalog(agentId: string): AgentCatalogResult {
     return this.catalog.agentCatalog(agentId)
+  }
+
+  // ---- Native session management (owned by `SessionAdminService`) ----
+
+  /** `agent/session-caps`: memory-only capability + cwd read (never spawns). */
+  agentSessionCaps(agentId: string): AgentSessionCapsResult {
+    return this.sessionAdmin.caps(agentId)
+  }
+
+  /** `agent/session-list`: probe-scoped native session list with ownership annotations. */
+  listAgentSessions(agentId: string, input: { cwd?: string; cursor?: string }): Promise<AgentSessionListResult> {
+    return this.sessionAdmin.list(agentId, input)
+  }
+
+  /** `agent/session-delete`: confirmed native delete plus orphan-record cleanup. */
+  deleteAgentSession(agentId: string, sessionId: string): Promise<AgentSessionDeleteResult> {
+    return this.sessionAdmin.delete(agentId, sessionId)
   }
 
   resolveAdapterModel(provider: string, model: string): LlmResolvedModelInfo {

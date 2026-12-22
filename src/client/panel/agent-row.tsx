@@ -30,6 +30,7 @@ import { buildAgentTestOutcome } from './permission-mirror.tsx'
 import { exposureKey, persistedDef, stateVisual, useUi } from './shared.ts'
 import { LoginStateBadge } from './login-badge.tsx'
 import { LoginMethods, readingLoginMethodsLabel } from '../login-panel.tsx'
+import { NativeSessionsBlock } from './native-sessions-block.tsx'
 
 /** Preset ids (drives the「自定义」badge); mirrors AGENT_PRESETS via store copies. */
 const PRESET_IDS = new Set(DEFAULT_KNOWN_PRESETS.map(preset => preset.id))
@@ -117,7 +118,14 @@ export function AgentRow({
   // A configured agent starts collapsed; a creation card opens straight away
   // (nothing to summarise yet).
   const [expanded, setExpanded] = useState(!configured)
-  const [detailPage, setDetailPage] = useState<'models' | 'connection' | 'login' | 'advanced'>(configured ? 'models' : 'connection')
+  const [detailPage, setDetailPage] = useState<'models' | 'connection' | 'login' | 'advanced' | 'sessions'>(configured ? 'models' : 'connection')
+  /**
+   * The native-sessions body is mounted on FIRST entry only. Before that the
+   * tab has no state worth preserving, and a mounted block would subscribe to
+   * every store update (one subscription per configured agent) for a panel that
+   * never shows it. Once entered it stays mounted like the other detail pages.
+   */
+  const [sessionsEntered, setSessionsEntered] = useState(false)
   const [form, setForm] = useState<AgentForm>(() => initialForm(detected, activeAgent))
   const [savedSuccess, setSavedSuccess] = useState(false)
   /**
@@ -454,8 +462,8 @@ export function AgentRow({
 
   const handleTest = async (): Promise<void> => {
     // The result block lives in the connection editor, so a test started from
-    // a tab that does not show it (models, login) has to land there.
-    if (detailPage === 'models' || detailPage === 'login') setDetailPage('connection')
+    // a tab that does not show it (models, login, native sessions) has to land there.
+    if (detailPage === 'models' || detailPage === 'login' || detailPage === 'sessions') setDetailPage('connection')
     setTesting(true)
     setTestResult(undefined)
     try {
@@ -717,6 +725,11 @@ export function AgentRow({
               {acp.label('登录', 'Login')}
             </button>
           )}
+          {configured && (
+            <button type="button" aria-pressed={detailPage === 'sessions'} onClick={() => { setSessionsEntered(true); setDetailPage('sessions') }}>
+              {acp.label('原生会话', 'Native sessions')}
+            </button>
+          )}
           <button type="button" aria-pressed={detailPage === 'advanced'} onClick={() => setDetailPage('advanced')}>{acp.label('高级', 'Advanced')}</button>
           {/* The login readout's progress, at the right end of the tab row
               rather than in the tab's content: there it pushed every method
@@ -766,7 +779,17 @@ export function AgentRow({
             />
           </section>
         )}
-        <section className="dwa-subsection" hidden={detailPage === 'models' || detailPage === 'login'}>
+        {configured && sessionsEntered && (
+          <section className="dwa-subsection" hidden={detailPage !== 'sessions'}>
+            <NativeSessionsBlock
+              acp={acp}
+              agentId={detected.id}
+              agentName={displayName}
+              active={active && open && detailPage === 'sessions'}
+            />
+          </section>
+        )}
+        <section className="dwa-subsection" hidden={detailPage === 'models' || detailPage === 'login' || detailPage === 'sessions'}>
           <AgentDetails
             acp={acp}
             advancedOpen={detailPage === 'advanced'}

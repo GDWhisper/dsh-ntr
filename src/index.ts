@@ -18,6 +18,7 @@ import { createAcpSseStreamController, registerAcpSseRoute } from './sse-stream.
 import type { ApprovalDeadlineKey } from './protocol.ts'
 import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
+import { createDshSessionExistsProbe } from './bridge/session-admin-service.ts'
 import { installPluginReloadObserver, readPluginReloadStatus } from './reload-status.ts'
 import type { UpdateManagerLike } from './update.ts'
 
@@ -532,10 +533,11 @@ export function apply(ctx: Context, config?: unknown): void {
     return undefined
   }
   let advisorToolRegistration: AcpAdvisorToolRegistration | undefined
+  const advisorBindingStore = new AcpAdvisorBindingStore()
   const advisor = new AcpAdvisorService({
     hub,
     settings: () => manager.advisorSettings(),
-    bindingStore: new AcpAdvisorBindingStore(),
+    bindingStore: advisorBindingStore,
     onSessionSwitchChanged: () => { advisorToolRegistration?.sync() },
     onSessionKindChanged: () => { advisorToolRegistration?.sync() },
     getLlm: () => {
@@ -604,10 +606,17 @@ export function apply(ctx: Context, config?: unknown): void {
     settleAdvice: (dshSessionId, reviewId, accept) => advisor.settleAdvice(dshSessionId, reviewId, accept),
     invalidateAgent: agentId => advisor.invalidateAgent(agentId),
   }
+  // Native session management: the binding store stays here in the entry, so
+  // the manager receives the read-only ownership query + invalidation callback.
+  manager.setAdvisorSessionHooks({
+    inspectByAcpSessionId: (agentId, acpSessionId) => advisorBindingStore.inspectByAcpSessionId(agentId, acpSessionId),
+    invalidateByAcpSessionId: (agentId, acpSessionId) => advisor.invalidateByAcpSessionId(agentId, acpSessionId),
+  })
   ctx.effect(() => {
     const dispose = advisor.attach()
     return () => {
       manager.advisor = undefined
+      manager.setAdvisorSessionHooks(undefined)
       dispose()
     }
   }, 'dsh-ntr: advisor mode')
@@ -889,7 +898,31 @@ export function apply(ctx: Context, config?: unknown): void {
     })
   }
 
+  /**
+   * Native session management: whether a DSH conversation still exists.
+   *
+   * Wired UNCONDITIONALLY (never `ctx.inject`: Cordis would wait for all
+   * three services at once). Every service is probed on demand inside the
+   * resolver, and each list / delete request gets a fresh snapshot probe.
+   */
+  const wireDshSessionExistence = (): void => {
+    const probe = (key: string): unknown => {
+      try { return typeof ctx.get === 'function' ? ctx.get(key) : undefined } catch { return undefined }
+    }
+    manager.setDshSessionExistsResolver(() => {
+      const sessions = probe('sessions') as SessionsLike | undefined
+      const sessionQuery = probe('sessionQuery') as { listSessions?: () => Promise<readonly unknown[]> } | undefined
+      const sessionPersistence = probe('sessionPersistence') as { stat?: (id: string) => unknown } | undefined
+      return createDshSessionExistsProbe({
+        ...(sessions === undefined ? {} : { liveSession: (id: string) => sessions.get(id) }),
+        ...(sessionQuery === undefined ? {} : { sessionQuery }),
+        ...(sessionPersistence === undefined ? {} : { sessionPersistence }),
+      })
+    })
+  }
+
   wireWorkspace()
+  wireDshSessionExistence()
   if (typeof ctx.inject === 'function') {
     // Late arrival for the workspace collaborators: a deployment missing one
     // service must not fail this plugin's activation.

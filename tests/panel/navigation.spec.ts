@@ -293,7 +293,7 @@ describe('AcpSettingsSection navigation', () => {
     const fixture = await mountPanel({ catalogs: { codebuddy: null } })
     await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
     expect(within(screen.getByRole('navigation', { name: 'CodeBuddy 配置' })).getAllByRole('button').map(button => button.textContent))
-      .toEqual(['模型', '连接', '登录', '高级'])
+      .toEqual(['模型', '连接', '登录', '原生会话', '高级'])
     expect(payloads(fixture, 'agent/cached-models')).toEqual([{ agentId: 'codebuddy' }])
     await detail('连接')
     await click(screen.getByRole('button', { name: '收起 CodeBuddy' }))

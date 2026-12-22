@@ -236,6 +236,7 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 | 锁定 | `src/bridge/session-registry-service.ts` · `lockedAgentFor` / `lockChatAgent` / `rollbackFirstTurn`；`src/bridge/live-session.ts` · `provisionalLock` |
 | 桥注册表 / 生命周期 | `src/bridge/bridge-registry-service.ts` · `bridgeFor` / `pruneBridge` / `stopAgent` / `shutdownAll`（manager 保留同名转发与 `bridges` / `bridgeScopes` getter） |
 | 会话启动 / resume | `src/bridge/session-boot-service.ts` · `SessionBootService`（`getOrCreateDshSession` / `resumeChatSession` / `prepareStalledSession` / `reclaimChatPrompt`，manager 保留同名转发；`waitForSettleGate` 仅服务内部使用） |
+| 原生会话管理 | `src/bridge/session-admin-service.ts` · `SessionAdminService`（caps / list / delete + per-agent promise-chain 锁；`createDshSessionExistsProbe` / `describeNativeOwnership` / `collectSessionAdminCwds`），`manager-wiring.ts` 组装、`manager.ts` 同名委托与 `setDshSessionExistsResolver` / `setAdvisorSessionHooks`；`src/bridge/session-admin-ops.ts` 线调用与超时；RPC `agent/session-*`（`src/impl/dispatch.ts`）；详见 [protocol.md §1](./protocol.md) / [state.md §3.1](./state.md) |
 | 默认 agent | `src/bridge/manager.ts` · `defaultAgent` / `setDefaultAgent` |
 
 ## 目录索引

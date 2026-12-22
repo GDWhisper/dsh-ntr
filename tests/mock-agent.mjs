@@ -210,6 +210,9 @@
  *  - MOCK_PROMPT_LOG=<path> → every `session/prompt`'s text is appended there
  *              as one line with newlines escaped, so tests can count prompts
  *              and prove a rejected prompt never reached the agent
+ *  - MOCK_SESSION_LIST=1 / MOCK_SESSION_DELETE=1 → `initialize` advertises the
+ *              matching native session capability and the method is served
+ *              (see tests/mock-agent/session-admin.mjs for its own knobs)
  *
  * Stale-cancel window: for 300ms after a `session/cancel` the NEXT prompt is
  * answered `cancelled` without generating a turn (the codebuddy 2.161.4
@@ -237,6 +240,7 @@ import { askQuestion, cbTag, registerResolveHandler } from './mock-codebuddy-ask
 import { cancelCleanupUntil, cancelPromise, cancelled, evictForNewSession, evicted, fireCancel, mockModes, sessions, sleep } from './mock-agent/state.mjs'
 import { CANCEL_ANSWER_DELAY_MS, DEFAULT_MODEL, FIRST_MODE, LOAD_DELAY_MS, LOAD_REPLAY_DISPATCH, LONG_TITLE_CALL_ID, LONG_TITLE_COMMAND, LONG_TOOL_TITLE, MAIN_CALL_ID, MAIN_TITLE, MODE_OPTION, SINGLE_SESSION, mockConfigOptions } from './mock-agent/env.mjs'
 import { mockAuthCapabilities, mockAuthMethods, mockAuthenticate, mockAuthPromptRefusal, mockLogout } from './mock-agent/auth.mjs'
+import { mockDeleteSession, mockListSessions, mockSessionAdminCapabilities } from './mock-agent/session-admin.mjs'
 import { runDispatchScenario } from './mock-agent/dispatch.mjs'
 
 let quietDrainId = null
@@ -250,7 +254,7 @@ const app = agent({ name: 'mock-acp-agent' })
       loadSession: process.env.MOCK_NO_LOAD !== '1',
       // Opt-in: advertising the UNSTABLE fork bit unconditionally would let a
       // fork-naive host ask an agent that never implemented it.
-      sessionCapabilities: { close: {}, ...(process.env.MOCK_FORK === '1' ? { fork: {} } : {}) },
+      sessionCapabilities: { close: {}, ...(process.env.MOCK_FORK === '1' ? { fork: {} } : {}), ...mockSessionAdminCapabilities() },
       promptCapabilities: { image: process.env.MOCK_IMAGE === '1', audio: false, embeddedContext: false },
       ...(process.env.MOCK_MCP_HTTP === '1' ? { mcpCapabilities: { http: true } } : {}),
       // Opt-in logout surface (MOCK_AUTH_LOGOUT=1, see tests/mock-agent/auth.mjs).
@@ -262,6 +266,8 @@ const app = agent({ name: 'mock-acp-agent' })
   }))
   .onRequest(methods.agent.authenticate, () => mockAuthenticate(process.env.MOCK_AUTH_FAIL === '1'))
   .onRequest(methods.agent.logout, () => mockLogout(process.env.MOCK_AUTH_LOGOUT_FAIL === '1'))
+  .onRequest(methods.agent.session.list, ctx => mockListSessions(ctx))
+  .onRequest(methods.agent.session.delete, ctx => mockDeleteSession(ctx))
   .onRequest(methods.agent.session.new, ctx => {
     // The PID prefix makes ids unique ACROSS PROCESSES too: a restart creates a
     // new counter, and a test that proves "the host opened a NEW agent session"

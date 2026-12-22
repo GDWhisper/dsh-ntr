@@ -14,7 +14,7 @@ import {
 import type { AcpTurnUsage, EventHub } from '../impl.ts'
 import {
   effectiveWriteTextFileEnabled,
-  type AcpAgentDef, type AcpReleaseCause, type AgentView,
+  type AcpAgentDef, type AcpReleaseCause, type AgentView, type NativeSessionListPage,
   type PermissionTimeoutMode, type QuestionTimeoutMode, type SessionView,
 } from '../protocol.ts'
 import { perSessionLaunchArgs, perSessionLaunchEnv, type BridgeScope } from './identity.ts'
@@ -56,6 +56,7 @@ import {
   runProbeConfigOptions,
   validateForkTarget,
 } from './bridge-session-ops.ts'
+import { raceSessionAdminTimeout, runDeleteAgentSession, runListAgentSessions } from './session-admin-ops.ts'
 import { applyDerivedSessionUpdate, snapshot } from './shape.ts'
 import { mergeSessionMcpContext, prepareRootInteropMcp, resolveSessionMcp, toAcpMcpServers, type InteropMcpLiveTarget, type SessionMcpLiveContext } from './mcp.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
@@ -66,6 +67,7 @@ import { authMethodViewsOf } from './auth-facts.ts'
 import { PermissionHandler } from './permission-handler.ts'
 import {
   KILL_ESCALATION_DELAY_MS,
+  SESSION_ADMIN_TIMEOUT_MS,
   SESSION_CLOSE_TIMEOUT_MS,
   SHUTDOWN_BUDGET_MS,
   STALE_START_KILL_BUDGET_MS,
@@ -266,6 +268,13 @@ export class AgentBridge {
     readonly scope: BridgeScope = { kind: 'agent' },
     /** Scoped chat-interop HTTP server + token lifecycle (optional; root chats only). */
     private readonly interopMcp?: InteropMcpBridgeSeam,
+    /**
+     * Told whenever a fresh `initialize` reports the agent's native session
+     * management bits (`sessionCapabilities.list` / `.delete`). Same
+     * last-known rule as {@link onForkCapability}: the manager persists them
+     * so the settings page can decide while the process is down.
+     */
+    private readonly onSessionCapabilities?: (agentId: string, caps: { list: boolean; delete: boolean }) => void,
   ) {
     const merged = { ...DEFAULT_TUNING, ...tuning }
     this.startupTimeoutMs = merged.startupTimeoutMs
@@ -715,6 +724,13 @@ export class AgentBridge {
     // report it so the manager can persist a LAST KNOWN copy and serve the
     // browser's branch button after a release (`initResult` itself dies here).
     this.onForkCapability?.(this.def.id, this.initResult?.agentCapabilities?.sessionCapabilities?.fork != null)
+    // Native session management is the same kind of last-known fact: the
+    // process that answered may be released long before the settings page
+    // asks, and the page must not spawn one just to read a capability bit.
+    this.onSessionCapabilities?.(this.def.id, {
+      list: this.initResult?.agentCapabilities?.sessionCapabilities?.list != null,
+      delete: this.initResult?.agentCapabilities?.sessionCapabilities?.delete != null,
+    })
     // Same rule for the advertised login methods: report the raw list so the
     // manager's cache survives this process and the panel can offer the login
     // gesture without spawning anything.
@@ -938,6 +954,40 @@ export class AgentBridge {
       this.pendingProbes -= 1
       this.touch()
     }
+  }
+
+  /**
+   * Run one native-session-management call under the probe guard.
+   *
+   * `pendingProbes` is bumped BEFORE `ensureReady()` (same reason as
+   * `probeConfigOptions`): between readiness and the request there is no
+   * session and no counter, so an idle release could otherwise kill the child
+   * under the call. The caller (the session admin service) owns
+   * `releaseProbe` in its own `finally`.
+   */
+  private async runSessionAdmin<T>(work: () => Promise<T>): Promise<T> {
+    this.pendingProbes += 1
+    try {
+      return await work()
+    } finally {
+      this.pendingProbes -= 1
+      this.touch()
+    }
+  }
+
+  /** List the agent's OWN saved sessions through the probe-safe wire path. */
+  listAgentSessions(input: { cwd: string; cursor?: string }): Promise<NativeSessionListPage> {
+    return this.runSessionAdmin(() => runListAgentSessions(this, () => this.conn, input))
+  }
+
+  /** Delete one agent-side session through the same probe-safe wire path. */
+  deleteAgentSession(sessionId: string): Promise<void> {
+    return this.runSessionAdmin(() => runDeleteAgentSession(this, () => this.conn, sessionId))
+  }
+
+  /** Native session management timeout: gives up waiting, never kills the connection. */
+  withSessionAdminTimeout<T>(request: Promise<T>, what: string): Promise<T> {
+    return raceSessionAdminTimeout(request, what, SESSION_ADMIN_TIMEOUT_MS, this.def.id)
   }
 
   /**

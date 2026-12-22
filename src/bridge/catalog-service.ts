@@ -135,6 +135,13 @@ export class ModelCatalogService {
    */
   private readonly forkCaps = new Map<string, boolean>()
   /**
+   * Each agent's LAST KNOWN `sessionCapabilities.list` / `.delete` bits,
+   * persisted with the model catalog. A live `initialize` outranks them; this
+   * copy is what lets the settings page decide its UI state while the agent
+   * process is down (a cold read must not spawn one to ask).
+   */
+  private readonly sessionCaps = new Map<string, { list: boolean; delete: boolean }>()
+  /**
    * The slash commands each agent declared in its most recent session, cached
    * per agent and persisted alongside the model catalog.
    *
@@ -187,10 +194,19 @@ export class ModelCatalogService {
       const stale = parsed.version !== CATALOG_SCHEMA
       for (const [agentId, raw] of Object.entries(agents)) {
         if (typeof raw !== 'object' || raw === null) continue
-        const row = raw as { catalog?: unknown; updatedAt?: unknown; commands?: unknown; commandsUpdatedAt?: unknown; fork?: unknown }
+        const row = raw as { catalog?: unknown; updatedAt?: unknown; commands?: unknown; commandsUpdatedAt?: unknown; fork?: unknown; sessionCaps?: unknown }
         // The persisted fork capability: a LAST KNOWN bit, loaded before any
         // bridge can report a fresh one (a fresh `initialize` overwrites it).
         if (typeof row.fork === 'boolean') this.forkCaps.set(agentId, row.fork)
+        // Same last-known rule for native session management. Only a row with
+        // BOTH booleans is a usable capability statement; a half-written or
+        // hand-edited value is unknown, not `false` with one guess.
+        if (typeof row.sessionCaps === 'object' && row.sessionCaps !== null) {
+          const caps = row.sessionCaps as { list?: unknown; delete?: unknown }
+          if (typeof caps.list === 'boolean' && typeof caps.delete === 'boolean') {
+            this.sessionCaps.set(agentId, { list: caps.list, delete: caps.delete })
+          }
+        }
         // Commands and the model catalog are learned independently (a session
         // may declare one before the other), so either half alone is a valid row.
         if (Array.isArray(row.commands)) {
@@ -221,6 +237,7 @@ export class ModelCatalogService {
         commands?: NonNullable<SessionView['availableCommands']>
         commandsUpdatedAt?: number
         fork?: boolean
+        sessionCaps?: { list: boolean; delete: boolean }
       }> = {}
       for (const [agentId, entry] of this.catalogs) agents[agentId] = { catalog: entry.catalog, updatedAt: entry.updatedAt }
       for (const [agentId, entry] of this.commandCache) {
@@ -231,6 +248,9 @@ export class ModelCatalogService {
       // `canForkNow`).
       for (const [agentId, supported] of this.forkCaps) {
         agents[agentId] = { ...(agents[agentId] ?? {}), fork: supported }
+      }
+      for (const [agentId, caps] of this.sessionCaps) {
+        agents[agentId] = { ...(agents[agentId] ?? {}), sessionCaps: { list: caps.list, delete: caps.delete } }
       }
       writeFileSync(filePath, JSON.stringify({ version: CATALOG_SCHEMA, agents }, null, 2), 'utf-8')
     } catch {
@@ -351,6 +371,32 @@ export class ModelCatalogService {
     if (this.forkCaps.get(agentId) === verdict) return
     this.forkCaps.set(agentId, verdict)
     this.persistCatalogs()
+  }
+
+  /**
+   * Record a fresh `initialize`'s `sessionCapabilities.list` / `.delete`
+   * verdicts. Persisted with the model catalog; no broadcast (the settings
+   * page re-reads `agent/session-caps` on entry). A late observation for an
+   * agent the registry no longer owns is ignored, exactly like
+   * `absorbCatalog` — otherwise a deleted agent's id would resurrect a row in
+   * `model-catalog.json`.
+   *
+   * NOT the fork treatment: a single-session agent still reports its own
+   * list/delete support, and forcing `false` here would claim the agent does
+   * not implement methods it plainly does.
+   */
+  noteSessionCapabilities(agentId: string, caps: { list: boolean; delete: boolean }): void {
+    if (this.host.defOf(agentId) === undefined || this.host.isAgentDeleted(agentId)) return
+    const existing = this.sessionCaps.get(agentId)
+    if (existing !== undefined && existing.list === caps.list && existing.delete === caps.delete) return
+    this.sessionCaps.set(agentId, { list: caps.list, delete: caps.delete })
+    this.persistCatalogs()
+  }
+
+  /** The last known native session capabilities, or `undefined` when never seen. */
+  sessionCapsOf(agentId: string): { list: boolean; delete: boolean } | undefined {
+    const caps = this.sessionCaps.get(agentId)
+    return caps === undefined ? undefined : { list: caps.list, delete: caps.delete }
   }
 
   /**
@@ -813,6 +859,7 @@ export class ModelCatalogService {
     const droppedCatalog = this.catalogs.delete(agentId)
     const droppedCommands = this.commandCache.delete(agentId)
     const droppedFork = this.forkCaps.delete(agentId)
-    if (droppedCatalog || droppedCommands || droppedFork) this.persistCatalogs()
+    const droppedSessionCaps = this.sessionCaps.delete(agentId)
+    if (droppedCatalog || droppedCommands || droppedFork || droppedSessionCaps) this.persistCatalogs()
   }
 }

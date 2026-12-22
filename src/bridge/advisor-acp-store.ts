@@ -157,6 +157,49 @@ export class AcpAdvisorBindingStore {
     return changed ? this.write(next) : true
   }
 
+  deleteByAcpSessionId(agentId: string, acpSessionId: string): boolean {
+    const current = this.load()
+    const next: Record<string, StoredAdvisorAcpBinding> = {}
+    let changed = false
+    for (const [id, entry] of Object.entries(current)) {
+      if (entry.agentId === agentId && entry.acpSessionId === acpSessionId) changed = true
+      else next[id] = entry
+    }
+    return changed ? this.write(next) : true
+  }
+
+  /**
+   * Whether a durable checkpoint names this agent-side session, WITHOUT the
+   * tolerant `load()` fallback: a missing file is `'none'`, while an existing
+   * file that cannot be read / parsed (or whose top-level shape is not ours)
+   * is `'unverified'` — fail-closed, because a corrupt cache must not read as
+   * "no advisor holds this session" and let a delete through.
+   */
+  inspectByAcpSessionId(agentId: string, acpSessionId: string): 'owned' | 'none' | 'unverified' {
+    if (!existsSync(this.filePath)) return 'none'
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(readFileSync(this.filePath, 'utf-8')) as unknown
+    } catch {
+      return 'unverified'
+    }
+    if (!isRecord(parsed) || parsed.version !== ADVISOR_ACP_BINDINGS_VERSION || !isRecord(parsed.bindings)) {
+      return 'unverified'
+    }
+    for (const [reviewedSessionId, value] of Object.entries(parsed.bindings)) {
+      if (!nonEmptyString(reviewedSessionId)) continue
+      const entry = parseStored(value, reviewedSessionId)
+      if (entry !== undefined) {
+        if (entry.agentId === agentId && entry.acpSessionId === acpSessionId) return 'owned'
+        continue
+      }
+      // A malformed row that still names this agent-side session must not be
+      // discarded as "not mine": ownership is the conservative answer.
+      if (isRecord(value) && value.agentId === agentId && value.acpSessionId === acpSessionId) return 'owned'
+    }
+    return 'none'
+  }
+
   deleteByAgentId(agentId: string): boolean {
     const current = this.load()
     const next: Record<string, StoredAdvisorAcpBinding> = {}

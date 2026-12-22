@@ -42,6 +42,8 @@ export interface AgentAdminHost {
   probeModels(agentId: string, model?: string): Promise<void>
   /** Drop one agent's cached seat catalog (its model surface just changed). */
   invalidateSeatCatalog(agentId: string): void
+  /** Drop one agent's 「原生会话」 tab state (the agent was deleted). */
+  resetAgentSessions(agentId: string): void
 }
 
 export class AgentAdminService {
@@ -225,6 +227,9 @@ export class AgentAdminService {
       // Nothing should keep offering a deleted agent's models (a conversation
       // that was routed to it falls back to its roster entry).
       this.host.invalidateSeatCatalog(agentId)
+      // Its native-session tab state is gone with it (an in-flight list answer
+      // must not write it back).
+      this.host.resetAgentSessions(agentId)
     } catch (error) {
       this.host.flashError(error)
       throw error

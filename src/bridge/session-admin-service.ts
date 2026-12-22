@@ -1,0 +1,531 @@
+/**
+ * Native session management (`session/list` / `session/delete`) host service.
+ *
+ * ACP agents keep their own session history; this service lets the settings
+ * page list and delete those native sessions through the probe scope. It never
+ * creates or loads an ACP session and never touches the chat transcript — the
+ * ONLY side effects are the agent's own list/delete calls and, after a
+ * confirmed delete, the cleanup of orphaned local records.
+ *
+ * Every capability arrives as a closure on {@link SessionAdminHost}, so this
+ * module never imports `manager.ts` or the bridge registry. The per-agent
+ * mutex is a small promise chain owned here: `AsyncQueue` is a streaming
+ * iterator queue, not a lock.
+ */
+
+import { realpathSync } from 'node:fs'
+import { AcpError, resolveSessionAdminCwd } from '../impl.ts'
+import type { EventHub } from '../impl.ts'
+import {
+  SESSION_ADMIN_CWDS_MAX,
+  SESSION_ADMIN_ID_MAX,
+  type AcpAgentDef,
+  type AgentSessionCapsResult,
+  type AgentSessionDeleteResult,
+  type AgentSessionListResult,
+  type NativeSessionItemView,
+  type NativeSessionListPage,
+  type NativeSessionOwnerView,
+} from '../protocol.ts'
+import type { AgentBridge } from './agent-bridge.ts'
+import { describeError } from './errors.ts'
+import { lifecycleOf } from './session-lifecycle.ts'
+import type { LiveSession } from './turn-stream.ts'
+import type { DshSessionExistence, DshSessionExistsProbe } from './types.ts'
+
+// ---- DSH session existence probe (step 4) ----
+
+/**
+ * The host services an existence probe may consult. All optional: a host that
+ * exposes none of them answers `unknown` (fail-closed) instead of guessing.
+ */
+export interface DshSessionExistenceServices {
+  /** `ctx.sessions.get(id)`: the live in-memory session store. */
+  liveSession?: (dshSessionId: string) => unknown
+  /** `ctx.sessionQuery`: live + persisted corpus (its `listSessions` needs persistence). */
+  sessionQuery?: { listSessions?: () => Promise<readonly unknown[]> }
+  /** `ctx.sessionPersistence`: single-id `stat` fallback (read-only, no handle). */
+  sessionPersistence?: { stat?: (dshSessionId: string) => unknown }
+}
+
+/**
+ * Build ONE request-level existence probe.
+ *
+ * `listSessions()` is called AT MOST ONCE per probe (even when it throws) and
+ * its result is snapshotted into a Set — a page of parked rows must not scan
+ * the whole corpus per row. The `sessionPersistence` presence guard is load-
+ * bearing: without that service the host's corpus silently lists live
+ * sessions only, so a miss would read as `absent` for a persisted
+ * conversation. The `stat` fallback never opens a session handle.
+ */
+export function createDshSessionExistsProbe(services: DshSessionExistenceServices): DshSessionExistsProbe {
+  let corpus: Promise<Set<string>> | undefined
+  return async (dshSessionId) => {
+    if (services.liveSession !== undefined) {
+      try {
+        if (services.liveSession(dshSessionId) !== undefined) return 'present'
+      } catch { /* fall through to the persisted sources */ }
+    }
+    const query = services.sessionQuery
+    const listSessions = query?.listSessions
+    const persistence = services.sessionPersistence
+    if (typeof listSessions === 'function' && persistence !== undefined) {
+      corpus ??= (async () => {
+        const records = await listSessions.call(query)
+        const ids = new Set<string>()
+        for (const record of records) {
+          const header = (record as { header?: { id?: unknown } } | null | undefined)?.header
+          if (typeof header?.id === 'string' && header.id !== '') ids.add(header.id)
+        }
+        return ids
+      })()
+      try {
+        return (await corpus).has(dshSessionId) ? 'present' : 'absent'
+      } catch {
+        return 'unknown'
+      }
+    }
+    const stat = persistence?.stat
+    if (typeof stat === 'function') {
+      try {
+        const snapshot = await stat.call(persistence, dshSessionId)
+        return snapshot === undefined ? 'absent' : 'present'
+      } catch {
+        return 'unknown'
+      }
+    }
+    return 'unknown'
+  }
+}
+
+// ---- Ownership model (step 4 pure logic) ----
+
+/** One local record referencing a native session, with its host-existence verdict. */
+export interface NativeOwnerRef {
+  kind: NativeSessionOwnerView['kind']
+  state: NativeSessionOwnerView['state']
+  dshSessionId?: string
+  hostSession?: 'present' | 'absent' | 'unknown'
+}
+
+export type NativeDeleteBlock = 'session_in_use' | 'owner_present' | 'owner_unverified'
+
+export interface NativeOwnership {
+  /** Representative local reference for the UI badge (most conservative one). */
+  owner?: NativeSessionOwnerView
+  deletable: boolean
+  deleteBlockReason?: NativeDeleteBlock
+  /** Why the delete is refused, for the error message the host composes. */
+  detail?: 'live' | 'resident_advisor' | 'advisor_binding' | 'owner_present' | 'owner_unverified'
+  /** DSH conversations whose host record is confirmed gone (orphan cleanup set). */
+  goneDshSessionIds: string[]
+}
+
+const OWNER_KIND_ORDER: Record<NativeSessionOwnerView['kind'], number> = { advisor: 0, child: 1, chat: 2, ephemeral: 3 }
+const HOST_SESSION_ORDER = { present: 0, unknown: 1, absent: 2 } as const
+
+function ownerViewOf(ref: NativeOwnerRef): NativeSessionOwnerView {
+  const hostSession = ref.state === 'parked' && (ref.kind === 'chat' || ref.kind === 'child') ? ref.hostSession : undefined
+  return { kind: ref.kind, state: ref.state, ...(hostSession === undefined ? {} : { hostSession }) }
+}
+
+/**
+ * Fold every local reference + the persisted advisor verdict into one delete
+ * verdict, most-conservative-wins (see the plan's ownership matrix):
+ * live / resident advisor / persisted advisor binding -> `session_in_use`;
+ * a parked chat/child whose DSH conversation still exists -> `owner_present`;
+ * any unknown existence or unreadable advisor cache -> `owner_unverified`;
+ * only all-parked-absent (or no references at all) is deletable.
+ */
+export function describeNativeOwnership(
+  refs: readonly NativeOwnerRef[],
+  advisor: 'owned' | 'none' | 'unverified',
+): NativeOwnership {
+  const gone = new Set<string>()
+  for (const ref of refs) {
+    if (ref.state === 'parked' && ref.hostSession === 'absent' && ref.dshSessionId !== undefined) gone.add(ref.dshSessionId)
+  }
+  const goneDshSessionIds = [...gone]
+  const ordered = [...refs].sort((a, b) => {
+    const byState = (a.state === 'live' ? 0 : 1) - (b.state === 'live' ? 0 : 1)
+    if (byState !== 0) return byState
+    const byKind = OWNER_KIND_ORDER[a.kind] - OWNER_KIND_ORDER[b.kind]
+    if (byKind !== 0) return byKind
+    return HOST_SESSION_ORDER[a.hostSession ?? 'unknown'] - HOST_SESSION_ORDER[b.hostSession ?? 'unknown']
+  })
+  const owner = ordered.length === 0 ? undefined : ownerViewOf(ordered[0]!)
+  const blocked = (deleteBlockReason: NativeDeleteBlock, detail: NonNullable<NativeOwnership['detail']>): NativeOwnership => ({
+    ...(owner === undefined ? {} : { owner }),
+    deletable: false,
+    deleteBlockReason,
+    detail,
+    goneDshSessionIds,
+  })
+  if (ordered.some(ref => ref.state === 'live')) return blocked('session_in_use', 'live')
+  if (ordered.some(ref => ref.kind === 'advisor')) return blocked('session_in_use', 'resident_advisor')
+  if (advisor === 'owned') return blocked('session_in_use', 'advisor_binding')
+  if (ordered.some(ref => ref.hostSession === 'present')) return blocked('owner_present', 'owner_present')
+  if (advisor === 'unverified' || ordered.some(ref => ref.hostSession === 'unknown')) {
+    return blocked('owner_unverified', 'owner_unverified')
+  }
+  return { ...(owner === undefined ? {} : { owner }), deletable: true, goneDshSessionIds }
+}
+
+/**
+ * Candidate cwds for `agent/session-caps` and the default-cwd fallback:
+ * the agent's own recent session cwds first (most recently active first),
+ * then `def.cwd`, then `allowedCwdRoots`; deduped and bounded.
+ */
+export function collectSessionAdminCwds(
+  agentId: string,
+  def: AcpAgentDef | undefined,
+  sessions: Iterable<LiveSession>,
+): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (cwd: unknown): void => {
+    if (typeof cwd !== 'string' || cwd === '' || out.length >= SESSION_ADMIN_CWDS_MAX) return
+    if (seen.has(cwd)) return
+    seen.add(cwd)
+    out.push(cwd)
+  }
+  const recent = [...sessions]
+    .filter(session => session.agentId === agentId && lifecycleOf(session) !== 'closed' && session.cwd !== '')
+    .sort((a, b) => (b.releasedAt ?? b.lastAgentActivityAt) - (a.releasedAt ?? a.lastAgentActivityAt))
+  for (const session of recent) push(session.cwd)
+  if (def !== undefined) {
+    push(def.cwd)
+    for (const root of def.allowedCwdRoots ?? []) push(root)
+  }
+  return out
+}
+
+// ---- Service (step 5) ----
+
+/**
+ * The manager capabilities this service leans on. Every member is a callback
+ * or getter so the service holds no reference to `BridgeManager` itself.
+ */
+export interface SessionAdminHost {
+  defOf(agentId: string): AcpAgentDef | undefined
+  isAgentDeleted(agentId: string): boolean
+  liveBridgeCaps(agentId: string): { list: boolean; delete: boolean } | undefined
+  cachedBridgeCaps(agentId: string): { list: boolean; delete: boolean } | undefined
+  probeBridge(agentId: string): AgentBridge
+  releaseProbe(agentId: string): void
+  /** registry + every bridge's live/released records (deduped by sessionId). */
+  localSessions(): Iterable<LiveSession>
+  advisorOwnership(agentId: string, acpSessionId: string): 'owned' | 'none' | 'unverified'
+  beginDshSessionExistenceCheck(): DshSessionExistsProbe
+  knownCwds(agentId: string): string[]
+  pruneOrphanRecords(agentId: string, acpSessionId: string, goneDshSessionIds: ReadonlySet<string>): number
+  invalidateAdvisorBinding(agentId: string, acpSessionId: string): void
+  hub: EventHub
+}
+
+async function cachedExistence(
+  probe: DshSessionExistsProbe,
+  cache: Map<string, DshSessionExistence>,
+  dshSessionId: string,
+): Promise<DshSessionExistence> {
+  const cached = cache.get(dshSessionId)
+  if (cached !== undefined) return cached
+  let answer: DshSessionExistence
+  try {
+    answer = await probe(dshSessionId)
+  } catch {
+    answer = 'unknown'
+  }
+  cache.set(dshSessionId, answer)
+  return answer
+}
+
+/** The live handshake's two bits from ONE bridge (null-ish marker = not declared). */
+function bridgeCapsOf(bridge: AgentBridge): { list: boolean; delete: boolean } | undefined {
+  const caps = bridge.initResult?.agentCapabilities?.sessionCapabilities
+  return caps === undefined ? undefined : { list: caps.list != null, delete: caps.delete != null }
+}
+
+export class SessionAdminService {
+  /** Per-agent promise-chain mutex (a lock, unlike the streaming `AsyncQueue`). */
+  private readonly locks = new Map<string, Promise<void>>()
+
+  constructor(private readonly host: SessionAdminHost) {}
+
+  /** Last-known or live capability bits: a live handshake outranks the cache. */
+  private capabilityBits(agentId: string): { list: boolean; delete: boolean } | undefined {
+    return this.host.liveBridgeCaps(agentId) ?? this.host.cachedBridgeCaps(agentId)
+  }
+
+  private requireAgent(agentId: string): AcpAgentDef {
+    const def = this.host.defOf(agentId)
+    if (def === undefined || this.host.isAgentDeleted(agentId)) {
+      throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    }
+    return def
+  }
+
+  /**
+   * Capability pre-gate: when bits are already known and say "no", refuse
+   * BEFORE any process is spawned. Unknown bits proceed to the probe, whose
+   * fresh `initialize` is the authority (and reports `*_unsupported` itself).
+   */
+  private assertCapability(agentId: string, which: 'list' | 'delete'): void {
+    const bits = this.capabilityBits(agentId)
+    if (bits === undefined || bits[which] === true) return
+    throw new AcpError(
+      which === 'list' ? 'session_list_unsupported' : 'session_delete_unsupported',
+      `acp: agent "${agentId}" does not advertise the session/${which} capability`,
+    )
+  }
+
+  private async withAgentLock<T>(agentId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(agentId) ?? Promise.resolve()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const tail = previous.then(() => gate)
+    this.locks.set(agentId, tail)
+    await previous
+    try {
+      return await work()
+    } finally {
+      release()
+      if (this.locks.get(agentId) === tail) this.locks.delete(agentId)
+    }
+  }
+
+  /** Local references grouped by agent-side session id (live, parked, deduped). */
+  private collectRefs(agentId: string): Map<string, NativeOwnerRef[]> {
+    const out = new Map<string, NativeOwnerRef[]>()
+    const seen = new Set<string>()
+    for (const session of this.host.localSessions()) {
+      if (session.agentId !== agentId || seen.has(session.sessionId)) continue
+      seen.add(session.sessionId)
+      const lifecycle = lifecycleOf(session)
+      if (lifecycle === 'closed') continue
+      const kind: NativeSessionOwnerView['kind'] = session.hidden === true
+        ? 'advisor'
+        : session.delegatedChild === true
+          ? 'child'
+          : session.dshSessionId !== undefined ? 'chat' : 'ephemeral'
+      const state: NativeSessionOwnerView['state'] = lifecycle === 'live' ? 'live' : 'parked'
+      const ref: NativeOwnerRef = {
+        kind,
+        state,
+        ...(session.dshSessionId === undefined ? {} : { dshSessionId: session.dshSessionId }),
+        // A parked record with no DSH conversation to verify (advisor handled
+        // above) must fail closed, whatever its kind: a delegated child or an
+        // ephemeral record whose owner id never made it into the record would
+        // otherwise read as deletable.
+        ...(state === 'parked' && kind !== 'advisor' && session.dshSessionId === undefined ? { hostSession: 'unknown' as const } : {}),
+      }
+      const list = out.get(session.acpSessionId)
+      if (list === undefined) out.set(session.acpSessionId, [ref])
+      else list.push(ref)
+    }
+    return out
+  }
+
+  private async resolveRefs(
+    refs: readonly NativeOwnerRef[],
+    probe: DshSessionExistsProbe,
+  ): Promise<NativeOwnerRef[]> {
+    const cache = new Map<string, DshSessionExistence>()
+    const out: NativeOwnerRef[] = []
+    for (const ref of refs) {
+      let hostSession = ref.hostSession
+      if (ref.state === 'parked' && ref.kind !== 'advisor' && ref.dshSessionId !== undefined) {
+        hostSession = await cachedExistence(probe, cache, ref.dshSessionId)
+      }
+      out.push({ ...ref, ...(hostSession === undefined ? {} : { hostSession }) })
+    }
+    return out
+  }
+
+  private ownershipError(sessionId: string, ownership: NativeOwnership): AcpError {
+    if (ownership.detail === 'owner_unverified' || ownership.deleteBlockReason === 'owner_unverified') {
+      return new AcpError(
+        'session_owner_unverified',
+        `acp: cannot confirm whether the DSH conversation referencing native session "${sessionId}" still exists; refusing to delete`,
+      )
+    }
+    if (ownership.detail === 'owner_present') {
+      return new AcpError(
+        'session_in_use',
+        `acp: native session "${sessionId}" is referenced by a released NTR conversation whose DSH conversation still exists; delete that DSH conversation first`,
+      )
+    }
+    if (ownership.detail === 'advisor_binding') {
+      return new AcpError('session_in_use', `acp: native session "${sessionId}" is still referenced by a persisted advisor checkpoint`)
+    }
+    if (ownership.detail === 'resident_advisor') {
+      return new AcpError('session_in_use', `acp: native session "${sessionId}" is still held by a resident advisor session`)
+    }
+    return new AcpError('session_in_use', `acp: native session "${sessionId}" is still in use by a live NTR conversation`)
+  }
+
+  private asWireError(error: unknown, code: 'session_list_failed' | 'session_delete_failed'): AcpError {
+    if (error instanceof AcpError) return error
+    // The SDK wraps an agent's thrown error as `-32603 Internal error` and
+    // keeps the original sentence in `data.details`: surface it instead of
+    // collapsing the failure into a generic line.
+    const details = (error as { data?: { details?: unknown } }).data?.details
+    const suffix = typeof details === 'string' && details !== '' ? ` — ${details}` : ''
+    return new AcpError(
+      code,
+      `acp: ${code === 'session_list_failed' ? 'session/list' : 'session/delete'} failed: ${describeError(error)}${suffix}`,
+    )
+  }
+
+  /** Candidate cwds, through the same separator/realpath normalization as `defaultCwd`. */
+  private normalizedCwds(agentId: string): string[] {
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const cwd of this.host.knownCwds(agentId)) {
+      if (out.length >= SESSION_ADMIN_CWDS_MAX) break
+      let normalized = cwd
+      try {
+        normalized = resolveSessionAdminCwd(cwd, p => realpathSync(p))
+      } catch { /* keep the raw value: the agent owns the final judgement */ }
+      if (seen.has(normalized)) continue
+      seen.add(normalized)
+      out.push(normalized)
+    }
+    return out
+  }
+
+  /** `agent/session-caps`: pure memory read (never spawns). */
+  caps(agentId: string): AgentSessionCapsResult {
+    const def = this.requireAgent(agentId)
+    const bits = this.capabilityBits(agentId)
+    let defaultCwd: string | undefined
+    try {
+      if (def.cwd !== undefined && def.cwd !== '') defaultCwd = resolveSessionAdminCwd(def.cwd, p => realpathSync(p))
+    } catch { defaultCwd = undefined }
+    const cwds = this.normalizedCwds(agentId)
+    // The input's default must be one of the candidates too (the panel's
+    // candidate select only hits when the exact normalized string is listed),
+    // without ever exceeding the candidate cap: replace the last item at full
+    // capacity.
+    if (defaultCwd !== undefined && !cwds.includes(defaultCwd)) {
+      if (cwds.length >= SESSION_ADMIN_CWDS_MAX) cwds[cwds.length - 1] = defaultCwd
+      else cwds.push(defaultCwd)
+    }
+    return {
+      agentId,
+      known: bits !== undefined,
+      canList: bits?.list ?? false,
+      canDelete: bits?.delete ?? false,
+      ...(defaultCwd === undefined ? {} : { defaultCwd }),
+      cwds,
+    }
+  }
+
+  /** `agent/session-list`: probe-scoped list + ownership annotation. */
+  async list(agentId: string, input: { cwd?: string; cursor?: string }): Promise<AgentSessionListResult> {
+    const def = this.requireAgent(agentId)
+    const fallbackCwd = def.cwd === undefined || def.cwd === '' ? this.normalizedCwds(agentId)[0] : def.cwd
+    const candidate = input.cwd === undefined || input.cwd === '' ? fallbackCwd : input.cwd
+    const cwd = resolveSessionAdminCwd(candidate, p => realpathSync(p))
+    this.assertCapability(agentId, 'list')
+    return this.withAgentLock(agentId, async () => {
+      // Re-check INSIDE the lock: an agent delete may have been queued while
+      // this request waited (the tombstone is set before the async teardown).
+      this.requireAgent(agentId)
+      this.assertCapability(agentId, 'list')
+      const bridge = this.host.probeBridge(agentId)
+      let page: NativeSessionListPage
+      let liveCaps: { list: boolean; delete: boolean } | undefined
+      try {
+        page = await bridge.listAgentSessions({
+          cwd,
+          ...(input.cursor === undefined || input.cursor === '' ? {} : { cursor: input.cursor }),
+        })
+        // THIS request's probe bridge is the authority (an A1 agent can have
+        // older chat processes whose handshake answers differently).
+        liveCaps = bridgeCapsOf(bridge)
+      } catch (error) {
+        throw this.asWireError(error, 'session_list_failed')
+      } finally {
+        this.host.releaseProbe(agentId)
+      }
+      const bits = liveCaps ?? this.capabilityBits(agentId)
+      const probe = this.host.beginDshSessionExistenceCheck()
+      const refsBySession = this.collectRefs(agentId)
+      const items: NativeSessionItemView[] = []
+      for (const row of page.sessions) {
+        const resolved = await this.resolveRefs(refsBySession.get(row.sessionId) ?? [], probe)
+        const ownership = describeNativeOwnership(resolved, this.host.advisorOwnership(agentId, row.sessionId))
+        items.push({
+          ...row,
+          ...(ownership.owner === undefined ? {} : { owner: ownership.owner }),
+          deletable: ownership.deletable,
+          ...(ownership.deleteBlockReason === undefined ? {} : { deleteBlockReason: ownership.deleteBlockReason }),
+        })
+      }
+      return {
+        agentId,
+        cwd,
+        sessions: items,
+        ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
+        canList: bits?.list ?? false,
+        canDelete: bits?.delete ?? false,
+      }
+    })
+  }
+
+  /** `agent/session-delete`: capability + ownership checks, one wire call, orphan cleanup. */
+  async delete(agentId: string, sessionId: string): Promise<AgentSessionDeleteResult> {
+    if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > SESSION_ADMIN_ID_MAX) {
+      throw new AcpError('bad_payload', 'acp: sessionId must be a non-empty string within bounds')
+    }
+    this.requireAgent(agentId)
+    this.assertCapability(agentId, 'delete')
+    return this.withAgentLock(agentId, async () => {
+      // Re-check under the lock: a delete queued before an agent deletion must
+      // not touch a tombstoned agent or spawn a probe for it.
+      this.requireAgent(agentId)
+      this.assertCapability(agentId, 'delete')
+      // Ownership is re-read INSIDE the lock: the list answer may be stale by
+      // the time the user confirms the delete.
+      const probe = this.host.beginDshSessionExistenceCheck()
+      const refs = await this.resolveRefs(this.collectRefs(agentId).get(sessionId) ?? [], probe)
+      const ownership = describeNativeOwnership(refs, this.host.advisorOwnership(agentId, sessionId))
+      if (!ownership.deletable) throw this.ownershipError(sessionId, ownership)
+      const bridge = this.host.probeBridge(agentId)
+      try {
+        await bridge.deleteAgentSession(sessionId)
+      } catch (error) {
+        throw this.asWireError(error, 'session_delete_failed')
+      } finally {
+        this.host.releaseProbe(agentId)
+      }
+      let cleanedOrphan = false
+      const failures: string[] = []
+      if (ownership.goneDshSessionIds.length > 0) {
+        try {
+          this.host.pruneOrphanRecords(agentId, sessionId, new Set(ownership.goneDshSessionIds))
+          cleanedOrphan = true
+        } catch (error) {
+          failures.push(`orphan records: ${describeError(error)}`)
+        }
+      }
+      try {
+        this.host.invalidateAdvisorBinding(agentId, sessionId)
+      } catch (error) {
+        failures.push(`advisor binding: ${describeError(error)}`)
+      }
+      if (failures.length > 0) {
+        cleanedOrphan = false
+        this.host.hub.broadcast({
+          type: 'agent/notice',
+          agentId,
+          level: 'error',
+          quiet: true,
+          text: `acp: deleted native session "${sessionId}" but local cleanup failed (${failures.join('; ')})`,
+        })
+      }
+      return { deleted: true, cleanedOrphan }
+    })
+  }
+}

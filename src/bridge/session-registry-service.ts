@@ -97,6 +97,12 @@ export interface SessionRegistryHost {
    * or route a session to another process.
    */
   closeSessionHolder(session: LiveSession): void
+  /**
+   * Drop any parked (released) record a bridge still holds for this agent-side
+   * session, then prune the holder it leaves empty (the orphan cleanup after a
+   * confirmed native delete; see `forgetConfirmedGoneAcpSession`).
+   */
+  dropReleasedHolder(agentId: string, acpSessionId: string): void
 }
 
 /**
@@ -593,6 +599,62 @@ export class SessionRegistryService {
 
   // ---- Record removal ----
 
+  /**
+   * Clean the orphan records of one native session that the host CONFIRMED
+   * gone (`goneDshSessionIds` came from the existence probe answering
+   * `absent` for those DSH conversations). Only records matching this
+   * `agentId` + `acpSessionId` and naming one of those conversations are
+   * touched; every other row is left alone.
+   *
+   * Per matching row the existing `forgetDshSession` teardown runs (subagent
+   * records, refused selections, best-effort persist). The conversation-level
+   * pick and route pin are dropped ONLY when no other non-closed ACP session
+   * still references that DSH conversation — another live ACP session of the
+   * same conversation keeps them. Finally, any bridge still holding a parked
+   * record for this agent-side session drops it and prunes its holder, even
+   * when `dshSessionMap` no longer has a row for it.
+   *
+   * Returns how many `chatSessions` rows were removed.
+   */
+  forgetConfirmedGoneAcpSession(agentId: string, acpSessionId: string, goneDshSessionIds: ReadonlySet<string>): number {
+    if (goneDshSessionIds.size === 0) return 0
+    const targets = new Map<string, Set<string>>()
+    for (const session of this.dshSessionMap.values()) {
+      if (session.agentId !== agentId || session.acpSessionId !== acpSessionId) continue
+      if (session.dshSessionId === undefined || !goneDshSessionIds.has(session.dshSessionId)) continue
+      let ids = targets.get(session.sessionId)
+      if (ids === undefined) {
+        ids = new Set<string>()
+        targets.set(session.sessionId, ids)
+      }
+      ids.add(session.dshSessionId)
+    }
+    const goneOwners = new Set<string>()
+    for (const [sessionId, ids] of targets) {
+      for (const id of ids) goneOwners.add(id)
+      this.forgetDshSession(sessionId)
+    }
+    let choicesChanged = false
+    for (const dshSessionId of goneOwners) {
+      let stillOwned = false
+      for (const session of this.dshSessionMap.values()) {
+        if (session.dshSessionId === dshSessionId && lifecycleOf(session) !== 'closed') {
+          stillOwned = true
+          break
+        }
+      }
+      if (stillOwned) continue
+      if (this.chatAgentIntent.delete(dshSessionId)) choicesChanged = true
+      if (routeBindingRegistry().conversations.delete(dshSessionId)) choicesChanged = true
+    }
+    if (choicesChanged) this.host.persistAgents()
+    // Parked holders can outlive their chatSessions row (a released record
+    // whose map entry was already dropped): clean them for the target session
+    // regardless of whether a row matched above.
+    this.host.dropReleasedHolder(agentId, acpSessionId)
+    return targets.size
+  }
+
   /** Drop every chat-keyed record pointing at one host session (close/stop paths). */
   forgetDshSession(sessionId: string): void {
     const owners = new Set<string>()
@@ -612,7 +674,10 @@ export class SessionRegistryService {
     for (const dshSessionId of owners) {
       let stillOwned = false
       for (const session of this.dshSessionMap.values()) {
-        if (session.dshSessionId === dshSessionId) {
+        // A `closed` row is being destroyed (or already destroyed): it must not
+        // keep another conversation's worker records alive. Same rule as
+        // `forgetConfirmedGoneAcpSession`'s `!stillOwned` guard.
+        if (session.dshSessionId === dshSessionId && lifecycleOf(session) !== 'closed') {
           stillOwned = true
           break
         }
