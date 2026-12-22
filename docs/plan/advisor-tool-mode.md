@@ -44,9 +44,9 @@
 NTR 主模型是外部 ACP agent，宿主工具不会进入它的工具清单；唯一可行通道是 ACP `session/new` 的 `mcpServers`。
 
 - **复用内置回环 MCP 服务**（`dsh-acp-subagents` 的 HTTP 服务 / 令牌 / stdio 转发器），新增工具 `advisor`（零参数，描述含「何时调用」指引——NTR 无法注入主模型系统提示词，指引只能放工具描述）。`tools/list` 按当前令牌与实时设置过滤；`tools/call` 走 `consult` 内核。原有的 `delegate_task` / `wait_task` / `send_message` / `list_agents` / `interrupt_agent` 及其 `allowChatDelegate` 门禁不变。
-- **令牌与连接**：`prepareRootInteropMcp` 只在隔离的根 chat 上按 `allowChatDelegate === true || advisorToolActive()` 签发；顾问激活要求全局或该会话的通道配齐，未配置的默认关闭状态不改变普通 chat / probe 的进程或 fork 能力。`prepareSession` 在首次选 scope / 恢复前等待已有会话写入并预读配置，支持无全局模型的会话覆盖。已签发 chat 的鉴权按根 NTR + 未隐藏 + tool 保持连接可达；`tools/list` 还要求有效通道配齐，但不看会话开关，真实调用再检查配置与开关。委派工具仍单独要求 `allowChatDelegate`，令牌、存活、根会话与 ACP 预设校验不变。
+- **令牌与连接**：`prepareRootInteropMcp` 只在隔离的根 chat 上按 `allowChatDelegate === true || advisorToolActive()` 签发；顾问激活要求全局或该会话的通道配齐，未配置的默认关闭状态不改变普通 chat / probe 的进程或 fork 能力。`prepareSession` 在首次选 scope / 恢复前等待已有会话写入并预读配置，支持无全局模型的会话覆盖。已签发 chat 的鉴权按根 NTR + 未隐藏 + tool 保持连接可达；`tools/list`（`isAdvisorMcpToolVisible`）同时要求有效通道配齐且本会话开关开启（`state.enabled === true`），真实调用仍实时复查配置与开关。委派工具仍单独要求 `allowChatDelegate`，令牌、存活、根会话与 ACP 预设校验不变。
 - **进程隔离**：agent 的 MCP 列表是进程级作用域。为了让注入的 `advisor` 令牌真的绑定到该会话，advisor 工具模式激活时根 chat 与 probe 作用域强制走独立进程（与 `allowChatDelegate` 同一个隔离先例，`shouldIsolateScope` / `bridgeKey` 增运行时标志）。共享 `{ kind: 'agent' }` 进程不注入、不隔离。
-- **生命周期限制**：MCP 列表只在建会话 / 恢复时下发；live 或在飞恢复的共享会话不因改配置自动迁移。未注入工具时需新开对话或先释放再恢复；parked shared 记录只在顾问配置需要隔离时迁入隔离 holder，保留同一会话身份 / 上下文。已有隔离 holder 不折回 shared，已因 `allowChatDelegate` 注入过的会话可在下次 `tools/list` 获得顾问。切回主动模式后旧工具由实时门禁拒绝。目录要求根 NTR + 未隐藏 + tool + 有效通道配齐，不看会话开关；有效模型与开关在 `consult` 执行侧校验。
+- **生命周期限制**：MCP 列表只在建会话 / 恢复时下发；live 或在飞恢复的共享会话不因改配置自动迁移。未注入工具时需新开对话或先释放再恢复；parked shared 记录只在顾问配置需要隔离时迁入隔离 holder，保留同一会话身份 / 上下文。已有隔离 holder 不折回 shared，已因 `allowChatDelegate` 注入过的会话可在下次 `tools/list` 获得顾问。切回主动模式后旧工具由实时门禁拒绝。目录要求根 NTR + 未隐藏 + tool + 有效通道配齐 + 本会话开关开启；有效模型与开关在 `consult` 执行侧仍实时复查，中途关闭后由 `consult` 兜底拒绝，中途开启则需对端重拉 `tools/list` 或新开 / 恢复会话。
 - 设置页「测试顾问」按当前模式选合成输入与 prompt（tool 模式测咨询通路，仍是合成输入、不读真实会话、不回注）。
 
 ## §6 界面

@@ -3,7 +3,7 @@
  * `InteropMcpService`, `SettlementDeferral`, and `InteropMcpHttpServer` to
  * Cordis host events (`subagent/start`, `subagent/end`, `agent/inbox/inserted`).
  */
-import type { AcpDelegateSettings, AgentView, DelegateGuidance } from '../protocol.ts'
+import type { AcpAdvisorSessionState, AcpDelegateSettings, AgentView, DelegateGuidance } from '../protocol.ts'
 import { ADVISOR_TOOL_MCP_DESCRIPTION, ADVISOR_TOOL_NAME } from '../impl.ts'
 import { CONTINUABLE_GUIDANCE_PREFIX } from './delegate-service.ts'
 import {
@@ -20,6 +20,23 @@ import {
 import type { InteropTokenStore } from './interop-mcp-tokens.ts'
 import { DSH_ACP_SUBAGENTS_MCP_NAME } from './mcp.ts'
 import { SettlementDeferral } from './settlement-deferral.ts'
+
+/**
+ * Whether `tools/list` on `dsh-acp-subagents` should expose the on-demand
+ * `advisor` tool for a conversation: requires a root NTR session in `tool`
+ * mode with the global switch on, effective channel configured, and the
+ * conversation's own switch enabled so its "on in this session" description
+ * never contradicts runtime gating.
+ */
+export function isAdvisorMcpToolVisible(
+  state: Pick<AcpAdvisorSessionState, 'ntr' | 'mode' | 'masterEnabled' | 'configured' | 'enabled'> | undefined,
+): boolean {
+  return state?.ntr === true
+    && state.mode === 'tool'
+    && state.masterEnabled === true
+    && state.configured
+    && state.enabled === true
+}
 
 /** JSON Schemas for the built-in `dsh-acp-subagents` tools. */
 export function buildInteropToolSchemas(

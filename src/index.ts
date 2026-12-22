@@ -19,6 +19,7 @@ import type { ApprovalDeadlineKey } from './protocol.ts'
 import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
 import { createDshSessionExistsProbe } from './bridge/session-admin-service.ts'
+import { isAdvisorMcpToolVisible } from './bridge/interop-mcp-runtime.ts'
 import { installPluginReloadObserver, readPluginReloadStatus } from './reload-status.ts'
 import type { UpdateManagerLike } from './update.ts'
 
@@ -673,10 +674,7 @@ export function apply(ctx: Context, config?: unknown): void {
     advisorToolActive: dshSessionId => {
       try { return advisor.sessionToolAvailable(dshSessionId) } catch { return false }
     },
-    advisorAvailable: async dshSessionId => {
-      const state = await advisor.sessionState(dshSessionId)
-      return state?.ntr === true && state.mode === 'tool' && state.masterEnabled === true && state.configured
-    },
+    advisorAvailable: async dshSessionId => isAdvisorMcpToolVisible(await advisor.sessionState(dshSessionId)),
     advisorConsult: (callerAgent, signal) => advisor.consult(callerAgent.session, signal),
     delegateAvailable: agentId => agentId !== undefined && manager.defOf(agentId)?.allowChatDelegate === true,
   })

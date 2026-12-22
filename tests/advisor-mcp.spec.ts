@@ -15,7 +15,7 @@ import {
 } from '../src/bridge.ts'
 import type { InteropCallerAgentLike, InteropMcpServiceHost } from '../src/bridge.ts'
 import { prepareRootInteropMcp } from '../src/bridge/mcp.ts'
-import { buildInteropToolSchemas } from '../src/bridge/interop-mcp-runtime.ts'
+import { buildInteropToolSchemas, isAdvisorMcpToolVisible } from '../src/bridge/interop-mcp-runtime.ts'
 import { advisorToolFailureText, EventHub } from '../src/impl.ts'
 import { DEFAULT_ADVISOR_SETTINGS } from '../src/protocol.ts'
 
@@ -165,6 +165,74 @@ describe('advisor MCP tool schema and service', () => {
     await expect(service.callTool(caller, 'delegate_task', { task: 'x' }, signal, 'mock')).resolves.toMatchObject({
       isError: true,
     })
+  })
+
+  it('exposes the MCP advisor tool only when the conversation switch and global prerequisites are all on', async () => {
+    const base = { ntr: true as const, mode: 'tool' as const, masterEnabled: true, configured: true, enabled: true }
+    expect(isAdvisorMcpToolVisible(base)).toBe(true)
+    expect(isAdvisorMcpToolVisible(undefined)).toBe(false)
+    expect(isAdvisorMcpToolVisible({ ...base, enabled: false })).toBe(false)
+    expect(isAdvisorMcpToolVisible({ ...base, ntr: undefined })).toBe(false)
+    expect(isAdvisorMcpToolVisible({ ...base, mode: 'proactive' })).toBe(false)
+    expect(isAdvisorMcpToolVisible({ ...base, masterEnabled: false })).toBe(false)
+    expect(isAdvisorMcpToolVisible({ ...base, configured: false })).toBe(false)
+
+    // Wire `AcpAdvisorService.sessionState` -> `isAdvisorMcpToolVisible` -> `InteropMcpService.listTools`
+    // covering `nativeDefaultEnabled` false/true, explicit overrides, and a
+    // session-only route override with an unconfigured global model.
+    const defaultUnset = { id: 'default-unset', header: { agentPreset: 'acp' } }
+    const explicitOn = { id: 'explicit-on', header: { agentPreset: 'acp' } }
+    const explicitOff = { id: 'explicit-off', header: { agentPreset: 'acp' } }
+    const sessionRouteOnly = { id: 'session-route-only', header: { agentPreset: 'acp' } }
+    const sessions = new Map([
+      ['default-unset', defaultUnset],
+      ['explicit-on', explicitOn],
+      ['explicit-off', explicitOff],
+      ['session-route-only', sessionRouteOnly],
+    ])
+    let settings = {
+      ...DEFAULT_ADVISOR_SETTINGS,
+      enabled: true,
+      showNativeControl: true,
+      mode: 'tool' as const,
+      nativeDefaultEnabled: false,
+      channel: 'native' as const,
+      model: { provider: 'p', model: 'm' } as { provider: string; model: string } | undefined,
+    }
+    const advisor = new AcpAdvisorService({
+      hub: new EventHub(),
+      settings: () => settings,
+      getLlm: () => undefined,
+      onEvent: () => undefined,
+      sessions: () => ({ get: id => sessions.get(String(id)) }),
+      record: {
+        read: async session => {
+          if (session === explicitOn) return { enabled: true }
+          if (session === explicitOff) return { enabled: false }
+          if (session === sessionRouteOnly) return { enabled: true, route: { channel: 'native', model: { provider: 'p', model: 'm' } } }
+          return undefined
+        },
+        append: async () => true,
+      },
+    })
+    const service = new InteropMcpService(host({
+      advisorAvailable: async sessionId => isAdvisorMcpToolVisible(await advisor.sessionState(sessionId)),
+    }))
+    try {
+      expect(await service.listTools('mock', 'default-unset')).toEqual([])
+      expect(await service.listTools('mock', 'explicit-off')).toEqual([])
+      expect((await service.listTools('mock', 'explicit-on')).map(row => row.name)).toEqual(['advisor'])
+
+      settings = { ...settings, nativeDefaultEnabled: true, model: undefined }
+      expect(await service.listTools('mock', 'default-unset')).toEqual([])
+      expect((await service.listTools('mock', 'session-route-only')).map(row => row.name)).toEqual(['advisor'])
+
+      settings = { ...settings, nativeDefaultEnabled: true, model: { provider: 'p', model: 'm' } }
+      expect((await service.listTools('mock', 'default-unset')).map(row => row.name)).toEqual(['advisor'])
+      expect(await service.listTools('mock', 'explicit-off')).toEqual([])
+    } finally {
+      advisor.dispose()
+    }
   })
 
   it('folds a throwing or missing advisor consultation into the neutral text', async () => {
