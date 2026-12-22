@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <title>dsh-ntr</title>
+  <defs>
+    <linearGradient id="ntr-badge-bg" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="ntr-badge-shell" x1="7" y1="8" x2="27" y2="29" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#818CF8"/>
+      <stop offset="1" stop-color="#4D6BFE"/>
+    </linearGradient>
+    <linearGradient id="ntr-badge-core" x1="22" y1="6" x2="30" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#ntr-badge-bg)"/>
+  <rect x="2.5" y="2.5" width="31" height="31" rx="8.5" stroke="#818CF8" stroke-opacity="0.30" stroke-width="1"/>
+  <path d="M16.5 8.5 H12.2 A4.2 4.2 0 0 0 8 12.7 V23.3 A4.2 4.2 0 0 0 12.2 27.5 H22.8 A4.2 4.2 0 0 0 27 23.3 V18.8" stroke="url(#ntr-badge-shell)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M13.2 22.8 V13.6 L21.4 22.6 V16.2" stroke="#F8FAFC" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="22.1" y="6.1" width="7.2" height="7.2" rx="1.8" transform="rotate(45 25.7 9.7)" fill="url(#ntr-badge-core)"/>
+</svg>

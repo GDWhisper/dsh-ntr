@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./icon.svg" alt="dsh-ntr" width="68" height="68" />
+<img src="./docs/images/logo-badge.svg" alt="dsh-ntr" width="68" height="68" />
 
 <h1>dsh-ntr</h1>
 
