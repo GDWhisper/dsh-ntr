@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/dsh-ntr"><img alt="npm monthly downloads" src="https://img.shields.io/npm/dm/dsh-ntr?style=flat-square&color=10b981" /></a>
   <a href="https://www.npmjs.com/package/dsh-ntr"><img alt="npm total downloads" src="https://img.shields.io/npm/dt/dsh-ntr?style=flat-square&color=0ea5e9" /></a>
   <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" /></a>
-  <img alt="Node >= 22.12" src="https://img.shields.io/badge/node-%E2%89%A522.12-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
+  <img alt="Node 22.12+" src="https://img.shields.io/badge/node-%E2%89%A522.12-339933?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white" />
   <img alt="Protocol: ACP" src="https://img.shields.io/badge/protocol-ACP-7c3aed?style=flat-square" />
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-64748b?style=flat-square" />
 </p>
