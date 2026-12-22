@@ -2,6 +2,42 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.6] - 2026-12-22
+
+这一版新增了智能体原生会话管理入口，并修正了按需顾问与委派工具的可见性和说明。
+
+### 新增
+
+- **acp**：每个已配置智能体新增「原生会话」页签，可按工作区查看并分页浏览智能体自己保存的会话，确认后可删除未被活动会话、顾问或现有 DSH 对话引用的记录。([1ed08fe](https://github.com/GDWhisper/dsh-ntr/commit/1ed08fe))
+
+### 改进
+
+- **ui**：子智能体设置页「对话内 ACP 委派」说明明确写出注入的 MCP 服务名 `dsh-acp-subagents` 及所含工具，并加粗强调调用其他智能体作为 worker。([32d1171](https://github.com/GDWhisper/dsh-ntr/commit/32d1171))
+
+### 修复
+
+- **advisor**：会话级顾问开关关闭时不再向 ACP 智能体暴露按需顾问工具，避免工具说明与实际状态矛盾。([8be85a8](https://github.com/GDWhisper/dsh-ntr/commit/8be85a8))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.5...v0.8.6
+
+---
+
+This patch introduces agent-native session management in settings and aligns tool visibility and descriptions for on-demand advisor and chat delegation.
+
+### Added
+
+- **acp**: added a Native sessions tab for each configured agent to browse saved agent-side sessions by workspace and delete ones not referenced by live sessions, advisor checkpoints, or existing DSH conversations after confirmation. ([1ed08fe](https://github.com/GDWhisper/dsh-ntr/commit/1ed08fe))
+
+### Improved
+
+- **ui**: clarified the In-chat ACP delegation section in Subagent settings to name the injected `dsh-acp-subagents` MCP server and its five tools, emphasizing worker delegation. ([32d1171](https://github.com/GDWhisper/dsh-ntr/commit/32d1171))
+
+### Fixed
+
+- **advisor**: stopped listing the on-demand advisor MCP tool when the conversation switch is off so tool descriptions stay consistent with session state. ([8be85a8](https://github.com/GDWhisper/dsh-ntr/commit/8be85a8))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.5...v0.8.6
+
 ## [0.8.5] - 2026-12-22
 
 这一版统一焕新了 NTR 品牌标识，并优化了窄屏输入栏下顾问控件的显示空间。
