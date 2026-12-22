@@ -2,6 +2,38 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.5] - 2026-12-22
+
+这一版统一焕新了 NTR 品牌标识，并优化了窄屏输入栏下顾问控件的显示空间。
+
+### 新增
+
+- **panel**：设置页标题旁加入 36×36 三色流转动态品牌标识（右上菱形随节拍转动，尊重系统减弱动态效果偏好）。([c4e653f](https://github.com/GDWhisper/dsh-ntr/commit/c4e653f))
+
+### 改进
+
+- **advisor**：窄输入框下顾问控件自动收起为图标按钮，避免挤占工具栏，未配置时保留琥珀色状态圆点提示。([5230e4f](https://github.com/GDWhisper/dsh-ntr/commit/5230e4f))
+- **icon**：统一焕新插件图标与设置页侧栏导航图标为更饱满的开放壳框 N 造型。([af69af4](https://github.com/GDWhisper/dsh-ntr/commit/af69af4))
+- **ui**：无图标且未识别品牌的自定义 agent 锁定挂牌改为前置单色 NTR 图标，不再显示 `NTR · ` 文字前缀。([1966f59](https://github.com/GDWhisper/dsh-ntr/commit/1966f59))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.4...v0.8.5
+
+---
+
+This patch refreshes the NTR brand mark across plugin surfaces and improves advisor control fit in narrow composers.
+
+### Added
+
+- **panel**: added an animated 36×36 three-color brand mark beside the settings heading, with a gently turning diamond core synchronized to the color cycle and respecting reduced-motion preferences. ([c4e653f](https://github.com/GDWhisper/dsh-ntr/commit/c4e653f))
+
+### Improved
+
+- **advisor**: collapsed the composer advisor control to a compact icon button in narrow bars to avoid toolbar overflow, preserving the amber dot when unconfigured. ([5230e4f](https://github.com/GDWhisper/dsh-ntr/commit/5230e4f))
+- **icon**: refreshed the plugin card icon and settings sidebar glyph with fuller open-frame N proportions. ([af69af4](https://github.com/GDWhisper/dsh-ntr/commit/af69af4))
+- **ui**: replaced the legacy `NTR · ` text prefix on iconless custom agent locked nameplates with the monochrome NTR logo. ([1966f59](https://github.com/GDWhisper/dsh-ntr/commit/1966f59))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.4...v0.8.5
+
 ## [0.8.4] - 2026-12-21
 
 这一版为插件更新加上带任务占用保护的页面刷新提示，为 NTR 欢迎页带来可切换的智能体图标背景特效，并修好了 agy 子智能体经 send_message 重新唤醒后状态不更新的问题。
