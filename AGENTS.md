@@ -16,7 +16,7 @@
 - **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：体积门禁 + 两端 build，含 src 类型墙；**不查测试文件的类型**）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（`check:size` 含非基线 >850 行预警、>1000 行硬拦、>100 KiB 与 `AGENTS.md` / `AGENTS/` 软预警，已接入 `.githooks/pre-commit` 与 `verify.yml` 的 `main` push）
 - **提交前全量（约 7 分钟，只在收尾跑这一次）**：`npm run verify` = `prepack` + `vitest run tests`，其中 bridge 桶用真实 agent 子进程跑 stdio 全链路（474 例）；`prepack` 另由 `npm pack` / `npm publish` 自动触发，回归不许只挂在那里
 - **改了用户可见文字**：数十个 spec 把中英串逐字钉死（`tests/panel/`、`session-controls.spec.ts`、`acp-menu.spec.tsx` 等），先把改动的串 grep 进 `tests/`、命中即补跑那条 spec（都在 unit 桶、秒级）；唯一必须跑全量的是 `package.json` 的 `description` ↔ `locale/en.json` 的 `meta.description`（钉在 bridge 桶）
-- 定向测试：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`，非 bridge 桶 `npx vitest run --project unit`（约 2 分钟，其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；挂到本地 DSH `dsh plugin --profile web add ./`（只重建浏览器 Bundle：`npx tsdown`）
+- 定向测试：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`，非 bridge 桶 `npx vitest run --project unit`（约 2 分钟，其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；要亲眼看 UI 渲染走 [host.md §6](./AGENTS/host.md) 的**优先视觉验证**路线（隔离 `dsh web` + `playwright-cli` 无头），不要在桌面 App 里翻无障碍树找入口
 
 ## Git 提交
 
@@ -105,7 +105,7 @@
 ## 常见任务配方
 
 - **新增 / 修改 ACP RPC**：`src/protocol/` 对应簇加契约（`src/protocol.ts` 只是桶，新符号要同时补进它的再导出块）→ `src/impl/dispatch.ts` 加进 `AcpManager` 并在 `dispatchRpc` 路由 + 校验（新符号同时补进 `src/impl.ts` 桶的再导出块）→ `src/bridge/` 实现调度 → `src/client/store.ts` 加调用并测状态流转。验证：`npx vitest run tests/impl tests/store.spec.ts`。
-- **改 UI 与挂载槽位**：`panel.tsx`（内部组件簇在 `panel/`）/ `session-controls.tsx` / `acp-view.tsx` / `permission-dock.tsx` 改组件 → `src/client/index.tsx` 经 `ctx.slots.inject` 管理注册（槽位清单见文件头注释）→ `npx tsdown` 验证 bundle。
+- **改 UI 与挂载槽位**：`panel.tsx`（内部组件簇在 `panel/`）/ `session-controls.tsx` / `acp-view.tsx` / `permission-dock.tsx` 改组件 → `src/client/index.tsx` 经 `ctx.slots.inject` 管理注册（槽位清单见文件头注释）→ `npx tsdown` 验证 bundle；渲染亲验走 [host.md §6](./AGENTS/host.md) 的隔离 web 无头路线。
 - **扩展配置字段**：`AcpAgentDef` / `AcpPluginConfig`（src/protocol/agent-def.ts）→ `validateAgentDef`（会重建对象，新字段必须纳入且 optional）→ `AgentSavePayload` + panel 的 `initialForm` / `buildPayload` / `payloadEquals`（同在 `src/client/panel/form.ts`）三处同步 → `cordis.patch.yml`。**宿主只校验不改形状**，否则设置页永远判脏、每次保存都重启 agent。
 
 ## 测试约定
@@ -133,7 +133,7 @@
 | [ui-panel.md](./AGENTS/ui-panel.md) | 改设置页布局、保存横幅、版本徽标 / 内置更新卡、文案或主题色 | 动 `panel.tsx` / `panel/`（含「子智能体」页）、`save-guard-toast.tsx`、`locale.*` 或 CSS token |
 | [permissions.md](./AGENTS/permissions.md) | 改权限映射、审批卡片（对话 dock / 设置镜像）、审批时限、权限座位、fs 围栏 | 动 `handlePermissionRequest` / `PermissionLedger` / 期限配置 / `PermissionDock` / 委派会话级策略接缝（`permissionPolicy` / `preferOnce`） |
 | [state.md](./AGENTS/state.md) | 改落盘、会话选择持久化、模型目录 / 可见性、命令缓存、fork 能力位、内置更新、保存门禁 / HMR 防护 | 动 `agents.json` 结构（含 `delegate` 键）、`agent/catalog`、`absorbCommands`、`AcpSaveGate`、`hmr-guard`、`UpdateService` 或 `applyDelegateTuning` |
-| [host.md](./AGENTS/host.md) | 改宿主接线（通道 / preset / 服务 / 模型 abstain），或**宿主升级后 NTR 报错 / 异常：先读 §5 排查** | 动 `src/index.ts`、`presets/acp/acp.patch.yml`、`package.json` 的 `dsh` 字段；每次因宿主升级做兼容修复后补 §5.2 症状行 |
+| [host.md](./AGENTS/host.md) | 改宿主接线（通道 / preset / 服务 / 模型 abstain），要亲眼看 UI 渲染（§6 视觉验证），或**宿主升级后 NTR 报错 / 异常：先读 §5 排查** | 动 `src/index.ts`、`presets/acp/acp.patch.yml`、`package.json` 的 `dsh` 字段；每次因宿主升级做兼容修复后补 §5.2 症状行 |
 | [paths.md](./AGENTS/paths.md) | 改任何路径判定 / 比较 / 规范化，或 Windows 上遇到 `bad_cwd` / `cwd_denied` | 动 `isAbsolutePath` / `isUnderPath` / `canonicalizeFsPath` 或浏览器 `isAbsolutePathLike` |
 | [retired.md](./AGENTS/retired.md) | 想恢复某个旧机制、看到幽灵符号，或不确定某符号是否已删 | 又退役一条轴时，把旧符号追加进幽灵清单 |
 | [release.md](./AGENTS/release.md) | 发版：更新 CHANGELOG、bump 版本、打 tag、npm 发布、写 GitHub release note | 发布流程、版本规则或 CHANGELOG 口径变化 |

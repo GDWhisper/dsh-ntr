@@ -1,6 +1,6 @@
 # 宿主接线
 
-本文是 [AGENTS.md](../AGENTS.md) 的展开层，覆盖与 DSH 宿主平面的接线点：`/acp` 通道、agent preset 声明、可选服务探测、模型层 abstain、宿主升级排查（§5，**宿主升级后先读这一节**）。
+本文是 [AGENTS.md](../AGENTS.md) 的展开层，覆盖与 DSH 宿主平面的接线点：`/acp` 通道、agent preset 声明、可选服务探测、模型层 abstain、宿主升级排查（§5，**宿主升级后先读这一节**）、优先视觉验证（§6，改 UI 要亲眼看渲染走这里）。
 
 ## 1. `/acp` 通道注册
 
@@ -135,6 +135,35 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
 ### 5.4 维护
 
 每次因宿主升级做兼容修复，在 §5.2 补一行「症状 → 先查 → 原因」，把新依赖的符号加进 §5.1；根因推导写 `docs/acp-convergence.md`，不进本文。
+
+## 6. 优先视觉验证：隔离 `dsh web` + 无头浏览器
+
+**要亲眼看渲染结果（文案、布局、控件、设置卡）就走这条路，不要先去翻桌面 App 的无障碍树。** 桌面 App 绑定用户的真实 profile 与会话，设置入口藏在账号菜单 / 对话框里，无障碍树里混着整份对话记录；这条路线用一次性 `DSH_HOME` 加载本仓 `lib/`，不碰用户数据，用 `playwright-cli` 无头看快照和截图。桌面 App 里找不到入口不代表功能没渲染。
+
+1. 先构建：`npm run build`（或 `npm run verify:fast`），保证 `lib/` 是当前源码产物。
+2. 一次性家目录 + 挂载本仓（PowerShell）：
+   ```powershell
+   $h = Join-Path $env:TEMP 'dsh-ntr-visual'
+   Remove-Item -Recurse -Force $h -ErrorAction SilentlyContinue
+   New-Item -ItemType Directory -Force $h | Out-Null
+   $env:DSH_HOME = $h
+   $env:DSH_NTR_STATE_DIR = Join-Path $h 'dsh-ntr'
+   dsh plugin --profile web add ./
+   ```
+   **`DSH_NTR_STATE_DIR` 必须一起设**：插件状态默认落 `$HOME/.dsh/dsh-ntr`（按 `homedir()` 算，不是 `DSH_HOME`），不设就会读写用户真实的 `agents.json` / `model-catalog.json`。也**别往真实 profile 上 `add ./`**——会改掉用户自己的插件清单，且它的依赖可能取不到；隔离 profile 从空开始最稳。
+3. 后台起服务，用 OS 分配的端口（`--port 0`，避开已占用的 3729 与受限端口）：`dsh --profile web --no-open --host 127.0.0.1 --port 0`，等输出里的 `dsh web: http://127.0.0.1:<port>/?token=...` 行，原样拿它开页。
+4. 无头打开并逐层点进去：
+   ```
+   playwright-cli open "<printed url>"
+   playwright-cli snapshot                 # 首次有「预览版说明」弹窗，点「继续」
+   playwright-cli click <账号菜单 ref>      # menu 里的「设置」
+   playwright-cli click <设置里 NTR 的 ref>
+   playwright-cli click <分类 ref>          # 如「子智能体」
+   ```
+   断言以 snapshot 的文本为准；布局 / 换行看 `playwright-cli screenshot <ref> --filename=<repo 外路径>`（`.screenshots/` 没被 gitignore，截图放临时目录，别留 `?? .screenshots/`）。
+5. 收尾：`playwright-cli close`、停后台 job、删临时目录。
+
+**实测基线**（`dsh --version` 0.3.0-rc.4）：这套步骤能启动隔离 profile、`DSH_NTR_STATE_DIR` 在临时目录下生成、`--port 0` 给出可用 URL、无头页能走到「NTR 设置 → 子智能体」并读到实际渲染文案。
 
 ## 代码索引
 
