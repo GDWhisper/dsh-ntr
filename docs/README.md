@@ -1,5 +1,7 @@
 # DSH 插件开发文档
 
+- [配置参考与实现要点（开发者）](./configuration-reference.md)
+  - 最小 `cordis.patch.yml` 配置、`mcpServers` 插件形状、构建与 git hooks、实现要点与代码分布（从根 README 迁出）
 - [实现约束细节（分层，入口：architecture.md）](../AGENTS/architecture.md)
   - 由根 AGENTS.md 索引的 agent 操作手册（架构 / 协议 / 界面 / 权限 / 状态 / 宿主接线 / 路径 / 已退役方向）
 - [NTR 模式：把会话交给另一个 agent](./acp-mode.md)
