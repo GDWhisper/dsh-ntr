@@ -15,6 +15,7 @@ import { AgentRow } from '../../src/client/panel/agent-row.tsx'
 import { LoginPanel } from '../../src/client/login-panel.tsx'
 import type { AgentAuthenticateResult, AgentView, DetectedAgentInfo } from '../../src/protocol.ts'
 import { createPanelFixture, type PanelFixtureOptions } from '../panel-fixture.ts'
+import { byRole, findByRole, queryByRole } from './harness.ts'
 
 afterEach(cleanup)
 
@@ -56,8 +57,8 @@ const click = async (element: HTMLElement) => { await act(async () => { fireEven
  * `title` names the row; the tab itself is the same button for every agent.
  */
 const openLogin = async (title = 'Gemini CLI') => {
-  await click(screen.getByRole('button', { name: new RegExp(`管理 ${title}`) }))
-  await click(screen.getByRole('button', { name: '登录' }))
+  await click(byRole('button', new RegExp(`管理 ${title}`)))
+  await click(byRole('button', '登录'))
 }
 
 describe('the login panel carries the settings stylesheet with it', () => {
@@ -87,8 +88,8 @@ describe('settings-row login panel', () => {
     const fixture = await mount()
     // The header carries 管理 and ⋯ only — the login surface is not a row
     // action, and the row spends no line on a resting entry.
-    expect(screen.queryByRole('button', { name: /登录 Gemini CLI/ })).toBeNull()
-    expect(screen.getByRole('button', { name: /管理 Gemini CLI/ })).toBeTruthy()
+    expect(queryByRole('button', /登录 Gemini CLI/)).toBeNull()
+    expect(byRole('button', /管理 Gemini CLI/)).toBeTruthy()
     expect(screen.getByTitle('更多操作')).toBeTruthy()
     expect(screen.getByTitle('更多操作').closest('.dwa-row-actions')).toBeTruthy()
     // No login has completed and no prompt has answered, so the info line
@@ -98,9 +99,9 @@ describe('settings-row login panel', () => {
 
     // Opening the row is not the gesture either: the tab only exists once the
     // row is open, and nothing is read before it is entered.
-    await click(screen.getByRole('button', { name: /管理 Gemini CLI/ }))
+    await click(byRole('button', /管理 Gemini CLI/))
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(false)
-    const tab = screen.getByRole('button', { name: '登录' })
+    const tab = byRole('button', '登录')
     expect(tab.closest('.dwa-agent-body')).toBeTruthy()
     expect(tab.getAttribute('aria-pressed')).toBe('false')
     // 模型 · 连接 · 登录 · 原生会话 · 高级: the catch-all stays last.
@@ -119,8 +120,8 @@ describe('settings-row login panel', () => {
     expect(screen.getByText('登录凭据只保存在 agent 自己的配置中。')).toBeTruthy()
     // The tab is its own open/close: the panel has no 收起 of its own, and the
     // row header still names the agent this login belongs to.
-    expect(screen.queryByRole('button', { name: '收起' })).toBeNull()
-    expect(screen.getByRole('button', { name: /收起 Gemini CLI/ })).toBeTruthy()
+    expect(queryByRole('button', '收起')).toBeNull()
+    expect(byRole('button', /收起 Gemini CLI/)).toBeTruthy()
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(true)
   })
 
@@ -134,13 +135,13 @@ describe('settings-row login panel', () => {
     // Leaving and re-entering the tab is a new gesture: the host re-reads
     // (methods plus the agent's own status probe) instead of the browser
     // answering from its own copy.
-    await click(screen.getByRole('button', { name: '连接' }))
-    await click(screen.getByRole('button', { name: '登录' }))
+    await click(byRole('button', '连接'))
+    await click(byRole('button', '登录'))
     await waitFor(() => expect(probes()).toBe(2))
 
     // So is coming back to a row that was collapsed while the tab was showing.
-    await click(screen.getByRole('button', { name: /收起 Gemini CLI/ }))
-    await click(screen.getByRole('button', { name: /管理 Gemini CLI/ }))
+    await click(byRole('button', /收起 Gemini CLI/))
+    await click(byRole('button', /管理 Gemini CLI/))
     await waitFor(() => expect(probes()).toBe(3))
   })
 
@@ -148,14 +149,14 @@ describe('settings-row login panel', () => {
     let release!: () => void
     let gate = new Promise<void>(resolve => { release = resolve })
     await mount(CONFIGURED, { agentAuthMethodsGate: () => gate })
-    await click(screen.getByRole('button', { name: /管理 Gemini CLI/ }))
-    await click(screen.getByRole('button', { name: '登录' }))
+    await click(byRole('button', /管理 Gemini CLI/))
+    await click(byRole('button', '登录'))
 
     // First entry: nothing is listed yet, and the spinner sits at the right
     // end of the tab row — never in the tab's content. It is a native
     // indeterminate <progress> (no value), so assistive tech reads the busy
     // state from the element itself.
-    const status = await screen.findByRole('progressbar', { name: '正在读取登录方式…' })
+    const status = await findByRole('progressbar', '正在读取登录方式…')
     expect(status.closest('.dwa-detail-tabs')).toBeTruthy()
     expect(status.closest('.dwa-login-strip')).toBeNull()
     expect(status.hasAttribute('value')).toBe(false)
@@ -167,9 +168,9 @@ describe('settings-row login panel', () => {
     // Re-entry with the list already there (the reported jitter): the list
     // stays exactly where it was, and the spinner is in the tab row again.
     gate = new Promise<void>(resolve => { release = resolve })
-    await click(screen.getByRole('button', { name: '连接' }))
-    await click(screen.getByRole('button', { name: '登录' }))
-    const again = await screen.findByRole('progressbar', { name: '正在读取登录方式…' })
+    await click(byRole('button', '连接'))
+    await click(byRole('button', '登录'))
+    const again = await findByRole('progressbar', '正在读取登录方式…')
     expect(again.closest('.dwa-detail-tabs')).toBeTruthy()
     expect(screen.getByText('gemini --acp --login')).toBeTruthy()
     expect(document.querySelector('.dwa-login-strip')?.textContent).not.toContain('正在读取登录方式')
@@ -184,15 +185,15 @@ describe('settings-row login panel', () => {
     let releaseSecond!: () => void
     let gate = new Promise<void>(resolve => { releaseFirst = resolve })
     const fixture = await mount(CONFIGURED, { agentAuthMethodsGate: () => gate })
-    await click(screen.getByRole('button', { name: /管理 Gemini CLI/ }))
-    await click(screen.getByRole('button', { name: '登录' }))
+    await click(byRole('button', /管理 Gemini CLI/))
+    await click(byRole('button', '登录'))
     const probes = () => fixture.calls.filter(call => call.endpoint === 'agent/auth-methods').length
     expect(probes()).toBe(1)
 
     // Leaving and re-entering while the first read is still out: never two
     // reads at once, and the second entry is not forgotten.
-    await click(screen.getByRole('button', { name: '连接' }))
-    await click(screen.getByRole('button', { name: '登录' }))
+    await click(byRole('button', '连接'))
+    await click(byRole('button', '登录'))
     expect(probes()).toBe(1)
 
     // The queued read only starts once the first one has settled.
@@ -210,19 +211,19 @@ describe('settings-row login panel', () => {
     const fixture = await mount(CONFIGURED, { agentAuthenticateGate: gate })
     await openLogin()
     await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
-    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
-    await waitFor(() => expect(screen.getByRole('button', { name: /正在等待终端窗口…/ })).toBeTruthy())
+    await click(byRole('button', /在终端中运行登录/))
+    await waitFor(() => expect(byRole('button', /正在等待终端窗口…/)).toBeTruthy())
 
     // The tab is display-toggled, not unmounted: leaving it (or collapsing the
     // row) must not throw away the wait the host is still holding open.
-    await click(screen.getByRole('button', { name: '连接' }))
-    await click(screen.getByRole('button', { name: /收起 Gemini CLI/ }))
-    await click(screen.getByRole('button', { name: /管理 Gemini CLI/ }))
-    await click(screen.getByRole('button', { name: '登录' }))
-    expect(screen.getByRole('button', { name: /正在等待终端窗口…/ })).toBeTruthy()
+    await click(byRole('button', '连接'))
+    await click(byRole('button', /收起 Gemini CLI/))
+    await click(byRole('button', /管理 Gemini CLI/))
+    await click(byRole('button', '登录'))
+    expect(byRole('button', /正在等待终端窗口…/)).toBeTruthy()
 
     await act(async () => { release() })
-    await waitFor(() => expect(screen.getByRole('button', { name: /在终端中运行登录/ })).toBeTruthy())
+    await waitFor(() => expect(byRole('button', /在终端中运行登录/)).toBeTruthy())
     expect(fixture.calls.some(call => call.endpoint === 'agent/authenticate')).toBe(true)
   })
 
@@ -241,9 +242,9 @@ describe('settings-row login panel', () => {
 
     // Collapse the row, then the agent enters the error state: the row opens
     // itself, which is not the user entering the login surface.
-    await click(screen.getByRole('button', { name: /收起 Gemini CLI/ }))
+    await click(byRole('button', /收起 Gemini CLI/))
     rerender(element(running === undefined ? undefined : { ...running, state: 'error' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: /收起 Gemini CLI/ })).toBeTruthy())
+    await waitFor(() => expect(byRole('button', /收起 Gemini CLI/)).toBeTruthy())
     expect(probes()).toBe(1)
   })
 
@@ -262,18 +263,18 @@ describe('settings-row login panel', () => {
       isDefault: false, synthesized: false, active: true,
     }))
     // The error row is open by itself; entering the login tab probes as usual.
-    await click(screen.getByRole('button', { name: '登录' }))
+    await click(byRole('button', '登录'))
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    await click(screen.getByRole('button', { name: '测试' }))
+    await click(byRole('button', '测试'))
     await waitFor(() => expect(screen.getByText('连接「gemini」超时')).toBeTruthy())
-    expect(screen.getByRole('button', { name: '连接' }).getAttribute('aria-pressed')).toBe('true')
+    expect(byRole('button', '连接').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('shows the exact terminal command and runs it only from the window button', async () => {
     const fixture = await mount()
     await openLogin()
     await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
-    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await click(byRole('button', /在终端中运行登录/))
     await waitFor(() => {
       const call = fixture.calls.find(entry => entry.endpoint === 'agent/authenticate')
       expect(call?.payload).toMatchObject({ agentId: 'gemini', methodId: 'terminal-login', command: 'gemini --acp --login' })
@@ -285,7 +286,7 @@ describe('settings-row login panel', () => {
     await openLogin()
     await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
     // A button that could only fail is worse than the instruction it replaces.
-    expect(screen.queryByRole('button', { name: /在终端中运行登录/ })).toBeNull()
+    expect(queryByRole('button', /在终端中运行登录/)).toBeNull()
     expect(screen.getByText(/这台机器不能自动打开终端窗口/)).toBeTruthy()
 
     cleanup()
@@ -294,7 +295,7 @@ describe('settings-row login panel', () => {
     await mount(CONFIGURED, { authTerminalWindow: null })
     await openLogin()
     await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
-    expect(screen.getByRole('button', { name: /在终端中运行登录/ })).toBeTruthy()
+    expect(byRole('button', /在终端中运行登录/)).toBeTruthy()
   })
 
   it('says the window is open while the login runs, and stops saying it afterwards', async () => {
@@ -303,15 +304,15 @@ describe('settings-row login panel', () => {
     await mount(CONFIGURED, { agentAuthenticateGate: gate })
     await openLogin()
     await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
-    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
-    await waitFor(() => expect(screen.getByRole('button', { name: /正在等待终端窗口…/ })).toBeTruthy())
+    await click(byRole('button', /在终端中运行登录/))
+    await waitFor(() => expect(byRole('button', /正在等待终端窗口…/)).toBeTruthy())
     expect(screen.getByText(/已打开终端窗口，请在该窗口里完成登录/)).toBeTruthy()
     // One login at a time: the other method's button is out of reach while
     // this one waits on a window. The label is the agent's own name, never a
     // sentence of ours with an English method spliced into it.
-    expect((screen.getByRole('button', { name: 'OAuth' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((byRole('button', 'OAuth') as HTMLButtonElement).disabled).toBe(true)
     await act(async () => { release() })
-    await waitFor(() => expect(screen.getByRole('button', { name: /在终端中运行登录/ })).toBeTruthy())
+    await waitFor(() => expect(byRole('button', /在终端中运行登录/)).toBeTruthy())
   })
 
   it('writes its own sentence for each classified failure, and leaves an unclassified one to the host', async () => {
@@ -327,7 +328,7 @@ describe('settings-row login panel', () => {
       await mount(CONFIGURED, { agentAuthenticate: answer })
       await openLogin()
       await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-      await click(screen.getByRole('button', { name: button }))
+      await click(byRole('button', button))
       await waitFor(() => expect(screen.getByText(text)).toBeTruthy())
     }
   })
@@ -338,7 +339,7 @@ describe('settings-row login panel', () => {
     })
     await openLogin()
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await click(byRole('button', /在终端中运行登录/))
     await waitFor(() => expect(screen.getByText(/登录命令已变化，请重新打开登录面板/)).toBeTruthy())
 
     cleanup()
@@ -347,7 +348,7 @@ describe('settings-row login panel', () => {
     await mount(CONFIGURED, { agentAuthenticateError: { code: 'bad_payload', message: 'acp: command exceeds 4096 chars' } })
     await openLogin()
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await click(byRole('button', /在终端中运行登录/))
     await waitFor(() => expect(screen.getByText('acp: command exceeds 4096 chars')).toBeTruthy())
   })
 
@@ -355,8 +356,8 @@ describe('settings-row login panel', () => {
     await mount()
     await openLogin()
     await waitFor(() => expect(screen.getByText(/FAKE_API_KEY/)).toBeTruthy())
-    expect(screen.queryByRole('button', { name: 'API key' })).toBeNull()
-    expect(screen.getByRole('button', { name: /复制变量名/ })).toBeTruthy()
+    expect(queryByRole('button', 'API key')).toBeNull()
+    expect(byRole('button', /复制变量名/)).toBeTruthy()
     // The variable NAME is inline code; the key itself never appears.
     expect(screen.getByText('FAKE_API_KEY', { selector: 'code.dwa-login-env' })).toBeTruthy()
   })
@@ -365,7 +366,7 @@ describe('settings-row login panel', () => {
     await mount()
     await openLogin()
     await waitFor(() => expect(screen.getByText('gemini --acp --login')).toBeTruthy())
-    const copyButton = screen.getByRole('button', { name: '复制命令' })
+    const copyButton = byRole('button', '复制命令')
     // jsdom has neither `navigator.clipboard` nor `document.execCommand`, so
     // the fallback path runs and reports the refusal — the old panel claimed
     // 已复制 here and the user pasted nothing.
@@ -405,7 +406,7 @@ describe('settings-row login panel', () => {
     })
     await openLogin()
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    await click(screen.getByRole('button', { name: 'OAuth' }))
+    await click(byRole('button', 'OAuth'))
     // The host classified the cause; the panel writes the sentence and keeps
     // the agent's own words after it.
     await waitFor(() => expect(screen.getByText(/agent 拒绝了这次登录：acp: login refused/)).toBeTruthy())
@@ -426,7 +427,7 @@ describe('settings-row login panel', () => {
     })
     await openLogin()
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await click(byRole('button', /在终端中运行登录/))
     await waitFor(() => expect(screen.getByText(/登录窗口已关闭，登录没有完成/)).toBeTruthy())
     const badge = await screen.findByText('已登录')
     expect(badge.closest('.dwa-agent-meta')).toBeTruthy()
@@ -439,7 +440,7 @@ describe('settings-row login panel', () => {
     const fixture = await mount(unconfigured)
     // The creation card opens itself, so the tab bar is on screen: it simply
     // has no 登录 tab.
-    expect(screen.queryByRole('button', { name: '登录' })).toBeNull()
+    expect(queryByRole('button', '登录')).toBeNull()
     expect(fixture.calls.some(call => call.endpoint === 'agent/auth-methods')).toBe(false)
   })
 
@@ -456,7 +457,7 @@ describe('settings-row login panel', () => {
     render(createElement(AcpSettingsSection, { acp: fixture.store }))
     await openLogin()
     await waitFor(() => expect(screen.getByText(/--login/)).toBeTruthy())
-    await click(screen.getByRole('button', { name: /在终端中运行登录/ }))
+    await click(byRole('button', /在终端中运行登录/))
     await waitFor(() => {
       const info = fixture.store.getSnapshot().detectedAgents.find(entry => entry.id === 'gemini')
       expect(info?.currentConfig?.lastAuthAt).toBeTypeOf('number')
@@ -469,10 +470,10 @@ describe('settings-row login panel', () => {
     // Still clean: no save warning, no dirty save button enabled by the login.
     expect(screen.queryByText(/与当前会话相关的保存会中断/)).toBeNull()
     // An unrelated edit (title) + save must carry the date through.
-    await click(screen.getByRole('button', { name: '连接' }))
-    const titleBox = screen.getByRole('textbox', { name: '显示名' }) as HTMLInputElement
+    await click(byRole('button', '连接'))
+    const titleBox = byRole('textbox', '显示名') as HTMLInputElement
     await act(async () => { fireEvent.change(titleBox, { target: { value: 'Gemini Renamed' } }) })
-    const saveButton = await screen.findByRole('button', { name: /保存/ })
+    const saveButton = await findByRole('button', /保存/)
     await click(saveButton)
     await waitFor(() => {
       const save = fixture.calls.find(entry => entry.endpoint === 'agent/save')
@@ -529,21 +530,21 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     expect(select.value).toBe('cn')
 
     // The chosen release's method and the UNCLASSIFIED one stay flat…
-    expect(screen.getByRole('button', { name: '使用微信登录' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '使用 iOA 登录' })).toBeTruthy()
+    expect(byRole('button', '使用微信登录')).toBeTruthy()
+    expect(byRole('button', '使用 iOA 登录')).toBeTruthy()
     expect(screen.getByText('使用微信账号登录')).toBeTruthy()
     // The agent's own English sentence is protocol data, not the UI label.
     expect(screen.queryByText('Login with WeChat')).toBeNull()
     expect(screen.getByText('自建部署')).toBeTruthy()
     // …while the international one is folded, not gone.
     expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
-    const fold = screen.getByRole('button', { name: '其他版本（国际版）' })
+    const fold = byRole('button', '其他版本（国际版）')
     expect(fold.getAttribute('aria-expanded')).toBe('false')
     expect(screen.getByText(/这些是另一个版本的登录方式/)).toBeTruthy()
 
     await click(fold)
     expect(fold.getAttribute('aria-expanded')).toBe('true')
-    await click(screen.getByRole('button', { name: '使用 Google / GitHub 登录' }))
+    await click(byRole('button', '使用 Google / GitHub 登录'))
     await waitFor(() => {
       const call = fixture.calls.find(entry => entry.endpoint === 'agent/authenticate')
       expect(call?.payload).toMatchObject({ agentId: 'gemini', methodId: 'external' })
@@ -561,8 +562,8 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     })
     // The grouping follows the new answer: the international method is flat now
     // and the mainland one is folded.
-    await waitFor(() => expect(screen.getByRole('button', { name: '使用 Google / GitHub 登录' })).toBeTruthy())
-    expect(screen.getByRole('button', { name: '其他版本（国内版）' })).toBeTruthy()
+    await waitFor(() => expect(byRole('button', '使用 Google / GitHub 登录')).toBeTruthy())
+    expect(byRole('button', '其他版本（国内版）')).toBeTruthy()
     expect(screen.queryByText('国内版（微信）')).toBeNull()
   })
 
@@ -579,12 +580,12 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     expect(select.value).toBe('')
     expect(select.selectedOptions[0]?.textContent).toBe('跟随（国内版）')
     // The detected release groups exactly like a stored preference…
-    expect(screen.getByRole('button', { name: '使用微信登录' })).toBeTruthy()
+    expect(byRole('button', '使用微信登录')).toBeTruthy()
     expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
-    expect(screen.getByRole('button', { name: '其他版本（国际版）' })).toBeTruthy()
+    expect(byRole('button', '其他版本（国际版）')).toBeTruthy()
     // …and the fold stays runnable, without writing a preference.
-    await click(screen.getByRole('button', { name: '其他版本（国际版）' }))
-    await click(screen.getByRole('button', { name: '使用 Google / GitHub 登录' }))
+    await click(byRole('button', '其他版本（国际版）'))
+    await click(byRole('button', '使用 Google / GitHub 登录'))
     await waitFor(() => {
       const call = fixture.calls.find(entry => entry.endpoint === 'agent/authenticate')
       expect(call?.payload).toMatchObject({ agentId: 'gemini', methodId: 'external' })
@@ -600,7 +601,7 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     expect((screen.getByLabelText('版本') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('跟随')
     // No evidence must never be read as one release: every method stays flat.
     expect(screen.getByText('国际版（Google / GitHub）')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /其他版本/ })).toBeNull()
+    expect(queryByRole('button', /其他版本/)).toBeNull()
   })
 
   it('a stored preference wins over the detected release', async () => {
@@ -610,7 +611,7 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     expect((screen.getByLabelText('版本') as HTMLSelectElement).value).toBe('intl')
     // The user's explicit choice is what the panel shows; the detected
     // mainland release folds away.
-    expect(screen.getByRole('button', { name: '其他版本（国内版）' })).toBeTruthy()
+    expect(byRole('button', '其他版本（国内版）')).toBeTruthy()
     expect(screen.queryByText('国内版（微信）')).toBeNull()
   })
 
@@ -625,7 +626,7 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     await waitFor(() => expect(screen.getByText('国内版（微信）')).toBeTruthy())
     expect((screen.getByLabelText('版本') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('版本') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('跟随（国内版）')
-    expect(screen.getByRole('button', { name: '其他版本（国际版）' })).toBeTruthy()
+    expect(byRole('button', '其他版本（国际版）')).toBeTruthy()
     expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
   })
 
@@ -651,12 +652,12 @@ describe('the login panel groups methods by the agent\'s service release', () =>
       })
     }
     render(createElement(Card))
-    await click(screen.getByRole('button', { name: '登录 Gemini CLI' }))
+    await click(byRole('button', '登录 Gemini CLI'))
     await waitFor(() => expect(screen.getByText('国内版（微信）')).toBeTruthy())
     // A card after an auth refusal answers "log me in", not "configure this
     // agent": it groups, but keeps the version control in Settings only.
     expect(screen.queryByLabelText('版本')).toBeNull()
-    expect(screen.getByRole('button', { name: '其他版本（国际版）' })).toBeTruthy()
+    expect(byRole('button', '其他版本（国际版）')).toBeTruthy()
     expect(screen.queryByText('国际版（Google / GitHub）')).toBeNull()
   })
 
@@ -673,8 +674,8 @@ describe('the login panel groups methods by the agent\'s service release', () =>
     // description, and the name again as the button. The old panel glued it
     // into a Chinese sentence ("使用Login with WeChat登录"), which is neither
     // language; our chrome must stay monolingual instead.
-    expect(screen.getByRole('button', { name: 'Login with WeChat' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /使用Login with WeChat登录/ })).toBeNull()
+    expect(byRole('button', 'Login with WeChat')).toBeTruthy()
+    expect(queryByRole('button', /使用Login with WeChat登录/)).toBeNull()
     expect(screen.queryByText('国内版（微信）')).toBeNull()
   })
 })
@@ -718,13 +719,13 @@ describe('a measured program\'s methods read in the panel\'s own words', () => {
     await openLogin('Antigravity CLI')
     await waitFor(() => expect(screen.getByText('Google 账号')).toBeTruthy())
     expect(screen.getByText('使用你的 Google 账号登录')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '使用 Google 登录' })).toBeTruthy()
+    expect(byRole('button', '使用 Google 登录')).toBeTruthy()
     // The api-key row explains itself and still gets no button at all.
     expect(screen.getByText('Gemini API 密钥')).toBeTruthy()
     expect(screen.getByText(/使用 API 密钥/)).toBeTruthy()
     // The terminal row runs the CONFIGURED invocation plus its own args.
     expect(screen.getByText('agy acp --dangerously-skip-permissions --login', { selector: '.dwa-login-command-text' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '在终端中运行登录' })).toBeTruthy()
+    expect(byRole('button', '在终端中运行登录')).toBeTruthy()
     // None of the vendor's English sentences survive into the row.
     expect(screen.queryByText(/Log in with Google/)).toBeNull()
     expect(screen.queryByText(/Log in from the terminal/)).toBeNull()

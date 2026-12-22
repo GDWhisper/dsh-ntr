@@ -4,25 +4,25 @@ import { act, cleanup, fireEvent, isInaccessible, render, screen, waitFor, withi
 import { afterEach, describe, expect, it } from 'vitest'
 import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import { createPanelFixture } from '../panel-fixture.ts'
-import { category, click, detail, expectHiddenButMounted, mountPanel, payloads, permission, textbox } from './harness.ts'
+import { byRole, category, click, detail, expectHiddenButMounted, findByRole, mountPanel, payloads, permission, queryByRole, textbox } from './harness.ts'
 
 afterEach(cleanup)
 
 describe('AcpSettingsSection navigation', () => {
   it('starts with collapsed agents, no creation form, and no model cache read or probe', async () => {
     const fixture = await mountPanel()
-    const nav = screen.getByRole('navigation', { name: 'NTR 设置分类' })
+    const nav = byRole('navigation', 'NTR 设置分类')
     expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '审批时限', '进程管理', '对话外观', '日志'])
-    expect(within(nav).getByRole('button', { name: '智能体', pressed: true })).toBeDefined()
-    expect(screen.getByRole('region', { name: '已接入的智能体' })).toBeDefined()
-    expect(screen.getByRole('button', { name: '管理 CodeBuddy', expanded: false })).toBeDefined()
-    expect(screen.getByRole('button', { name: '管理 pi', expanded: false })).toBeDefined()
-    expect(screen.queryByRole('navigation', { name: 'CodeBuddy 配置' })).toBeNull()
+    expect(byRole('button', '智能体', nav, { where: element => element.getAttribute('aria-pressed') === 'true' })).toBeDefined()
+    expect(byRole('region', '已接入的智能体')).toBeDefined()
+    expect(byRole('button', '管理 CodeBuddy', document.body, { where: element => element.getAttribute('aria-expanded') === 'false' })).toBeDefined()
+    expect(byRole('button', '管理 pi', document.body, { where: element => element.getAttribute('aria-expanded') === 'false' })).toBeDefined()
+    expect(queryByRole('navigation', 'CodeBuddy 配置')).toBeNull()
     expect(screen.queryByRole('textbox')).toBeNull()
     // Query the hidden add page explicitly: hidden inputs would still count.
     expect(within(screen.getByLabelText('添加智能体')).queryByRole('textbox', { hidden: true })).toBeNull()
-    expect(screen.queryByRole('heading', { name: '审批时限' })).toBeNull()
-    expect(screen.queryByRole('heading', { name: '对话外观' })).toBeNull()
+    expect(queryByRole('heading', '审批时限')).toBeNull()
+    expect(queryByRole('heading', '对话外观')).toBeNull()
     expect(payloads(fixture, 'agent/cached-models')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
   })
@@ -46,16 +46,16 @@ describe('AcpSettingsSection navigation', () => {
 
   it('opens the update card from the version badge when up to date', async () => {
     await mountPanel()
-    await click(await screen.findByRole('button', { name: 'v0.2.1' }))
+    await click(await findByRole('button', 'v0.2.1'))
     expect(screen.getByText('已是最新版本。')).toBeDefined()
-    expect(screen.getByRole('button', { name: '重新检查' })).toBeDefined()
+    expect(byRole('button', '重新检查')).toBeDefined()
   })
 
   it('opens the update card from the version badge after a failed check', async () => {
     await mountPanel({
       pluginUpdate: { status: 'failed', current: '0.2.1', latest: '9.9.9', message: 'registry timeout' },
     })
-    await click(await screen.findByRole('button', { name: 'v0.2.1' }))
+    await click(await findByRole('button', 'v0.2.1'))
     expect(screen.getByText('更新失败。')).toBeDefined()
     expect(screen.getByText('registry timeout')).toBeDefined()
   })
@@ -67,14 +67,14 @@ describe('AcpSettingsSection navigation', () => {
         publishedAt: '2026-10-28T00:00:00.000Z',
       },
     })
-    const badge = await screen.findByRole('button', { name: '可更新 v9.9.9' })
+    const badge = await findByRole('button', '可更新 v9.9.9')
     expect(badge.className).toContain('dwa-update-badge')
     await click(badge)
     expect(screen.getByText('最新 v9.9.9')).toBeDefined()
     expect(screen.getByText('当前 v0.2.1')).toBeDefined()
     expect(screen.getByText(/更新会卸载并重装插件/)).toBeDefined()
 
-    await click(screen.getByRole('button', { name: '更新' }))
+    await click(byRole('button', '更新'))
     await waitFor(() => expect(payloads(fixture, 'plugin/update-apply')).toEqual([{ version: '9.9.9' }]))
     await waitFor(() => expect(screen.getByText(/重启 DSH 后生效/)).toBeDefined())
     expect(screen.getByText('待重启 v9.9.9')).toBeDefined()
@@ -84,9 +84,9 @@ describe('AcpSettingsSection navigation', () => {
     await mountPanel({
       pluginUpdate: { status: 'applying', current: '0.2.1', installed: '0.2.1', latest: '9.9.9' },
     })
-    await click(await screen.findByRole('button', { name: '更新中…' }))
+    await click(await findByRole('button', '更新中…'))
     expect(screen.getByText('当前 v0.2.1')).toBeDefined()
-    expect(screen.getByRole('button', { name: '正在更新…' })).toBeDefined()
+    expect(byRole('button', '正在更新…')).toBeDefined()
   })
 
   it('hides the update entry on a host without the update endpoints', async () => {
@@ -112,8 +112,8 @@ describe('AcpSettingsSection navigation', () => {
       pluginUpdate: { status: 'available', current: '0.2.1', installed: '0.2.1', latest: '9.9.9' },
       pluginUpdateApplyError: 'socket hang up',
     })
-    await click(await screen.findByRole('button', { name: '可更新 v9.9.9' }))
-    await click(screen.getByRole('button', { name: '更新' }))
+    await click(await findByRole('button', '可更新 v9.9.9'))
+    await click(byRole('button', '更新'))
     await waitFor(() => expect(screen.getByText('更新可能已完成，请刷新页面确认当前版本。')).toBeDefined())
     expect(screen.queryByText(/磁盘已是/)).toBeNull()
     // The disk version is unknown: no restart badge may invent one.
@@ -124,7 +124,7 @@ describe('AcpSettingsSection navigation', () => {
   it('keeps the version badge as the only update entry without a known disk version', async () => {
     await mountPanel({ pluginUpdate: { status: 'restart-required', current: '0.2.1', latest: '9.9.9' } })
     await waitFor(() => expect(document.querySelector('.dwa-update-badge')).toBeNull())
-    await click(await screen.findByRole('button', { name: 'v0.2.1' }))
+    await click(await findByRole('button', 'v0.2.1'))
     expect(screen.getByText('更新可能已完成，请刷新页面确认当前版本。')).toBeDefined()
     expect(screen.queryByText(/磁盘已是/)).toBeNull()
   })
@@ -135,15 +135,15 @@ describe('AcpSettingsSection navigation', () => {
       await fixture.applyEvent({ type: 'agent/notice', agentId: 'pi', level: 'info', text: 'one' })
       await fixture.applyEvent({ type: 'agent/notice', agentId: 'pi', level: 'error', text: 'two' })
     })
-    const nav = screen.getByRole('navigation', { name: 'NTR 设置分类' })
-    const logsButton = within(nav).getByRole('button', { name: '日志' })
+    const nav = byRole('navigation', 'NTR 设置分类')
+    const logsButton = byRole('button', '日志', nav)
     // The dot is decoration only: the tab's name stays exactly 日志.
     expect(logsButton.textContent).toBe('日志')
     expect(logsButton.querySelector('.dwa-log-dot')?.getAttribute('aria-hidden')).toBe('true')
 
     await click(logsButton)
-    const region = screen.getByRole('region', { name: '运行日志' })
-    expect(within(nav).getByRole('button', { name: '日志' }).querySelector('.dwa-log-dot')).toBeNull()
+    const region = byRole('region', '运行日志')
+    expect(byRole('button', '日志', nav).querySelector('.dwa-log-dot')).toBeNull()
     expect(within(region).queryByText('暂无运行日志。')).toBeNull()
     const rows = within(region).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
@@ -152,26 +152,26 @@ describe('AcpSettingsSection navigation', () => {
     expect(rows[0].querySelector('.dwa-log-level.is-error')?.textContent).toBe('错误')
     expect(rows[1].querySelector('.dwa-log-level.is-info')?.textContent).toBe('信息')
 
-    await click(within(region).getByRole('button', { name: '清空' }))
+    await click(byRole('button', '清空', region))
     expect(within(region).getByText('暂无运行日志。')).toBeDefined()
   })
 
   it('shows only the chosen category and keeps the other pages mounted', async () => {
     const fixture = await mountPanel()
-    const agents = screen.getByRole('region', { name: '已接入的智能体' })
+    const agents = byRole('region', '已接入的智能体')
     await category('审批时限')
-    const approvals = screen.getByRole('heading', { name: '审批时限' })
+    const approvals = byRole('heading', '审批时限')
     expectHiddenButMounted(agents)
-    expect(screen.queryByRole('button', { name: '管理 CodeBuddy' })).toBeNull()
-    expect(screen.queryByRole('heading', { name: '对话外观' })).toBeNull()
+    expect(queryByRole('button', '管理 CodeBuddy')).toBeNull()
+    expect(queryByRole('heading', '对话外观')).toBeNull()
 
     await category('对话外观')
-    const appearance = screen.getByRole('region', { name: '对话外观' })
+    const appearance = byRole('region', '对话外观')
     expectHiddenButMounted(approvals)
-    expect(screen.getByRole('button', { name: '呼吸' })).toBeDefined()
+    expect(byRole('button', '呼吸')).toBeDefined()
     await category('智能体')
     expectHiddenButMounted(appearance)
-    expect(screen.getByRole('region', { name: '已接入的智能体' })).toBe(agents)
+    expect(byRole('region', '已接入的智能体')).toBe(agents)
     expect(payloads(fixture, 'agent/cached-models')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
   })
@@ -179,14 +179,14 @@ describe('AcpSettingsSection navigation', () => {
   it('offers the idle-release window on the Processes tab and writes the picked rung', async () => {
     const fixture = await mountPanel()
     await category('进程管理')
-    expect(screen.getByRole('heading', { name: '空闲释放' })).toBeDefined()
+    expect(byRole('heading', '空闲释放')).toBeDefined()
     // The readout names the window in force (30 minutes by default). The tick
     // labels repeat it, so the readout is read from the value block.
     expect(screen.getByText('30 分钟', { selector: '.dwa-deadline-value' })).toBeDefined()
     // Every other rung is labeled; 30 minutes is the middle of the 13 rungs.
     expect(screen.getAllByText('30 分钟', { selector: '.dwa-deadline-ticks span' }).map(el => el.style.left)).toContain('50%')
 
-    const slider = screen.getByRole('slider', { name: '释放窗口' }) as HTMLInputElement
+    const slider = byRole('slider', '释放窗口') as HTMLInputElement
     // The ladder is 1 minute, then 5-minute steps: index 3 is 15 minutes.
     fireEvent.change(slider, { target: { value: '3' } })
     await waitFor(() => { expect(payloads(fixture, 'ui/idle-release-set')).toHaveLength(1) })
@@ -198,8 +198,8 @@ describe('AcpSettingsSection navigation', () => {
       idleRelease: { idleTimeoutMs: 1_800_000, defaultIdleTimeoutMs: 1_800_000 },
     })
     await category('进程管理')
-    expect(screen.queryByRole('button', { name: '恢复默认值' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '恢复配置文件的值' })).toBeNull()
+    expect(queryByRole('button', '恢复默认值')).toBeNull()
+    expect(queryByRole('button', '恢复配置文件的值')).toBeNull()
   })
 
   it('names the config file window when the user outranks it', async () => {
@@ -213,14 +213,14 @@ describe('AcpSettingsSection navigation', () => {
       },
     })
     await category('进程管理')
-    expect(screen.getByRole('button', { name: '恢复配置文件的值' })).toBeDefined()
+    expect(byRole('button', '恢复配置文件的值')).toBeDefined()
     // The fact being overridden is visible, in warning ink.
     expect(screen.getByText(/配置文件（cordis.patch.yml）设为 30 分钟/)).toBeDefined()
   })
 
   it('hides the Processes tab on a host without the idle-release RPC', async () => {
     const fixture = await mountPanel({ idleRelease: null })
-    expect(screen.queryByRole('button', { name: '进程管理' })).toBeNull()
+    expect(queryByRole('button', '进程管理')).toBeNull()
   })
 
   it('lets a per-agent override pin one agent while the global window governs the rest', async () => {
@@ -230,7 +230,7 @@ describe('AcpSettingsSection navigation', () => {
         cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'], idleTimeoutMs: 900_000,
       }],
     })
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('高级')
     // The agent's OWN override is shown, not the host's resolved window.
     expect((textbox('空闲释放覆盖（毫秒）') as HTMLInputElement).value).toBe('900000')
@@ -244,7 +244,7 @@ describe('AcpSettingsSection navigation', () => {
       }],
     })
     // The agent form is already open on the override: the clear must reach it.
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('高级')
     expect(textbox('空闲释放覆盖（毫秒）').value).toBe('1800000')
 
@@ -252,13 +252,13 @@ describe('AcpSettingsSection navigation', () => {
     // Equal to the slider's 30 minutes and still listed: it does not FOLLOW
     // the slider, so the next move would leave it behind.
     expect(screen.getByText(/1 个智能体使用自己的释放窗口，不跟随此处设置。/)).toBeDefined()
-    expect(screen.getByRole('heading', { name: '自带释放窗口的智能体' })).toBeDefined()
+    expect(byRole('heading', '自带释放窗口的智能体')).toBeDefined()
     expect(screen.getAllByText('30 分钟', { selector: '.dwa-skills-agents .dwa-deadline-value' })).toHaveLength(1)
-    await click(screen.getByRole('button', { name: '让 CodeBuddy 跟随此处设置' }))
+    await click(byRole('button', '让 CodeBuddy 跟随此处设置'))
     expect(payloads(fixture, 'agent/clear-idle-timeout')).toEqual([{ agentId: 'codebuddy' }])
     // A lightweight write, never the save that closes the agent's live sessions.
     expect(payloads(fixture, 'agent/save')).toEqual([])
-    await waitFor(() => { expect(screen.queryByRole('heading', { name: '自带释放窗口的智能体' })).toBeNull() })
+    await waitFor(() => { expect(queryByRole('heading', '自带释放窗口的智能体')).toBeNull() })
     expect(screen.queryByText(/使用自己的释放窗口/)).toBeNull()
 
     // The open form follows the host, so a later full save cannot freeze the
@@ -285,19 +285,19 @@ describe('AcpSettingsSection navigation', () => {
     await mountPanel()
     await category('进程管理')
     expect(screen.queryByText(/使用自己的释放窗口/)).toBeNull()
-    expect(screen.queryByRole('heading', { name: '自带释放窗口的智能体' })).toBeNull()
+    expect(queryByRole('heading', '自带释放窗口的智能体')).toBeNull()
   })
 
   it('reads the cache only for an expanded, active model page; navigation never probes', async () => {
     // An empty cache keeps duplicate reads observable.
     const fixture = await mountPanel({ catalogs: { codebuddy: null } })
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
-    expect(within(screen.getByRole('navigation', { name: 'CodeBuddy 配置' })).getAllByRole('button').map(button => button.textContent))
+    await click(byRole('button', '管理 CodeBuddy'))
+    expect(within(byRole('navigation', 'CodeBuddy 配置')).getAllByRole('button').map(button => button.textContent))
       .toEqual(['模型', '连接', '登录', '原生会话', '高级'])
     expect(payloads(fixture, 'agent/cached-models')).toEqual([{ agentId: 'codebuddy' }])
     await detail('连接')
-    await click(screen.getByRole('button', { name: '收起 CodeBuddy' }))
-    await click(screen.getByRole('button', { name: '管理 CodeBuddy' }))
+    await click(byRole('button', '收起 CodeBuddy'))
+    await click(byRole('button', '管理 CodeBuddy'))
     await detail('高级')
     await category('对话外观')
     await category('智能体')
@@ -319,27 +319,27 @@ describe('AcpSettingsSection navigation', () => {
     const fixture = createPanelFixture({ agents: [], initialResyncGate })
     render(createElement(AcpSettingsSection, { acp: fixture.store }))
     expect(screen.getByRole('status').textContent).toBe('正在读取智能体…')
-    expect(screen.queryByRole('heading', { name: '接入第一个智能体' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '添加智能体' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '审批时限' })).toBeNull()
+    expect(queryByRole('heading', '接入第一个智能体')).toBeNull()
+    expect(queryByRole('button', '添加智能体')).toBeNull()
+    expect(queryByRole('button', '审批时限')).toBeNull()
 
     await act(async () => { release(); await fixture.ready })
     expect(screen.queryByText('正在读取智能体…')).toBeNull()
-    expect(screen.getByRole('heading', { name: '接入第一个智能体' })).toBeDefined()
-    expect(screen.getByRole('button', { name: '添加智能体' })).toBeDefined()
-    expect(screen.getByRole('button', { name: '审批时限' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: /^管理 / })).toBeNull()
+    expect(byRole('heading', '接入第一个智能体')).toBeDefined()
+    expect(byRole('button', '添加智能体')).toBeDefined()
+    expect(byRole('button', '审批时限')).toBeDefined()
+    expect(queryByRole('button', /^管理 /)).toBeNull()
     expect(payloads(fixture, 'agent/cached-models')).toEqual([])
     expect(payloads(fixture, 'agent/probe-models')).toEqual([])
   })
 
   it('omits the approval category on a host without its RPC, without losing permission answers', async () => {
     await mountPanel({ approvalDeadlines: null, permissions: [permission()] })
-    const nav = screen.getByRole('navigation', { name: 'NTR 设置分类' })
+    const nav = byRole('navigation', 'NTR 设置分类')
     expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '进程管理', '对话外观', '日志'])
-    expect(screen.queryByRole('slider', { name: '等待时长', hidden: true })).toBeNull()
+    expect(queryByRole('slider', '等待时长', document.body, { includeHidden: true })).toBeNull()
     await category('对话外观')
-    expect(screen.getByRole('button', { name: 'Always Allow' })).toBeDefined()
+    expect(byRole('button', 'Always Allow')).toBeDefined()
   })
 
   it('keeps normal preset provenance behind View diagnostics', async () => {
@@ -347,11 +347,11 @@ describe('AcpSettingsSection navigation', () => {
     const source = 'dsh-ntr/presets/acp/acp.patch.yml'
     expect(screen.queryByText(source)).toBeNull()
     expect(screen.queryByText('NTR 模式需要检查，当前可能无法开始对话。')).toBeNull()
-    await click(screen.getByRole('button', { name: '查看诊断' }))
-    expect(screen.getByRole('heading', { name: '连接诊断' })).toBeDefined()
+    await click(byRole('button', '查看诊断'))
+    expect(byRole('heading', '连接诊断')).toBeDefined()
     expect(isInaccessible(screen.getByText(source))).toBe(false)
     await category('对话外观')
-    expect(screen.queryByRole('heading', { name: '连接诊断' })).toBeNull()
+    expect(queryByRole('heading', '连接诊断')).toBeNull()
     // It may be unmounted or hidden; either way it must not leak into a normal page.
     const provenance = screen.queryByText(source)
     expect(provenance === null || isInaccessible(provenance)).toBe(true)
@@ -362,10 +362,10 @@ describe('AcpSettingsSection navigation', () => {
     for (const name of ['智能体', '审批时限', '对话外观']) {
       await category(name)
       expect(screen.getByRole('status').textContent).toContain('NTR 模式需要检查')
-      expect(within(screen.getByRole('status')).getByRole('button', { name: '查看诊断' })).toBeDefined()
+      expect(byRole('button', '查看诊断', screen.getByRole('status'))).toBeDefined()
       expect(screen.queryByText('broken/acp.patch.yml')).toBeNull()
     }
-    await click(within(screen.getByRole('status')).getByRole('button', { name: '查看诊断' }))
+    await click(byRole('button', '查看诊断', screen.getByRole('status')))
     expect(screen.getByText('宿主报告：preset composition failed')).toBeDefined()
   })
 })
