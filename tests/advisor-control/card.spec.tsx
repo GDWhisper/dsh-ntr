@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { AdvisorControl } from '../../src/client/advisor-control.tsx'
+import { ADVISOR_STYLE } from '../../src/client/advisor-style.ts'
 import { acpSettingsDialogIsOpen, acpSettingsDialogPage } from '../../src/client/acp-ui.tsx'
 import type { AcpAdvisorSessionState, AcpAdvisorSettings, AgentView } from '../../src/protocol.ts'
 import { makeStore } from '../store/harness.ts'
@@ -341,5 +342,45 @@ describe('AdvisorControl session settings card', () => {
     expect(screen.getByRole('button', { name: /^顾问/ }).getAttribute('data-advisor')).toBe('on')
     await act(async () => { await store.advisor.setSettings({ showNativeControl: false }) })
     expect(screen.queryByRole('button', { name: /^顾问/ })).toBeNull()
+  })
+
+  it('keeps an icon slot, explicit accessible state label, and compact container rules for narrow composers', async () => {
+    const { container, calls, unmount } = await mount({ session: session(), settings: ON_DEFAULT })
+    const trigger = triggerOf(container)
+    expect(trigger.getAttribute('data-dsh-adapt')).toBe('off')
+    expect(trigger.getAttribute('aria-label')).toBe('顾问 开')
+    expect(trigger.querySelector('.ntr-advisor-control-icon svg')).toBeTruthy()
+    expect(trigger.querySelector('.ntr-advisor-control-dot')).toBeTruthy()
+    expect(trigger.querySelector('.ntr-advisor-control-label')?.textContent).toBe('顾问')
+    expect(trigger.querySelector('.ntr-advisor-control-state')?.textContent).toBe('开')
+
+    const card = await openCard(trigger)
+    await act(async () => { fireEvent.click(switchOf(card)) })
+    expect(setPayloads(calls)).toEqual([{ dshSessionId: 'chat-1', enabled: false }])
+    expect(trigger.getAttribute('data-advisor')).toBe('off')
+    expect(trigger.getAttribute('aria-label')).toBe('顾问 关')
+    expect(trigger.querySelector('.ntr-advisor-control-state')?.textContent).toBe('关')
+    unmount()
+
+    // Unconfigured keeps the warning status class and omits the on/off suffix.
+    const { container: uncfgContainer } = await mount({
+      session: session({ configured: false, enabled: true }),
+      settings: { ...ON_DEFAULT, model: undefined },
+    })
+    const uncfg = triggerOf(uncfgContainer)
+    expect(uncfg.classList.contains('is-unconfigured')).toBe(true)
+    expect(uncfg.getAttribute('aria-label')).toBe('顾问（未配置）')
+    expect(uncfg.querySelector('.ntr-advisor-control-state')).toBeNull()
+
+    // Compact mode uses the composer row's 560px container query, gates hover,
+    // and keeps on/off/unconfigured visually distinct without remounting.
+    expect(ADVISOR_STYLE).toContain('@container (max-width: 560px)')
+    expect(ADVISOR_STYLE).toContain('@media (hover: hover)')
+    expect(ADVISOR_STYLE).toContain('@media (pointer: coarse)')
+    expect(ADVISOR_STYLE).toMatch(/\.ntr-advisor-control-label,\s*\.ntr-advisor-control-state\s*\{\s*display:\s*none;\s*\}/)
+    expect(ADVISOR_STYLE).toMatch(/\.ntr-advisor-control:not\(\.is-on\):not\(\.is-unconfigured\)\s+\.ntr-advisor-control-icon\s*\{\s*opacity:\s*0\.72;\s*\}/)
+    expect(ADVISOR_STYLE).toMatch(/\.ntr-advisor-control-dot\s*\{[^}]*border:\s*1\.5px solid[^}]*box-shadow:\s*0 0 0 1px/s)
+    expect(ADVISOR_STYLE).toMatch(/\.ntr-advisor-control\.is-on\s+\.ntr-advisor-control-dot\s*\{\s*border:\s*0;/)
+    expect(ADVISOR_STYLE).toMatch(/\.ntr-advisor-control\.is-unconfigured\s+\.ntr-advisor-control-dot\s*\{\s*border:\s*0;/)
   })
 })

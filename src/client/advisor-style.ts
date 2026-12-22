@@ -15,6 +15,20 @@ export const ADVISOR_STYLE = `
   flex: none;
   white-space: nowrap;
 }
+.ntr-advisor-control-icon {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+}
+@media (hover: hover) {
+  .ntr-advisor-control:hover {
+    background: var(--dsw-alias-interactive-bg-hover, #0000000d);
+    color: var(--dsw-alias-label-primary, #111827);
+  }
+}
 .ntr-advisor-control[aria-expanded="true"] {
   background: var(--dsw-alias-interactive-bg-hover, #0000000d);
   color: var(--dsw-alias-label-primary, #111827);
@@ -22,6 +36,62 @@ export const ADVISOR_STYLE = `
 .ntr-advisor-control:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #2563eb));
+}
+/* Compact icon-only trigger inside narrow composer bars (same 560px container
+   threshold as InputBar.module.css and native-select-style.ts). */
+@container (max-width: 560px) {
+  .ntr-advisor-control {
+    position: relative;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    padding: 0;
+  }
+  .ntr-advisor-control-icon {
+    display: inline-flex;
+  }
+  .ntr-advisor-control-label,
+  .ntr-advisor-control-state {
+    display: none;
+  }
+  .ntr-advisor-control:not(.is-on):not(.is-unconfigured) .ntr-advisor-control-icon {
+    opacity: 0.72;
+  }
+  .ntr-advisor-control-dot {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    box-sizing: border-box;
+    width: 6px;
+    height: 6px;
+    border: 1.5px solid var(--dsw-alias-label-tertiary, #9ca3af);
+    border-radius: 50%;
+    background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1, #ffffff));
+    box-shadow: 0 0 0 1px var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1, #ffffff));
+    pointer-events: none;
+  }
+  .ntr-advisor-control.is-on .ntr-advisor-control-dot {
+    border: 0;
+    background: var(--dsw-alias-state-success-primary, #16a34a);
+  }
+  .ntr-advisor-control.is-unconfigured .ntr-advisor-control-dot {
+    border: 0;
+    background: var(--dsw-alias-state-warn-label, #b45309);
+  }
+  @media (pointer: coarse) {
+    .ntr-advisor-control {
+      width: 32px;
+      height: 32px;
+      min-width: 32px;
+      min-height: 32px;
+    }
+    .ntr-advisor-control-dot {
+      top: 4px;
+      right: 4px;
+    }
+  }
 }
 
 /* ---- Session settings card (portaled .ntr-nselect-menu surface) ---- */

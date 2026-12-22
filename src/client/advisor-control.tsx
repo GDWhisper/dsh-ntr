@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
+import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   advisorAvailable,
   type AcpAdvisorMode,
@@ -16,6 +18,41 @@ export interface AdvisorControlProps {
 
 function errorMessage(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught)
+}
+
+function resolveInspectIcon(): ComponentType<IconProps> | undefined {
+  let candidate: unknown
+  try {
+    candidate = (primitives as unknown as Record<string, unknown>).IconInspectOutlineRegular
+  } catch {
+    return undefined
+  }
+  if (typeof candidate === 'function') return candidate as ComponentType<IconProps>
+  if (typeof candidate === 'object' && candidate !== null && '$$typeof' in candidate) {
+    return candidate as ComponentType<IconProps>
+  }
+  return undefined
+}
+
+function AdvisorControlIcon(): ReactNode {
+  const HostIcon = resolveInspectIcon()
+  if (HostIcon !== undefined) return <HostIcon size={15} />
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="7.2" cy="7.2" r="4.4" />
+      <path d="m10.5 10.5 3 3" />
+    </svg>
+  )
 }
 
 export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
@@ -117,6 +154,7 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
     : view.status === 'on'
       ? acp.label('开', 'On')
       : acp.label('关', 'Off')
+  const ariaLabel = stateText === undefined ? status : `${status} ${stateText}`
   const title = view.status === 'unconfigured'
     ? acp.label('未配置顾问，点击查看', 'Advisor not configured — click for details')
     : view.status === 'on'
@@ -154,6 +192,8 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
         type="button"
         className={`ntr-advisor-control${view.status === 'on' ? ' is-on' : ''}${view.status === 'unconfigured' ? ' is-unconfigured' : ''}`}
         data-advisor={view.status}
+        data-dsh-adapt="off"
+        aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -164,8 +204,11 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
           else setOpenFor(sessionId)
         }}
       >
+        <span className="ntr-advisor-control-icon" aria-hidden="true">
+          <AdvisorControlIcon />
+        </span>
         <span className="ntr-advisor-control-dot" aria-hidden="true" />
-        {status}
+        <span className="ntr-advisor-control-label">{status}</span>
         {stateText !== undefined && <span className="ntr-advisor-control-state">{stateText}</span>}
       </button>
       {open && (
