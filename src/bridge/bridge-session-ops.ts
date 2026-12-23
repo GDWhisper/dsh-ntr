@@ -28,7 +28,8 @@ import type { LiveSession } from './turn-stream.ts'
 import { clearAmbientState } from './turn-facts.ts'
 import { freshSessionFacts, markLive } from './session-lifecycle.ts'
 import { handleBridgeElicitationRequest } from './elicitation-bridge.ts'
-import { handleBridgeFsRead, handleBridgeFsWrite } from './agent-bridge-limits.ts'
+import { handleBridgeFsRead, handleBridgeFsWrite, SESSION_CLOSE_TIMEOUT_MS } from './agent-bridge-limits.ts'
+import type { ProbeConfigUpdateHub } from './probe-catalog-wait.ts'
 
 export type AcpSessionModes = {
   currentModeId: string
@@ -41,6 +42,8 @@ export interface ProbeConfigOptionsHost {
   readonly ensureReady: () => Promise<void>
   readonly withStartupTimeout: <T>(request: Promise<T>, what: string) => Promise<T>
   readonly mcpServersForSession: () => McpServer[]
+  /** Observes late `config_option_update` pushes for unregistered probe sessions. */
+  readonly probeConfigUpdates?: ProbeConfigUpdateHub
 }
 
 export interface ForkSessionHost {
@@ -203,6 +206,11 @@ export async function runProbeConfigOptions(host: ProbeConfigOptionsHost, model?
     const conn = host.conn()
     if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
     const resolved = resolveSessionCwd(host.def, undefined, p => realpathSync(p))
+    // Snapshot BEFORE `session/new` so a catalog push racing the response is seen.
+    // Only CodeBuddy's full catalog comes from its versioned disk cache first and
+    // pushes the remote refresh later; other agents keep their immediate probe.
+    const updates = model === undefined && isCodeBuddyCommand(host.def) ? host.probeConfigUpdates : undefined
+    const revisionMark = updates?.currentRevision() ?? 0
     const result = await host.withStartupTimeout(
       conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: host.mcpServersForSession() }),
       'session/new',
@@ -223,10 +231,29 @@ export async function runProbeConfigOptions(host: ProbeConfigOptionsHost, model?
         if (usableConfigOptions(answer.configOptions)) configOptions = answer.configOptions
       }
     }
+    // CodeBuddy can answer `session/new` from its versioned disk cache and push
+    // the remote-refreshed catalog via `config_option_update` moments later.
+    // Give that push a short bounded window before closing the throwaway session.
+    if (updates !== undefined) {
+      const initial = Array.isArray(configOptions) ? configOptions : []
+      const abort = new AbortController()
+      void conn.closed.then(() => abort.abort(), () => abort.abort())
+      configOptions = await updates.waitForUpdate(probeSession, initial, revisionMark, {}, abort.signal)
+    }
+    if (host.conn() !== conn) throw new AcpError('agent_unreachable', 'acp: connection closed during model catalog probe')
     return Array.isArray(configOptions) ? configOptions : []
   } finally {
     if (probeSession !== undefined) {
-      await host.conn()?.agent.request(methods.agent.session.close, { sessionId: probeSession }).catch(() => { /* optional capability */ })
+      const closing = host.conn()?.agent.request(methods.agent.session.close, { sessionId: probeSession }).catch(() => { /* optional capability */ })
+      if (closing !== undefined) {
+        // Bound graceful close without killing a shared connection: a wedged
+        // agent must not block this agent's serialized probe queue forever.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          closing,
+          new Promise<void>(resolve => { timer = setTimeout(resolve, SESSION_CLOSE_TIMEOUT_MS) }),
+        ]).finally(() => { if (timer !== undefined) clearTimeout(timer) })
+      }
     }
   }
 }

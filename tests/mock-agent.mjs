@@ -240,6 +240,7 @@ import { askQuestion, cbTag, registerResolveHandler } from './mock-codebuddy-ask
 import { cancelCleanupUntil, cancelPromise, cancelled, evictForNewSession, evicted, fireCancel, mockModes, sessions, sleep } from './mock-agent/state.mjs'
 import { CANCEL_ANSWER_DELAY_MS, DEFAULT_MODEL, FIRST_MODE, LOAD_DELAY_MS, LOAD_REPLAY_DISPATCH, LONG_TITLE_CALL_ID, LONG_TITLE_COMMAND, LONG_TOOL_TITLE, MAIN_CALL_ID, MAIN_TITLE, MODE_OPTION, SINGLE_SESSION, mockConfigOptions } from './mock-agent/env.mjs'
 import { mockAuthCapabilities, mockAuthMethods, mockAuthenticate, mockAuthPromptRefusal, mockLogout } from './mock-agent/auth.mjs'
+import { logProbeCatalogClose, scheduleLateCatalogUpdate } from './mock-agent/probe-catalog.mjs'
 import { mockDeleteSession, mockListSessions, mockSessionAdminCapabilities } from './mock-agent/session-admin.mjs'
 import { runDispatchScenario } from './mock-agent/dispatch.mjs'
 
@@ -276,6 +277,7 @@ const app = agent({ name: 'mock-acp-agent' })
     evictForNewSession(sessionId)
     const modeId = FIRST_MODE !== undefined && counter === 1 ? FIRST_MODE : 'default'
     sessions.set(sessionId, { cwd: ctx.params.cwd, modeId, temp: 'mid', model: DEFAULT_MODEL, effort: 'high', stream: false, mcpServers: ctx.params.mcpServers })
+    scheduleLateCatalogUpdate(ctx, sessionId)
     return {
       sessionId,
       ...mockModes(modeId),
@@ -293,6 +295,7 @@ const app = agent({ name: 'mock-acp-agent' })
     // process instead), so a host that awaited it would hang here forever —
     // which is exactly what the integration test pins.
     if (process.env.MOCK_IGNORE_CLOSE === '1') await new Promise(() => {})
+    logProbeCatalogClose(ctx.params.sessionId)
     sessions.delete(ctx.params.sessionId)
     return {}
   })

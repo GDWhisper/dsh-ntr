@@ -57,6 +57,7 @@ import {
   validateForkTarget,
 } from './bridge-session-ops.ts'
 import { raceSessionAdminTimeout, runDeleteAgentSession, runListAgentSessions } from './session-admin-ops.ts'
+import { ProbeConfigUpdateHub } from './probe-catalog-wait.ts'
 import { applyDerivedSessionUpdate, snapshot } from './shape.ts'
 import { mergeSessionMcpContext, prepareRootInteropMcp, resolveSessionMcp, toAcpMcpServers, type InteropMcpLiveTarget, type SessionMcpLiveContext } from './mcp.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
@@ -115,6 +116,7 @@ export class AgentBridge {
   private starting?: Promise<void>
   private readonly sessions = new Map<string, LiveSession>()
   private readonly acpIndex = new Map<string, LiveSession>()
+  private readonly probeCatalogUpdates = new ProbeConfigUpdateHub()
   /** Sessions whose process died but whose ACP id can be resumed via `session/load`. */
   private readonly released = new Map<string, LiveSession>()
   /** Inflight `session/load` resumes, shared so concurrent prompts don't double-resume. */
@@ -949,6 +951,7 @@ export class AgentBridge {
         ensureReady: () => this.ensureReady(),
         withStartupTimeout: (request, what) => this.withStartupTimeout(request, what),
         mcpServersForSession: () => this.mcpServersForSession(),
+        probeConfigUpdates: this.probeCatalogUpdates,
       }, model)
     } finally {
       this.pendingProbes -= 1
@@ -1725,7 +1728,10 @@ export class AgentBridge {
 
   private handleSessionUpdate(params: SessionNotification): void {
     const session = this.acpIndex.get(params.sessionId)
-    if (session === undefined) return // update for a session already closed locally
+    if (session === undefined) {
+      this.probeCatalogUpdates.notify(params)
+      return // update for a session already closed locally, or a probe session
+    }
     // `closeSession` marks the record synchronously and then awaits the
     // agent's `session/close`; an update racing that wait must not revive
     // activity (e.g. report a new dispatch) on a record already going away.

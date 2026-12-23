@@ -154,6 +154,8 @@ export class ModelCatalogService {
   private readonly commandCache = new Map<string, { commands: NonNullable<SessionView['availableCommands']>; updatedAt: number }>()
   /** Agents whose persisted catalog predates {@link CATALOG_SCHEMA}. */
   private readonly catalogStale = new Set<string>()
+  /** Per-agent serialization tail for probes sharing one probe bridge. */
+  private readonly probeTails = new Map<string, Promise<void>>()
 
   constructor(
     private readonly host: CatalogHost,
@@ -578,7 +580,21 @@ export class ModelCatalogService {
    * read its `configOptions`, close it. Errors propagate to the caller (the
    * RPC result or a notice broadcast).
    */
-  async probeAgentModels(agentId: string, model?: string): Promise<AgentProbeModelsResult> {
+  probeAgentModels(agentId: string, model?: string): Promise<AgentProbeModelsResult> {
+    // One probe bridge per agent: a second overlapping session/new can evict
+    // the first on single-session agents, and an older slow probe must never
+    // overwrite a newer one's absorbed catalog after finishing last.
+    const prev = this.probeTails.get(agentId) ?? Promise.resolve()
+    const run = prev.then(() => this.runProbeAgentModels(agentId, model))
+    const tail = run.then(() => {}, () => {})
+    this.probeTails.set(agentId, tail)
+    void tail.then(() => {
+      if (this.probeTails.get(agentId) === tail) this.probeTails.delete(agentId)
+    })
+    return run
+  }
+
+  private async runProbeAgentModels(agentId: string, model?: string): Promise<AgentProbeModelsResult> {
     // Never spawn for an id the registry no longer owns. `absorbCatalog` also
     // guards the write, because a delete can land while this probe is awaited.
     if (this.host.defOf(agentId) === undefined || this.host.isAgentDeleted(agentId)) {
