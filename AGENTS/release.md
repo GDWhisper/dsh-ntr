@@ -39,6 +39,7 @@ git log --format='%h %an <%ae> %s' "${PREV}"..HEAD
 - [ ] `npm run verify` 通过（行数门禁 + typecheck + 全部测试 + build）
 - [ ] 已用 `git log vPREV..HEAD` 逐笔核对：区间内每个用户可见改动都有净改动条目，同一功能的多次迭代已合并去噪
 - [ ] `CHANGELOG.md` 已加本版一节，与 release note 同一套话、带提交号；中英双版、同一分区按提交顺序排列、两版末尾都有 compare 链接
+- [ ] 两份 README 的安装示例已指向本版（`npm version` 的 `version` 生命周期自动同步，改动随 release 提交）
 - [ ] 已按 `vPREV..HEAD` 核对外部贡献者：有则在两版变更分区后、`Full Changelog` 前附贡献者栏目，无则不展示
 - [ ] 每条条目链接的 commit 都在本版区间内；内部文档 / 测试 / 重构提交没有记成用户改动
 - [ ] release note 按下方「Release note 规则」写好
@@ -60,12 +61,14 @@ npm version 0.1.6 --no-git-tag-version
 
 `--no-git-tag-version`：tag 由我们自己打，保证它是 annotated 且落在版本提交上。
 
+`npm version` 会跑 `version` 生命周期里的 `scripts/sync-readme-version.mjs`，把两份 README 的 `dsh-ntr@<版本号>` 安装示例同步成本次版本；脚本找不到示例会直接失败，且不会改任何 README；此时 `package.json` 已是新版本号，修好示例后补跑 `npm run version`。手工改版本号而没走 `npm version` 时也补跑这一条。
+
 ### 3. Release 提交
 
 正文写这一版**面向用户**的改动（与 release note 同一套话）：
 
 ```sh
-git add package.json package-lock.json CHANGELOG.md
+git add package.json package-lock.json CHANGELOG.md README.md README.en.md
 git commit -m "$(cat <<'EOF'
 chore(release): 0.1.6
 

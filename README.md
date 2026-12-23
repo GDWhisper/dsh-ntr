@@ -112,7 +112,7 @@ dsh plugin --profile web add dsh-ntr@latest
     <td width="50%" valign="top">
       <b>方式一：官方界面安装（推荐）</b><br /><br />
       打开 DSH 侧边栏 <b>插件 → 添加插件</b>，输入 <code>dsh-ntr</code> 安装并刷新页面。<br /><br />
-      <sub>DSH 的 npm 渠道有 24 小时防范期；如需立即安装刚发布的新版，请带版本号，例如 <code>dsh-ntr@0.8.4</code>。</sub>
+      <sub>DSH 的 npm 渠道有 24 小时防范期；如需立即安装刚发布的新版，请带版本号，例如 <code>dsh-ntr@0.8.6</code>。</sub>
     </td>
     <td width="50%" valign="top">
       <b>方式二：npm 安装</b><br /><br />
