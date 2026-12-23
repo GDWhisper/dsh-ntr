@@ -1415,29 +1415,67 @@ export class AcpStore {
         if (chatSessionId !== undefined) {
           void this.loadChatSessions(chatSessionId, { force: true })
         }
-        if (event.sessionId === this.state.activeSessionId) {
+        const active = event.sessionId === this.state.activeSessionId
+        if (active) {
           this.state.blocks.push({ kind: 'user', text: event.text })
           trimBlocks(this.state.blocks)
-          this.mutate({ sessions: this.state.sessions.map(s => (s.sessionId === event.sessionId ? { ...s, running: true } : s)) })
         }
+        // The branch button reads `liveRunning` off `ui.sessions` for the
+        // conversation's ACP session whether or not that row is the panel's
+        // active session, so every matching row must flip, not only the active
+        // one.
+        let runningChanged = false
+        const sessions = this.state.sessions.map(session => {
+          if (session.sessionId !== event.sessionId || session.running) return session
+          runningChanged = true
+          return { ...session, running: true }
+        })
+        if (active || runningChanged) this.mutate({ sessions })
         return Promise.resolve()
       }
       case 'turn/end': {
         // One turn may end twice (force-finalized after an ignored cancel, or
         // settled by the host after a crash, then the real response arrives);
-        // only the first turn/end per open turn is applied.
-        if (!this.openTurns.has(event.sessionId)) return Promise.resolve()
-        this.openTurns.delete(event.sessionId)
+        // only the first turn/end per open turn is applied to blocks/notices.
+        // The chat-row refresh below is NOT deduped: a duplicate is the late
+        // real end that finally lets the host's `busy` fork verdict clear, and
+        // a turn/end after a reconnect/page load may arrive with no open
+        // marker at all.
+        const applied = this.openTurns.has(event.sessionId)
+        if (applied) this.openTurns.delete(event.sessionId)
         this.chatSessionsService.markWatchedRunning(event.sessionId, false)
-        if (event.sessionId === this.state.activeSessionId) {
+        const chatSessionId = this.state.chatSessionsFor
+        const owner = this.acpSessionOwners.get(event.sessionId)
+          ?? this.state.sessions.find(s => s.sessionId === event.sessionId)?.dshSessionId
+        if (chatSessionId !== undefined && (
+          owner === chatSessionId
+          || this.state.chatSessions.some(s => s.sessionId === event.sessionId)
+        )) {
+          // A read taken while the host's `session.running` already flipped but
+          // the ACP bridge had not yet settled still carries `fork: busy`; only
+          // a fresh read after the turn really ends clears it.
+          void this.loadChatSessions(chatSessionId, { force: true })
+        } else if (owner !== undefined && owner !== chatSessionId && this.chatSessionsService.hasReadInFlight(owner)) {
+          // The conversation's list read is still in flight (initial load or a
+          // view switch): abandon it so its stale `busy` answer cannot land.
+          void this.loadChatSessions(owner, { force: true })
+        }
+        const active = event.sessionId === this.state.activeSessionId
+        if (applied && active) {
           if (event.error !== undefined) {
             this.state.blocks.push({ kind: 'notice', tone: 'error', text: event.error })
           } else if (event.stopReason !== undefined && event.stopReason !== 'end_turn') {
             this.state.blocks.push({ kind: 'notice', tone: 'info', text: `stop: ${event.stopReason}` })
           }
           trimBlocks(this.state.blocks)
-          this.mutate({ sessions: this.state.sessions.map(s => (s.sessionId === event.sessionId ? { ...s, running: false } : s)) })
         }
+        let runningChanged = false
+        const sessions = this.state.sessions.map(session => {
+          if (session.sessionId !== event.sessionId || !session.running) return session
+          runningChanged = true
+          return { ...session, running: false }
+        })
+        if ((applied && active) || runningChanged) this.mutate({ sessions })
         return Promise.resolve()
       }
       case 'hmr/settled': this.saveBannersService.clearHmrDelayBanner(); return Promise.resolve()

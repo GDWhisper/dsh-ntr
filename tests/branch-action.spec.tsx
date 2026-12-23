@@ -2,11 +2,12 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createElement } from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AcpBranchAction, HOST_BRANCH_LABELS, HOST_LIKE_LABELS, resolveHostFork } from '../src/client/branch-action.tsx'
 import { AcpStore } from '../src/client/store.ts'
 import type { AcpChatInjected, AcpHostForkFace } from '../src/client/acp-ui.tsx'
+import type { ChatSessionView } from '../src/protocol.ts'
 
 const tails: HTMLElement[] = []
 afterEach(() => {
@@ -216,6 +217,129 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
     const ntrButton = getByRole('button', { name: '在新对话中分支' })
     expect(ntrButton.getAttribute('aria-disabled')).toBe('true')
     expect(ntrButton.getAttribute('data-unavailable')).toBe('true')
+  })
+
+  it('updates tail readiness when the host mutates the turn-tail DOM without a React render', async () => {
+    const store = createTestStore()
+    await store.loadChatSessions('chat-1')
+
+    const { getByRole, container } = renderBranchAction({
+      store,
+      hostFork: () => resolveHostFork(new MockHostSessionsService()),
+      actionsReveal: 'hover',
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.getAttribute('data-unavailable')).toBe('true')
+    const hostButton = container.querySelector<HTMLButtonElement>('button:not([data-ntr-branch])')!
+
+    await act(async () => {
+      container.setAttribute('data-actions-reveal', 'always')
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(ntrButton.hasAttribute('data-unavailable')).toBe(false))
+    expect(ntrButton.getAttribute('aria-disabled')).toBeNull()
+
+    await act(async () => {
+      hostButton.setAttribute('data-unavailable', '')
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(ntrButton.getAttribute('data-unavailable')).toBe('true'))
+
+    await act(async () => {
+      hostButton.removeAttribute('data-unavailable')
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(ntrButton.hasAttribute('data-unavailable')).toBe(false))
+
+    await act(async () => {
+      container.setAttribute('data-actions-reveal', 'hover')
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(ntrButton.getAttribute('data-unavailable')).toBe('true'))
+
+    // Replacing the sibling host button (childList mutation) re-reads its
+    // data-unavailable attribute as well.
+    const replacement = document.createElement('button')
+    replacement.setAttribute('aria-label', '在新对话中分支')
+    replacement.setAttribute('data-unavailable', '')
+    await act(async () => {
+      container.setAttribute('data-actions-reveal', 'always')
+      hostButton.replaceWith(replacement)
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(ntrButton.getAttribute('data-unavailable')).toBe('true'))
+
+    await act(async () => {
+      replacement.removeAttribute('data-unavailable')
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(ntrButton.hasAttribute('data-unavailable')).toBe(false))
+  })
+
+  it('prefers the live chat row over a stale released row', async () => {
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        return {
+          ok: true,
+          value: {
+            sessions: [
+              { agentId: 'pi', sessionId: 'acp-old', released: true, fork: { supported: false, reason: 'released' } },
+              { agentId: 'pi', sessionId: 'acp-live', fork: { supported: true } },
+            ],
+            acpMode: true,
+          },
+        }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+    await store.loadChatSessions('chat-1')
+
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => resolveHostFork(new MockHostSessionsService()),
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.hasAttribute('data-unavailable')).toBe(false)
+  })
+
+  it('clears liveRunning and refreshes the row when a non-active session ends its turn', async () => {
+    let listed: ChatSessionView[] = [{ agentId: 'pi', sessionId: 'acp-1', fork: { supported: true } }]
+    let reads = 0
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        reads += 1
+        return { ok: true, value: { sessions: listed, acpMode: true } }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+    const apply = (event: unknown): Promise<void> =>
+      (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent(event)
+    const session = (sessionId: string, dshSessionId: string): Record<string, unknown> => ({
+      sessionId, agentId: 'pi', acpSessionId: sessionId, dshSessionId, cwd: '/w', running: false, closed: false, seq: 0,
+    })
+
+    await store.loadChatSessions('chat-1')
+    await apply({ type: 'session/created', sessionId: 'other', session: session('other', 'chat-other') })
+    await apply({ type: 'session/created', sessionId: 'acp-1', session: session('acp-1', 'chat-1') })
+    // A stale host read from the running turn carries the busy verdict.
+    listed = [{ agentId: 'pi', sessionId: 'acp-1', fork: { supported: false, reason: 'busy' } }]
+    await apply({ type: 'turn/start', sessionId: 'acp-1', turnId: 't1', text: 'hi' })
+    await vi.waitFor(() => expect(store.getSnapshot().chatSessions[0]?.fork).toEqual({ supported: false, reason: 'busy' }))
+    expect(store.getSnapshot().sessions.find(s => s.sessionId === 'acp-1')?.running).toBe(true)
+
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => resolveHostFork(new MockHostSessionsService()),
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.getAttribute('data-unavailable')).toBe('true')
+
+    listed = [{ agentId: 'pi', sessionId: 'acp-1', fork: { supported: true } }]
+    const readsBeforeEnd = reads
+    await apply({ type: 'turn/end', sessionId: 'acp-1', turnId: 't1', stopReason: 'end_turn' })
+    expect(store.getSnapshot().sessions.find(s => s.sessionId === 'acp-1')?.running).toBe(false)
+    expect(reads).toBe(readsBeforeEnd + 1)
+    await waitFor(() => expect(ntrButton.hasAttribute('data-unavailable')).toBe(false))
   })
 })
 

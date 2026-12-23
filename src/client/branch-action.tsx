@@ -113,6 +113,13 @@ const HOST_BRANCH_SELECTOR = HOST_BRANCH_LABELS
   .map(label => `button[aria-label="${label}"]:not([data-ntr-branch])`)
   .join(', ')
 
+/** Whether the enclosing turn tail and its host branch button allow forking. */
+function tailReadyFor(tail: Element | null): boolean {
+  const hostBranch = tail?.querySelector(HOST_BRANCH_SELECTOR)
+  return tail?.getAttribute('data-actions-reveal') === 'always'
+    && hostBranch?.hasAttribute('data-unavailable') !== true
+}
+
 export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) {
   const ui = useUi(props.acp)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -133,14 +140,39 @@ export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) 
    * exactly where the host's fallback `atSeq` lands).
    */
   const [tailReady, setTailReady] = useState(false)
+  const tailObserver = useRef<MutationObserver | undefined>(undefined)
+  const observedTail = useRef<Element | null>(null)
   useLayoutEffect(() => {
-    const tail = buttonRef.current?.closest('[data-turn-tail]')
-    const hostBranch = tail?.querySelector(HOST_BRANCH_SELECTOR)
-    setTailReady(
-      tail?.getAttribute('data-actions-reveal') === 'always'
-      && hostBranch?.hasAttribute('data-unavailable') !== true,
-    )
+    const tail = buttonRef.current?.closest('[data-turn-tail]') ?? null
+    setTailReady(tailReadyFor(tail))
+    // The host flips these attributes between OUR renders (its own state
+    // changes do not notify this store): observe the enclosing turn tail so
+    // the button does not stay stuck on `notTail` until something else
+    // re-renders it. Our own `data-unavailable` flips are ignored. Re-attach
+    // only when the enclosing element itself changes; the unmount cleanup
+    // below disconnects the last observer.
+    if (tail === observedTail.current) return
+    observedTail.current = tail
+    tailObserver.current?.disconnect()
+    tailObserver.current = undefined
+    if (tail === null || typeof MutationObserver !== 'function') return
+    const observer = new MutationObserver(records => {
+      if (records.every(record => record.target === buttonRef.current)) return
+      setTailReady(tailReadyFor(buttonRef.current?.closest('[data-turn-tail]') ?? null))
+    })
+    observer.observe(tail, {
+      attributes: true,
+      attributeFilter: ['data-actions-reveal', 'data-unavailable'],
+      childList: true,
+      subtree: true,
+    })
+    tailObserver.current = observer
   })
+  useLayoutEffect(() => () => {
+    tailObserver.current?.disconnect()
+    tailObserver.current = undefined
+    observedTail.current = null
+  }, [])
   /**
    * The click's local failure line. The store ALSO flashes the same reason
    * into the settings banner, but the user is HERE — without this row the
@@ -160,7 +192,7 @@ export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) 
   if (ui.acpMode[props.sessionId] !== true) return null
   if (ui.chatSessionsFor !== props.sessionId) return null
 
-  const row = ui.chatSessionsFor === props.sessionId ? ui.chatSessions[0] : undefined
+  const row = ui.chatSessions.find(session => !session.released) ?? ui.chatSessions[0]
   const forkFace = props.hostFork?.()
   // The row's `running` only refreshes on a chat-list read, so a turn that
   // just started would leave it stale for seconds; the SSE-facing session

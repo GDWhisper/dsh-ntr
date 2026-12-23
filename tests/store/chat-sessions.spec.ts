@@ -611,6 +611,140 @@ describe('AcpStore chat-row freshness (the released banner follows the host)', (
       { seq: 2, sessionId: 's1', kind: 'reset' },
     ], 0)).toEqual([{ agentId: 'pi', sessionId: 's1', released: false }])
   })
+
+  it('forces a fresh read on turn/end and drops a stale in-flight answer', async () => {
+    const busy = answered([{ ...row(), fork: { supported: false, reason: 'busy' } }])
+    const fresh = answered([{ ...row(), fork: { supported: true } }])
+    const held = deferred<Answer>()
+    const { store, reads } = makeStore([busy, held.promise, fresh])
+    await store.loadChatSessions('chat-1')
+    await apply(store, { type: 'session/created', sessionId: 's1', session: view({ dshSessionId: 'chat-1' }) })
+    expect(store.getSnapshot().chatSessions[0]?.fork).toEqual({ supported: false, reason: 'busy' })
+
+    await apply(store, { type: 'turn/start', sessionId: 's1', turnId: 't1', text: 'hi' })
+    expect(reads()).toBe(2)
+    await apply(store, { type: 'turn/end', sessionId: 's1', turnId: 't1', stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(reads()).toBe(3))
+    await vi.waitFor(() => expect(store.getSnapshot().chatSessions[0]?.fork).toEqual({ supported: true }))
+
+    // The abandoned read resolving later must not overwrite the fresh answer.
+    held.resolve(busy)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(store.getSnapshot().chatSessionsFor).toBe('chat-1')
+    expect(store.getSnapshot().chatSessions[0]?.fork).toEqual({ supported: true })
+  })
+
+  it('re-reads the owning conversation on turn/end while its list read is still in flight', async () => {
+    const busy = answered([{ ...row(), fork: { supported: false, reason: 'busy' } }])
+    const fresh = answered([{ ...row(), fork: { supported: true } }])
+    const held = deferred<Answer>()
+    const { store, reads } = makeStore([held.promise, fresh])
+    await apply(store, { type: 'session/created', sessionId: 's1', session: view({ dshSessionId: 'chat-B' }) })
+    const inFlight = store.loadChatSessions('chat-B')
+    expect(store.getSnapshot().chatSessionsFor).toBeUndefined()
+    expect(reads()).toBe(1)
+
+    await apply(store, { type: 'turn/end', sessionId: 's1', turnId: 't1', stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(store.getSnapshot().chatSessionsFor).toBe('chat-B'))
+    expect(store.getSnapshot().chatSessions[0]?.fork).toEqual({ supported: true })
+    expect(reads()).toBe(2)
+
+    held.resolve(busy)
+    await inFlight
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(store.getSnapshot().chatSessionsFor).toBe('chat-B')
+    expect(store.getSnapshot().chatSessions[0]?.fork).toEqual({ supported: true })
+  })
+
+  it('clears a seeded running flag on turn/end without an open marker and appends no notice', async () => {
+    const { store } = makeStore([answered([{ ...row(), fork: { supported: false, reason: 'busy' } }])])
+    await apply(store, { type: 'session/created', sessionId: 's1', session: view({ running: true, dshSessionId: 'chat-1' }) })
+    expect(store.getSnapshot().activeSessionId).toBe('s1')
+    expect(store.getSnapshot().sessions[0]?.running).toBe(true)
+
+    await apply(store, { type: 'turn/end', sessionId: 's1', turnId: 't1', error: 'late end', stopReason: 'cancelled' })
+    expect(store.getSnapshot().sessions[0]?.running).toBe(false)
+    expect(store.getSnapshot().blocks).toEqual([])
+  })
+})
+
+describe('AcpStore turn lifecycle (session running flag and chat-row refresh)', () => {
+  type Answer = { ok: true; value: unknown }
+
+  function apply(store: AcpStore, event: unknown): Promise<void> {
+    return (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent(event)
+  }
+
+  function sessionView(sessionId: string, dshSessionId: string): SessionView {
+    return {
+      sessionId,
+      agentId: 'pi',
+      acpSessionId: sessionId,
+      dshSessionId,
+      cwd: '/w',
+      running: false,
+      closed: false,
+      seq: 0,
+    }
+  }
+
+  function makeStore(answers: Array<Answer | Promise<Answer>>): { store: AcpStore; reads: () => number } {
+    let reads = 0
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint !== 'session/chat-list') return { ok: true, value: { done: true } }
+      const answer = answers[Math.min(reads, answers.length - 1)]
+      reads += 1
+      return answer
+    }, zh => zh)
+    return { store, reads: () => reads }
+  }
+
+  function answered(rows: ChatSessionView[]): Answer {
+    return { ok: true, value: { sessions: rows, acpMode: true } }
+  }
+
+  it('flips sessions[].running for a matching non-active session on turn/start and turn/end', async () => {
+    const listed: ChatSessionView = { agentId: 'pi', sessionId: 's1', fork: { supported: true } }
+    const { store } = makeStore([answered([listed])])
+    await store.loadChatSessions('chat-1')
+    await apply(store, { type: 'session/created', sessionId: 'active-1', session: sessionView('active-1', 'chat-other') })
+    await apply(store, { type: 'session/created', sessionId: 's1', session: sessionView('s1', 'chat-1') })
+    expect(store.getSnapshot().activeSessionId).toBe('active-1')
+
+    await apply(store, { type: 'turn/start', sessionId: 's1', turnId: 't1', text: 'hi' })
+    expect(store.getSnapshot().sessions.find(s => s.sessionId === 's1')?.running).toBe(true)
+    expect(store.getSnapshot().sessions.find(s => s.sessionId === 'active-1')?.running).toBe(false)
+
+    await apply(store, { type: 'turn/end', sessionId: 's1', turnId: 't1', stopReason: 'end_turn' })
+    expect(store.getSnapshot().sessions.find(s => s.sessionId === 's1')?.running).toBe(false)
+  })
+
+  it('forces a chat-list re-read on turn/end only when the ended session belongs to chatSessionsFor', async () => {
+    const owned: ChatSessionView = { agentId: 'pi', sessionId: 's1', fork: { supported: true } }
+    const { store, reads } = makeStore([answered([owned])])
+    await store.loadChatSessions('chat-1')
+    await apply(store, { type: 'session/created', sessionId: 's1', session: sessionView('s1', 'chat-1') })
+    await apply(store, { type: 'session/created', sessionId: 'other', session: sessionView('other', 'chat-2') })
+    expect(reads()).toBe(1)
+
+    // An unrelated ACP session's turn/start still triggers the current
+    // composer list read (existing behavior), but its turn/end must not.
+    await apply(store, { type: 'turn/start', sessionId: 'other', dshSessionId: 'chat-2', turnId: 't9', text: 'x' })
+    await vi.waitFor(() => expect(reads()).toBe(2))
+    await apply(store, { type: 'turn/end', sessionId: 'other', turnId: 't9', stopReason: 'end_turn' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(reads()).toBe(2)
+
+    await apply(store, { type: 'turn/start', sessionId: 's1', turnId: 't1', text: 'hi' })
+    await vi.waitFor(() => expect(reads()).toBe(3))
+    await apply(store, { type: 'turn/end', sessionId: 's1', turnId: 't1', stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(reads()).toBe(4))
+
+    // The late real turn/end after a forced cancel end (the open marker is
+    // already consumed) still refreshes the row so `busy` cannot stick.
+    await apply(store, { type: 'turn/end', sessionId: 's1', turnId: 't1', stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(reads()).toBe(5))
+  })
 })
 
 describe('AcpStore session release gesture', () => {

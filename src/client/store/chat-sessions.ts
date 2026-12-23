@@ -285,6 +285,11 @@ export class ChatSessionsService {
     this.reads.delete(dshSessionId)
   }
 
+  /** Whether a `session/chat-list` read is currently in flight for one conversation. */
+  hasReadInFlight(dshSessionId: string): boolean {
+    return this.reads.has(dshSessionId)
+  }
+
   // ---- Writes that follow the chat row ----
 
   /**
