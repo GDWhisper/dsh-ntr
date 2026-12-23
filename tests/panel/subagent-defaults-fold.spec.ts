@@ -142,7 +142,7 @@ describe('SubagentDefaults — the card head', () => {
     // codebuddy's snapshot names its process values…
     await waitFor(() => expect(within(pillsOf('codebuddy')).getByText('模型 DeepSeek V3')).toBeDefined())
     expect(within(pillsOf('codebuddy')).queryByText('全部跟随进程默认')).toBeNull()
-    // …and pi's read provably settled — its footer gesture flipped from
+    // …and pi's read provably settled — its model-field gesture flipped from
     // 「获取目录」 to 「刷新目录」 — with nothing on any axis, so the head says so
     // in one sentence rather than inventing a pill (constraint 8: no probe).
     await within(cardOf('pi')).findByRole('button', { name: '刷新目录', hidden: true })

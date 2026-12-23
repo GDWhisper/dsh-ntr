@@ -18,16 +18,17 @@
  * kept as a plain option and a「获取目录」gesture offers to populate it.
  *
  * Catalog reads are the memory-only `loadCachedModels` (never spawns). The only
- * spawn is the explicit「获取目录 / 刷新目录」button (`probeModels`): a probe can
- * start an agent process, so freshness is never bought by opening the page —
- * the row shows the snapshot's age next to that button and the user decides.
+ * spawn is the explicit「获取目录 / 刷新目录」button (`probeModels`) in the model
+ * field's label row: a probe can start an agent process, so freshness is never
+ * bought by opening the page — the field shows the snapshot's age next to that
+ * button and the user decides.
  * Reads are gated on the section being visible so a hidden page pulls nothing.
  *
  * Colors follow constraint 34 through host alias tokens; literals sit only in
  * var() fallbacks. Copy is one line per control (constraint 33); override facts
  * hang on the row they override and a reset appears only on a real override.
  */
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import type { AcpAgentCatalog, AcpCatalogChoice, AcpCatalogOption, AcpDelegateAgentDefaults, AcpDelegateSettings } from '../../protocol.ts'
 import { DELEGATE_DESCRIPTION_MAX } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
@@ -352,8 +353,11 @@ function AxisSelect(props: {
   /** Resolved process-own default label; undefined keeps the option plain「默认」. */
   defaultLabel?: { text: string; listed: boolean }
   onChange: (value: string | undefined) => void
+  /** Optional inline controls beside the field label (the model field carries the catalog refresh). */
+  header?: ReactNode
 }) {
-  const { acp, title, axis, value, choices, defaultLabel, onChange } = props
+  const { acp, title, axis, value, choices, defaultLabel, onChange, header } = props
+  const selectId = useId()
   const axisName = axis === 'model' ? acp.label('模型', 'Model')
     : axis === 'effort' ? acp.label('思考等级', 'Thought level')
       : acp.label('模式', 'Mode')
@@ -372,9 +376,13 @@ function AxisSelect(props: {
       `${defaultLabel.text} is what the agent reports as current, but the agent's own list does not include it, so no description is available.`,
     )
   return (
-    <label className="dwa-field" title={unlistedHint}>
-      <span className="dwa-field-label">{axisName}</span>
+    <div className="dwa-field" title={unlistedHint}>
+      <div className="dwa-field-head">
+        <label className="dwa-field-label" htmlFor={selectId}>{axisName}</label>
+        {header !== undefined && <span className="dwa-field-tools">{header}</span>}
+      </div>
       <select
+        id={selectId}
         className="dwa-select"
         aria-label={`${axisName} · ${title}`}
         value={value ?? ''}
@@ -396,7 +404,7 @@ function AxisSelect(props: {
           </option>
         )}
       </select>
-    </label>
+    </div>
   )
 }
 
@@ -417,8 +425,9 @@ function axisValueName(choices: AcpCatalogChoice[] | undefined, value: string): 
  * controls and comparing them with「默认」, and that is why the head exists at
  * all. The body is the form: the three axes as one row of three equal columns
  * (the old `flex: 1 1 150px` wrapped them into a lopsided 2+1), the description,
- * and one footer that holds the catalog's age, its refresh gesture and the
- * config-file reset.
+ * and the config-file reset when one really outranks the config. The catalog's
+ * age and refresh gesture sit with the model select itself, so finding the
+ * model picker never means hunting for a footer below the fold.
  *
  * Folding is display-toggled, never unmounted: the description keeps a local
  * draft that is committed on blur, and folding mid-edit must not lose it.
@@ -603,10 +612,39 @@ function AgentDefaultsRow(props: {
           </div>
         )}
         <div className="dwa-axis-grid">
-          <AxisSelect acp={acp} title={title} axis="model" value={entry?.model} choices={axisChoices(catalog, 'model', entry?.model)} defaultLabel={resolvedAxisDefaultLabel(catalog, 'model', entry?.model)} onChange={value => writeAxis('model', value)} />
+          <AxisSelect
+            acp={acp}
+            title={title}
+            axis="model"
+            value={entry?.model}
+            choices={axisChoices(catalog, 'model', entry?.model)}
+            defaultLabel={resolvedAxisDefaultLabel(catalog, 'model', entry?.model)}
+            onChange={value => writeAxis('model', value)}
+            header={(
+              <>
+                {!probing && age !== undefined && (
+                  <span className="dwa-field-meta">{acp.label(`目录更新于 ${age.zh}`, `Catalog read ${age.en}`)}</span>
+                )}
+                <button
+                  type="button"
+                  className="dwa-btn dwa-btn-secondary"
+                  disabled={probing}
+                  title={acp.label('向智能体重新读取模型列表', 'Re-read the model list from the agent')}
+                  onClick={() => void acp.probeModels(agentId)}
+                >
+                  {probing
+                    ? (catalogMissing ? acp.label('正在获取目录…', 'Fetching catalog…') : acp.label('正在刷新目录…', 'Refreshing catalog…'))
+                    : (catalogMissing ? acp.label('获取目录', 'Fetch catalog') : acp.label('刷新目录', 'Refresh catalog'))}
+                </button>
+              </>
+            )}
+          />
           <AxisSelect acp={acp} title={title} axis="effort" value={entry?.effort} choices={axisChoices(catalog, 'effort', entry?.model)} defaultLabel={resolvedAxisDefaultLabel(catalog, 'effort', entry?.model)} onChange={value => writeAxis('effort', value)} />
           <AxisSelect acp={acp} title={title} axis="mode" value={entry?.mode} choices={axisChoices(catalog, 'mode', entry?.model)} defaultLabel={resolvedAxisDefaultLabel(catalog, 'mode', entry?.model)} onChange={value => writeAxis('mode', value)} />
         </div>
+        {probeError !== undefined && (
+          <div className="dwa-error" style={{ marginTop: 8, wordBreak: 'break-word' }}>⚠ {probeError}</div>
+        )}
         {entry?.model === undefined && (
           <div className="dwa-preference-copy" style={{ marginTop: 8 }}>
             {acp.label('等级作用于运行时实际模型，不支持会自动丢弃。', 'The level applies to the runtime model; unsupported values are dropped.')}
@@ -629,33 +667,13 @@ function AgentDefaultsRow(props: {
             ⚠ {acp.label(`配置文件要求：${configuredText || '全部默认'}`, `The config file asks for: ${configuredText || 'all defaults'}.`)}
           </div>
         )}
-        {/* One footer for the card's slow, low-frequency actions: the catalog's
-            age next to the gesture that refreshes it, and the reset that only
-            exists when something really outranks the config file. */}
-        <div className="dwa-acc-foot">
-          <div className="dwa-acc-meta">
-            {/* While a probe is in flight the button beside it already says so;
-                the age would be a second claim about a snapshot being replaced. */}
-            {!probing && age !== undefined && (
-              <span>{acp.label(`目录更新于 ${age.zh}`, `Catalog read ${age.en}`)}</span>
-            )}
-            {probeError !== undefined && (
-              <span className="dwa-error" style={{ wordBreak: 'break-word' }}>⚠ {probeError}</span>
-            )}
-          </div>
-          <div className="dwa-row-actions">
-            <button type="button" className="dwa-btn dwa-btn-secondary" disabled={probing} onClick={() => void acp.probeModels(agentId)}>
-              {probing
-                ? (catalogMissing ? acp.label('正在获取目录…', 'Fetching catalog…') : acp.label('正在刷新目录…', 'Refreshing catalog…'))
-                : (catalogMissing ? acp.label('获取目录', 'Fetch catalog') : acp.label('刷新目录', 'Refresh catalog'))}
+        {overridden && (
+          <div className="dwa-deadline-reset">
+            <button type="button" className="dwa-btn dwa-btn-quiet" onClick={() => void acp.setDelegateSettings({ agentDefaults: { [agentId]: null } })}>
+              {acp.label('恢复配置文件的值', 'Use config file value')}
             </button>
-            {overridden && (
-              <button type="button" className="dwa-btn dwa-btn-quiet" onClick={() => void acp.setDelegateSettings({ agentDefaults: { [agentId]: null } })}>
-                {acp.label('恢复配置文件的值', 'Use config file value')}
-              </button>
-            )}
           </div>
-        </div>
+        )}
       </div>
     </div>
   )

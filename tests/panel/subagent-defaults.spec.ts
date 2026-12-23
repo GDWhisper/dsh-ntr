@@ -420,6 +420,37 @@ describe('SubagentDefaults — catalog freshness is the user’s call', () => {
     await waitFor(() => expect(writes(calls, 'agent/probe-models')).toEqual([{ agentId: 'codebuddy' }]))
   })
 
+  it('places the catalog refresh and age in the model field label row, outside the label', async () => {
+    await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: cached('codebuddy', Date.now() - 3 * 24 * 60 * 60_000) } })
+    await category('子智能体')
+    const model = screen.getByRole('combobox', { name: '模型 · CodeBuddy' }) as HTMLSelectElement
+    const field = model.closest('.dwa-field') as HTMLElement
+    const button = within(field).getByRole('button', { name: '刷新目录' })
+    const label = field.querySelector('label') as HTMLLabelElement
+    expect(label.textContent).toBe('模型')
+    expect(label.getAttribute('for')).toBe(model.id)
+    expect(label.contains(button)).toBe(false)
+    expect(field.querySelector('.dwa-field-head')?.contains(button)).toBe(true)
+    expect(button.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(field).getByText('目录更新于 3 天前')).toBeDefined()
+  })
+
+  it('shows a failed probe as a full-width error row under the axis grid', async () => {
+    const { calls } = await mountDefaults({ ...DELEGATE_BASE }, {
+      catalogs: { codebuddy: cached('codebuddy', Date.now() - 3 * 24 * 60 * 60_000) },
+      failProbe: true,
+    })
+    await category('子智能体')
+    const model = screen.getByRole('combobox', { name: '模型 · CodeBuddy' })
+    await click(within(model.closest('.dwa-field') as HTMLElement).getByRole('button', { name: '刷新目录' }))
+    await waitFor(() => expect(writes(calls, 'agent/probe-models')).toHaveLength(1))
+    const card = model.closest('.dwa-preference-block') as HTMLElement
+    const error = await within(card).findByText(/catalog probe failed/)
+    expect(error.className).toContain('dwa-error')
+    expect(error.closest('.dwa-field')).toBeNull()
+    expect(error.previousElementSibling?.classList.contains('dwa-axis-grid')).toBe(true)
+  })
+
   it('an unread catalog keeps 获取目录 and shows no age', async () => {
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: null } })
     await category('子智能体')

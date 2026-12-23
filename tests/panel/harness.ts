@@ -285,6 +285,7 @@ export async function mountDefaults(
     agents?: AcpAgentDef[]
     failWrite?: boolean
     catalogs?: Record<string, AgentProbeModelsResult | null>
+    failProbe?: boolean
     locale?: (zh: string, en: string) => string
     keepFolded?: boolean
   } = {},
@@ -295,6 +296,9 @@ export async function mountDefaults(
   const rpc: RpcCall = async (channel, endpoint, payload) => {
     calls.push({ channel, endpoint, payload: structuredClone(payload) })
     if (channel === '/acp' && endpoint === 'ui/delegate') return { ok: true, value: { delegate: structuredClone(current) } }
+    if (channel === '/acp' && endpoint === 'agent/probe-models' && options.failProbe === true) {
+      return { ok: false, error: { code: 'probe_failed', message: 'catalog probe failed' } }
+    }
     if (channel === '/acp' && endpoint === 'ui/delegate-set') {
       if (options.failWrite === true) return { ok: false, error: { code: 'bad_payload', message: 'no' } }
       const patch = structuredClone(payload) as DelegateSetPayload

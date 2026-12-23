@@ -760,14 +760,20 @@ const STYLE = `
 .dwa-sum-pill.is-warn { background: var(--dsw-alias-state-warn-tertiary, #fef3c7); color: var(--ntr-warn); font-weight: 550; }
 /* One step of surface, tinted: the head is the summary, the body is the form. */
 .dwa-acc-body { padding: 14px 16px 16px; border-top: var(--ntr-line-quiet); background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, #f3f4f6) 42%, var(--dsw-alias-bg-layer-1, #fff)); }
-.dwa-acc-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: var(--ntr-line-quiet); }
-.dwa-acc-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ntr-muted); font-size: var(--ntr-font-xs); }
 /* The three axes are ONE decision, so they get one row of three equal
    columns. The old flex: 1 1 150px wrapped them into a lopsided 2+1 at the
    panel's usual width, and the odd one out stretched full width. */
 .dwa-axis-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .dwa-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .dwa-field-label { font-size: var(--ntr-font-xs); font-weight: 600; color: var(--dsw-alias-label-secondary, #4b5563); }
+.dwa-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+/* One row: the age may truncate, the refresh action never wraps onto a second
+   line and stagger the three aligned selects in the wide three-column grid. */
+.dwa-field-tools { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.dwa-field-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ntr-muted); font-size: var(--ntr-font-xs); }
+/* The model field's catalog refresh is a quiet label-row action, not another
+   full-height button competing with the settings form's primary controls. */
+.dwa-field-tools .dwa-btn { flex: none; min-height: 24px; padding: 2px 8px; font-size: var(--ntr-font-xs); }
 /* A short numeric input (minutes): the row says what it is, so the box does
    not need the full width the other inputs take. */
 .dwa-input-short { max-width: 132px; }

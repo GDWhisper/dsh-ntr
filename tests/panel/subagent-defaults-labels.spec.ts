@@ -222,7 +222,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     expect(option.textContent).toBe('默认（hy4free，未在列表中）')
     // The row's one visible line stays one line; the why lives in the hover
     // title instead (constraint 33).
-    const hint = model.closest('label')?.title ?? ''
+    const hint = model.closest('.dwa-field')?.title ?? ''
     expect(hint).toContain('hy4free')
     expect(hint).toContain('没有说明可显示')
     expect(screen.queryByText(/没有说明可显示/)).toBeNull()
