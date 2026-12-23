@@ -16,7 +16,7 @@ import type {
   AcpAdvisorTestResult,
   AcpAdvisorTrigger,
 } from '../protocol.ts'
-import { advisorAvailable, advisorChannelConfigured, advisorSessionSettings } from '../protocol.ts'
+import { advisorAvailable, advisorChannelConfigured, advisorPresetAllowed, advisorSessionSettings } from '../protocol.ts'
 import type { AdvisorMessageLike } from '../impl.ts'
 import type { AcpAdvisorAcpRunner, AdvisorAcpPort } from './advisor-acp.ts'
 import type { AcpAdvisorNativeRunner } from './advisor-native.ts'
@@ -52,6 +52,7 @@ export interface AdvisorRpcDeps {
   stateFor(session: AdvisorSessionLike): AdvisorState
   stateOf(session: AdvisorSessionLike): AdvisorState | undefined
   sessionKind(session: AdvisorSessionLike): 'native' | 'ntr' | 'none'
+  sessionPreset(session: AdvisorSessionLike): string | undefined
   sessionRecord(session: AdvisorSessionLike): Promise<AcpAdvisorSessionConfig>
   activitySnapshot(session: AdvisorSessionLike): AcpAdvisorActivity[] | undefined
   activeReviews(): ReadonlyMap<string, AdvisorActiveReviewEntry>
@@ -208,18 +209,20 @@ export class AdvisorRpcSurface {
     if (session === undefined || session === null) return { eligible: false, visible: false, enabled: false, configured }
     const kind = this.deps.sessionKind(session)
     const eligible = kind !== 'none'
+    const preset = eligible ? this.deps.sessionPreset(session) : undefined
+    const allowed = eligible && advisorPresetAllowed(preset, settings.visiblePresets)
     const config = await this.deps.sessionRecord(session)
     const effective = advisorSessionSettings(settings, config.route, config.reasoningEffort)
     const recorded = config.enabled
-    const enabled = eligible ? (recorded ?? settings.nativeDefaultEnabled) : false
+    const enabled = allowed ? (recorded ?? settings.nativeDefaultEnabled) : false
     const state = this.deps.stateOf(session)
-    const active = eligible ? this.activeReviewFor(session) : undefined
+    const active = allowed ? this.activeReviewFor(session) : undefined
     const activity = this.deps.activitySnapshot(session)
     const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : undefined
     return {
       eligible,
       mode: settings.mode,
-      visible: eligible && advisorAvailable(settings),
+      visible: allowed && advisorAvailable(settings),
       enabled,
       ...(recorded === undefined ? {} : { recorded: true, sessionEnabled: recorded }),
       ...(config.route === undefined ? {} : { sessionRoute: cloneAdvisorSessionRoute(config.route) }),
@@ -235,6 +238,7 @@ export class AdvisorRpcSurface {
       ...(sessionId === undefined ? {} : { sessionId }),
       configured: advisorChannelConfigured(effective),
       masterEnabled: advisorAvailable(settings),
+      ...(eligible ? { preset: preset ?? null } : {}),
       ...(kind === 'ntr' ? { ntr: true as const } : {}),
     }
   }

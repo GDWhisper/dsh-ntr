@@ -9,7 +9,7 @@ import type {
   AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpHeroBackdrop, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSessionCapsResult, AgentSessionDeleteResult, AgentSessionListResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
-  AcpAdvisorPatch, AcpAdvisorRpcFace, AcpAdvisorSettings,
+  AcpAdvisorPatch, AcpAdvisorPresetsResult, AcpAdvisorRpcFace, AcpAdvisorSettings,
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
   SubagentDetailResult, SubagentRecord,
 } from '../protocol.ts'
@@ -573,6 +573,21 @@ export class BridgeManager {
   /** Wire the harness's preset roster (`ctx.agentPresets`) into `presetStatus` (see `SettingsService`). */
   setPresetRosterReader(reader?: () => Promise<readonly RosterPresetRow[] | undefined>): void {
     this.settings.setPresetRosterReader(reader)
+  }
+
+  /** Wire the harness's default preset id getter (`ctx.agentPresets.defaultId`). */
+  setPresetDefaultReader(reader?: () => string | undefined): void {
+    this.settings.setPresetDefaultReader(reader)
+  }
+
+  /** Current deployment default preset id, or `undefined` when unreadable. */
+  defaultPresetId(): string | undefined {
+    return this.settings.defaultPresetId()
+  }
+
+  /** Discover declared host agent presets for advisor visibility selection. */
+  async presetOptions(): Promise<AcpAdvisorPresetsResult> {
+    return this.settings.presetOptions()
   }
 
   /** Read-only state of the ACP-mode preset in the harness's own roster (see `SettingsService`). */

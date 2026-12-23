@@ -230,6 +230,7 @@ describe('advisor MCP tool schema and service', () => {
       settings = { ...settings, nativeDefaultEnabled: true, model: { provider: 'p', model: 'm' } }
       expect((await service.listTools('mock', 'default-unset')).map(row => row.name)).toEqual(['advisor'])
       expect(await service.listTools('mock', 'explicit-off')).toEqual([])
+      expect(isAdvisorMcpToolVisible({ ntr: true, mode: 'tool', masterEnabled: true, visible: false, configured: true, enabled: true })).toBe(false)
     } finally {
       advisor.dispose()
     }

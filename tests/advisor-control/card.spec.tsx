@@ -90,6 +90,24 @@ describe('AdvisorControl visibility', () => {
     await act(async () => { store.noteAcpMode('chat-1', true) })
     expect(triggerOf(container)).toBeTruthy()
   })
+
+  it('hides on visiblePresets exclusion (including unknown preset null) and restores recorded sessionEnabled', async () => {
+    const { store, container, unmount } = await mount({
+      session: session({ preset: 'chat', visible: false, recorded: true, sessionEnabled: true, enabled: false }),
+      settings: { ...ON_DEFAULT, visiblePresets: ['standard'] },
+    })
+    expect(container.textContent).toBe('')
+    await act(async () => { await store.advisor.setSettings({ visiblePresets: ['chat'] }) })
+    expect(triggerOf(container).getAttribute('data-advisor')).toBe('on')
+    unmount()
+
+    const unknown = await mount({
+      session: session({ preset: null, visible: true, enabled: true }),
+      settings: { ...ON_DEFAULT, visiblePresets: ['standard'] },
+    })
+    expect(unknown.container.textContent).toBe('')
+    unknown.unmount()
+  })
 })
 
 describe('AdvisorControl session settings card', () => {

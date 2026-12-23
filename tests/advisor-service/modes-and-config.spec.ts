@@ -444,4 +444,67 @@ describe('AcpAdvisorService — independent conversation configuration', () => {
     expect(harness.events.filter(event => event.type === 'advisor/session-updated')).not.toHaveLength(0)
     harness.dispose()
   })
+
+  it('gates visibility, tool eligibility and proactive reviews by visiblePresets (with defaultPreset fallback)', async () => {
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'text', text: advice('check') } } })
+    const blank = makeSession()
+    blank.id = 'blank'
+    const chat = makeSession({ presetEvents: [{ type: 'agent-preset/selected', data: { agentPreset: 'chat' } }] })
+    chat.id = 'chat'
+    const ntr = makeSession({ presetEvents: [{ type: 'agent-preset/selected', data: { agentPreset: 'acp' } }] })
+    ntr.id = 'ntr'
+    const harness = makeHarness({
+      llm,
+      defaultPreset: () => 'standard',
+      settings: { mode: 'tool', visiblePresets: ['standard', 'acp'] },
+      sessions: new Map([['blank', blank], ['chat', chat], ['ntr', ntr]]),
+    })
+    expect(await harness.service.toolEligible(blank, 'native')).toBe(true)
+    expect(await harness.service.toolEligible(chat, 'native')).toBe(false)
+    expect(harness.service.sessionToolAvailable('ntr')).toBe(true)
+    expect(harness.service.sessionToolActive('ntr')).toBe(true)
+    expect(await harness.service.sessionState('blank')).toMatchObject({ eligible: true, preset: 'standard', visible: true, enabled: true })
+    expect(await harness.service.sessionState('chat')).toMatchObject({ eligible: true, preset: 'chat', visible: false, enabled: false })
+    expect(await harness.service.consult(chat)).toBe(advisorToolFailureText('disabled'))
+
+    harness.settings.visiblePresets = ['chat']
+    harness.service.onSettingsChanged()
+    expect(harness.service.sessionToolAvailable('ntr')).toBe(false)
+    expect(harness.service.sessionToolActive('ntr')).toBe(false)
+    expect(await harness.service.toolEligible(chat, 'native')).toBe(true)
+    expect(await harness.service.sessionState('blank')).toMatchObject({ visible: false, enabled: false })
+
+    // Switching a blank session's preset broadcasts session-updated immediately.
+    const beforeUpdates = harness.events.filter(event => event.type === 'advisor/session-updated').length
+    const selected = { type: 'agent-preset/selected', data: { agentPreset: 'chat' } }
+    blank.snapshotEvents = () => [selected]
+    sessionEvent(harness, blank, selected)
+    expect(harness.events.filter(event => event.type === 'advisor/session-updated').length).toBeGreaterThan(beforeUpdates)
+
+    // Proactive review skips disallowed presets without calling the model.
+    harness.settings.mode = 'proactive'
+    harness.settings.visiblePresets = ['standard']
+    harness.service.onSettingsChanged()
+    const chatAgent = makeAgent(chat)
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, chatAgent, 1, step)
+    expect(script.streamCalls).toHaveLength(0)
+    harness.dispose()
+  })
+
+  it('aborts an in-flight consultation when its preset is removed from visiblePresets', async () => {
+    const { llm, script } = makeLlm({ behaviors: { 'p1/m1': { kind: 'hang' } } })
+    const session = makeSession({ presetEvents: [{ type: 'agent-preset/selected', data: { agentPreset: 'chat' } }] })
+    session.id = 'hang-chat'
+    const harness = makeHarness({
+      llm,
+      settings: { mode: 'tool', visiblePresets: ['chat'] },
+      sessions: new Map([['hang-chat', session]]),
+    })
+    const pending = harness.service.consult(session)
+    await expect.poll(() => script.streamCalls.length).toBe(1)
+    harness.settings.visiblePresets = ['standard']
+    harness.service.onSettingsChanged()
+    expect(await pending).toBe(advisorToolFailureText('cancelled'))
+    harness.dispose()
+  })
 })

@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import type { AcpAdvisorReviewPhase, AcpAdvisorTrigger } from '../protocol.ts'
+import { advisorSessionVisible, type AcpAdvisorReviewPhase, type AcpAdvisorTrigger } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import { useConversationCorner } from './conversation-corner.ts'
 import type { PanelInfoHook } from './save-guard-toast.tsx'
@@ -78,7 +78,10 @@ export function AdvisorReviewOverlay({ acp, usePanelInfo }: AdvisorReviewOverlay
   const ui = useUi(acp)
   const activePanelId = usePanelInfo ? usePanelInfo(info => info?.activePanelId ?? null) : null
   const viewedSessionId = activePanelId === null ? ui.stagedSession?.sessionId : undefined
-  const review = viewedSessionId === undefined ? undefined : ui.advisorSessions[viewedSessionId]?.review
+  const viewedState = viewedSessionId === undefined ? undefined : ui.advisorSessions[viewedSessionId]
+  const review = viewedState !== undefined && advisorSessionVisible(viewedState, ui.advisor)
+    ? viewedState.review
+    : undefined
   const notice = ui.advisorNotice
   const active = review !== undefined
   const startedAt = review?.startedAt

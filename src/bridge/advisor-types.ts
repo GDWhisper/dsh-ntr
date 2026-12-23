@@ -99,6 +99,8 @@ export interface AcpAdvisorHost {
   hub: EventHub
   /** Effective global advisor settings (read live; hot changes apply next review). */
   settings: () => AcpAdvisorSettings
+  /** Current deployment default agent preset id (fallback for blank sessions). */
+  defaultPreset?: () => string | undefined
   /** The host LLM runtime (`ctx.get('llm')`), probed per call. */
   getLlm: () => AdvisorLlmLike | undefined
   /** Subscribe to a host event; returns the disposer when the host returns one. */

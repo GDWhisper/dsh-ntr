@@ -974,4 +974,15 @@ describe('AdvisorPanel cadence copy', () => {
     expect(automaticDialog.querySelector('.ntr-advisor-panel-sub')?.textContent)
       .toBe('自动审查模式 · 按模型步数审阅')
   })
+
+  it('hides when visiblePresets excludes the session preset and restores recorded on state when re-allowed', async () => {
+    const mounted = await mountPanel({
+      sessions: { 'chat-1': session({ sessionId: 'chat-1', preset: 'chat', visible: true, recorded: true, sessionEnabled: true, enabled: false, activity: [] }) },
+      settings: { ...BASE_SETTINGS, visiblePresets: ['standard'] },
+    })
+    expect(mounted.root.querySelector('.ntr-advisor-panel-trigger')).toBeNull()
+    await act(async () => { await mounted.store.advisor.setSettings({ visiblePresets: ['chat'] }) })
+    const trigger = triggerIn(mounted.root)
+    expect(trigger.getAttribute('data-advisor-status')).toBe('unreviewed')
+  })
 })

@@ -37,7 +37,7 @@ import {
   validateAdvisorModelRef,
   validateAdvisorPatch,
 } from '../../src/impl.ts'
-import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured, advisorModelStale, advisorToolActive, advisorToolAvailable } from '../../src/protocol.ts'
+import { DEFAULT_ADVISOR_SETTINGS, advisorChannelConfigured, advisorModelStale, advisorPresetAllowed, advisorSessionEnabled, advisorSessionVisible, advisorToolActive, advisorToolAvailable } from '../../src/protocol.ts'
 
 describe('advisor verdict', () => {
   it('recognises the bare and markdown-decorated pass constant', () => {
@@ -185,6 +185,43 @@ describe('advisor settings validation', () => {
     expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'acp', acp: { agentId: 'cb', model: 'm1' } })).toBe(true)
     expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'native', model: { provider: 'p', model: 'm' } })).toBe(true)
     expect(advisorChannelConfigured({ ...DEFAULT_ADVISOR_SETTINGS, channel: 'native' })).toBe(false)
+  })
+
+  it('validates visiblePresets, deduplicates entries, and parses tolerantly', () => {
+    expect(validateAdvisorPatch({ visiblePresets: [' standard ', 'chat', 'standard'] })).toEqual({
+      visiblePresets: ['standard', 'chat'],
+    })
+    expect(validateAdvisorPatch({ visiblePresets: [] })).toEqual({ visiblePresets: [] })
+    expect(validateAdvisorPatch({ visiblePresets: null })).toEqual({ visiblePresets: null })
+    expect(() => validateAdvisorPatch({ visiblePresets: 'standard' })).toThrow()
+    expect(() => validateAdvisorPatch({ visiblePresets: [''] })).toThrow()
+    expect(() => validateAdvisorPatch({ visiblePresets: [123] })).toThrow()
+    expect(parsePersistedAdvisor({ visiblePresets: ['standard', 'acp'] })).toEqual({ visiblePresets: ['standard', 'acp'] })
+    expect(parsePersistedAdvisor({ visiblePresets: [] })).toEqual({ visiblePresets: [] })
+    expect(parsePersistedAdvisor({ visiblePresets: null })).toBeUndefined()
+    expect(parsePersistedAdvisor({ enabled: true, visiblePresets: ['bad', 42] })).toEqual({ enabled: true })
+    expect(advisorPresetAllowed('standard', undefined)).toBe(true)
+    expect(advisorPresetAllowed(undefined, undefined)).toBe(true)
+    expect(advisorPresetAllowed('standard', ['standard'])).toBe(true)
+    expect(advisorPresetAllowed('chat', ['standard'])).toBe(false)
+    expect(advisorPresetAllowed(undefined, ['standard'])).toBe(false)
+    expect(advisorPresetAllowed('standard', [])).toBe(false)
+    expect(advisorSessionVisible({ eligible: true, visible: true, masterEnabled: true, preset: 'standard' }, {
+      enabled: true, showNativeControl: true, visiblePresets: ['chat'],
+    })).toBe(false)
+    expect(advisorSessionVisible({ eligible: true, visible: false, masterEnabled: true, preset: 'chat' }, {
+      enabled: true, showNativeControl: true, visiblePresets: ['chat'],
+    })).toBe(true)
+    // Older host answer without `preset` falls back to host `visible`.
+    expect(advisorSessionVisible({ eligible: true, visible: false, masterEnabled: true }, {
+      enabled: true, showNativeControl: true, visiblePresets: ['chat'],
+    })).toBe(false)
+    // New host reporting unknown preset (`null`) fails closed when narrowed.
+    expect(advisorSessionVisible({ eligible: true, visible: true, masterEnabled: true, preset: null }, {
+      enabled: true, showNativeControl: true, visiblePresets: ['chat'],
+    })).toBe(false)
+    expect(advisorSessionEnabled({ enabled: false, recorded: true, sessionEnabled: true })).toBe(true)
+    expect(advisorSessionEnabled({ enabled: true, recorded: true, sessionEnabled: false })).toBe(false)
   })
 
   it('marks a native model stale only against a loaded host catalog', () => {

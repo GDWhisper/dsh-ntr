@@ -126,6 +126,8 @@ export const ACP_PRESET_SOURCE = 'dsh-ntr/presets/acp/acp.patch.yml'
 /** One harness preset-roster row (structurally `AgentPresetRow`; no dependency). */
 export interface RosterPresetRow {
   id: string
+  name?: unknown
+  description?: unknown
   /** Why this preset cannot compose a session; absent when it can. */
   broken?: unknown
 }

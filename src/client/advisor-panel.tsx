@@ -12,9 +12,9 @@ import type {
 } from '../protocol.ts'
 import {
   advisorChannelConfigured,
-  advisorMasterEnabled,
   advisorSessionEnabled,
   advisorSessionSettings,
+  advisorSessionVisible,
 } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
 import { AdvisorTriggerGlow } from './advisor-trigger-glow.tsx'
@@ -155,7 +155,7 @@ export function advisorPanelSummary(
   state: AcpAdvisorSessionState,
   live: AcpAdvisorSettings | undefined,
 ): AdvisorPanelSummary | undefined {
-  if (!advisorMasterEnabled(state, live)) return undefined
+  if (!advisorSessionVisible(state, live)) return undefined
   const enabled = advisorSessionEnabled(state, live)
   const activity = state.activity ?? []
   const wasEnabled = state.recorded === true || state.review !== undefined || activity.length > 0
@@ -309,11 +309,21 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
 
   const state = ui.advisorSessions[sessionId]
   const live = ui.advisor
+  const visiblePresetsKey = live?.visiblePresets === undefined ? 'all' : JSON.stringify(live.visiblePresets)
+  const lastPresetsKeyRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (lastPresetsKeyRef.current === undefined) {
+      lastPresetsKeyRef.current = visiblePresetsKey
+      return
+    }
+    if (lastPresetsKeyRef.current === visiblePresetsKey) return
+    lastPresetsKeyRef.current = visiblePresetsKey
+    if (sessionId !== '') void acp.advisor.loadSession(sessionId, true)
+  }, [acp, sessionId, visiblePresetsKey])
   const summary = state === undefined ? undefined : advisorPanelSummary(acp.label, state, live)
   const visible = state !== undefined
-    && state.eligible
     && summary !== undefined
-    && advisorMasterEnabled(state, live)
+    && advisorSessionVisible(state, live)
   const activity = state?.activity ?? []
   const review = state?.review
   const pickedActivity = picked?.kind === 'activity'

@@ -32,6 +32,7 @@ import {
   advisorModelStale,
 } from '../../protocol.ts'
 import { AdvisorAcpFields } from './advisor-acp-fields.tsx'
+import { AdvisorPresetsRow } from './advisor-presets-row.tsx'
 import { SearchableSelect } from './searchable-select.tsx'
 import { PillSwitch } from '../skills-mcp-preference.tsx'
 import { BetaBadge } from '../beta-badge.tsx'
@@ -124,7 +125,10 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
     // Re-read the host native catalog whenever the advisor tab is shown so a
     // model removed from the host is marked stale instead of keeping a cached
     // name from an earlier visit.
-    if (hasAdvisor && active) void acp.advisor.refreshModels()
+    if (hasAdvisor && active) {
+      void acp.advisor.refreshModels()
+      void acp.advisor.refreshPresets()
+    }
   }, [acp, hasAdvisor, active])
   useEffect(() => {
     if (model !== undefined) void acp.advisor.ensureModelInfo(model.provider, model.model)
@@ -290,6 +294,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
                 })}
               </div>
             </div>
+            <AdvisorPresetsRow acp={acp} ui={ui} advisor={advisor} set={set} />
             <div className="dwa-preference-row">
               <div>
                 <div className="dwa-preference-label">{acp.label('顾问调用超时（秒）', 'Advisor call timeout (seconds)')}</div>

@@ -121,6 +121,7 @@ export function makeHarness(options: {
   llm?: AdvisorLlmLike
   record?: boolean | null | AcpAdvisorSessionConfig | undefined
   sessions?: Map<string, unknown>
+  defaultPreset?: () => string | undefined
   readWorkspaceDiff?: (cwd: string | undefined, signal?: AbortSignal) => Promise<string | undefined>
 } = {}) {
   const settings: AcpAdvisorSettings = {
@@ -145,6 +146,7 @@ export function makeHarness(options: {
   const host: AcpAdvisorHost = {
     hub,
     settings: () => settings,
+    ...(options.defaultPreset === undefined ? {} : { defaultPreset: options.defaultPreset }),
     getLlm: () => options.llm,
     onEvent: (name, listener) => {
       listeners.set(name, listener)

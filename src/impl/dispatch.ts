@@ -1074,6 +1074,8 @@ export async function dispatchRpc(
       }
       case 'ui/advisor-models':
         return ok((await manager.advisor?.models()) ?? { models: [], complete: false })
+      case 'ui/advisor-presets':
+        return ok((await manager.advisor?.presets?.()) ?? { presets: [], readable: false })
       case 'ui/advisor-test':
         if (manager.advisor === undefined) throw new AcpError('unsupported', 'acp: advisor test is unavailable')
         return ok({ result: await manager.advisor.test() })

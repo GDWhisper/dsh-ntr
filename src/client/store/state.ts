@@ -4,7 +4,7 @@
  * (split plan P3a), which re-exports the types and constants unchanged.
  */
 
-import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSessionCapsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, NativeSessionItemView, PluginUpdateState, SaveGateStatus, SessionTitlePrefixMode, SessionView, SubagentRecord } from "../../protocol.ts"
+import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorPresetOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSessionCapsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, NativeSessionItemView, PluginUpdateState, SaveGateStatus, SessionTitlePrefixMode, SessionView, SubagentRecord } from "../../protocol.ts"
 import { DEFAULT_HERO_BACKDROP, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_SESSION_TITLE_PREFIX_MODE, DEFAULT_TAG_HALO } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
@@ -302,6 +302,10 @@ export interface UiState {
   advisorModels?: AcpAdvisorModelOption[]
   /** Whether the last `ui/advisor-models` read covered every provider (only then can a saved model be stale). */
   advisorModelsComplete?: boolean
+  /** Discoverable host agent presets (conversation modes) for advisor visibility; `undefined` = never read. */
+  advisorPresets?: AcpAdvisorPresetOption[]
+  /** Whether the last `ui/advisor-presets` read succeeded (only then can a saved preset id be stale). */
+  advisorPresetsReadable?: boolean
   /** Resolved per-model effort metadata, keyed by `advisorModelKey`. */
   advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
   /** Transient global "advisor reviewing" state (D13). */

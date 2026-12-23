@@ -38,6 +38,7 @@ import type {
 import {
   advisorAvailable,
   advisorChannelConfigured,
+  advisorPresetAllowed,
   advisorSessionSettings,
   advisorToolActive,
   advisorToolAvailable,
@@ -133,7 +134,10 @@ export class AcpAdvisorService {
 
   constructor(private readonly host: AcpAdvisorHost) {
     this.acpRunner = new AcpAdvisorAcpRunner(this.host.bindingStore)
-    this.sessionCache = new AdvisorSessionCache({ read: this.host.record?.read })
+    this.sessionCache = new AdvisorSessionCache({
+      read: this.host.record?.read,
+      ...(this.host.defaultPreset === undefined ? {} : { defaultPreset: this.host.defaultPreset }),
+    })
     this.ntrController = new AdvisorNtrController({
       settings: session => this.settingsForSession(session),
       getSession: dshSessionId => this.liveSession(dshSessionId),
@@ -158,6 +162,7 @@ export class AcpAdvisorService {
       stateFor: session => this.stateFor(session),
       stateOf: session => this.states.get(session as object),
       sessionKind: session => this.sessionCache.kindOf(session),
+      sessionPreset: session => this.sessionCache.presetOf(session),
       sessionRecord: session => this.sessionCache.record(session),
       activitySnapshot: session => this.activityStore.snapshot(session as object),
       activeReviews: () => this.activeReviews,
@@ -385,14 +390,18 @@ export class AcpAdvisorService {
 
   sessionToolAvailable(dshSessionId: string): boolean {
     const session = this.liveSession(dshSessionId)
+    const settings = this.host.settings()
     return session !== undefined && this.sessionCache.kindOf(session) === 'ntr'
-      && advisorToolAvailable(this.host.settings())
+      && advisorToolAvailable(settings)
+      && advisorPresetAllowed(this.sessionCache.presetOf(session), settings.visiblePresets)
   }
 
   sessionToolActive(dshSessionId: string): boolean {
     const session = this.liveSession(dshSessionId)
-    return session !== undefined && this.sessionCache.kindOf(session) === 'ntr'
-      && advisorToolActive(this.settingsForSession(session))
+    if (session === undefined || this.sessionCache.kindOf(session) !== 'ntr') return false
+    const settings = this.settingsForSession(session)
+    return advisorToolActive(settings)
+      && advisorPresetAllowed(this.sessionCache.presetOf(session), settings.visiblePresets)
   }
 
   async sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined> {
@@ -512,6 +521,7 @@ export class AcpAdvisorService {
     const liveSettings = this.host.settings()
     const effectiveSettings = advisorSessionSettings(liveSettings, next.route, next.reasoningEffort)
     const effectiveEnabled = advisorAvailable(liveSettings)
+      && advisorPresetAllowed(this.sessionCache.presetOf(session), liveSettings.visiblePresets)
       && (next.enabled ?? liveSettings.nativeDefaultEnabled) === true
       && advisorChannelConfigured(effectiveSettings)
     const state = this.states.get(session as object)
@@ -547,6 +557,7 @@ export class AcpAdvisorService {
     const config = this.sessionCache.recorded(session) ?? {}
     const effective = advisorSessionSettings(global, config.route, config.reasoningEffort)
     return advisorAvailable(global)
+      && advisorPresetAllowed(this.sessionCache.presetOf(session), global.visiblePresets)
       && (config.enabled ?? global.nativeDefaultEnabled) === true
       && advisorChannelConfigured(effective)
   }
@@ -900,6 +911,8 @@ export class AcpAdvisorService {
         this.sessionCache.invalidateKind(session)
         this.acpRunner.invalidate(session)
         try { this.host.onSessionKindChanged?.(session) } catch { /* observer failures stay contained */ }
+        this.onSettingsChanged()
+        if (typeof session.id === 'string' && session.id !== '') this.notifySessionUpdated(session.id)
       }
       const sessionType = this.sessionCache.kindOf(session)
       if (advisorCompactionSignal(event.type, event.data)) this.acpRunner.invalidate(session)
@@ -975,6 +988,7 @@ export class AcpAdvisorService {
     const config = await this.sessionCache.record(session)
     const settings = advisorSessionSettings(base, config.route, config.reasoningEffort)
     const enabled = advisorAvailable(base)
+      && advisorPresetAllowed(this.sessionCache.presetOf(session), base.visiblePresets)
       && (config.enabled ?? base.nativeDefaultEnabled) === true
       && advisorChannelConfigured(settings)
     return { settings, config, enabled }

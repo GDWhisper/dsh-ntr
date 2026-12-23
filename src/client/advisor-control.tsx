@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ComponentType, type ReactNode 
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  advisorAvailable,
+  advisorSessionVisible,
   type AcpAdvisorMode,
   type AcpAdvisorSessionRoute,
 } from '../protocol.ts'
@@ -119,20 +119,22 @@ export function AdvisorControl({ acp, sessionId }: AdvisorControlProps) {
 
   const state = ui.advisorSessions[sessionId]
   const live = ui.advisor
-  // The live acp-mode verdict is only needed for the older-host fallback below,
-  // where a cached session answer may still carry the preset at load time.
-  const isNtr = ui.acpMode[sessionId] ?? (state?.ntr === true)
-  // Visibility is unified on the advisor's own "hidden" state. With live
-  // settings present `advisorAvailable(enabled && showNativeControl)` decides
-  // for both native and NTR conversations; an older host without live settings
-  // falls back to the session answer.
-  const masterOn = live !== undefined
-    ? advisorAvailable(live)
-    : (state?.masterEnabled ?? true)
-  const visible = state !== undefined
-    && state.eligible
-    && masterOn
-    && (live !== undefined ? true : (isNtr || state.visible))
+  const visiblePresetsKey = live?.visiblePresets === undefined ? 'all' : JSON.stringify(live.visiblePresets)
+  const lastPresetsKeyRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (lastPresetsKeyRef.current === undefined) {
+      lastPresetsKeyRef.current = visiblePresetsKey
+      return
+    }
+    if (lastPresetsKeyRef.current === visiblePresetsKey) return
+    lastPresetsKeyRef.current = visiblePresetsKey
+    if (sessionId !== '') void acp.advisor.loadSession(sessionId, true)
+  }, [acp, sessionId, visiblePresetsKey])
+  // Visibility is unified on the advisor's own "hidden" state plus the optional
+  // mode (agent preset) allow-list. When live settings carry `visiblePresets`
+  // and the host reported `state.preset`, the browser updates immediately; an
+  // older host without `state.preset` falls back to `state.visible`.
+  const visible = state !== undefined && advisorSessionVisible(state, live)
   // Visibility can drop while the card is open (hidden from settings, or the
   // session stopped being eligible); close it so it cannot pop back up when the
   // trigger returns.

@@ -117,4 +117,43 @@ describe('advisor settings (settings layer)', () => {
     })
     expect(settings.persistedSettings().advisor?.acpFallbacks).toEqual([{ agentId: 'cb2', model: 'm2' }])
   })
+
+  it('merges, clears, persists and tolerantly loads visiblePresets', async () => {
+    const { host } = fakeHost()
+    const settings = new SettingsService(host)
+    expect(settings.advisorSettings().visiblePresets).toBeUndefined()
+    await settings.setAdvisorSettings({ visiblePresets: ['standard', 'acp'] })
+    expect(settings.advisorSettings().visiblePresets).toEqual(['standard', 'acp'])
+    expect(settings.persistedSettings().advisor?.visiblePresets).toEqual(['standard', 'acp'])
+    await settings.setAdvisorSettings({ visiblePresets: [] })
+    expect(settings.advisorSettings().visiblePresets).toEqual([])
+    await settings.setAdvisorSettings({ visiblePresets: null })
+    expect(settings.advisorSettings().visiblePresets).toBeUndefined()
+    settings.loadPersistedSettings({ advisor: { enabled: true, visiblePresets: ['chat', 99] } })
+    expect(settings.advisorSettings().enabled).toBe(true)
+    expect(settings.advisorSettings().visiblePresets).toBeUndefined()
+    settings.loadPersistedSettings({ advisor: { visiblePresets: ['minimal'] } })
+    expect(settings.advisorSettings().visiblePresets).toEqual(['minimal'])
+  })
+
+  it('reads discoverable host presets with default and broken flags', async () => {
+    const { host } = fakeHost()
+    const settings = new SettingsService(host)
+    expect(await settings.presetOptions()).toEqual({ presets: [], readable: false })
+    settings.setPresetDefaultReader(() => 'standard')
+    settings.setPresetRosterReader(async () => [
+      { id: 'standard', name: 'Standard', description: 'Default mode' },
+      { id: 'standard', name: 'Duplicate Standard' },
+      { id: 'broken-mode', broken: 'missing plugin' },
+    ])
+    expect(await settings.presetOptions()).toEqual({
+      readable: true,
+      presets: [
+        { id: 'standard', name: 'Standard', description: 'Default mode', isDefault: true },
+        { id: 'broken-mode', broken: 'missing plugin' },
+      ],
+    })
+    settings.setPresetRosterReader(async () => { throw new Error('boom') })
+    expect(await settings.presetOptions()).toEqual({ presets: [], readable: false })
+  })
 })

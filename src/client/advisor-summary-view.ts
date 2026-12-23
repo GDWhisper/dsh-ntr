@@ -8,10 +8,10 @@
 import type { AcpAdvisorSessionState, AcpAdvisorSettings, AgentCatalogResult } from '../protocol.ts'
 import {
   advisorChannelConfigured,
-  advisorMasterEnabled,
   advisorModelStale,
   advisorSessionEnabled,
   advisorSessionSettings,
+  advisorSessionVisible,
 } from '../protocol.ts'
 import { splitAcpModelId } from './acp-ui.tsx'
 import type { UiState } from './store.ts'
@@ -34,7 +34,7 @@ export function advisorControlState(
   // A session route replaces the global selection, even when it has no model.
   const effective = live === undefined ? undefined : advisorSessionSettings(live, state.sessionRoute, state.sessionEffort)
   const configured = effective !== undefined ? advisorChannelConfigured(effective) : state.configured
-  const masterEnabled = advisorMasterEnabled(state, live)
+  const masterEnabled = advisorSessionVisible(state, live)
   const enabled = advisorSessionEnabled(state, live)
   return {
     configured,

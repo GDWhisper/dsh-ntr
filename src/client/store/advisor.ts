@@ -15,6 +15,7 @@ import type {
   AcpAdvisorModelInfo,
   AcpAdvisorModelOption,
   AcpAdvisorPatch,
+  AcpAdvisorPresetsResult,
   AcpAdvisorResult,
   AcpAdvisorReviewPhase,
   AcpAdvisorSessionResult,
@@ -45,6 +46,7 @@ function normalizeAdvisor(raw: AcpAdvisorSettings | undefined): AcpAdvisorSettin
     channel: raw.channel === 'acp' ? 'acp' : (raw.channel === 'native' ? 'native' : DEFAULT_ADVISOR_SETTINGS.channel),
     fallbacks: Array.isArray(raw.fallbacks) ? raw.fallbacks.map(ref => ({ ...ref })) : [],
     acpFallbacks: Array.isArray(raw.acpFallbacks) ? raw.acpFallbacks.map(ref => ({ ...ref })) : [],
+    ...(raw.visiblePresets === undefined ? {} : { visiblePresets: Array.isArray(raw.visiblePresets) ? raw.visiblePresets.filter((id): id is string => typeof id === 'string') : [] }),
     ...(raw.model === undefined ? {} : { model: { ...raw.model } }),
     ...(raw.acp === undefined ? {} : { acp: { ...raw.acp } }),
   }
@@ -55,6 +57,7 @@ function cloneAdvisor(settings: AcpAdvisorSettings): AcpAdvisorSettings {
     ...settings,
     fallbacks: settings.fallbacks.map(ref => ({ ...ref })),
     acpFallbacks: settings.acpFallbacks.map(ref => ({ ...ref })),
+    ...(settings.visiblePresets === undefined ? {} : { visiblePresets: [...settings.visiblePresets] }),
     ...(settings.model === undefined ? {} : { model: { ...settings.model } }),
     ...(settings.acp === undefined ? {} : { acp: { ...settings.acp } }),
   }
@@ -77,6 +80,7 @@ const SETTINGS_PATCH_KEYS: readonly AdvisorSettingKey[] = [
   'reasoningEffort',
   'showNativeControl',
   'nativeDefaultEnabled',
+  'visiblePresets',
   'reviewEverySteps',
   'reviewEveryToolCalls',
   'interventionMode',
@@ -90,6 +94,9 @@ function cloneSettingValue(key: AdvisorSettingKey, value: unknown): unknown {
   if (key === 'model' || key === 'acp') return { ...(value as Record<string, unknown>) }
   if (key === 'fallbacks' || key === 'acpFallbacks') {
     return Array.isArray(value) ? value.map(item => (item !== null && typeof item === 'object' ? { ...(item as Record<string, unknown>) } : item)) : []
+  }
+  if (key === 'visiblePresets') {
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
   }
   return value
 }
@@ -136,6 +143,7 @@ export class AdvisorService {
   private settingsSeq = 0
   private sessionSeq = 0
   private settingsReadSeq = 0
+  private presetsReadSeq = 0
   private settingsWriteStartedSeq = 0
   private readonly sessionReadSeq = new Map<string, number>()
   private readonly sessionWriteStartedSeq = new Map<string, number>()
@@ -369,6 +377,27 @@ export class AdvisorService {
         })
       }
     } catch { /* keep the last known catalog (or unknown); a failed read must not mark models stale */ }
+  }
+
+  async refreshPresets(): Promise<void> {
+    const readSeq = ++this.presetsReadSeq
+    try {
+      const result = await this.host.call<Partial<AcpAdvisorPresetsResult>>('ui/advisor-presets')
+      if (readSeq !== this.presetsReadSeq) return
+      if (Array.isArray(result.presets)) {
+        this.host.mutate({
+          advisorPresets: result.presets,
+          advisorPresetsReadable: result.readable === true,
+        })
+      } else if (this.host.state().advisorPresets === undefined) {
+        this.host.mutate({ advisorPresets: [], advisorPresetsReadable: false })
+      }
+    } catch {
+      if (readSeq !== this.presetsReadSeq) return
+      if (this.host.state().advisorPresets === undefined) {
+        this.host.mutate({ advisorPresets: [], advisorPresetsReadable: false })
+      }
+    }
   }
 
   async ensureModelInfo(provider: string, model: string): Promise<void> {

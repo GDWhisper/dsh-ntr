@@ -522,8 +522,19 @@ const STYLE = `
 .dwa-model-pane-head > .dwa-btn:first-of-type { margin-left: auto; }
 .dwa-model-pane-head .dwa-caret-btn { flex: none; width: 22px; height: 22px; background: transparent; }
 .dwa-model-pane-head .dwa-caret-btn:hover { background: var(--dsw-alias-interactive-bg-active, #e5e7eb); }
+.dwa-model-pane.is-collapsed .dwa-model-pane-head { border-bottom: none; }
 .dwa-model-pane.is-collapsed .dwa-model-list { display: none; }
 .dwa-model-list { display: flex; flex-direction: column; gap: 2px; padding: 5px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.dwa-preset-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; border: none; background: none; padding: 8px 10px; border-radius: 5px; cursor: pointer; color: var(--dsw-alias-label-primary, #111827); font: inherit; text-align: left; }
+.dwa-preset-row:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
+.dwa-preset-row.is-on { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 8%, transparent); }
+.dwa-preset-row-mark { width: 14px; flex: none; padding-top: 1px; text-align: center; font-size: var(--ntr-font-sm); color: var(--ntr-muted); }
+.dwa-preset-row.is-on .dwa-preset-row-mark { color: var(--dsw-alias-state-business-primary, #2563eb); }
+.dwa-preset-row-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dwa-preset-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.dwa-preset-row-name { font-size: var(--ntr-font-sm); font-weight: 500; color: var(--dsw-alias-label-primary, #111827); }
+.dwa-preset-row-id { font-size: 11px; color: var(--ntr-muted); }
+.dwa-preset-row-desc { font-size: var(--ntr-font-xs); line-height: 1.45; color: var(--ntr-muted); overflow-wrap: anywhere; }
 .dwa-model-section { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
 .dwa-model-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 /* The actions group keeps 「检测可用模型」 and the filter together and wraps as

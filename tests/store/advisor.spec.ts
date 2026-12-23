@@ -617,4 +617,46 @@ describe('advisor store service', () => {
     await expect.poll(() => store.getSnapshot().advisorSessions['chat-1']?.review).toBeUndefined()
     expect(calls.filter(call => call.endpoint === 'session/advisor').at(-1)?.payload).toEqual({ dshSessionId: 'chat-1' })
   })
+
+  it('guards refreshPresets against out-of-order responses and falls back on first failure', async () => {
+    let releaseFirst!: (value: { ok: true; value: unknown }) => void
+    let callCount = 0
+    const { store } = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor-presets') {
+        callCount += 1
+        if (callCount === 1) return await new Promise(resolve => { releaseFirst = resolve })
+        return { ok: true, value: { readable: true, presets: [{ id: 'fresh', name: 'Fresh' }] } }
+      }
+      return { ok: true, value: {} }
+    })
+    const first = store.advisor.refreshPresets()
+    const second = store.advisor.refreshPresets()
+    await second
+    releaseFirst({ ok: true, value: { readable: true, presets: [{ id: 'stale', name: 'Stale' }] } })
+    await first
+    expect(store.getSnapshot().advisorPresets).toEqual([{ id: 'fresh', name: 'Fresh' }])
+    expect(store.getSnapshot().advisorPresetsReadable).toBe(true)
+
+    const failing = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor-presets') return { ok: false, error: { code: 'unsupported', message: 'nope' } }
+      return { ok: true, value: {} }
+    })
+    await failing.store.advisor.refreshPresets()
+    expect(failing.store.getSnapshot().advisorPresets).toEqual([])
+    expect(failing.store.getSnapshot().advisorPresetsReadable).toBe(false)
+  })
+
+  it('rolls back visiblePresets on write failure', async () => {
+    const initial = { ...base, visiblePresets: ['standard'] }
+    const { store } = makeStore(async endpoint => {
+      if (endpoint === 'ui/advisor') return { ok: true, value: { advisor: initial } }
+      if (endpoint === 'ui/advisor-set') return { ok: false, error: { code: 'persist_failed', message: 'disk full' } }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.setSettings({ visiblePresets: null })
+    expect(store.getSnapshot().advisor?.visiblePresets).toEqual(['standard'])
+    await store.advisor.setSettings({ visiblePresets: [] })
+    expect(store.getSnapshot().advisor?.visiblePresets).toEqual(['standard'])
+  })
 })

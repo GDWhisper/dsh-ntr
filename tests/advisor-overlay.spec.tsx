@@ -323,4 +323,30 @@ describe('AdvisorReviewOverlay', () => {
     expect(screen.getByRole('alert').textContent).toContain('顾问审阅失败')
     expect(screen.getByRole('alert').textContent).toContain('本轮未审阅')
   })
+
+  it('hides the reviewing card when visiblePresets excludes the viewed session preset', async () => {
+    const states: Record<string, AcpAdvisorSessionState> = {
+      'chat-1': { eligible: true, visible: true, enabled: true, configured: true, preset: 'chat', review: { reviewId: 'r1', startedAt: Date.now(), phase: 'mid', trigger: 'step-cadence' } },
+    }
+    const { store } = makeStore(async (endpoint, payload) => {
+      if (endpoint === 'ui/advisor') {
+        return { ok: true, value: { advisor: { enabled: true, showNativeControl: true, mode: 'proactive', channel: 'native', fallbacks: [], acpFallbacks: [], nativeDefaultEnabled: true, reviewEverySteps: 15, reviewEveryToolCalls: 20, interventionMode: 'strict', deliveryReview: true, timeoutMs: 300_000, maxInterventions: 5 } } }
+      }
+      if (endpoint === 'ui/advisor-set') {
+        const patch = payload as { visiblePresets?: string[] | null }
+        return { ok: true, value: { advisor: { enabled: true, showNativeControl: true, mode: 'proactive', channel: 'native', fallbacks: [], acpFallbacks: [], nativeDefaultEnabled: true, reviewEverySteps: 15, reviewEveryToolCalls: 20, interventionMode: 'strict', deliveryReview: true, timeoutMs: 300_000, maxInterventions: 5, ...(patch.visiblePresets === null || patch.visiblePresets === undefined ? {} : { visiblePresets: patch.visiblePresets }) } } }
+      }
+      if (endpoint === 'session/advisor') {
+        return { ok: true, value: { advisor: states['chat-1'] } }
+      }
+      return { ok: true, value: {} }
+    })
+    await store.advisor.refresh()
+    await store.advisor.loadSession('chat-1')
+    store.noteStagedSession({ sessionId: 'chat-1', isAcp: false })
+    render(<AdvisorReviewOverlay acp={store} />)
+    expect(screen.getByRole('status').textContent).toContain('顾问审阅中…')
+    await act(async () => { await store.advisor.setSettings({ visiblePresets: ['standard'] }) })
+    expect(screen.queryByRole('status')).toBeNull()
+  })
 })

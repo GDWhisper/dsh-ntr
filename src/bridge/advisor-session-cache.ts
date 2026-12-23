@@ -23,6 +23,8 @@ interface RecordCacheEntry {
 
 export interface AdvisorSessionCacheHost {
   read?(session: unknown): Promise<AcpAdvisorSessionConfig | undefined>
+  /** Deployment default preset id for blank sessions with no recorded selection. */
+  defaultPreset?(): string | undefined
 }
 
 function normalizeConfig(value: unknown): AcpAdvisorSessionConfig {
@@ -68,6 +70,24 @@ export class AdvisorSessionCache {
   /** Forget the cached root kind after a blank-session preset switch. */
   invalidateKind(session: AdvisorSessionLike): void {
     this.kinds.delete(session)
+  }
+
+  /**
+   * Active host agent preset id for a session: recorded log event over header,
+   * falling back to the deployment default preset when a blank session names none.
+   */
+  presetOf(session: AdvisorSessionLike | undefined): string | undefined {
+    if (session === undefined || session === null || typeof session !== 'object') return undefined
+    try {
+      const recorded = sessionAgentPreset(session as never)
+      if (typeof recorded === 'string' && recorded !== '') return recorded
+    } catch { /* fall through to default */ }
+    try {
+      const fallback = this.host.defaultPreset?.()
+      return typeof fallback === 'string' && fallback !== '' ? fallback : undefined
+    } catch {
+      return undefined
+    }
   }
 
   /** Persisted session config (cached per session). */

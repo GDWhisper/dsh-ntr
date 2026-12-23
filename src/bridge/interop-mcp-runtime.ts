@@ -29,11 +29,12 @@ import { SettlementDeferral } from './settlement-deferral.ts'
  * never contradicts runtime gating.
  */
 export function isAdvisorMcpToolVisible(
-  state: Pick<AcpAdvisorSessionState, 'ntr' | 'mode' | 'masterEnabled' | 'configured' | 'enabled'> | undefined,
+  state: Pick<AcpAdvisorSessionState, 'ntr' | 'mode' | 'masterEnabled' | 'configured' | 'enabled'> & { visible?: boolean } | undefined,
 ): boolean {
   return state?.ntr === true
     && state.mode === 'tool'
     && state.masterEnabled === true
+    && state.visible !== false
     && state.configured
     && state.enabled === true
 }

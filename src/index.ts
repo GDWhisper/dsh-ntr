@@ -538,6 +538,7 @@ export function apply(ctx: Context, config?: unknown): void {
   const advisor = new AcpAdvisorService({
     hub,
     settings: () => manager.advisorSettings(),
+    defaultPreset: () => manager.defaultPresetId(),
     bindingStore: advisorBindingStore,
     onSessionSwitchChanged: () => { advisorToolRegistration?.sync() },
     onSessionKindChanged: () => { advisorToolRegistration?.sync() },
@@ -597,6 +598,7 @@ export function apply(ctx: Context, config?: unknown): void {
       return next
     },
     models: () => advisor.models(),
+    presets: () => manager.presetOptions(),
     modelInfo: (provider, model) => advisor.modelInfo(provider, model),
     test: () => advisor.test(),
     sessionState: dshSessionId => advisor.sessionState(dshSessionId),
@@ -736,10 +738,19 @@ export function apply(ctx: Context, config?: unknown): void {
   const wirePresetRoster = (): void => {
     const roster = (typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined) as {
       list?(): Promise<readonly RosterPresetRow[]>
+      defaultId?: unknown
     } | undefined
     const list = roster?.list
     if (roster === undefined || typeof list !== 'function') return
     manager.setPresetRosterReader(() => list.call(roster))
+    manager.setPresetDefaultReader(() => {
+      try {
+        const id = roster.defaultId
+        return typeof id === 'string' && id !== '' ? id : undefined
+      } catch {
+        return undefined
+      }
+    })
   }
 
   wirePresetRoster()

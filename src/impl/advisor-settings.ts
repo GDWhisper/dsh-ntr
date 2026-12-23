@@ -35,6 +35,38 @@ import {
 } from '../protocol.ts'
 
 const MODEL_PART_MAX = 200
+const VISIBLE_PRESETS_MAX = 100
+const PRESET_ID_MAX = 200
+
+/**
+ * Validate `advisor.visiblePresets`: `null` resets to all modes, an array
+ * replaces the allow-list (`[]` hides the advisor in every mode). Duplicates
+ * are dropped preserving first-seen order.
+ */
+export function validateAdvisorVisiblePresets(
+  raw: unknown,
+  code: 'bad_config' | 'bad_payload' = 'bad_payload',
+): string[] | null {
+  if (raw === null) return null
+  if (!Array.isArray(raw)) {
+    throw new AcpError(code, 'acp: advisor.visiblePresets must be an array of preset ids, or null')
+  }
+  if (raw.length > VISIBLE_PRESETS_MAX) {
+    throw new AcpError(code, `acp: advisor.visiblePresets may hold at most ${String(VISIBLE_PRESETS_MAX)} entries`)
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const [index, entry] of raw.entries()) {
+    if (typeof entry !== 'string' || entry.trim() === '' || entry.length > PRESET_ID_MAX) {
+      throw new AcpError(code, `acp: advisor.visiblePresets[${String(index)}] must be a non-empty string`)
+    }
+    const id = entry.trim()
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
+}
 
 /**
  * Validate one reasoning-effort value: `null` clears (follow the model/global
@@ -192,6 +224,9 @@ export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_pay
   if (body.reasoningEffort !== undefined) {
     patch.reasoningEffort = validateAdvisorEffort(body.reasoningEffort, 'advisor.reasoningEffort', code)
   }
+  if (body.visiblePresets !== undefined) {
+    patch.visiblePresets = validateAdvisorVisiblePresets(body.visiblePresets, code)
+  }
   if (body.reviewEverySteps !== undefined) {
     const value = body.reviewEverySteps
     if (typeof value !== 'number' || !Number.isInteger(value) || value < ADVISOR_MIN_STEPS || value > ADVISOR_MAX_STEPS) {
@@ -300,6 +335,8 @@ export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings>
     if (patch.model === null) delete out.model
     if (patch.reasoningEffort === null) delete out.reasoningEffort
     if (patch.acp === null) delete out.acp
+    if (patch.visiblePresets === null) delete out.visiblePresets
+    else if (patch.visiblePresets !== undefined) out.visiblePresets = [...patch.visiblePresets]
     if (patch.acpFallbacks !== undefined) out.acpFallbacks = patch.acpFallbacks.map(ref => ({ ...ref }))
   } catch {
     // Field-by-field tolerance below: one bad key must not drop its siblings.
@@ -319,6 +356,10 @@ export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings>
     if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim() !== '' && body.reasoningEffort.length <= ADVISOR_EFFORT_MAX) {
       out.reasoningEffort = body.reasoningEffort.trim()
     }
+    try {
+      const presets = validateAdvisorVisiblePresets(body.visiblePresets, 'bad_config')
+      if (presets !== null) out.visiblePresets = presets
+    } catch { /* drop */ }
     for (const [key, min, max] of [
       ['reviewEverySteps', ADVISOR_MIN_STEPS, ADVISOR_MAX_STEPS],
       ['reviewEveryToolCalls', ADVISOR_MIN_TOOL_CALLS, ADVISOR_MAX_TOOL_CALLS],

@@ -99,6 +99,26 @@ export const ADVISOR_DEFAULT_SHOW_CONTROL = true
 export const ADVISOR_DEFAULT_NATIVE_ENABLED = false
 export const ADVISOR_DEFAULT_DELIVERY_REVIEW = true
 
+/** One discoverable host agent preset (conversation mode) for advisor visibility. */
+export interface AcpAdvisorPresetOption {
+  id: string
+  name?: string
+  description?: string
+  isDefault?: boolean
+  /** Activation diagnostic when the preset failed to compose. */
+  broken?: string
+}
+
+/** `ui/advisor-presets` answer. */
+export type AcpAdvisorPresetsResult = {
+  presets: AcpAdvisorPresetOption[]
+  /**
+   * Whether the host preset roster was readable. `false` means unknown (do not
+   * treat saved preset IDs as removed).
+   */
+  readable: boolean
+}
+
 /**
  * The advisor settings in force (persisted in `agents.json`'s `advisor` key).
  * The default is visible but off; conversations can enable their own advisor.
@@ -123,6 +143,11 @@ export interface AcpAdvisorSettings {
   showNativeControl: boolean
   /** Advisor state for a native root session with no explicit record (D14/D24). */
   nativeDefaultEnabled: boolean
+  /**
+   * Agent preset IDs where the advisor is visible and allowed to run.
+   * Absent = all modes (default); explicit `[]` = no modes.
+   */
+  visiblePresets?: string[]
   /** Review every N completed model steps (D9). */
   reviewEverySteps: number
   /** Review every N completed tool calls in NTR conversations (D9). */
@@ -170,6 +195,8 @@ export interface AcpAdvisorPatch {
   reasoningEffort?: string | null
   showNativeControl?: boolean
   nativeDefaultEnabled?: boolean
+  /** `null` resets to all modes; an array replaces the allow-list (`[]` = none). */
+  visiblePresets?: string[] | null
   reviewEverySteps?: number
   reviewEveryToolCalls?: number
   interventionMode?: AcpAdvisorInterventionMode
@@ -316,6 +343,8 @@ export interface AcpAdvisorSessionState {
   configured: boolean
   /** Whether the global default permits a visible conversation advisor. */
   masterEnabled?: boolean
+  /** Resolved host agent preset ID for this conversation (`null` = unknown on current host; absent = older host). */
+  preset?: string | null
   /** Present on NTR conversations, whose review cadence counts tool calls. */
   ntr?: true
 }
@@ -407,6 +436,38 @@ export function advisorToolActive(
   return advisorToolAvailable(settings) && advisorChannelConfigured(settings)
 }
 
+/**
+ * Whether the advisor is allowed for a conversation running `preset`.
+ * `visiblePresets === undefined` means all modes are allowed (default).
+ * When narrowed, an unknown preset fails closed (`false`).
+ */
+export function advisorPresetAllowed(
+  preset: string | undefined,
+  visiblePresets: readonly string[] | undefined,
+): boolean {
+  if (visiblePresets === undefined) return true
+  if (preset === undefined || preset === '') return false
+  return visiblePresets.includes(preset)
+}
+
+/**
+ * Whether advisor controls should be visible for a conversation given its
+ * host state and live settings. When `live.visiblePresets` is narrowed and the
+ * host included `state.preset`, visibility updates optimistically on the client;
+ * older hosts without `state.preset` fall back to `state.visible`.
+ */
+export function advisorSessionVisible(
+  state: Pick<AcpAdvisorSessionState, 'eligible' | 'visible' | 'masterEnabled' | 'preset'>,
+  live?: Pick<AcpAdvisorSettings, 'enabled' | 'showNativeControl' | 'visiblePresets'>,
+): boolean {
+  if (!state.eligible) return false
+  if (live === undefined) return (state.masterEnabled ?? true) && state.visible
+  if (!advisorAvailable(live)) return false
+  if (live.visiblePresets === undefined) return true
+  if (state.preset !== undefined) return advisorPresetAllowed(state.preset ?? undefined, live.visiblePresets)
+  return state.visible
+}
+
 /** Whether the global master switch is on (live settings win; absent host field = on). */
 export function advisorMasterEnabled(
   state: Pick<AcpAdvisorSessionState, 'masterEnabled'>,
@@ -417,10 +478,12 @@ export function advisorMasterEnabled(
 
 /** Whether this conversation's own switch is on (explicit record ?? the default). */
 export function advisorSessionEnabled(
-  state: Pick<AcpAdvisorSessionState, 'enabled' | 'recorded'>,
+  state: Pick<AcpAdvisorSessionState, 'enabled' | 'recorded' | 'sessionEnabled'>,
   live?: Pick<AcpAdvisorSettings, 'nativeDefaultEnabled'>,
 ): boolean {
-  return state.recorded === true ? state.enabled : (live?.nativeDefaultEnabled ?? state.enabled)
+  return state.recorded === true
+    ? (state.sessionEnabled ?? state.enabled)
+    : (live?.nativeDefaultEnabled ?? state.enabled)
 }
 
 /**
@@ -431,6 +494,7 @@ export interface AcpAdvisorRpcFace {
   settings(): AcpAdvisorSettings
   setSettings(patch: AcpAdvisorPatch): Promise<void>
   models(): Promise<AcpAdvisorModelsResult>
+  presets?(): Promise<AcpAdvisorPresetsResult>
   modelInfo(provider: string, model: string): Promise<AcpAdvisorModelInfo | undefined>
   test(): Promise<AcpAdvisorTestResult>
   sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined>

@@ -34,6 +34,8 @@ import {
 import type { RosterPresetRow } from '../impl.ts'
 import type {
   AcpAdvisorPatch,
+  AcpAdvisorPresetOption,
+  AcpAdvisorPresetsResult,
   AcpAdvisorSettings,
   AcpApprovalDeadlines,
   AcpDelegateConfig,
@@ -281,8 +283,10 @@ export class SettingsService {
    */
   private configuredDelegate: AcpDelegateConfig = {}
 
-  /** Host-side reader of the harness preset roster (`ctx.agentPresets`), for `presetStatus`. */
+  /** Host-side reader of the harness preset roster (`ctx.agentPresets`), for `presetStatus` and advisor mode discovery. */
   private presetRosterReader?: () => Promise<readonly RosterPresetRow[] | undefined>
+  /** Optional reader of the deployment default preset id (`ctx.agentPresets.defaultId`). */
+  private presetDefaultReader?: () => string | undefined
   /**
    * The built-in updater, wired by the host entry. Absent in pure bridge tests —
    * the update RPCs then answer `unsupported` instead of inventing a source.
@@ -309,6 +313,57 @@ export class SettingsService {
    */
   setPresetRosterReader(reader?: () => Promise<readonly RosterPresetRow[] | undefined>): void {
     this.presetRosterReader = reader
+  }
+
+  /** Wire the harness's default preset id getter (`ctx.agentPresets.defaultId`). */
+  setPresetDefaultReader(reader?: () => string | undefined): void {
+    this.presetDefaultReader = reader
+  }
+
+  /** Current deployment default preset id, or `undefined` when unreadable. */
+  defaultPresetId(): string | undefined {
+    try {
+      const id = this.presetDefaultReader?.()
+      return typeof id === 'string' && id !== '' ? id : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Discover every declared host agent preset (conversation mode) for advisor
+   * visibility selection. Never spawns; returns `readable: false` when the
+   * registry service is absent or throws.
+   */
+  async presetOptions(): Promise<AcpAdvisorPresetsResult> {
+    const reader = this.presetRosterReader
+    if (reader === undefined) return { presets: [], readable: false }
+    let rows: readonly RosterPresetRow[] | undefined
+    try {
+      rows = await reader()
+    } catch {
+      return { presets: [], readable: false }
+    }
+    if (rows === undefined) return { presets: [], readable: false }
+    const defaultId = this.defaultPresetId()
+    const presets: AcpAdvisorPresetOption[] = []
+    const seen = new Set<string>()
+    for (const row of rows) {
+      if (row === null || typeof row !== 'object' || typeof row.id !== 'string' || row.id === '') continue
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      const name = typeof row.name === 'string' && row.name.trim() !== '' ? row.name.trim() : undefined
+      const description = typeof row.description === 'string' && row.description.trim() !== '' ? row.description.trim() : undefined
+      const broken = typeof row.broken === 'string' && row.broken.trim() !== '' ? row.broken.trim() : undefined
+      presets.push({
+        id: row.id,
+        ...(name === undefined ? {} : { name }),
+        ...(description === undefined ? {} : { description }),
+        ...(defaultId !== undefined && row.id === defaultId ? { isDefault: true } : {}),
+        ...(broken === undefined ? {} : { broken }),
+      })
+    }
+    return { presets, readable: true }
   }
 
   /**
@@ -880,6 +935,7 @@ export class SettingsService {
       acpFallbacks: source.acpFallbacks.map(ref => ({ ...ref })),
       ...(source.model === undefined ? {} : { model: { ...source.model } }),
       ...(source.acp === undefined ? {} : { acp: { ...source.acp } }),
+      ...(source.visiblePresets === undefined ? {} : { visiblePresets: [...source.visiblePresets] }),
     }
   }
 
@@ -898,6 +954,7 @@ export class SettingsService {
       acpFallbacks: current.acpFallbacks.map(ref => ({ ...ref })),
       ...(current.model === undefined ? {} : { model: { ...current.model } }),
       ...(current.acp === undefined ? {} : { acp: { ...current.acp } }),
+      ...(current.visiblePresets === undefined ? {} : { visiblePresets: [...current.visiblePresets] }),
     }
     if (validated.enabled !== undefined) next.enabled = validated.enabled
     if (validated.mode !== undefined) next.mode = validated.mode
@@ -923,6 +980,10 @@ export class SettingsService {
     if (validated.reasoningEffort !== undefined) {
       if (validated.reasoningEffort === null) delete next.reasoningEffort
       else next.reasoningEffort = validated.reasoningEffort
+    }
+    if (validated.visiblePresets !== undefined) {
+      if (validated.visiblePresets === null) delete next.visiblePresets
+      else next.visiblePresets = [...validated.visiblePresets]
     }
     this.advisorOverride = next
     try {
@@ -1100,6 +1161,7 @@ export class SettingsService {
         acpFallbacks: (storedAdvisor.acpFallbacks ?? DEFAULT_ADVISOR_SETTINGS.acpFallbacks).map(ref => ({ ...ref })),
         ...(storedAdvisor.model === undefined ? {} : { model: { ...storedAdvisor.model } }),
         ...(storedAdvisor.acp === undefined ? {} : { acp: { ...storedAdvisor.acp } }),
+        ...(storedAdvisor.visiblePresets === undefined ? {} : { visiblePresets: [...storedAdvisor.visiblePresets] }),
       }
     // The settings page's delegate picks. Re-validated per key on every boot
     // because the state file is user- and version-editable: an out-of-range or

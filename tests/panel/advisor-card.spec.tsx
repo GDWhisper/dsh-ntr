@@ -368,4 +368,97 @@ describe('advisor settings card', () => {
       '跟随模型默认', 'low', 'medium', 'high', 'xhigh',
     ])
   })
+
+  it('auto-discovers visible modes, starts collapsed, resolves built-in copy, toggles allow-list, and collapses all-checked to null', async () => {
+    const fixture = await mountPanel({
+      advisor: { ...advisor, enabled: true, showNativeControl: true, nativeDefaultEnabled: false },
+      advisorPresets: [
+        { id: 'standard', isDefault: true },
+        { id: 'chat' },
+        { id: 'ptc' },
+        { id: 'minimal' },
+        { id: 'cordis' },
+        { id: 'acp', name: 'NTR 模式', description: '会话由外接 Agent 驱动' },
+        { id: 'broken-one', broken: 'missing plugin' },
+      ],
+    })
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    const group = within(section).getByRole('group', { name: '可见模式' })
+    // Collapsed by default so the settings card stays compact.
+    const toggleBtn = within(group).getByRole('button', { name: '展开模式列表' })
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(group.className).toContain('is-collapsed')
+    await click(toggleBtn)
+    expect(group.className).not.toContain('is-collapsed')
+    expect(within(group).getByRole('button', { name: '收起模式列表' }).getAttribute('aria-expanded')).toBe('true')
+
+    const standardBtn = await within(group).findByRole('button', { name: /^标准模式/ })
+    const chatBtn = within(group).getByRole('button', { name: /^聊天模式/ })
+    const ptcBtn = within(group).getByRole('button', { name: /^PTC 模式/ })
+    const minimalBtn = within(group).getByRole('button', { name: /^极简模式/ })
+    const cordisBtn = within(group).getByRole('button', { name: /^创造模式/ })
+    const acpBtn = within(group).getByRole('button', { name: /^NTR 模式/ })
+    const brokenBtn = within(group).getByRole('button', { name: /^broken-one/ })
+    expect(standardBtn.textContent).toContain('处理代码、文件和资料')
+    expect(chatBtn.textContent).toContain('接近 DeepSeek 网页端的对话体验')
+    expect(ptcBtn.textContent).toContain('批量调用工具')
+    expect(minimalBtn.textContent).toContain('终端和图片读取工具')
+    expect(cordisBtn.textContent).toContain('用对话定制 DSH')
+    expect(acpBtn.textContent).toContain('会话由外接 Agent 驱动')
+    expect(standardBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(chatBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(brokenBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(within(standardBtn).getByText('默认')).toBeTruthy()
+    expect(within(brokenBtn).getByText('加载异常')).toBeTruthy()
+
+    // Unchecking one mode saves the explicit allow-list.
+    await click(chatBtn)
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({
+      visiblePresets: ['standard', 'ptc', 'minimal', 'cordis', 'acp', 'broken-one'],
+    })
+    expect(within(group).getByRole('button', { name: /聊天模式/ }).getAttribute('aria-pressed')).toBe('false')
+
+    // Re-checking all discovered modes collapses back to null (default-all).
+    await click(within(group).getByRole('button', { name: /聊天模式/ }))
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ visiblePresets: null })
+
+    // Clear all saves an explicit empty allow-list.
+    await click(within(group).getByRole('button', { name: '全部取消' }))
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ visiblePresets: [] })
+
+    // Check all restores default-all.
+    await click(within(group).getByRole('button', { name: '全部勾选' }))
+    expect(payloads(fixture, 'ui/advisor-set').at(-1)).toEqual({ visiblePresets: null })
+
+    // Refresh re-reads ui/advisor-presets.
+    const refreshBefore = fixture.calls.filter(c => c.endpoint === 'ui/advisor-presets').length
+    await click(within(group).getByRole('button', { name: '刷新' }))
+    expect(fixture.calls.filter(c => c.endpoint === 'ui/advisor-presets').length).toBe(refreshBefore + 1)
+  })
+
+  it('shows stale saved preset chips and global-hidden hint', async () => {
+    const fixture = await mountPanel({
+      advisor: { ...advisor, enabled: false, showNativeControl: false, visiblePresets: ['standard', 'removed-mode'] },
+      advisorPresets: [{ id: 'standard', name: 'Standard', isDefault: true }],
+    })
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    expect(within(section).getByText(/当前全局已隐藏/)).toBeTruthy()
+    expect(within(section).getByText(/已保存但当前模式列表未包含 1 个/)).toBeTruthy()
+    await click(within(section).getByRole('button', { name: '取消勾选 removed-mode' }))
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ visiblePresets: null })
+  })
+
+  it('shows unreadable roster message and neutral chips without claiming modes were removed', async () => {
+    await mountPanel({
+      advisor: { ...advisor, enabled: true, showNativeControl: true, visiblePresets: ['standard'] },
+      advisorPresets: [],
+      advisorPresetsReadable: false,
+    })
+    await category('顾问')
+    const section = screen.getByRole('region', { name: '顾问' })
+    expect(within(section).getByText('当前宿主未提供模式列表，暂无法自动发现。')).toBeTruthy()
+    expect(within(section).getByText(/尚未读取到宿主模式列表，暂无法核对/)).toBeTruthy()
+  })
 })

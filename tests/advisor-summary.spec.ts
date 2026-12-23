@@ -53,6 +53,8 @@ describe('advisorControlState', () => {
     expect(advisorControlState(session({ masterEnabled: false }), undefined).status).toBe('hidden')
     expect(advisorControlState(session({ masterEnabled: false }), OFF_DEFAULT).status).toBe('off')
     expect(advisorControlState(session({ masterEnabled: false }), { ...ON_DEFAULT, enabled: false }).status).toBe('hidden')
+    expect(advisorControlState(session({ preset: 'minimal', visible: true }), { ...ON_DEFAULT, visiblePresets: ['standard', 'acp'] }).status).toBe('hidden')
+    expect(advisorControlState(session({ preset: 'standard', visible: false }), { ...ON_DEFAULT, visiblePresets: ['standard'] }).status).toBe('on')
   })
 })
 

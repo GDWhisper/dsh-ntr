@@ -2,6 +2,7 @@ import { AcpStore, DEFAULT_KNOWN_PRESETS, type RpcCall } from '../src/client/sto
 import type {
   AcpAdvisorModelInfo,
   AcpAdvisorModelOption,
+  AcpAdvisorPresetOption,
   AcpAdvisorSettings,
   AcpAdvisorTestResult,
   AcpAgentDef,
@@ -158,6 +159,10 @@ export interface PanelFixtureOptions {
   advisorModels?: AcpAdvisorModelOption[]
   /** Whether the fake `ui/advisor-models` read is complete; default true. */
   advisorModelsComplete?: boolean
+  /** Discoverable host presets for `ui/advisor-presets`. */
+  advisorPresets?: AcpAdvisorPresetOption[]
+  /** Whether `ui/advisor-presets` succeeded; default true. */
+  advisorPresetsReadable?: boolean
   advisorModelInfo?: Record<string, AcpAdvisorModelInfo>
   /** Answer for the explicit advisor connectivity test; absent = unsupported host. */
   advisorTest?: AcpAdvisorTestResult
@@ -708,6 +713,10 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             if (patch.acp === null) delete advisor.acp
             else advisor.acp = structuredClone(patch.acp) as AcpAdvisorSettings['acp']
           }
+          if (patch.visiblePresets !== undefined) {
+            if (patch.visiblePresets === null) delete advisor.visiblePresets
+            else advisor.visiblePresets = structuredClone(patch.visiblePresets) as string[]
+          }
           if (patch.reasoningEffort !== undefined) {
             if (patch.reasoningEffort === null) delete advisor.reasoningEffort
             else advisor.reasoningEffort = String(patch.reasoningEffort)
@@ -741,6 +750,15 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             models: options.advisorModels ?? [
               { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4', name: 'DeepSeek V4' },
               { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
+            ],
+          })
+        case 'ui/advisor-presets':
+          return ok({
+            readable: options.advisorPresetsReadable !== false,
+            presets: options.advisorPresets ?? [
+              { id: 'standard', name: 'Standard', description: 'Default coding mode', isDefault: true },
+              { id: 'chat', name: 'Chat', description: 'Conversational mode' },
+              { id: 'acp', name: 'NTR (ACP)', description: 'External ACP agent mode' },
             ],
           })
         case 'ui/advisor-model-info': {

@@ -213,6 +213,8 @@ export type {
   AcpAdvisorModelOption,
   AcpAdvisorModelRef,
   AcpAdvisorModelsResult,
+  AcpAdvisorPresetOption,
+  AcpAdvisorPresetsResult,
   AcpAdvisorMode,
   AcpAdvisorOutcome,
   AcpAdvisorPatch,
@@ -260,7 +262,9 @@ export {
   advisorMasterEnabled,
   advisorModelKey,
   advisorModelStale,
+  advisorPresetAllowed,
   advisorSessionEnabled,
+  advisorSessionVisible,
   advisorToolActive,
   advisorToolAvailable,
 } from './protocol/advisor.ts'
