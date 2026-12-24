@@ -2,6 +2,30 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.8] - 2026-12-25
+
+这一版给会话分支补上了历史交接与分级回退，并在 NTR 轮次末尾显示积分消耗。
+
+### 新增
+
+- **acp**：会话分支覆盖更早的历史轮次、不支持原生分支的 agent、已停放会话与原生分支失败的场景，分支后可先换 agent 再发首条消息，并带一次性历史交接提示。([6b117db](https://github.com/GDWhisper/dsh-ntr/commit/6b117db))
+- **acp**：NTR 会话的轮次末尾显示本轮积分消耗。([ef103c5](https://github.com/GDWhisper/dsh-ntr/commit/ef103c5))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.7...v0.8.8
+
+---
+
+This patch adds tiered fallback with carried history to session branching and shows per-turn credits on NTR turn tails.
+
+### Added
+
+- **acp**: session branching now covers earlier historical turns, agents without native fork support, parked sessions, and native fork failures, with a one-shot handoff banner and the option to switch agents before the first message. ([6b117db](https://github.com/GDWhisper/dsh-ntr/commit/6b117db))
+- **acp**: NTR conversation turn tails now show per-turn credit consumption. ([ef103c5](https://github.com/GDWhisper/dsh-ntr/commit/ef103c5))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.7...v0.8.8
+
+---
+
 ## [0.8.7] - 2026-12-24
 
 这一版适配了 DSH 0.4 宿主的多目录工作区授权，并统一了权限命名、顾问可见范围与会话标题前缀，同时修好了模型探测、分支按钮与 agy 会话失效提示。
