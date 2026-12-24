@@ -235,6 +235,13 @@ dsh plugin --profile web add ./
 
 </details>
 
+<details>
+<summary><b>升级到 DSH 0.4.0-alpha.1 后，会话标题没有智能体前缀了？</b></summary>
+
+0.4.0 引入了辅助模型：会话标题默认改由宿主辅助模型（如 `deepseek-account/deepseek-flash`）生成，请求不再经过 NTR 的 ACP 路由，插件的前缀钩子自然没有机会执行。到 <b>设置 → 插件 → 会话标题</b>，把「标题总结模型」改成 <b>使用主模型</b> 即可恢复前缀（该选项不在「设置 → 模型 → 辅助模型」，那里只有「自动」）。改完后 NTR 会话的标题会变回插件取首条用户消息截断的占位标题，而不再是辅助模型生成的摘要。
+
+</details>
+
 ---
 
 <div align="center">
