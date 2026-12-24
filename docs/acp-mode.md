@@ -26,6 +26,8 @@ DSH 组装一次请求时，消息顺序**不是**"历史 + 最后一条用户�
 
 同类漏网第二条：`GenerateOptions.purpose`（`session-title` / `compaction`）。标题生成复用**同一会话的已记录 route**（实测 `session/title-llm-request` 的 `route = { provider: 'acp', … }`，且请求带 `sessionId: request.session.id`），所以它会进入同一个 adapter；不看 `purpose` 就会把"给这个会话起个标题"当成一轮真实 prompt 送进同一个 ACP 会话（或撞 `turn_in_flight`）。
 
+**0.4.0 之后**：DSH 0.4.0-alpha.1 新增 `auxiliary-model` 任务槽，`session-title` 默认交给宿主的独立辅助模型（`automatic` → `deepseek-account/deepseek-flash`），由 `session-title-first-prompt-llm` 直接产出摘要标题，请求**不再**经过 `streamPrompt`——上面的「复用同一会话 route」只对显式设为「使用主模型」的任务成立（设置 → 插件 → 会话标题）。默认路由下 NTR 的占位标题与标题前缀都不生效；详见 [README FAQ](../README.md#常见问题)。
+
 **修复（宿主侧，`src/impl.ts` 的 `selectForwardPrompt` + `src/bridge.ts` 的 `streamPrompt`）**：
 
 - 只转发 `source.kind` 为 `'user'`（或没有 source 的手工请求）的消息，且取最后一条——注入的 `plugin` / `agent-instructions` / `skill-catalog` / `runtime-context` / `tool` 一律跳过；
