@@ -174,6 +174,46 @@ describe('buildForkHandoffPrefix', () => {
     expect(out).toContain('User:\nlook at this\n[image]\n[file]')
   })
 
+  it('uses the whole budget for a single-turn history instead of the 25% anchor share', () => {
+    const out = buildForkHandoffPrefix([
+      user(`single turn ${'q'.repeat(3_000)}`),
+      assistant([text('the only answer')]),
+      user('next message'),
+    ], { maxChars: 1_000 })
+    expect(out).toBeDefined()
+    expect(out!.length).toBe(1_000)
+    // 600 body chars exceed the old 25% cap (~160), proving the budget is used.
+    expect(out).toContain('q'.repeat(600))
+    expect(out).not.toContain('earlier turns omitted')
+  })
+
+  it('declines a single-turn history whose budget cannot hold even its header', () => {
+    const messages = [user(`tiny ${'q'.repeat(200)}`), assistant([text('answer')]), user('next')]
+    expect(buildForkHandoffPrefix(messages, { maxChars: 337 })).toBeUndefined()
+    const out = buildForkHandoffPrefix(messages, { maxChars: 338 })
+    expect(out).toBeDefined()
+    expect(out).toContain('### Turn 1')
+    expect(out).toContain('…')
+  })
+
+  it('does not split a surrogate pair when a tiny budget truncates a single-turn history', () => {
+    const messages = [user(`start ${'😀'.repeat(60)}`), assistant([text('😀'.repeat(60))]), user('next')]
+    const out = buildForkHandoffPrefix(messages, { maxChars: 380 })
+    expect(out).toBeDefined()
+    expect(out!.length).toBeLessThanOrEqual(380)
+    // No lone surrogate anywhere in the rendered block.
+    for (let i = 0; i < out!.length; i++) {
+      const code = out!.charCodeAt(i)
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = out!.charCodeAt(i + 1)
+        expect(next >= 0xdc00 && next <= 0xdfff).toBe(true)
+        i += 1
+      } else {
+        expect(code >= 0xdc00 && code <= 0xdfff).toBe(false)
+      }
+    }
+  })
+
   it('keeps Turn 1 plus a marker counting every dropped turn when the newest turn cannot fit', () => {
     // Degenerate budget: the suffix loop accepts nothing, so only Turn 1 can
     // render. The marker must count all turns after it (2..8, not 2..7), and

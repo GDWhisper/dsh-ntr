@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { AcpLlmAdapter, BridgeManager } from '../../src/bridge.ts'
 import { EventHub, dispatchRpc } from '../../src/impl.ts'
 import type { AcpAgentDef, AcpEvent, GenerateMessage } from '../../src/protocol.ts'
-import { def, hostLoopTurn, isolateStateDir } from './harness.ts'
+import { def, hostLoopTurn, isolateStateDir, until } from './harness.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'dsh-ntr-fork-handoff-'))
 afterAll(isolateStateDir())
@@ -175,6 +175,50 @@ describe('portable fork adoption (real bridge)', () => {
       expect(gm.chatChoice('u-child')?.pendingHandoff).toEqual({ reason: 'unsupported', fromAgentId: 'nofork' })
       expect(gm.chatSessions('u-child')).toEqual([])
       expect(existsSync(forkLog)).toBe(false)
+    } finally {
+      await gm.shutdownAll()
+    }
+  }, 30_000)
+  it('keeps pendingHandoff when the first turn is cancelled before output and the delayed prompt settles', async () => {
+    const promptLog = join(root, unique('cancel-handoff-prompt') + '.log')
+    const storage = join(root, unique('cancel-handoff-agents') + '.json')
+    const hub = new EventHub()
+    const events = makeEvents(hub)
+    const gm = new BridgeManager(
+      [forkDef({ MOCK_FORK: '1', MOCK_PROMPT_LOG: promptLog, MOCK_CANCEL_ANSWER_DELAY_MS: '400' }, 'hcancel')],
+      hub, 500, storage, join(root, unique('cancel-handoff-catalog') + '.json'),
+    )
+    try {
+      gm.bindChatAgent('cancel-parent', 'hcancel')
+      await runTurn(gm, new AcpLlmAdapter(gm), hub, events, 'cancel-parent', 'hcancel', [textMessage('user', 'cancel parent seed')])
+      await gm.adoptForkedSession('cancel-child', 'cancel-parent', { mode: 'portable', reason: 'released' })
+
+      const controller = new AbortController()
+      const turn = hostLoopTurn(new AcpLlmAdapter(gm), {
+        provider: 'acp',
+        model: 'hcancel',
+        sessionId: 'cancel-child',
+        messages: [
+          textMessage('user', 'CANCEL_HISTORY_MARKER prior question'),
+          textMessage('assistant', 'prior answer'),
+          textMessage('user', 'SILENTSLOW first child turn'),
+        ],
+      }, 8, controller.signal)
+      await until(() => existsSync(promptLog) && readFileSync(promptLog, 'utf8').includes('SILENTSLOW'), 15_000)
+      const since = events.length
+      controller.abort()
+      await turn
+      // The delayed prompt response arrives AFTER the abort already rolled the
+      // lock back. Its close of that same turn must not report a commit.
+      await waitForEvent(hub, events.slice(since), 'turn/end', () => true, 15_000)
+
+      expect(gm.chatChoice('cancel-child')).toMatchObject({
+        agentId: 'hcancel',
+        pendingHandoff: { reason: 'released', fromAgentId: 'hcancel' },
+      })
+      expect(gm.lockedAgentFor('cancel-child')).toBeUndefined()
+      expect(gm.chatSessions('cancel-child')).toEqual([])
+      expect(diskConversations(storage)['cancel-child']?.pendingHandoff).toEqual({ reason: 'released', fromAgentId: 'hcancel' })
     } finally {
       await gm.shutdownAll()
     }

@@ -65,6 +65,14 @@ describe('SessionRegistryService portable fork edges', () => {
       .resolves.toEqual({ mode: 'portable', reason: 'history' })
   })
 
+  it('throws unknown_agent when the parent names a removed agent and no default agent is configured', async () => {
+    const { registry } = makeRegistry(undefined)
+    registry.picks.set('deleted-only-parent', { agentId: 'removed-agent', locked: true })
+    await expect(registry.adoptForkedSession('child-from-deleted', 'deleted-only-parent', { mode: 'portable' }))
+      .rejects.toMatchObject({ code: 'unknown_agent' })
+    expect(registry.picks.get('child-from-deleted')).toBeUndefined()
+  })
+
   it('falls back to defaultAgentId without copying stale vocabulary when parent agent was removed', async () => {
     const { registry } = makeRegistry('beta')
     registry.picks.set('deleted-agent-parent', {

@@ -430,10 +430,13 @@ export class SessionRegistryService {
     const rows = this.sessionsOf(parentDshSessionId)
     const live = rows.find(session => lifecycleOf(session) === 'live') ?? rows[0]
     const parentAgent = live?.agentId ?? choice?.agentId
+    const parentConfigured = parentAgent !== undefined && this.host.defOf(parentAgent) !== undefined
     const fallbackDefault = this.host.defaultAgentId?.()
-    const targetAgent = parentAgent !== undefined && this.host.defOf(parentAgent) !== undefined
-      ? parentAgent
-      : fallbackDefault ?? parentAgent
+    // A parent agent that was deleted from the roster is not a source: only a
+    // CONFIGURED parent or the configured default may serve the child. An
+    // unconfigured fallback would bind the child to a nonexistent agent and
+    // fail only when its first message arrives.
+    const targetAgent = parentConfigured ? parentAgent : fallbackDefault
     if (targetAgent === undefined || targetAgent === '') {
       throw new AcpError('unknown_agent', `acp: no agent is known for the conversation being branched (${parentDshSessionId})`)
     }

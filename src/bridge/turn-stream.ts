@@ -104,6 +104,14 @@ export class TurnStreamController {
   sawVisibleBlock = false
   handoffInjected = false
   /**
+   * This turn already rolled its provisional lock back (a zero-output first
+   * turn cancelled before its prompt settled). A LATE close of the same turn
+   * must not mistake that for a commit and clear the pending handoff.
+   */
+  private firstTurnRolledBack = false
+  /** The first-turn commit callback already ran for this turn (fires at most once). */
+  private handoffNotified = false
+  /**
    * Whether THIS turn streamed its own prose (text or reasoning), i.e. an
    * answer that is not the background drain's. Tool cards do not count — a
    * drain that only ran tools delivered no words to the conversation.
@@ -630,12 +638,16 @@ export class TurnStreamController {
       // would close the session under it — dropping exactly the output the
       // deferred turn promised. The lock therefore becomes permanent.
       const wasProvisional = this.session.provisionalLock === true
-      const rolledBack = wasProvisional && !this.sawVisibleBlock && ambient === undefined && !(outcome.kind === 'error' && outcome.errorKind === 'quota')
+      const rolledBack = this.firstTurnRolledBack
+        || (wasProvisional && !this.sawVisibleBlock && ambient === undefined && !(outcome.kind === 'error' && outcome.errorKind === 'quota'))
       if (wasProvisional) {
         this.session.provisionalLock = false
-        if (rolledBack) this.rollbackFirstTurn(this.session)
+        if (rolledBack) {
+          this.firstTurnRolledBack = true
+          this.rollbackFirstTurn(this.session)
+        }
       }
-      if (!rolledBack && (wasProvisional || this.handoffInjected)) this.onFirstTurnCommitted?.(this.session)
+      this.noteFirstTurnCommitted(wasProvisional, rolledBack)
     }
     const seg = this.segment
     // Echo guard retirement (Antigravity): this turn WAS the replay's chance,
@@ -763,10 +775,26 @@ export class TurnStreamController {
     const rolledBack = wasProvisional && !this.sawVisibleBlock
     if (wasProvisional) {
       this.session.provisionalLock = false
-      if (rolledBack) this.rollbackFirstTurn(this.session)
+      if (rolledBack) {
+        this.firstTurnRolledBack = true
+        this.rollbackFirstTurn(this.session)
+      }
     }
-    if (!rolledBack && (wasProvisional || this.handoffInjected)) this.onFirstTurnCommitted?.(this.session)
+    this.noteFirstTurnCommitted(wasProvisional, rolledBack)
     releaseAllToolOutputWaiters()
+  }
+
+  /**
+   * Tell the manager ONCE that the turn carrying the portable handoff (or the
+   * provisional first turn) committed. A rollback — including one already
+   * performed by the abort path, whose late prompt response closes this same
+   * turn again — never reports a commit, so `pendingHandoff` survives it.
+   */
+  private noteFirstTurnCommitted(wasProvisional: boolean, rolledBack: boolean): void {
+    if (rolledBack || this.handoffNotified) return
+    if (!wasProvisional && !this.handoffInjected) return
+    this.handoffNotified = true
+    this.onFirstTurnCommitted?.(this.session)
   }
 
   /**

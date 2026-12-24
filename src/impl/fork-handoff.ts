@@ -74,18 +74,35 @@ function collapseWhitespace(text: string): string {
   return text.replace(/\s+/gu, ' ').trim()
 }
 
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff
+}
+
 function truncateHead(text: string, maxChars: number): string {
   if (maxChars <= 0) return ''
   if (text.length <= maxChars) return text
   if (maxChars === 1) return '…'
-  return `${text.slice(0, maxChars - 1)}…`
+  let end = maxChars - 1
+  // Never cut a surrogate pair in half (that would leave a lone surrogate).
+  if (end > 0 && end < text.length && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
+    end -= 1
+  }
+  return `${text.slice(0, end)}…`
 }
 
 function truncateTail(text: string, maxChars: number): string {
   if (maxChars <= 0) return ''
   if (text.length <= maxChars) return text
   if (maxChars === 1) return '…'
-  return `…${text.slice(text.length - (maxChars - 1))}`
+  let start = text.length - (maxChars - 1)
+  if (start < text.length && isLowSurrogate(text.charCodeAt(start)) && isHighSurrogate(text.charCodeAt(start - 1))) {
+    start += 1
+  }
+  return `…${text.slice(start)}`
 }
 
 function toolCallIdOf(message: ForkHandoffMessageLike): string | undefined {
@@ -209,9 +226,15 @@ function fitBudget(turns: readonly HandoffTurn[], bodyBudget: number): string {
   if (full.length <= bodyBudget) return full
 
   const firstHeader = '### Turn 1\n'
+  if (rendered.length === 1) {
+    // The only turn IS the newest turn: use the whole body budget, not the
+    // 25% anchor share reserved for multi-turn histories. A budget too small
+    // for even the header carries nothing (the caller skips the handoff).
+    if (bodyBudget <= firstHeader.length) return ''
+    return formatTurn(1, truncateHead(rendered[0].text, bodyBudget - firstHeader.length))
+  }
   const firstBodyCap = Math.max(0, Math.min(rendered[0].text.length, Math.floor(bodyBudget * FIRST_TURN_BUDGET_RATIO) - firstHeader.length))
   const firstPart = formatTurn(1, truncateHead(rendered[0].text, firstBodyCap))
-  if (rendered.length === 1) return truncateHead(firstPart, bodyBudget)
 
   const suffix: string[] = []
   for (let index = rendered.length - 1; index >= 1; index--) {
