@@ -86,6 +86,8 @@ export interface AcpChatInjected {
   hostFork?: () => AcpHostForkFace | undefined
   /** Resolve the `turn/end` seq for a turn-tail reply `messageId` (absent on older hosts). */
   resolveForkAtSeq?: (sessionId: string, messageId?: string) => number | undefined
+  /** Same host turn-tail seq lookup, used by the per-turn credit reading. */
+  resolveTurnSeq?: (sessionId: string, messageId?: string) => number | undefined
   /** The workspace's `openSession` face (the branch click's final step). */
   openSession?: (sessionId: string) => void
 }

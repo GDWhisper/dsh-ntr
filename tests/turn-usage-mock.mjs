@@ -72,6 +72,32 @@ const app = agent({ name: 'turn-usage-mock' })
       }
     }
 
+    if (text.includes('CODEBUDDY_CREDITS')) {
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Credits answer' } })
+      await send({
+        sessionUpdate: 'usage_update',
+        used: 500,
+        size: 100000,
+        cost: { amount: 1.2, currency: '' },
+        _meta: { 'codebuddy.ai/requestId': 'r1', 'codebuddy.ai/requestCredits': { r1: 1.2 } },
+      })
+      await send({
+        sessionUpdate: 'usage_update',
+        used: 500,
+        size: 100000,
+        cost: { amount: 0.8, currency: '' },
+        _meta: { 'codebuddy.ai/requestId': 'r1', 'codebuddy.ai/requestCredits': { r1: 2 } },
+      })
+      await send({
+        sessionUpdate: 'usage_update',
+        used: 0,
+        size: 0,
+        cost: { amount: 0.5, currency: '' },
+        _meta: { 'codebuddy.ai/requestId': 'team', 'codebuddy.ai/requestCredits': { team: 0.5 } },
+      })
+      return { stopReason: 'end_turn' }
+    }
+
     if (text.includes('CODEBUDDY_MULTI')) {
       await send({
         sessionUpdate: 'usage_update',
@@ -120,6 +146,7 @@ const app = agent({ name: 'turn-usage-mock' })
         cost: { amount: 0.02, currency: 'USD' },
         _meta: {
           'codebuddy.ai/messageId': 'cb_team',
+
           usage: { input_tokens: 9999, output_tokens: 999 },
         },
       })

@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // erased at build, and the seat is owned by the host's chat module at runtime.
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { AcpStore, type RpcCall } from './store.ts'
+import { turnsFromSnapshot } from './store/turn-credits.ts'
 import { AcpSettingsSection } from './panel.tsx'
 import { AcpComposerMode } from './composer-mode.tsx'
 import { AcpContextMeter } from './context-meter.tsx'
@@ -39,6 +40,7 @@ import { HandoffBanner } from './handoff-banner.tsx'
 import { QuotaBanner } from './quota-banner.tsx'
 import { AuthBanner } from './auth-banner.tsx'
 import { AcpBranchAction, HOST_BRANCH_LABELS, HOST_LIKE_LABELS, resolveHostFork } from './branch-action.tsx'
+import { AcpTurnCredits } from './turn-credits-action.tsx'
 import { createActivityPillClaim, DOCK_SLOT } from './activity-pill.tsx'
 import { createSubagentCatalogClaim, subagentCatalogDiagIsWorthWarn, SUBAGENT_CATALOG_SLOT } from './subagent-activity.tsx'
 import { installSubagentSessionActivity } from './subagent-session-activity.ts'
@@ -124,21 +126,6 @@ interface StructuralServices {
   }
 }
 
-function turnsFromSnapshot(snapshot: unknown): unknown[] {
-  if (snapshot === null || typeof snapshot !== 'object') return []
-  const record = snapshot as { timeline?: { turns?: unknown }; turns?: unknown }
-  const turns = record.timeline?.turns ?? record.turns
-  if (turns === null || typeof turns !== 'object') return []
-  const mapLike = turns as { values?: unknown }
-  if (typeof mapLike.values === 'function') {
-    return Array.from((turns as { values(): Iterable<unknown> }).values())
-  }
-  if (Array.isArray(turns)) return turns
-  if (typeof (turns as { [Symbol.iterator]?: unknown })[Symbol.iterator] === 'function') {
-    return Array.from(turns as Iterable<unknown>)
-  }
-  return []
-}
 
 /**
  * Resolve the `turn/end` seq (`turn-tail.seq`, falling back to `turn.end.seq`)
@@ -319,7 +306,7 @@ export function apply(ctx: Context): void {
     return typeof resolved === 'string' && resolved !== '' ? resolved : browserPrefersZh ? zhText : enText
   }
 
-  const store = new AcpStore(call, label); store.start()
+  const store = new AcpStore(call, label, () => service<StructuralServices['uiConversation']>('uiConversation')); store.start()
   // The quota cadence outlives components but not the bundle; register teardown
   // before optional guards so a failure there cannot leak the store or stream.
   ctx.effect(() => () => { store.dispose() }, 'dsh-ntr: agy usage cadence')
@@ -397,6 +384,7 @@ export function apply(ctx: Context): void {
     faceFor,
     hostFork,
     resolveForkAtSeq,
+    resolveTurnSeq: resolveForkAtSeq,
     openSession,
   })
 
@@ -613,6 +601,15 @@ export function apply(ctx: Context): void {
     order: 20,
     inject: (sessionId: unknown) => chatFace(sessionId),
   }, AcpBranchAction as unknown as SlotComponent<any>)), 'dsh-ntr: message branch action')
+
+  // Agent-reported credit consumption on the same turn-tail row, after the
+  // branch icon (order 25) and before the host's usage/clock metadata.
+  ctx.effect(() => ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
+    name: 'conversation.chat.assistant-actions',
+    id: 'ntr-turn-credits',
+    order: 25,
+    inject: (sessionId: unknown) => chatFace(sessionId),
+  }, AcpTurnCredits as unknown as SlotComponent<any>)), 'dsh-ntr: turn credits action')
 
   /**
    * The client runtime's session list store, read structurally. Used to find

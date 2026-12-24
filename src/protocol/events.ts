@@ -285,6 +285,18 @@ export type AcpEvent =
       burstMs: number
       final: boolean
     }
+  | {
+      type: 'turn/credits'
+      /** ACP session id (the store keys pending credits by owning chat session). */
+      sessionId: string
+      /** DSH chat session id the completed host turn belongs to. */
+      dshSessionId: string
+      turnId: string
+      /** Credits billed by the agent for this turn, rounded to 2 decimals. */
+      credits: number
+      /** Epoch ms when the turn closed, for correlating with the host's turn-tail. */
+      at: number
+    }
   | { type: 'turn/end'; sessionId: string; turnId: string; stopReason?: string; error?: string; errorKind?: 'quota' | 'auth' }
   /**
    * The save gate's state changed: an ACP turn started/ended, a profile write

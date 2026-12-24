@@ -493,6 +493,9 @@ ${ELICITATION_STYLE}
 .ntr-advisor-control.is-on { color: var(--dsw-alias-label-primary, #111827); }
 .ntr-advisor-control-state { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, #9ca3af)); font-size: inherit; line-height: inherit; }
 /* ---- NTR message actions (conversation.chat.assistant-actions) ---- */
+/* Agent-reported credits on the turn-tail row, matching the host's secondary
+   metadata typography (MessageIconActions .timeEnd / .endInfo). */
+.ntr-turn-credits { font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-tertiary, #9ca3af); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* In an NTR conversation the host's like / dislike / branch icons are the
    plugin's business (the agent decides its own feedback surface, and the
    host's branch would fork a conversation the agent does not remember). The

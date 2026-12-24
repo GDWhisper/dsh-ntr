@@ -13,6 +13,7 @@ import { DEFAULT_KNOWN_PRESETS } from "./presets.ts"
 import type { SaveBanner } from "./save-gate.ts"
 import type { SubagentDetailState } from "./subagent.ts"
 import type { PluginReloadState } from "./reload.ts"
+import type { PendingTurnCredit } from "./turn-credits.ts"
 
 /** Cap on retained runtime-log lines; older entries fall off the front. */
 export const LOG_MAX_ENTRIES = 200
@@ -238,6 +239,14 @@ export interface UiState {
    * no measured burst yet; a row's persisted `burst` is the reload seed.
    */
   burstStats: Record<string, { outputTokens: number; burstMs: number; turnId: string; final: boolean }>
+  /**
+   * Agent-reported credits per completed turn, keyed by `turnCreditKey`
+   * (chat session + host `turn-tail.seq`). Memory-only: a page reload drops
+   * figures the bridge no longer replays.
+   */
+  turnCredits: Record<string, number>
+  /** Unpaired `turn/credits` facts awaiting the host's `turn-tail` node. */
+  pendingTurnCredits: PendingTurnCredit[]
   /**
    * The agent tag's halo preference (settings-editable display choice). The
    * tag reads it per render; the host answer in `resync` is the authority and
@@ -487,6 +496,8 @@ export function createInitialUiState(): UiState {
     authDetectedRegions: {},
     chatSessions: [],
     burstStats: {},
+    turnCredits: {},
+    pendingTurnCredits: [],
     tagHalo: { ...DEFAULT_TAG_HALO },
     heroBackdrop: { ...DEFAULT_HERO_BACKDROP },
     titlePrefix: DEFAULT_SESSION_TITLE_PREFIX,

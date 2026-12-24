@@ -26,6 +26,7 @@ import { removePendingRequest, syncPendingRequests, upsertPendingRequest } from 
 import type { PendingPermission } from "./store/permission.ts"
 import { pendingPermissionFrom } from "./store/permission.ts"
 import { normalizeSaveGateStatus } from "./store/save-gate.ts"
+import { foldTurnCredits, turnTailSeqsOf } from "./store/turn-credits.ts"
 import type { AcpLogEntry, ChatTranscript, RpcCall, UiState } from "./store/state.ts"
 import { LOG_MAX_ENTRIES, createInitialUiState } from "./store/state.ts"
 import { hmrDelayBanner, nextBurstStats, replaceById, sessionReleasedLog, upsertById } from "./store/event-helpers.ts"
@@ -117,7 +118,11 @@ export class AcpStore {
   private readonly chatSessionsService: ChatSessionsService; private readonly diagnosticsService: DiagnosticsClientService
   private readonly panelActionsService: PanelActionsService
 
-  constructor(private readonly rpc: RpcCall, private readonly locale: (zh: string, en: string) => string) {
+  constructor(
+    private readonly rpc: RpcCall,
+    private readonly locale: (zh: string, en: string) => string,
+    private readonly uiConversation?: unknown | (() => unknown),
+  ) {
     const call = <T>(endpoint: string, payload: unknown = {}): Promise<T> => this.call<T>(endpoint, payload)
     const mutate = (patch: Partial<UiState>): void => { this.mutate(patch) }
     const state = (): UiState => this.state
@@ -288,6 +293,10 @@ export class AcpStore {
   private readonly pendingUpdates: Array<{ sessionId: string; seq: number; update: unknown }> = []
   private updateFlushArmed = false
 
+  flushTurnCredits(dshSessionId: string, event?: Extract<AcpEvent, { type: 'turn/credits' }>): void {
+    const patch = foldTurnCredits(event, this.state, dshSessionId, turnTailSeqsOf(this.uiConversation, dshSessionId))
+    if (patch !== undefined) this.mutate(patch)
+  }
   /** Fold everything pending now (idempotent; the scheduler clears its flag). */
   flushUpdates(): void {
     const batch = this.pendingUpdates.splice(0, this.pendingUpdates.length)
@@ -1401,8 +1410,13 @@ export class AcpStore {
         if (burstStats !== undefined) this.mutate({ burstStats })
         return Promise.resolve()
       }
+      case 'turn/credits': {
+        this.flushTurnCredits(event.dshSessionId, event)
+        return Promise.resolve()
+      }
       case 'turn/start': {
         if (event.dshSessionId !== undefined) this.acpSessionOwners.set(event.sessionId, event.dshSessionId)
+        if (event.dshSessionId !== undefined) this.flushTurnCredits(event.dshSessionId)
         this.openTurns.add(event.sessionId)
         this.chatSessionsService.markWatchedRunning(event.sessionId, true)
         // Every turn starts AFTER the host (re)materialized the session: a
@@ -1443,11 +1457,12 @@ export class AcpStore {
         // a turn/end after a reconnect/page load may arrive with no open
         // marker at all.
         const applied = this.openTurns.has(event.sessionId)
+        const owner = this.acpSessionOwners.get(event.sessionId)
+          ?? this.state.sessions.find(s => s.sessionId === event.sessionId)?.dshSessionId
+        if (owner !== undefined) this.flushTurnCredits(owner)
         if (applied) this.openTurns.delete(event.sessionId)
         this.chatSessionsService.markWatchedRunning(event.sessionId, false)
         const chatSessionId = this.state.chatSessionsFor
-        const owner = this.acpSessionOwners.get(event.sessionId)
-          ?? this.state.sessions.find(s => s.sessionId === event.sessionId)?.dshSessionId
         if (chatSessionId !== undefined && (
           owner === chatSessionId
           || this.state.chatSessions.some(s => s.sessionId === event.sessionId)

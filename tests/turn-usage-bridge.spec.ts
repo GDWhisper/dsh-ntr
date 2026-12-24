@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { afterAll, describe, expect, it } from 'vitest'
 import { AcpLlmAdapter, BridgeManager } from '../src/bridge.ts'
 import { dispatchRpc, EventHub, type AcpTurnUsage } from '../src/impl.ts'
-import type { AcpAgentDef, StreamChunk } from '../src/protocol.ts'
+import type { AcpAgentDef, AcpEvent, StreamChunk } from '../src/protocol.ts'
 import { hostLoopTurn } from './bridge/harness.ts'
 
 const USAGE_MOCK = fileURLToPath(new URL('./turn-usage-mock.mjs', import.meta.url))
@@ -115,6 +115,24 @@ describe('Bridge turn usage forwarding', () => {
     if (!listed.ok) throw new Error('session/chat-list failed')
     const view = (listed.value as { sessions: Array<{ usage?: { used: number; size: number; cost?: { amount: number; currency: string } } }> }).sessions[0]
     expect(view?.usage).toEqual({ used: 775, size: 100000, cost: { amount: 0.02, currency: 'USD' } })
+  }, 30_000)
+
+  it('broadcasts agent-reported credits before turn/end', async () => {
+    const dshSessionId = 'dsh-usage-codebuddy-credits'
+    const credits: Array<Extract<AcpEvent, { type: 'turn/credits' }>> = []
+    const off = hub.subscribe(event => {
+      if (event.type === 'turn/credits') credits.push(event)
+    })
+    await hostLoopTurn(adapter, {
+      provider: 'acp',
+      model: 'usage-mock',
+      sessionId: dshSessionId,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'CODEBUDDY_CREDITS' }] }],
+    })
+    off()
+    expect(credits).toHaveLength(1)
+    expect(credits[0]?.dshSessionId).toBe(dshSessionId)
+    expect(credits[0]?.credits).toBe(2.5)
   }, 30_000)
 
   it('preserves 4-chars/token output fallback when agent reports no real usage', async () => {

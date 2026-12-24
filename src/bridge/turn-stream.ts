@@ -9,6 +9,7 @@ import {
   formatCompactionNotification,
   isChildSessionUpdate,
   isFinalToolCallStatus,
+  TurnCreditsAccumulator,
   updateContentToText,
   type AcpToolCallSnapshot,
   type Transcript,
@@ -185,6 +186,8 @@ export class TurnStreamController {
   private cardSettleTimer?: ReturnType<typeof setTimeout>
   private cursorSeq: number
   private readonly usageLedger = new TurnUsageLedger()
+  /** Agent-reported credit consumption for this turn (CodeBuddy `usage_update`). */
+  private readonly creditsLedger = new TurnCreditsAccumulator()
   /** The turn's burst metric (live frames only; finalized before `turn/end`). */
   private readonly burst: TurnBurstMeter
   /**
@@ -613,6 +616,19 @@ export class TurnStreamController {
       // over: the final `turn/metrics` lands first, then `turn/end` flips the
       // session/pill state. Persisting and broadcasting share one value.
       this.burst.finalize()
+      // The agent's own credit total lands before `turn/end` flips the pill
+      // state; only chat-plane turns have a DSH conversation to attach it to.
+      const credits = this.creditsLedger.total()
+      if (credits > 0 && this.sawVisibleBlock && this.session.dshSessionId !== undefined) {
+        this.hub.broadcast({
+          type: 'turn/credits',
+          sessionId: this.session.sessionId,
+          dshSessionId: this.session.dshSessionId,
+          turnId: this.turnId,
+          credits,
+          at: Date.now(),
+        })
+      }
       if (outcome.kind === 'cancelled') {
         this.hub.broadcast({ type: 'turn/end', sessionId: this.session.sessionId, turnId: this.turnId, stopReason: 'cancelled' })
       } else if (outcome.kind === 'error') {
@@ -1029,7 +1045,10 @@ export class TurnStreamController {
       // arrives between segments still belongs to this turn's output, and its
       // gaps are real. Replay never reaches this path.
       this.burst.observe(typed)
-      if (String(update.sessionUpdate ?? '') === 'usage_update') this.usageLedger.observeUsageUpdate(update, typed.seq)
+      if (String(update.sessionUpdate ?? '') === 'usage_update') {
+        this.usageLedger.observeUsageUpdate(update, typed.seq)
+        this.creditsLedger.observe(update, typed.seq)
+      }
       const seg = this.segment
       if (seg === undefined || seg.finished) {
         // Between segments: tool outputs still reach the shared registry (the
