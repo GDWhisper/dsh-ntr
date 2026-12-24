@@ -112,7 +112,7 @@ This plugin is a DSH **bundle**: its config patch and NTR-mode preset take effec
     <td width="50%" valign="top">
       <b>Option 1: official UI (recommended)</b><br /><br />
       Open <b>Plugins → Add plugin</b> in DSH's sidebar, enter <code>dsh-ntr</code>, install, and refresh.<br /><br />
-      <sub>DSH keeps a 24-hour safety window on npm; pass an explicit version to get a just-published release immediately, e.g. <code>dsh-ntr@0.8.6</code>.</sub>
+      <sub>DSH keeps a 24-hour safety window on npm; pass an explicit version to get a just-published release immediately, e.g. <code>dsh-ntr@0.8.7</code>.</sub>
     </td>
     <td width="50%" valign="top">
       <b>Option 2: npm</b><br /><br />

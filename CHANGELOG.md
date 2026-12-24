@@ -2,6 +2,53 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.7] - 2026-12-24
+
+这一版适配了 DSH 0.4 宿主的多目录工作区授权，并统一了权限命名、顾问可见范围与会话标题前缀，同时修好了模型探测、分支按钮与 agy 会话失效提示。
+
+### 新增
+
+- **acp**：会话标题前缀改为「关闭 / 智能体简称 / NTR」三档，默认显示智能体简称（如 CB、AGY、Claude），可按智能体自定义简称与逐条恢复。([bec2ed9](https://github.com/GDWhisper/dsh-ntr/commit/bec2ed9))
+- **advisor**：可勾选哪些智能体模式出现在按需顾问里，未勾选的模式不再出现在工具清单、对话控件与审查浮层。([34a3ad9](https://github.com/GDWhisper/dsh-ntr/commit/34a3ad9))
+
+### 改进
+
+- **host**：兼容 DSH 0.4，ACP 文件读写与委派改走宿主授权的全部工作区目录，同时继续支持 0.2.2 与 0.3.0。([ddb24a1](https://github.com/GDWhisper/dsh-ntr/commit/ddb24a1))
+- **panel**：外观、审批时限与顾问相关设置各自收进独立分组卡片，窄窗口下不再挤成一行；插件重载后不再残留旧样式。([be60c08](https://github.com/GDWhisper/dsh-ntr/commit/be60c08))
+- **panel**：智能体自己定义的模式统一称为「权限」（默认权限、智能体权限、委派默认的权限一栏）。([fcad912](https://github.com/GDWhisper/dsh-ntr/commit/fcad912))
+
+### 修复
+
+- **client**：一轮结束后分支按钮立即恢复可用，宿主动画更新后也不再误判为非末条消息。([212f07c](https://github.com/GDWhisper/dsh-ntr/commit/212f07c))
+- **panel**：委派默认设置里的「获取目录 / 刷新目录」与目录更新时间移到模型一栏的表头。([067a3a8](https://github.com/GDWhisper/dsh-ntr/commit/067a3a8))
+- **bridge**：CodeBuddy 探测模型目录时等迟到的目录更新播完再定稿，刷新结果不再显示不完整的列表。([1f24827](https://github.com/GDWhisper/dsh-ntr/commit/1f24827))
+- **acp**：agy 提示登录失效时说明该会话的 ACP 进程可能需要释放后再试，不再只报一句鉴权失败。([b04b309](https://github.com/GDWhisper/dsh-ntr/commit/b04b309))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.6...v0.8.7
+
+---
+
+This patch adapts the plugin to DSH 0.4 multi-root workspaces and unifies permission naming, advisor visibility, and session title prefixes, while fixing model probing, the branch button, and agy session hints.
+
+### Added
+
+- **acp**: session title prefixes now offer off / agent short name / NTR, defaulting to agent short names (CB, AGY, Claude), with per-agent short names and per-row reset. ([bec2ed9](https://github.com/GDWhisper/dsh-ntr/commit/bec2ed9))
+- **advisor**: choose which agent modes the on-demand advisor can use; unchecked modes drop out of the tool list, composer control, and review overlay. ([34a3ad9](https://github.com/GDWhisper/dsh-ntr/commit/34a3ad9))
+
+### Improved
+
+- **host**: works with DSH 0.4, routing ACP file access and delegation through every workspace root the host authorizes while still supporting 0.2.2 and 0.3.0. ([ddb24a1](https://github.com/GDWhisper/dsh-ntr/commit/ddb24a1))
+- **panel**: appearance, approval deadlines, and advisor settings each sit in their own grouped card instead of bunching up in narrow layouts, and a plugin reload no longer leaves stale styles behind. ([be60c08](https://github.com/GDWhisper/dsh-ntr/commit/be60c08))
+- **panel**: the agent's own mode is now called permission everywhere (Default Permission, agent permission control, and the delegation defaults axis). ([fcad912](https://github.com/GDWhisper/dsh-ntr/commit/fcad912))
+
+### Fixed
+
+- **client**: the branch button turns usable again as soon as a turn ends and no longer stays disabled when the host updates the turn tail. ([212f07c](https://github.com/GDWhisper/dsh-ntr/commit/212f07c))
+- **panel**: the fetch/refresh catalog button and catalog age moved into the model field header under delegation defaults. ([067a3a8](https://github.com/GDWhisper/dsh-ntr/commit/067a3a8))
+- **bridge**: CodeBuddy catalog probes wait for late catalog updates before settling so a refresh no longer shows a partial model list. ([1f24827](https://github.com/GDWhisper/dsh-ntr/commit/1f24827))
+- **acp**: agy auth expiry now points at releasing that session's ACP process before retrying instead of reporting a bare authentication failure. ([b04b309](https://github.com/GDWhisper/dsh-ntr/commit/b04b309))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.6...v0.8.7
 ## [0.8.6] - 2026-12-22
 
 这一版新增了智能体原生会话管理入口，并修正了按需顾问与委派工具的可见性和说明。
