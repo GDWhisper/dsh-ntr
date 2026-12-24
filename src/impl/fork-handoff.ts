@@ -122,18 +122,28 @@ function collectToolResults(messages: readonly ForkHandoffMessageLike[]): Map<st
 
 function userText(message: ForkHandoffMessageLike): string[] {
   const blocks = blocksOf(message.content)
-  const text = textFromBlocks(blocks)
-  if (text !== '') return [escapeBoundaryTags(text)]
-  const placeholders: string[] = []
+  // Attachments are recorded even next to caption text: a turn that carried an
+  // image and a sentence must not read, in the carried history, like a turn
+  // that carried only the sentence. Blocks keep their original order.
+  const parts: string[] = []
   for (const block of blocks) {
-    if (block.type === 'image') placeholders.push('[image]')
-    else if (block.type === 'file') placeholders.push('[file]')
+    if (block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') {
+      parts.push(escapeBoundaryTags(block.text.trim()))
+    } else if (block.type === 'image') {
+      parts.push('[image]')
+    } else if (block.type === 'file') {
+      parts.push('[file]')
+    }
   }
-  return placeholders
+  return parts
 }
 
 function renderToolCall(block: ForkHandoffBlockLike, results: ReadonlyMap<string, ToolResultSummary>): string {
-  const name = typeof block.name === 'string' && block.name !== '' ? block.name : 'tool'
+  // Tool names, arguments and results are agent-authored or came back from a
+  // tool, so they carry the same untrusted-content risk as prose and get the
+  // same boundary escaping. Without it, a result containing the closing tag
+  // ends the frame early and everything after it reads as live instructions.
+  const name = escapeBoundaryTags(collapseWhitespace(typeof block.name === 'string' && block.name !== '' ? block.name : 'tool'))
   let rawArgs = '{}'
   if (typeof block.arguments === 'string') rawArgs = block.arguments
   else if (block.arguments !== undefined) {
@@ -143,13 +153,13 @@ function renderToolCall(block: ForkHandoffBlockLike, results: ReadonlyMap<string
       rawArgs = String(block.arguments)
     }
   }
-  const args = truncateHead(collapseWhitespace(rawArgs), TOOL_ARGS_MAX_CHARS)
+  const args = truncateHead(escapeBoundaryTags(collapseWhitespace(rawArgs)), TOOL_ARGS_MAX_CHARS)
   const id = typeof block.id === 'string' && block.id !== ''
     ? block.id
     : typeof block.toolCallId === 'string' && block.toolCallId !== '' ? block.toolCallId : undefined
   const result = id === undefined ? undefined : results.get(id)
   if (result === undefined) return `- [tool] ${name}(${args})`
-  const summary = truncateHead(collapseWhitespace(result.text), TOOL_RESULT_MAX_CHARS)
+  const summary = truncateHead(escapeBoundaryTags(collapseWhitespace(result.text)), TOOL_RESULT_MAX_CHARS)
   return `- [tool] ${name}(${args}) -> ${result.isError ? 'error' : 'ok'}: ${summary === '' ? '(empty)' : summary}`
 }
 
@@ -219,13 +229,28 @@ function fitBudget(turns: readonly HandoffTurn[], bodyBudget: number): string {
     if (omitted > 0) parts.push(omissionMarker(omitted))
     parts.push(...suffix)
   } else {
-    const omitted = rendered.length - 2
-    const prefixParts = omitted > 0 ? [firstPart, omissionMarker(omitted)] : [firstPart]
-    const withPrefixOverhead = partsLength(prefixParts) + 2
-    const lastHeader = `### Turn ${rendered[rendered.length - 1].number}\n`
-    const tailBudget = bodyBudget - withPrefixOverhead - lastHeader.length
+    const lastIndex = rendered.length - 1
+    const lastHeader = `### Turn ${rendered[lastIndex].number}\n`
+    // Turn 1 plus the newest turn's tail leaves turns 2..last-1 omitted. If
+    // even that does not fit, only Turn 1 survives and the marker must count
+    // every turn after it. The marker is the ONLY evidence that turns were
+    // dropped, so it keeps its place and Turn 1's body shrinks instead — but
+    // it is never rendered without Turn 1, which is the one turn that anchors
+    // the history.
+    const tailPrefix = rendered.length > 2 ? [firstPart, omissionMarker(rendered.length - 2)] : [firstPart]
+    const tailBudget = bodyBudget - partsLength(tailPrefix) - 2 - lastHeader.length
     if (tailBudget > 0) {
-      parts = [...prefixParts, `${lastHeader}${truncateTail(rendered[rendered.length - 1].text, tailBudget)}`]
+      parts = [...tailPrefix, `${lastHeader}${truncateTail(rendered[lastIndex].text, tailBudget)}`]
+    } else {
+      // Only Turn 1 can survive, so the marker must name every turn after it.
+      // It is also non-negotiable: a Turn 1 with no marker would present a
+      // clipped history as the whole conversation. When the budget cannot hold
+      // both, carry nothing and let the caller skip the handoff entirely.
+      const head = `### Turn 1\n`
+      const marker = rendered.length > 1 ? omissionMarker(rendered.length - 1) : ''
+      const bodyCap = bodyBudget - head.length - (marker === '' ? 0 : marker.length + 2)
+      if (bodyCap < 0) return ''
+      parts = [`${head}${truncateHead(rendered[0].text, bodyCap)}`.trimEnd(), ...(marker === '' ? [] : [marker])]
     }
   }
   const assembled = parts.join('\n\n')
