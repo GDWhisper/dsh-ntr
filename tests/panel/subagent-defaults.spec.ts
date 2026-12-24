@@ -113,7 +113,7 @@ describe('SubagentDefaults — per-agent axes', () => {
     // codebuddy's agent-level thought slot describes its current model.
     expect(optionValues(axisSelect('思考等级', 'CodeBuddy'))).toEqual(['', 'medium', 'high'])
     // No mode option published → only 默认.
-    expect(optionValues(axisSelect('模式', 'CodeBuddy'))).toEqual([''])
+    expect(optionValues(axisSelect('权限', 'CodeBuddy'))).toEqual([''])
     // The catalog read is the memory-only route: opening the page never spawns,
     // and the probe waits for the user's own click.
     expect(screen.queryByRole('button', { name: '获取目录' })).toBeNull()
@@ -209,7 +209,7 @@ describe('SubagentDefaults — per-agent axes', () => {
     await category('子智能体')
     const model = axisSelect('模型', 'CodeBuddy')
     await waitFor(() => expect(optionValues(model)).toContain('gone'))
-    for (const [axis, value] of [['模型', 'gone'], ['模式', 'lost']] as const) {
+    for (const [axis, value] of [['模型', 'gone'], ['权限', 'lost']] as const) {
       const select = axisSelect(axis, 'CodeBuddy')
       expect(select.value).toBe(value)
       const option = within(select).getByRole('option', { name: `${value}（已失效）` }) as HTMLOptionElement
@@ -245,7 +245,7 @@ describe('SubagentDefaults — per-agent axes', () => {
     await waitFor(() => expect(optionValues(effort)).toContain('x'))
     expect(within(effort).getByRole('option', { name: 'x' })).toBeDefined()
     expect(within(effort).queryByRole('option', { name: 'x（已失效）' })).toBeNull()
-    const mode = axisSelect('模式', 'pi')
+    const mode = axisSelect('权限', 'pi')
     expect(within(mode).getByRole('option', { name: 'y' })).toBeDefined()
     expect(within(mode).queryByRole('option', { name: 'y（已失效）' })).toBeNull()
     const block = effort.closest('.dwa-preference-block') as HTMLElement
@@ -262,7 +262,7 @@ describe('SubagentDefaults — per-agent axes', () => {
     await category('子智能体')
     const model = axisSelect('模型', 'CodeBuddy')
     await waitFor(() => expect(optionValues(model)).toContain('gone'))
-    for (const [axis, value] of [['模型', 'gone'], ['模式', 'lost']] as const) {
+    for (const [axis, value] of [['模型', 'gone'], ['权限', 'lost']] as const) {
       const select = axisSelect(axis, 'CodeBuddy')
       expect(select.value).toBe(value)
       const option = within(select).getByRole('option', { name: `${value}（已失效）` }) as HTMLOptionElement

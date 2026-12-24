@@ -109,8 +109,8 @@ function ModeIcon(props: { modeId: string | undefined; modeName: string | undefi
  */
 export function agentModeTitle(agentId: string | undefined, acp: AcpStore): string {
   return acp.label(
-    `agent 模式（${agentId ?? 'agent'}）：由 agent 自己定义。NTR 会话里 DSH 的 Access mode 不显示，模式就在此切换。`,
-    `agent mode (${agentId ?? 'agent'}): defined by the agent. In an NTR conversation the DSH access mode is not shown, so this is where the mode is switched.`,
+    `智能体权限（${agentId ?? 'agent'}）：由 agent 自己定义。NTR 会话里 DSH 的 Access mode 不显示，权限就在此切换。`,
+    `agent permissions (${agentId ?? 'agent'}): defined by the agent. In an NTR conversation the DSH access mode is not shown, so this is where permissions are switched.`,
   )
 }
 
@@ -256,7 +256,7 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
         selector="mode"
         label={label}
         icon={<ModeIcon modeId={currentMode?.id ?? current} modeName={rawLabel} />}
-        ariaLabel={acp.label(`agent 模式：${label}`, `agent mode: ${label}`)}
+        ariaLabel={acp.label(`智能体权限：${label}`, `agent permissions: ${label}`)}
         title={title}
         open={open}
         disabled={switching}
@@ -268,7 +268,7 @@ export function AcpComposerMode({ acp, sessionId, useSession }: ComposerModeProp
       {open && (
         <AcpMenu
           model={{
-            title: acp.label('agent 模式', 'agent mode'),
+            title: acp.label('智能体权限', 'agent permissions'),
             sections: [{
               id: 'mode',
               items: modes.map(mode => {

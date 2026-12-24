@@ -360,7 +360,7 @@ function AxisSelect(props: {
   const selectId = useId()
   const axisName = axis === 'model' ? acp.label('模型', 'Model')
     : axis === 'effort' ? acp.label('思考等级', 'Thought level')
-      : acp.label('模式', 'Mode')
+      : acp.label('权限', 'Permission')
   const stale = isStaleValue(value, choices)
   // A persisted value the known list omits stays selectable; an unread catalog
   // keeps it plain (no staleness evidence yet).
@@ -529,7 +529,7 @@ function AgentDefaultsRow(props: {
     configuredEntry.identity === undefined ? undefined : acp.label(`身份 ${configuredEntry.identity}`, `identity ${configuredEntry.identity}`),
     configuredEntry.model === undefined ? undefined : acp.label(`模型 ${configuredEntry.model}`, `model ${configuredEntry.model}`),
     configuredEntry.effort === undefined ? undefined : acp.label(`等级 ${configuredEntry.effort}`, `effort ${configuredEntry.effort}`),
-    configuredEntry.mode === undefined ? undefined : acp.label(`模式 ${configuredEntry.mode}`, `mode ${configuredEntry.mode}`),
+    configuredEntry.mode === undefined ? undefined : acp.label(`权限 ${configuredEntry.mode}`, `permission ${configuredEntry.mode}`),
     shownDescription === undefined ? undefined : acp.label(`描述「${shownDescription}」`, `description "${shownDescription}"`),
   ].filter(part => part !== undefined).join(' · ')
 
@@ -547,7 +547,7 @@ function AgentDefaultsRow(props: {
     if (value === undefined) return []
     const axisName = axis === 'model' ? acp.label('模型', 'Model')
       : axis === 'effort' ? acp.label('等级', 'Level')
-        : acp.label('模式', 'Mode')
+        : acp.label('权限', 'Permission')
     return [`${axisName} ${axisValueName(axisChoices(catalog, axis, entry?.model), value)}`]
   })
 

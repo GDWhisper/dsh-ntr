@@ -57,7 +57,7 @@ describe('SubagentDefaults — the card head', () => {
     expect(within(pills).getByText('未填身份').className).toContain('is-warn')
     // CodeBuddy publishes no mode slot, so no mode pill is invented, and a head
     // that named three values no longer needs the catch-all sentence.
-    expect(within(pills).queryByText(/^模式 /)).toBeNull()
+    expect(within(pills).queryByText(/^权限 /)).toBeNull()
     expect(within(pills).queryByText('全部跟随进程默认')).toBeNull()
     // pi sets nothing: its model pill names the PROCESS value the cached
     // catalog reports — same badge, no longer waiting for the user to override.
@@ -69,7 +69,7 @@ describe('SubagentDefaults — the card head', () => {
     // pi publishes no thought / mode slot either, so those axes stay silent
     // instead of showing a raw-id pill.
     expect(within(piPills).queryByText(/^等级 /)).toBeNull()
-    expect(within(piPills).queryByText(/^模式 /)).toBeNull()
+    expect(within(piPills).queryByText(/^权限 /)).toBeNull()
     expect(within(piPills).queryByText('全部跟随进程默认')).toBeNull()
   })
 

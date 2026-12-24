@@ -175,7 +175,7 @@ describe('AcpSettingsSection editing', () => {
     await detail('模型')
     expect(screen.queryByText(/实验性兼容限制/)).toBeNull()
 
-    const box = byRole('checkbox', '原生模型选择器可见') as HTMLInputElement
+    const box = byRole('checkbox', '原生会话模式可见') as HTMLInputElement
     expect(within(box.closest('.dwa-model-switch') as HTMLElement).getByText('实验性')).toBeDefined()
     expect(box.checked).toBe(false)
     await click(box)
@@ -198,16 +198,16 @@ describe('AcpSettingsSection editing', () => {
     // Advanced no longer carries it, and the add wizard has no model surface
     // to hang it on yet.
     await detail('高级')
-    expect(queryByRole('checkbox', '原生模型选择器可见')).toBeNull()
+    expect(queryByRole('checkbox', '原生会话模式可见')).toBeNull()
     await click(byRole('button', '添加智能体'))
-    expect(queryByRole('checkbox', '原生模型选择器可见')).toBeNull()
+    expect(queryByRole('checkbox', '原生会话模式可见')).toBeNull()
   })
 
   it('rolls the nativeVisible switch back on a failed write and keeps the form clean on external updates', async () => {
     const fixture = await mountPanel({ agentNativeVisibleError: 'acp: write failed' })
     await click(byRole('button', '管理 CodeBuddy'))
     await detail('模型')
-    const box = byRole('checkbox', '原生模型选择器可见') as HTMLInputElement
+    const box = byRole('checkbox', '原生会话模式可见') as HTMLInputElement
     const row = box.closest('.dwa-model-switch') as HTMLElement
     expect(box.checked).toBe(false)
 

@@ -250,7 +250,7 @@ describe('agent-label-text', () => {
 
     expect(modeGlyphName('default', 'Always Ask')).toBe('read-only')
     const { container } = render(createElement(AcpComposerMode, { acp, sessionId: 'chat-mode', useSession }))
-    const trigger = screen.getByRole('button', { name: 'agent 模式：每次询问' })
+    const trigger = screen.getByRole('button', { name: '智能体权限：每次询问' })
     expect(trigger.textContent).toContain('每次询问')
     fireEvent.click(trigger)
 

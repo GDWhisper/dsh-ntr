@@ -88,7 +88,7 @@ NTR 的 composer 面**只复用宿主模型选择器的显示壳**：一个 28px
 - 写入经 `setChatSessionConfig`：宿主先用活会话的 `configOptions`（更权威）再回落 catalog 校验值是否真由 agent 发布；boolean 额外接受复选框送来的 `'true'` / `'false'` 字符串并归一为真布尔（`extraConfigs` 里存布尔）。记录进 `extraConfigs` 后，有活会话立即 `set_config_option`，没有会话则等下一次 `applyChatChoice`。失败只广播 `agent/notice`，不失败回合。
 - 首轮前没有会话也能选——这正是 extras 要进 `agent/catalog` 缓存、而不是只读 live session 的原因。
 
-## 4. agent mode 控件
+## 4. 智能体权限控件（agent mode）
 
 注册在 `conversation.input.permission`（`src/client/composer-mode.tsx`），调用 agent 自己的 `session/set_mode`。它占的是宿主 Access mode（仅可查看 / 工作区内修改 / 完全权限）那个 `single` cell：两套模式**永不同屏**（审计 F27），ACP 会话里 Access mode 不适用，由 ACP-mode gate 的 `createPermissionSeatClaim` 装上这个控件，切走即释放。视觉上复用原生权限选择器：28px trigger、13/20/500、`icon` 按 mode 词汇映射到宿主的四种权限图形（只读 / 工作区写 / 完全权限 / 自动审查），列表行同样带图标；窄 composer 下 `.is-permission:has(.ntr-nselect-icon)` 隐藏 label，trigger 收成图标宽度（与宿主同一 `@container` 规则）。**只借壳**，选项与写入仍全归插件。
 

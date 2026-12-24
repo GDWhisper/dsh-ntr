@@ -42,7 +42,7 @@ describe('choiceLabel — one row text for rows and parentheses alike', () => {
   })
 
   it('counts East Asian wide characters as two columns so CJK descriptions cap too', () => {
-    expect(textColumns('模式')).toBe(4)
+    expect(textColumns('权限')).toBe(4)
     // Emoji ride the same rule and are never split off their surrogate pair:
     // a code-unit slice would keep half of the second emoji at this budget.
     expect(textColumns('😀')).toBe(2)
@@ -146,7 +146,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     await category('子智能体')
     const model = axisSelect('模型', 'CodeBuddy')
     await waitFor(() => expect(optionValues(model)).toContain('m1'))
-    for (const [axis, text] of [['模型', 'Model One · x0.5 credits'], ['思考等级', 'Level One'], ['模式', 'Mode One']] as const) {
+    for (const [axis, text] of [['模型', 'Model One · x0.5 credits'], ['思考等级', 'Level One'], ['权限', 'Mode One']] as const) {
       const select = axisSelect(axis, 'CodeBuddy')
       const option = within(select).getByRole('option', { name: `默认（${text}）` }) as HTMLOptionElement
       expect(option.value).toBe('')
@@ -160,7 +160,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     await category('子智能体')
     // The fetch gesture proves the memory-only read settled as missing.
     await screen.findByRole('button', { name: '获取目录' })
-    for (const axis of ['模型', '思考等级', '模式'] as const) {
+    for (const axis of ['模型', '思考等级', '权限'] as const) {
       const select = axisSelect(axis, 'CodeBuddy')
       const option = within(select).getByRole('option', { name: '默认' }) as HTMLOptionElement
       expect(option.value).toBe('')
@@ -286,7 +286,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     }
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: catalog } })
     await category('子智能体')
-    const mode = axisSelect('模式', 'CodeBuddy')
+    const mode = axisSelect('权限', 'CodeBuddy')
     await waitFor(() => expect(optionValues(mode)).toContain('auto'))
     const row = Array.from(mode.options).find(option => option.value === 'auto') as HTMLOptionElement
     expect(textColumns(row.textContent ?? '')).toBeLessThanOrEqual(CHOICE_LABEL_MAX)
@@ -312,8 +312,8 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: catalog } })
     await category('子智能体')
     // The mode row proves the catalog settled (a boolean model slot renders nothing).
-    await waitFor(() => expect(optionValues(axisSelect('模式', 'CodeBuddy'))).toContain('o1'))
-    for (const axis of ['模型', '思考等级', '模式'] as const) {
+    await waitFor(() => expect(optionValues(axisSelect('权限', 'CodeBuddy'))).toContain('o1'))
+    for (const axis of ['模型', '思考等级', '权限'] as const) {
       const option = within(axisSelect(axis, 'CodeBuddy')).getByRole('option', { name: '默认' }) as HTMLOptionElement
       expect(option.value).toBe('')
       expect(option.textContent).toBe('默认')

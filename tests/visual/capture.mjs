@@ -250,7 +250,7 @@ section{max-width:1320px;margin:0 auto}</style></head><body><section>
 <h2>收起状态</h2><div class="grid">${img(`before/${agent}/closed-${theme}-1280`, '修改前 · 桌面')}${img(`after/${agent}/closed-${theme}-1280`, '修改后 · 桌面')}</div>
 <h2>手机画布（1080 宽，裁输入区）</h2><div class="grid">${img(`before/${agent}/closed-light-360`, '修改前 · 窄屏')}${img(`after/${agent}/closed-light-360`, '修改后 · 窄屏')}</div>
 <h2>选择器打开</h2><div class="grid">${img(`before/${agent}/menu-${theme}-1280`, '修改前 · 点开 agent 底座')}${img(`after/${agent}/root-${theme}-1280`, '修改后 · 根菜单（模型 / 推理等级 / 智能体 / 高级）')}</div>
-${captured.some(entry => entry.name === `after/${agent}/mode-light-360`) ? `<h2>权限座位：agent mode（360）</h2><div class="grid">${img(`after/${agent}/mode-light-360`, '修改后 · 原生权限选择器样式的 mode 菜单')}</div>` : ''}
+${captured.some(entry => entry.name === `after/${agent}/mode-light-360`) ? `<h2>权限座位：智能体权限（360）</h2><div class="grid">${img(`after/${agent}/mode-light-360`, '修改后 · 原生权限选择器样式的 mode 菜单')}</div>` : ''}
 ${panes.length === 0 ? '' : `<h2>修改后的各轴列表</h2><div class="grid">${panes.map(pane => img(`after/${agent}/${pane}-light-1280`, `修改后 · ${pane}`)).join('')}</div>`}
 </section></body></html>`
     await writeFile(resolve(out, 'compare', `${agent}-${theme}.html`), body)

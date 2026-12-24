@@ -412,8 +412,8 @@ export function ModelCatalogBlock({
             <label
               className="dwa-switch"
               title={acp.label(
-                '实验性兼容功能：开启后，本 Agent 勾选的模型会进入 DSH 原生模型选择器（供移动端等外部界面调用），所有对话都能看到并选中。选中不会切入 NTR 模式：没有 ACP / 命令与技能菜单、没有智能体 Mode 与 NTR 视图、标准模式超长切模型仍受宿主压缩限制。已锁定到其他 Agent 的对话会拒绝这次选择。',
-                'Experimental compatibility feature: when on, the selected models appear in DSH\'s native model selector (for mobile/external UIs) across every conversation. Picking one does NOT switch to NTR mode: no ACP / commands or skills menu, no agent Mode or NTR view tab, and non-NTR model switches past the compaction threshold still fail. Conversations locked to another agent refuse the pick.',
+                '实验性兼容功能：开启后，原生会话的模型列表会列出本 Agent 勾选的模型（供移动端等外部界面调用），所有对话都能看到并选中。选中不会切入 NTR 模式：没有 ACP / 命令与技能菜单、没有智能体权限切换与 NTR 视图、标准模式超长切模型仍受宿主压缩限制。已锁定到其他 Agent 的对话会拒绝这次选择。',
+                'Experimental compatibility feature: when on, native conversations list this agent\'s selected models (for mobile/external UIs), selectable everywhere. Picking one does NOT switch to NTR mode: no ACP / commands or skills menu, no agent permission switching or NTR view tab, and non-NTR model switches past the compaction threshold still fail. Conversations locked to another agent refuse the pick.',
               )}
             >
               <input
@@ -422,22 +422,22 @@ export function ModelCatalogBlock({
                 onChange={e => void toggleNativeVisible(e.target.checked)}
                 style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
               />
-              {acp.label('原生模型选择器可见', 'Visible in native model selector')}
+              {acp.label('原生会话模式可见', 'Visible in native conversation modes')}
             </label>
             <span className="dwa-badge dwa-badge-warn">{acp.label('实验性', 'Experimental')}</span>
           </div>
           <div className="dwa-model-switch-copy">
             <span className="dwa-setting-copy">
               {acp.label(
-                '实验性兼容功能（供移动端等外部界面调用）：所有对话可见，但不会切入 NTR 模式，能力受限。',
-                'Experimental compatibility feature (for external/mobile UIs): visible everywhere, does not enter NTR mode, partial support.',
+                '开启后，所有原生会话的模型列表都会列出本 Agent 勾选的模型；选中不切入 NTR 模式，能力受限。',
+                "When on, every native conversation lists this agent's selected models; picking one does not enter NTR mode, so capabilities are limited.",
               )}
             </span>
             {nativeVisible && (
               <div className="dwa-deadline-warn" style={{ marginTop: 0 }}>
                 {acp.label(
-                  '实验性兼容限制：仅提供基础对话与审批。不支持 ACP 原生 / 命令与技能菜单（/compact 等重名命令会被宿主拦截）、智能体 Mode 切换及 NTR 过程视图；非 NTR 模式下超长对话（默认约 83.8 万 tokens 后）切模型仍会受宿主压缩机制拦截。完整功能请使用 NTR 模式。',
-                  'Experimental compatibility limits: basic chat and approvals only. ACP / commands & skills (host names like /compact are intercepted), agent Mode, and the NTR view tab are unavailable; in non-NTR modes, switching models past the host compaction threshold (~838K tokens by default) is still blocked. Use NTR mode for full support.',
+                  '实验性兼容限制：仅提供基础对话与审批。不支持 ACP 原生 / 命令与技能菜单（/compact 等重名命令会被宿主拦截）、智能体权限切换及 NTR 过程视图；非 NTR 模式下超长对话（默认约 83.8 万 tokens 后）切模型仍会受宿主压缩机制拦截。完整功能请使用 NTR 模式。',
+                  'Experimental compatibility limits: basic chat and approvals only. ACP / commands & skills (host names like /compact are intercepted), agent permission switching, and the NTR view tab are unavailable; in non-NTR modes, switching models past the host compaction threshold (~838K tokens by default) is still blocked. Use NTR mode for full support.',
                 )}
               </div>
             )}

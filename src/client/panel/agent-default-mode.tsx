@@ -53,7 +53,7 @@ export function AgentDefaultMode(props: { acp: AcpStore; agentId: string }) {
     void acp.setAgentDefaultMode(agentId, normalized === '' ? undefined : normalized)
   }
 
-  const label = acp.label('默认模式（新对话）', 'Default Mode (new conversations)')
+  const label = acp.label('默认权限（新对话）', 'Default Permission (new conversations)')
   const follow = current !== undefined && current !== ''
     ? acp.label(
       `跟随智能体（当前：${currentChoice?.name ?? current}）`,
@@ -101,8 +101,8 @@ export function AgentDefaultMode(props: { acp: AcpStore; agentId: string }) {
         <span className={stale ? 'dwa-error' : 'dwa-hint'}>
           {stale
             ? acp.label(
-              '该模式已不在目录中；新对话会跳过它并使用智能体自身默认。',
-              'The catalog no longer offers this mode; new conversations skip it and keep the agent\'s own default.',
+              '该权限已不在目录中；新对话会跳过它并使用智能体自身默认。',
+              'The catalog no longer offers this permission; new conversations skip it and keep the agent\'s own default.',
             )
             : choices.length > 0
               ? acp.label(
@@ -115,8 +115,8 @@ export function AgentDefaultMode(props: { acp: AcpStore; agentId: string }) {
                   "Catalog unread — type the mode id; blank follows the agent's own default.",
                 )
                 : acp.label(
-                  '智能体没有发布模式清单，可直接填 mode id；留空 = 跟随智能体自身默认。',
-                  "The agent publishes no mode list — type the mode id; blank follows the agent's own default.",
+                  '智能体没有发布权限清单，可直接填 mode id；留空 = 跟随智能体自身默认。',
+                  "The agent publishes no permission list — type the mode id; blank follows the agent's own default.",
                 )}
         </span>
       </div>

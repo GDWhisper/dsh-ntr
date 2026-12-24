@@ -50,7 +50,7 @@ async function mount(options: Parameters<typeof createPanelFixture>[0] = {}) {
 describe('the agent default-mode control', () => {
   it('offers the cached mode list and writes the pick through the lightweight RPC', async () => {
     const fixture = await mount({ catalogs: { codebuddy: MODE_CATALOG } })
-    const select = await screen.findByRole('combobox', { name: '默认模式（新对话）' }) as HTMLSelectElement
+    const select = await screen.findByRole('combobox', { name: '默认权限（新对话）' }) as HTMLSelectElement
     expect(select.value).toBe('')
     expect(screen.getByRole('option', { name: '跟随智能体（当前：Always Ask）' })).toBeTruthy()
     expect(screen.getByRole('option', { name: 'Bypass Permissions' })).toBeTruthy()
@@ -67,12 +67,12 @@ describe('the agent default-mode control', () => {
     await waitFor(() => {
       expect(fixture.store.getSnapshot().detectedAgents.find(info => info.id === 'codebuddy')?.currentConfig?.defaultMode).toBe('bypass')
     })
-    expect((await screen.findByRole('combobox', { name: '默认模式（新对话）' }) as HTMLSelectElement).value).toBe('bypass')
+    expect((await screen.findByRole('combobox', { name: '默认权限（新对话）' }) as HTMLSelectElement).value).toBe('bypass')
   })
 
   it('keeps a raw mode-id input when the catalog was never read, and commits on blur', async () => {
     const fixture = await mount({ catalogs: { codebuddy: null } })
-    const input = screen.getByRole('textbox', { name: '默认模式（新对话）' }) as HTMLInputElement
+    const input = screen.getByRole('textbox', { name: '默认权限（新对话）' }) as HTMLInputElement
     expect(input.value).toBe('')
     expect(screen.getByText(/目录未读取/)).toBeTruthy()
 
@@ -97,16 +97,16 @@ describe('the agent default-mode control', () => {
       agents: [{ ...AGENT, defaultMode: 'gone' }],
       catalogs: { codebuddy: MODE_CATALOG },
     })
-    expect((await screen.findByRole('combobox', { name: '默认模式（新对话）' }) as HTMLSelectElement).value).toBe('gone')
+    expect((await screen.findByRole('combobox', { name: '默认权限（新对话）' }) as HTMLSelectElement).value).toBe('gone')
     // The kept option stays selectable, but the row says it will be skipped.
     expect(screen.getByRole('option', { name: 'gone（已失效）' })).toBeTruthy()
-    expect(screen.getByText(/该模式已不在目录中/)).toBeTruthy()
+    expect(screen.getByText(/该权限已不在目录中/)).toBeTruthy()
     expect(fixture.store.getSnapshot().detectedAgents.find(info => info.id === 'codebuddy')?.currentConfig?.defaultMode).toBe('gone')
   })
 
   it('clears the default back to the agent through an empty value', async () => {
     const fixture = await mount({ agents: [{ ...AGENT, defaultMode: 'bypass' }], catalogs: { codebuddy: MODE_CATALOG } })
-    const select = await screen.findByRole('combobox', { name: '默认模式（新对话）' })
+    const select = await screen.findByRole('combobox', { name: '默认权限（新对话）' })
     await act(async () => {
       fireEvent.change(select, { target: { value: '' } })
     })

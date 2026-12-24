@@ -362,7 +362,7 @@ export function defaultAgentSelect(): HTMLSelectElement {
 }
 
 /** One agent's axis dropdown, addressed by its aria-label. */
-export function axisSelect(axis: '模型' | '思考等级' | '模式', title: string): HTMLSelectElement {
+export function axisSelect(axis: '模型' | '思考等级' | '权限', title: string): HTMLSelectElement {
   return screen.getByRole('combobox', { name: `${axis} · ${title}` }) as HTMLSelectElement
 }
 
