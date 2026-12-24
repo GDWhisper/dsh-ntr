@@ -204,6 +204,7 @@
  *              id (the "returned an id that already exists" shape)
  *  - MOCK_FORK_MODE=hang → `session/fork` NEVER answers (the wedged fork the
  *              startup timeout exists for)
+ *  - MOCK_FORK_MODE=error → `session/fork` fails with a generic RPC error
  *  - MOCK_FORK_LOG=<path> → every `session/fork` request's params are appended
  *              there as one JSON line, so a test can count the requests the
  *              agent actually received and compare their wire shape
@@ -384,6 +385,9 @@ const app = agent({ name: 'mock-acp-agent' })
       // The interleaving hazard: an answer naming a session this connection
       // already routes would let the parent's updates land in the child.
       return { sessionId: ctx.params.sessionId }
+    }
+    if (process.env.MOCK_FORK_MODE === 'error') {
+      throw new Error('mock session/fork runtime failure')
     }
     const sessionId = `mock-sess-${String(process.pid)}-${String(++counter)}`
     sessions.set(sessionId, { cwd: ctx.params.cwd, modeId: 'default', temp: 'mid', model: DEFAULT_MODEL, effort: 'high', stream: false, mcpServers: ctx.params.mcpServers })

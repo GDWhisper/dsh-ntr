@@ -162,6 +162,8 @@ export type {
   ChatEffortSetPayload,
   ChatForkAdoptPayload,
   ChatForkAdoptResult,
+  ForkHandoffReason,
+  PendingForkHandoff,
   ChatModelSetPayload,
   ChatReleasePayload,
   ChatReleaseResult,

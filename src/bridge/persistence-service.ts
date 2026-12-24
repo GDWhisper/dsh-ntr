@@ -22,6 +22,8 @@ import type { EventHub } from '../impl.ts'
 import type {
   AcpAgentDef,
   AcpConversationChoice,
+  ForkHandoffReason,
+  PendingForkHandoff,
   SubagentRecord,
 } from '../protocol.ts'
 import type { PersistedChatSession } from './types.ts'
@@ -86,6 +88,18 @@ export interface PersistenceHost {
   lastUsedPersisted(): LastUsedAgent | undefined
   /** Adopt the last-used route read from disk. */
   applyPersistedLastUsed(raw: unknown): void
+}
+
+const HANDOFF_REASONS: readonly ForkHandoffReason[] = ['history', 'unsupported', 'released', 'fallback']
+
+function readPendingHandoff(raw: unknown): PendingForkHandoff | undefined {
+  if (raw === null || typeof raw !== 'object') return undefined
+  const { reason, fromAgentId } = raw as { reason?: unknown; fromAgentId?: unknown }
+  if (typeof reason !== 'string' || !(HANDOFF_REASONS as readonly string[]).includes(reason)) return undefined
+  return {
+    reason: reason as ForkHandoffReason,
+    ...(typeof fromAgentId === 'string' && fromAgentId !== '' ? { fromAgentId } : {}),
+  }
 }
 
 export class PersistenceService {
@@ -197,14 +211,15 @@ export class PersistenceService {
     const choices = new Map<string, AcpConversationChoice>()
     for (const [dshSessionId, row] of Object.entries(raw as Record<string, unknown>)) {
       if (dshSessionId === '' || row === null || typeof row !== 'object') continue
-      const { agentId, locked, modelId, effort, mode, extraConfigs } = row as {
-        agentId?: unknown; locked?: unknown; modelId?: unknown; effort?: unknown; mode?: unknown; extraConfigs?: unknown
+      const { agentId, locked, modelId, effort, mode, extraConfigs, pendingHandoff } = row as {
+        agentId?: unknown; locked?: unknown; modelId?: unknown; effort?: unknown; mode?: unknown; extraConfigs?: unknown; pendingHandoff?: unknown
       }
       if (typeof agentId !== 'string' || agentId === '') continue
       const configs = extraConfigs !== null && typeof extraConfigs === 'object' && !Array.isArray(extraConfigs)
         ? Object.fromEntries(Object.entries(extraConfigs as Record<string, unknown>)
           .filter(([, value]) => typeof value === 'boolean' || (typeof value === 'string' && value !== ''))) as Record<string, string | boolean>
         : {}
+      const handoff = readPendingHandoff(pendingHandoff)
       choices.set(dshSessionId, {
         agentId,
         ...(locked === true ? { locked: true } : {}),
@@ -212,6 +227,7 @@ export class PersistenceService {
         ...(typeof effort === 'string' && effort !== '' ? { effort } : {}),
         ...(typeof mode === 'string' && mode !== '' ? { mode } : {}),
         ...(Object.keys(configs).length === 0 ? {} : { extraConfigs: configs }),
+        ...(handoff === undefined ? {} : { pendingHandoff: handoff }),
       })
     }
     // The host puts every restored record back on the REQUEST path, not just in

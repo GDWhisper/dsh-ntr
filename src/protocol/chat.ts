@@ -158,6 +158,13 @@ export interface ChatEffortSetPayload { dshSessionId: string; effort?: string; a
 /** `session/chat-config-set`: set one of the agent's extra config options. */
 export interface ChatConfigSetPayload { dshSessionId: string; configId: string; value: string | boolean; agentId?: string }
 
+export type ForkHandoffReason = 'history' | 'unsupported' | 'released' | 'fallback'
+
+export interface PendingForkHandoff {
+  reason: ForkHandoffReason
+  fromAgentId?: string
+}
+
 /**
  * `session/chat-fork-adopt`: bind the DSH chat session a host `sessions.fork`
  * just created to the SAME agent process, through the agent's own
@@ -165,14 +172,22 @@ export interface ChatConfigSetPayload { dshSessionId: string; configId: string; 
  * the two-stage branch (host builds the DSH tree first, the plugin then adopts
  * the ACP side; see the NTR message-actions plan, §D5/D7).
  *
- * On success the child conversation's next message reaches an agent that
- * actually remembers the parent context. On failure NOTHING is bound: the
- * child stays an ordinary copied-history conversation and its first message
- * starts a fresh `session/new` (today's behavior).
+ * `mode: 'portable'` skips `session/fork` and binds only a choice copy plus a
+ * `pendingHandoff` record that prepends the parent's prior history on the
+ * child's first turn. In native mode without `fallbackOnError`, a failure
+ * leaves NOTHING bound.
  */
-export interface ChatForkAdoptPayload { dshSessionId: string; parentDshSessionId: string }
-/** `session/chat-fork-adopt` success: the adopted ACP session's ids. */
-export type ChatForkAdoptResult = { sessionId: string; acpSessionId: string }
+export interface ChatForkAdoptPayload {
+  dshSessionId: string
+  parentDshSessionId: string
+  mode?: 'native' | 'portable'
+  reason?: ForkHandoffReason
+  fallbackOnError?: boolean
+}
+/** `session/chat-fork-adopt` success: native ACP session ids, or portable handoff verdict. */
+export type ChatForkAdoptResult =
+  | { mode: 'native'; sessionId: string; acpSessionId: string }
+  | { mode: 'portable'; reason: ForkHandoffReason }
 
 /**
  * `session/chat-release`: park the agent process behind one conversation on the
@@ -261,4 +276,9 @@ export interface AcpConversationChoice {
    * re-applied when its ACP session is recreated or resumed.
    */
   extraConfigs?: Record<string, string | boolean>
+  /**
+   * Prior history to hand to the first turn of a portable branched
+   * conversation. Cleared once a turn carrying it commits without rollback.
+   */
+  pendingHandoff?: PendingForkHandoff
 }

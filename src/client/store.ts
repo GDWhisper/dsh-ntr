@@ -49,7 +49,7 @@ import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
 import { PluginReloadService } from "./store/reload.ts"
 import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
-import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, SessionTitlePrefixMode, SessionTitlePrefixResult, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
+import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, ForkHandoffReason, SessionTitlePrefixMode, SessionTitlePrefixResult, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
 import { DEFAULT_HERO_BACKDROP, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, normalizeHeroBackdrop, normalizeTitleShortNames, resolveTitlePrefixMode } from '../protocol.ts'
 import { commitFrame, consumeVerdict, invalidateVerdict, markUnsettled, peekVerdict, projectAcpMode, settleFromHost, type AcpVerdict } from './acp-verdict.ts'
 import { effectiveDefault } from './route-reasoning.ts'
@@ -907,9 +907,10 @@ export class AcpStore {
    */
   async forkChatSession(
     dshSessionId: string,
-    forkHost: (sessionId: string) => Promise<unknown>,
+    forkHost: (sessionId: string, atSeq?: number) => Promise<unknown>,
+    options?: { mode?: 'native' | 'portable'; reason?: ForkHandoffReason; atSeq?: number },
   ): Promise<ChatForkOutcome> {
-    return this.chatSessionsService.forkChatSession(dshSessionId, forkHost)
+    return this.chatSessionsService.forkChatSession(dshSessionId, forkHost, options)
   }
 
   // ---- ACP transcript observation (implementation: store/chat-sessions.ts) ----
@@ -1518,8 +1519,8 @@ export class AcpStore {
 
 export type { Block, ReleaseDetails } from "./store/blocks.ts"
 export { STATE_ONLY_UPDATES, describeEvent, foldUpdate, jsonText, replayChatRowFrames, toolDetailsOf, toolInputOf, usageFromUpdate } from "./store/blocks.ts"
-export type { ChatForkOutcome, ChatForkState } from "./store/fork.ts"
-export { forkStateOf } from "./store/fork.ts"
+export type { ChatForkOutcome, ChatForkState, ForkTailContext } from "./store/fork.ts"
+export { forkStateOf, isForkStateReady } from "./store/fork.ts"
 export type { PendingPermission } from "./store/permission.ts"
 export { PERMISSION_DEADLINE_EXPIRED, deadlineRemainingLabel, permissionsForSession } from "./store/permission.ts"
 export type { ElicitationBuildResult, ElicitationDraft, PendingElicitation } from "./store/elicitation.ts"

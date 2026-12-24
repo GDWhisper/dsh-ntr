@@ -180,6 +180,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
   const registry = new SessionRegistryService({
     hub,
     defOf: agentId => defOf(agentId),
+    defaultAgentId: () => settings.resolvedDefaultAgent(),
     subagents: {
       recordsFor: dshSessionId => subagents.recordsFor(dshSessionId),
       forget: dshSessionId => { subagents.forget(dshSessionId) },

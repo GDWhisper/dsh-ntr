@@ -334,6 +334,23 @@ ${ELICITATION_STYLE}
 .ntr-released-banner-reason { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11.5px; word-break: break-word; }
 .ntr-released-banner-body { color: var(--dsw-alias-label-secondary, #6b7280); }
 .ntr-released-banner .ntr-acp-more { flex: none; white-space: nowrap; }
+/* ---- Portable-branch handoff banner (conversation.input.dock, handoff-banner.tsx) ---- */
+.ntr-handoff-banner {
+  box-sizing: border-box;
+  width: calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px));
+  max-width: var(--dsh-composer-card-max-width, 920px);
+  margin: 0 auto;
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
+  border-left: 3px solid var(--dsw-alias-state-business-primary, #2563eb);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  font-size: 12px; line-height: 1.5;
+}
+.ntr-handoff-banner-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ntr-handoff-banner-title { font-weight: 600; }
+.ntr-handoff-banner-body { color: var(--dsw-alias-label-secondary, #6b7280); }
 /* ---- Rate-limit banner (conversation.input.dock, quota-banner.tsx) ---- */
 /* Same composer-width formula as the released banner: the slot spans the
    column, the card lines up with the input box. One row of state and the

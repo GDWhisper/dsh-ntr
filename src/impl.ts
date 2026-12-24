@@ -139,6 +139,9 @@ export { MarkdownFileLinkRewriter, normalizeMarkdownFileLinks, rewriteStreamFile
 export type { ForwardPromptSelection } from './impl/forward.ts'
 export { SESSION_TITLE_PLACEHOLDER_MAX, extractSessionTitlePlaceholder, selectForwardPrompt } from './impl/forward.ts'
 
+export type { ForkHandoffBlockLike, ForkHandoffMessageLike, ForkHandoffOptions } from './impl/fork-handoff.ts'
+export { DEFAULT_FORK_HANDOFF_MAX_CHARS, buildForkHandoffPrefix, prependHandoffToPrompt } from './impl/fork-handoff.ts'
+
 // ---- Phase 1 ACP local-continuable interop contracts ----
 
 export type { ChildPromptAdmission, InteropMessageKind, InteropMessageSource, LocalChildIdentity } from './impl/interop-contract.ts'

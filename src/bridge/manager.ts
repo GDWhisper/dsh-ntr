@@ -1,5 +1,5 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk'
-import { EventHub, buildAdapterModelId, isAcpToolContinuation, isCompactCommand, parseCatalogOptions, randomUUID, selectForwardPrompt, splitAdapterModelId } from '../impl.ts'
+import { EventHub, buildAdapterModelId, buildForkHandoffPrefix, isAcpToolContinuation, isCompactCommand, parseCatalogOptions, prependHandoffToPrompt, randomUUID, selectForwardPrompt, splitAdapterModelId } from '../impl.ts'
 import type {
   DelegateLiveOptions,
   PendingPermissionView,
@@ -11,7 +11,7 @@ import type {
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpAdvisorPatch, AcpAdvisorPresetsResult, AcpAdvisorRpcFace, AcpAdvisorSettings,
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
-  SubagentDetailResult, SubagentRecord,
+  SubagentDetailResult, SubagentRecord, ChatForkAdoptResult, ForkHandoffReason,
 } from '../protocol.ts'
 import { advisorToolActive } from '../protocol.ts'
 import type { AcpSaveGate } from '../save-gate.ts'
@@ -477,8 +477,12 @@ export class BridgeManager {
    * (see `SessionRegistryService.adoptForkedSession`). Failure stays
    * all-or-nothing.
    */
-  async adoptForkedSession(childDshSessionId: string, parentDshSessionId: string): Promise<{ sessionId: string; acpSessionId: string }> {
-    const adopted = await this.registry.adoptForkedSession(childDshSessionId, parentDshSessionId)
+  async adoptForkedSession(
+    childDshSessionId: string,
+    parentDshSessionId: string,
+    options?: { mode?: 'native' | 'portable'; reason?: ForkHandoffReason; fallbackOnError?: boolean },
+  ): Promise<ChatForkAdoptResult> {
+    const adopted = await this.registry.adoptForkedSession(childDshSessionId, parentDshSessionId, options)
     // A fork is the fourth session-creation point: the child needs the same
     // Antigravity-only transient state a fresh chat session gets.
     for (const session of this.registry.sessionsOf(childDshSessionId)) this.initLateOutputState(session)
@@ -1353,6 +1357,10 @@ export class BridgeManager {
 
     // One controller spans all driver segments of this agent-side prompt.
     const endTurn = this.bridgeForSession(session).beginTurn(session)
+    const handoffReason = childAdmission === undefined && options.sessionId !== undefined
+      ? this.choices.chatChoice(options.sessionId)?.pendingHandoff
+      : undefined
+    const handoffPrefix = handoffReason === undefined ? undefined : buildForkHandoffPrefix(options.messages ?? [])
     const controller = new TurnStreamController(
       this,
       this.hub,
@@ -1361,7 +1369,9 @@ export class BridgeManager {
       endTurn,
       victim => this.registry.rollbackFirstTurn(victim),
       isCompactCommand(promptText),
+      victim => { if (victim.dshSessionId !== undefined) this.choices.clearPendingHandoff(victim.dshSessionId) },
     )
+    controller.handoffInjected = handoffPrefix !== undefined
     if (session.dshSessionId !== undefined) this.rememberTurnStream(session.dshSessionId, controller)
     // Attach after indexing so a retired controller cannot clear the new one.
     session.turnController = controller
@@ -1379,7 +1389,8 @@ export class BridgeManager {
     } else {
       options.signal?.addEventListener('abort', onAbort, { once: true })
       // The agent-side prompt owns the slot until response or settlement.
-      const promptBlocks: ContentBlock[] = buildPromptBlocks(replacementPartialText, selection.content, promptText)
+      const outgoing = handoffPrefix === undefined ? undefined : prependHandoffToPrompt(handoffPrefix, promptText, selection.content)
+      const promptBlocks: ContentBlock[] = buildPromptBlocks(replacementPartialText, outgoing?.content ?? selection.content, outgoing?.text ?? promptText)
 
       const promptBridge = this.bridgeForSession(session)
       const agyBaseline = sampleAgyDbBaseline(

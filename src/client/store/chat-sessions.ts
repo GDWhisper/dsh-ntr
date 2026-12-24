@@ -18,7 +18,7 @@
  * broadcast and merge timing of every write is exactly the store's.
  */
 
-import type { AcpConversationChoice, ChatReleaseResult, ChatReleaseStatus, ChatSessionView, ChatTranscriptView, SessionView, SubagentRecord } from '../../protocol.ts'
+import type { AcpConversationChoice, ChatReleaseResult, ChatReleaseStatus, ChatSessionView, ChatTranscriptView, ForkHandoffReason, SessionView, SubagentRecord } from '../../protocol.ts'
 import { foldUpdate, replayChatRowFrames, type Block } from './blocks.ts'
 import { effectiveDefault } from '../route-reasoning.ts'
 import type { ChatForkOutcome } from './fork.ts'
@@ -379,31 +379,32 @@ export class ChatSessionsService {
 
   /**
    * Branch one conversation (the NTR branch button's click): the fixed
-   * two-stage order — the HOST forks the DSH session tree first (copied
-   * history, `(1)` title, workspace), then the plugin adopts the ACP side via
-   * `session/chat-fork-adopt`, which runs the agent's own `session/fork` so
-   * the child actually remembers the parent context. Host first is structural:
-   * ACP fork has no cut-point parameter and nothing to return to if the host
-   * half failed second (see the plan's §D7).
+   * two-stage order — the HOST forks the DSH session tree first (optionally at
+   * `options.atSeq`), then the plugin adopts the ACP side via
+   * `session/chat-fork-adopt` (`mode: 'native'` runs `session/fork` with
+   * `fallbackOnError: true` server-side; `mode: 'portable'` binds a choice copy
+   * plus `pendingHandoff` for first-turn history injection). Both native
+   * success and server-side portable fallback resolve `{ childId }`.
    *
    * Resolves `{ childId }` on success, or `{ failure }` with one actionable
    * line — the reason is ALSO flashed into the notice banner (a user-action
    * failure, so the banner is its surface), and the local line is what the
    * conversation renders beside the button (the user is not on the settings
    * page). A failed adopt leaves the child an ordinary copied-history
-   * conversation (its first message starts a fresh `session/new` — today's
-   * behavior), never a half-bound one, and NOTHING is opened.
+   * conversation (its first message starts a fresh `session/new`), and NOTHING
+   * is opened.
    *
-   * `forkHost` is the runtime's `sessions.fork` face, resolved structurally by
-   * the entry and injected here: the store stays transport-free.
+   * `forkHost` is the host's fork face, resolved structurally by the entry and
+   * injected here: the store stays transport-free.
    */
   async forkChatSession(
     dshSessionId: string,
-    forkHost: (sessionId: string) => Promise<unknown>,
+    forkHost: (sessionId: string, atSeq?: number) => Promise<unknown>,
+    options?: { mode?: 'native' | 'portable'; reason?: ForkHandoffReason; atSeq?: number },
   ): Promise<ChatForkOutcome> {
     let childId: unknown
     try {
-      childId = await forkHost(dshSessionId)
+      childId = await forkHost(dshSessionId, options?.atSeq)
     } catch (error) {
       const failure = error instanceof Error ? error.message : String(error)
       this.host.flashError(failure)
@@ -418,7 +419,13 @@ export class ChatSessionsService {
       return { failure }
     }
     try {
-      await this.host.call('session/chat-fork-adopt', { dshSessionId: childId, parentDshSessionId: dshSessionId })
+      await this.host.call('session/chat-fork-adopt', {
+        dshSessionId: childId,
+        parentDshSessionId: dshSessionId,
+        ...(options?.mode ? { mode: options.mode } : {}),
+        ...(options?.reason ? { reason: options.reason } : {}),
+        ...(options?.mode !== 'portable' ? { fallbackOnError: true } : {}),
+      })
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       const failure = this.host.locale(

@@ -84,6 +84,8 @@ export interface AcpChatInjected {
    * the branch button then renders disabled (`hostUnavailable`), never hidden.
    */
   hostFork?: () => AcpHostForkFace | undefined
+  /** Resolve the `turn/end` seq for a turn-tail reply `messageId` (absent on older hosts). */
+  resolveForkAtSeq?: (sessionId: string, messageId?: string) => number | undefined
   /** The workspace's `openSession` face (the branch click's final step). */
   openSession?: (sessionId: string) => void
 }
@@ -91,11 +93,11 @@ export interface AcpChatInjected {
 /** The slice of the client runtime's session service the branch button needs. */
 export interface AcpHostForkFace {
   /**
-   * Fork the DSH session tree at the latest completed turn. Resolves the CHILD
-   * session id; the host owns the cut-point snapping, history copy, `(1)`
-   * title and workspace attribution — the plugin rewrites none of it.
+   * Fork the DSH session tree at `atSeq` (or the latest completed turn when
+   * omitted). Resolves the CHILD session id; the host owns the cut-point
+   * snapping, history copy, `(1)` title and workspace attribution.
    */
-  fork(options: { sessionId: string; increaseTitle?: boolean }): Promise<unknown>
+  fork(options: { sessionId: string; atSeq?: number; increaseTitle?: boolean }): Promise<unknown>
 }
 
 // ---- The session standard kit (framework-provided, declared structurally) ----

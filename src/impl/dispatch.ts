@@ -17,7 +17,7 @@ import type {
   AgentSessionCapsResult, AgentSessionDeleteResult, AgentSessionListResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
-  SessionTitlePrefixMode, SessionTitlePrefixSetPayload,
+  SessionTitlePrefixMode, SessionTitlePrefixSetPayload, ChatForkAdoptResult, ForkHandoffReason,
 } from '../protocol.ts'
 import type { PendingPermissionView } from './permission.ts'
 import { DEFAULT_HERO_BACKDROP, DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_TAG_HALO, isValidTitleShortNameKey, normalizeTitleShortName, pluginReleaseUrl, SESSION_ADMIN_CURSOR_MAX, SESSION_ADMIN_CWD_MAX, SESSION_ADMIN_ID_MAX, SESSION_TITLE_PREFIX_MODES, SESSION_TITLE_SHORT_NAME_MAX } from '../protocol.ts'
@@ -330,12 +330,14 @@ export interface AcpManager {
   releaseChatSession?(dshSessionId: string): ChatReleaseResult
   /**
    * Adopt the ACP side of a branched conversation (`session/chat-fork-adopt`):
-   * the browser has already asked the HOST to fork the DSH session tree, and
-   * this runs the agent's own `session/fork` of the parent's live ACP session,
-   * then binds the child to it. All-or-nothing — nothing is bound on failure,
-   * so the child stays an ordinary copied-history conversation.
+   * native mode runs the agent's own `session/fork` and binds the child to it;
+   * portable mode copies the choice and records `pendingHandoff` for turn 1.
    */
-  adoptForkedSession?(childDshSessionId: string, parentDshSessionId: string): Promise<{ sessionId: string; acpSessionId: string }>
+  adoptForkedSession?(
+    childDshSessionId: string,
+    parentDshSessionId: string,
+    options?: { mode?: 'native' | 'portable'; reason?: ForkHandoffReason; fallbackOnError?: boolean },
+  ): Promise<ChatForkAdoptResult>
   /**
    * Point one DSH chat conversation at an ACP agent — the plugin's own
    * conversation↔agent mapping, never a DSH model route (see
@@ -474,6 +476,8 @@ export function agentSaveAction(
 }
 
 /** String payload field with a length bound (defensive against oversized bodies). */
+const FORK_HANDOFF_REASONS: readonly ForkHandoffReason[] = ['history', 'unsupported', 'released', 'fallback']
+
 function str(payload: Record<string, unknown>, key: string, maxLen: number): string {
   const value = payload[key]
   if (typeof value !== 'string') throw new AcpError('bad_payload', `acp: ${key} must be a string`)
@@ -752,15 +756,28 @@ export async function dispatchRpc(
         return ok(manager.releaseChatSession?.(dshSessionId) ?? { status: 'unsupported' })
       }
       case 'session/chat-fork-adopt': {
-        // The second half of a branched conversation: bind the DSH session the
-        // host's `sessions.fork` just created to the agent's own `session/fork`
-        // of the parent's live ACP session. Both ids are validated before the
-        // optional call — the same shape rule as `session/chat-list` above.
-        // The adopted ids ride the answer (the protocol's ChatForkAdoptResult);
-        // a manager without the method keeps the plain `done` shape.
         const dshSessionId = str(body, 'dshSessionId', 128)
         const parentDshSessionId = str(body, 'parentDshSessionId', 128)
-        const adopted = await manager.adoptForkedSession?.(dshSessionId, parentDshSessionId)
+        if (body.mode !== undefined && body.mode !== 'native' && body.mode !== 'portable') {
+          throw new AcpError('bad_payload', 'acp: mode must be "native" or "portable"')
+        }
+        if (body.reason !== undefined && (typeof body.reason !== 'string' || !(FORK_HANDOFF_REASONS as readonly string[]).includes(body.reason))) {
+          throw new AcpError('bad_payload', 'acp: reason must be history, unsupported, released or fallback')
+        }
+        if (body.fallbackOnError !== undefined && typeof body.fallbackOnError !== 'boolean') {
+          throw new AcpError('bad_payload', 'acp: fallbackOnError must be a boolean')
+        }
+        const mode = body.mode as 'native' | 'portable' | undefined
+        const forkOptions = mode === undefined && body.reason === undefined && body.fallbackOnError === undefined
+          ? undefined
+          : {
+              ...(mode === undefined ? {} : { mode }),
+              ...(body.reason === undefined ? {} : { reason: body.reason as ForkHandoffReason }),
+              ...(body.fallbackOnError === undefined ? {} : { fallbackOnError: body.fallbackOnError as boolean }),
+            }
+        const adopted = forkOptions === undefined
+          ? await manager.adoptForkedSession?.(dshSessionId, parentDshSessionId)
+          : await manager.adoptForkedSession?.(dshSessionId, parentDshSessionId, forkOptions)
         return ok(adopted ?? { done: true })
       }
       case 'session/chat-bind': {

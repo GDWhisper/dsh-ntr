@@ -1,24 +1,21 @@
 /**
  * The NTR branch button (slot `conversation.chat.assistant-actions`): in an
  * ACP conversation this is the ONLY branch entry — the host's like / dislike /
-
  * branch icons are hidden under `html[data-ntr-acp]` (see acp-ui.tsx), and
  * this button takes the host branch's place with the same icon, size and
  * row position (order 20, after the hidden feedback entry's order 10).
  *
- * Clicking runs the fixed two-stage branch: the HOST forks the DSH session
- * tree first (`sessions.fork`, structurally resolved), then the plugin adopts
- * the ACP side (`session/chat-fork-adopt` → the agent's own `session/fork`),
- * so the child conversation's agent actually remembers the parent context —
- * see the NTR message-actions plan, §D5/§D7.
+ * Clicking runs the two-stage branch: the host forks the DSH session tree
+ * first (`uiWorkspace.forkSession` or `sessions.fork`, with `atSeq` for
+ * history branches), then the plugin adopts the ACP side
+ * (`session/chat-fork-adopt` → native `session/fork` with server fallback, or
+ * portable first-turn history handoff).
  *
- * Availability is the store's `forkStateOf` six-state mapping over facts the
- * button never derives itself: the host's per-row `fork` verdict
- * (`session/chat-list`), the SSE running flag, the host-fork structural probe,
- * and the DOM tail verdict. The tail check reads the host's OWN
- * `[data-turn-tail]` marker (`data-actions-reveal === "always"` = the latest
- * completed turn) and fails CLOSED: a missing marker disables the button
- * rather than risking a fork cut at a point the user is not looking at.
+ * Availability is `forkStateOf` over facts the button reads from others: the
+ * row's `fork` verdict, the SSE running flag, the host-fork probe, the DOM
+ * tail flags (`data-actions-reveal === "always"` and the host branch button's
+ * `data-unavailable`), and `resolveForkAtSeq` for non-tail turns (fail-closed
+ * without a cut seq).
  */
 
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -27,22 +24,49 @@ import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import { useUi } from './acp-ui.tsx'
 import type { AcpChatInjected, AcpHostForkFace } from './acp-ui.tsx'
-import { forkStateOf } from './store.ts'
+import { forkStateOf, isForkStateReady } from './store.ts'
 import type { ChatForkState } from './store.ts'
+import type { ForkHandoffReason } from '../protocol.ts'
 
 /**
- * Resolves the runtime's `sessions.fork` primitive, binding it to the service
- * instance so that internal `this` accesses (such as `this.list.getSnapshot()`)
- * resolve correctly when called through `face.fork(...)`.
- * Returns `undefined` if the service or `fork` method is absent or not a function.
+ * Resolves the host's branching primitive: `uiWorkspace.forkSession` when
+ * present (places the child beside its parent in the sidebar, forwards
+ * `atSeq` via the third options argument), else `sessions.fork` bound to
+ * `sessionsService`. Returns `undefined` when neither is available.
  */
-export function resolveHostFork(sessionsService: unknown): AcpHostForkFace | undefined {
+export function resolveHostFork(sessionsService: unknown, workspaceService?: unknown): AcpHostForkFace | undefined {
   try {
+    const workspace = workspaceService as {
+      forkSession?: (
+        sessionId: string,
+        onCreated?: (childId: string) => void,
+        options?: { atSeq?: number },
+      ) => Promise<unknown>
+    } | null | undefined
+    const forkSession = workspace?.forkSession
+    if (typeof forkSession === 'function') {
+      return {
+        fork: options => forkSession.call(
+          workspace,
+          options.sessionId,
+          undefined,
+          options.atSeq === undefined ? undefined : { atSeq: options.atSeq },
+        ),
+      }
+    }
     const sessions = sessionsService as {
-      fork?: (options: { sessionId: string; increaseTitle?: boolean }) => Promise<unknown>
+      fork?: (options: { sessionId: string; increaseTitle?: boolean; atSeq?: number }) => Promise<unknown>
     } | null | undefined
     const fork = sessions?.fork
-    return typeof fork === 'function' ? { fork: fork.bind(sessions) } : undefined
+    return typeof fork === 'function'
+      ? {
+          fork: options => fork.call(sessions, {
+            sessionId: options.sessionId,
+            increaseTitle: options.increaseTitle,
+            ...(options.atSeq === undefined ? {} : { atSeq: options.atSeq }),
+          }),
+        }
+      : undefined
   } catch {
     return undefined
   }
@@ -69,9 +93,10 @@ const BranchIcon = branchIconOf(primitives as unknown as Record<string, unknown>
 /** What the label reads for each state (zh / en pairs, per the plan's §D4). */
 function tooltipFor(state: ChatForkState, label: (zh: string, en: string) => string): string {
   switch (state) {
-    case 'ready': return label('在新对话中分支', 'Branch into a new conversation')
-    case 'unsupported': return label('该 agent 不支持原生分叉', 'This agent cannot fork natively')
-    case 'released': return label('会话已挂起，先发一条消息恢复再分叉', 'Resume this session before branching')
+    case 'ready': return label('在新对话中分支（继承完整会话上下文）', 'Branch into a new conversation (full session context)')
+    case 'readyHistory': return label('从此回复分支（基于历史上下文新开会话）', 'Branch from this reply (new session with history context)')
+    case 'readyUnsupported': return label('在新对话中分支（基于历史上下文新开会话）', 'Branch into a new conversation (new session with history context)')
+    case 'readyReleased': return label('在新对话中分支（会话已休眠，基于历史上下文新开会话）', 'Branch into a new conversation (session parked; new session with history context)')
     case 'busy': return label('当前轮次结束后才能分叉', 'Wait for the current turn to finish')
     case 'notTail': return label('仅可从已完成轮次的最后一条消息分支', 'Available only on the last message of a completed turn')
     case 'hostUnavailable': return label('当前宿主不提供分叉', 'This host does not support branching')
@@ -114,44 +139,40 @@ const HOST_BRANCH_SELECTOR = HOST_BRANCH_LABELS
   .map(label => `button[aria-label="${label}"]:not([data-ntr-branch])`)
   .join(', ')
 
-/** Whether the enclosing turn tail and its host branch button allow forking. */
-function tailReadyFor(tail: Element | null): boolean {
-  const hostBranch = tail?.querySelector(HOST_BRANCH_SELECTOR)
-  return tail?.getAttribute('data-actions-reveal') === 'always'
-    && hostBranch?.hasAttribute('data-unavailable') !== true
+/** Read `isTail` and the host branch button's own `data-unavailable` veto from the enclosing tail. */
+function readTailDomFacts(tail: Element | null): { isTail: boolean; hostBranchUnavailable: boolean } {
+  const hostBranch = tail?.querySelector(HOST_BRANCH_SELECTOR) ?? null
+  return {
+    isTail: tail?.getAttribute('data-actions-reveal') === 'always',
+    hostBranchUnavailable: hostBranch?.hasAttribute('data-unavailable') === true,
+  }
 }
 
-export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) {
+function safeSeqOf(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+export function AcpBranchAction(props: AcpChatInjected & { sessionId: string; messageId?: string }) {
   const ui = useUi(props.acp)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
   /**
-   * The host's own availability verdict for the turn tail this button sits
-   * in, re-read after EVERY render (no dep array): the marker flips without
-   * any store event of our own when a new turn lands, and before the first
-   * layout pass the ref is not attached yet. Two facts, both the HOST's:
-   * `data-actions-reveal === "always"` (this tail is the latest turn and
-   * completed) and the host branch button's own `data-unavailable` (a stricter
-   * gate — a tail whose final node is not the transcript's last, or a turn
-   * with later nodes, is one the HOST refuses to fork). Reading the host's
-   * button keeps the plugin's readiness a SUBSET of the host's: wherever the
-   * two would disagree about the cut point, the plugin button disables, and
-   * the remaining clicks fork at the same latest-completed prefix the host
-   * would (the tail marked `always` is the latest completed turn, which is
-   * exactly where the host's fallback `atSeq` lands).
+   * Two separate DOM facts from the enclosing `[data-turn-tail]`:
+   * `isTail` (`data-actions-reveal === "always"`) and `hostBranchUnavailable`
+   * (the host branch button's own `data-unavailable`). Re-read after EVERY
+   * render (no dep array) plus via MutationObserver, because the host flips
+   * them without notifying this store. A missing marker fails closed on
+   * `isTail` rather than risking a cut the user is not looking at.
    */
-  const [tailReady, setTailReady] = useState(false)
+  const [isTail, setIsTail] = useState(false)
+  const [hostBranchUnavailable, setHostBranchUnavailable] = useState(false)
   const tailObserver = useRef<MutationObserver | undefined>(undefined)
   const observedTail = useRef<Element | null>(null)
   useLayoutEffect(() => {
     const tail = buttonRef.current?.closest('[data-turn-tail]') ?? null
-    setTailReady(tailReadyFor(tail))
-    // The host flips these attributes between OUR renders (its own state
-    // changes do not notify this store): observe the enclosing turn tail so
-    // the button does not stay stuck on `notTail` until something else
-    // re-renders it. Our own `data-unavailable` flips are ignored. Re-attach
-    // only when the enclosing element itself changes; the unmount cleanup
-    // below disconnects the last observer.
+    const facts = readTailDomFacts(tail)
+    setIsTail(facts.isTail)
+    setHostBranchUnavailable(facts.hostBranchUnavailable)
     if (tail === observedTail.current) return
     observedTail.current = tail
     tailObserver.current?.disconnect()
@@ -159,7 +180,9 @@ export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) 
     if (tail === null || typeof MutationObserver !== 'function') return
     const observer = new MutationObserver(records => {
       if (records.every(record => record.target === buttonRef.current)) return
-      setTailReady(tailReadyFor(buttonRef.current?.closest('[data-turn-tail]') ?? null))
+      const next = readTailDomFacts(buttonRef.current?.closest('[data-turn-tail]') ?? null)
+      setIsTail(next.isTail)
+      setHostBranchUnavailable(next.hostBranchUnavailable)
     })
     observer.observe(tail, {
       attributes: true,
@@ -199,24 +222,42 @@ export function AcpBranchAction(props: AcpChatInjected & { sessionId: string }) 
   // just started would leave it stale for seconds; the SSE-facing session
   // view is the live copy of the same fact.
   const liveRunning = row !== undefined && ui.sessions.some(s => s.sessionId === row.sessionId && s.running)
-  const state = forkStateOf(row, forkFace !== undefined, tailReady, liveRunning)
-  const disabled = state !== 'ready' || pending
+  const atSeq = safeSeqOf(props.resolveForkAtSeq?.(props.sessionId, props.messageId))
+  const state = forkStateOf(row, forkFace !== undefined, { isTail, hostBranchUnavailable, hasAtSeq: atSeq !== undefined }, liveRunning)
+  const disabled = !isForkStateReady(state) || pending
   const branchLabel = props.acp.label('在新对话中分支', 'Branch into a new conversation')
 
   const onClick = (): void => {
-    if (state !== 'ready' || pending) return
+    if (!isForkStateReady(state) || pending) return
+    let mode: 'native' | 'portable'
+    let reason: ForkHandoffReason | undefined
+    if (state === 'ready') {
+      mode = 'native'
+    } else {
+      mode = 'portable'
+      reason = state === 'readyHistory' ? 'history' : state === 'readyUnsupported' ? 'unsupported' : 'released'
+    }
+    // Re-resolve the cut seq on click: a history branch cannot fall back to
+    // "latest turn" when its cut seq vanished — fail closed without forking.
+    const cutAtSeq = safeSeqOf(props.resolveForkAtSeq?.(props.sessionId, props.messageId))
+    if (reason === 'history' && cutAtSeq === undefined) {
+      setFailure(props.acp.label(
+        '无法定位该回复的分支切点，未创建分支会话。',
+        'Could not resolve the cut point for this reply; no branch session was created.',
+      ))
+      return
+    }
     setPending(true)
     setFailure(undefined)
-    void props.acp.forkChatSession(props.sessionId, sessionId => {
+    void props.acp.forkChatSession(props.sessionId, (sessionId, cutSeq) => {
       // Re-resolved per click: a face that vanished between render and click
       // fails loudly in the notice banner and the local line instead of
       // throwing here.
       const face = props.hostFork?.()
       if (face === undefined) throw new Error('acp: host fork service is gone')
-      return face.fork({ sessionId, increaseTitle: true })
-    }).then(outcome => {
-      // A failure opens NOTHING (an unadopted child is a copied-history
-      // conversation the user did not ask to visit) and says why, right here.
+      return face.fork({ sessionId, increaseTitle: true, ...(cutSeq === undefined ? {} : { atSeq: cutSeq }) })
+    }, { mode, ...(reason === undefined ? {} : { reason }), atSeq: cutAtSeq }).then(outcome => {
+      // A failure opens NOTHING and says why, right here.
       if ('childId' in outcome) props.openSession?.(outcome.childId)
       else setFailure(outcome.failure)
     }).finally(() => { setPending(false) })

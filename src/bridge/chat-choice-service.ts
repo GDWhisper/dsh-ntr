@@ -265,16 +265,30 @@ export class ChatChoiceService {
     if (agentId === undefined) return
     // A patch that names a DIFFERENT agent starts from a clean record: the
     // other fields are the previous agent's vocabulary and must not survive.
-    const base = patch.agentId !== undefined && patch.agentId !== current?.agentId ? {} : current
+    // `pendingHandoff` belongs to the conversation, not the agent, so it stays.
+    const switching = patch.agentId !== undefined && patch.agentId !== current?.agentId
+    const base = switching
+      ? (current?.pendingHandoff === undefined ? {} : { pendingHandoff: current.pendingHandoff })
+      : current
     const next: AcpConversationChoice = { ...base, ...patch, agentId }
     if (next.locked !== true) delete next.locked
     if (next.modelId === undefined) delete next.modelId
     if (next.effort === undefined) delete next.effort
     if (next.mode === undefined) delete next.mode
     if (next.extraConfigs === undefined || Object.keys(next.extraConfigs).length === 0) delete next.extraConfigs
+    if (next.pendingHandoff === undefined) delete next.pendingHandoff
     this.picks.set(dshSessionId, next)
     this.host.persistAgents()
     this.syncConversationRoute(dshSessionId)
+  }
+
+  clearPendingHandoff(dshSessionId: string): void {
+    const current = this.picks.get(dshSessionId)
+    if (current?.pendingHandoff === undefined) return
+    const next = { ...current }
+    delete next.pendingHandoff
+    this.picks.set(dshSessionId, next)
+    this.host.persistAgents()
   }
 
   /** Switch the bound agent's model for one chat session (`agentId@choice`). */

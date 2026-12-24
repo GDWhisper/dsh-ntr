@@ -102,6 +102,7 @@ export class TurnStreamController {
   /** Narrative lines (permission asks) that arrived while no segment was open. */
   private readonly pendingProse: string[] = []
   sawVisibleBlock = false
+  handoffInjected = false
   /**
    * Whether THIS turn streamed its own prose (text or reasoning), i.e. an
    * answer that is not the background drain's. Tool cards do not count — a
@@ -204,6 +205,7 @@ export class TurnStreamController {
     private readonly endTurn: () => void,
     private readonly rollbackFirstTurn: (session: LiveSession) => void,
     private readonly compactPrompt: boolean = false,
+    private readonly onFirstTurnCommitted?: (session: LiveSession) => void,
   ) {
     this.turnSeqAtStart = session.turnSeq
     this.cursorSeq = session.transcript.head
@@ -627,12 +629,13 @@ export class TurnStreamController {
       // text still lands in the ACP transcript view, and rolling the lock back
       // would close the session under it — dropping exactly the output the
       // deferred turn promised. The lock therefore becomes permanent.
-      if (this.session.provisionalLock === true) {
+      const wasProvisional = this.session.provisionalLock === true
+      const rolledBack = wasProvisional && !this.sawVisibleBlock && ambient === undefined && !(outcome.kind === 'error' && outcome.errorKind === 'quota')
+      if (wasProvisional) {
         this.session.provisionalLock = false
-        if (!this.sawVisibleBlock && ambient === undefined && !(outcome.kind === 'error' && outcome.errorKind === 'quota')) {
-          this.rollbackFirstTurn(this.session)
-        }
+        if (rolledBack) this.rollbackFirstTurn(this.session)
       }
+      if (!rolledBack && (wasProvisional || this.handoffInjected)) this.onFirstTurnCommitted?.(this.session)
     }
     const seg = this.segment
     // Echo guard retirement (Antigravity): this turn WAS the replay's chance,
@@ -756,10 +759,13 @@ export class TurnStreamController {
     // `settle` (or the cancel fallback) opens it.
     this.session.running = false
     releasePromptSlot(this.session, this.turnSeqAtStart)
-    if (this.session.provisionalLock === true) {
+    const wasProvisional = this.session.provisionalLock === true
+    const rolledBack = wasProvisional && !this.sawVisibleBlock
+    if (wasProvisional) {
       this.session.provisionalLock = false
-      if (!this.sawVisibleBlock) this.rollbackFirstTurn(this.session)
+      if (rolledBack) this.rollbackFirstTurn(this.session)
     }
+    if (!rolledBack && (wasProvisional || this.handoffInjected)) this.onFirstTurnCommitted?.(this.session)
     releaseAllToolOutputWaiters()
   }
 

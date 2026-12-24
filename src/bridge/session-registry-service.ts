@@ -26,8 +26,10 @@ import { AcpError, splitAdapterModelId } from '../impl.ts'
 import type {
   AcpAgentDef,
   AcpConversationChoice,
+  ChatForkAdoptResult,
   ChatSessionView,
   ChatTranscriptView,
+  ForkHandoffReason,
   SubagentRecord,
 } from '../protocol.ts'
 import type { PersistedChatSession } from './types.ts'
@@ -35,6 +37,7 @@ import { isSingleSessionProtocolAgent } from './identity.ts'
 import { routeBindingRegistry } from './registries.ts'
 import { forkRowInfo, persistedChatSession, snapshot } from './shape.ts'
 import { isSettling, lifecycleOf } from './session-lifecycle.ts'
+import { describeError } from './errors.ts'
 import type { LiveSession } from './turn-stream.ts'
 
 /**
@@ -68,6 +71,8 @@ export interface SessionRegistryHost {
   readonly hub: EventHub
   /** The configured definition, or `undefined` when the registry does not own the id. */
   defOf(agentId: string): AcpAgentDef | undefined
+  /** Default agent id for a portable fork whose parent has no choice or session of its own. */
+  defaultAgentId?: () => string | undefined
   /** The plugin's own external-worker records (see {@link SessionRegistrySubagents}). */
   readonly subagents: SessionRegistrySubagents
   /** Whether the agent's last-known / live capability advertises `session/fork`. */
@@ -327,28 +332,30 @@ export class SessionRegistryService {
 
   /**
    * Adopt the ACP side of a branched conversation: the browser has already
-   * asked the HOST to fork the DSH session tree (`sessions.fork`), and this
-   * runs the agent's own `session/fork` of the parent conversation's live ACP
-   * session so the child actually remembers the parent context — then binds
-   * the child to it (the fourth session-creation point, with every discipline
-   * the other three carry).
+   * asked the HOST to fork the DSH session tree (`sessions.fork`).
    *
-   * Failure is deliberately all-or-nothing: nothing is written for the child
-   * until the agent has answered, so a failed adopt leaves the child an
-   * ordinary copied-history conversation whose first message starts a fresh
-   * `session/new` (today's behavior) — never a half-bound record.
-   *
-   * @param childDshSessionId - the DSH session the host fork created.
-   * @param parentDshSessionId - the conversation being branched; its ACP
-   *   session must be LIVE on this connection (a released parent has no
-   *   process to fork from — the browser blocks the click, this is the hard
-   *   stop behind it).
+   * - Native (`mode !== 'portable'`): runs the agent's own `session/fork` of the
+   *   parent's live ACP session and binds the child to it. A failure leaves
+   *   NOTHING bound unless `fallbackOnError` is set — in which case any error
+   *   except `fork_id_conflict` degrades to a portable handoff.
+   * - Portable (`mode === 'portable'`): no liveness, capability or process
+   *   requirement and NO spawn/wake; copies the parent's choice (unlocked) and
+   *   records `pendingHandoff` so the child's first turn carries prior history.
    */
-  async adoptForkedSession(childDshSessionId: string, parentDshSessionId: string): Promise<{ sessionId: string; acpSessionId: string }> {
-    // One conversation, one agent (the lock). The parent's LIVE session is
-    // the fork source; released or in-flight-settling parents are refused —
-    // forking a parked record would silently resume it, and forking mid-turn
-    // would fork an agent state the parent turn is still changing.
+  async adoptForkedSession(
+    childDshSessionId: string,
+    parentDshSessionId: string,
+    options?: { mode?: 'native' | 'portable'; reason?: ForkHandoffReason; fallbackOnError?: boolean },
+  ): Promise<ChatForkAdoptResult> {
+    if (this.sessionsOf(childDshSessionId).length > 0 || this.lockedAgentFor(childDshSessionId) !== undefined) {
+      throw new AcpError('id_conflict', 'acp: the forked conversation is already bound to an ACP session')
+    }
+    if (options?.mode === 'portable') {
+      const { agentId, fromAgentId, choice } = this.portableForkSource(parentDshSessionId)
+      const reason = options.reason ?? 'history'
+      this.bindPortableFork(childDshSessionId, agentId, fromAgentId, choice, reason)
+      return { mode: 'portable', reason }
+    }
     const parent = [...this.dshSessionMap.values()].find(session =>
       session.dshSessionId === parentDshSessionId && lifecycleOf(session) === 'live')
     if (parent === undefined) {
@@ -365,10 +372,6 @@ export class SessionRegistryService {
     if (this.host.defOf(agentId)?.allowChatDelegate === true || parent.delegatedChild === true || this.host.isSharedProcessSession?.(parent) === false) {
       throw new AcpError('fork_unsupported', `acp: agent "${agentId}" runs one process per conversation and cannot fork`)
     }
-    const childKey = this.keyOf(childDshSessionId, agentId)
-    if (this.dshSessionMap.has(childKey)) {
-      throw new AcpError('id_conflict', 'acp: the forked conversation is already bound to an ACP session')
-    }
     // Capability gate BEFORE any request: an agent that never advertised
     // `session/fork` must not be asked (it would answer an unknown-method
     // error at best). Live init wins, last-known falls back — the same
@@ -376,12 +379,25 @@ export class SessionRegistryService {
     if (!this.host.canForkNow(agentId)) {
       throw new AcpError('fork_unsupported', `acp: agent "${agentId}" does not advertise the session/fork capability`)
     }
-    const session = await this.host.forkSession(agentId, parent, childDshSessionId)
+    let session: LiveSession
+    try {
+      session = await this.host.forkSession(agentId, parent, childDshSessionId)
+    } catch (error) {
+      if (options?.fallbackOnError !== true || (error as { code?: unknown } | null)?.code === 'fork_id_conflict') throw error
+      this.bindPortableFork(childDshSessionId, agentId, agentId, this.chatAgentIntent.get(parentDshSessionId), 'fallback')
+      this.host.hub.broadcast({
+        type: 'agent/notice',
+        agentId,
+        level: 'info',
+        text: `acp: native session/fork failed (${describeError(error)}); the branched conversation will carry prior history over on its first message instead`,
+      })
+      return { mode: 'portable', reason: 'fallback' }
+    }
     // The fork answered — the child is real on the agent side. From here the
     // binding is written through the SAME paths as any chat session: one
     // choice record (a copy of the parent's, locked — a branched conversation
     // belongs to its agent from birth), the route pin, and persistence.
-    this.dshSessionMap.set(childKey, session)
+    this.dshSessionMap.set(this.keyOf(childDshSessionId, agentId), session)
     const parentChoice = this.chatAgentIntent.get(parentDshSessionId)
     this.host.patchChatChoice(childDshSessionId, {
       agentId,
@@ -406,7 +422,46 @@ export class SessionRegistryService {
     // the child immediately (with its just-bound choice mirrors).
     this.host.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
     this.host.persistAgents()
-    return { sessionId: session.sessionId, acpSessionId: session.acpSessionId }
+    return { mode: 'native', sessionId: session.sessionId, acpSessionId: session.acpSessionId }
+  }
+
+  private portableForkSource(parentDshSessionId: string): { agentId: string; fromAgentId: string; choice?: AcpConversationChoice } {
+    const choice = this.chatAgentIntent.get(parentDshSessionId)
+    const rows = this.sessionsOf(parentDshSessionId)
+    const live = rows.find(session => lifecycleOf(session) === 'live') ?? rows[0]
+    const parentAgent = live?.agentId ?? choice?.agentId
+    const fallbackDefault = this.host.defaultAgentId?.()
+    const targetAgent = parentAgent !== undefined && this.host.defOf(parentAgent) !== undefined
+      ? parentAgent
+      : fallbackDefault ?? parentAgent
+    if (targetAgent === undefined || targetAgent === '') {
+      throw new AcpError('unknown_agent', `acp: no agent is known for the conversation being branched (${parentDshSessionId})`)
+    }
+    const matchingChoice = choice !== undefined && choice.agentId === targetAgent ? choice : undefined
+    return {
+      agentId: targetAgent,
+      fromAgentId: parentAgent ?? targetAgent,
+      ...(matchingChoice === undefined ? {} : { choice: matchingChoice }),
+    }
+  }
+
+  private bindPortableFork(
+    childDshSessionId: string,
+    agentId: string,
+    fromAgentId: string,
+    parentChoice: AcpConversationChoice | undefined,
+    reason: ForkHandoffReason,
+  ): void {
+    const sameAgentChoice = parentChoice !== undefined && parentChoice.agentId === agentId ? parentChoice : undefined
+    this.host.patchChatChoice(childDshSessionId, {
+      agentId,
+      modelId: sameAgentChoice?.modelId,
+      effort: sameAgentChoice?.effort,
+      mode: sameAgentChoice?.mode,
+      extraConfigs: sameAgentChoice?.extraConfigs === undefined ? undefined : { ...sameAgentChoice.extraConfigs },
+      pendingHandoff: { reason, fromAgentId },
+    })
+    this.host.persistAgents()
   }
 
   // ---- Conversation ↔ agent binding ----

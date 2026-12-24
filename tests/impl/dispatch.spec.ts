@@ -565,8 +565,24 @@ describe('dispatchRpc', () => {
     // everything past this shape check.
     const manager = fakeManager()
     await expect(dispatchRpc(manager, 'session/chat-fork-adopt', { dshSessionId: 'child-1', parentDshSessionId: 'parent-1' }))
-      .resolves.toEqual({ ok: true, value: { sessionId: 'S-child', acpSessionId: 'acp-child' } })
+      .resolves.toEqual({ ok: true, value: { mode: 'native', sessionId: 'S-child', acpSessionId: 'acp-child' } })
     expect(manager.calls).toContainEqual(['adoptForkedSession', { childDshSessionId: 'child-1', parentDshSessionId: 'parent-1' }])
+
+    await expect(dispatchRpc(manager, 'session/chat-fork-adopt', {
+      dshSessionId: 'child-2', parentDshSessionId: 'parent-1', mode: 'portable', reason: 'released',
+    })).resolves.toEqual({ ok: true, value: { mode: 'portable', reason: 'released' } })
+    expect(manager.calls).toContainEqual([
+      'adoptForkedSession',
+      { childDshSessionId: 'child-2', parentDshSessionId: 'parent-1', options: { mode: 'portable', reason: 'released' } },
+    ])
+
+    await expect(dispatchRpc(manager, 'session/chat-fork-adopt', {
+      dshSessionId: 'child-3', parentDshSessionId: 'parent-1', mode: 'native', fallbackOnError: true,
+    })).resolves.toEqual({ ok: true, value: { mode: 'native', sessionId: 'S-child', acpSessionId: 'acp-child' } })
+    expect(manager.calls).toContainEqual([
+      'adoptForkedSession',
+      { childDshSessionId: 'child-3', parentDshSessionId: 'parent-1', options: { mode: 'native', fallbackOnError: true } },
+    ])
 
     // Both ids are mandatory strings within the same bound every conversation
     // endpoint carries: absent, non-string, or over-length is one shape
@@ -579,12 +595,19 @@ describe('dispatchRpc', () => {
       { dshSessionId: 'child-1', parentDshSessionId: null },
       { dshSessionId: 'x'.repeat(129), parentDshSessionId: 'parent-1' },
       { dshSessionId: 'child-1', parentDshSessionId: 'y'.repeat(129) },
+      { dshSessionId: 'child-1', parentDshSessionId: 'parent-1', mode: 'weird' },
+      { dshSessionId: 'child-1', parentDshSessionId: 'parent-1', mode: '' },
+      { dshSessionId: 'child-1', parentDshSessionId: 'parent-1', reason: 'timeout' },
+      { dshSessionId: 'child-1', parentDshSessionId: 'parent-1', reason: '' },
+      { dshSessionId: 'child-1', parentDshSessionId: 'parent-1', reason: 1 },
+      { dshSessionId: 'child-1', parentDshSessionId: 'parent-1', fallbackOnError: 'true' },
+      { dshSessionId: 'child-1', parentDshSessionId: 'parent-1', fallbackOnError: 1 },
     ]
     for (const payload of badPayloads) {
       await expect(dispatchRpc(manager, 'session/chat-fork-adopt', payload))
         .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     }
-    expect(manager.calls.filter(([kind]) => kind === 'adoptForkedSession')).toHaveLength(1)
+    expect(manager.calls.filter(([kind]) => kind === 'adoptForkedSession')).toHaveLength(3)
 
     // An older host half without the endpoint answers ok rather than failing —
     // the adopt is an optional surface, like the other chat-session ones.

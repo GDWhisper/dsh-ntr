@@ -5,6 +5,7 @@ import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AcpBranchAction, HOST_BRANCH_LABELS, HOST_LIKE_LABELS, resolveHostFork } from '../src/client/branch-action.tsx'
+import { resolveTurnCutSeq } from '../src/client/index.tsx'
 import { AcpStore } from '../src/client/store.ts'
 import type { AcpChatInjected, AcpHostForkFace } from '../src/client/acp-ui.tsx'
 import type { ChatSessionView } from '../src/protocol.ts'
@@ -22,7 +23,7 @@ class MockHostSessionsService {
     },
   }
 
-  async fork(options: { sessionId: string; increaseTitle?: boolean }) {
+  async fork(options: { sessionId: string; increaseTitle?: boolean; atSeq?: number }) {
     // Reproduces DSH host's implementation requirement:
     // accessing `this.list.getSnapshot()`
     const snapshot = this.list.getSnapshot()
@@ -31,22 +32,30 @@ class MockHostSessionsService {
   }
 }
 
-function createTestStore() {
+function createTestStore(options: {
+  rows?: ChatSessionView[]
+  label?: (zh: string, en: string) => string
+  onCall?: (endpoint: string, payload: unknown) => unknown
+} = {}) {
   return new AcpStore(async (_channel, endpoint, payload) => {
     if (endpoint === 'session/chat-list') {
       return {
         ok: true,
         value: {
-          sessions: [{ sessionId: 'acp-1', agentId: 'pi', fork: { supported: true } }],
+          sessions: options.rows ?? [{ sessionId: 'acp-1', agentId: 'pi', fork: { supported: true } }],
           acpMode: true,
         },
       }
     }
     if (endpoint === 'session/chat-fork-adopt') {
-      return { ok: true, value: { done: true } }
+      return { ok: true, value: options.onCall?.(endpoint, payload) ?? { mode: 'native', sessionId: 's-child', acpSessionId: 's-child' } }
     }
     return { ok: true, value: {} }
-  }, zh => zh)
+  }, options.label ?? (zh => zh))
+}
+
+function tooltipOf(button: HTMLElement): string | undefined {
+  return button.parentElement?.querySelector('[data-tooltip-label]')?.textContent ?? undefined
 }
 
 function renderBranchAction(options: {
@@ -56,6 +65,8 @@ function renderBranchAction(options: {
   actionsReveal?: string
   hostUnavailable?: boolean
   hostBranchLabel?: string
+  messageId?: string
+  resolveForkAtSeq?: (sessionId: string, messageId?: string) => number | undefined
 }) {
   const container = document.createElement('div')
   container.setAttribute('data-turn-tail', '')
@@ -72,12 +83,14 @@ function renderBranchAction(options: {
   document.body.appendChild(container)
   tails.push(container)
 
-  const props: AcpChatInjected & { sessionId: string } = {
+  const props: AcpChatInjected & { sessionId: string; messageId?: string } = {
     sessionId: 'chat-1',
     acp: options.store,
     faceFor: () => undefined,
     hostFork: options.hostFork,
     openSession: options.openSession,
+    messageId: options.messageId,
+    resolveForkAtSeq: options.resolveForkAtSeq,
   }
 
   const result = render(createElement(AcpBranchAction, props), { container: slot })
@@ -361,6 +374,314 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
     expect(store.getSnapshot().sessions.find(s => s.sessionId === 'acp-1')?.running).toBe(false)
     expect(reads).toBe(readsBeforeEnd + 1)
     await waitFor(() => expect(ntrButton.hasAttribute('data-unavailable')).toBe(false))
+  })
+
+  it('native tail (ready) shows full-context tooltip and opens child on both native and server fallback adopt', async () => {
+    let adoptPayload: unknown
+    let serverMode: 'native' | 'fallback' = 'native'
+    const store = createTestStore({
+      onCall: (endpoint, payload) => {
+        if (endpoint === 'session/chat-fork-adopt') {
+          adoptPayload = payload
+          return serverMode === 'native'
+            ? { mode: 'native', sessionId: 'acp-child', acpSessionId: 'acp-child' }
+            : { mode: 'portable', reason: 'fallback' }
+        }
+        return {}
+      },
+    })
+    await store.loadChatSessions('chat-1')
+    const forkSpy = vi.fn(async (options: { sessionId: string; atSeq?: number; increaseTitle?: boolean }) => `${options.sessionId}-child`)
+    const openSession = vi.fn()
+    const resolveForkAtSeq = vi.fn(() => 88)
+
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => ({ fork: forkSpy }),
+      openSession,
+      messageId: 'm-tail',
+      resolveForkAtSeq,
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.hasAttribute('data-unavailable')).toBe(false)
+    expect(tooltipOf(ntrButton)).toBe('在新对话中分支（继承完整会话上下文）')
+
+    await act(async () => { fireEvent.click(ntrButton) })
+    expect(forkSpy).toHaveBeenCalledWith({ sessionId: 'chat-1', increaseTitle: true, atSeq: 88 })
+    expect(adoptPayload).toEqual({ dshSessionId: 'chat-1-child', parentDshSessionId: 'chat-1', mode: 'native', fallbackOnError: true })
+    expect(openSession).toHaveBeenCalledWith('chat-1-child')
+
+    // Server-side native failure falls back to portable handoff — still opens the child.
+    serverMode = 'fallback'
+    await act(async () => { fireEvent.click(ntrButton) })
+    expect(openSession).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('native tail (ready) uses English full-context tooltip in English locale', async () => {
+    const store = createTestStore({ label: (_zh, en) => en })
+    await store.loadChatSessions('chat-1')
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => resolveHostFork(new MockHostSessionsService()),
+    })
+    expect(tooltipOf(getByRole('button', { name: 'Branch into a new conversation' }))).toBe('Branch into a new conversation (full session context)')
+  })
+
+  it('earlier historical turn (readyHistory) re-resolves atSeq on click and forks portably with reason history', async () => {
+    const calls: Array<{ endpoint: string; payload: unknown }> = []
+    const store = createTestStore({
+      onCall: (endpoint, payload) => {
+        calls.push({ endpoint, payload })
+        return { mode: 'portable', reason: 'history' }
+      },
+    })
+    await store.loadChatSessions('chat-1')
+    const forkSpy = vi.fn(async (options: { sessionId: string; atSeq?: number; increaseTitle?: boolean }) => `${options.sessionId}-child`)
+    const openSession = vi.fn()
+    // Render resolves 41, click resolves 42 — click's fresh seq must win.
+    let currentSeq: number | undefined = 41
+    const resolveForkAtSeq = vi.fn(() => currentSeq)
+
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => ({ fork: forkSpy }),
+      openSession,
+      actionsReveal: 'hover',
+      messageId: 'm-early',
+      resolveForkAtSeq,
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.hasAttribute('data-unavailable')).toBe(false)
+    expect(ntrButton.getAttribute('aria-disabled')).toBeNull()
+    expect(tooltipOf(ntrButton)).toBe('从此回复分支（基于历史上下文新开会话）')
+
+    currentSeq = 42
+    await act(async () => { fireEvent.click(ntrButton) })
+    expect(forkSpy).toHaveBeenCalledWith({ sessionId: 'chat-1', increaseTitle: true, atSeq: 42 })
+    expect(calls).toEqual([
+      { endpoint: 'session/chat-fork-adopt', payload: { dshSessionId: 'chat-1-child', parentDshSessionId: 'chat-1', mode: 'portable', reason: 'history' } },
+    ])
+    expect(openSession).toHaveBeenCalledWith('chat-1-child')
+  })
+
+  it('earlier historical turn without resolveForkAtSeq or with undefined/non-integer seq fails closed (notTail)', async () => {
+    for (const resolveForkAtSeq of [undefined, () => undefined, () => -1, () => 1.5] as const) {
+      const store = createTestStore()
+      await store.loadChatSessions('chat-1')
+      const { getByRole, unmount } = renderBranchAction({
+        store,
+        hostFork: () => resolveHostFork(new MockHostSessionsService()),
+        actionsReveal: 'hover',
+        resolveForkAtSeq,
+      })
+      const ntrButton = getByRole('button', { name: '在新对话中分支' })
+      expect(ntrButton.getAttribute('aria-disabled')).toBe('true')
+      expect(tooltipOf(ntrButton)).toBe('仅可从已完成轮次的最后一条消息分支')
+      unmount()
+    }
+  })
+
+  it('earlier historical turn fails closed cleanly on click when atSeq vanishes at click time', async () => {
+    const store = createTestStore()
+    await store.loadChatSessions('chat-1')
+    const forkSpy = vi.fn(async () => 'should-not-happen')
+    const openSession = vi.fn()
+    let currentSeq: number | undefined = 41
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => ({ fork: forkSpy }),
+      openSession,
+      actionsReveal: 'hover',
+      messageId: 'm-early',
+      resolveForkAtSeq: () => currentSeq,
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.getAttribute('aria-disabled')).toBeNull()
+    currentSeq = undefined
+    await act(async () => { fireEvent.click(ntrButton) })
+    expect(forkSpy).not.toHaveBeenCalled()
+    expect(openSession).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('无法定位该回复的分支切点')
+  })
+
+  it('earlier historical turn with host data-unavailable stays disabled (notTail) even when atSeq exists', async () => {
+    const store = createTestStore()
+    await store.loadChatSessions('chat-1')
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => resolveHostFork(new MockHostSessionsService()),
+      actionsReveal: 'hover',
+      hostUnavailable: true,
+      resolveForkAtSeq: () => 42,
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('tail with unsupported agent is enabled (readyUnsupported) and sends portable handoff with reason unsupported', async () => {
+    let adoptPayload: unknown
+    const store = createTestStore({
+      rows: [{ agentId: 'codebuddy', sessionId: 'acp-1', fork: { supported: false, reason: 'unsupported' } }],
+      onCall: (_endpoint, payload) => {
+        adoptPayload = payload
+        return { mode: 'portable', reason: 'unsupported' }
+      },
+    })
+    await store.loadChatSessions('chat-1')
+    const forkSpy = vi.fn(async (options: { sessionId: string; atSeq?: number; increaseTitle?: boolean }) => `${options.sessionId}-child`)
+    const openSession = vi.fn()
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => ({ fork: forkSpy }),
+      openSession,
+      messageId: 'm-tail',
+      resolveForkAtSeq: () => 50,
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.hasAttribute('data-unavailable')).toBe(false)
+    expect(tooltipOf(ntrButton)).toBe('在新对话中分支（基于历史上下文新开会话）')
+
+    await act(async () => { fireEvent.click(ntrButton) })
+    expect(forkSpy).toHaveBeenCalledWith({ sessionId: 'chat-1', increaseTitle: true, atSeq: 50 })
+    expect(adoptPayload).toEqual({ dshSessionId: 'chat-1-child', parentDshSessionId: 'chat-1', mode: 'portable', reason: 'unsupported' })
+    expect(openSession).toHaveBeenCalledWith('chat-1-child')
+  })
+
+  it('tail on a released session is enabled (readyReleased) and sends portable handoff with reason released', async () => {
+    let adoptPayload: unknown
+    const store = createTestStore({
+      rows: [{ agentId: 'pi', sessionId: 'acp-1', released: true, fork: { supported: false, reason: 'released' } }],
+      onCall: (_endpoint, payload) => {
+        adoptPayload = payload
+        return { mode: 'portable', reason: 'released' }
+      },
+    })
+    await store.loadChatSessions('chat-1')
+    const forkSpy = vi.fn(async (options: { sessionId: string; atSeq?: number; increaseTitle?: boolean }) => `${options.sessionId}-child`)
+    const openSession = vi.fn()
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => ({ fork: forkSpy }),
+      openSession,
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.hasAttribute('data-unavailable')).toBe(false)
+    expect(tooltipOf(ntrButton)).toBe('在新对话中分支（会话已休眠，基于历史上下文新开会话）')
+
+    await act(async () => { fireEvent.click(ntrButton) })
+    // No resolveForkAtSeq -> omit atSeq so the host defaults to its latest completed turn.
+    expect(forkSpy).toHaveBeenCalledWith({ sessionId: 'chat-1', increaseTitle: true })
+    expect(adoptPayload).toEqual({ dshSessionId: 'chat-1-child', parentDshSessionId: 'chat-1', mode: 'portable', reason: 'released' })
+    expect(openSession).toHaveBeenCalledWith('chat-1-child')
+  })
+
+  it('busy state disables clicking and shows the busy tooltip even on the tail', async () => {
+    const store = createTestStore({
+      rows: [{ agentId: 'pi', sessionId: 'acp-1', fork: { supported: false, reason: 'busy' } }],
+    })
+    await store.loadChatSessions('chat-1')
+    const { getByRole } = renderBranchAction({
+      store,
+      hostFork: () => resolveHostFork(new MockHostSessionsService()),
+    })
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.getAttribute('aria-disabled')).toBe('true')
+    expect(tooltipOf(ntrButton)).toBe('当前轮次结束后才能分叉')
+  })
+})
+
+describe('resolveHostFork', () => {
+  it('prefers uiWorkspace.forkSession with (sessionId, undefined, { atSeq }) when present', async () => {
+    const forkSession = vi.fn(async (sessionId: string) => `${sessionId}-ws-child`)
+    const sessionsFork = vi.fn(async () => 'sessions-child')
+    const face = resolveHostFork({ fork: sessionsFork }, { forkSession })
+    expect(face).toBeDefined()
+
+    const child = await face!.fork({ sessionId: 'chat-1', increaseTitle: true, atSeq: 33 })
+    expect(child).toBe('chat-1-ws-child')
+    expect(forkSession).toHaveBeenCalledWith('chat-1', undefined, { atSeq: 33 })
+    expect(sessionsFork).not.toHaveBeenCalled()
+
+    await face!.fork({ sessionId: 'chat-1', increaseTitle: true })
+    expect(forkSession).toHaveBeenLastCalledWith('chat-1', undefined, undefined)
+  })
+
+  it('uses uiWorkspace.forkSession even when sessions.fork is absent, else falls back to bound sessions.fork', async () => {
+    const forkSession = vi.fn(async () => 'ws-child')
+    expect(resolveHostFork(undefined, { forkSession })).toBeDefined()
+    expect(await resolveHostFork(undefined, { forkSession })!.fork({ sessionId: 'x' })).toBe('ws-child')
+
+    const sessions = {
+      marker: 'bound',
+      fork(options: { sessionId: string; increaseTitle?: boolean; atSeq?: number }) {
+        void this.marker
+        expect(this.marker).toBe('bound')
+        return Promise.resolve({ options })
+      },
+    }
+    const face = resolveHostFork(sessions, { forkSession: 'not-a-function' })
+    const result = await face!.fork({ sessionId: 's1', increaseTitle: true, atSeq: 7 }) as { options: Record<string, unknown> }
+    expect(result.options).toEqual({ sessionId: 's1', increaseTitle: true, atSeq: 7 })
+
+    const noAtSeq = await face!.fork({ sessionId: 's1', increaseTitle: true }) as { options: Record<string, unknown> }
+    expect('atSeq' in noAtSeq.options).toBe(false)
+    expect(resolveHostFork({}, {})).toBeUndefined()
+  })
+})
+
+describe('resolveTurnCutSeq', () => {
+  function fakeUiConversation(turns: unknown, opts: { useArray?: boolean } = {}): unknown {
+    const snapshot = opts.useArray
+      ? { timeline: { turns } }
+      : { timeline: { turns: new Map((turns as Array<{ id: string }>).map((t, i) => [i, t])) } }
+    return {
+      binding: (id: string) => id === 'chat-1'
+        ? { target: (t: string) => t === 'chat' ? { getSnapshot: () => snapshot } : undefined }
+        : undefined,
+    }
+  }
+
+  it('returns tail.seq (or turn.end.seq fallback) for the turn matching messageId', () => {
+    const turns = [
+      {
+        data: { get: () => ({ seq: 12, closing: { finalNode: { messageId: 'm1' } } }) },
+        end: { seq: 13 },
+      },
+      {
+        data: { get: () => ({ seq: undefined, closing: { finalNode: { messageId: 'm2' } } }) },
+        end: { seq: 27 },
+      },
+    ]
+    expect(resolveTurnCutSeq(fakeUiConversation(turns), 'chat-1', 'm1')).toBe(12)
+    expect(resolveTurnCutSeq(fakeUiConversation(turns), 'chat-1', 'm2')).toBe(27)
+    expect(resolveTurnCutSeq(fakeUiConversation(turns, { useArray: true }), 'chat-1', 'm2')).toBe(27)
+  })
+
+  it('returns undefined for missing messageId, missing service, or non-matching messageId (never matches null messageId)', () => {
+    const turns = [
+      { data: { get: () => ({ seq: 10, closing: null }) } },
+      { data: { get: () => ({ seq: 20, closing: { finalNode: { messageId: 'm1' } } }) } },
+    ]
+    expect(resolveTurnCutSeq(fakeUiConversation(turns), 'chat-1', undefined)).toBeUndefined()
+    expect(resolveTurnCutSeq(fakeUiConversation(turns), 'chat-1', 'other')).toBeUndefined()
+    expect(resolveTurnCutSeq(fakeUiConversation(turns), 'other-chat', 'm1')).toBeUndefined()
+    expect(resolveTurnCutSeq(undefined, 'chat-1', 'm1')).toBeUndefined()
+    expect(resolveTurnCutSeq(null, 'chat-1', 'm1')).toBeUndefined()
+    expect(resolveTurnCutSeq({}, 'chat-1', 'm1')).toBeUndefined()
+  })
+
+  it('returns undefined on malformed snapshots and negative or non-integer seq', () => {
+    expect(resolveTurnCutSeq({ binding: () => { throw new Error('boom') } }, 'chat-1', 'm1')).toBeUndefined()
+    const convFor = (turn: unknown) => ({
+      binding: () => ({ target: () => ({ getSnapshot: () => ({ timeline: { turns: new Map([[1, turn]]) } }) }) }),
+    })
+    expect(resolveTurnCutSeq(convFor(null), 'chat-1', 'm1')).toBeUndefined()
+    expect(resolveTurnCutSeq(convFor({}), 'chat-1', 'm1')).toBeUndefined()
+    expect(resolveTurnCutSeq(convFor({ data: {} }), 'chat-1', 'm1')).toBeUndefined()
+    for (const seq of ['x', -1, 1.25, Number.NaN]) {
+      expect(resolveTurnCutSeq(convFor({ data: { get: () => ({ seq, closing: { finalNode: { messageId: 'm1' } } }) } }), 'chat-1', 'm1')).toBeUndefined()
+    }
   })
 })
 

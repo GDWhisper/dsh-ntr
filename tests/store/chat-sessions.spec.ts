@@ -376,7 +376,7 @@ describe('forkChatSession (the NTR branch click)', () => {
     })
     expect(store.getSnapshot().notice).toContain('分支会话已创建，但没有接上 agent 的上下文')
     expect(calls).toEqual([
-      { endpoint: 'session/chat-fork-adopt', payload: { dshSessionId: 'child-1', parentDshSessionId: 'chat-1' } },
+      { endpoint: 'session/chat-fork-adopt', payload: { dshSessionId: 'child-1', parentDshSessionId: 'chat-1', fallbackOnError: true } },
     ])
   })
 
@@ -384,16 +384,57 @@ describe('forkChatSession (the NTR branch click)', () => {
     const calls: Array<{ endpoint: string; payload: unknown }> = []
     const store = new AcpStore(async (_channel, endpoint, payload) => {
       calls.push({ endpoint, payload })
-      if (endpoint === 'session/chat-fork-adopt') return { ok: true, value: { done: true } }
+      if (endpoint === 'session/chat-fork-adopt') return { ok: true, value: { mode: 'native', sessionId: 's', acpSessionId: 's' } }
       return { ok: true, value: {} }
     }, (zh) => zh)
 
     const outcome = await store.forkChatSession('chat-1', async sessionId => `${sessionId}-copy`)
     expect(outcome).toEqual({ childId: 'chat-1-copy' })
     expect(calls).toEqual([
-      { endpoint: 'session/chat-fork-adopt', payload: { dshSessionId: 'chat-1-copy', parentDshSessionId: 'chat-1' } },
+      { endpoint: 'session/chat-fork-adopt', payload: { dshSessionId: 'chat-1-copy', parentDshSessionId: 'chat-1', fallbackOnError: true } },
     ])
     expect(store.getSnapshot().notice).toBeUndefined()
+  })
+
+  it('native mode forwards atSeq to forkHost and opts into server fallbackOnError (native success and portable fallback both resolve childId)', async () => {
+    let serverReply: unknown = { mode: 'native', sessionId: 'acp-child', acpSessionId: 'acp-child' }
+    const calls: Array<{ endpoint: string; payload: unknown }> = []
+    const store = new AcpStore(async (_channel, endpoint, payload) => {
+      calls.push({ endpoint, payload })
+      if (endpoint === 'session/chat-fork-adopt') return { ok: true, value: serverReply }
+      return { ok: true, value: {} }
+    }, (zh) => zh)
+    const forkHost = vi.fn(async (sessionId: string, _atSeq?: number) => `${sessionId}-child`)
+
+    const nativeOutcome = await store.forkChatSession('chat-1', forkHost, { mode: 'native', atSeq: 57 })
+    expect(nativeOutcome).toEqual({ childId: 'chat-1-child' })
+    expect(forkHost).toHaveBeenNthCalledWith(1, 'chat-1', 57)
+    expect(calls[0]).toEqual({
+      endpoint: 'session/chat-fork-adopt',
+      payload: { dshSessionId: 'chat-1-child', parentDshSessionId: 'chat-1', mode: 'native', fallbackOnError: true },
+    })
+
+    serverReply = { mode: 'portable', reason: 'fallback' }
+    const fallbackOutcome = await store.forkChatSession('chat-1', forkHost, { mode: 'native', atSeq: 57 })
+    expect(fallbackOutcome).toEqual({ childId: 'chat-1-child' })
+    expect(store.getSnapshot().notice).toBeUndefined()
+  })
+
+  it('portable mode omits fallbackOnError and forwards reason plus atSeq to forkHost', async () => {
+    const calls: Array<{ endpoint: string; payload: unknown }> = []
+    const store = new AcpStore(async (_channel, endpoint, payload) => {
+      calls.push({ endpoint, payload })
+      if (endpoint === 'session/chat-fork-adopt') return { ok: true, value: { mode: 'portable', reason: 'history' } }
+      return { ok: true, value: {} }
+    }, (zh) => zh)
+    const forkHost = vi.fn(async (sessionId: string, _atSeq?: number) => `${sessionId}-portable`)
+
+    const outcome = await store.forkChatSession('chat-1', forkHost, { mode: 'portable', reason: 'history', atSeq: 12 })
+    expect(outcome).toEqual({ childId: 'chat-1-portable' })
+    expect(forkHost).toHaveBeenCalledWith('chat-1', 12)
+    expect(calls).toEqual([
+      { endpoint: 'session/chat-fork-adopt', payload: { dshSessionId: 'chat-1-portable', parentDshSessionId: 'chat-1', mode: 'portable', reason: 'history' } },
+    ])
   })
 
   it('preserves sessions instance context when called with resolveHostFork', async () => {
@@ -430,7 +471,7 @@ describe('forkChatSession (the NTR branch click)', () => {
 
     expect(outcome).toEqual({ childId: 'chat-1-child' })
     expect(calls).toEqual([
-      { endpoint: 'session/chat-fork-adopt', payload: { dshSessionId: 'chat-1-child', parentDshSessionId: 'chat-1' } },
+      { endpoint: 'session/chat-fork-adopt', payload: { dshSessionId: 'chat-1-child', parentDshSessionId: 'chat-1', fallbackOnError: true } },
     ])
     expect(store.getSnapshot().notice).toBeUndefined()
   })

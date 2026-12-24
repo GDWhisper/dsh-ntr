@@ -1,16 +1,17 @@
 /**
- * The NTR branch button state machine: its six rendering states and the click
+ * The NTR branch button state machine: its seven rendering states and the click
  * outcome. Pure. Split out of `src/client/store.ts` (split plan P3a), which
  * re-exports it unchanged.
  */
 
 import type { ChatSessionView } from "../../protocol.ts"
 
-/** The branch button's six states (the NTR message-actions plan, §D4). */
+/** The branch button's states: native tail, three portable variants, and four closed gates. */
 export type ChatForkState =
   | 'ready'
-  | 'unsupported'
-  | 'released'
+  | 'readyHistory'
+  | 'readyUnsupported'
+  | 'readyReleased'
   | 'busy'
   | 'notTail'
   | 'hostUnavailable'
@@ -22,31 +23,48 @@ export type ChatForkState =
  */
 export type ChatForkOutcome = { childId: string } | { failure: string }
 
+/** Whether `state` allows clicking through to a branch (native or portable). */
+export function isForkStateReady(state: ChatForkState): boolean {
+  return state === 'ready'
+    || state === 'readyHistory'
+    || state === 'readyUnsupported'
+    || state === 'readyReleased'
+}
+
+/** DOM / cut-point facts the branch button reads around its turn tail. */
+export interface ForkTailContext {
+  isTail: boolean
+  hostBranchUnavailable?: boolean
+  hasAtSeq?: boolean
+}
+
 /**
- * The branch button's state for one conversation, in the precedence it renders:
- * the host service missing beats everything (nothing can work), then the
- * agent's fork capability, then the session's own state (a parked session
- * before a running one), then the DOM's tail verdict, and only then ready.
+ * The branch button's state for one conversation, in precedence order:
+ * missing host fork face > running turn > host's own `data-unavailable` veto >
+ * tail (native fork when supported, else portable released/unsupported handoff)
+ * > earlier turn (`hasAtSeq` → portable history handoff, else fail closed).
  *
- * Every input is a fact someone else owns — the row's `fork` verdict is the
- * host's, `hostFork` is the structural probe of the runtime's `sessions.fork`,
- * `isTail` is read from the host's own `[data-turn-tail]` marker, and
- * `liveRunning` is the SSE-driven running flag (the row's own `running` only
- * refreshes on a chat-list read, so it would answer last turn). `undefined`
- * facts degrade CLOSED: no row and no `fork` verdict both read as not-ready,
- * never as a click-through.
+ * Plain `boolean` for `tailOrContext` is accepted for older callers and read as
+ * `{ isTail, hostBranchUnavailable: false, hasAtSeq: false }`.
  */
 export function forkStateOf(
   row: ChatSessionView | undefined,
   hostFork: boolean,
-  isTail: boolean,
+  tailOrContext: boolean | ForkTailContext,
   liveRunning?: boolean,
 ): ChatForkState {
   if (!hostFork) return 'hostUnavailable'
-  if (row === undefined) return 'released'
-  if (row.fork === undefined) return 'unsupported'
-  if (row.fork.supported !== true) return row.fork.reason ?? 'unsupported'
-  if (liveRunning === true) return 'busy'
-  if (!isTail) return 'notTail'
-  return 'ready'
+  if (liveRunning === true || row?.fork?.reason === 'busy') return 'busy'
+  const ctx: ForkTailContext = typeof tailOrContext === 'boolean'
+    ? { isTail: tailOrContext, hostBranchUnavailable: false, hasAtSeq: false }
+    : tailOrContext
+  if (ctx.hostBranchUnavailable === true) return 'notTail'
+  if (ctx.isTail) {
+    if (row?.fork?.reason === 'unsupported') return 'readyUnsupported'
+    if (row === undefined || row.released === true || row.fork?.reason === 'released') return 'readyReleased'
+    if (row.fork?.supported === true) return 'ready'
+    return 'readyUnsupported'
+  }
+  if (ctx.hasAtSeq === true) return 'readyHistory'
+  return 'notTail'
 }

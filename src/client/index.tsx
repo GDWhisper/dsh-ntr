@@ -35,6 +35,7 @@ import { PermissionDock } from './permission-dock.tsx'
 import { ElicitationDock } from './elicitation-dock.tsx'
 import { installAcpPlanDock } from './plan-dock.tsx'
 import { ReleasedBanner } from './released-banner.tsx'
+import { HandoffBanner } from './handoff-banner.tsx'
 import { QuotaBanner } from './quota-banner.tsx'
 import { AuthBanner } from './auth-banner.tsx'
 import { AcpBranchAction, HOST_BRANCH_LABELS, HOST_LIKE_LABELS, resolveHostFork } from './branch-action.tsx'
@@ -87,7 +88,16 @@ interface StructuralServices {
      * Read structurally and used under try/catch — an absent `fork` is the
      * branch button's `hostUnavailable` state, never a load failure.
      */
-    fork?: (options: { sessionId: string; increaseTitle?: boolean }) => Promise<unknown>
+    fork?: (options: { sessionId: string; increaseTitle?: boolean; atSeq?: number }) => Promise<unknown>
+  }
+  /**
+   * The shell conversation assembly (`uiConversation`): `binding(id).target('chat')
+   * .getSnapshot()` exposes `timeline.turns` used to resolve a turn's cut seq.
+   */
+  uiConversation: {
+    binding?(sessionId: string): {
+      target?(target: string): { getSnapshot?(): unknown } | undefined
+    } | undefined
   }
   /**
    * The renderer's Session scope adapter (`uiSession.adapter`). Its `current`
@@ -110,6 +120,63 @@ interface StructuralServices {
    */
   uiWorkspace: {
     openSession?(sessionId: string): void
+    forkSession?(sessionId: string, onCreated?: (childId: string) => void, options?: { atSeq?: number }): Promise<unknown>
+  }
+}
+
+function turnsFromSnapshot(snapshot: unknown): unknown[] {
+  if (snapshot === null || typeof snapshot !== 'object') return []
+  const record = snapshot as { timeline?: { turns?: unknown }; turns?: unknown }
+  const turns = record.timeline?.turns ?? record.turns
+  if (turns === null || typeof turns !== 'object') return []
+  const mapLike = turns as { values?: unknown }
+  if (typeof mapLike.values === 'function') {
+    return Array.from((turns as { values(): Iterable<unknown> }).values())
+  }
+  if (Array.isArray(turns)) return turns
+  if (typeof (turns as { [Symbol.iterator]?: unknown })[Symbol.iterator] === 'function') {
+    return Array.from(turns as Iterable<unknown>)
+  }
+  return []
+}
+
+/**
+ * Resolve the `turn/end` seq (`turn-tail.seq`, falling back to `turn.end.seq`)
+ * of the turn whose closing final assistant message has `messageId`. Pure and
+ * defensive: missing service, malformed snapshot, or non-negative-safe-integer
+ * failure all return `undefined` (the history branch then fails closed).
+ */
+export function resolveTurnCutSeq(
+  uiConversation: unknown,
+  sessionId: string,
+  messageId?: string,
+): number | undefined {
+  if (messageId === undefined || messageId === '') return undefined
+  try {
+    const conv = uiConversation as {
+      binding?: (id: string) => { target?: (t: string) => { getSnapshot?: () => unknown } | undefined } | undefined
+    } | null | undefined
+    if (typeof conv?.binding !== 'function') return undefined
+    const snapshot = conv.binding(sessionId)?.target?.('chat')?.getSnapshot?.()
+    for (const item of turnsFromSnapshot(snapshot)) {
+      if (item === null || typeof item !== 'object') continue
+      const turn = item as {
+        data?: { get?: (key: string) => unknown }
+        end?: { seq?: unknown }
+      }
+      if (typeof turn.data?.get !== 'function') continue
+      const tail = turn.data.get('turn-tail') as {
+        seq?: unknown
+        closing?: { finalNode?: { messageId?: unknown } | null } | null
+      } | undefined
+      if (tail === null || typeof tail !== 'object') continue
+      if (tail.closing?.finalNode?.messageId !== messageId) continue
+      const seq = tail.seq ?? turn.end?.seq
+      return typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined
+    }
+    return undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -296,7 +363,18 @@ export function apply(ctx: Context): void {
    */
   const hostFork = (): AcpHostForkFace | undefined => {
     try {
-      return resolveHostFork(service<StructuralServices['sessions']>('sessions'))
+      return resolveHostFork(
+        service<StructuralServices['sessions']>('sessions'),
+        service<StructuralServices['uiWorkspace']>('uiWorkspace'),
+      )
+    } catch {
+      return undefined
+    }
+  }
+
+  const resolveForkAtSeq = (sessionId: string, messageId?: string): number | undefined => {
+    try {
+      return resolveTurnCutSeq(service<StructuralServices['uiConversation']>('uiConversation'), sessionId, messageId)
     } catch {
       return undefined
     }
@@ -318,6 +396,7 @@ export function apply(ctx: Context): void {
     sessionId: String(sessionId),
     faceFor,
     hostFork,
+    resolveForkAtSeq,
     openSession,
   })
 
@@ -480,6 +559,14 @@ export function apply(ctx: Context): void {
     order: 20,
     inject: (sessionId: unknown) => chatFace(sessionId),
   }, ReleasedBanner as unknown as SlotComponent<any>)), 'dsh-ntr: released-session banner')
+
+  // Portable-branch history handoff banner (`conversation.input.dock`).
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: 'ntr-handoff-banner',
+    order: 29,
+    inject: (sessionId: unknown) => chatFace(sessionId),
+  }, HandoffBanner as unknown as SlotComponent<any>)), 'dsh-ntr: handoff banner')
 
   // The rate-limit banner in the same dock seat: an agent that refuses a prompt
   // for quota reasons answers with a RESOLVE and puts the reason in the response
