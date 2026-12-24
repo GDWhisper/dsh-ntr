@@ -33,6 +33,7 @@ describe('acp_delegate workspace inheritance (mock agent)', () => {
   const narrow = mkdtempSync(join(tmpdir(), 'dsh-ntr-dcwd-narrow-'))
   const workspace = mkdtempSync(join(tmpdir(), 'dsh-ntr-dcwd-ws-'))
   const escape = mkdtempSync(join(tmpdir(), 'dsh-ntr-dcwd-escape-'))
+  const additional = mkdtempSync(join(tmpdir(), 'dsh-ntr-dcwd-add-'))
   const hub = new EventHub()
   const events: AcpEvent[] = []
   hub.subscribe(event => { events.push(event) })
@@ -53,12 +54,13 @@ describe('acp_delegate workspace inheritance (mock agent)', () => {
     cancel: sessionId => manager.cancel(sessionId),
     closeSession: sessionId => manager.closeSession(sessionId),
     transcript: (sessionId, afterSeq) => manager.transcript(sessionId, afterSeq),
+    sessionWorkspace: dshSessionId => manager.resolveSessionWorkspace(dshSessionId),
   })
   const execWithWs = { agent: { session: { header: { cwd: workspace } } } }
 
   afterAll(async () => {
     await manager.shutdownAll()
-    for (const dir of [narrow, workspace, escape]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    for (const dir of [narrow, workspace, escape, additional]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   })
 
   it('omitted cwd: session AND process land in the calling workspace; relative fs reads/writes pass the fence', async () => {
@@ -138,6 +140,47 @@ describe('acp_delegate workspace inheritance (mock agent)', () => {
       expect(escEvents.filter(event => event.type === 'session/created')).toEqual([])
     } finally {
       await escManager.shutdownAll()
+    }
+  }, 30_000)
+
+  it('sessionWorkspace additionalRoots admit explicit delegated cwd and ACP fs there, while omitted cwd and revocations stay strict', async () => {
+    const addSub = join(additional, 'sub')
+    mkdirSync(addSub)
+    writeFileSync(join(addSub, 'extra-note.txt'), 'from-additional-root')
+    writeFileSync(join(escape, 'still-out.txt'), 'still-outside')
+
+    manager.setSessionWorkspaceResolver(id => id === 'chat-dcwd'
+      ? { workspaceRoot: workspace, additionalRoots: [additional] }
+      : { workspaceRoot: workspace })
+    const execWithId = { agent: { session: { id: 'chat-dcwd', header: { cwd: workspace } } } }
+    try {
+      // Omitted cwd still inherits ONLY the primary workspace, never an additional directory.
+      const moved = await service.execute({ task: 'PWD please', agent: 'dcwd' }, execWithId)
+      expect(moved.text).toContain(`PWD:${realpathSync(workspace)}`)
+      expect(moved.text).not.toContain(`PWD:${realpathSync(additional)}`)
+
+      // Explicit additional root itself is admitted and aligned.
+      const atRoot = await service.execute({ task: 'PWD please', agent: 'dcwd', cwd: additional }, execWithId)
+      expect(atRoot.text).toContain(`cwd=${normPath(realpathSync(additional))}`)
+      expect(atRoot.text).toContain(`PWD:${realpathSync(additional)}`)
+
+      // Subdirectory of an additional root is admitted, and ACP fs reads/writes work inside it.
+      const read = await service.execute({ task: 'READFILE extra-note.txt', agent: 'dcwd', cwd: addSub }, execWithId)
+      expect(read.text).toContain('READ_OK:from-additional-root')
+      const write = await service.execute({ task: 'WRITEFILE written.txt', agent: 'dcwd', cwd: addSub }, execWithId)
+      expect(write.text).toContain('WRITE_OK')
+      expect(readFileSync(join(addSub, 'written.txt'), 'utf8')).toBe('written-by-mock-agent')
+
+      // Outside every root still refuses before spawning.
+      await expect(service.execute({ task: 'x', agent: 'dcwd', cwd: escape }, execWithId))
+        .rejects.toThrow(/outside agent "dcwd" allowed roots/)
+
+      // Removing additionalRoots from the live workspace revokes the same explicit cwd immediately.
+      manager.setSessionWorkspaceResolver(() => ({ workspaceRoot: workspace, additionalRoots: [] }))
+      await expect(service.execute({ task: 'x', agent: 'dcwd', cwd: additional }, execWithId))
+        .rejects.toThrow(/outside agent "dcwd" allowed roots/)
+    } finally {
+      manager.setSessionWorkspaceResolver(undefined)
     }
   }, 30_000)
 

@@ -181,7 +181,10 @@ describe('AcpSettingsSection editing', () => {
     await click(box)
     expect(payloads(fixture, 'agent/set-native-visible')).toEqual([{ agentId: 'codebuddy', nativeVisible: true }])
     expect(box.checked).toBe(true)
-    expect(screen.getByText(/实验性兼容限制：仅提供基础对话与审批/)).toBeDefined()
+    const warning = screen.getByText(/实验性兼容限制：仅提供基础对话与审批/)
+    expect(warning).toBeDefined()
+    expect(warning.textContent).toMatch(/辅助模型/)
+    expect(warning.textContent).toMatch(/翻译、时间线或自动审查/)
 
     await click(box)
     expect(payloads(fixture, 'agent/set-native-visible')).toEqual([

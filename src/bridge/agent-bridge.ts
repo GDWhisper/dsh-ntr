@@ -689,6 +689,7 @@ export class AgentBridge {
       onSessionUpdate: params => { this.handleSessionUpdate(params) },
       onPermissionRequest: (acpSessionId, toolCall, options, signal) => this.handlePermissionRequest(acpSessionId, toolCall, options, signal),
       touch: () => { this.touch() },
+      sessionWorkspace: this.sessionWorkspace,
     }, writeTextFile)
     const conn = app.connect(stream)
     this.conn = conn

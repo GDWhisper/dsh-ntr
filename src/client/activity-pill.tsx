@@ -47,7 +47,7 @@ type ActivityTranslate = (key: string, params?: Record<string, unknown>) => stri
 /** The standard kit + injected face the shadow renders the host component with. */
 export interface ActivityPillHostProps {
   sessionId: string
-  useChat: unknown
+  useChat?: unknown
   useProjection: ActivityProjection
   usePerformanceUsage: ActivityPerformanceHook
   t?: ActivityTranslate
@@ -124,7 +124,7 @@ function ActivityPillOccupant({ host: Host, ...props }: OccupantProps) {
     [stats],
   )
   return createElement(Host, {
-    useChat: props.useChat,
+    ...(props.useChat === undefined ? {} : { useChat: props.useChat }),
     useProjection: acpMode ? projection : props.useProjection,
     usePerformanceUsage: props.usePerformanceUsage,
     t: props.t,

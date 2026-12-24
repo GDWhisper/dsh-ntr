@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { apply, inject, name } from '../src/index.ts'
+import { BridgeManager } from '../src/bridge/manager.ts'
 import { ACP_TOOL_CALL_NAME, acpToolCallFromUpdate } from '../src/impl.ts'
 
 function fakeCtx() {
@@ -487,6 +488,84 @@ describe('host plugin contract', () => {
     // The retired endpoints are gone: they exist only to be refused now.
     for (const endpoint of ['model/get-default', 'model/set-default', 'model/reconcile-default']) {
       expect(await rpcHandler!(endpoint, {}, dummySignal)).toMatchObject({ ok: false, error: { code: 'unknown_endpoint' } })
+    }
+  })
+})
+
+describe('wireWorkspace sandbox policy roots', () => {
+  function mountWithPolicy(policyResult: unknown, ...rest: [session: unknown]) {
+    const session = rest.length === 0 ? { events: [] } : rest[0]
+    const ctx = fakeCtx()
+    const resolve = vi.fn((_request: { session?: unknown }) => policyResult)
+    const sessionsGet = vi.fn((_id: string) => session)
+    ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) => {
+      if (key === 'sandboxPolicy') return { resolve }
+      if (key === 'sessions') return { get: sessionsGet }
+      return undefined
+    }
+    const spy = vi.spyOn(BridgeManager.prototype, 'setSessionWorkspaceResolver')
+    try {
+      apply(ctx as never, { agents: [{ id: 'agent-1', command: 'run' }] })
+      const resolver = spy.mock.calls.at(-1)?.[0]
+      expect(resolver).toBeTypeOf('function')
+      return { resolver: resolver!, resolve, sessionsGet, session }
+    } finally {
+      spy.mockRestore()
+    }
+  }
+
+  it('maps workspaceRoot and additionalWritableRoots into additionalRoots, filtering non-strings and empty strings', () => {
+    const { resolver, resolve, sessionsGet, session } = mountWithPolicy({
+      mode: 'workspace-write',
+      workspaceRoot: '/ws/main',
+      additionalWritableRoots: ['/ws/extra-a', '', 42, null, undefined, '/ws/extra-b'],
+    })
+    expect(resolver('chat-1')).toEqual({
+      workspaceRoot: '/ws/main',
+      additionalRoots: ['/ws/extra-a', '/ws/extra-b'],
+    })
+    expect(resolve).toHaveBeenCalledWith({ session })
+    expect(sessionsGet).toHaveBeenCalledWith('chat-1')
+  })
+
+  it('supports additional roots alone when workspaceRoot is absent or empty', () => {
+    expect(mountWithPolicy({ additionalWritableRoots: ['/ws/extra'] }).resolver('chat-1'))
+      .toEqual({ additionalRoots: ['/ws/extra'] })
+    expect(mountWithPolicy({ workspaceRoot: '', additionalWritableRoots: ['/ws/extra'] }).resolver('chat-1'))
+      .toEqual({ additionalRoots: ['/ws/extra'] })
+  })
+
+  it('stays backward compatible when additionalWritableRoots is missing, empty, or not an array (0.2.2 / 0.3.0)', () => {
+    expect(mountWithPolicy({ mode: 'read-only', workspaceRoot: '/ws/main' }).resolver('chat-1'))
+      .toEqual({ workspaceRoot: '/ws/main' })
+    expect(mountWithPolicy({ workspaceRoot: '/ws/main', additionalWritableRoots: [] }).resolver('chat-1'))
+      .toEqual({ workspaceRoot: '/ws/main' })
+    expect(mountWithPolicy({ workspaceRoot: '/ws/main', additionalWritableRoots: ['', 7] }).resolver('chat-1'))
+      .toEqual({ workspaceRoot: '/ws/main' })
+    for (const bad of ['nope', {}, 123, null]) {
+      expect(mountWithPolicy({ workspaceRoot: '/ws/main', additionalWritableRoots: bad }).resolver('chat-1'))
+        .toEqual({ workspaceRoot: '/ws/main' })
+    }
+  })
+
+  it('returns undefined when neither root has a value, session is unknown, or policy.resolve throws', () => {
+    expect(mountWithPolicy(undefined).resolver('chat-1')).toBeUndefined()
+    expect(mountWithPolicy({ additionalWritableRoots: [''] }).resolver('chat-1')).toBeUndefined()
+    expect(mountWithPolicy({ additionalWritableRoots: ['/ws/extra'] }, undefined).resolver('chat-1')).toBeUndefined()
+
+    const ctx = fakeCtx()
+    const resolve = vi.fn(() => { throw new Error('sandboxPolicy offline') })
+    ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) => {
+      if (key === 'sandboxPolicy') return { resolve }
+      if (key === 'sessions') return { get: () => ({ events: [] }) }
+      return undefined
+    }
+    const spy = vi.spyOn(BridgeManager.prototype, 'setSessionWorkspaceResolver')
+    try {
+      apply(ctx as never, { agents: [{ id: 'agent-1', command: 'run' }] })
+      expect(spy.mock.calls.at(-1)?.[0]('chat-1')).toBeUndefined()
+    } finally {
+      spy.mockRestore()
     }
   })
 })

@@ -80,8 +80,8 @@ function tooltipFor(state: ChatForkState, label: (zh: string, en: string) => str
 
 /**
  * Exact `message.branch` aria-labels shipped by `@deepseek-ai/dsh-client-ui-chat`
- * across all 8 host locales (zh, en, ja, es, fr, de, ru, pt). Shared between the
- * tail-readiness DOM lookup and the one-shot label probe in `index.tsx`.
+ * across host locales (zh, en, ja, es, fr, de, ru, pt; ru renamed in 0.4.0).
+ * Shared between the tail-readiness DOM lookup and the probe in `index.tsx`.
  */
 export const HOST_BRANCH_LABELS = [
   '在新对话中分支',
@@ -91,6 +91,7 @@ export const HOST_BRANCH_LABELS = [
   'Lancez-vous dans une nouvelle conversation',
   'Verzweigen Sie in ein neues Gespräch',
   'Перейти к новому разговору',
+  'Ответвить в новый диалог',
   'Ramifique para uma nova conversa',
 ] as const
 

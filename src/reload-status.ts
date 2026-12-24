@@ -102,7 +102,12 @@ export async function readPluginReloadStatus(
   let complete = true
   try {
     const sessions = host.get('sessions') as { list?(): SessionLike[] } | undefined
-    const workspace = host.get('workspace') as { list?(): { sessionIds: string[] }[] } | undefined
+    let workspace: { list?(): { sessionIds: string[] }[] } | undefined
+    for (const name of ['workspaceRegistry', 'workspace'] as const) {
+      let candidate: { list?(): { sessionIds: string[] }[] } | undefined
+      try { candidate = host.get(name) as { list?(): { sessionIds: string[] }[] } | undefined } catch { candidate = undefined }
+      if (typeof candidate?.list === 'function') { workspace = candidate; break }
+    }
     const agents = host.get('agents') as { list?(): { session: SessionLike; status: string }[] } | undefined
     if (sessions?.list === undefined || workspace?.list === undefined || agents?.list === undefined || host.waterfall === undefined) {
       const installation = readInstallation?.()

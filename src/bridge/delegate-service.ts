@@ -46,6 +46,7 @@ import type { DelegateAgentDoc, DelegateChoiceSet, DelegateChoiceWrite, Delegate
 import { isSingleSessionProtocolAgent, type SingleSessionAgentRef } from './identity.ts'
 import { describeError } from './errors.ts'
 import { chunkTextOf } from './turn-facts.ts'
+import type { SessionWorkspaceResolver } from './types.ts'
 
 // The policy shape is authoritative in protocol/ui.ts (one definition for the
 // service, LiveSession, the RPC seam and the manager); re-exported so the
@@ -65,13 +66,15 @@ export interface AcpDelegateHost {
   /**
    * Open a fresh session on the agent's process (A1 gets its own child).
    * Delegation ALWAYS passes opts: the cwd is validated before any spawn, the
-   * calling session's workspace rides along as the one extra root, and the
+   * caller's primary workspace and host-authorized roots ride along, and the
    * process runs in the validated cwd. Resolves with the session id AND the
    * canonical cwd the session actually landed on (the report names it).
    */
   startSession(agentId: string, cwd?: string, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }>
   /** Validate a local child's effective cwd against the same fence as external delegation. */
   validateCwd?(agentId: string, cwd: string | undefined, extraRoots: readonly string[]): void
+  /** Live workspace roots (incl. `additionalRoots`) of the calling DSH chat session. */
+  sessionWorkspace?: SessionWorkspaceResolver
   /** Set the session-level permission policy; must land BEFORE the prompt. */
   setPermissionPolicy(sessionId: string, policy: AcpDelegatePolicy): void
   /**
@@ -119,11 +122,11 @@ export interface AcpDelegateResult { text: string; agent: string; stopReason?: s
  * and every level may be missing on an old host (the service then degrades to
  * the agent default). `exec.agent` is the CALLING session's live agent — the
  * native shell forwards it verbatim as the activation parent, and the core
- * reads only its session header cwd (the workspace the delegation inherits).
+ * reads its session header cwd and id to resolve authorized workspace roots.
  */
 export interface AcpDelegateExecContext {
   signal?: AbortSignal
-  agent?: { session?: { header?: { cwd?: string } } }
+  agent?: { session?: { id?: string; header?: { cwd?: string } } }
   /** Optional calling ACP agent id to exclude from resolution (e.g. self-delegation guard). */
   excludeAgentId?: string
 }
@@ -444,7 +447,7 @@ export interface AcpDelegateResolved {
   task: string
   /** args.cwd ?? the calling session workspace; undefined degrades to the agent default. */
   cwd: string | undefined
-  /** The calling session workspace as the ONE extra root (empty when absent). */
+  /** The calling session primary workspace plus any host-authorized additionalRoots (empty when absent). */
   extraRoots: readonly string[]
   /** Explicit per-call choice axes (validated non-empty strings). */
   choices: DelegateChoiceSet
@@ -522,18 +525,24 @@ export class AcpDelegateService {
       choices[key] = value
     }
     const { agentId, notes } = this.resolveAgent(agentArg, exec.excludeAgentId)
-    // Workspace inheritance: an omitted cwd inherits the CALLING session's
-    // workspace; that workspace is also the one extra root an explicit cwd is
-    // validated against (the user picked it — the same authorization the chat
-    // path's extraRoots carry, never a model-invented root). Without a usable
-    // header cwd the delegation degrades to args.cwd ?? the agent default,
-    // roots-only fence, no error.
+    // The requested cwd cannot authorize itself; only caller and host roots join the fence.
     const sessionCwd = sessionWorkspaceOf(exec)
+    const extraRoots: string[] = sessionCwd === undefined ? [] : [sessionCwd]
+    const callerSessionId = exec.agent?.session?.id
+    if (typeof callerSessionId === 'string' && callerSessionId !== '' && this.host.sessionWorkspace !== undefined) {
+      try {
+        for (const root of this.host.sessionWorkspace(callerSessionId)?.additionalRoots ?? []) {
+          if (typeof root === 'string' && root !== '' && isAbsolutePath(root) && !extraRoots.includes(root)) extraRoots.push(root)
+        }
+      } catch {
+        // A workspace lookup failure degrades to the primary roots only.
+      }
+    }
     return {
       agentId,
       task,
       cwd: cwd ?? sessionCwd,
-      extraRoots: sessionCwd === undefined ? [] : [sessionCwd],
+      extraRoots,
       choices,
       notes,
     }

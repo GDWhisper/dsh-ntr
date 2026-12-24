@@ -22,7 +22,7 @@ import {
   type AcpAgentDef, type AgentView, type SessionView,
 } from '../protocol.ts'
 import { PLUGIN_VERSION, isSingleSessionProtocolAgent, type BridgeScope } from './identity.ts'
-import type { BridgeState, StartAttempt } from './types.ts'
+import type { BridgeState, SessionWorkspaceResolver, StartAttempt } from './types.ts'
 import { codebuddyClientCapabilities } from './codebuddy-ask.ts'
 import type { LiveSession } from './turn-stream.ts'
 import { clearAmbientState } from './turn-facts.ts'
@@ -339,6 +339,7 @@ export interface AcpClientHost {
   readonly onSessionUpdate: (params: SessionNotification) => void
   readonly onPermissionRequest: (acpSessionId: string, toolCall: unknown, options: PermissionOption[], signal?: AbortSignal) => Promise<RequestPermissionResponse>
   readonly touch: () => void
+  readonly sessionWorkspace?: () => SessionWorkspaceResolver | undefined
 }
 
 /** Wire ACP client notification and request handlers onto a fresh `client()` builder. */
@@ -360,9 +361,9 @@ export function buildAcpClient(host: AcpClientHost, writeTextFile: boolean) {
         touch: () => { host.touch() },
       }, ctx.params, ctx.signal)
     })
-    .onRequest(methods.client.fs.readTextFile, async ctx => handleBridgeFsRead(host.def, host.acpIndex, ctx.params))
+    .onRequest(methods.client.fs.readTextFile, async ctx => handleBridgeFsRead(host.def, host.acpIndex, ctx.params, host.sessionWorkspace?.()))
   if (writeTextFile) {
-    app.onRequest(methods.client.fs.writeTextFile, async ctx => handleBridgeFsWrite(host.def, host.acpIndex, ctx.params))
+    app.onRequest(methods.client.fs.writeTextFile, async ctx => handleBridgeFsWrite(host.def, host.acpIndex, ctx.params, host.sessionWorkspace?.()))
   }
   return app
 }

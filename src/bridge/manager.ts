@@ -354,6 +354,10 @@ export class BridgeManager {
    * selected workspace, which the agent's session and its process both run in.
    */
   setSessionWorkspaceResolver(resolver?: SessionWorkspaceResolver): void { this.sessionWorkspaceResolver = resolver }
+  /** Resolve the current host workspace policy; unavailable lookups return undefined. */
+  resolveSessionWorkspace(dshSessionId: string): ReturnType<SessionWorkspaceResolver> {
+    try { return this.sessionWorkspaceResolver?.(dshSessionId) } catch { return undefined }
+  }
   setAttachmentResolver(resolver?: unknown): void { this.attachmentResolver = resolver }
   setAcpModeResolver(resolver?: AcpModeResolver): void { this.choices.setAcpModeResolver(resolver) }
   /** Native session management: fresh per-request DSH session existence probe (host entry wiring). */

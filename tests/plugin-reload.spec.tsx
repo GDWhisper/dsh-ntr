@@ -853,7 +853,7 @@ describe('host reload activity snapshot', () => {
   function host() {
     return {
       get: (name: string) => name === 'sessions' ? { list: () => [{ id: 's1', title: '当前会话' }] }
-        : name === 'workspace' ? { list: () => [{ sessionIds: ['s1', 'background'] }] }
+        : name === 'workspaceRegistry' ? { list: () => [{ sessionIds: ['s1', 'background'] }] }
         : name === 'agents' ? { list: () => [{ session: { id: 's1' }, status: 'running' }] } : undefined,
       waterfall: vi.fn(async (_name: string, request: { sessionId: string }) => request.sessionId === 'background'
         ? [{ kind: 'job', items: [{ label: 'job1' }, { label: 'job2' }] }, { kind: 'schedule' }] : [{ kind: 'turn' }]),
@@ -874,10 +874,68 @@ describe('host reload activity snapshot', () => {
     expect(ctx.waterfall).toHaveBeenCalledWith('workspace/session-activity', { sessionId: 'background' }, expect.any(Function))
   })
 
+  it('falls back to the legacy workspace key when workspaceRegistry is absent', async () => {
+    const ctx = host()
+    const baseGet = ctx.get
+    const status = await readPluginReloadStatus({
+      ...ctx,
+      get: (name: string) => name === 'workspaceRegistry' ? undefined
+        : name === 'workspace' ? baseGet('workspaceRegistry') : baseGet(name),
+    } as never, [])
+    expect(status.complete).toBe(true)
+    expect(status.activities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'job', sessionId: 'background', count: 2 }),
+      expect.objectContaining({ kind: 'schedule', sessionId: 'background' }),
+    ]))
+  })
+
+  it('falls back to workspace when workspaceRegistry has no list method', async () => {
+    const ctx = host()
+    const baseGet = ctx.get
+    const status = await readPluginReloadStatus({
+      ...ctx,
+      get: (name: string) => {
+        if (name === 'workspaceRegistry') return {}
+        if (name === 'workspace') return baseGet('workspaceRegistry')
+        return baseGet(name)
+      },
+    } as never, [])
+    expect(status.complete).toBe(true)
+    expect(status.activities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'job', sessionId: 'background', count: 2 }),
+      expect.objectContaining({ kind: 'schedule', sessionId: 'background' }),
+    ]))
+  })
+
+  it('falls back when the workspaceRegistry lookup throws', async () => {
+    const ctx = host()
+    const get = vi.fn((name: string) => {
+      if (name === 'workspaceRegistry') throw new Error('unavailable service')
+      return name === 'workspace' ? ctx.get('workspaceRegistry') : ctx.get(name)
+    })
+    const status = await readPluginReloadStatus({ ...ctx, get } as never, [])
+    expect(status.complete).toBe(true)
+    expect(get).toHaveBeenCalledWith('workspace')
+    expect(status.activities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'job', sessionId: 'background', count: 2 }),
+    ]))
+  })
+
+  it('stops probing after finding workspaceRegistry', async () => {
+    const ctx = host()
+    const get = vi.fn((name: string) => {
+      if (name === 'workspace') throw new Error('obsolete service')
+      return ctx.get(name)
+    })
+    expect((await readPluginReloadStatus({ ...ctx, get } as never, [])).complete).toBe(true)
+    expect(get).not.toHaveBeenCalledWith('workspace')
+  })
+
   it('does not report idle when a provider fails or services are missing', async () => {
     const ctx = host()
     ctx.waterfall.mockRejectedValue(new Error('provider unavailable'))
     expect((await readPluginReloadStatus(ctx as never, [])).complete).toBe(false)
     expect(await readPluginReloadStatus({ get: () => undefined } as never, [])).toEqual({ complete: false, activities: [] })
+    expect(await readPluginReloadStatus({ get: (name: string) => name === 'workspaceRegistry' ? {} : ctx.get(name), waterfall: vi.fn(async () => []) } as never, [])).toEqual({ complete: false, activities: [] })
   })
 })

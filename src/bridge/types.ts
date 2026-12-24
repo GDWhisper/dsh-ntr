@@ -308,14 +308,10 @@ export interface BridgeTuning {
   skillsMcpEnabled?: boolean
 }
 
-/**
- * Resolves the workspace root of one chat session (`dshSessionId` = DSH session
- * id) — the sidebar's selected workspace, which the host's sandbox policy keeps
- * for the session. Never throws; `undefined` means "no workspace available" (an
- * `/acp`-RPC session, an unknown session, or a host without the service), and
- * the caller falls back to the agent's configured cwd.
- */
-export type SessionWorkspaceResolver = (dshSessionId: string) => { workspaceRoot?: string } | undefined
+/** DSH primary workspace and host-authorized additional roots; undefined leaves the agent's configured cwd in use. */
+export type SessionWorkspaceResolver = (
+  dshSessionId: string,
+) => { workspaceRoot?: string; additionalRoots?: readonly string[] } | undefined
 
 /** Reports whether one DSH chat session runs the ACP-mode agent preset. */
 /**

@@ -7,9 +7,10 @@
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { RequestError } from '@agentclientprotocol/sdk'
-import { resolveFsPath } from '../impl.ts'
+import { isAbsolutePath, resolveFsPath } from '../impl.ts'
 import type { AcpAgentDef } from '../protocol.ts'
 import type { LiveSession } from './turn-stream.ts'
+import type { SessionWorkspaceResolver } from './types.ts'
 
 export const STDERR_TAIL_LINES = 40
 /** Single fs/read_text_file answer cap — agents reading huge files must page via `line`/`limit`. */
@@ -88,9 +89,23 @@ export function fsRequestError(message: string): RequestError {
   return new RequestError(-32603, message, { message })
 }
 
-function guardBridgeFsPath(def: Pick<AcpAgentDef, 'allowedCwdRoots'>, session: LiveSession, requested: string): string {
+function guardBridgeFsPath(
+  def: Pick<AcpAgentDef, 'allowedCwdRoots'>,
+  session: LiveSession,
+  requested: string,
+  sessionWorkspace?: SessionWorkspaceResolver,
+): string {
+  let additionalRoots: string[] = []
+  if (session.dshSessionId !== undefined && sessionWorkspace !== undefined) {
+    try {
+      additionalRoots = (sessionWorkspace(session.dshSessionId)?.additionalRoots ?? [])
+        .filter(root => typeof root === 'string' && root !== '' && isAbsolutePath(root))
+    } catch {
+      // Only the extra-root lookup failed: the base fence still applies.
+    }
+  }
   try {
-    return resolveFsPath(session.cwd, [...(def.allowedCwdRoots ?? []), session.cwd], requested, p => realpathSync(p))
+    return resolveFsPath(session.cwd, [...(def.allowedCwdRoots ?? []), session.cwd, ...additionalRoots], requested, p => realpathSync(p))
   } catch (error) {
     throw fsRequestError(`acp: fs access denied: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -101,12 +116,13 @@ export function handleBridgeFsRead(
   def: Pick<AcpAgentDef, 'allowedCwdRoots'>,
   acpIndex: ReadonlyMap<string, LiveSession>,
   params: { sessionId: string; path: string; line?: number | null; limit?: number | null },
+  sessionWorkspace?: SessionWorkspaceResolver,
 ): { content: string } {
   const session = acpIndex.get(params.sessionId)
   if (session === undefined) {
     throw fsRequestError(`acp: fs request for unknown session ${params.sessionId}`)
   }
-  const path = guardBridgeFsPath(def, session, params.path)
+  const path = guardBridgeFsPath(def, session, params.path, sessionWorkspace)
   if (statSync(path).size > FS_MAX_READ_BYTES) {
     throw fsRequestError(`acp: fs read refused: ${path} exceeds ${String(FS_MAX_READ_BYTES)} bytes; page with line/limit or read smaller files`)
   }
@@ -125,6 +141,7 @@ export function handleBridgeFsWrite(
   def: Pick<AcpAgentDef, 'allowedCwdRoots'>,
   acpIndex: ReadonlyMap<string, LiveSession>,
   params: { sessionId: string; path: string; content: string },
+  sessionWorkspace?: SessionWorkspaceResolver,
 ): { } {
   const session = acpIndex.get(params.sessionId)
   if (session === undefined) {
@@ -133,7 +150,7 @@ export function handleBridgeFsWrite(
   if (params.content.length > FS_MAX_WRITE_BYTES) {
     throw fsRequestError(`acp: fs write refused: payload exceeds ${String(FS_MAX_WRITE_BYTES)} bytes`)
   }
-  const path = guardBridgeFsPath(def, session, params.path)
+  const path = guardBridgeFsPath(def, session, params.path, sessionWorkspace)
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, params.content, 'utf8')
   return { }

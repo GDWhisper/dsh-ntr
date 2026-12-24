@@ -491,7 +491,7 @@ ${ELICITATION_STYLE}
    locale un-hides the icons; the entry probes the labels once per page and
    warns in the console. All 8 host locales (zh, en, ja, es, fr, de, ru, pt)
    are copied verbatim from dsh-client-ui-chat and dsh-client-ui-message-feedback
-   (0.3.0-rc.1 / rc.2), including es lowercase "buena respuesta". */
+   (0.3.0-rc.1 / rc.2; ru branch renamed in 0.4.0, keeping both), including es lowercase "buena respuesta". */
 html[data-ntr-acp] [data-turn-tail] button[aria-label="在新对话中分支"]:not([data-ntr-branch]),
 html[data-ntr-acp] [data-turn-tail] button[aria-label="Branch into a new conversation"]:not([data-ntr-branch]),
 html[data-ntr-acp] [data-turn-tail] button[aria-label="新しい会話に分岐"]:not([data-ntr-branch]),
@@ -499,6 +499,7 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Pasar a una nueva convers
 html[data-ntr-acp] [data-turn-tail] button[aria-label="Lancez-vous dans une nouvelle conversation"]:not([data-ntr-branch]),
 html[data-ntr-acp] [data-turn-tail] button[aria-label="Verzweigen Sie in ein neues Gespräch"]:not([data-ntr-branch]),
 html[data-ntr-acp] [data-turn-tail] button[aria-label="Перейти к новому разговору"]:not([data-ntr-branch]),
+html[data-ntr-acp] [data-turn-tail] button[aria-label="Ответвить в новый диалог"]:not([data-ntr-branch]),
 html[data-ntr-acp] [data-turn-tail] button[aria-label="Ramifique para uma nova conversa"]:not([data-ntr-branch]),
 html[data-ntr-acp] [data-turn-tail] button[aria-label="好的回答"],
 html[data-ntr-acp] [data-turn-tail] button[aria-label="有问题的回答"],

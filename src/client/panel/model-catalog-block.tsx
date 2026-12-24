@@ -436,8 +436,8 @@ export function ModelCatalogBlock({
             {nativeVisible && (
               <div className="dwa-deadline-warn" style={{ marginTop: 0 }}>
                 {acp.label(
-                  '实验性兼容限制：仅提供基础对话与审批。不支持 ACP 原生 / 命令与技能菜单（/compact 等重名命令会被宿主拦截）、智能体权限切换及 NTR 过程视图；非 NTR 模式下超长对话（默认约 83.8 万 tokens 后）切模型仍会受宿主压缩机制拦截。完整功能请使用 NTR 模式。',
-                  'Experimental compatibility limits: basic chat and approvals only. ACP / commands & skills (host names like /compact are intercepted), agent permission switching, and the NTR view tab are unavailable; in non-NTR modes, switching models past the host compaction threshold (~838K tokens by default) is still blocked. Use NTR mode for full support.',
+                  '实验性兼容限制：仅提供基础对话与审批。不支持 ACP 原生 / 命令与技能菜单（/compact 等重名命令会被宿主拦截）、智能体权限切换及 NTR 过程视图；非 NTR 模式下超长对话（默认约 83.8 万 tokens 后）切模型仍会受宿主压缩机制拦截。请勿在宿主设置中将其选作翻译、时间线或自动审查等辅助模型（会被拒绝）。完整功能请使用 NTR 模式。',
+                  'Experimental compatibility limits: basic chat and approvals only. ACP / commands & skills (host names like /compact are intercepted), agent permission switching, and the NTR view tab are unavailable; in non-NTR modes, switching models past the host compaction threshold (~838K tokens by default) is still blocked. Do not pick it as a host auxiliary model such as translation, timeline, or auto-review (those calls are rejected). Use NTR mode for full support.',
                 )}
               </div>
             )}

@@ -219,6 +219,27 @@ describe('AcpBranchAction component and resolveHostFork integration', () => {
     expect(ntrButton.getAttribute('data-unavailable')).toBe('true')
   })
 
+  it('detects tail readiness with the DSH 0.4.0 Russian host branch label', async () => {
+    const store = createTestStore()
+    await store.loadChatSessions('chat-1')
+
+    const { getByRole, container } = renderBranchAction({
+      store,
+      hostFork: () => resolveHostFork(new MockHostSessionsService()),
+      hostBranchLabel: 'Ответвить в новый диалог',
+      hostUnavailable: true,
+    })
+
+    const ntrButton = getByRole('button', { name: '在新对话中分支' })
+    expect(ntrButton.getAttribute('data-unavailable')).toBe('true')
+    expect(ntrButton.getAttribute('aria-disabled')).toBe('true')
+
+    const hostButton = container.querySelector<HTMLButtonElement>('button:not([data-ntr-branch])')!
+    await act(async () => { hostButton.removeAttribute('data-unavailable') })
+    await waitFor(() => expect(ntrButton.hasAttribute('data-unavailable')).toBe(false))
+    expect(ntrButton.getAttribute('aria-disabled')).toBeNull()
+  })
+
   it('updates tail readiness when the host mutates the turn-tail DOM without a React render', async () => {
     const store = createTestStore()
     await store.loadChatSessions('chat-1')

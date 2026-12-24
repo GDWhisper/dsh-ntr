@@ -32,7 +32,7 @@ export const inject = ['webServer', 'connection']
 
 /** Structural view of the host sandbox policy service (`@deepseek-ai/dsh-sandbox-policy`). */
 interface SandboxPolicyLike {
-  resolve(request: { session?: unknown }): { mode?: unknown; workspaceRoot?: unknown }
+  resolve(request: { session?: unknown }): { mode?: unknown; workspaceRoot?: unknown; additionalWritableRoots?: unknown }
 }
 /**
  * The Connection service's private, owner-explicit channel registration. It is
@@ -348,6 +348,7 @@ export function apply(ctx: Context, config?: unknown): void {
     delegateConfig: () => manager.delegateConfig(),
     startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
     validateCwd: delegateCwdFence(() => manager.agentViews()),
+    sessionWorkspace: dshSessionId => manager.resolveSessionWorkspace(dshSessionId),
     setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
     sessionOptions: sessionId => manager.sessionOptions(sessionId),
     setMode: (sessionId, modeId) => manager.setMode(sessionId, modeId),
@@ -800,8 +801,15 @@ export function apply(ctx: Context, config?: unknown): void {
       try {
         const session = sessions.get(dshSessionId)
         if (session === undefined) return undefined
-        const root = sandboxPolicy.resolve({ session })?.workspaceRoot
-        return typeof root === 'string' && root !== '' ? { workspaceRoot: root } : undefined
+        const policy = sandboxPolicy.resolve({ session })
+        const root = typeof policy?.workspaceRoot === 'string' && policy.workspaceRoot !== '' ? policy.workspaceRoot : undefined
+        const additionalRoots = (Array.isArray(policy?.additionalWritableRoots) ? policy.additionalWritableRoots : [])
+          .filter((item): item is string => typeof item === 'string' && item !== '')
+        if (root === undefined && additionalRoots.length === 0) return undefined
+        return {
+          ...(root !== undefined ? { workspaceRoot: root } : {}),
+          ...(additionalRoots.length > 0 ? { additionalRoots } : {}),
+        }
       } catch {
         // A lookup failure must never break a turn.
         return undefined

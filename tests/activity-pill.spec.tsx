@@ -240,6 +240,47 @@ describe('the activity pill shadow', () => {
     expect(text).not.toContain('tok/s')
   })
 
+  it('omits useChat for hosts that do not pass it (0.4.0) and forwards it when present', () => {
+    const received: Record<string, unknown>[] = []
+    const CapturingPill = (props: Record<string, unknown>) => {
+      received.push(props)
+      return createElement('span', { 'data-testid': 'activity-pill' })
+    }
+    const slots = new FakeSlots([DOCK_SLOT])
+    slots.register({
+      name: DOCK_SLOT,
+      id: ACTIVITY_ENTRY_ID,
+      order: 0,
+      priority: 0,
+      inject: () => ({ hooks: { performanceUsage } }),
+      locale: 'chat',
+    }, CapturingPill)
+    const claim = createActivityPillClaim({ slots, inject: sessionId => ({ acp: acpState(), sessionId }) })
+    claim?.sync()
+    const entry = slots.winner()
+    expect(entry).toBeDefined()
+    const Component = entry?.component as ComponentType<Record<string, unknown>>
+    const face = entry?.inject === undefined ? {} : bindFace(entry.inject('chat-1') as Record<string, unknown>)
+    const base = {
+      sessionId: 'chat-1',
+      useProjection: () => nativeStats,
+      t,
+      ...face,
+    }
+
+    render(createElement(Component, base))
+    expect(received).toHaveLength(1)
+    expect('useChat' in received[0]!).toBe(false)
+
+    const useChat = (selector: (value: unknown) => unknown): unknown => selector({ legacy: { nodes: [] } })
+    cleanup()
+    received.length = 0
+    render(createElement(Component, { ...base, useChat }))
+    expect(received).toHaveLength(1)
+    expect('useChat' in received[0]!).toBe(true)
+    expect(received[0]!.useChat).toBe(useChat)
+  })
+
   it('restores the native entry when the claim is released', () => {
     const slots = makeSlots()
     const claim = createActivityPillClaim({ slots, inject: sessionId => ({ acp: acpState(), sessionId }) })
