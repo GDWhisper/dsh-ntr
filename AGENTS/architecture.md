@@ -68,7 +68,8 @@
 
 - **严禁**用「最后一条 `role === 'user'` 的消息」：宿主把上下文段折在用户消息**之后**，最后一条 user 消息实测是 `skill-catalog` / `agent-instructions` / system-prompt 快照。
 - 只有注入消息的唤醒轮（goal / subagent / skill 注入）不发 NTR 轮次，直接以 `stop` 结束。
-- `purpose !== undefined` 必须在 `getOrCreateDshSession` **之前**就地处理，绝不把辅助调用送进 ACP 会话（标题生成复用同一会话 route，不看 `purpose` 会把「起个标题」当成一轮真实 prompt）。分流：`session-title` 的提示词自带人类消息 JSON 数组（宿主 `dsh-session-title-llm`），`extractSessionTitlePlaceholder`（`src/impl.ts`）取首条折回占位标题（不发轮次、不 spawn；截 `SESSION_TITLE_PLACEHOLDER_MAX` 码点；设置开关 `ui/session-title-prefix` 默认开，开启时加 `SESSION_TITLE_PREFIX` 前缀并预留其码点，只影响下一次生成、宿主已接受的标题事件不改写；解析失败回落拒绝——宿主自己的文本兜底在部分版本如 2.0.22-next 不生效，issue #11 报备）；`compaction` 与未知 purpose 仍以 `unsupported_purpose` 失败。
+- `purpose !== undefined` 必须在 `getOrCreateDshSession` **之前**就地处理，绝不把辅助调用送进 ACP 会话（标题生成若走 ACP 路由会复用同一会话 route，不看 `purpose` 会把「起个标题」当成一轮真实 prompt）。分流：`session-title` 的提示词自带人类消息 JSON 数组（宿主 `dsh-session-title-llm`），`extractSessionTitlePlaceholder`（`src/impl.ts`）取首条折回占位标题（不发轮次、不 spawn；截 `SESSION_TITLE_PLACEHOLDER_MAX` 码点；设置开关 `ui/session-title-prefix` 默认开，开启时加 `SESSION_TITLE_PREFIX` 前缀并预留其码点，只影响下一次生成、宿主已接受的标题事件不改写；解析失败回落拒绝——宿主自己的文本兜底在部分版本如 2.0.22-next 不生效，issue #11 报备）；`compaction` 与未知 purpose 仍以 `unsupported_purpose` 失败。
+- **0.4.0 的辅助模型路由**：DSH 0.4.0-alpha.1 新增 `auxiliary-model`，`session-title` 任务默认交给独立的辅助模型（`automatic` → `deepseek-account/deepseek-flash`），宿主 `session-title-first-prompt-llm` 直接产出摘要标题，请求**不进** `streamPrompt`，占位标题与前缀都不生效。要恢复前缀，须在「设置 → 插件 → 会话标题」把「标题总结模型」设为「使用主模型」（不在「设置 → 模型 → 辅助模型」，那里只有「自动」与具体模型）；此时才落回 ACP 路由、走上面的就地处理路径（代价：占位标题而非摘要）。宿主已接受的标题事件不改写。见 [README FAQ](../README.md#常见问题)。
 
 ### 2.2 展示：逐步切分，卡片夹在两个 assistant 节点之间
 
