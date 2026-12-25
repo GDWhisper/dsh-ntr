@@ -50,9 +50,16 @@ const STYLE = `
   --ntr-success: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 72%, var(--dsw-alias-label-primary, #111827));
   --ntr-accent: var(--dsw-alias-button-primary-fill, #2563eb);
 }
+.dwa-root, .dwa-root .dwa-login-strip {
+  /* Match the host settings pages' 14 / 13 / 12 type scale while keeping the
+     conversation-dock auth banner and login card at their compact sizes. */
+  --ntr-font: 14px; --ntr-font-sm: 13px; --ntr-font-xs: 12px;
+}
 .dwa-root {
+  /* Outer horizontal gutter belongs to the shell (host .options or
+     .ntr-acp-dialog-body), matching GeneralSection / AccountSection. */
   width: 100%; max-width: 960px; box-sizing: border-box; margin: 0 auto;
-  padding: 28px 32px; min-width: 0; container-type: inline-size; font-size: var(--ntr-font); line-height: 1.55;
+  padding: 8px 0; min-width: 0; container-type: inline-size; font-size: var(--ntr-font); line-height: 1.5;
 }
 /* The dock banner paints itself in error ink; the login panel below it is a
    different surface and must not inherit that. */
@@ -109,14 +116,14 @@ const STYLE = `
 .dwa-login-strip button:focus-visible {
   outline: 2px solid var(--ntr-accent); outline-offset: 2px;
 }
-.dwa-page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
+.dwa-page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .dwa-page-heading { min-width: 0; }
-.dwa-page-title { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 550; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dwa-page-description { margin: 5px 0 0; color: var(--ntr-muted); font-size: var(--ntr-font-sm); }
+.dwa-page-title { margin: 0; font-size: 18px; line-height: 28px; font-weight: 550; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dwa-page-description { margin: 4px 0 0; color: var(--ntr-muted); font-size: var(--ntr-font-sm); line-height: 1.55; }
 .dwa-btn {
-  min-height: 32px; box-sizing: border-box; font: inherit; border-radius: var(--ntr-radius-sm);
+  min-height: 34px; box-sizing: border-box; font: inherit; border-radius: var(--ntr-radius-sm);
   border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-layer-1, #fff);
-  padding: 5px 12px; cursor: pointer; color: inherit; font-size: var(--ntr-font-sm);
+  padding: 5px 14px; cursor: pointer; color: inherit; font-size: var(--ntr-font-sm);
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   white-space: nowrap; transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
@@ -166,7 +173,7 @@ const STYLE = `
 .dwa-mode-title { display: flex; align-items: center; gap: 8px; font-weight: 650; }
 .dwa-mode-copy { grid-column: 1 / -1; color: var(--ntr-muted); font-size: var(--ntr-font-xs); }
 .dwa-mode-source { display: block; margin-top: 5px; overflow-wrap: anywhere; opacity: 0.85; }
-.dwa-badge { font-size: var(--ntr-font-xs); line-height: 1.4; border-radius: 999px; padding: 2px 8px; background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--ntr-muted); font-weight: 550; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dwa-badge { font-size: 11px; line-height: 1.4; border-radius: 999px; padding: 2px 8px; background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--ntr-muted); font-weight: 550; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .dwa-badge-success { background: var(--dsw-alias-state-success-tertiary, #dcfce7); color: var(--ntr-success); }
 .dwa-badge-warn { background: var(--dsw-alias-state-warn-tertiary, #fef3c7); color: var(--ntr-warn); }
 .dwa-badge-info { background: var(--dsw-alias-state-business-tertiary, #dbeafe); color: var(--dsw-alias-state-business-primary, #2563eb); }
@@ -251,7 +258,7 @@ const STYLE = `
 .dwa-agent-list { display: flex; flex-direction: column; border: var(--ntr-line); border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: var(--ntr-shadow); }
 .dwa-agent-card { min-width: 0; }
 .dwa-agent-card + .dwa-agent-card { border-top: var(--ntr-line-quiet); }
-.dwa-agent-row { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 16px; }
+.dwa-agent-row { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px 16px; }
 .dwa-agent-avatar { display: grid; place-items: center; width: 38px; height: 38px; border: var(--ntr-line); border-radius: 9px; background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--ntr-muted); font: 12px var(--ds-font-family-code, monospace); }
 /* Brand SVGs bind currentColor to the primary label token so monochrome marks
    adapt to both light and dark host themes, while initials keep muted ink. */
@@ -264,7 +271,7 @@ const STYLE = `
 .dwa-caret-btn:hover { background: var(--dsw-alias-interactive-bg-active, #e5e7eb); color: inherit; }
 .dwa-agent-summary { min-width: 0; }
 .dwa-agent-titleline { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.dwa-agent-name { font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.dwa-agent-name { font-size: var(--ntr-font); font-weight: 550; overflow-wrap: anywhere; }
 .dwa-agent-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; color: var(--ntr-muted); font-size: var(--ntr-font-xs); }
 .dwa-agent-meta-separator { opacity: 0.45; }
 /* The detail body lines up with the row's own text column: 16px card inset +
@@ -330,7 +337,7 @@ const STYLE = `
 .dwa-hint { font-size: var(--ntr-font-xs); line-height: 1.55; color: var(--ntr-muted); }
 .dwa-error { font-size: var(--ntr-font-xs); color: var(--ntr-danger); }
 .dwa-input { min-height: 36px; font: inherit; font-size: var(--ntr-font-sm); padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; width: 100%; box-sizing: border-box; }
-.dwa-select { min-height: 32px; font: inherit; font-size: var(--ntr-font-sm); padding: 5px 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; width: 100%; box-sizing: border-box; max-width: 100%; }
+.dwa-select { min-height: 34px; font: inherit; font-size: var(--ntr-font-sm); padding: 5px 10px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; width: 100%; box-sizing: border-box; max-width: 100%; }
 .dwa-select-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; text-align: left; cursor: pointer; }
 .dwa-select-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .dwa-select-button-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -535,7 +542,7 @@ const STYLE = `
 .dwa-preset-row-name { font-size: var(--ntr-font-sm); font-weight: 500; color: var(--dsw-alias-label-primary, #111827); }
 .dwa-preset-row-id { font-size: 11px; color: var(--ntr-muted); }
 .dwa-preset-row-desc { font-size: var(--ntr-font-xs); line-height: 1.45; color: var(--ntr-muted); overflow-wrap: anywhere; }
-.dwa-model-section { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.dwa-model-section { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; font-size: var(--ntr-font-xs); }
 .dwa-model-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 /* The actions group keeps 「检测可用模型」 and the filter together and wraps as
    one unit; the status line takes the leftover space on the first row, so a
@@ -545,7 +552,7 @@ const STYLE = `
 .dwa-model-status { margin-left: auto; white-space: nowrap; }
 .dwa-model-search { width: 200px; min-height: 30px; }
 .dwa-model-empty { padding: 6px; }
-.dwa-model-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; border: none; background: none; padding: 7px 8px; border-radius: 5px; cursor: pointer; color: inherit; font: inherit; font-size: var(--ntr-font-sm); text-align: left; }
+.dwa-model-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; border: none; background: none; padding: 7px 8px; border-radius: 5px; cursor: pointer; color: inherit; font: inherit; font-size: var(--ntr-font-sm); text-align: left; }
 .dwa-model-row:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
 .dwa-model-row.is-on { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 8%, transparent); color: var(--dsw-alias-state-business-primary, #2563eb); }
 .dwa-model-row-mark { width: 12px; flex: none; text-align: center; opacity: 0.75; }
@@ -564,7 +571,7 @@ const STYLE = `
   to { transform: translateX(var(--dwa-id-shift, 0px)); }
 }
 .dwa-seg { display: inline-flex; gap: 2px; padding: 3px; box-sizing: border-box; border-radius: var(--ntr-radius-sm); border: var(--ntr-line); background: var(--dsw-alias-bg-layer-2, #f3f4f6); vertical-align: middle; }
-.dwa-seg > button { min-height: 28px; font: inherit; font-size: var(--ntr-font-sm); color: var(--ntr-muted); border: 1px solid transparent; border-radius: 5px; background: transparent; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+.dwa-seg > button { min-height: 30px; font: inherit; font-size: var(--ntr-font-sm); color: var(--ntr-muted); border: 1px solid transparent; border-radius: 5px; background: transparent; padding: 3px 12px; cursor: pointer; white-space: nowrap; }
 .dwa-seg > button:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
 .dwa-seg > button.is-on { background: var(--dsw-alias-bg-layer-1, #fff); border: var(--ntr-line); color: var(--dsw-alias-label-primary, #111827); font-weight: 550; }
 /* Every settings row on every page lives in one of these: the card is the
@@ -572,7 +579,7 @@ const STYLE = `
  * lighter than the card's own edge. The container owns the boundary now, which
  * is why the blocks carry padding instead of their own top rules. */
 .dwa-preferences { border: var(--ntr-line); border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: var(--ntr-shadow); overflow: hidden; }
-.dwa-preference-row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
+.dwa-preference-row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; }
 .dwa-preference-row > :first-child { min-width: 0; flex: 1 1 auto; }
 .dwa-preference-row > .dwa-seg,
 .dwa-preference-row > .dwa-input,
@@ -588,7 +595,7 @@ const STYLE = `
 /* A control that needs the whole row: the label sits above it, not beside
    it. A right-aligned segmented control squeezed its labels into two lines
    each (中/止, 自动推/进), which read as broken rather than as choices. */
-.dwa-preference-block { padding: 14px 16px; }
+.dwa-preference-block { padding: 16px; }
 .dwa-preference-block + .dwa-preference-block { border-top: var(--ntr-line-quiet); }
 /* One card per logical feature with a quiet external label above it; inner
    rows stay horizontal inside the ~540px settings modal without nested boxes,
@@ -783,10 +790,7 @@ const STYLE = `
  * for the same reason the roster is not: each row carries a host Tooltip, and
  * a clipped card would cut the bubble off at the bottom edge. */
 .dwa-skills-agents { margin-top: 12px; border: var(--ntr-line); border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: var(--ntr-shadow); }
-.dwa-skills-agents .dwa-preference-row { padding: 12px 16px; }
-@media (max-width: 640px) {
-  .dwa-root { padding: 20px 16px; }
-}
+.dwa-skills-agents .dwa-preference-row { padding: 14px 16px; }
 @container (max-width: 480px) {
   .dwa-preference-row:has(> .dwa-select) { align-items: stretch; flex-direction: column; gap: 8px; }
   .dwa-preference-row:has(> .dwa-select) > :first-child { flex: none; width: 100%; }
@@ -811,7 +815,7 @@ const STYLE = `
   .dwa-agent-avatar { width: 32px; height: 32px; }
   .dwa-agent-avatar > svg { width: 18px; height: 18px; }
   .dwa-section-heading { flex-wrap: wrap; }
-  .dwa-tabs { gap: 16px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .dwa-tabs { gap: 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; font-size: var(--ntr-font-sm); }
   .dwa-tabs > button { flex: none; }
   /* The tab row scrolls sideways here, so the status pins to its right edge
      (with the card's own ground behind it) instead of scrolling out of view. */

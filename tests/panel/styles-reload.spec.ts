@@ -96,4 +96,31 @@ describe('panel stylesheet hot-reload hygiene', () => {
     expect(at640Block).not.toMatch(/\.dwa-preference-row\s*\{[^}]*flex-direction:\s*column/)
     expect(at640Block).toMatch(/\.dwa-preference-row\.is-wrap-narrow\s*\{[^}]*flex-direction:\s*column/)
   })
+
+  it('delegates outer horizontal padding to the shell and aligns panel density with host settings', async () => {
+    const { ensureStyle } = await import('../../src/client/panel/styles.ts')
+    ensureStyle()
+    const css = document.head.querySelector('style[data-dsh-ntr-style="panel"]')?.textContent ?? ''
+
+    expect(css).toMatch(/\.dwa-root\s*\{[^}]*padding:\s*8px\s+0;/)
+    expect(css).not.toMatch(/@media\s*\(max-width:\s*640px\)\s*\{\s*\.dwa-root\s*\{[^}]*padding:/)
+    expect(css).toMatch(/\.dwa-root,\s*\.dwa-login-strip,\s*\.ntr-auth-banner\s*\{[^}]*--ntr-font:\s*13px;[^}]*--ntr-font-sm:\s*12px;[^}]*--ntr-font-xs:\s*11px;/)
+    expect(css).toMatch(/\.dwa-root,\s*\.dwa-root\s+\.dwa-login-strip\s*\{[^}]*--ntr-font:\s*14px;[^}]*--ntr-font-sm:\s*13px;[^}]*--ntr-font-xs:\s*12px;/)
+    expect(css).toMatch(/\.dwa-page-title\s*\{[^}]*font-size:\s*18px;[^}]*line-height:\s*28px;/)
+    expect(css).toMatch(/\.dwa-btn\s*\{[^}]*min-height:\s*34px;/)
+    expect(css).toMatch(/\.dwa-select\s*\{[^}]*min-height:\s*34px;/)
+    expect(css).toMatch(/\.dwa-seg\s*>\s*button\s*\{[^}]*min-height:\s*30px;/)
+    expect(css).toMatch(/\.dwa-preference-row\s*\{[^}]*padding:\s*14px\s+16px;/)
+    expect(css).toMatch(/\.dwa-preference-block\s*\{[^}]*padding:\s*16px;/)
+    expect(css).toMatch(/\.dwa-badge\s*\{[^}]*font-size:\s*11px;/)
+    expect(css).toMatch(/@container\s*\(max-width:\s*640px\)[\s\S]*?\.dwa-tabs\s*\{[^}]*gap:\s*12px;[^}]*font-size:\s*var\(--ntr-font-sm\);/)
+
+    const { ensureAcpStyle } = await import('../../src/client/acp-style.ts')
+    ensureAcpStyle()
+    const acpCss = Array.from(document.head.querySelectorAll('style'))
+      .map(node => node.textContent ?? '')
+      .find(text => text.includes('.ntr-acp-dialog-mask')) ?? ''
+    expect(acpCss).toMatch(/\.ntr-acp-dialog-body\s*\{[^}]*padding:\s*0\s+24px\s+24px;[^}]*box-sizing:\s*border-box;/)
+    expect(acpCss).toMatch(/@media\s*\(max-width:\s*640px\)[\s\S]*?\.ntr-acp-dialog-body\s*\{[^}]*padding:\s*0\s+16px\s+16px;/)
+  })
 })

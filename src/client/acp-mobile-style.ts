@@ -67,6 +67,7 @@ html[data-dsh-go-island][data-dsh-go-island-form="panel"] .ntr-elicit-dock { max
     border-radius: 16px;
   }
   .ntr-acp-dialog-head { padding: 12px 12px 8px 16px; }
+  .ntr-acp-dialog-body { padding: 0 16px 16px; }
   .ntr-acp-subagent-detail {
     width: calc(100vw - 16px); height: min(720px, calc(100dvh - 16px));
     border-radius: 16px;

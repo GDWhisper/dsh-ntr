@@ -601,9 +601,10 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remover avaliação"] {
 .ntr-acp-dialog-title { flex: 1; font-size: 16px; font-weight: 600; }
 .ntr-acp-dialog-close { font: inherit; font-size: 14px; line-height: 1; width: 30px; height: 30px; padding: 0; border: none; border-radius: 999px; background: none; color: inherit; cursor: pointer; }
 .ntr-acp-dialog-close:hover { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
-.ntr-acp-dialog-body { flex: 1; min-height: 0; overflow: auto; }
+.ntr-acp-dialog-body { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 24px; box-sizing: border-box; }
 /* The section brings its own page scroll for the settings shell's content
-   column; the dialog body is the scroll owner here. */
+   column; the dialog body owns the horizontal/bottom gutter and scroll here,
+   mirroring the host settings shell's .options. */
 .ntr-acp-dialog-body > .dwa-root { max-width: none; overflow: visible; }
 /* ---- Subagent detail overlay (shell.overlay, subagent-panel.tsx) ---- */
 /* Reuses the settings dialog's layer / mask / frame; only the width and the
