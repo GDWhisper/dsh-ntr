@@ -33,6 +33,7 @@ import type {
   SessionView,
 } from '../protocol.ts'
 import { effectiveExposedModels } from '../protocol.ts'
+import { isAntigravityAgent } from './agy-transcript.ts'
 import { isSingleSessionProtocolAgent } from './identity.ts'
 import { legacyFallback, pluginStateDir, stateDirExplicit } from './state-paths.ts'
 
@@ -273,17 +274,36 @@ export class ModelCatalogService {
     // A probe or session observation can outlive the agent it belongs to. The
     // delete already dropped this id's catalog, so writing it back here would
     // resurrect a ghost entry in `model-catalog.json` across a host restart.
-    if (this.host.defOf(agentId) === undefined || this.host.isAgentDeleted(agentId)) {
+    const def = this.host.defOf(agentId)
+    if (def === undefined || this.host.isAgentDeleted(agentId)) {
       return this.catalogs.get(agentId) ?? { catalog: {}, updatedAt: 0 }
     }
     // Empty / absurd answers never overwrite known state — see `usableConfigOptions`.
     if (!usableConfigOptions(configOptions)) return this.catalogs.get(agentId) ?? { catalog: {}, updatedAt: 0 }
-    const catalog = parseCatalogOptions(configOptions)
-    this.catalogStale.delete(agentId)
     const existing = this.catalogs.get(agentId)
+    const parsed = parseCatalogOptions(configOptions)
+    // A usable answer can still be DEGRADED: Antigravity's own model-catalog
+    // fetch failing makes its session answer carry `mode` alone (no `model`
+    // slot). Taking it as the complete catalog would wipe the learned model
+    // list and leave the composer naming a raw model id. Such an answer is
+    // not evidence the model axis is gone — keep the last-known slots for
+    // this observation; the next answer that carries a model slot (and so a
+    // real choice list) still replaces them, dropping what the agent retired.
+    // Gated to Antigravity: a different agent that permanently stops
+    // publishing a model axis must keep the whole-answer replacement below.
+    const degraded = isAntigravityAgent(def)
+      && existing?.catalog.model !== undefined
+      && parsed.model === undefined
+    const catalog = degraded && existing !== undefined
+      ? mergeCatalogShape(existing.catalog, parsed)
+      : parsed
+    if (!degraded) this.catalogStale.delete(agentId)
     // The per-model thought knowledge rides the same entry: a full answer names
-    // the model it describes, so this observation is that model's truth.
-    const observed = this.rememberModelThought(catalog, existing?.catalog, catalog)
+    // the model it describes, so this observation is that model's truth. Hand
+    // it the OBSERVED parse, not the degraded merge: the merged catalog still
+    // names the kept model, which would record it as "observed without a
+    // thought axis" and blank the levels we already know.
+    const observed = this.rememberModelThought(catalog, existing?.catalog, parsed)
     // Auto-discovery compares this observation against the catalog known
     // BEFORE it. The first observation is only a baseline — nothing is "new"
     // yet, and calling every choice of a 500-model catalog "new" would flood

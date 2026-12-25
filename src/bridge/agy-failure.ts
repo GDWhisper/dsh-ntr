@@ -8,7 +8,7 @@
  */
 import type { EventHub } from '../impl.ts'
 import type { AcpAgentDef, AgentRefusalDetail } from '../protocol.ts'
-import { readAgyDbErrorAfter, readAgyDbLastStepIndex, resolveAgyDbPath, type AgyDbStepFailure } from './agy-session-db.ts'
+import { readAgyDbErrorAfter, readAgyDbLastStepIndex, resolveAgyDbPath, withAgyModelCatalogHint, type AgyDbStepFailure } from './agy-session-db.ts'
 import { agyStoreRoot, isAntigravityAgent } from './agy-transcript.ts'
 import { authRefusalDetailOf, authRefusedTurnError, isAuthRequiredError } from './auth-facts.ts'
 import { describeError } from './errors.ts'
@@ -205,5 +205,5 @@ export function resolveAgyTurnFailureFromRejection(
     const dbFailure = readAgyDbErrorAfter(baseline.storeRoot, baseline.acpSessionId, baseline.stepIndex)
     if (dbFailure !== undefined) return failureFromDbStep(agentId, dbFailure, hub)
   }
-  return { kind: 'error', message: describeError(error) }
+  return { kind: 'error', message: withAgyModelCatalogHint(describeError(error)) }
 }

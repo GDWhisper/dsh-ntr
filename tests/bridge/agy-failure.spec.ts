@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, describe, expect, it } from 'vitest'
 import { BridgeManager } from '../../src/bridge.ts'
-import { sampleAgyDbBaseline } from '../../src/bridge/agy-failure.ts'
+import { resolveAgyTurnFailureFromRejection, sampleAgyDbBaseline } from '../../src/bridge/agy-failure.ts'
 import { EventHub, dispatchRpc } from '../../src/impl.ts'
 import type { AcpAgentDef, AcpEvent, ChatSessionView, StreamChunk } from '../../src/protocol.ts'
 
@@ -63,6 +63,10 @@ const conn = new AgentSideConnection(agentConn => ({
           }],
         },
       }))
+      return { stopReason: 'end_turn' }
+    }
+    if (text === 'trigger-model-key') {
+      appendErrorStep(params.sessionId, 'failed to construct executor: unknown model key MODEL_PLACEHOLDER_M556: model not found')
       return { stopReason: 'end_turn' }
     }
     if (text === 'trigger-auth-expired') {
@@ -199,6 +203,22 @@ describe('Antigravity DB-backed structured failure & QuotaBanner integration', (
     const notice = events.slice(mark).find(e => e.type === 'agent/notice') as Extract<AcpEvent, { type: 'agent/notice' }> | undefined
     expect(notice?.level).toBe('error')
     expect(notice?.text).toContain('https://accounts.google.com/verify/123')
+  })
+
+  it('adds the model-catalog recovery hint to a DB-backed unknown-model-key failure', async () => {
+    const mark = events.length
+    const chunks = await drainStream(manager.streamPrompt({
+      model: 'agy-mock',
+      sessionId: 'dsh-model-key-1',
+      messages: [{ role: 'user', content: 'trigger-model-key', source: { kind: 'user' } }],
+    }))
+    const finish = chunks.find(c => c.type === 'finish') as Extract<StreamChunk, { type: 'finish' }> | undefined
+    expect(finish?.reason.kind).toBe('error')
+    if (finish?.reason.kind !== 'error') return
+    expect(finish.reason.failure.message).toContain('unknown model key MODEL_PLACEHOLDER_M556: model not found')
+    expect(finish.reason.failure.message).toContain('Detect available models')
+    const end = events.slice(mark).find(e => e.type === 'turn/end') as Extract<AcpEvent, { type: 'turn/end' }> | undefined
+    expect(end?.error).toContain('Detect available models')
   })
 
   it('surfaces quotaRefusal and errorKind=quota symmetrically on /acp RPC prompt path', async () => {
@@ -348,5 +368,25 @@ describe('Antigravity DB-backed structured failure & QuotaBanner integration', (
     const rpcQuoteEnd = events.slice(markRpcQuote).find(e => e.type === 'turn/end' && e.sessionId === rpcSessionId) as Extract<AcpEvent, { type: 'turn/end' }> | undefined
     expect(rpcQuoteEnd?.error).toBeUndefined()
     expect(rpcQuoteEnd?.stopReason).toBe('end_turn')
+  })
+})
+
+describe('resolveAgyTurnFailureFromRejection model-catalog hint', () => {
+  it('appends the recovery hint only to unknown-model-key rejections', () => {
+    const hub = new EventHub()
+    const failed = resolveAgyTurnFailureFromRejection(
+      'agy-mock',
+      undefined,
+      new Error('failed to construct executor: unknown model key MODEL_PLACEHOLDER_M556: model not found'),
+      hub,
+    )
+    if (failed.kind !== 'error') throw new Error('expected the settled error arm')
+    expect(failed.message).toContain('unknown model key MODEL_PLACEHOLDER_M556: model not found')
+    expect(failed.message).toContain('Detect available models')
+    expect(failed.message).toContain("release this session's ACP process")
+
+    const other = resolveAgyTurnFailureFromRejection('agy-mock', undefined, new Error('boom'), hub)
+    if (other.kind !== 'error') throw new Error('expected the settled error arm')
+    expect(other.message).toBe('boom')
   })
 })

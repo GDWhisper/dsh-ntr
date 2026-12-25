@@ -35,6 +35,12 @@ const INVALID_THINKING_SIG_RE = /\bmessages\.\d+\.content\.\d+(?:\.thinking\.sig
 const AGY_AUTH_EXPIRED_RE = /\bAuthentication expired\.\s*Please log back in\./i
 const AGY_OAUTH_UNAUTHORIZED_CLIENT_RE = /\boauth2:\s*\\?"unauthorized_client\\?"/i
 const AGY_AUTH_EXPIRED_REPLY_MAX = 200
+/**
+ * Antigravity's executor could not resolve an internal model enum because its
+ * process-wide availableModels cache lost it (upstream issue #2059/#2083/#2304).
+ * Matched on the message text only — never treated as a quota/auth refusal.
+ */
+const AGY_UNKNOWN_MODEL_KEY_RE = /\bunknown model key\s+[^\s:]+:\s*model not found\b/i
 const RESET_TIMESTAMP_RE = /\bquotaResetTimeStamp:([^\s\]]+)/
 const RESET_DELAY_RE = /\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/
 const RETRY_DELAY_RE = /\bretryDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/
@@ -259,6 +265,17 @@ export function looksLikeAgyAuthExpiredReply(text: string | undefined): boolean 
   return AGY_AUTH_EXPIRED_RE.test(trimmed)
 }
 
+/**
+ * Append the actionable recovery hint to Antigravity's model-key lookup
+ * failure. The original message stays intact (logs/tests match on it); other
+ * failures are returned unchanged.
+ */
+export function withAgyModelCatalogHint(message: string): string {
+  return AGY_UNKNOWN_MODEL_KEY_RE.test(message)
+    ? `${message}\n\nHint: Antigravity's model catalog is temporarily unavailable. Refresh it from NTR settings ("Detect available models") or the thought-level card (fetch the model's thought levels), then send again. If it still fails, release this session's ACP process from the session menu so the next message starts with a fresh model cache.`
+    : message
+}
+
 /** Pure classifier for decoded `step_type = 17` error payload text. */
 export function classifyAgyErrorText(raw: string, idx: number, nowMs: number = Date.now()): AgyDbStepFailure | undefined {
   if (raw.trim() === '') return undefined
@@ -345,7 +362,7 @@ export function classifyAgyErrorText(raw: string, idx: number, nowMs: number = D
     return {
       idx,
       kind: 'api_error',
-      message: `${prefix}${apiMessage}`.slice(0, 500),
+      message: withAgyModelCatalogHint(`${prefix}${apiMessage}`.slice(0, 500)),
       ...(statusCode === undefined ? {} : { statusCode }),
       ...(statusName === undefined ? {} : { statusName }),
     }
@@ -353,7 +370,7 @@ export function classifyAgyErrorText(raw: string, idx: number, nowMs: number = D
 
   const fallback = extractCleanText(raw)
   if (fallback === '') return undefined
-  return { idx, kind: 'api_error', message: fallback }
+  return { idx, kind: 'api_error', message: withAgyModelCatalogHint(fallback) }
 }
 
 /**

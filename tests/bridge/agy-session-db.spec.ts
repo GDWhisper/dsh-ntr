@@ -139,6 +139,29 @@ describe('agy-session-db read-only parser & guards', () => {
     expect(api?.message).toContain('Upstream gateway timeout')
   })
 
+  it('adds a recovery hint only to the unknown-model-key executor error', () => {
+    const unknownKey = classifyAgyErrorText(
+      'failed to construct executor: unknown model key MODEL_PLACEHOLDER_M556: model not found',
+      10,
+    )
+    expect(unknownKey).toMatchObject({ kind: 'api_error' })
+    expect(unknownKey?.message).toContain('unknown model key MODEL_PLACEHOLDER_M556: model not found')
+    expect(unknownKey?.message).toContain('Detect available models')
+    expect(unknownKey?.message).toContain("release this session's ACP process")
+
+    // The same failure can arrive in an API-message-shaped payload; it gets the hint too.
+    const apiShaped = classifyAgyErrorText(
+      'Error 500, Message: unknown model key MODEL_PLACEHOLDER_M556: model not found, Status: INTERNAL',
+      11,
+    )
+    expect(apiShaped?.message).toContain('unknown model key MODEL_PLACEHOLDER_M556: model not found')
+    expect(apiShaped?.message).toContain('Detect available models')
+
+    // Unrelated API errors stay exactly as they were.
+    const other = classifyAgyErrorText('Error 502, Message: Upstream gateway timeout, Status: 502 Bad Gateway', 12)
+    expect(other?.message).not.toContain('Detect available models')
+  })
+
   it('matches only short inline auth-expired replies in looksLikeAgyAuthExpiredReply', () => {
     expect(looksLikeAgyAuthExpiredReply('⚠ Authentication expired. Please log back in.')).toBe(true)
     expect(looksLikeAgyAuthExpiredReply('  Authentication expired. Please log back in.\n')).toBe(true)
