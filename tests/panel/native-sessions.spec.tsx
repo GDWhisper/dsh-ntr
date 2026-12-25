@@ -190,20 +190,21 @@ describe('NativeSessionsPage', () => {
     expect(screen.getByText('可清理残留')).toBeDefined()
     expect(screen.getByText('已被已释放对话引用')).toBeDefined()
 
-    // A non-deletable row's button is disabled and names the reason.
+    // A non-deletable row's button is disabled; the reason lives in hover text only.
     const liveRow = screen.getByText('Live one').closest('li')!
     const liveDelete = byRole('button', '删除', liveRow) as HTMLButtonElement
     expect(liveDelete.disabled).toBe(true)
     expect(liveDelete.title).toContain('仍被 NTR 对话使用')
-    // The reason is also visible text and wired through aria-describedby.
-    expect(within(liveRow).getByText('仍被 NTR 对话使用')).toBeDefined()
-    expect(liveDelete.getAttribute('aria-describedby')).toBeTruthy()
+    // No inline reason text; hover carries it.
+    expect(within(liveRow).queryByText('仍被 NTR 对话使用')).toBeNull()
+    expect(liveDelete.getAttribute('aria-describedby')).toBeNull()
     const presentRow = screen.getByText('Present one').closest('li')!
     const presentDelete = byRole('button', '删除', presentRow) as HTMLButtonElement
+    expect(presentDelete.disabled).toBe(true)
     expect(presentDelete.title).toContain('对应 DSH 对话仍存在')
   })
 
-  it('hides delete buttons when the list says canDelete is false', async () => {
+  it('greyed-out deletes with a hover reason when the list says canDelete is false', async () => {
     const fixture = await mountPanel({
       sessionCaps: caps({ canDelete: false }),
       sessionList: () => page([row('s-a')], { canDelete: false }),
@@ -211,7 +212,10 @@ describe('NativeSessionsPage', () => {
     await openSessionsTab()
     await click(await findByRole('button', '列出会话'))
     await waitFor(() => expect(screen.getByText('Title s-a')).toBeDefined())
-    expect(queryByRole('button', '删除')).toBeNull()
+    const button = byRole('button', '删除') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toContain('该 Agent 未声明 session/delete 能力')
+    fireEvent.click(button)
     expect(payloads(fixture, 'agent/session-delete')).toEqual([])
   })
 

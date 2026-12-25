@@ -282,7 +282,7 @@ export interface SessionAdminHost {
   - 头部：标题「原生会话」+ 一行简短说明（约束 33）：「管理该 Agent 保存的会话；删除不会影响 DSH 对话。」
   - `supported === false`：显示一行「当前宿主版本不支持原生会话管理。」；`caps.known && !caps.canList`：显示「该 Agent 未声明 session/list 能力。」；两种情况都不显示列出/删除按钮。
   - `canList` 或 `known === false`：cwd 行（输入框 + 候选下拉：`caps.cwds`，默认填 `caps.defaultCwd ?? caps.cwds[0] ?? ''`；改动后清空上页结果）+ 主按钮「列出会话」/「刷新」（`known === false` 时文案可写「读取并列出」）。`loading` 时按钮 disabled 并显示 `aria-busy`。
-  - 列表区：`loaded && items.length === 0` 的空状态；每行标题/sessionId（等宽用 `--ds-font-family-code`）/cwd/updatedAt；归属徽标按 `owner` 与 `hostSession` 显示；删除按钮仅在列表 `canDelete === true` 时渲染，`item.deletable === false` 时按钮 disabled 并用 `deleteBlockReason` 给出 title 原因（`session_in_use` = 仍被 NTR 对话使用；`owner_present` = 对应 DSH 对话仍存在，先删除该对话；`owner_unverified` = 无法确认对应 DSH 对话是否已删除）。
+  - 列表区：`loaded && items.length === 0` 的空状态；每行标题/sessionId（等宽用 `--ds-font-family-code`）/cwd/updatedAt；归属徽标按 `owner` 与 `hostSession` 显示；每行恒渲染一个删除按钮，`canDelete === false` 或 `item.deletable === false` 时置灰并仅在 hover `title` 说明原因（`canDelete === false` 提示未声明 `session/delete` 能力，否则按 `deleteBlockReason`）（`session_in_use` = 仍被 NTR 对话使用；`owner_present` = 对应 DSH 对话仍存在，先删除该对话；`owner_unverified` = 无法确认对应 DSH 对话是否已删除）。
   - 行内确认：确认条使用现有 `dwa-card` / `dwa-btn` 样式与宿主别名颜色 token（不引入硬编码色值，遵守约束 34），确认按钮 `aria-busy`，Escape 收起；确认文案简短且区分 `owner?.hostSession === 'absent'` 的残留清理场景（「同时清理已失效的本地残留记录」）。
   - 分页：`nextCursor !== undefined` 时显示「加载更多」，调 `listAgentSessions(agentId, { cwd })`（从 state 读 `nextCursor`，置 `loadingMore`），追加去重。
   - 所有可见文案都走 `acp.label(zh, en)`，并补全 `aria-label` / `role="status"` / `role="alert"`。
@@ -365,7 +365,7 @@ export interface SessionAdminHost {
 
 ### 7.3 面板 UI（`tests/panel/native-sessions.spec.tsx`）
 
-- 已配置 agent 显示「原生会话」tab，未配置不显示；打开 tab 每次只发 `agent/session-caps`，不自动调 `agent/session-list`；能力未知时显示「读取并列出」；`known && !canList` 显示不支持；`canDelete=false` 不渲染删除按钮；cwd 默认值与候选；渲染 title/sessionId/cwd/updatedAt/归属徽标；`deletable=false` 按钮禁用且 title 给出原因；行内确认（确认→调 `agent/session-delete` 并移除行、取消不调 RPC、Escape 收起）；错误行在「原生会话」tab 点「测试」会切回「连接」页；翻页按钮带 cursor；加载/空/错误状态可访问；旧宿主 `supported=false` 显示降级文案。
+- 已配置 agent 显示「原生会话」tab，未配置不显示；打开 tab 每次只发 `agent/session-caps`，不自动调 `agent/session-list`；能力未知时显示「读取并列出」；`known && !canList` 显示不支持；`canDelete=false` 时删除按钮置灰且 hover 给出原因；cwd 默认值与候选；渲染 title/sessionId/cwd/updatedAt/归属徽标；`deletable=false` 按钮禁用且 hover 给出原因；行内确认（确认→调 `agent/session-delete` 并移除行、取消不调 RPC、Escape 收起）；错误行在「原生会话」tab 点「测试」会切回「连接」页；翻页按钮带 cursor；加载/空/错误状态可访问；旧宿主 `supported=false` 显示降级文案。
 
 ### 7.4 既有回归
 

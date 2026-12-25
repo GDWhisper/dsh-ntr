@@ -366,7 +366,10 @@ const STYLE = `
 .dwa-native-session-title { min-width: 0; overflow-wrap: anywhere; }
 .dwa-native-session-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--ntr-gap-2); flex-wrap: wrap; margin-top: 4px; }
 .dwa-native-session-confirm { display: flex; flex-direction: column; gap: var(--ntr-gap-2); margin-top: var(--ntr-gap-2); padding: var(--ntr-gap-2) var(--ntr-gap-3); border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-state-warn-tertiary, #fffbeb); }
-.dwa-native-session-reason { font-size: var(--ntr-font-xs); line-height: 1.55; color: var(--ntr-warn); }
+/* A disabled button suppresses hover events in browsers, so the wrapper owns the
+   title tooltip and takes pointer events over the greyed-out button. */
+.dwa-native-session-delete.is-disabled { cursor: not-allowed; }
+.dwa-native-session-delete.is-disabled .dwa-btn:disabled { pointer-events: none; }
 .dwa-save-confirm-sessions { word-break: break-all; }
 /* The keep-or-replace texts: a preset description and the one it would replace,
    both shown in full. Pre-wrap keeps a hand-written multi-sentence description

@@ -12,7 +12,7 @@
  * Every visible string goes through `acp.label(zh, en)`; colours come from the
  * shared `dwa-*` classes (host alias tokens only, no hardcoded values).
  */
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AcpStore } from '../store.ts'
 import type { NativeSessionItemView, NativeSessionOwnerView } from '../../protocol.ts'
 import { useUi } from './shared.ts'
@@ -33,7 +33,8 @@ function ownerBadge(owner: NativeSessionOwnerView | undefined, acp: AcpStore): {
 }
 
 /** Why a row cannot be deleted (the disabled button's `title`). */
-function blockReasonTitle(item: NativeSessionItemView, acp: AcpStore): string | undefined {
+function blockReasonTitle(item: NativeSessionItemView, acp: AcpStore, canDelete: boolean): string | undefined {
+  if (!canDelete) return acp.label('该 Agent 未声明 session/delete 能力', 'This agent does not advertise the session/delete capability')
   if (item.deletable) return undefined
   switch (item.deleteBlockReason) {
     case 'session_in_use': return acp.label('仍被 NTR 对话使用', 'Still in use by an NTR conversation')
@@ -82,7 +83,6 @@ export function NativeSessionsBlock({
   const [cleared, setCleared] = useState(false)
   /** The row whose inline confirmation bar is open. */
   const [confirming, setConfirming] = useState<string | undefined>(undefined)
-  const blockId = useId()
   const cwd = cwdDraft ?? cwdFromState
 
   // Every entry into the tab refreshes the memory-only capability read (never spawns).
@@ -186,10 +186,9 @@ export function NativeSessionsBlock({
           )}
           {showList && items.length > 0 && (
             <ul className="dwa-native-sessions-list" aria-label={acp.label('原生会话列表', 'Native sessions list')}>
-              {items.map((item, index) => {
+              {items.map(item => {
                 const badge = ownerBadge(item.owner, acp)
-                const reason = blockReasonTitle(item, acp)
-                const reasonId = `${blockId}-reason-${String(index)}`
+                const reason = blockReasonTitle(item, acp, canDelete)
                 const isConfirming = confirming === item.sessionId
                 const busy = deletingSessionId === item.sessionId
                 return (
@@ -201,21 +200,22 @@ export function NativeSessionsBlock({
                     <div className="dwa-hint dwa-mono">{item.sessionId}</div>
                     <div className="dwa-hint">{item.cwd}</div>
                     {item.updatedAt !== undefined && <div className="dwa-hint">{item.updatedAt}</div>}
-                    {canDelete && !isConfirming && (
+                    {!isConfirming && (
                       <div className="dwa-native-session-actions">
-                        {reason !== undefined && (
-                          <span id={reasonId} className="dwa-native-session-reason">{reason}</span>
-                        )}
-                        <button
-                          type="button"
-                          className="dwa-btn dwa-btn-danger"
-                          disabled={!item.deletable}
+                        <span
+                          className={reason === undefined ? 'dwa-native-session-delete' : 'dwa-native-session-delete is-disabled'}
                           title={reason}
-                          aria-describedby={reason === undefined ? undefined : reasonId}
-                          onClick={() => setConfirming(item.sessionId)}
                         >
-                          {acp.label('删除', 'Delete')}
-                        </button>
+                          <button
+                            type="button"
+                            className="dwa-btn dwa-btn-danger"
+                            disabled={reason !== undefined}
+                            title={reason}
+                            onClick={() => setConfirming(item.sessionId)}
+                          >
+                            {acp.label('删除', 'Delete')}
+                          </button>
+                        </span>
                       </div>
                     )}
                     {isConfirming && (
