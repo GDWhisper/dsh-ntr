@@ -136,6 +136,18 @@ export {
   resolveImageContent,
 } from './impl/image.ts'
 export { normalizeFileUrlToPath, resolveImageAttachmentFromContext } from './impl/attachments.ts'
+export type { AcpEmbeddedResourceBlock, ForwardContentBlock, PromptFileContent, ResolvedAcpPromptBlock } from './impl/file-attachments.ts'
+export {
+  MAX_EMBEDDED_TEXT_BYTES,
+  downgradeUnsupportedResourceBlocks,
+  formatFileBytes,
+  formatFileReferenceText,
+  guessFileMimeType,
+  pathToFileUrl,
+  resolveFileAttachment,
+  resolveProjectedFileHandleText,
+  resolvePromptContentBlocks,
+} from './impl/file-attachments.ts'
 export { MarkdownFileLinkRewriter, normalizeMarkdownFileLinks, rewriteStreamFileLinks } from './impl/file-links.ts'
 
 export type { ForwardPromptSelection } from './impl/forward.ts'

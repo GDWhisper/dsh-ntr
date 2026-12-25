@@ -315,11 +315,11 @@ export function buildForkHandoffPrefix(
   return wrapHistory(body).slice(0, maxChars)
 }
 
-export function prependHandoffToPrompt(
+export function prependHandoffToPrompt<T extends { type: string } = PromptContentBlock>(
   handoffPrefix: string,
   promptText: string,
-  content?: PromptContentBlock[],
-): { text: string; content?: PromptContentBlock[] } {
+  content?: T[],
+): { text: string; content?: Array<T | { type: 'text'; text: string }> } {
   const text = handoffPrefix === '' ? promptText : `${handoffPrefix}\n\n${promptText}`
   if (content === undefined || content.length === 0) return { text }
   return { text, content: [{ type: 'text', text: `${handoffPrefix}\n\n` }, ...content] }

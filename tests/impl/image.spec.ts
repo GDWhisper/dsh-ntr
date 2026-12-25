@@ -464,7 +464,24 @@ describe('selectForwardPrompt (host request → forwarded ACP prompt)', () => {
         ],
       },
     ], context)
-    expect(picked).toEqual({ kind: 'no-user-input' })
+    expect(picked).toEqual({
+      kind: 'prompt',
+      text: '',
+      files: [{
+        type: 'file',
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        hostPath: '/work/notes.txt',
+        embeddedText: 'hello plain text',
+      }],
+      content: [{
+        type: 'file',
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        hostPath: '/work/notes.txt',
+        embeddedText: 'hello plain text',
+      }],
+    })
   })
 
   it('supports remote HTTP/HTTPS image URLs by retaining uri', () => {

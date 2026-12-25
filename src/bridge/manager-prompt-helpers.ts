@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { ContentBlock } from '@agentclientprotocol/sdk'
 import {
   EventHub,
@@ -7,8 +7,10 @@ import {
   extractSessionTitlePlaceholder,
   isAbsolutePath,
   localRepromptHandoff,
+  resolvePromptContentBlocks,
   splitAdapterModelId,
 } from '../impl.ts'
+import type { ForwardContentBlock } from '../impl.ts'
 import type {
   GenerateOptions,
   StreamChunk,
@@ -165,43 +167,77 @@ export function consumeBackgroundWake(
 export function buildAttachmentContext(
   resolver: unknown,
   workspaceRoot: string | undefined,
-): { readFile(p: string): unknown } {
-  const defaultReadFile = (p: string): Buffer | undefined => {
+): { readFile(p: string): unknown; fileExists(p: string): boolean; fileSize(p: string): number | undefined } {
+  const resolveCandidatePath = (p: string): string | undefined => {
     try {
-      if (existsSync(p)) return readFileSync(p)
+      if (existsSync(p)) return p
       if (workspaceRoot !== undefined && !isAbsolutePath(p)) {
         const joined = join(workspaceRoot, p)
-        if (existsSync(joined)) return readFileSync(joined)
+        if (existsSync(joined)) return joined
       }
     } catch {}
     return undefined
   }
-  return resolver !== undefined && typeof resolver === 'object' && resolver !== null
-    ? Object.assign(Object.create(resolver), {
-        readFile: (p: string) => {
-          if (typeof (resolver as { readFile?: unknown }).readFile === 'function') {
-            try {
-              const res = (resolver as { readFile: (p: string) => unknown }).readFile(p)
-              if (res !== undefined) return res
-            } catch {}
-          }
-          return defaultReadFile(p)
-        },
-      })
-    : {
-        readFile: defaultReadFile,
+  const defaultReadFile = (p: string): Buffer | undefined => {
+    try {
+      const target = resolveCandidatePath(p)
+      if (target !== undefined) return readFileSync(target)
+    } catch {}
+    return undefined
+  }
+  const defaultFileExists = (p: string): boolean => resolveCandidatePath(p) !== undefined
+  const defaultFileSize = (p: string): number | undefined => {
+    try {
+      const target = resolveCandidatePath(p)
+      if (target !== undefined) return statSync(target).size
+    } catch {}
+    return undefined
+  }
+  const helpers = {
+    readFile: (p: string) => {
+      if (resolver && typeof (resolver as { readFile?: unknown }).readFile === 'function') {
+        try {
+          const res = (resolver as { readFile: (p: string) => unknown }).readFile(p)
+          if (res !== undefined) return res
+        } catch {}
       }
+      return defaultReadFile(p)
+    },
+    fileExists: (p: string) => {
+      if (resolver && typeof (resolver as { fileExists?: unknown }).fileExists === 'function') {
+        try {
+          if ((resolver as { fileExists: (p: string) => unknown }).fileExists(p) === true) return true
+        } catch {}
+      }
+      return defaultFileExists(p)
+    },
+    fileSize: (p: string) => {
+      if (resolver && typeof (resolver as { fileSize?: unknown }).fileSize === 'function') {
+        try {
+          const size = (resolver as { fileSize: (p: string) => unknown }).fileSize(p)
+          if (typeof size === 'number' && Number.isFinite(size) && size >= 0) return size
+        } catch {}
+      }
+      return defaultFileSize(p)
+    },
+  }
+  return resolver !== undefined && typeof resolver === 'object' && resolver !== null
+    ? Object.assign(Object.create(resolver), helpers)
+    : helpers
 }
 
 export function buildPromptBlocks(
   replacementPartialText: string | undefined,
-  content: readonly unknown[] | undefined,
+  content: readonly ForwardContentBlock[] | undefined,
   promptText: string,
+  opts?: { embeddedContext?: boolean },
 ): ContentBlock[] {
   const handoff = localRepromptHandoff(replacementPartialText)
-  return content && content.length > 0
-    ? [...(handoff === undefined ? [] : [{ type: 'text' as const, text: handoff }]), ...content as ContentBlock[]]
-    : [{ type: 'text', text: composeLocalReprompt(replacementPartialText, promptText) }]
+  if (content && content.length > 0) {
+    const resolved = resolvePromptContentBlocks(content, opts?.embeddedContext === true) as ContentBlock[]
+    return handoff === undefined ? resolved : [{ type: 'text' as const, text: handoff }, ...resolved]
+  }
+  return [{ type: 'text', text: composeLocalReprompt(replacementPartialText, promptText) }]
 }
 
 /**

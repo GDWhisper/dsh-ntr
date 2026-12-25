@@ -1390,9 +1390,8 @@ export class BridgeManager {
       options.signal?.addEventListener('abort', onAbort, { once: true })
       // The agent-side prompt owns the slot until response or settlement.
       const outgoing = handoffPrefix === undefined ? undefined : prependHandoffToPrompt(handoffPrefix, promptText, selection.content)
-      const promptBlocks: ContentBlock[] = buildPromptBlocks(replacementPartialText, outgoing?.content ?? selection.content, outgoing?.text ?? promptText)
-
       const promptBridge = this.bridgeForSession(session)
+      const promptBlocks: ContentBlock[] = buildPromptBlocks(replacementPartialText, outgoing?.content ?? selection.content, outgoing?.text ?? promptText, { embeddedContext: promptBridge.initResult?.agentCapabilities?.promptCapabilities?.embeddedContext === true })
       const agyBaseline = sampleAgyDbBaseline(
         resolveAgyStoreContext(this.defsMap.get(agentId), this.lateOutputProbe),
         session.acpSessionId,

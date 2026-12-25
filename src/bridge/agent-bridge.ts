@@ -8,6 +8,7 @@ import {
 } from '@agentclientprotocol/sdk'
 import {
   AcpError, ElicitationLedger, PermissionLedger, childEnv,
+  downgradeUnsupportedResourceBlocks,
   normalizePromptUsage,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
@@ -1060,9 +1061,8 @@ export class AgentBridge {
     if (conn === undefined || lifecycleOf(session) !== 'live') throw new AcpError('session_closed', 'acp: session is closed')
     this.touch()
 
-    const blocks: ContentBlock[] = typeof prompt === 'string'
-      ? [{ type: 'text', text: prompt }]
-      : prompt
+    const rawBlocks: ContentBlock[] = typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt
+    const blocks = downgradeUnsupportedResourceBlocks(rawBlocks, this.initResult?.agentCapabilities?.promptCapabilities?.embeddedContext === true) as ContentBlock[]
 
     if (blocks.length === 0) {
       throw new AcpError('empty_prompt', 'acp: prompt cannot be empty')

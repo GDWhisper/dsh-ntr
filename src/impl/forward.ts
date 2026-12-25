@@ -10,8 +10,10 @@
  * APIs, no ACP SDK runtime values.
  */
 
-import type { PromptContentBlock, PromptImageContent } from './image.ts'
+import type { PromptImageContent } from './image.ts'
 import { resolveImageContent } from './image.ts'
+import type { ForwardContentBlock, PromptFileContent } from './file-attachments.ts'
+import { resolveFileAttachment, resolveProjectedFileHandleText } from './file-attachments.ts'
 import { isAdvisorRelaySource } from './advisor-prompt.ts'
 
 export type ForwardPromptSelection =
@@ -20,7 +22,8 @@ export type ForwardPromptSelection =
       text: string
       id?: string
       images?: PromptImageContent[]
-      content?: PromptContentBlock[]
+      files?: PromptFileContent[]
+      content?: ForwardContentBlock[]
       source?: { kind?: string; senderSessionId?: string }
     }
   | { kind: 'no-user-input' }
@@ -57,7 +60,8 @@ export function selectForwardPrompt(messages: readonly {
       text: string
       id?: string
       images?: PromptImageContent[]
-      content?: PromptContentBlock[]
+      files?: PromptFileContent[]
+      content?: ForwardContentBlock[]
       source?: { kind?: string; senderSessionId?: string }
     }
   }
@@ -85,34 +89,46 @@ export function selectForwardPrompt(messages: readonly {
       .trim()
 
     const images: PromptImageContent[] = []
-    const contentBlocks: PromptContentBlock[] = []
+    const files: PromptFileContent[] = []
+    const contentBlocks: ForwardContentBlock[] = []
 
     for (const block of rawBlocks) {
       if (!block || typeof block !== 'object') continue
       if (block.type === 'text' && typeof block.text === 'string') {
         if (block.text.trim() !== '') {
-          contentBlocks.push({ type: 'text', text: block.text })
+          const handleFile = resolveProjectedFileHandleText(block.text, context)
+          if (handleFile !== undefined) {
+            files.push(handleFile)
+            contentBlocks.push(handleFile)
+          } else {
+            contentBlocks.push({ type: 'text', text: block.text })
+          }
         }
       } else {
         const resolved = resolveImageContent(block, context)
         if (resolved !== undefined) {
           images.push(resolved)
           contentBlocks.push(resolved)
+        } else {
+          const file = resolveFileAttachment(block, context)
+          if (file !== undefined) {
+            files.push(file)
+            contentBlocks.push(file)
+          }
         }
       }
     }
 
-    if (text === '' && images.length === 0) continue
+    if (text === '' && images.length === 0 && files.length === 0) continue
 
     const item: Candidate['item'] = {
       text,
       ...(message.id === undefined ? {} : { id: message.id }),
       ...(message.source?.kind === 'agent-message' || message.source?.kind === 'subagent-settled' ? { source: message.source } : {}),
     }
-    if (images.length > 0) {
-      item.images = images
-      item.content = contentBlocks
-    }
+    if (images.length > 0) item.images = images
+    if (files.length > 0) item.files = files
+    if (images.length > 0 || files.length > 0) item.content = contentBlocks
     candidates.push({ index, relay, interop, item })
   }
   if (candidates.length === 0) return sawUserRole ? { kind: 'no-user-input' } : { kind: 'empty' }
@@ -134,16 +150,19 @@ export function selectForwardPrompt(messages: readonly {
   const ordered = [...batch.filter(candidate => !candidate.relay), ...relays]
   if (ordered.length === 1) return { kind: 'prompt', ...ordered[0].item }
   const images = ordered.flatMap(candidate => candidate.item.images ?? [])
+  const files = ordered.flatMap(candidate => candidate.item.files ?? [])
   const text = ordered.map(candidate => candidate.item.text).join('\n\n')
   const merged: Candidate['item'] = {
     text,
-    ...(images.length === 0 ? {} : { images, content: mergedContent(ordered) }),
+    ...(images.length === 0 ? {} : { images }),
+    ...(files.length === 0 ? {} : { files }),
+    ...(images.length === 0 && files.length === 0 ? {} : { content: mergedContent(ordered) }),
   }
   return { kind: 'prompt', ...merged }
 }
 
-function mergedContent(ordered: ReadonlyArray<{ item: { text: string; content?: PromptContentBlock[] } }>): PromptContentBlock[] {
-  const blocks: PromptContentBlock[] = []
+function mergedContent(ordered: ReadonlyArray<{ item: { text: string; content?: ForwardContentBlock[] } }>): ForwardContentBlock[] {
+  const blocks: ForwardContentBlock[] = []
   ordered.forEach((candidate, index) => {
     if (index > 0) blocks.push({ type: 'text', text: '\n\n' })
     if (candidate.item.content !== undefined) blocks.push(...candidate.item.content)
