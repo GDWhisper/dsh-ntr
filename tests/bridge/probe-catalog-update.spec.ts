@@ -128,7 +128,7 @@ describe('ProbeConfigUpdateHub — waiting for late catalog updates before close
     hub.notify(catalogUpdate('s1'))
     await vi.advanceTimersByTimeAsync(250)
     expect(closed).toBe(0)
-    await vi.advanceTimersByTimeAsync(3_750)
+    await vi.advanceTimersByTimeAsync(7_750)
     const result = await probe as Array<{ configId: string; currentValue: string; options?: Array<{ value: string }> }>
     expect(closed).toBe(1)
     expect(result[0]?.options?.map(option => option.value)).toEqual(['model-a', 'model-b'])
@@ -159,7 +159,7 @@ describe('ProbeConfigUpdateHub — waiting for late catalog updates before close
     })
     await vi.advanceTimersByTimeAsync(250)
     expect(closed).toBe(0)
-    await vi.advanceTimersByTimeAsync(3_750)
+    await vi.advanceTimersByTimeAsync(7_750)
     const result = await probe as Array<{ configId: string; currentValue: string | null; options?: Array<{ value: string }> }>
     expect(closed).toBe(1)
     expect(result[0]?.currentValue).toBe('model-a')
@@ -470,7 +470,7 @@ describe('ProbeConfigUpdateHub — waiting for late catalog updates before close
       probeConfigUpdates: hub,
     }
     const probe = runProbeConfigOptions(host)
-    await vi.advanceTimersByTimeAsync(3_999)
+    await vi.advanceTimersByTimeAsync(7_999)
     expect(closed).toBe(0)
     await vi.advanceTimersByTimeAsync(1)
     const result = await probe
@@ -518,7 +518,7 @@ describe('ProbeConfigUpdateHub — waiting for late catalog updates before close
       probeConfigUpdates: hub,
     }
     const probe = runProbeConfigOptions(host)
-    await vi.advanceTimersByTimeAsync(4_000) // catalog wait expires without a push
+    await vi.advanceTimersByTimeAsync(8_000) // catalog wait expires without a push
     await vi.advanceTimersByTimeAsync(5_000) // graceful close budget expires
     const result = await probe
     expect(result).toEqual(baseOptions)
@@ -550,7 +550,7 @@ describe('ProbeConfigUpdateHub — waiting for late catalog updates before close
     void p1.then(() => { p1Settled = true })
     await vi.advanceTimersByTimeAsync(10)
     expect(p1Settled).toBe(false)
-    await vi.advanceTimersByTimeAsync(4_000 - 260)
+    await vi.advanceTimersByTimeAsync(8_000 - 260)
     const r1 = await p1
     expect(r1).toEqual(baseOptions)
   })

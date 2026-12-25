@@ -2,7 +2,7 @@ import type { SessionNotification } from '@agentclientprotocol/sdk'
 import { parseCatalogOptions, usableConfigOptions } from '../impl.ts'
 
 /** Total window after `session/new` to let a late `config_option_update` arrive. */
-export const PROBE_CATALOG_UPDATE_MAX_WAIT_MS = 4_000
+export const PROBE_CATALOG_UPDATE_MAX_WAIT_MS = 8_000
 /** Quiet gap after the latest update before treating the catalog push as settled. */
 export const PROBE_CATALOG_UPDATE_QUIET_MS = 250
 
