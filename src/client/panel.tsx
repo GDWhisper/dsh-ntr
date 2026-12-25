@@ -31,6 +31,7 @@ import { AgentRow } from './panel/agent-row.tsx'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
 import { DiagnosticsCard } from './panel/diagnostics-card.tsx'
 import { IdleReleaseCard } from './panel/idle-release-card.tsx'
+import { NativeSessionsPage } from './panel/native-sessions-page.tsx'
 import { PermissionMirrorCard } from './panel/permission-mirror.tsx'
 import { PluginUpdateBadge, PluginUpdateCard, updateCardVisible } from './panel/plugin-update.tsx'
 import { partitionAgents, streamText, useUi } from './panel/shared.ts'
@@ -60,8 +61,12 @@ export function AcpSettingsSection(props: WithStore) {
   ensureStyle()
   const ui = useUi(acp)
   const [page, setPage] = useState<AcpSettingsPage>(props.initialPage ?? 'agents')
+  const [sessionsEntered, setSessionsEntered] = useState(props.initialPage === 'sessions')
   useEffect(() => {
-    if (props.initialPage !== undefined) setPage(props.initialPage)
+    if (props.initialPage !== undefined) {
+      setPage(props.initialPage)
+      if (props.initialPage === 'sessions') setSessionsEntered(true)
+    }
   }, [props.initialPage])
   const [addOpen, setAddOpen] = useState(false)
   const [updateOpen, setUpdateOpen] = useState(false)
@@ -98,6 +103,10 @@ export function AcpSettingsSection(props: WithStore) {
     id: info.id,
     name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
     enabled: info.currentConfig?.sharedMcpEnabled !== false,
+  }))
+  const rosterAgents = configured.map(({ info }) => ({
+    id: info.id,
+    name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
   }))
   const openAdd = (): void => {
     setAddOpen(true)
@@ -186,6 +195,7 @@ export function AcpSettingsSection(props: WithStore) {
         {ui.idleRelease !== undefined && <button type="button" aria-pressed={page === 'processes'} onClick={() => setPage('processes')}>{acp.label('进程管理', 'Processes')}</button>}
         {ui.delegate !== undefined && <button type="button" aria-pressed={page === 'subagents'} onClick={() => setPage('subagents')}>{acp.label('子智能体', 'Subagents')}</button>}
         {ui.advisor !== undefined && <button type="button" aria-pressed={page === 'advisor'} onClick={() => setPage('advisor')}>{acp.label('顾问', 'Advisor')}</button>}
+        <button type="button" aria-pressed={page === 'sessions'} onClick={() => { setSessionsEntered(true); setPage('sessions') }}>{acp.label('原生会话', 'Native sessions')}</button>
         <button type="button" aria-pressed={page === 'appearance'} onClick={() => setPage('appearance')}>{acp.label('对话外观', 'Appearance')}</button>
         <button type="button" aria-pressed={page === 'logs'} onClick={() => setPage('logs')}>
           {acp.label('日志', 'Logs')}
@@ -308,6 +318,17 @@ export function AcpSettingsSection(props: WithStore) {
       <div hidden={page !== 'processes'}><IdleReleaseCard acp={acp} ui={ui} /></div>
       <div hidden={page !== 'subagents'}><SubagentCard acp={acp} ui={ui} /></div>
       <div hidden={page !== 'advisor'}><AdvisorCard acp={acp} ui={ui} active={page === 'advisor'} /></div>
+      {sessionsEntered && (
+        <div hidden={page !== 'sessions'}>
+          <NativeSessionsPage
+            acp={acp}
+            ui={ui}
+            agents={rosterAgents}
+            active={page === 'sessions'}
+            onAddAgent={openAdd}
+          />
+        </div>
+      )}
 
       <section className="dwa-section" hidden={page !== 'appearance'} aria-label={acp.label('对话外观', 'Appearance')}>
         <div className="dwa-section-heading">
@@ -363,10 +384,7 @@ export function AcpSettingsSection(props: WithStore) {
           <TitlePrefixSettings
             acp={acp}
             ui={ui}
-            agents={configured.map(({ info }) => ({
-              id: info.id,
-              name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
-            }))}
+            agents={rosterAgents}
           />
           <HeroBackdropSettings acp={acp} ui={ui} />
         </div>

@@ -12,7 +12,7 @@ describe('AcpSettingsSection navigation', () => {
   it('starts with collapsed agents, no creation form, and no model cache read or probe', async () => {
     const fixture = await mountPanel()
     const nav = byRole('navigation', 'NTR 设置分类')
-    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '审批时限', '进程管理', '对话外观', '日志'])
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '审批时限', '进程管理', '原生会话', '对话外观', '日志'])
     expect(byRole('button', '智能体', nav, { where: element => element.getAttribute('aria-pressed') === 'true' })).toBeDefined()
     expect(byRole('region', '已接入的智能体')).toBeDefined()
     expect(byRole('button', '管理 CodeBuddy', document.body, { where: element => element.getAttribute('aria-expanded') === 'false' })).toBeDefined()
@@ -293,7 +293,7 @@ describe('AcpSettingsSection navigation', () => {
     const fixture = await mountPanel({ catalogs: { codebuddy: null } })
     await click(byRole('button', '管理 CodeBuddy'))
     expect(within(byRole('navigation', 'CodeBuddy 配置')).getAllByRole('button').map(button => button.textContent))
-      .toEqual(['模型', '连接', '登录', '原生会话', '高级'])
+      .toEqual(['模型', '连接', '登录', '高级'])
     expect(payloads(fixture, 'agent/cached-models')).toEqual([{ agentId: 'codebuddy' }])
     await detail('连接')
     await click(byRole('button', '收起 CodeBuddy'))
@@ -336,7 +336,7 @@ describe('AcpSettingsSection navigation', () => {
   it('omits the approval category on a host without its RPC, without losing permission answers', async () => {
     await mountPanel({ approvalDeadlines: null, permissions: [permission()] })
     const nav = byRole('navigation', 'NTR 设置分类')
-    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '进程管理', '对话外观', '日志'])
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '进程管理', '原生会话', '对话外观', '日志'])
     expect(queryByRole('slider', '等待时长', document.body, { includeHidden: true })).toBeNull()
     await category('对话外观')
     expect(byRole('button', 'Always Allow')).toBeDefined()

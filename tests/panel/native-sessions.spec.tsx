@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { createElement } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import type { AgentSessionCapsResult, AgentSessionDeleteResult, AgentSessionListResult, NativeSessionItemView } from '../../src/protocol.ts'
-import { byRole, click, detail, findByRole, mountPanel, payloads, queryByRole, textbox } from './harness.ts'
+import { createPanelFixture } from '../panel-fixture.ts'
+import { byRole, category, click, findByRole, mountPanel, payloads, queryByRole, textbox } from './harness.ts'
 
 afterEach(cleanup)
 
 const caps = (over: Partial<AgentSessionCapsResult> = {}): AgentSessionCapsResult => ({
-  agentId: 'codebuddy',
+  agentId: 'pi',
   known: true,
   canList: true,
   canDelete: true,
@@ -25,7 +28,7 @@ const row = (sessionId: string, over: Partial<NativeSessionItemView> = {}): Nati
 })
 
 const page = (sessions: NativeSessionItemView[], over: Partial<AgentSessionListResult> = {}): AgentSessionListResult => ({
-  agentId: 'codebuddy',
+  agentId: 'pi',
   cwd: '/work',
   sessions,
   canList: true,
@@ -34,30 +37,113 @@ const page = (sessions: NativeSessionItemView[], over: Partial<AgentSessionListR
 })
 
 async function openSessionsTab(): Promise<void> {
-  await click(byRole('button', '管理 CodeBuddy'))
-  await detail('原生会话')
+  await category('原生会话')
 }
 
-describe('NativeSessionsBlock', () => {
-  it('shows the tab only for configured agents and reads only caps when opened', async () => {
+describe('NativeSessionsPage', () => {
+  it('stays lazy until entered, refreshes caps on re-entry, and never lists on its own', async () => {
     const fixture = await mountPanel({ sessionCaps: caps() })
+    expect(payloads(fixture, 'agent/session-caps')).toEqual([])
+    expect(payloads(fixture, 'agent/session-list')).toEqual([])
+
     await openSessionsTab()
-    await waitFor(() => expect(payloads(fixture, 'agent/session-caps')).toEqual([{ agentId: 'codebuddy' }]))
+    await waitFor(() => expect(payloads(fixture, 'agent/session-caps')).toEqual([{ agentId: 'pi' }]))
     expect(payloads(fixture, 'agent/session-list')).toEqual([])
     expect(byRole('button', '原生会话').getAttribute('aria-pressed')).toBe('true')
+    expect(byRole('region', 'pi 原生会话')).toBeDefined()
     // Re-entering the tab refreshes caps (memory-only), never lists on its own.
-    await detail('模型')
-    await detail('原生会话')
+    await category('智能体')
+    await openSessionsTab()
     await waitFor(() => expect(payloads(fixture, 'agent/session-caps')).toHaveLength(2))
     expect(payloads(fixture, 'agent/session-list')).toEqual([])
   })
 
-  it('does not show the tab for an unconfigured agent', async () => {
+  it('switches agents from the top-level selector and resets local cwd drafts', async () => {
+    const fixture = await mountPanel({
+      sessionCaps: caps(),
+      sessionList: payload => page(
+        [row(`${payload.agentId}-1`, { cwd: payload.cwd ?? '/work' })],
+        { agentId: payload.agentId, cwd: payload.cwd ?? '/work' },
+      ),
+    })
+    await openSessionsTab()
+    const select = byRole('combobox', '选择智能体') as HTMLSelectElement
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['pi', 'codebuddy'])
+    expect(select.value).toBe('pi')
+
+    await waitFor(() => expect(payloads(fixture, 'agent/session-caps')).toEqual([{ agentId: 'pi' }]))
+    await click(await findByRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Title pi-1')).toBeDefined())
+    fireEvent.change(textbox('工作目录'), { target: { value: '/draft-only' } })
+    expect(screen.queryByText('Title pi-1')).toBeNull()
+
+    fireEvent.change(select, { target: { value: 'codebuddy' } })
+    await waitFor(() => expect(payloads(fixture, 'agent/session-caps').at(-1)).toEqual({ agentId: 'codebuddy' }))
+    expect(byRole('region', 'CodeBuddy 原生会话')).toBeDefined()
+    expect(textbox('工作目录').value).toBe('/work')
+  })
+
+  it('preserves selected agent, cwd draft and listed rows across top-level tab switches', async () => {
+    const fixture = await mountPanel({
+      sessionCaps: caps(),
+      sessionList: payload => page([row(`${payload.agentId}-keep`, { cwd: payload.cwd ?? '/work' })], { agentId: payload.agentId, cwd: payload.cwd ?? '/work' }),
+    })
+    await openSessionsTab()
+    const select = byRole('combobox', '选择智能体') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: 'codebuddy' } })
+    await waitFor(() => expect(payloads(fixture, 'agent/session-caps').at(-1)).toEqual({ agentId: 'codebuddy' }))
+    await click(await findByRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Title codebuddy-keep')).toBeDefined())
+
+    // Switching away and back keeps the mounted page, its selection, and listed rows.
+    await category('智能体')
+    await openSessionsTab()
+    expect((byRole('combobox', '选择智能体') as HTMLSelectElement).value).toBe('codebuddy')
+    expect(screen.getByText('Title codebuddy-keep')).toBeDefined()
+
+    // A hidden delete confirmation bar is NOT dismissed by Escape pressed on another tab.
+    const rowEl = screen.getByText('Title codebuddy-keep').closest('li')!
+    await click(byRole('button', '删除', rowEl))
+    expect(byRole('button', '确认删除', rowEl)).toBeDefined()
+    await category('智能体')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await openSessionsTab()
+    expect(byRole('button', '确认删除', screen.getByText('Title codebuddy-keep').closest('li')!)).toBeDefined()
+
+    // Switching agents closes the open confirmation bar via key remount.
+    fireEvent.change(byRole('combobox', '选择智能体'), { target: { value: 'pi' } })
+    await waitFor(() => expect(byRole('region', 'pi 原生会话')).toBeDefined())
+    expect(queryByRole('button', '确认删除')).toBeNull()
+  })
+
+  it('shows an empty state with Add agent when no agents are configured and opens the wizard', async () => {
+    await mountPanel({ agents: [] })
+    await openSessionsTab()
+    expect(await screen.findByText('暂无已接入的智能体')).toBeDefined()
+    expect(queryByRole('combobox', '选择智能体')).toBeNull()
+    await click(byRole('button', '添加智能体'))
+    expect(byRole('region', '添加智能体')).toBeDefined()
+  })
+
+  it('falls back to the first remaining agent when the selected agent is deleted', async () => {
+    const fixture = await mountPanel({ sessionCaps: caps() })
+    await openSessionsTab()
+    const select = byRole('combobox', '选择智能体') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: 'codebuddy' } })
+    await waitFor(() => expect(byRole('region', 'CodeBuddy 原生会话')).toBeDefined())
+    await act(async () => { await fixture.store.deleteAgent('codebuddy') })
+    await waitFor(() => expect((byRole('combobox', '选择智能体') as HTMLSelectElement).value).toBe('pi'))
+    expect(byRole('region', 'pi 原生会话')).toBeDefined()
+  })
+
+  it('does not render a Native sessions sub-tab inside an agent card or creation wizard', async () => {
     await mountPanel()
+    await click(byRole('button', '管理 CodeBuddy'))
+    expect(queryByRole('button', '原生会话', byRole('navigation', 'CodeBuddy 配置'))).toBeNull()
     await click(byRole('button', '添加智能体'))
     await click(byRole('button', /自定义/))
     await click(byRole('button', '下一步'))
-    expect(queryByRole('button', '原生会话')).toBeNull()
+    expect(queryByRole('button', '原生会话', byRole('region', '添加智能体'))).toBeNull()
   }, 30_000)
 
   it('shows the old-host degradation line when the host has no endpoint', async () => {
@@ -87,7 +173,7 @@ describe('NativeSessionsBlock', () => {
       ]),
     })
     await openSessionsTab()
-    expect(byRole('region', 'CodeBuddy 原生会话')).toBeDefined()
+    expect(byRole('region', 'pi 原生会话')).toBeDefined()
     const button = await findByRole('button', '读取并列出')
     expect(payloads(fixture, 'agent/session-list')).toEqual([])
     expect(textbox('工作目录').value).toBe('/work')
@@ -95,7 +181,7 @@ describe('NativeSessionsBlock', () => {
     expect(Array.from(select.options).map(option => option.value)).toEqual(['', '/work', '/alt'])
 
     await click(button)
-    await waitFor(() => expect(payloads(fixture, 'agent/session-list')).toEqual([{ agentId: 'codebuddy', cwd: '/work' }]))
+    await waitFor(() => expect(payloads(fixture, 'agent/session-list')).toEqual([{ agentId: 'pi', cwd: '/work' }]))
     expect(screen.getByText('Live one')).toBeDefined()
     expect(screen.getByText('s-live')).toBeDefined()
     expect(screen.getByText('2026-01-02T00:00:00Z')).toBeDefined()
@@ -140,7 +226,7 @@ describe('NativeSessionsBlock', () => {
     fireEvent.change(textbox('工作目录'), { target: { value: '/alt' } })
     expect(screen.queryByText('Title s-work')).toBeNull()
     await click(byRole('button', '刷新'))
-    await waitFor(() => expect(payloads(fixture, 'agent/session-list').at(-1)).toEqual({ agentId: 'codebuddy', cwd: '/alt' }))
+    await waitFor(() => expect(payloads(fixture, 'agent/session-list').at(-1)).toEqual({ agentId: 'pi', cwd: '/alt' }))
     expect(await screen.findByText('Title s-alt')).toBeDefined()
   })
 
@@ -155,7 +241,7 @@ describe('NativeSessionsBlock', () => {
     await click(await findByRole('button', '列出会话'))
     await waitFor(() => expect(screen.getByText('Title s-a')).toBeDefined())
     await click(byRole('button', '加载更多'))
-    await waitFor(() => expect(payloads(fixture, 'agent/session-list').at(-1)).toEqual({ agentId: 'codebuddy', cwd: '/work', cursor: '2' }))
+    await waitFor(() => expect(payloads(fixture, 'agent/session-list').at(-1)).toEqual({ agentId: 'pi', cwd: '/work', cursor: '2' }))
     expect(await screen.findByText('Title s-b')).toBeDefined()
     expect(screen.getByText('Title s-a')).toBeDefined()
     expect(queryByRole('button', '加载更多')).toBeNull()
@@ -189,7 +275,7 @@ describe('NativeSessionsBlock', () => {
 
     await click(byRole('button', '删除', rowA))
     await click(byRole('button', '确认删除', rowA))
-    await waitFor(() => expect(payloads(fixture, 'agent/session-delete')).toEqual([{ agentId: 'codebuddy', sessionId: 's-a' }]))
+    await waitFor(() => expect(payloads(fixture, 'agent/session-delete')).toEqual([{ agentId: 'pi', sessionId: 's-a' }]))
     await waitFor(() => expect(screen.queryByText('Row A')).toBeNull())
     expect(screen.getByText('Row B')).toBeDefined()
     expect(screen.getByText(/残留/)).toBeDefined()
@@ -280,14 +366,15 @@ describe('NativeSessionsBlock', () => {
     expect(payloads(fixture, 'agent/session-list').length).toBeGreaterThan(1)
   })
 
-  it('switches back to the Connection page when 测试 is clicked from the native sessions tab on an error row', async () => {
-    const fixture = await mountPanel({ sessionCaps: caps() })
-    await fixture.applyEvent({ type: 'agent/status', agentId: 'codebuddy', state: 'error' })
-    await act(async () => { await fixture.store.resync() })
-    await detail('原生会话')
+  it('lands directly on Native sessions when opened via initialPage and on rerender', async () => {
+    const fixture = createPanelFixture({ sessionCaps: caps() })
+    await fixture.ready
+    const { rerender } = render(createElement(AcpSettingsSection, { acp: fixture.store, initialPage: 'agents' }))
+    expect(payloads(fixture, 'agent/session-caps')).toEqual([])
+
+    rerender(createElement(AcpSettingsSection, { acp: fixture.store, initialPage: 'sessions' }))
+    await waitFor(() => expect(payloads(fixture, 'agent/session-caps')).toEqual([{ agentId: 'pi' }]))
     expect(byRole('button', '原生会话').getAttribute('aria-pressed')).toBe('true')
-    await click(byRole('button', '测试'))
-    await waitFor(() => expect(byRole('button', '连接').getAttribute('aria-pressed')).toBe('true'))
-    expect(textbox('显示名')).toBeDefined()
+    expect(byRole('region', 'pi 原生会话')).toBeDefined()
   })
 })

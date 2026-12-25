@@ -1,6 +1,7 @@
 /**
- * The 「原生会话」 settings tab: list / page / delete the ACP agent's OWN saved
- * sessions (ACP `session/list` / `session/delete`).
+ * The 「原生会话」 management block: list / page / delete an ACP agent's OWN
+ * saved sessions (ACP `session/list` / `session/delete`), hosted inside the
+ * top-level 「原生会话」 settings tab (`native-sessions-page.tsx`).
  *
  * All data comes from `UiState.agentSessions` (owned by `NativeSessionsService`);
  * this component only renders it and forwards the user's gestures. Entering the
@@ -47,12 +48,15 @@ export function NativeSessionsBlock({
   agentId,
   agentName,
   active,
+  showHeading = true,
 }: {
   acp: AcpStore
   agentId: string
   agentName: string
-  /** The tab is currently shown (and the row is open); entering it refreshes caps. */
+  /** The tab is currently shown; entering it refreshes caps. */
   active: boolean
+  /** Whether to render the block's own heading and intro line. */
+  showHeading?: boolean
 }) {
   const ui = useUi(acp)
   const entry = ui.agentSessions[agentId]
@@ -93,7 +97,7 @@ export function NativeSessionsBlock({
   }, [agentId])
 
   useEffect(() => {
-    if (confirming === undefined) return
+    if (!active || confirming === undefined) return
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       // The request is on air: the confirmation stays put (its buttons are
@@ -103,7 +107,7 @@ export function NativeSessionsBlock({
     }
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey) }
-  }, [confirming, deletingSessionId])
+  }, [active, confirming, deletingSessionId])
 
   // A row that disappeared (deleted / agent reset) closes its confirmation bar.
   useEffect(() => {
@@ -127,13 +131,17 @@ export function NativeSessionsBlock({
     : loaded ? acp.label('刷新', 'Refresh') : acp.label('列出会话', 'List sessions')
   const showList = !cleared
 
-  // First mount happens on the tab's first entry (the row gates it with
+  // First mount happens on the tab's first entry (the parent gates it with
   // `sessionsEntered`), so there is no hidden-state early return here: once
   // mounted, the block stays mounted and keeps its draft/list state.
   return (
     <div className="dwa-native-sessions" role="region" aria-label={acp.label(`${agentName} 原生会话`, `${agentName} native sessions`)}>
-      <h3 className="dwa-subsection-title">{acp.label('原生会话', 'Native sessions')}</h3>
-      <p className="dwa-hint">{acp.label('管理该 Agent 保存的会话；删除不会影响 DSH 对话。', 'Manage sessions saved by this agent; deleting them does not affect DSH conversations.')}</p>
+      {showHeading && (
+        <>
+          <h3 className="dwa-subsection-title">{acp.label('原生会话', 'Native sessions')}</h3>
+          <p className="dwa-hint">{acp.label('管理该 Agent 保存的会话；删除不会影响 DSH 对话。', 'Manage sessions saved by this agent; deleting them does not affect DSH conversations.')}</p>
+        </>
+      )}
       {supported === false ? (
         <p className="dwa-hint" role="status">{acp.label('当前宿主版本不支持原生会话管理。', 'This host version does not support native session management.')}</p>
       ) : known && !canList ? (
