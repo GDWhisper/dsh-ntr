@@ -154,6 +154,7 @@ NTR 会话的 `/` 属于 agent：菜单只列 agent 自己的行——命令（`
 
 - **严禁**改写上游文件、注册第二个 `/` 来源、改 preset 行来伪装，或替换整个 `conversation.composer`。
 - agent 命令清单**只由一个来源承载**（按名字优先 `command`，缺席回落第一个 `/` 来源）；agent 技能清单**只由名字为 `skill` 的来源承载**；其余来源在 ACP 会话里返回空——否则同一份清单每组各画一遍。**同源冲突规则**：当 command 回落的「第一个 `/` 来源」恰是 `skill` 来源时，command 角色优先、技能让位静默——命令是既有契约，冲突保旧。
+- **保留宿主本地附件入口（`file`）**：composer 的 `+` 按钮直接打开 `command` `/` 菜单，而原生「添加 → 文件」只是 `commandUi.live.contributions` 里的本地 UI 动作（点选调用 `inputHub.pickFiles`）。`command` 角色（仅真实 `name === 'command'`，非回落源）按纯内存只读该条 `action` 贡献（`available(session) === true` 才展示，**绝不**调 `originals.candidates` 拉宿主命令目录）；空查询时置于最前并与 agent 命令分置 `section.add` / `section.commands`（优先 `commandUi.t`，缺省回落 `添加`/`指令` / `Add`/`Commands`），`commands` 尚未读到或为空时也保留该行并照常节流触发刷新。`onPick` 用 `WeakSet` 认出宿主注入的那一行才委派回 `originals.onPick`（`consumeVia` + 打开文件选择器）；agent 自己声明的同名 `/file` 点击仍插回草稿，裸 Enter 的 `matchEnter` 仍归 agent（菜单展开时宿主 `file` 位于第 0 行，此时按 Enter 命中文件选择器）。
 - 每次调用按会话判定：舞台行自己的 `agentPreset` 优先，否则用 `session/chat-list` 的 `acpMode`；**没有证据时一律当作非 ACP（fail-open）**。
 - `candidates` 每敲一键都会重取，「按需重问宿主」（`ASK_INTERVAL_MS`）与「没有任何命令时补读一次」（`REFRESH_INTERVAL_MS`）都必须节流；技能行的 TTL 与 agentId 解析收在 store（`skillRowsFor` / `loadAgentSkills` / `skillInsertionFor`），数据侧见 [state.md](./state.md) 的「斜杠命令缓存」与「技能清单」。技能行打分三档（token/name 前缀 0、包含 1、folder 2，平手按 token），`hint` 只放 scope 作展示、**不做** inline 过滤（宿主对 hint 行的 inline 行为未验证，异常时回退：scope 并进 description、去掉 hint）。
 - 技能 pick 的插入文本按**当前**绑定解析（`skillInsertionFor` 复合键）；切 agent 后旧 token 查不到 → 不插入（fail-closed，绝不插出旧 agent 的路径）。

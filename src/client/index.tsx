@@ -54,7 +54,7 @@ import type { ModelSeatClaim, SeatSlots } from './model-seat.tsx'
 import { acpModeFromPresetEvent, ACP_PRESET_ID, rowAgentPreset, stagedIsAcpMode, stagedSessionOf, stagedSessionVerdict } from './acp-ui.tsx'
 import type { AcpChatInjected, AcpHostForkFace, AcpSessionFace, AcpSessionsSnapshot, SessionListSource } from './acp-ui.tsx'
 import { createSlashIsolation, slashAcpVerdict } from './slash-isolation.ts'
-import type { SlashSource } from './slash-isolation.ts'
+import type { CommandUiLike, SlashSource } from './slash-isolation.ts'
 import { SETTINGS_NAV_LABEL, installSettingsNavIcon } from './settings-nav-icon.ts'
 import { installAcpToolView } from './acp-tool-view.tsx'
 import { installSessionReleaseMenu } from './session-release.ts'
@@ -1207,6 +1207,8 @@ export function apply(ctx: Context): void {
       },
       skillInsertion: (sessionId, token) => store.skillInsertionFor(sessionId, token),
       refresh: (sessionId) => { void store.loadChatSessions(sessionId) },
+      commandUi: () => service<CommandUiLike>('commandUi'),
+      sectionLabels: () => ({ add: label('添加', 'Add'), commands: label('指令', 'Commands') }),
       onDiag: (line) => {
         store.noteSlashDiag(line)
         // Console once per distinct line: the NTR view shows the same string,

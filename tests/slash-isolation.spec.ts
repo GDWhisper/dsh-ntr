@@ -7,7 +7,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { commandCandidates, createSlashIsolation, skillCandidates, slashAcpVerdict } from '../src/client/slash-isolation.ts'
-import type { SlashIsolationOptions, SlashSource } from '../src/client/slash-isolation.ts'
+import type { CommandUiContribution, CommandUiLike, SlashIsolationOptions, SlashSource } from '../src/client/slash-isolation.ts'
 import type { AgentCommand } from '../src/client/store.ts'
 import type { AgentSkillEntry } from '../src/protocol.ts'
 
@@ -566,5 +566,187 @@ describe('createSlashIsolation skills', () => {
     expect(await skill.candidates!(ACP, { query: '' })).toEqual([{ name: 'agent-cmd', description: 'the agent command' }])
     // Its pick follows the command role, not the skill insertion.
     expect(skill.onPick!({ candidate: { name: 'agent-cmd' }, session: ACP })).toEqual({ text: '/agent-cmd ' })
+  })
+
+  it('preserves the host file action inside the command menu without reading the host command catalog', async () => {
+    const icon = { name: 'paperclip' }
+    const fileContribution: CommandUiContribution = {
+      name: 'file',
+      label: () => '文件',
+      icon,
+      available: session => session.sessionId === ACP.sessionId,
+      ui: { kind: 'action' },
+    }
+    const commandUi: CommandUiLike = {
+      live: { contributions: new Map([['file', fileContribution], ['goal', { name: 'goal', available: () => true, ui: { kind: 'action' } }]]) },
+      t: key => (key === 'section.add' ? '添加' : key === 'section.commands' ? '指令' : key),
+    }
+    const source = hostSource()
+    const { isolation } = harness({
+      commandUi: () => commandUi,
+      commands: () => [
+        { name: 'file', description: 'agent file command' },
+        { name: 'compact', description: 'compress the context' },
+      ],
+    }, source)
+    isolation.sync()
+
+    const rows = await source.candidates!(ACP, { query: '' })
+    expect(rows).toEqual([
+      { name: 'file', label: '文件', icon, section: '添加' },
+      { name: 'file', description: 'agent file command', section: '指令' },
+      { name: 'compact', description: 'compress the context', section: '指令' },
+    ])
+    // Host catalog was never queried.
+    expect(source.calls).toEqual([])
+
+    // Picking the preserved host row delegates to originals.onPick.
+    expect(source.onPick!({ candidate: rows[0], session: ACP })).toBe('handled')
+    expect(source.calls).toEqual(['onPick'])
+
+    // Picking the agent's own `/file` command still inserts draft text.
+    expect(source.onPick!({ candidate: rows[1], session: ACP })).toEqual({ text: '/file ' })
+    expect(source.calls).toEqual(['onPick'])
+
+    // Blind Enter on `/file` stays agent-owned (never claimed by the host).
+    expect(await source.matchEnter!(ACP, '/file', new AbortController().signal, { attachments: 0 })).toBeUndefined()
+
+    // Inline `+` click keeps the file action; search matches name or label and drops section headers.
+    expect(await source.candidates!(ACP, { query: '', position: 'inline' })).toEqual([
+      { name: 'file', label: '文件', icon, section: '添加' },
+      { name: 'file', description: 'agent file command', section: '指令' },
+      { name: 'compact', description: 'compress the context', section: '指令' },
+    ])
+    expect(await source.candidates!(ACP, { query: '文件' })).toEqual([
+      { name: 'file', label: '文件', icon },
+    ])
+    expect(await source.candidates!(ACP, { query: 'fi' })).toEqual([
+      { name: 'file', label: '文件', icon },
+      { name: 'file', description: 'agent file command' },
+    ])
+    expect(await source.candidates!(ACP, { query: 'comp' })).toEqual([
+      { name: 'compact', description: 'compress the context' },
+    ])
+  })
+
+  it('keeps the file action visible before agent commands load, and still triggers a throttled refresh', async () => {
+    const refresh = vi.fn()
+    const commandUi: CommandUiLike = {
+      live: {
+        contributions: new Map([['file', { name: 'file', label: () => 'File', available: () => true, ui: { kind: 'action' } }]]),
+      },
+    }
+    const source = hostSource()
+    const { isolation } = harness({
+      commandUi: () => commandUi,
+      commands: () => undefined,
+      refresh,
+      sectionLabels: () => ({ add: 'Add', commands: 'Commands' }),
+    }, source)
+    isolation.sync()
+
+    expect(await source.candidates!(ACP, { query: '' })).toEqual([
+      { name: 'file', label: 'File', section: 'Add' },
+    ])
+    expect(refresh).toHaveBeenCalledWith(ACP.sessionId)
+    expect(source.calls).toEqual([])
+  })
+
+  it('omits the file action when unavailable, throwing, non-action, or on a non-command fallback source', async () => {
+    const source = hostSource()
+    const unavailableUi: CommandUiLike = {
+      live: {
+        contributions: new Map([['file', { name: 'file', available: () => false, ui: { kind: 'action' } }]]),
+      },
+    }
+    const throwingUi: CommandUiLike = {
+      live: {
+        contributions: new Map([['file', { name: 'file', available: () => { throw new Error('boom') }, ui: { kind: 'action' } }]]),
+      },
+    }
+    const popupUi: CommandUiLike = {
+      live: {
+        contributions: new Map([['file', { name: 'file', available: () => true, ui: { kind: 'popup' } }]]),
+      },
+    }
+    const okUi: CommandUiLike = {
+      live: {
+        contributions: new Map([['file', { name: 'file', label: () => 'File', available: () => true, ui: { kind: 'action' } }]]),
+      },
+    }
+
+    for (const ui of [unavailableUi, throwingUi, popupUi]) {
+      const { source: s, isolation } = harness({ commandUi: () => ui })
+      isolation.sync()
+      expect(await s.candidates!(ACP, { query: '' })).toEqual([
+        { name: 'model', description: 'switch the model', hint: '<name>' },
+        { name: 'compact', description: 'compress the context' },
+      ])
+      isolation.dispose()
+    }
+
+    // Fallback non-command source must never receive host commandUi actions.
+    const fallback: HostSource = {
+      trigger: '/',
+      name: 'other',
+      calls: [],
+      candidates: async () => [],
+      onPick: () => 'handled',
+    }
+    const { isolation } = harness({ sources: () => [fallback], commandUi: () => okUi })
+    isolation.sync()
+    expect(await fallback.candidates!(ACP, { query: '' })).toEqual([
+      { name: 'model', description: 'switch the model', hint: '<name>' },
+      { name: 'compact', description: 'compress the context' },
+    ])
+    expect(fallback.onPick!({ candidate: { name: 'file' }, session: ACP })).toEqual({ text: '/file ' })
+    expect(source.calls).toEqual([])
+  })
+
+  it('handles empty agent commands, non-ACP sessions, and defensive commandUi fallbacks', async () => {
+    const okUi: CommandUiLike = {
+      live: {
+        contributions: new Map([['file', {
+          name: 'file',
+          label: () => { throw new Error('label boom') },
+          description: () => { throw new Error('desc boom') },
+          available: () => true,
+          ui: { kind: 'action' },
+        }]]),
+      },
+      t: key => (key === 'section.add' ? 'command.section.add' : (() => { throw new Error('t boom') })()),
+    }
+    const source = hostSource()
+    const { isolation } = harness({
+      commandUi: () => okUi,
+      commands: () => [],
+      sectionLabels: () => ({ add: '添加', commands: '指令' }),
+    }, source)
+    isolation.sync()
+
+    // Empty agent commands: only the `file` row under the fallback Add section, no dangling Commands row.
+    expect(await source.candidates!(ACP, { query: '' })).toEqual([
+      { name: 'file', section: '添加' },
+    ])
+    // Non-ACP session delegates directly without duplication.
+    expect(await source.candidates!(ORDINARY, { query: '' })).toEqual([
+      { name: 'model', description: 'host model picker' },
+    ])
+    expect(source.calls).toEqual(['candidates'])
+
+    // Throwing `commandUi()` or missing `live` degrades cleanly to agent commands only.
+    for (const badUi of [
+      () => { throw new Error('svc boom') },
+      () => ({}),
+    ]) {
+      const s = hostSource()
+      const h = harness({ commandUi: badUi }, s)
+      h.isolation.sync()
+      expect(await s.candidates!(ACP, { query: '' })).toEqual([
+        { name: 'model', description: 'switch the model', hint: '<name>' },
+        { name: 'compact', description: 'compress the context' },
+      ])
+      h.isolation.dispose()
+    }
   })
 })

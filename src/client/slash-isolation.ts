@@ -55,7 +55,34 @@ export interface SlashCandidate {
   label?: string
   description?: string
   hint?: string
+  icon?: unknown
+  section?: string
 }
+
+/** Structural subset of one host `commandUi` contribution kept in ACP mode. */
+export interface CommandUiContribution {
+  readonly name: string
+  readonly label?: () => string
+  readonly description?: () => string
+  readonly icon?: unknown
+  readonly available?: (session: SlashSession) => boolean
+  readonly ui?: { readonly kind?: string }
+}
+
+/** Structural subset of the live host `commandUi` service (read purely from memory). */
+export interface CommandUiLike {
+  readonly live?: {
+    readonly contributions?: ReadonlyMap<string, CommandUiContribution>
+  }
+  readonly t?: (key: string) => string
+}
+
+/**
+ * Host composer-local actions preserved in the `command` `/` menu during ACP
+ * mode. Only pure composer UI actions belong here — never harness commands
+ * such as `goal` / `plan` / `feedback` / `compact` / `permission`.
+ */
+const PRESERVED_ACTION_NAMES: readonly string[] = ['file']
 
 /** The only field these hooks receive about the owning conversation. */
 export interface SlashSession {
@@ -116,6 +143,14 @@ export interface SlashIsolationOptions {
   skillInsertion(sessionId: string, token: string): string | undefined
   /** Kick a fresh `session/chat-list` read (fire and forget). */
   refresh(sessionId: string): void
+  /**
+   * Live host `commandUi` service (`live.contributions` + optional `t`),
+   * read strictly in memory so composer-local actions (`file`) stay reachable
+   * from the `+` menu without querying the host command catalog RPC.
+   */
+  commandUi?(): CommandUiLike | undefined
+  /** Fallback section titles when `commandUi.t` is absent or lacks the key. */
+  sectionLabels?(): { readonly add: string; readonly commands: string }
   /** Fail-open reports (console and the caller's own sink). */
   onDiag?(line: string): void
 }
@@ -306,11 +341,79 @@ export function skillCandidates(rows: readonly AgentSkillEntry[], query: string)
   return scored.map(entry => entry.candidate)
 }
 
+function resolveSectionLabel(commandUi: CommandUiLike | undefined, key: string, fallback: string): string {
+  if (typeof commandUi?.t !== 'function') return fallback
+  try {
+    const value = commandUi.t(key)
+    if (typeof value === 'string' && value !== '' && value !== key && !value.endsWith(`.${key}`)) return value
+  } catch {
+    // Missing or throwing locale formatter falls back to the caller's pair.
+  }
+  return fallback
+}
+
+function preservedActionCandidates(
+  commandUi: CommandUiLike | undefined,
+  session: SlashSession,
+  query: string,
+  addSection: string | undefined,
+): SlashCandidate[] {
+  const contributions = commandUi?.live?.contributions
+  if (contributions === undefined || typeof contributions.get !== 'function') return []
+  const q = query.trim().toLowerCase()
+  const rows: SlashCandidate[] = []
+  for (const name of PRESERVED_ACTION_NAMES) {
+    let contribution: CommandUiContribution | undefined
+    try {
+      contribution = contributions.get(name)
+    } catch {
+      continue
+    }
+    if (contribution === undefined || contribution.ui?.kind !== 'action' || typeof contribution.available !== 'function') continue
+    let available = false
+    try {
+      available = contribution.available(session) === true
+    } catch {
+      continue
+    }
+    if (!available) continue
+    let label: string | undefined
+    try {
+      const raw = typeof contribution.label === 'function' ? contribution.label() : undefined
+      label = typeof raw === 'string' && raw !== '' ? raw : undefined
+    } catch {
+      label = undefined
+    }
+    let description: string | undefined
+    try {
+      const raw = typeof contribution.description === 'function' ? contribution.description() : undefined
+      description = typeof raw === 'string' && raw !== '' ? raw : undefined
+    } catch {
+      description = undefined
+    }
+    if (q !== '') {
+      const nameHit = alignmentScore(name.toLowerCase(), q) !== undefined
+      const labelHit = label !== undefined && label.toLowerCase().includes(q)
+      if (!nameHit && !labelHit) continue
+    }
+    rows.push({
+      name,
+      ...(label !== undefined ? { label } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(contribution.icon !== undefined ? { icon: contribution.icon } : {}),
+      ...(q === '' && addSection !== undefined ? { section: addSection } : {}),
+    })
+  }
+  return rows
+}
+
 export function createSlashIsolation(options: SlashIsolationOptions): SlashIsolation {
   /** This instance's identity in the wrap marker (see `dispose`). */
   const owner = {}
   /** Sources this instance wrapped, so dispose can restore them. */
   const owned = new Set<SlashSource>()
+  /** Exact candidate objects injected from host composer-local actions (`file`). */
+  const preservedCandidates = new WeakSet<SlashCandidate>()
   /**
    * The two `/` sources that carry a role in ACP mode, picked by NAME so the
    * choice does not depend on registration order: `servingCommand` answers the
@@ -429,6 +532,37 @@ export function createSlashIsolation(options: SlashIsolationOptions): SlashIsola
         return skillCandidates(skillRows, req?.query ?? '')
       }
       if (servingCommand !== source) return []
+      const query = req?.query ?? ''
+      // Only the real `command` source dispatches `commandUi` contributions in
+      // `onPick`; when fallback landed on another `/` source, keep actions out.
+      const isHostCommandSource = source.name === 'command'
+      let commandUi: CommandUiLike | undefined
+      if (isHostCommandSource && typeof options.commandUi === 'function') {
+        try {
+          commandUi = options.commandUi()
+        } catch {
+          commandUi = undefined
+        }
+      }
+      const trimmedQuery = query.trim()
+      let fallbackSections: { readonly add: string; readonly commands: string } | undefined
+      if (trimmedQuery === '' && typeof options.sectionLabels === 'function') {
+        try {
+          fallbackSections = options.sectionLabels()
+        } catch {
+          fallbackSections = undefined
+        }
+      }
+      const addSection = trimmedQuery === ''
+        ? resolveSectionLabel(commandUi, 'section.add', fallbackSections?.add ?? 'Add')
+        : undefined
+      const cmdSection = trimmedQuery === ''
+        ? resolveSectionLabel(commandUi, 'section.commands', fallbackSections?.commands ?? 'Commands')
+        : undefined
+      const actions = isHostCommandSource
+        ? preservedActionCandidates(commandUi, session, query, addSection)
+        : []
+      for (const action of actions) preservedCandidates.add(action)
       let commands: readonly AgentCommand[] | undefined
       try {
         commands = await options.commands(sessionId)
@@ -445,12 +579,16 @@ export function createSlashIsolation(options: SlashIsolationOptions): SlashIsola
           refreshedAt.set(sessionId, Date.now())
           options.refresh(sessionId)
         }
-        return []
+        return actions
       }
-      const rows = commandCandidates(commands, req?.query ?? '')
+      const rawRows = commandCandidates(commands, query)
       // Same rule the host menu applies: a command that takes arguments is
       // only a completion at the leading position, not inside running text.
-      return req?.position === 'inline' ? rows.filter(row => row.hint === undefined) : rows
+      const visibleRows = req?.position === 'inline' ? rawRows.filter(row => row.hint === undefined) : rawRows
+      const commandRows = actions.length > 0 && trimmedQuery === '' && cmdSection !== undefined
+        ? visibleRows.map(row => ({ ...row, section: cmdSection }))
+        : visibleRows
+      return actions.length > 0 ? [...actions, ...commandRows] : commandRows
     }
     source.candidates = candidates
     patched.push({ key: 'candidates', wrapper: candidates })
@@ -495,6 +633,9 @@ export function createSlashIsolation(options: SlashIsolationOptions): SlashIsola
           } catch {
             return undefined
           }
+        }
+        if (source === servingCommand && source.name === 'command' && pick?.candidate !== undefined && preservedCandidates.has(pick.candidate)) {
+          return originals.onPick!.call(source, pick)
         }
         return { text: `/${name} ` }
       }
