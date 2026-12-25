@@ -1,5 +1,5 @@
 /**
- * Top-level 「原生会话」 settings page: pick a configured agent and manage its
+ * Top-level 「会话管理」 settings page: pick a configured agent and manage its
  * own saved sessions via `NativeSessionsBlock`.
  *
  * Mounted on first entry and kept mounted while hidden (by `panel.tsx`), so
@@ -33,10 +33,10 @@ export function NativeSessionsPage({
   const selectedAgent = agents.find(agent => agent.id === selectedId) ?? agents[0]
 
   return (
-    <section className="dwa-section" aria-label={acp.label('原生会话', 'Native sessions')}>
+    <section className="dwa-section" aria-label={acp.label('会话管理', 'Session management')}>
       <div className="dwa-section-heading">
         <div>
-          <h3 className="dwa-section-title">{acp.label('原生会话', 'Native sessions')}</h3>
+          <h3 className="dwa-section-title">{acp.label('会话管理', 'Session management')}</h3>
           <p className="dwa-section-copy">
             {acp.label(
               '管理各智能体保存的会话；删除不会影响 DSH 对话。',

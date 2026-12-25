@@ -12,7 +12,7 @@ describe('AcpSettingsSection navigation', () => {
   it('starts with collapsed agents, no creation form, and no model cache read or probe', async () => {
     const fixture = await mountPanel()
     const nav = byRole('navigation', 'NTR 设置分类')
-    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '审批时限', '进程管理', '原生会话', '对话外观', '日志'])
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '审批时限', '进程管理', '会话管理', '对话外观', '日志'])
     expect(byRole('button', '智能体', nav, { where: element => element.getAttribute('aria-pressed') === 'true' })).toBeDefined()
     expect(byRole('region', '已接入的智能体')).toBeDefined()
     expect(byRole('button', '管理 CodeBuddy', document.body, { where: element => element.getAttribute('aria-expanded') === 'false' })).toBeDefined()
@@ -336,7 +336,7 @@ describe('AcpSettingsSection navigation', () => {
   it('omits the approval category on a host without its RPC, without losing permission answers', async () => {
     await mountPanel({ approvalDeadlines: null, permissions: [permission()] })
     const nav = byRole('navigation', 'NTR 设置分类')
-    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '进程管理', '原生会话', '对话外观', '日志'])
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['智能体', '技能', '进程管理', '会话管理', '对话外观', '日志'])
     expect(queryByRole('slider', '等待时长', document.body, { includeHidden: true })).toBeNull()
     await category('对话外观')
     expect(byRole('button', 'Always Allow')).toBeDefined()

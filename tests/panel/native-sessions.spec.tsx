@@ -37,7 +37,7 @@ const page = (sessions: NativeSessionItemView[], over: Partial<AgentSessionListR
 })
 
 async function openSessionsTab(): Promise<void> {
-  await category('原生会话')
+  await category('会话管理')
 }
 
 describe('NativeSessionsPage', () => {
@@ -49,7 +49,7 @@ describe('NativeSessionsPage', () => {
     await openSessionsTab()
     await waitFor(() => expect(payloads(fixture, 'agent/session-caps')).toEqual([{ agentId: 'pi' }]))
     expect(payloads(fixture, 'agent/session-list')).toEqual([])
-    expect(byRole('button', '原生会话').getAttribute('aria-pressed')).toBe('true')
+    expect(byRole('button', '会话管理').getAttribute('aria-pressed')).toBe('true')
     expect(byRole('region', 'pi 原生会话')).toBeDefined()
     // Re-entering the tab refreshes caps (memory-only), never lists on its own.
     await category('智能体')
@@ -139,11 +139,11 @@ describe('NativeSessionsPage', () => {
   it('does not render a Native sessions sub-tab inside an agent card or creation wizard', async () => {
     await mountPanel()
     await click(byRole('button', '管理 CodeBuddy'))
-    expect(queryByRole('button', '原生会话', byRole('navigation', 'CodeBuddy 配置'))).toBeNull()
+    expect(queryByRole('button', '会话管理', byRole('navigation', 'CodeBuddy 配置'))).toBeNull()
     await click(byRole('button', '添加智能体'))
     await click(byRole('button', /自定义/))
     await click(byRole('button', '下一步'))
-    expect(queryByRole('button', '原生会话', byRole('region', '添加智能体'))).toBeNull()
+    expect(queryByRole('button', '会话管理', byRole('region', '添加智能体'))).toBeNull()
   }, 30_000)
 
   it('shows the old-host degradation line when the host has no endpoint', async () => {
@@ -374,7 +374,7 @@ describe('NativeSessionsPage', () => {
 
     rerender(createElement(AcpSettingsSection, { acp: fixture.store, initialPage: 'sessions' }))
     await waitFor(() => expect(payloads(fixture, 'agent/session-caps')).toEqual([{ agentId: 'pi' }]))
-    expect(byRole('button', '原生会话').getAttribute('aria-pressed')).toBe('true')
+    expect(byRole('button', '会话管理').getAttribute('aria-pressed')).toBe('true')
     expect(byRole('region', 'pi 原生会话')).toBeDefined()
   })
 })
