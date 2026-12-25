@@ -21,7 +21,7 @@
 
 import type { PermissionOption, RequestPermissionResponse } from '@agentclientprotocol/sdk'
 import type { EventHub } from '../impl.ts'
-import { codebuddyAnswersFor, pickAutoOption, pickCodebuddyDefault, pickQuestionDefault } from '../impl.ts'
+import { codebuddyAnswersFor, isReadOnlyToolKind, pickAutoOption, pickCodebuddyDefault, pickQuestionDefault } from '../impl.ts'
 import type {
   AcpEvent, PermissionAnswers, PermissionAskKind, PermissionOutcome, PermissionQuestionView,
   PermissionTimeoutMode, QuestionTimeoutMode,
@@ -117,6 +117,14 @@ function planExpiredAsk(input: ExpiredAskInput): ExpiryDecision {
     }
   }
   const views = input.options.map(option => ({ optionId: option.optionId, name: option.name, kind: option.kind }))
+  if (!question && input.session.permissionPolicy?.allowReadOnlyOnly === true) {
+    if (!isReadOnlyToolKind(input.toolCall)) return { outcome: { outcome: 'cancelled' } }
+    // Strict `allow_once` only: never grant `allow_always` (which can persist
+    // into a shared non-A1 process) and never fall back to an unknown option.
+    const picked = views.find(option => option.kind === 'allow_once' && option.optionId !== '')
+    if (picked === undefined) return { outcome: { outcome: 'cancelled' } }
+    return { outcome: { outcome: 'selected', optionId: picked.optionId }, label: picked.name }
+  }
   const picked = question
     ? (questionTimeoutMode === 'first' ? pickQuestionDefault(views) : undefined)
     : (mode === 'auto' ? pickAutoOption(views, input.session.permissionPolicy?.preferOnce === true) : undefined)

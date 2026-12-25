@@ -136,6 +136,19 @@ const WRITE_TOOL_KINDS = new Set(['edit', 'delete', 'move'])
 /** ACP `ToolCall.kind` values that provably take no file effect. */
 const READ_TOOL_KINDS = new Set(['read', 'search', 'think', 'fetch', 'switch_mode'])
 
+/**
+ * Strictly read-only ACP `ToolCall.kind` values allowed by ephemeral LLM
+ * sessions (`allowReadOnlyOnly`): excludes `switch_mode` so a one-shot call
+ * cannot alter agent mode, and excludes unknown/missing kinds.
+ */
+const STRICT_READ_ONLY_TOOL_KINDS = new Set(['read', 'search', 'think', 'fetch'])
+
+/** True only when the tool call declares a strictly read-only ACP `ToolCall.kind`. */
+export function isReadOnlyToolKind(toolCall: unknown): boolean {
+  const kind = permissionToolKind(toolCall)
+  return kind !== undefined && STRICT_READ_ONLY_TOOL_KINDS.has(kind)
+}
+
 /** Structural read of ACP `ToolCall.kind`; anything unexpected stays `undefined` (= effect unknown). */
 export function permissionToolKind(toolCall: unknown): string | undefined {
   const kind = (toolCall as { kind?: unknown } | null | undefined)?.kind

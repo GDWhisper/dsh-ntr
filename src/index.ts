@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import { ACP_PRESET_ID, AcpAdvisorBindingStore, AcpAdvisorService, AcpAdvisorToolRegistration, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
+import { ACP_PRESET_ID, AcpAdvisorBindingStore, AcpAdvisorService, AcpAdvisorToolRegistration, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, NtrLlmService, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
@@ -360,6 +360,24 @@ export function apply(ctx: Context, config?: unknown): void {
     closeSession: sessionId => manager.closeSession(sessionId),
     transcript: (sessionId, afterSeq) => manager.transcript(sessionId, afterSeq),
   })
+  // Provide `ntrLlm` after `delegateService` exists so no synchronous consumer
+  // during `ctx.provide` can hit the `delegateService` TDZ.
+  const ntrLlm = new NtrLlmService({
+    hub,
+    agentViews: () => manager.agentViews(),
+    agentCatalog: agentId => manager.agentCatalog(agentId),
+    defOf: agentId => manager.defOf(agentId),
+    startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
+    setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
+    sessionOptions: sessionId => manager.sessionOptions(sessionId),
+    setConfigOption: (sessionId, configId, value) => manager.setConfigOption(sessionId, configId, value),
+    prompt: (sessionId, prompt) => manager.prompt(sessionId, prompt),
+    cancel: sessionId => manager.cancel(sessionId),
+    closeSession: sessionId => manager.closeSession(sessionId),
+    transcript: (sessionId, afterSeq) => manager.transcript(sessionId, afterSeq),
+    serialize: (agentId, command, signal, task) => delegateService.runSerialized(agentId, command, signal, task),
+  })
+  if (typeof ctx.provide === 'function') ctx.provide('ntrLlm', ntrLlm)
   /**
    * The optional native subagent seam (`ctx.subagents`, host 0.2.2+). Probed
    * structurally and NEVER injected at the top level: an old host without it
@@ -1047,9 +1065,9 @@ export function apply(ctx: Context, config?: unknown): void {
     suppress: event => {
       if (event.type === 'session/created' && event.session.hidden === true) return true
       const sessionId = (event as { sessionId?: unknown }).sessionId
-      return typeof sessionId === 'string' && advisor.hidesSession(sessionId)
+      return typeof sessionId === 'string' && (advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId))
     },
-    isSessionHidden: sessionId => advisor.hidesSession(sessionId),
+    isSessionHidden: sessionId => advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId),
   })
 
   ctx.effect(

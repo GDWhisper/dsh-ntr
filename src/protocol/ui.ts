@@ -512,7 +512,18 @@ export type DelegateGuidance = (typeof DELEGATE_GUIDANCE)[number]
  * `allow_always` on a shared (non-A1) process, where an `allow_always` memory
  * could leak into the main session's later asks.
  */
-export interface AcpDelegatePolicy { mode: PermissionTimeoutMode; windowMs: number; preferOnce?: boolean }
+export interface AcpDelegatePolicy {
+  mode: PermissionTimeoutMode
+  windowMs: number
+  preferOnce?: boolean
+  /**
+   * When true (paired with `mode: 'auto', windowMs: 0`), approve only tool
+   * calls whose declared ACP `ToolCall.kind` is strictly read-only
+   * (`read` / `search` / `think` / `fetch`); refuse every other kind (write,
+   * execute, unknown, or `switch_mode`) immediately with `cancelled`.
+   */
+  allowReadOnlyOnly?: boolean
+}
 
 /**
  * The delegate-only `startSession` options — the ONE authoritative shape shared

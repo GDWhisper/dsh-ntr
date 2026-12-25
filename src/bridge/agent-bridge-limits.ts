@@ -147,6 +147,9 @@ export function handleBridgeFsWrite(
   if (session === undefined) {
     throw fsRequestError(`acp: fs request for unknown session ${params.sessionId}`)
   }
+  if (session.permissionPolicy?.allowReadOnlyOnly === true) {
+    throw fsRequestError('acp: fs write refused: session is restricted to read-only operations')
+  }
   if (params.content.length > FS_MAX_WRITE_BYTES) {
     throw fsRequestError(`acp: fs write refused: payload exceeds ${String(FS_MAX_WRITE_BYTES)} bytes`)
   }

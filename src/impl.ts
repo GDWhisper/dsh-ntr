@@ -166,6 +166,7 @@ export {
   permissionRequestFrame,
   permissionToolKind,
   permissionToolPaths,
+  isReadOnlyToolKind,
   pickAutoOption,
   pickQuestionDefault,
 } from './impl/permission.ts'

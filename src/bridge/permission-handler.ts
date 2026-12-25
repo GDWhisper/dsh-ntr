@@ -150,7 +150,7 @@ export class PermissionHandler {
       mode,
       timeoutMs,
       elicitationTimeoutMs: this.elicitationTimeoutMs,
-      questionTimeoutMode: this.questionTimeoutMode,
+      questionTimeoutMode: session.permissionPolicy?.allowReadOnlyOnly === true ? 'cancel' : this.questionTimeoutMode,
       ...(session.dshSessionId === undefined ? {} : { dshSessionId: session.dshSessionId }),
       now: Date.now(),
     })
