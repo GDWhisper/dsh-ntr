@@ -22,9 +22,11 @@ import {
   normalizeApprovalWindow,
   parsePersistedAdvisor,
   parsePersistedApprovalDeadlines,
+  parsePersistedDisabledMcpNames,
   validateAdvisorPatch,
   validateApprovalDeadlines,
   validateDelegateConfig,
+  validateDisabledMcpNames,
   validateMcpServers,
   validatePermissionTimeoutMode,
   validateQuestionTimeoutMode,
@@ -149,6 +151,8 @@ export interface PersistedSettings {
   skillsMcpEnabled?: boolean
   sharedMcpServers?: AcpMcpServerDef[]
   hostMcpSyncEnabled?: boolean
+  disabledSharedMcpServers?: string[]
+  disabledHostMcpServers?: string[]
   approvalDeadlines?: ApprovalDeadlinePatch
   idleRelease?: { idleTimeoutMs: number }
   /**
@@ -191,7 +195,9 @@ export class SettingsService {
   private skillsMcpEnabledSetting?: boolean
   private sharedMcpServersSetting?: AcpMcpServerDef[]
   private hostMcpSyncEnabledSetting?: boolean
-  private hostMcpReader?: () => HostMcpSnapshot
+  private disabledSharedMcpServersSetting?: string[]
+  private disabledHostMcpServersSetting?: string[]
+  private hostMcpReader?: (excluded?: ReadonlySet<string>) => HostMcpSnapshot
   /**
    * What `cordis.patch.yml` asked for — ONLY if it actually named the key.
    * This is the deployment baseline, kept apart from {@link deadlineOverride}
@@ -626,51 +632,106 @@ export class SettingsService {
   }
 
   /** Wire the optional host MCP snapshot reader — manager table plus loader `dsh-mcp-client` rows (host entry only). */
-  setHostMcpReader(reader?: () => HostMcpSnapshot): void {
+  setHostMcpReader(reader?: (excluded?: ReadonlySet<string>) => HostMcpSnapshot): void {
     this.hostMcpReader = reader
   }
 
   /** Unified MCP settings view for the settings page's「MCP」tab. */
   sharedMcp(): AcpSharedMcpSettings {
-    const host = this.hostMcpReader?.() ?? { available: false, summaries: [], servers: [] }
+    const excludedHost = this.disabledHostMcpServersSetting
+    const excludedHostSet = excludedHost === undefined || excludedHost.length === 0
+      ? undefined
+      : new Set(excludedHost)
+    const host = this.hostMcpReader?.(excludedHostSet) ?? { available: false, summaries: [], servers: [] }
+    // Ensure a 0-arg reader that ignored `excludedHostSet` still reports excluded rows as not syncable.
+    const hostSummaries = excludedHostSet === undefined
+      ? host.summaries
+      : host.summaries.map(summary => excludedHostSet.has(summary.name) && summary.syncable
+        ? { ...summary, syncable: false }
+        : summary)
+    const disabledShared = this.disabledSharedMcpServersSetting
     return {
       servers: (this.sharedMcpServersSetting ?? []).map(s => ({ ...s })),
       hostSyncEnabled: this.hostMcpSyncEnabledSetting === true,
+      ...(disabledShared === undefined || disabledShared.length === 0 ? {} : { disabledSharedServers: [...disabledShared] }),
+      ...(excludedHost === undefined || excludedHost.length === 0 ? {} : { disabledHostServers: [...excludedHost] }),
       hostAvailable: host.available,
-      ...(host.available ? { hostServers: host.summaries } : {}),
+      ...(host.available ? { hostServers: hostSummaries } : {}),
     }
   }
 
-  /** Strictly persist and hot-apply unified MCP servers and/or host sync toggle. */
+  /** Strictly persist and hot-apply unified MCP servers, host sync toggle, and per-server disabled lists. */
   async setSharedMcp(patch: SharedMcpSetPayload): Promise<void> {
     const prevServers = this.sharedMcpServersSetting
     const prevHostSync = this.hostMcpSyncEnabledSetting
-    if (patch.servers !== undefined) {
-      const validated = validateMcpServers(patch.servers, 'sharedMcp.servers', 'bad_payload')
-      this.sharedMcpServersSetting = validated.length === 0 ? undefined : validated
-    }
-    if (patch.hostSyncEnabled !== undefined) {
-      if (typeof patch.hostSyncEnabled !== 'boolean') {
-        this.sharedMcpServersSetting = prevServers
-        throw new AcpError('bad_payload', 'acp: hostSyncEnabled must be a boolean')
-      }
-      this.hostMcpSyncEnabledSetting = patch.hostSyncEnabled
-    }
+    const prevDisabledShared = this.disabledSharedMcpServersSetting
+    const prevDisabledHost = this.disabledHostMcpServersSetting
     try {
+      if (patch.servers !== undefined) {
+        const validated = validateMcpServers(patch.servers, 'sharedMcp.servers', 'bad_payload')
+        this.sharedMcpServersSetting = validated.length === 0 ? undefined : validated
+      }
+      if (patch.hostSyncEnabled !== undefined) {
+        if (typeof patch.hostSyncEnabled !== 'boolean') {
+          throw new AcpError('bad_payload', 'acp: hostSyncEnabled must be a boolean')
+        }
+        this.hostMcpSyncEnabledSetting = patch.hostSyncEnabled
+      }
+      if (patch.disabledSharedServers !== undefined) {
+        const validated = validateDisabledMcpNames(
+          patch.disabledSharedServers,
+          'sharedMcp.disabledSharedServers',
+          'bad_payload',
+        )
+        this.disabledSharedMcpServersSetting = validated.length === 0 ? undefined : validated
+      }
+      if (patch.disabledHostServers !== undefined) {
+        const validated = validateDisabledMcpNames(
+          patch.disabledHostServers,
+          'sharedMcp.disabledHostServers',
+          'bad_payload',
+        )
+        this.disabledHostMcpServersSetting = validated.length === 0 ? undefined : validated
+      }
+      if (patch.servers !== undefined && this.disabledSharedMcpServersSetting !== undefined) {
+        const liveNames = new Set((this.sharedMcpServersSetting ?? []).map(server => server.name))
+        const pruned = this.disabledSharedMcpServersSetting.filter(name => liveNames.has(name))
+        this.disabledSharedMcpServersSetting = pruned.length === 0 ? undefined : pruned
+      }
       this.host.persistAgentsStrict()
     } catch (error) {
       this.sharedMcpServersSetting = prevServers
       this.hostMcpSyncEnabledSetting = prevHostSync
+      this.disabledSharedMcpServersSetting = prevDisabledShared
+      this.disabledHostMcpServersSetting = prevDisabledHost
       throw error
     }
   }
 
   /** Live per-request MCP context consumed by `AgentBridge.mcpServersForSession`. */
   sessionMcpContext(): SessionMcpLiveContext {
-    const host = this.hostMcpSyncEnabledSetting === true ? this.hostMcpReader?.().servers : undefined
+    const excludedShared = this.disabledSharedMcpServersSetting
+    const excludedSharedSet = excludedShared === undefined || excludedShared.length === 0
+      ? undefined
+      : new Set(excludedShared)
+    const shared = this.sharedMcpServersSetting === undefined
+      ? undefined
+      : excludedSharedSet === undefined
+        ? this.sharedMcpServersSetting
+        : this.sharedMcpServersSetting.filter(s => !excludedSharedSet.has(s.name))
+    const excludedHost = this.disabledHostMcpServersSetting
+    const excludedHostSet = excludedHost === undefined || excludedHost.length === 0
+      ? undefined
+      : new Set(excludedHost)
+    const rawHost = this.hostMcpSyncEnabledSetting === true
+      ? this.hostMcpReader?.(excludedHostSet)?.servers
+      : undefined
+    const host = rawHost === undefined || excludedHostSet === undefined
+      ? rawHost
+      : rawHost.filter(s => !excludedHostSet.has(s.name))
     return {
       skills: this.host.currentTuning().skillsMcpEnabled,
-      ...(this.sharedMcpServersSetting === undefined ? {} : { shared: this.sharedMcpServersSetting }),
+      ...(shared === undefined || shared.length === 0 ? {} : { shared }),
       ...(host === undefined || host.length === 0 ? {} : { host }),
     }
   }
@@ -1132,6 +1193,18 @@ export class SettingsService {
     }
     const storedHostMcpSync = parsed.hostMcpSyncEnabled
     this.hostMcpSyncEnabledSetting = typeof storedHostMcpSync === 'boolean' ? storedHostMcpSync : undefined
+    const parsedDisabledShared = parsePersistedDisabledMcpNames(parsed.disabledSharedMcpServers)
+    if (parsedDisabledShared === undefined || this.sharedMcpServersSetting === undefined) {
+      this.disabledSharedMcpServersSetting = undefined
+    } else {
+      const liveSharedNames = new Set(this.sharedMcpServersSetting.map(server => server.name))
+      const pruned = parsedDisabledShared.filter(name => liveSharedNames.has(name))
+      this.disabledSharedMcpServersSetting = pruned.length === 0 ? undefined : pruned
+    }
+    // Never prune disabled host names against the live snapshot on boot: a host
+    // source may be temporarily absent while loading, and forgetting an opt-out
+    // would silently re-enable that server later.
+    this.disabledHostMcpServersSetting = parsePersistedDisabledMcpNames(parsed.disabledHostMcpServers)
     // The settings page's approval-deadline override. Re-validated per key on
     // every boot because the state file is user- and version-editable.
     this.deadlineOverride = parsePersistedApprovalDeadlines(parsed.approvalDeadlines)
@@ -1225,6 +1298,12 @@ export class SettingsService {
       ...(this.hostMcpSyncEnabledSetting === undefined
         ? {}
         : { hostMcpSyncEnabled: this.hostMcpSyncEnabledSetting }),
+      ...(this.disabledSharedMcpServersSetting === undefined || this.disabledSharedMcpServersSetting.length === 0
+        ? {}
+        : { disabledSharedMcpServers: [...this.disabledSharedMcpServersSetting] }),
+      ...(this.disabledHostMcpServersSetting === undefined || this.disabledHostMcpServersSetting.length === 0
+        ? {}
+        : { disabledHostMcpServers: [...this.disabledHostMcpServersSetting] }),
       ...(Object.keys(this.deadlineOverride).length === 0
         ? {}
         : { approvalDeadlines: { ...this.deadlineOverride } }),

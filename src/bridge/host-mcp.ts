@@ -164,6 +164,7 @@ function appendEntry(
   entry: HostMcpEndpointLike,
   transport: AcpMcpTransport,
   enabled: boolean,
+  excluded?: ReadonlySet<string>,
 ): void {
   const hasCredentialTemplate = entryHasTemplate(entry)
   const hasOAuth = entry.oauth !== undefined && entry.oauth !== null && entry.oauth !== false
@@ -205,7 +206,11 @@ function appendEntry(
       syncable: false,
     }
   }
-  const syncable = enabled && !hasCredentialTemplate && !hasOAuth && out.servers.length < MCP_SERVERS_MAX
+  const syncable = enabled
+    && !hasCredentialTemplate
+    && !hasOAuth
+    && excluded?.has(name) !== true
+    && out.servers.length < MCP_SERVERS_MAX
   out.summaries.push({ ...summary, syncable })
   if (syncable) out.servers.push(server)
 }
@@ -217,7 +222,10 @@ function appendEntry(
  * manager and intentionally outside this snapshot. Never throws: an unreadable
  * or misbehaving host service degrades to `{ available: false, summaries: [], servers: [] }`.
  */
-export function readHostMcpSnapshot(manager: HostMcpManagerLike | undefined): HostMcpSnapshot {
+export function readHostMcpSnapshot(
+  manager: HostMcpManagerLike | undefined,
+  excluded?: ReadonlySet<string>,
+): HostMcpSnapshot {
   let rawEntries: Record<string, HostMcpManagedEntryLike> | undefined
   try {
     const getter = manager?.config?.servers?.get
@@ -234,9 +242,9 @@ export function readHostMcpSnapshot(manager: HostMcpManagerLike | undefined): Ho
   for (const [name, entry] of Object.entries(rawEntries)) {
     if (name.trim() === '' || name.length > MCP_SERVER_NAME_MAX || entry === null || typeof entry !== 'object') continue
     const enabled = entry.enabled !== false
-    if (entry.transport === 'stdio') appendEntry(out, name, entry, 'stdio', enabled)
-    else if (entry.transport === 'streamable-http' || entry.transport === 'http') appendEntry(out, name, entry, 'http', enabled)
-    else if (entry.transport === 'sse') appendEntry(out, name, entry, 'sse', enabled)
+    if (entry.transport === 'stdio') appendEntry(out, name, entry, 'stdio', enabled, excluded)
+    else if (entry.transport === 'streamable-http' || entry.transport === 'http') appendEntry(out, name, entry, 'http', enabled, excluded)
+    else if (entry.transport === 'sse') appendEntry(out, name, entry, 'sse', enabled, excluded)
   }
   return { available: true, summaries: out.summaries, servers: out.servers }
 }
@@ -292,7 +300,10 @@ function loaderRowOf(row: HostMcpLoaderEntryLike | undefined): LoaderMcpRow | un
  * reachable from a plugin's own context — is pinned by `tests/host-mcp.spec.ts`,
  * which boots the real packages.
  */
-export function readLoaderMcpSnapshot(loader: HostMcpLoaderLike | undefined): HostMcpSnapshot {
+export function readLoaderMcpSnapshot(
+  loader: HostMcpLoaderLike | undefined,
+  excluded?: ReadonlySet<string>,
+): HostMcpSnapshot {
   let rows: Iterable<HostMcpLoaderEntryLike>
   try {
     const iterate = loader?.entries
@@ -309,8 +320,8 @@ export function readLoaderMcpSnapshot(loader: HostMcpLoaderLike | undefined): Ho
       const client = loaderRowOf(row)
       if (client === undefined || seen.has(client.name)) continue
       seen.add(client.name)
-      if (client.config.transport === 'stdio') appendEntry(out, client.name, client.config, 'stdio', client.enabled)
-      else if (client.config.transport === 'streamable-http') appendEntry(out, client.name, client.config, 'http', client.enabled)
+      if (client.config.transport === 'stdio') appendEntry(out, client.name, client.config, 'stdio', client.enabled, excluded)
+      else if (client.config.transport === 'streamable-http') appendEntry(out, client.name, client.config, 'http', client.enabled, excluded)
     }
   } catch {
     // A misbehaving iterator keeps every row collected so far.
@@ -347,6 +358,9 @@ export function mergeHostMcpSnapshots(manager: HostMcpSnapshot, loader: HostMcpS
 }
 
 /** The reader handed to `BridgeManager.setHostMcpReader`: one snapshot across every readable host source. */
-export function readHostMcpSources(sources: HostMcpSources): HostMcpSnapshot {
-  return mergeHostMcpSnapshots(readHostMcpSnapshot(sources.mcpManager), readLoaderMcpSnapshot(sources.loader))
+export function readHostMcpSources(sources: HostMcpSources, excluded?: ReadonlySet<string>): HostMcpSnapshot {
+  return mergeHostMcpSnapshots(
+    readHostMcpSnapshot(sources.mcpManager, excluded),
+    readLoaderMcpSnapshot(sources.loader, excluded),
+  )
 }

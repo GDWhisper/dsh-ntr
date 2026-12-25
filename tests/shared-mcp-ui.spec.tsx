@@ -8,6 +8,7 @@ import { SharedMcpPreference } from '../src/client/shared-mcp-preference.tsx'
 import type { UiState } from '../src/client/store.ts'
 import type { AcpSharedMcpSettings } from '../src/protocol.ts'
 import { AcpStore, type RpcCall } from '../src/client/store.ts'
+import { SettingsService } from '../src/client/store/settings.ts'
 
 afterEach(cleanup)
 
@@ -104,6 +105,54 @@ describe('SharedMcpPreference', () => {
     expect(agentSwitch.checked).toBe(true)
     await act(async () => { fireEvent.click(agentSwitch) })
     expect(setAgentSharedMcp).toHaveBeenCalledWith('a1', false)
+
+    // Per-host switch appears only on eligible rows (not host-disabled, templated, OAuth, or over-limit).
+    const memSwitch = screen.getByRole('checkbox', { name: '同步宿主 MCP mem' }) as HTMLInputElement
+    expect(memSwitch.checked).toBe(true)
+    expect(screen.queryByRole('checkbox', { name: '同步宿主 MCP gh' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: '同步宿主 MCP oauth-srv' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: '同步宿主 MCP paused' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: '同步宿主 MCP extra' })).toBeNull()
+    await act(async () => { fireEvent.click(memSwitch) })
+    expect(setSharedMcp).toHaveBeenCalledWith({ disabledHostServers: ['mem'] })
+  })
+
+  it('renders per-server switches for saved shared servers and user-disabled host rows without dirtying JSON', async () => {
+    const { acp, ui, setSharedMcp } = fakeStore({
+      servers: [
+        { name: 'alpha', transport: 'stdio', command: '/usr/bin/alpha' },
+        { name: 'beta', transport: 'http', url: 'https://beta.example/mcp' },
+      ],
+      disabledSharedServers: ['beta'],
+      hostSyncEnabled: false,
+      hostAvailable: true,
+      disabledHostServers: ['mem-off'],
+      hostServers: [
+        { name: 'mem-on', transport: 'stdio', enabled: true, syncable: true },
+        { name: 'mem-off', transport: 'stdio', enabled: true, syncable: false },
+      ],
+    })
+    render(createElement(SharedMcpPreference, { acp, ui, agents: [] }))
+
+    const saveBtn = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+
+    const alphaSwitch = screen.getByRole('checkbox', { name: '启用全局 MCP alpha' }) as HTMLInputElement
+    const betaSwitch = screen.getByRole('checkbox', { name: '启用全局 MCP beta' }) as HTMLInputElement
+    expect(alphaSwitch.checked).toBe(true)
+    expect(betaSwitch.checked).toBe(false)
+    await act(async () => { fireEvent.click(alphaSwitch) })
+    expect(setSharedMcp).toHaveBeenCalledWith({ disabledSharedServers: ['beta', 'alpha'] })
+    await act(async () => { fireEvent.click(betaSwitch) })
+    expect(setSharedMcp).toHaveBeenCalledWith({ disabledSharedServers: [] })
+
+    // User-disabled host row stays toggleable even while host sync master is OFF.
+    expect(screen.getByText('已在 NTR 中停用').className).toBe('dwa-badge')
+    const memOffSwitch = screen.getByRole('checkbox', { name: '同步宿主 MCP mem-off' }) as HTMLInputElement
+    expect(memOffSwitch.checked).toBe(false)
+    await act(async () => { fireEvent.click(memOffSwitch) })
+    expect(setSharedMcp).toHaveBeenCalledWith({ disabledHostServers: [] })
+    expect(saveBtn.disabled).toBe(true)
   })
 
   it('preserves dirty draft across background resync and canonicalizes after own save completes', () => {
@@ -173,6 +222,47 @@ describe('SharedMcpPreference', () => {
     await act(async () => { resolveAgent() })
     fireEvent.click(agentSwitch)
     expect(setAgentSharedMcp).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores concurrent per-server shared and host toggle clicks while in flight', async () => {
+    let resolveShared!: () => void
+    let resolveHost!: () => void
+    let callIdx = 0
+    const setSharedMcp = vi.fn(() => new Promise<void>(resolve => {
+      callIdx += 1
+      if (callIdx === 1) resolveShared = resolve
+      else resolveHost = resolve
+    }))
+    const acp = { setSharedMcp, setAgentSharedMcp: vi.fn(async () => {}), label: (zh: string) => zh } as unknown as AcpStore
+    const ui = {
+      sharedMcp: {
+        servers: [
+          { name: 'alpha', transport: 'stdio' as const, command: '/usr/bin/alpha' },
+          { name: 'beta', transport: 'http' as const, url: 'https://beta.example/mcp' },
+        ],
+        hostSyncEnabled: true,
+        hostAvailable: true,
+        hostServers: [
+          { name: 'h1', transport: 'stdio' as const, enabled: true, syncable: true },
+          { name: 'h2', transport: 'http' as const, enabled: true, syncable: true },
+        ],
+      },
+    } as UiState
+    render(createElement(SharedMcpPreference, { acp, ui, agents: [] }))
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '启用全局 MCP alpha' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '启用全局 MCP beta' }))
+    expect(setSharedMcp).toHaveBeenCalledTimes(1)
+
+    // Host toggle list has an independent guard so it can proceed concurrently.
+    fireEvent.click(screen.getByRole('checkbox', { name: '同步宿主 MCP h1' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '同步宿主 MCP h2' }))
+    expect(setSharedMcp).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      resolveShared()
+      resolveHost()
+    })
   })
 
   it('hides host sync card when hostAvailable is false', () => {
@@ -254,5 +344,116 @@ describe('SharedMcpPreference', () => {
     expect(css).toContain('textarea:focus-visible')
     expect(css).toContain('.dwa-mcp-agents')
     expect(css).toContain('var(--ntr-line-quiet)')
+  })
+
+  it('keeps security/host badges and omits switches when ineligible host rows also appear in disabledHostServers', () => {
+    const { acp, ui } = fakeStore({
+      servers: [],
+      hostSyncEnabled: true,
+      hostAvailable: true,
+      disabledHostServers: ['paused', 'gh', 'oauth-srv'],
+      hostServers: [
+        { name: 'paused', transport: 'http', enabled: false, syncable: false },
+        { name: 'gh', transport: 'stdio', enabled: true, hasCredentialTemplate: true, syncable: false },
+        { name: 'oauth-srv', transport: 'http', enabled: true, hasOAuth: true, syncable: false },
+      ],
+    })
+    render(createElement(SharedMcpPreference, { acp, ui, agents: [] }))
+    expect(screen.getByText('已停用')).toBeTruthy()
+    expect(screen.getByText('含凭据模板（已跳过）')).toBeTruthy()
+    expect(screen.getByText('需要 OAuth（已跳过）')).toBeTruthy()
+    expect(screen.queryByText('已在 NTR 中停用')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: '同步宿主 MCP paused' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: '同步宿主 MCP gh' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: '同步宿主 MCP oauth-srv' })).toBeNull()
+  })
+
+  it('blocks a same-tick shared server toggle while JSON save is starting', async () => {
+    let resolveSave!: () => void
+    const setSharedMcp = vi.fn(() => new Promise<void>(resolve => { resolveSave = resolve }))
+    const acp = { setSharedMcp, setAgentSharedMcp: vi.fn(async () => {}), label: (zh: string) => zh } as unknown as AcpStore
+    const ui = {
+      sharedMcp: {
+        servers: [{ name: 'alpha', transport: 'stdio' as const, command: '/usr/bin/alpha' }],
+        hostSyncEnabled: false,
+        hostAvailable: false,
+      },
+    } as UiState
+    render(createElement(SharedMcpPreference, { acp, ui, agents: [] }))
+
+    fireEvent.change(screen.getByLabelText('全局 MCP 服务器 JSON'), {
+      target: { value: JSON.stringify([{ name: 'beta', transport: 'http', url: 'https://beta.example/mcp' }]) },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '启用全局 MCP alpha' }))
+    expect(setSharedMcp).toHaveBeenCalledTimes(1)
+    expect(setSharedMcp).toHaveBeenCalledWith({
+      servers: [{ name: 'beta', transport: 'http', url: 'https://beta.example/mcp' }],
+    })
+    await act(async () => { resolveSave() })
+  })
+})
+
+describe('SettingsService.setSharedMcp', () => {
+  it('optimistically prunes removed shared names, keeps re-enabled host rows syncable mid-flight, and serializes concurrent writes', async () => {
+    let snapshot: UiState = {
+      sharedMcp: {
+        servers: [
+          { name: 'alpha', transport: 'stdio', command: '/usr/bin/alpha' },
+          { name: 'beta', transport: 'http', url: 'https://beta.example/mcp' },
+        ],
+        disabledSharedServers: ['alpha'],
+        hostSyncEnabled: true,
+        hostAvailable: true,
+        disabledHostServers: ['h-off'],
+        hostServers: [
+          { name: 'h-off', transport: 'stdio', enabled: true, syncable: false },
+          { name: 'h-on', transport: 'http', enabled: true, syncable: true },
+        ],
+      },
+    } as UiState
+    const flashError = vi.fn()
+    const calls: Array<{ patch: Record<string, unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void }> = []
+    const service = new SettingsService({
+      call: (_endpoint, payload) => new Promise((resolve, reject) => {
+        calls.push({ patch: payload as Record<string, unknown>, resolve, reject })
+      }),
+      mutate: patch => { snapshot = { ...snapshot, ...patch } },
+      state: () => snapshot,
+      flashError,
+    })
+
+    // 1. Re-enabling an excluded host row optimistically flips syncable=true (no over-limit flash / unmount).
+    const reenable = service.setSharedMcp({ disabledHostServers: [] })
+    expect(snapshot.sharedMcp?.disabledHostServers).toBeUndefined()
+    expect(snapshot.sharedMcp?.hostServers?.find(r => r.name === 'h-off')?.syncable).toBe(true)
+    expect(calls).toHaveLength(1)
+
+    // 2. Enqueue a concurrent shared-server save while #1 is in flight (FIFO: RPC #2 does not start yet).
+    const save = service.setSharedMcp({
+      servers: [{ name: 'beta', transport: 'http', url: 'https://beta.example/mcp' }],
+    })
+    expect(calls).toHaveLength(1)
+
+    // #1 fails → rolls back to h-off excluded, flashes error, THEN #2 starts from the rolled-back state.
+    calls[0].reject(new Error('host toggle failed'))
+    await reenable
+    expect(flashError).toHaveBeenCalledTimes(1)
+    expect(calls).toHaveLength(2)
+    // While #2 is in flight, disabledSharedServers is optimistically pruned and empty key deleted.
+    expect(snapshot.sharedMcp?.disabledSharedServers).toBeUndefined()
+    expect('disabledSharedServers' in (snapshot.sharedMcp ?? {})).toBe(false)
+    expect(snapshot.sharedMcp?.disabledHostServers).toEqual(['h-off'])
+
+    calls[1].resolve({
+      sharedMcp: {
+        ...snapshot.sharedMcp,
+        servers: [{ name: 'beta', transport: 'http', url: 'https://beta.example/mcp' }],
+        disabledHostServers: ['h-off'],
+      },
+    })
+    await save
+    expect(snapshot.sharedMcp?.disabledHostServers).toEqual(['h-off'])
+    expect(snapshot.sharedMcp?.servers).toEqual([{ name: 'beta', transport: 'http', url: 'https://beta.example/mcp' }])
   })
 })

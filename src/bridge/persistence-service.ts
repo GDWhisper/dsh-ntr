@@ -302,6 +302,12 @@ export class PersistenceService {
         ...(persistedSettings.hostMcpSyncEnabled === undefined
           ? {}
           : { hostMcpSyncEnabled: persistedSettings.hostMcpSyncEnabled }),
+        ...(persistedSettings.disabledSharedMcpServers === undefined || persistedSettings.disabledSharedMcpServers.length === 0
+          ? {}
+          : { disabledSharedMcpServers: persistedSettings.disabledSharedMcpServers }),
+        ...(persistedSettings.disabledHostMcpServers === undefined || persistedSettings.disabledHostMcpServers.length === 0
+          ? {}
+          : { disabledHostMcpServers: persistedSettings.disabledHostMcpServers }),
         agents,
         // The settings page's approval deadlines. Absent while none was ever
         // written, so a fresh deployment's state file stays exactly as it was.

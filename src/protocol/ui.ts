@@ -313,21 +313,27 @@ export interface AcpHostMcpServerSummary {
  * Unified MCP configuration managed on the settings page's「MCP」tab.
  * - `servers`: plugin-wide shared MCP servers offered to every non-opted-out agent.
  * - `hostSyncEnabled`: whether syncable host MCP entries are merged at session creation.
+ * - `disabledSharedServers`: names of plugin-wide shared servers toggled off (omitted when empty).
+ * - `disabledHostServers`: names of host-synced servers excluded from NTR sync (omitted when empty).
  * - `hostAvailable`: whether a host MCP source (`ctx.mcpManager` or the loader's `dsh-mcp-client` / `dsh-mcp-manager/server` rows) is readable.
  * - `hostServers`: read-only summary of host entries when `hostAvailable` is true.
  */
 export interface AcpSharedMcpSettings {
   servers: AcpMcpServerDef[]
   hostSyncEnabled: boolean
+  disabledSharedServers?: string[]
+  disabledHostServers?: string[]
   hostAvailable: boolean
   hostServers?: AcpHostMcpServerSummary[]
 }
 /** `ui/shared-mcp`: read the unified MCP settings in force. */
 export type SharedMcpResult = { sharedMcp?: AcpSharedMcpSettings }
-/** `ui/shared-mcp-set`: update shared servers and/or host sync toggle (strict persist). */
+/** `ui/shared-mcp-set`: update shared servers, host sync toggle, and/or per-server disabled lists (strict persist). */
 export interface SharedMcpSetPayload {
   servers?: AcpMcpServerDef[]
   hostSyncEnabled?: boolean
+  disabledSharedServers?: string[]
+  disabledHostServers?: string[]
 }
 
 /** The approval deadline the settings page can edit, by field name. ONE window. */

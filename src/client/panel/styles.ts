@@ -867,6 +867,7 @@ const STYLE = `
 .dwa-mcp-textarea { min-height: 112px; resize: vertical; }
 .dwa-mcp-host-list { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: var(--ntr-line-quiet); }
 .dwa-mcp-host-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--ntr-font-sm); }
+.dwa-mcp-row-control { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .dwa-mcp-host-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .dwa-mcp-host-name code { overflow-wrap: anywhere; word-break: break-all; }
 .dwa-mcp-host-transport { font-size: var(--ntr-font-xs); color: var(--ntr-muted); }

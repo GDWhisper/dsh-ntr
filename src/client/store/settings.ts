@@ -17,6 +17,7 @@ import type {
   AcpDelegateAgentDefaults,
   AcpDelegateSettings,
   AcpHeroBackdrop,
+  AcpSharedMcpSettings,
   AcpTagHalo,
   ApprovalDeadlinesResult,
   ApprovalDeadlinesSetPayload,
@@ -116,7 +117,49 @@ export interface SettingsHost {
  * validated host-side; this side writes optimistically first so the tag's
  * look changes with the click, and reverts to the host answer on a failure.
  */
+function applySharedMcpOptimistic(
+  previous: AcpSharedMcpSettings,
+  patch: SharedMcpSetPayload,
+): AcpSharedMcpSettings {
+  const next: AcpSharedMcpSettings = {
+    ...previous,
+    ...(patch.servers === undefined ? {} : { servers: patch.servers }),
+    ...(patch.hostSyncEnabled === undefined ? {} : { hostSyncEnabled: patch.hostSyncEnabled }),
+  }
+  if (patch.disabledSharedServers !== undefined) {
+    if (patch.disabledSharedServers.length === 0) delete next.disabledSharedServers
+    else next.disabledSharedServers = [...patch.disabledSharedServers]
+  }
+  if (patch.disabledHostServers !== undefined) {
+    const prevDisabledHost = new Set(previous.disabledHostServers ?? [])
+    const nextDisabledHost = new Set(patch.disabledHostServers)
+    if (patch.disabledHostServers.length === 0) delete next.disabledHostServers
+    else next.disabledHostServers = [...patch.disabledHostServers]
+    // Keep a newly re-enabled host row marked syncable during the RPC round-trip
+    // so the UI does not flash "over limit" or unmount the switch mid-click.
+    if (previous.hostServers !== undefined) {
+      next.hostServers = previous.hostServers.map(row => {
+        if (!row.enabled || row.hasCredentialTemplate || row.hasOAuth) return row
+        const wasDisabled = prevDisabledHost.has(row.name)
+        const nowDisabled = nextDisabledHost.has(row.name)
+        if (!wasDisabled && nowDisabled && row.syncable) return { ...row, syncable: false }
+        if (wasDisabled && !nowDisabled && !row.syncable) return { ...row, syncable: true }
+        return row
+      })
+    }
+  }
+  if (patch.servers !== undefined && next.disabledSharedServers !== undefined) {
+    const liveNames = new Set(patch.servers.map(server => server.name))
+    const pruned = next.disabledSharedServers.filter(name => liveNames.has(name))
+    if (pruned.length === 0) delete next.disabledSharedServers
+    else next.disabledSharedServers = pruned
+  }
+  return next
+}
+
 export class SettingsService {
+  private sharedMcpInFlight = false
+  private sharedMcpQueue: Array<() => Promise<void>> = []
   constructor(private readonly host: SettingsHost) {}
 
   private approvalDeadlineWriteSeq = 0
@@ -299,25 +342,35 @@ export class SettingsService {
     } catch { /* older host or transient error keeps last snapshot */ }
   }
 
-  /** Write unified MCP servers and/or host sync toggle (optimistic; host answer is authority). */
+  /** Write unified MCP servers, host sync toggle, and/or per-server disabled lists (FIFO-serialized; host answer is authority). */
   async setSharedMcp(patch: SharedMcpSetPayload): Promise<void> {
-    const previous = this.host.state().sharedMcp
-    if (previous !== undefined) {
-      this.host.mutate({
-        sharedMcp: {
-          ...previous,
-          ...(patch.servers === undefined ? {} : { servers: patch.servers }),
-          ...(patch.hostSyncEnabled === undefined ? {} : { hostSyncEnabled: patch.hostSyncEnabled }),
-        },
-      })
-    }
-    try {
-      const result = await this.host.call<SharedMcpResult>('ui/shared-mcp-set', patch)
-      this.host.mutate({ sharedMcp: result.sharedMcp })
-    } catch (error) {
-      this.host.mutate({ sharedMcp: previous })
-      this.host.flashError(error)
-    }
+    return new Promise<void>(resolve => {
+      const task = async (): Promise<void> => {
+        let previous: AcpSharedMcpSettings | undefined
+        try {
+          previous = this.host.state().sharedMcp
+          if (previous !== undefined) {
+            this.host.mutate({ sharedMcp: applySharedMcpOptimistic(previous, patch) })
+          }
+          const result = await this.host.call<SharedMcpResult>('ui/shared-mcp-set', patch)
+          this.host.mutate({ sharedMcp: result.sharedMcp })
+        } catch (error) {
+          this.host.mutate({ sharedMcp: previous })
+          this.host.flashError(error)
+        } finally {
+          const next = this.sharedMcpQueue.shift()
+          if (next !== undefined) void next()
+          else this.sharedMcpInFlight = false
+          resolve()
+        }
+      }
+      if (this.sharedMcpInFlight) {
+        this.sharedMcpQueue.push(task)
+      } else {
+        this.sharedMcpInFlight = true
+        void task()
+      }
+    })
   }
 
   /**

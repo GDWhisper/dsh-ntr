@@ -1028,7 +1028,7 @@ export class BridgeManager {
 
   skillsMcpEnabled(): boolean { return this.settings.skillsMcpEnabled() }
   async setSkillsMcpEnabled(value: boolean): Promise<void> { return this.settings.setSkillsMcpEnabled(value) }
-  setHostMcpReader(reader?: () => HostMcpSnapshot): void { this.settings.setHostMcpReader(reader) }
+  setHostMcpReader(reader?: (excluded?: ReadonlySet<string>) => HostMcpSnapshot): void { this.settings.setHostMcpReader(reader) }
   sharedMcp(): AcpSharedMcpSettings { return this.settings.sharedMcp() }
   async setSharedMcp(patch: SharedMcpSetPayload): Promise<void> { return this.settings.setSharedMcp(patch) }
 

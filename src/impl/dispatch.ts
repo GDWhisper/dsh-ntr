@@ -27,7 +27,7 @@ import { validateElicitationOutcome } from './elicitation.ts'
 import { AcpError } from './errors.ts'
 import type { PromptContentBlock } from './image.ts'
 import {
-  normalizeExposedModels, validateAgentDef, validateApprovalDeadlines, validateDelegateSettings, validateHeroBackdrop, validateIdleReleaseMs, validateMcpServers, validatePermissionTimeoutMode, validateQuestionTimeoutMode, validateTagHalo,
+  normalizeExposedModels, validateAgentDef, validateApprovalDeadlines, validateDelegateSettings, validateDisabledMcpNames, validateHeroBackdrop, validateIdleReleaseMs, validateMcpServers, validatePermissionTimeoutMode, validateQuestionTimeoutMode, validateTagHalo,
 } from './validate.ts'
 import { validateAdvisorEffort, validateAdvisorModelRef, validateAdvisorPatch, validateAdvisorSessionRoute } from './advisor-settings.ts'
 
@@ -1041,8 +1041,27 @@ export async function dispatchRpc(
           }
           patch.hostSyncEnabled = body.hostSyncEnabled
         }
-        if (patch.servers === undefined && patch.hostSyncEnabled === undefined) {
-          throw new AcpError('bad_payload', 'acp: sharedMcp patch must name servers or hostSyncEnabled')
+        if (body.disabledSharedServers !== undefined) {
+          patch.disabledSharedServers = validateDisabledMcpNames(
+            body.disabledSharedServers,
+            'sharedMcp.disabledSharedServers',
+            'bad_payload',
+          )
+        }
+        if (body.disabledHostServers !== undefined) {
+          patch.disabledHostServers = validateDisabledMcpNames(
+            body.disabledHostServers,
+            'sharedMcp.disabledHostServers',
+            'bad_payload',
+          )
+        }
+        if (
+          patch.servers === undefined
+          && patch.hostSyncEnabled === undefined
+          && patch.disabledSharedServers === undefined
+          && patch.disabledHostServers === undefined
+        ) {
+          throw new AcpError('bad_payload', 'acp: sharedMcp patch must name at least one field')
         }
         await manager.setSharedMcp?.(patch)
         return ok({ sharedMcp: manager.sharedMcp?.() })

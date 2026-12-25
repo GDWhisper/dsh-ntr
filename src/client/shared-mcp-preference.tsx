@@ -44,14 +44,25 @@ function formatServers(servers: readonly AcpMcpServerDef[]): string {
   return servers.length === 0 ? '' : JSON.stringify(servers, null, 2)
 }
 
-function hostStatusBadge(acp: AcpStore, row: AcpHostMcpServerSummary): { text: string; tone: 'ok' | 'warn' | 'muted' } {
+function hostStatusBadge(
+  acp: AcpStore,
+  row: AcpHostMcpServerSummary,
+  excluded: boolean,
+): { text: string; tone: 'ok' | 'warn' | 'muted' } {
   if (!row.enabled) return { text: acp.label('已停用', 'Disabled'), tone: 'muted' }
   if (row.hasCredentialTemplate) return { text: acp.label('含凭据模板（已跳过）', 'Credential template (skipped)'), tone: 'warn' }
   if (row.hasOAuth) return { text: acp.label('需要 OAuth（已跳过）', 'OAuth required (skipped)'), tone: 'warn' }
+  if (excluded) return { text: acp.label('已在 NTR 中停用', 'Disabled in NTR'), tone: 'muted' }
   // Listed but not delivered: the host holds more syncable entries than one list may carry.
   if (!row.syncable) return { text: acp.label('超出上限（未同步）', 'Over limit (not synced)'), tone: 'warn' }
   if (row.hasCwd) return { text: acp.label('可同步（忽略 cwd）', 'Syncable (cwd ignored)'), tone: 'ok' }
   return { text: acp.label('可同步', 'Syncable'), tone: 'ok' }
+}
+
+function toggleDisabledName(current: readonly string[] | undefined, name: string, enabled: boolean): string[] {
+  const list = current ?? []
+  if (enabled) return list.filter(item => item !== name)
+  return list.includes(name) ? [...list] : [...list, name]
 }
 
 function hostBadgeClass(tone: 'ok' | 'warn' | 'muted'): string {
@@ -73,7 +84,10 @@ export function SharedMcpPreference(props: {
   const [saving, setSaving] = useState(false)
   const syncedTextRef = useRef(serverText)
   const pendingSaveJsonRef = useRef<string | null>(null)
+  const savingRef = useRef(false)
   const hostSyncInFlightRef = useRef(false)
+  const sharedToggleInFlightRef = useRef(false)
+  const hostToggleInFlightRef = useRef(false)
   const agentInFlightRef = useRef(new Set<string>())
 
   useEffect(() => {
@@ -99,16 +113,33 @@ export function SharedMcpPreference(props: {
   const valid = mcpTextValid(draft)
   const parsed = valid ? (parseMcpServers(draft) ?? []) : undefined
   const dirty = valid && JSON.stringify(parsed) !== serverJson
+  const savedServers = sharedMcp.servers
   const hostServers = sharedMcp.hostServers ?? []
+  const disabledSharedSet = new Set(sharedMcp.disabledSharedServers ?? [])
+  const disabledHostSet = new Set(sharedMcp.disabledHostServers ?? [])
 
   const onSaveServers = async (): Promise<void> => {
-    if (!valid || parsed === undefined || !dirty || saving) return
+    if (!valid || parsed === undefined || !dirty || savingRef.current) return
     pendingSaveJsonRef.current = JSON.stringify(parsed)
+    savingRef.current = true
     setSaving(true)
     try {
       await acp.setSharedMcp({ servers: parsed })
     } finally {
+      savingRef.current = false
       setSaving(false)
+    }
+  }
+
+  const toggleSharedServer = async (name: string, checked: boolean): Promise<void> => {
+    if (sharedToggleInFlightRef.current || savingRef.current) return
+    sharedToggleInFlightRef.current = true
+    try {
+      await acp.setSharedMcp({
+        disabledSharedServers: toggleDisabledName(sharedMcp.disabledSharedServers, name, checked),
+      })
+    } finally {
+      sharedToggleInFlightRef.current = false
     }
   }
 
@@ -119,6 +150,18 @@ export function SharedMcpPreference(props: {
       await acp.setSharedMcp({ hostSyncEnabled: checked })
     } finally {
       hostSyncInFlightRef.current = false
+    }
+  }
+
+  const toggleHostServer = async (name: string, checked: boolean): Promise<void> => {
+    if (hostToggleInFlightRef.current) return
+    hostToggleInFlightRef.current = true
+    try {
+      await acp.setSharedMcp({
+        disabledHostServers: toggleDisabledName(sharedMcp.disabledHostServers, name, checked),
+      })
+    } finally {
+      hostToggleInFlightRef.current = false
     }
   }
 
@@ -180,6 +223,29 @@ export function SharedMcpPreference(props: {
             )}
           </p>
         )}
+        {savedServers.length > 0 && (
+          <div className="dwa-mcp-host-list">
+            {savedServers.map(srv => {
+              const disabled = disabledSharedSet.has(srv.name)
+              return (
+                <div key={srv.name} className="dwa-mcp-host-row">
+                  <span className="dwa-mcp-host-name">
+                    <code className="dwa-mono">{srv.name}</code>
+                    <span className="dwa-mcp-host-transport">{srv.transport}</span>
+                  </span>
+                  <span className="dwa-mcp-row-control">
+                    {disabled && <span className="dwa-badge">{acp.label('已停用', 'Disabled')}</span>}
+                    <PillSwitch
+                      checked={!disabled}
+                      label={acp.label(`启用全局 MCP ${srv.name}`, `Enable shared MCP ${srv.name}`)}
+                      onChange={checked => void toggleSharedServer(srv.name, checked)}
+                    />
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {sharedMcp.hostAvailable && (
@@ -209,14 +275,28 @@ export function SharedMcpPreference(props: {
           {hostServers.length > 0 ? (
             <div className="dwa-mcp-host-list">
               {hostServers.map(row => {
-                const badge = hostStatusBadge(acp, row)
+                const excluded = disabledHostSet.has(row.name)
+                const badge = hostStatusBadge(acp, row, excluded)
+                const canToggle = row.enabled
+                  && !row.hasCredentialTemplate
+                  && !row.hasOAuth
+                  && (row.syncable || excluded)
                 return (
                   <div key={row.name} className="dwa-mcp-host-row">
                     <span className="dwa-mcp-host-name">
                       <code className="dwa-mono">{row.name}</code>
                       <span className="dwa-mcp-host-transport">{row.transport}</span>
                     </span>
-                    <span className={hostBadgeClass(badge.tone)}>{badge.text}</span>
+                    <span className="dwa-mcp-row-control">
+                      <span className={hostBadgeClass(badge.tone)}>{badge.text}</span>
+                      {canToggle && (
+                        <PillSwitch
+                          checked={!excluded}
+                          label={acp.label(`同步宿主 MCP ${row.name}`, `Sync host MCP ${row.name}`)}
+                          onChange={checked => void toggleHostServer(row.name, checked)}
+                        />
+                      )}
+                    </span>
                   </div>
                 )
               })}

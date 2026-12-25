@@ -9,7 +9,7 @@
  */
 
 import type { AcpAgentDef, AcpAuthRegion, AcpDelegateAgentDefaults, AcpDelegateConfig, AcpHeroBackdrop, AcpMcpServerDef, AcpPluginConfig, AcpTagHalo, ApprovalDeadlineKey, ApprovalDeadlinePatch, DelegateGuidance, DelegateSetPayload, DelegateSettingKey, PermissionTimeoutMode, QuestionTimeoutMode } from '../protocol.ts'
-import { DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MODE_MAX, DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS, IDLE_RELEASE_MS, findAgentIconError, findMcpServersError } from '../protocol.ts'
+import { DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MODE_MAX, DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS, IDLE_RELEASE_MS, MCP_SERVER_NAME_MAX, findAgentIconError, findMcpServersError } from '../protocol.ts'
 import { splitCommandLine } from './command-line.ts'
 import { AcpError } from './errors.ts'
 import { isAbsolutePath } from './paths.ts'
@@ -492,6 +492,54 @@ export function validateMcpServers(raw: unknown, label: string, code: 'bad_confi
   const err = findMcpServersError(raw, label)
   if (err !== undefined) throw new AcpError(code, err)
   return [...(raw as AcpMcpServerDef[])]
+}
+
+/** Upper bound on persisted per-server MCP disable-list entries. */
+export const MCP_DISABLED_NAMES_MAX = 256
+
+/**
+ * Validate a list of disabled MCP server names (deduplicated, preserving order).
+ * Used for `disabledSharedMcpServers` / `disabledHostMcpServers` so per-server
+ * switches stay separate from raw user-edited MCP server definitions.
+ */
+export function validateDisabledMcpNames(raw: unknown, label: string, code: 'bad_config' | 'bad_payload'): string[] {
+  if (!Array.isArray(raw)) {
+    throw new AcpError(code, `acp: ${label} must be an array of server names`)
+  }
+  if (raw.length > MCP_DISABLED_NAMES_MAX) {
+    throw new AcpError(code, `acp: ${label} may hold at most ${String(MCP_DISABLED_NAMES_MAX)} entries`)
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const [index, entry] of raw.entries()) {
+    if (typeof entry !== 'string' || entry.trim() === '' || entry.length > MCP_SERVER_NAME_MAX) {
+      throw new AcpError(code, `acp: ${label}[${String(index)}] must be a non-empty string of at most ${String(MCP_SERVER_NAME_MAX)} chars`)
+    }
+    if (!seen.has(entry)) {
+      seen.add(entry)
+      out.push(entry)
+    }
+  }
+  return out
+}
+
+/**
+ * Tolerantly parse a persisted disabled MCP server-name list on boot: drops
+ * non-string / blank / overlong / duplicate entries (and caps total length)
+ * without letting a hand-edited state file break plugin startup.
+ */
+export function parsePersistedDisabledMcpNames(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const entry of raw) {
+    if (typeof entry !== 'string' || entry.trim() === '' || entry.length > MCP_SERVER_NAME_MAX) continue
+    if (seen.has(entry)) continue
+    seen.add(entry)
+    out.push(entry)
+    if (out.length >= MCP_DISABLED_NAMES_MAX) break
+  }
+  return out.length === 0 ? undefined : out
 }
 
 /**

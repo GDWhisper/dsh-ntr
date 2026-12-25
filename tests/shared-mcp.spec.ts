@@ -264,6 +264,42 @@ describe('readHostMcpSources', () => {
     expect(merged.summaries.filter(summary => summary.syncable)).toHaveLength(MCP_SERVERS_MAX)
     expect(merged.summaries.slice(-3).map(summary => summary.syncable)).toEqual([false, false, false])
   })
+
+  it('excludes user-disabled host servers before applying MCP_SERVERS_MAX so slots are freed', () => {
+    const excluded = new Set(['m0', 'm1', 'l0'])
+    const merged = readHostMcpSources({
+      mcpManager: managerWith(fill(MCP_SERVERS_MAX - 2, 'm')),
+      loader: loaderWith(...Array.from({ length: 5 }, (_, i) => clientRow({ serverName: `l${i}`, transport: 'stdio', command: `l${i}` }))),
+    }, excluded)
+    expect(merged.servers).toHaveLength(MCP_SERVERS_MAX)
+    expect(merged.servers.some(server => excluded.has(server.name))).toBe(false)
+    expect(merged.servers.slice(-4).map(server => server.name)).toEqual(['l1', 'l2', 'l3', 'l4'])
+    expect(merged.summaries.filter(summary => summary.syncable)).toHaveLength(MCP_SERVERS_MAX)
+    for (const name of excluded) {
+      expect(merged.summaries.find(summary => summary.name === name)?.syncable).toBe(false)
+    }
+  })
+
+  it('prevents a loader row from bypassing a manager exclusion of the same name and frees slots per single source', () => {
+    const excluded = new Set(['dup'])
+    const merged = readHostMcpSources({
+      mcpManager: managerWith({ dup: { transport: 'stdio', command: 'manager-dup', enabled: true } }),
+      loader: loaderWith(clientRow({ serverName: 'dup', transport: 'stdio', command: 'loader-dup' })),
+    }, excluded)
+    expect(merged.summaries).toEqual([{ name: 'dup', transport: 'stdio', enabled: true, syncable: false }])
+    expect(merged.servers).toEqual([])
+
+    const singleManager = readHostMcpSnapshot(managerWith(fill(MCP_SERVERS_MAX + 2, 'm')), new Set(['m0', 'm1']))
+    expect(singleManager.servers).toHaveLength(MCP_SERVERS_MAX)
+    expect(singleManager.servers.some(server => server.name === 'm0' || server.name === 'm1')).toBe(false)
+
+    const singleLoader = readLoaderMcpSnapshot(
+      loaderWith(...Array.from({ length: MCP_SERVERS_MAX + 2 }, (_, i) => clientRow({ serverName: `l${i}`, transport: 'stdio', command: `l${i}` }))),
+      new Set(['l0', 'l1']),
+    )
+    expect(singleLoader.servers).toHaveLength(MCP_SERVERS_MAX)
+    expect(singleLoader.servers.some(server => server.name === 'l0' || server.name === 'l1')).toBe(false)
+  })
 })
 
 describe('sessionMcpServers and resolveSessionMcp precedence', () => {
@@ -407,6 +443,105 @@ describe('shared MCP persistence, RPC validation, and per-agent opt-out', () => 
     expect(sessionHost()).toEqual([{ name: 'rea', transport: 'stdio', command: 'node', args: ['rea.mjs', 'mcp'] }])
   })
 
+  it('persists disabledSharedServers and disabledHostServers, filters legacy 0-arg readers, and prunes only removed shared servers', async () => {
+    const storagePath = makeTempConfigPath()
+    const host: HostMcpManagerLike = {
+      config: {
+        servers: {
+          get: () => ({
+            hostA: { transport: 'stdio', command: '/usr/bin/a', enabled: true },
+            hostB: { transport: 'http', url: 'https://b.example/mcp', enabled: true },
+          }),
+        },
+      },
+    }
+    const mgr1 = new BridgeManager([SAMPLE_AGENT], new EventHub(), 200, storagePath, undefined, false)
+    // Intentionally wire a 0-arg reader that ignores `excluded` to verify fallback filtering.
+    mgr1.setHostMcpReader(() => readHostMcpSnapshot(host))
+    const sessionCtx = (mgr: BridgeManager) =>
+      (mgr as unknown as { settings: { sessionMcpContext(): { shared?: AcpMcpServerDef[]; host?: AcpMcpServerDef[] } } }).settings.sessionMcpContext()
+
+    expect((await dispatchRpc(mgr1, 'ui/shared-mcp-set', {
+      servers: [STDIO_A, HTTP_B],
+      hostSyncEnabled: true,
+      disabledSharedServers: ['alpha'],
+      disabledHostServers: ['hostA', 'absent-host'],
+    })).ok).toBe(true)
+
+    expect(mgr1.sharedMcp()).toMatchObject({
+      disabledSharedServers: ['alpha'],
+      disabledHostServers: ['hostA', 'absent-host'],
+      hostServers: [
+        { name: 'hostA', transport: 'stdio', enabled: true, syncable: false },
+        { name: 'hostB', transport: 'http', enabled: true, syncable: true },
+      ],
+    })
+    expect(sessionCtx(mgr1).shared?.map(s => s.name)).toEqual(['beta'])
+    expect(sessionCtx(mgr1).host?.map(s => s.name)).toEqual(['hostB'])
+
+    // Saving a new shared list prunes removed shared names, while host opt-outs stay intact.
+    expect((await dispatchRpc(mgr1, 'ui/shared-mcp-set', { servers: [HTTP_B] })).ok).toBe(true)
+    expect(mgr1.sharedMcp().disabledSharedServers).toBeUndefined()
+    expect(mgr1.sharedMcp().disabledHostServers).toEqual(['hostA', 'absent-host'])
+
+    // Re-add alpha and disable beta, then verify reload across restart.
+    expect((await dispatchRpc(mgr1, 'ui/shared-mcp-set', {
+      servers: [STDIO_A, HTTP_B],
+      disabledSharedServers: ['beta', 'beta'],
+    })).ok).toBe(true)
+    expect(mgr1.sharedMcp().disabledSharedServers).toEqual(['beta'])
+
+    const mgr2 = new BridgeManager([SAMPLE_AGENT], new EventHub(), 200, storagePath, undefined, false)
+    mgr2.setHostMcpReader(excluded => readHostMcpSnapshot(host, excluded))
+    expect(mgr2.sharedMcp().disabledSharedServers).toEqual(['beta'])
+    expect(mgr2.sharedMcp().disabledHostServers).toEqual(['hostA', 'absent-host'])
+    expect(sessionCtx(mgr2).shared?.map(s => s.name)).toEqual(['alpha'])
+    expect(sessionCtx(mgr2).host?.map(s => s.name)).toEqual(['hostB'])
+
+    // Boot loader tolerantly drops bad/duplicate entries and prunes orphan shared names only.
+    ;(mgr2 as unknown as { settings: { loadPersistedSettings(parsed: Record<string, unknown>): void } }).settings.loadPersistedSettings({
+      sharedMcpServers: [STDIO_A],
+      hostMcpSyncEnabled: true,
+      disabledSharedMcpServers: ['alpha', 'orphan-shared', '', 123, 'n'.repeat(65), 'alpha'],
+      disabledHostMcpServers: ['hostB', 'offline-host', '  ', null, 'hostB'],
+    })
+    expect(mgr2.sharedMcp().disabledSharedServers).toEqual(['alpha'])
+    expect(mgr2.sharedMcp().disabledHostServers).toEqual(['hostB', 'offline-host'])
+
+    // Disabling a shared server falls through to an enabled same-name host server (per-source disable).
+    const mgr3 = new BridgeManager([SAMPLE_AGENT], new EventHub(), 200, makeTempConfigPath(), undefined, false)
+    mgr3.setHostMcpReader(excluded => readHostMcpSnapshot({
+      config: { servers: { get: () => ({ alpha: { transport: 'http', url: 'https://host-alpha.example/mcp', enabled: true } }) } },
+    }, excluded))
+    expect((await dispatchRpc(mgr3, 'ui/shared-mcp-set', {
+      servers: [STDIO_A],
+      hostSyncEnabled: true,
+      disabledSharedServers: ['alpha'],
+    })).ok).toBe(true)
+    const fallbackCtx = sessionCtx(mgr3)
+    expect(fallbackCtx.shared).toBeUndefined()
+    expect(fallbackCtx.host).toEqual([{ name: 'alpha', transport: 'http', url: 'https://host-alpha.example/mcp' }])
+  })
+
+  it('rolls back earlier mutated fields when a later field in setSharedMcp fails validation', async () => {
+    const storagePath = makeTempConfigPath()
+    const mgr = new BridgeManager([SAMPLE_AGENT], new EventHub(), 200, storagePath, undefined, false)
+    expect((await dispatchRpc(mgr, 'ui/shared-mcp-set', {
+      servers: [STDIO_A],
+      hostSyncEnabled: true,
+    })).ok).toBe(true)
+
+    await expect(mgr.setSharedMcp({
+      servers: [HTTP_B],
+      disabledSharedServers: ['beta'],
+      disabledHostServers: ['  '],
+    })).rejects.toThrow()
+    expect(mgr.sharedMcp().servers).toEqual([STDIO_A])
+    expect(mgr.sharedMcp().hostSyncEnabled).toBe(true)
+    expect(mgr.sharedMcp().disabledSharedServers).toBeUndefined()
+    expect(mgr.sharedMcp().disabledHostServers).toBeUndefined()
+  })
+
   it('rejects malformed payloads and rolls back when strict persistence has no writable path', async () => {
     const mgr = new BridgeManager([SAMPLE_AGENT], new EventHub(), 200, undefined, undefined, false)
     const bad1 = await dispatchRpc(mgr, 'ui/shared-mcp-set', {})
@@ -415,12 +550,29 @@ describe('shared MCP persistence, RPC validation, and per-agent opt-out', () => 
     expect(bad2.ok).toBe(false)
     const bad3 = await dispatchRpc(mgr, 'agent/set-shared-mcp', { agentId: 'agent-a', sharedMcpEnabled: 'no' })
     expect(bad3.ok).toBe(false)
+    const bad4 = await dispatchRpc(mgr, 'ui/shared-mcp-set', { disabledSharedServers: 'alpha' })
+    expect(bad4.ok).toBe(false)
+    const bad5 = await dispatchRpc(mgr, 'ui/shared-mcp-set', { disabledSharedServers: ['  '] })
+    expect(bad5.ok).toBe(false)
+    const bad6 = await dispatchRpc(mgr, 'ui/shared-mcp-set', { disabledHostServers: ['n'.repeat(65)] })
+    expect(bad6.ok).toBe(false)
+    const bad7 = await dispatchRpc(mgr, 'ui/shared-mcp-set', {
+      disabledHostServers: Array.from({ length: 257 }, (_, i) => `s${i}`),
+    })
+    expect(bad7.ok).toBe(false)
 
     // No writable path under VITEST → strict persist fails and rolls back cleanly.
-    const failPersist = await dispatchRpc(mgr, 'ui/shared-mcp-set', { servers: [STDIO_A], hostSyncEnabled: true })
+    const failPersist = await dispatchRpc(mgr, 'ui/shared-mcp-set', {
+      servers: [STDIO_A],
+      hostSyncEnabled: true,
+      disabledSharedServers: ['alpha'],
+      disabledHostServers: ['hostA'],
+    })
     expect(failPersist.ok).toBe(false)
     expect(mgr.sharedMcp().servers).toEqual([])
     expect(mgr.sharedMcp().hostSyncEnabled).toBe(false)
+    expect(mgr.sharedMcp().disabledSharedServers).toBeUndefined()
+    expect(mgr.sharedMcp().disabledHostServers).toBeUndefined()
   })
 
   it('validates client form MCP JSON identically to the host validator', () => {

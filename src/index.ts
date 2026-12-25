@@ -788,10 +788,10 @@ export function apply(ctx: Context, config?: unknown): void {
   const wireHostMcp = (): void => {
     const probe = (key: string): unknown => (typeof ctx.get === 'function' ? ctx.get(key) : undefined)
     if (probe('mcpManager') === undefined && probe('loader') === undefined) return
-    manager.setHostMcpReader(() => readHostMcpSources({
+    manager.setHostMcpReader((excluded) => readHostMcpSources({
       mcpManager: probe('mcpManager') as HostMcpManagerLike | undefined,
       loader: probe('loader') as HostMcpLoaderLike | undefined,
-    }))
+    }, excluded))
   }
   wireHostMcp()
   if (typeof ctx.inject === 'function') {

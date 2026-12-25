@@ -200,4 +200,42 @@ describe('Unified MCP across all four session-creating entries', () => {
       await h.close()
     }
   }, 60_000)
+
+  it('honors per-server disabledSharedServers and disabledHostServers hot on the wire without restarting', async () => {
+    const h = makeHarness('per-server')
+    try {
+      const main = 'per-server-main'
+      await dispatchRpc(h.manager, 'ui/shared-mcp-set', {
+        servers: SHARED_SERVERS,
+        hostSyncEnabled: true,
+      })
+      h.manager.bindChatAgent('per-server-a', main)
+      const first = await h.manager.getOrCreateDshSession('per-server-a', main)
+      expect(h.records()[0].mcpServers?.map(s => s.name)).toEqual([
+        'agent-only',
+        'override-target',
+        'shared-only',
+        'shared-beats-host',
+        'host-only',
+      ])
+
+      await expect(dispatchRpc(h.manager, 'ui/shared-mcp-set', {
+        disabledSharedServers: ['shared-only'],
+        disabledHostServers: ['host-only'],
+      })).resolves.toMatchObject({ ok: true })
+
+      const view = h.manager.agentViews().find(v => v.id === main)
+      expect(view?.state).toBe('ready')
+      expect(view?.liveSessions).toContain(first.sessionId)
+
+      await h.manager.getOrCreateDshSession('per-server-b', main)
+      expect(h.records()[1].mcpServers?.map(s => s.name)).toEqual([
+        'agent-only',
+        'override-target',
+        'shared-beats-host',
+      ])
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
 })
