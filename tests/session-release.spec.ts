@@ -7,11 +7,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ChatReleaseStatus, SessionView } from '../src/protocol.ts'
+import { SESSION_RELEASE_MENU_STYLE } from '../src/client/acp-style.ts'
 import {
   installSessionReleaseMenu,
   liveAcpSessionsFor,
   resolveSessionRelease,
   sessionReleaseVisible,
+  SESSION_RELEASE_ICON_KEY,
   SESSION_RELEASE_MENU_ID,
   SESSION_RELEASE_MENU_ORDER,
   type SessionReleaseStore,
@@ -68,7 +70,23 @@ describe('session release menu', () => {
 
     const actions = resolveSessionRelease(menus, storeWith([session({ dshSessionId: 'chat-1' })]), 'chat-1')
     expect(actions).toHaveLength(1)
-    expect(actions[0]).toMatchObject({ id: 'release', label: '释放 ACP 进程', failureLabel: '释放 ACP 进程失败' })
+    expect(actions[0]).toMatchObject({
+      id: 'release',
+      label: '释放 ACP 进程',
+      failureLabel: '释放 ACP 进程失败',
+      icon: { key: SESSION_RELEASE_ICON_KEY },
+      afterContent: true,
+    })
+  })
+
+  it('shares archive’s pinned footer box (between open-in-app 500 and archive 600) with the NTR logo', () => {
+    // Built-in orders: fork 300, copy-id 450, open-in-app 500, archive 600.
+    expect(SESSION_RELEASE_MENU_ORDER).toBeGreaterThan(500)
+    expect(SESSION_RELEASE_MENU_ORDER).toBeLessThan(600)
+    // Archive declares `separatorBefore`; hide only that divider when our logo row precedes it.
+    expect(SESSION_RELEASE_MENU_STYLE).toContain('svg[data-ntr-logo]')
+    expect(SESSION_RELEASE_MENU_STYLE).toContain('[role="separator"]')
+    expect(SESSION_RELEASE_MENU_STYLE).toContain('display: none')
   })
 
   it('reports what the host answered, success and every refusal', async () => {
@@ -142,5 +160,40 @@ describe('session release menu', () => {
     // A host without the shared menu service contributes nothing, and one
     // without `ctx.inject` at all must not fail the bundle.
     installSessionReleaseMenu({} as Context, storeWith([]))
+  })
+
+  it('registers the monochrome NTR logo in the keyed contextMenu.icon slot', () => {
+    const registered: Array<{ meta: Record<string, unknown>; component: () => unknown }> = []
+    let disposed = false
+    const slots = {
+      inject: (slot: string, factory: () => () => void) => {
+        if (slot !== 'contextMenu.icon') throw new Error(`unexpected slot ${slot}`)
+        return factory()
+      },
+      register: (meta: Record<string, unknown>, component: () => unknown) => {
+        registered.push({ meta, component })
+        return () => { disposed = true }
+      },
+    }
+    let effectCleanup: (() => void) | undefined
+    const ctx = {
+      effect: (fn: () => () => void) => { effectCleanup = fn(); return () => {} },
+      slots,
+      inject: () => {},
+    } as unknown as Context
+    installSessionReleaseMenu(ctx, storeWith([]))
+    expect(registered).toHaveLength(1)
+    expect(registered[0].meta).toEqual({ name: 'contextMenu.icon', key: SESSION_RELEASE_ICON_KEY })
+    const svg = registered[0].component() as {
+      props: { viewBox?: string; children?: Array<{ props: Record<string, unknown> }> }
+    }
+    expect(svg.props.viewBox).toBe('0 0 24 24')
+    expect(svg.props.children?.map(child => child.props.stroke ?? child.props.fill)).toEqual([
+      'currentColor', 'currentColor', 'currentColor',
+    ])
+    effectCleanup?.()
+    expect(disposed).toBe(true)
+    // Older hosts without the keyed slot still load cleanly.
+    installSessionReleaseMenu({ effect: (fn: () => () => void) => fn() } as unknown as Context, storeWith([]))
   })
 })

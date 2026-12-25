@@ -16,8 +16,11 @@
  * when it refuses (work in flight, no reload capability).
  */
 
+import { createElement } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionView } from '../protocol.ts'
+import { NTR_GLYPH_PATHS } from './settings-nav-icon.ts'
+import { ensureAcpStyle } from './acp-style.ts'
 import type { AcpStore, UiState } from './store.ts'
 
 /** The host's `contextMenus` service, narrowed to what this contribution uses. */
@@ -44,15 +47,52 @@ interface SessionMenuAction {
   readonly id: string
   readonly label: string
   readonly failureLabel?: string
+  readonly icon?: { readonly key: string }
+  /** Render in the menu's pinned footer, alongside archive. */
+  readonly afterContent?: boolean
   readonly run?: () => void | Promise<void>
 }
 
+/** Structural view of the host's keyed `contextMenu.icon` slot (declared by its menu overlay). */
+interface IconSlots {
+  readonly inject?: (slot: string, factory: () => () => void) => () => void
+  readonly register?: (meta: Record<string, unknown>, component: unknown) => () => void
+}
+
 export const SESSION_RELEASE_MENU_ID = 'dsh-ntr.session-release'
+/** Icon key registered into the host's `contextMenu.icon` keyed slot. */
+export const SESSION_RELEASE_ICON_KEY = 'dsh-ntr.release'
 /**
- * Between fork (300) and copy-id (450): release is a conversation operation,
- * while copy-id and archive open their own separated groups on either side.
+ * Between "在应用中打开" (500) and "归档会话" (600), inside the host's pinned
+ * footer group (`afterContent: true`) so release and archive share one box.
  */
-export const SESSION_RELEASE_MENU_ORDER = 350
+export const SESSION_RELEASE_MENU_ORDER = 550
+
+/** The NTR open-frame N logo, in the menu icon's `currentColor` idiom (constraint 34). */
+function NtrReleaseIcon() {
+  return createElement('svg', {
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    'data-ntr-logo': '1',
+    'aria-hidden': 'true',
+  },
+    createElement('path', {
+      d: NTR_GLYPH_PATHS.shell, stroke: 'currentColor', strokeWidth: 2.0,
+      strokeLinecap: 'round', strokeLinejoin: 'round',
+    }),
+    createElement('path', {
+      d: NTR_GLYPH_PATHS.n, stroke: 'currentColor', strokeWidth: 2.2,
+      strokeLinecap: 'round', strokeLinejoin: 'round',
+    }),
+    createElement('rect', {
+      x: NTR_GLYPH_PATHS.core.x, y: NTR_GLYPH_PATHS.core.y,
+      width: NTR_GLYPH_PATHS.core.size, height: NTR_GLYPH_PATHS.core.size,
+      rx: NTR_GLYPH_PATHS.core.rx,
+      transform: `rotate(45 ${NTR_GLYPH_PATHS.core.cx} ${NTR_GLYPH_PATHS.core.cy})`,
+      fill: 'currentColor',
+    }),
+  )
+}
 
 /** The store face this feature reads (an `AcpStore` satisfies it). */
 export type SessionReleaseStore = Pick<AcpStore, 'getSnapshot' | 'label' | 'releaseChatSession'>
@@ -82,6 +122,20 @@ export function sessionReleaseVisible(ui: Pick<UiState, 'sessions'>, sessionId: 
  * disposes the child scope (and with it the registration) with this bundle.
  */
 export function installSessionReleaseMenu(ctx: Context, acp: SessionReleaseStore): void {
+  // The menu overlay declares `contextMenu.icon` as a keyed slot. Register our
+  // NTR glyph there so the release row gets the same host-sized, token-tinted
+  // icon treatment as the built-in rows; a host without that slot simply gets
+  // the row without an icon.
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => {
+      ensureAcpStyle()
+      const slots = (ctx as unknown as { slots?: IconSlots }).slots
+      if (typeof slots?.inject !== 'function' || typeof slots.register !== 'function') return () => {}
+      const register = slots.register.bind(slots)
+      return slots.inject('contextMenu.icon', () =>
+        register({ name: 'contextMenu.icon', key: SESSION_RELEASE_ICON_KEY }, NtrReleaseIcon))
+    }, 'dsh-ntr: session release menu icon')
+  }
   if (typeof ctx.inject !== 'function') return
   ctx.inject(['contextMenus'], (injected: Context) => {
     const menus = (injected as unknown as { contextMenus?: SessionMenuFace }).contextMenus
@@ -111,6 +165,8 @@ export function resolveSessionRelease(
     id: 'release',
     label: acp.label('释放 ACP 进程', 'Release ACP process'),
     failureLabel: acp.label('释放 ACP 进程失败', 'Failed to release the ACP process'),
+    icon: { key: SESSION_RELEASE_ICON_KEY },
+    afterContent: true,
     run: () => releaseFromMenu(menus, acp, sessionId),
   }]
 }

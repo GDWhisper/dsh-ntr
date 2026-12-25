@@ -13,6 +13,18 @@ import { NATIVE_SELECT_STYLE } from './native-select-style.ts'
 
 // ---- Styles ----
 
+/**
+ * The session menu's "释放 ACP 进程" joins the host's pinned footer group
+ * (`afterContent: true`) so it shares one box with "归档会话". Archive declares
+ * `separatorBefore`, which would otherwise draw a hairline between the two;
+ * suppress that one divider only when our NTR logo row precedes it.
+ */
+export const SESSION_RELEASE_MENU_STYLE = `
+[data-context-menu] > [role="presentation"]:last-child > div:has(button[role="menuitem"] svg[data-ntr-logo]) + div > [role="separator"]:first-child {
+  display: none;
+}
+`
+
 const STYLE = `
 /* The agent tag after the base retires. It rides the composer card's top edge:
    the overlay anchor is a zero-height absolute box at that edge, so translateY
@@ -682,7 +694,7 @@ html[data-ntr-acp] [data-turn-tail] button[aria-label="Remover avaliação"] {
 .ntr-plugin-reload .ntr-save-guard-title { font-weight: 500; }
 .ntr-plugin-reload .ntr-acp-more.is-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-fill, #2563eb); }
 .ntr-plugin-reload button:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #2563eb)); outline-offset: 2px; }
-${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}${CONTEXT_METER_STYLE}${PLAN_DOCK_STYLE}${ADVISOR_STYLE}
+${MOBILE_STYLE}${TAG_AFFORDANCE_STYLE}${NATIVE_SELECT_STYLE}${CONTEXT_METER_STYLE}${PLAN_DOCK_STYLE}${ADVISOR_STYLE}${SESSION_RELEASE_MENU_STYLE}
 `
 
 let styleMounted = false
