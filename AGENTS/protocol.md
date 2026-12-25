@@ -23,7 +23,7 @@
 **MCP 服务器随会话建立下发**：agent 级 `mcpServers`（见 [state.md §2](./state.md)）在四个建会话点**各发一次**，内容是同一份列表：
 
 - `createSession`（`session/new`）
-- `probeConfigOptions`（目录探测也走 `session/new`；`isCodeBuddyCommand` 且不带 `model` 的全量探测在返回后先经 `ProbeConfigUpdateHub` 短暂等迟到的 `config_option_update`——最长 4s、收到有效更新后静默 250ms 即收口，按 `mergeCatalogShape` 同套 `currentValue`/thought 锚点规则合入槽位与选项，空/超大通知忽略，断连提前结束并报 `agent_unreachable`——再关闭会话；带 `model` 的单模型等级探测不额外等，经 `session/set_config_option` 切到该模型后直接用其 `configOptions` 答案。这条一次性会话无论成败都关掉，观察器支路在 `agent-bridge.ts` 路由入口仅对未在 `acpIndex` 注册的会话调用，`session/close` 另有 5s 竞速上限）
+- `probeConfigOptions`（目录探测也走 `session/new`；`isCodeBuddyCommand` 且不带 `model` 的全量探测在返回后先经 `ProbeConfigUpdateHub` 短暂等迟到的 `config_option_update`——最长 4s、每次基于上一轮合并结果累积，仅在 `model` 槽位（`configId`/`choices`，不含 `currentValue`）变化时启动 250ms 静默窗（前置无变化帧与非 `model` 帧只累积合并、不提前收口，避免 `session/new` 前后的重复帧提前截断远端刷新；静默窗启动后有实质变化再防抖续期，重复帧不续期），按 `mergeCatalogShape` 同套 `currentValue`/thought 锚点规则合入槽位与选项，空/超大通知忽略，断连提前结束并报 `agent_unreachable`——再关闭会话；带 `model` 的单模型等级探测不额外等，经 `session/set_config_option` 切到该模型后直接用其 `configOptions` 答案。这条一次性会话无论成败都关掉，观察器支路在 `agent-bridge.ts` 路由入口仅对未在 `acpIndex` 注册的会话调用，`session/close` 另有 5s 竞速上限）
 - resume 路径的 `session/load`
 - 分叉路径的 `session/fork`（见下方「第四个建会话点」）
 

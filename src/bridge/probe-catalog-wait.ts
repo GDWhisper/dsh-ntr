@@ -53,9 +53,13 @@ export class ProbeConfigUpdateHub {
   }
 
   /**
-   * Resolve to the newest usable `configOptions` for `sessionId` once updates go
-   * quiet, or after `maxWaitMs` with whatever has been seen so far. Also settles
-   * immediately when `signal` aborts (e.g. the probe connection closed). Never rejects.
+   * Resolve to the merged `configOptions` for `sessionId` once model updates go
+   * quiet, or after `maxWaitMs` with whatever has been accumulated so far. Only
+   * a change to the `model` slot (`configId`/`choices`) opens the quiet window;
+   * unchanged and pre-model non-model frames accumulate without settling early,
+   * while distinct follow-up frames debounce an already-open quiet window. Also
+   * settles immediately when `signal` aborts (e.g. the probe connection closed).
+   * Never rejects.
    */
   waitForUpdate(
     sessionId: string,
@@ -88,9 +92,18 @@ export class ProbeConfigUpdateHub {
         resolve(current)
       }
       const onUpdate = (configOptions: unknown[]): void => {
-        current = mergeProbeConfigOptions(initialOptions, configOptions)
-        if (quiet !== undefined) clearTimeout(quiet)
-        quiet = setTimeout(finish, quietMs)
+        const prev = current
+        const next = mergeProbeConfigOptions(prev, configOptions)
+        const modelChanged = modelCatalogSignature(prev) !== modelCatalogSignature(next)
+        current = next
+        // Unchanged frames (e.g. a duplicate pushed just before `session/new` returns)
+        // and pre-model non-model frames only accumulate into `current` so they cannot
+        // start the quiet timer before the remote model refresh arrives. Once `model`
+        // has started `quiet`, non-duplicate follow-up frames debounce it.
+        if (modelChanged || (quiet !== undefined && catalogSignature(prev) !== catalogSignature(next))) {
+          if (quiet !== undefined) clearTimeout(quiet)
+          quiet = setTimeout(finish, quietMs)
+        }
       }
       let set = this.listeners.get(sessionId)
       if (set === undefined) {
@@ -108,6 +121,19 @@ export class ProbeConfigUpdateHub {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
+}
+
+/**
+ * Signature of the model slot (`configId` + `choices`). Deliberately omits
+ * `currentValue` so a value-only change cannot trigger early quiet settling.
+ */
+function modelCatalogSignature(options: unknown[]): string {
+  const model = parseCatalogOptions(options).model
+  return model === undefined ? '' : JSON.stringify({ configId: model.configId, choices: model.choices })
+}
+
+function catalogSignature(options: unknown[]): string {
+  return JSON.stringify(parseCatalogOptions(options))
 }
 
 function optionKey(value: unknown): string | undefined {
