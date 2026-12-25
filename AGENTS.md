@@ -21,7 +21,7 @@
 ## Git 提交
 
 - **格式与边界**：英文 Conventional Commits（`feat(acp):` / `fix(update):` / `chore(release):` / `docs(release):`；纯改本文件或 `AGENTS/` 下文档用 `docs(agents):`），正文写面向用户的动机与影响，不写「某年某月修过什么」；**严禁**写 AI 工具署名（`Co-Authored-By` / `Generated with` 等，`.githooks/commit-msg` 会拦截）；**严禁**日常提交改写 `CHANGELOG.md`（仅发版时由提交区间生成）；动了 `AGENTS/` 描述的代码同提交改对应文档；`lib/` 是构建产物，不提交，只暂存本任务文件。
-- **通过验收即可自行提交**：验收门禁与审核强度按改动类型取（见快速命令）——markdown / 代码注释只跑 `npm run verify:fast` 加 diff 自查；纯界面文字 / 改名再补跑 grep 命中的 spec（秒级；若动到 `description` / locale 那条 meta 则补跑 `npm run verify`），这两类**免独立上下文审核**；涉及逻辑、状态、并发、跨模块或外部契约时，须跑 `npm run verify` 并通过独立上下文审核、修完审核提出的必修项（修复类改动附变异验证）。满足对应档位且只暂存本任务文件时，直接提交，不再逐次征求用户同意；缺任一条就停在「已修复待确认」。前缀按上一条判定。
+- **通过验收即可自行提交**：验收门禁与审核强度按改动类型取（见快速命令）——普通 markdown / 代码注释只跑 `npm run verify:fast` 加 diff 自查；纯界面文字 / 改名再补跑 grep 命中的 spec（秒级；若动到 `description` / locale 那条 meta 则补跑 `npm run verify`），这两类**免独立上下文审核**；**文档迁移或拆分**跑 `npm run verify:fast` 并通过独立上下文核对（防内容遗漏、重复与断链）；涉及逻辑、状态、并发、跨模块或外部契约时，须跑 `npm run verify` 并通过独立上下文审核、修完审核提出的必修项（修复类改动附变异验证）。满足对应档位且只暂存本任务文件时，直接提交，不再逐次征求用户同意；缺任一条就停在「已修复待确认」。前缀按上一条判定。
 
 ## 硬约束（摘要）
 
