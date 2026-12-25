@@ -77,6 +77,183 @@ describe('NtrLlmService', () => {
     ])
   })
 
+  it('exposes detached agent-level and per-model reasoning metadata including empty observations', () => {
+    const agentReasoning = {
+      efforts: [
+        { id: 'low', name: 'Low' },
+        { id: 'high', name: 'High' },
+      ],
+      defaultEffort: 'high',
+    }
+    const proReasoning = {
+      efforts: [
+        { id: 'low', name: 'Low' },
+        { id: 'medium', name: 'Medium' },
+        { id: 'high', name: 'High' },
+        { id: 'xhigh', name: 'Extra' },
+      ],
+      defaultEffort: 'high',
+    }
+    const { host } = makeFakeHost({
+      agentCatalog: () => ({
+        title: 'Agy',
+        variants: [
+          { id: 'pi@fast', name: 'Fast' },
+          { id: 'pi@pro', name: 'Pro' },
+          { id: 'pi@unprobed', name: 'Unprobed' },
+        ],
+        reasoning: agentReasoning,
+        reasoningByModel: {
+          fast: { efforts: [] },
+          pro: proReasoning,
+        },
+      }),
+    })
+    const svc = new NtrLlmService(host)
+    const agents = svc.listAgents()
+    expect(agents).toEqual([
+      {
+        id: 'pi',
+        title: 'Agy',
+        reasoning: agentReasoning,
+        models: [
+          { id: 'fast', name: 'Fast', reasoning: { efforts: [] } },
+          { id: 'pro', name: 'Pro', reasoning: proReasoning },
+          { id: 'unprobed', name: 'Unprobed' },
+        ],
+      },
+    ])
+    // Detached copies: mutating returned metadata must not mutate the source catalog.
+    agents[0]!.models[1]!.reasoning!.efforts[0]!.name = 'Mutated'
+    expect(proReasoning.efforts[0]!.name).toBe('Low')
+
+    const fallbackHost = makeFakeHost({
+      agentCatalog: () => ({
+        title: 'Single Model',
+        variants: [],
+        currentModel: { value: 'gemini-helium', name: 'Gemini Helium' },
+        reasoning: agentReasoning,
+        reasoningByModel: { 'gemini-helium': proReasoning },
+      }),
+    })
+    expect(new NtrLlmService(fallbackHost.host).listAgents()[0]?.models).toEqual([
+      { id: 'gemini-helium', name: 'Gemini Helium', reasoning: proReasoning },
+    ])
+  })
+
+  it('re-reads live session options after setting model and applies reasoningEffort', async () => {
+    let activeModel = 'fast'
+    const { host, configWrites } = makeFakeHost({
+      sessionOptions: () => ({
+        configOptions: activeModel === 'pro'
+          ? [
+              { id: 'model', category: 'model', type: 'select', currentValue: 'pro', options: [{ value: 'fast', name: 'Fast' }, { value: 'pro', name: 'Pro' }] },
+              { id: 'reasoning_effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'xhigh', name: 'Extra' }] },
+            ]
+          : [
+              { id: 'model', category: 'model', type: 'select', currentValue: 'fast', options: [{ value: 'fast', name: 'Fast' }, { value: 'pro', name: 'Pro' }] },
+              { id: 'thought_level', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'Low' }] },
+            ],
+      }),
+      setConfigOption: vi.fn(async (sessionId, configId, value) => {
+        configWrites.push({ sessionId, configId, value })
+        if (configId === 'model') activeModel = value
+      }),
+    })
+    const svc = new NtrLlmService(host)
+    const chunks = await collect(svc.stream({
+      agentId: 'pi',
+      model: 'pro',
+      reasoningEffort: 'xhigh',
+      content: [{ type: 'text', text: 'think hard' }],
+    }))
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+    expect(configWrites).toEqual([
+      { sessionId: 'sess-1', configId: 'model', value: 'pro' },
+      { sessionId: 'sess-1', configId: 'reasoning_effort', value: 'xhigh' },
+    ])
+  })
+
+  it('soft-drops unsupported reasoningEffort without failing the completion', async () => {
+    const { host, configWrites } = makeFakeHost({
+      sessionOptions: () => ({
+        configOptions: [
+          { id: 'model', category: 'model', type: 'select', currentValue: 'fast', options: [{ value: 'fast', name: 'Fast' }] },
+          { id: 'thought_level', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'Low' }] },
+        ],
+      }),
+    })
+    const svc = new NtrLlmService(host)
+    const chunks = await collect(svc.stream({
+      agentId: 'pi',
+      reasoningEffort: 'xhigh',
+      content: [{ type: 'text', text: 'hello' }],
+    }))
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+    expect(configWrites).toEqual([])
+  })
+
+  it('applies reasoningEffort when model is omitted, handles write failures, and honors abort during effort write', async () => {
+    const omitModel = makeFakeHost({
+      sessionOptions: () => ({
+        configOptions: [
+          { id: 'thought_level', category: 'thought_level', type: 'select', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+        ],
+      }),
+    })
+    const omitChunks = await collect(new NtrLlmService(omitModel.host).stream({
+      agentId: 'pi',
+      reasoningEffort: 'high',
+      content: [{ type: 'text', text: 'default model' }],
+    }))
+    expect(omitChunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+    expect(omitModel.configWrites).toEqual([{ sessionId: 'sess-1', configId: 'thought_level', value: 'high' }])
+
+    const failing = makeFakeHost({
+      sessionOptions: () => ({
+        configOptions: [
+          { id: 'thought_level', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+        ],
+      }),
+      setConfigOption: vi.fn(async () => {
+        throw new Error('effort rejected by agent')
+      }),
+    })
+    const failSvc = new NtrLlmService(failing.host)
+    const failChunks = await collect(failSvc.stream({
+      agentId: 'pi',
+      reasoningEffort: 'high',
+      content: [{ type: 'text', text: 'boom' }],
+    }))
+    expect(failChunks).toEqual([
+      { type: 'finish', reason: { kind: 'error', failure: { message: 'effort rejected by agent' } } },
+    ])
+    expect(failing.closed).toEqual(['sess-1'])
+    expect(failing.prompts).toEqual([])
+    expect(failSvc.hidesSession('sess-1')).toBe(false)
+
+    const ac = new AbortController()
+    const aborting = makeFakeHost({
+      sessionOptions: () => ({
+        configOptions: [
+          { id: 'thought_level', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+        ],
+      }),
+      setConfigOption: vi.fn(async () => {
+        ac.abort()
+      }),
+    })
+    const abortChunks = await collect(new NtrLlmService(aborting.host).stream({
+      agentId: 'pi',
+      reasoningEffort: 'high',
+      content: [{ type: 'text', text: 'stop' }],
+      signal: ac.signal,
+    }))
+    expect(abortChunks.at(-1)).toMatchObject({ reason: { kind: 'aborted' } })
+    expect(aborting.prompts).toEqual([])
+    expect(aborting.closed).toEqual(['sess-1'])
+  })
+
   it('streams message deltas, ignores thoughts, applies read-only hidden session policy, and closes', async () => {
     const { host, policies, prompts, closed, configWrites } = makeFakeHost()
     const svc = new NtrLlmService(host)

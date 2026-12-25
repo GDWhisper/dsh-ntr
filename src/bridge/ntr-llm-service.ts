@@ -16,8 +16,8 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ContentBlock } from '@agentclientprotocol/sdk'
-import type { AcpDelegatePolicy, AcpEvent, AcpStartSessionOpts } from '../protocol.ts'
-import { isChildSessionUpdate, planDelegateModeAndModel } from '../impl.ts'
+import type { AcpDelegatePolicy, AcpEvent, AcpStartSessionOpts, LlmModelReasoningInfo } from '../protocol.ts'
+import { isChildSessionUpdate, planDelegateEffort, planDelegateModeAndModel } from '../impl.ts'
 import type { DelegateLiveOptions } from '../impl.ts'
 import { AsyncQueue } from './async-queue.ts'
 import { describeError } from './errors.ts'
@@ -37,6 +37,8 @@ export interface NtrLlmModelInfo {
   id: string
   name: string
   description?: string
+  /** Per-model reasoning/thinking levels when observed for this exact model. */
+  reasoning?: LlmModelReasoningInfo
 }
 
 /** Agent entry exposed by `ntrLlm.listAgents()`. */
@@ -44,12 +46,16 @@ export interface NtrLlmAgentInfo {
   id: string
   title: string
   models: NtrLlmModelInfo[]
+  /** Agent-level reasoning/thinking levels from the cached catalog, if known. */
+  reasoning?: LlmModelReasoningInfo
 }
 
 /** Request payload for `ntrLlm.stream()`. */
 export interface NtrLlmStreamRequest {
   agentId: string
   model?: string
+  /** Optional ACP thought/reasoning level applied after `model` via live session options. */
+  reasoningEffort?: string
   system?: string
   content: readonly NtrLlmContentPart[]
   signal?: AbortSignal
@@ -81,6 +87,8 @@ export interface NtrLlmHost {
     title: string
     variants: readonly { id: string; name: string; description?: string }[]
     currentModel?: { value: string; name: string; description?: string }
+    reasoning?: LlmModelReasoningInfo
+    reasoningByModel?: Readonly<Record<string, LlmModelReasoningInfo>>
   }
   defOf?(agentId: string): { command?: string } | undefined
   startSession(agentId: string, cwd?: string, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }>
@@ -114,6 +122,18 @@ export function defaultNtrLlmWorkspace(): string {
   const dir = join(ensureDefaultWorkspace(), 'ntr-llm')
   mkdirSync(dir, { recursive: true })
   return dir
+}
+
+function cloneReasoning(info: LlmModelReasoningInfo | undefined): LlmModelReasoningInfo | undefined {
+  if (info === undefined) return undefined
+  return {
+    efforts: info.efforts.map(item => ({
+      id: item.id,
+      name: item.name,
+      ...(item.description === undefined ? {} : { description: item.description }),
+    })),
+    ...(info.defaultEffort === undefined ? {} : { defaultEffort: info.defaultEffort }),
+  }
 }
 
 function stripVariantPrefix(agentId: string, variantId: string): string {
@@ -173,31 +193,42 @@ export class NtrLlmService implements NtrLlmServiceApi {
         continue
       }
       const seen = new Set<string>()
+      const reasoningByModel = catalog.reasoningByModel
       const models: NtrLlmModelInfo[] = []
       for (const variant of catalog.variants) {
         const rawId = stripVariantPrefix(view.id, variant.id).trim()
         if (!rawId || seen.has(rawId)) continue
         seen.add(rawId)
+        const modelReasoning = reasoningByModel !== undefined && Object.prototype.hasOwnProperty.call(reasoningByModel, rawId)
+          ? cloneReasoning(reasoningByModel[rawId])
+          : undefined
         models.push({
           id: rawId,
           name: variant.name || rawId,
           ...(variant.description === undefined ? {} : { description: variant.description }),
+          ...(modelReasoning === undefined ? {} : { reasoning: modelReasoning }),
         })
       }
       if (models.length === 0 && catalog.currentModel !== undefined) {
         const currentId = catalog.currentModel.value.trim()
         if (currentId !== '') {
+          const modelReasoning = reasoningByModel !== undefined && Object.prototype.hasOwnProperty.call(reasoningByModel, currentId)
+            ? cloneReasoning(reasoningByModel[currentId])
+            : undefined
           models.push({
             id: currentId,
             name: catalog.currentModel.name || currentId,
             ...(catalog.currentModel.description === undefined ? {} : { description: catalog.currentModel.description }),
+            ...(modelReasoning === undefined ? {} : { reasoning: modelReasoning }),
           })
         }
       }
+      const agentReasoning = cloneReasoning(catalog.reasoning)
       out.push({
         id: view.id,
         title: catalog.title || view.title || view.id,
         models,
+        ...(agentReasoning === undefined ? {} : { reasoning: agentReasoning }),
       })
     }
     return out
@@ -354,6 +385,26 @@ export class NtrLlmService implements NtrLlmServiceApi {
           if (write.kind === 'config') {
             await this.host.setConfigOption(sessionId, write.configId, write.value)
           }
+          if (signal.aborted) {
+            settle(abortedFinish())
+            return
+          }
+        }
+      }
+
+      const requestedEffort = typeof request.reasoningEffort === 'string' && request.reasoningEffort.trim() !== ''
+        ? request.reasoningEffort.trim()
+        : undefined
+      if (requestedEffort !== undefined) {
+        const liveAfterModel = this.host.sessionOptions(sessionId) ?? {}
+        const effortPlan = planDelegateEffort({
+          agentId,
+          explicit: { effort: requestedEffort },
+          configured: {},
+          live: liveAfterModel,
+        })
+        if (effortPlan.write?.kind === 'config') {
+          await this.host.setConfigOption(sessionId, effortPlan.write.configId, effortPlan.write.value)
           if (signal.aborted) {
             settle(abortedFinish())
             return
