@@ -567,6 +567,14 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['vibe-acp'],
     defaultCommand: 'vibe-acp',
     defaultArgs: [],
+    install: {
+      kind: 'script',
+      // The bash installer installs uv if needed and installs/upgrades
+      // `mistral-vibe` (which exports `vibe-acp`). Windows has no single-line
+      // installer (`install.ps1` does not exist); official docs list two steps
+      // (`uv` then `uv tool install --python 3.14 mistral-vibe`).
+      posix: 'curl -LsSf https://mistral.ai/vibe/install.sh | bash',
+    },
   },
   // ACP bridge packages: the npm package itself is the ACP server (same shape
   // as `claude` / `codex` above), so nothing is expected on PATH.

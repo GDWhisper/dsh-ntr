@@ -43,7 +43,7 @@ which compares every cell (including both platforms) against the resolver.
 | Goose | `goose` | https://block.github.io/goose/ | `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| CONFIGURE=false bash` | — | 官网安装页；官方未提供 PowerShell 安装器 |
 | JetBrains Junie | `junie` | https://junie.jetbrains.com | `curl -fsSL https://junie.jetbrains.com/install.sh \| bash` | `irm https://junie.jetbrains.com/install.ps1 \| iex` | 官网安装脚本 |
 | Devin | `devin` | https://docs.devin.ai/cli | `curl -fsSL https://cli.devin.ai/install.sh \| bash` | `irm https://static.devin.ai/cli/setup.ps1 \| iex` | 官网安装文档 |
-| Mistral Vibe | `vibe` | https://mistral.ai/products/vibe | — | — | PyPI 包未确认会提供 `vibe-acp` |
+| Mistral Vibe | `vibe` | https://mistral.ai/products/vibe | `curl -LsSf https://mistral.ai/vibe/install.sh \| bash` | — | 官网安装脚本；`pyproject.toml` 已导出 `vibe-acp`，官方未提供 PowerShell 安装器（Windows 需先装 `uv` 再 `uv tool install --python 3.14 mistral-vibe`） |
 | GLM Agent | `glm` | https://github.com/stefandevo/glm-acp-agent | — | — | Registry `glm-acp-agent`（npx），无需安装 |
 | Phanthy Code | `phanthy` | https://code.phanthy.com | `npm install -g @phanthy/phanthy-codeo` | `npm install -g @phanthy/phanthy-codeo` | npm 包 `bin` = `phanthy-codeo`（shebang 需要 Bun 在 PATH） |
 
