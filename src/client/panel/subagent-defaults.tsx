@@ -533,22 +533,30 @@ function AgentDefaultsRow(props: {
     shownDescription === undefined ? undefined : acp.label(`描述「${shownDescription}」`, `description "${shownDescription}"`),
   ].filter(part => part !== undefined).join(' · ')
 
-  // One pill per axis, all in the same badge: the value this profile SETS, or —
-  // for an axis left on「默认」— the agent process's own current value the
-  // cached catalog reports. The head therefore answers "what will this agent
-  // run with" without opening the card, and no colour is spent on saying which
-  // of the two a value is (the body's dropdowns answer that, and constraint 33
-  // keeps the head to facts). An axis the catalog says nothing about (unread
-  // snapshot, missing / boolean slot, no current value, an unobserved model)
-  // gets no pill — there is no value to name, and inventing one would be a lie;
-  // a card that knows nothing on any axis falls back to the sentence below.
-  const axisPills = (['model', 'effort', 'mode'] as const).flatMap(axis => {
-    const value = entry?.[axis] ?? processDefaultValue(catalog, axis, entry?.model)
+  // One pill per axis: the value this profile SETS, or — for an axis left on
+  // 「默认」— the agent process's own current value the cached catalog reports.
+  // Normal values share one `.dwa-sum-pill.is-value` badge. A persisted value
+  // the known catalog no longer offers flips to `.dwa-sum-pill.is-warn.is-stale`
+  // with the same「（已失效）」marker as the body's dropdown, so staleness is
+  // visible while folded instead of hiding behind a click. The marker sits in
+  // its own non-shrinking span so a narrow container truncates the id rather
+  // than clipping the warning off the end.
+  type AxisPill =
+    | { axis: 'model' | 'effort' | 'mode'; baseText: string; stale: true; mark: string }
+    | { axis: 'model' | 'effort' | 'mode'; baseText: string; stale: false }
+  const axisPills: AxisPill[] = (['model', 'effort', 'mode'] as const).flatMap<AxisPill>(axis => {
+    const picked = entry?.[axis]
+    const value = picked ?? processDefaultValue(catalog, axis, entry?.model)
     if (value === undefined) return []
+    const choices = axisChoices(catalog, axis, entry?.model)
+    const stale = isStaleValue(picked, choices)
     const axisName = axis === 'model' ? acp.label('模型', 'Model')
       : axis === 'effort' ? acp.label('等级', 'Level')
         : acp.label('权限', 'Permission')
-    return [`${axisName} ${axisValueName(axisChoices(catalog, axis, entry?.model), value)}`]
+    const baseText = `${axisName} ${axisValueName(choices, value)}`
+    return stale
+      ? [{ axis, baseText, stale: true as const, mark: acp.label(OPTION_COPY.stale.zh, OPTION_COPY.stale.en) }]
+      : [{ axis, baseText, stale: false as const }]
   })
 
   return (
@@ -576,7 +584,18 @@ function AgentDefaultsRow(props: {
                   )}
                   {axisPills.length === 0
                     ? <span className="dwa-sum-pill">{acp.label('全部跟随进程默认', 'All follow the process')}</span>
-                    : axisPills.map(text => <span key={text} className="dwa-sum-pill is-value">{text}</span>)}
+                    : axisPills.map(pill => pill.stale ? (
+                      <span
+                        key={pill.axis}
+                        className="dwa-sum-pill is-warn is-stale"
+                        title={`${pill.baseText}${pill.mark}`}
+                      >
+                        <span className="dwa-sum-pill-text">{pill.baseText}</span>
+                        <span className="dwa-sum-pill-mark">{pill.mark}</span>
+                      </span>
+                    ) : (
+                      <span key={pill.axis} className="dwa-sum-pill is-value">{pill.baseText}</span>
+                    ))}
                   {!hasIdentity && (
                     <span className="dwa-sum-pill is-warn">{acp.label('未填身份', 'No identity')}</span>
                   )}

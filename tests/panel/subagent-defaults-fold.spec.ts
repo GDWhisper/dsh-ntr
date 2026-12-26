@@ -164,6 +164,116 @@ describe('SubagentDefaults — the card head', () => {
     expect(within(pillsOf('pi')).queryByText('覆盖配置文件')).toBeNull()
   })
 
+  it('marks stale model, effort and mode picks directly on the folded head', async () => {
+    await mountDefaults({
+      ...DELEGATE_BASE,
+      agentDefaults: {
+        codebuddy: { model: 'gone-model', mode: 'gone-mode' },
+        pi: { model: 'gpt-5', effort: 'gone-effort' },
+      },
+    }, {
+      catalogs: {
+        codebuddy: {
+          agentId: 'codebuddy', updatedAt: 1,
+          catalog: {
+            model: { configId: 'model', name: 'Model', currentValue: 'm1', choices: [{ value: 'm1', name: 'M1' }] },
+            mode: { configId: 'mode', name: 'Mode', currentValue: 'o1', choices: [{ value: 'o1', name: 'O1' }] },
+          },
+        },
+        pi: {
+          agentId: 'pi', updatedAt: 1,
+          catalog: {
+            model: { configId: 'model', name: 'Model', currentValue: 'gpt-5', choices: [{ value: 'gpt-5', name: 'GPT-5' }] },
+            thoughtByModel: { 'gpt-5': { configId: 'thought_level', name: 'Thinking', currentValue: 'high', choices: [{ value: 'high', name: 'High' }] } },
+          },
+        },
+      },
+      keepFolded: true,
+    })
+    await category('子智能体')
+    expect(cardOf('codebuddy').querySelector('.dwa-acc-body')?.hasAttribute('hidden')).toBe(true)
+    const cbPills = pillsOf('codebuddy')
+    await waitFor(() => {
+      const modelPill = cbPills.querySelector('.dwa-sum-pill.is-warn.is-stale')
+      expect(modelPill?.textContent).toBe('模型 gone-model（已失效）')
+    })
+    const staleCb = Array.from(cbPills.querySelectorAll<HTMLElement>('.dwa-sum-pill.is-warn.is-stale'))
+    expect(staleCb.map(el => el.textContent)).toEqual([
+      '模型 gone-model（已失效）',
+      '权限 gone-mode（已失效）',
+    ])
+    for (const pill of staleCb) {
+      expect(pill.getAttribute('title')).toBe(pill.textContent)
+      expect(pill.querySelector('.dwa-sum-pill-text')).not.toBeNull()
+      expect(pill.querySelector('.dwa-sum-pill-mark')?.textContent).toBe('（已失效）')
+    }
+    const piPills = pillsOf('pi')
+    await waitFor(() => {
+      expect(within(piPills).getByText('模型 GPT-5').className).toContain('is-value')
+      const effortPill = piPills.querySelector('.dwa-sum-pill.is-warn.is-stale')
+      expect(effortPill?.textContent).toBe('等级 gone-effort（已失效）')
+    })
+  })
+
+  it('uses the English (stale) marker on the folded head and preserves the value badge while unread', async () => {
+    await mountDefaults({
+      ...DELEGATE_BASE,
+      agentDefaults: {
+        codebuddy: { model: 'gone-model' },
+        pi: { model: 'unknown-yet' },
+      },
+    }, {
+      catalogs: {
+        codebuddy: { agentId: 'codebuddy', updatedAt: 1, catalog: {} },
+        pi: null,
+      },
+      locale: (_zh, en) => en,
+      keepFolded: true,
+    })
+    await click(within(screen.getByRole('navigation', { name: 'NTR settings categories' })).getByRole('button', { name: 'Subagents' }))
+    const cbPills = pillsOf('codebuddy')
+    await waitFor(() => {
+      const stale = cbPills.querySelector('.dwa-sum-pill.is-warn.is-stale')
+      expect(stale?.textContent).toBe('Model gone-model (stale)')
+      expect(stale?.querySelector('.dwa-sum-pill-mark')?.textContent).toBe(' (stale)')
+    })
+    const piPills = pillsOf('pi')
+    await waitFor(() => {
+      expect(within(piPills).getByText('Model unknown-yet').className).toContain('is-value')
+    })
+    expect(piPills.querySelector('.is-stale')).toBeNull()
+  })
+
+  it('marks effort stale when the selected model was observed without the axis, and hides stale picks while disabled', async () => {
+    const { store } = await mountDefaults({
+      ...DELEGATE_BASE,
+      agentDefaults: {
+        codebuddy: { model: 'm1', effort: 'high' },
+      },
+    }, {
+      catalogs: {
+        codebuddy: {
+          agentId: 'codebuddy', updatedAt: 1,
+          catalog: {
+            model: { configId: 'model', name: 'Model', currentValue: 'm1', choices: [{ value: 'm1', name: 'M1' }] },
+            thoughtByModel: { m1: null },
+          },
+        },
+      },
+      keepFolded: true,
+    })
+    await category('子智能体')
+    const cbPills = pillsOf('codebuddy')
+    await waitFor(() => {
+      expect(cbPills.querySelector('.dwa-sum-pill.is-warn.is-stale')?.textContent).toBe('等级 high（已失效）')
+    })
+    const toggle = screen.getByRole('checkbox', { name: '参与子智能体委派 · CodeBuddy' }) as HTMLInputElement
+    await click(toggle)
+    await waitFor(() => expect(store.getSnapshot().delegate?.agentDefaults?.codebuddy?.enabled).toBe(false))
+    expect(within(cbPills).getByText('已禁用')).toBeDefined()
+    expect(cbPills.querySelector('.is-stale')).toBeNull()
+  })
+
   it('toggles delegation participation via the head pill switch without folding, keeping saved settings intact', async () => {
     const { store, calls } = await mountDefaults({
       ...DELEGATE_BASE,

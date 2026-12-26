@@ -762,12 +762,18 @@ const STYLE = `
    default it falls back to alike — reads as ONE badge: the value is the fact,
    and a second colour would only say which of them the user typed, which the
    body's dropdowns already answer. */
-.dwa-sum-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 7px; border-radius: 5px; font-size: var(--ntr-font-xs); line-height: 1.6; background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--ntr-muted); }
+.dwa-sum-pill { box-sizing: border-box; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 7px; border-radius: 5px; font-size: var(--ntr-font-xs); line-height: 1.6; background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--ntr-muted); }
 .dwa-sum-pill.is-value { background: var(--dsw-alias-state-business-tertiary, #dbeafe); color: var(--dsw-alias-state-business-primary, #2563eb); font-weight: 550; }
 /* A profile that outranks the config file says so even while folded: the head
    is the only band a collapsed card shows, and constraint 33 does not allow an
    override fact to hide behind a click. */
 .dwa-sum-pill.is-warn { background: var(--dsw-alias-state-warn-tertiary, #fef3c7); color: var(--ntr-warn); font-weight: 550; }
+/* Stale axis pills keep their suffix visible when a long value id truncates.
+   white-space: pre preserves the leading space in the English " (stale)" mark
+   inside its own flex item. */
+.dwa-sum-pill.is-stale { display: inline-flex; align-items: center; }
+.dwa-sum-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dwa-sum-pill-mark { flex: none; white-space: pre; }
 /* One step of surface, tinted: the head is the summary, the body is the form. */
 .dwa-acc-body { padding: 14px 16px 16px; border-top: var(--ntr-line-quiet); background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, #f3f4f6) 42%, var(--dsw-alias-bg-layer-1, #fff)); }
 /* The three axes are ONE decision, so they get one row of three equal
