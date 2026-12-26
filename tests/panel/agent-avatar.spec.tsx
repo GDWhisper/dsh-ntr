@@ -122,9 +122,14 @@ describe('panel surfaces using AgentAvatar', () => {
       ],
     })
     await category('子智能体')
-    const cbHead = screen.getByRole('button', { name: /CodeBuddy/ })
+    // The expanded model-axis button also carries the agent title in its
+    // aria-label; scope the query to the accordion head itself.
+    const headOf = (agentId: string, name: RegExp) =>
+      within(document.getElementById(`dwa-delegate-defaults-${agentId}`)!.parentElement!.querySelector('.dwa-acc-head')!)
+        .getByRole('button', { name })
+    const cbHead = headOf('codebuddy', /CodeBuddy/)
     expect(cbHead.querySelector('.dwa-agent-avatar.dwa-acc-avatar.has-brand svg')).not.toBeNull()
-    const customHead = screen.getByRole('button', { name: /Custom One/ })
+    const customHead = headOf('custom-one', /Custom One/)
     expect(customHead.querySelector('.dwa-agent-avatar.dwa-acc-avatar')?.textContent).toBe('CU')
     expect(customHead.querySelector('svg')).toBeNull()
   })
