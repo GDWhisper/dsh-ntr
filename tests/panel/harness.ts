@@ -358,18 +358,18 @@ export async function expandAllCards(): Promise<void> {
 
 /** The default-agent picker (its aria-label is the visible row title). */
 export function defaultAgentSelect(): HTMLSelectElement {
-  return screen.getByRole('combobox', { name: '默认子智能体' }) as HTMLSelectElement
+  return byRole<HTMLSelectElement>('combobox', '默认子智能体')
 }
 
 /** One agent's axis dropdown, addressed by its aria-label. */
 export function axisSelect(axis: '思考等级' | '权限', title: string): HTMLSelectElement {
-  return screen.getByRole('combobox', { name: `${axis} · ${title}` }) as HTMLSelectElement
+  return byRole<HTMLSelectElement>('combobox', `${axis} · ${title}`)
 }
 
 /** One agent's searchable model picker button, addressed by its aria-label prefix. */
 export function modelTrigger(title: string, prefix = '模型'): HTMLButtonElement {
   const escaped = `${prefix} · ${title}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return screen.getByRole('button', { name: new RegExp(`^${escaped}(?:$|:)`) }) as HTMLButtonElement
+  return byRole<HTMLButtonElement>('button', new RegExp(`^${escaped}(?:$|:)`))
 }
 
 /** Open the searchable model picker and return its portaled menu. */

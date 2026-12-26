@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { readdirSync } from 'node:fs'
 import { defineConfig } from 'vitest/config'
 
 /**
@@ -12,6 +13,46 @@ import { defineConfig } from 'vitest/config'
 const ALIAS = {
   '@deepseek-ai/dsh-client-ui-primitives': fileURLToPath(new URL('./tests/primitives-stub.ts', import.meta.url)),
 }
+
+/**
+ * Pure in-process specs that live under `tests/bridge/` by topic (they test
+ * bridge services with fake hosts, injected runners, or fake timers and spawn
+ * no OS child processes). Routing them to the parallel `unit` thread pool
+ * avoids paying `singleFork`'s serial module-collect cost for them.
+ */
+const IN_PROCESS_BRIDGE_SPECS = [
+  'tests/bridge/acp-child-watchdog.spec.ts',
+  'tests/bridge/advisor-ntr-filter.spec.ts',
+  'tests/bridge/agy-session-db.spec.ts',
+  'tests/bridge/auth-codebuddy.spec.ts',
+  'tests/bridge/auth-facts.spec.ts',
+  'tests/bridge/auth-terminal-login.spec.ts',
+  'tests/bridge/catalog-degraded-answer.spec.ts',
+  'tests/bridge/catalog-thought-persistence.spec.ts',
+  'tests/bridge/chat-picks-deadlines.spec.ts',
+  'tests/bridge/delegate-choice-writes.spec.ts',
+  'tests/bridge/delegate-force.spec.ts',
+  'tests/bridge/delegate-settings.spec.ts',
+  'tests/bridge/dsh-archived-delete.spec.ts',
+  'tests/bridge/expired-ask.spec.ts',
+  'tests/bridge/icon-persist.spec.ts',
+  'tests/bridge/install-plan.spec.ts',
+  'tests/bridge/local-child-reprompt.spec.ts',
+  'tests/bridge/logout-recipe.spec.ts',
+  'tests/bridge/region-probe.spec.ts',
+  'tests/bridge/turn-replay.spec.ts',
+  'tests/bridge/virtual-tool-registration.spec.ts',
+]
+
+/**
+ * Every subdirectory of `tests/` other than `bridge`. Enumerating them
+ * explicitly avoids picomatch's `!(bridge)` extglob quirk where future
+ * directories prefixed with `bridge` (e.g. `tests/bridge-helper/`) would be
+ * skipped by both projects.
+ */
+const UNIT_TEST_SUBDIR_GLOBS = readdirSync(fileURLToPath(new URL('./tests', import.meta.url)), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && entry.name !== 'bridge')
+  .flatMap(entry => [`tests/${entry.name}/**/*.spec.ts`, `tests/${entry.name}/**/*.spec.tsx`])
 
 /**
  * Two pools, two reasons — the split stops one bucket's constraints from
@@ -78,6 +119,7 @@ export default defineConfig({
           // both projects, and Vitest only complains when a whole run
           // collects nothing.
           include: ['tests/bridge/**/*.spec.ts', 'tests/bridge/**/*.spec.tsx', 'tests/bridge.spec.ts'],
+          exclude: IN_PROCESS_BRIDGE_SPECS,
           pool: 'forks',
           poolOptions: { forks: { singleFork: true } },
           // Hooks take the same 30 s the slow cases carry, for the same reason:
@@ -95,8 +137,14 @@ export default defineConfig({
         resolve: { alias: ALIAS },
         test: {
           name: 'unit',
-          include: ['tests/**/*.spec.ts', 'tests/**/*.spec.tsx'],
-          exclude: ['tests/bridge/**', 'tests/bridge.spec.ts'],
+          include: [
+            'tests/*.spec.ts',
+            'tests/*.spec.tsx',
+            ...UNIT_TEST_SUBDIR_GLOBS,
+            ...IN_PROCESS_BRIDGE_SPECS,
+          ],
+          exclude: ['tests/bridge.spec.ts'],
+          setupFiles: ['tests/setup-jsdom-styles.ts'],
           // Measured, not guessed. The heaviest case in this bucket is a jsdom
           // render of the whole settings section ("mounts Add only on demand…",
           // ~3.6 s on an idle core); this bucket's own concurrency — three

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { click, mountPanel, payloads } from './harness.ts'
+import { byRole, click, findByRole, mountPanel, payloads, queryByRole } from './harness.ts'
 
 afterEach(cleanup)
 
@@ -23,12 +23,12 @@ describe('AcpSettingsSection release notes', () => {
     })
     // Nothing is read before the card is opened.
     expect(payloads(fixture, 'plugin/release-notes')).toEqual([])
-    await click(await screen.findByRole('button', { name: '可更新 v9.9.9' }))
+    await click(await findByRole('button', '可更新 v9.9.9'))
     expect(await screen.findByText('一条中文发布说明')).toBeDefined()
     expect(screen.queryByText('one English release note')).toBeNull()
     expect(screen.getByRole('heading', { level: 4, name: '新增' })).toBeDefined()
     expect(screen.getByText('发布说明 v9.9.9')).toBeDefined()
-    const page = screen.getByRole('link', { name: NOTES_URL })
+    const page = byRole('link', NOTES_URL)
     expect(page.getAttribute('href')).toBe(NOTES_URL)
     expect(page.getAttribute('target')).toBe('_blank')
     expect(payloads(fixture, 'plugin/release-notes')).toEqual([{ version: '9.9.9' }])
@@ -40,24 +40,24 @@ describe('AcpSettingsSection release notes', () => {
       pluginUpdate: { status: 'available', current: '0.2.1', installed: '0.2.1', latest: '9.9.9' },
       pluginReleaseNotes: notes,
     })
-    await click(await screen.findByRole('button', { name: 'Update v9.9.9' }))
+    await click(await findByRole('button', 'Update v9.9.9'))
     expect(await screen.findByText('one English release note')).toBeDefined()
     expect(screen.queryByText('一条中文发布说明')).toBeNull()
     expect(screen.getByText('Release notes v9.9.9')).toBeDefined()
-    expect(screen.getByRole('link', { name: NOTES_URL })).toBeDefined()
+    expect(byRole('link', NOTES_URL)).toBeDefined()
   })
 
   it('still shows the release page on a host without the endpoint', async () => {
     const fixture = await mountPanel({
       pluginUpdate: { status: 'available', current: '0.2.1', installed: '0.2.1', latest: '9.9.9' },
     })
-    await click(await screen.findByRole('button', { name: '可更新 v9.9.9' }))
+    await click(await findByRole('button', '可更新 v9.9.9'))
     expect(await screen.findByText('发布说明暂不可用。')).toBeDefined()
     const derived = 'https://github.com/GDWhisper/dsh-ntr/releases/tag/v9.9.9'
-    expect(screen.getByRole('link', { name: derived }).getAttribute('href')).toBe(derived)
+    expect(byRole('link', derived).getAttribute('href')).toBe(derived)
     expect(payloads(fixture, 'plugin/release-notes')).toEqual([{ version: '9.9.9' }])
     // An endpoint that does not exist cannot be retried into working.
-    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(queryByRole('button', '重试')).toBeNull()
     // A missing body is a normal degradation, not an error banner.
     expect(fixture.store.getSnapshot().notice).toBeUndefined()
   })
@@ -72,9 +72,9 @@ describe('AcpSettingsSection release notes', () => {
         message: 'github: github answered 502; changelog: jsdelivr answered 502',
       },
     })
-    await click(await screen.findByRole('button', { name: '可更新 v9.9.9' }))
+    await click(await findByRole('button', '可更新 v9.9.9'))
     await screen.findByText('发布说明暂不可用。')
-    await click(screen.getByRole('button', { name: '重试' }))
+    await click(byRole('button', '重试'))
     await waitFor(() => expect(payloads(fixture, 'plugin/release-notes')).toEqual([
       { version: '9.9.9' },
       { version: '9.9.9', refresh: true },
@@ -90,7 +90,7 @@ describe('AcpSettingsSection release notes', () => {
         source: 'changelog',
       },
     })
-    await click(await screen.findByRole('button', { name: 'v0.2.1' }))
+    await click(await findByRole('button', 'v0.2.1'))
     expect(await screen.findByText('当前版本说明')).toBeDefined()
     expect(screen.getByText('发布说明 v0.2.1')).toBeDefined()
     expect(payloads(fixture, 'plugin/release-notes')).toEqual([{ version: '0.2.1' }])
@@ -101,7 +101,7 @@ describe('AcpSettingsSection release notes', () => {
       pluginUpdate: { status: 'source-install', current: '0.2.1', installed: '0.2.1' },
       pluginReleaseNotes: notes,
     })
-    await click(await screen.findByRole('button', { name: 'v0.2.1' }))
+    await click(await findByRole('button', 'v0.2.1'))
     expect(document.querySelector('.dwa-update-notes')).toBeNull()
     expect(payloads(fixture, 'plugin/release-notes')).toEqual([])
   })

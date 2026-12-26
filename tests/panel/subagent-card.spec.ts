@@ -14,7 +14,7 @@ import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import { AcpStore, type RpcCall } from '../../src/client/store.ts'
 import type { AcpAgentDef, AcpDelegateSettings, AcpEvent, DelegateSetPayload } from '../../src/protocol.ts'
 import { createPanelFixture, type PanelRpcCall } from '../panel-fixture.ts'
-import { category, click, expandCard, modelTrigger, mountPanel, openModelMenu } from './harness.ts'
+import { byRole, category, click, expandCard, modelTrigger, mountPanel, openModelMenu, queryByRole } from './harness.ts'
 
 afterEach(cleanup)
 
@@ -99,10 +99,10 @@ async function mountDelegate(
 describe('SubagentCard', () => {
   it('hides the page and the nav item on a host without the delegate RPC', async () => {
     await mountPanel()
-    const nav = screen.getByRole('navigation', { name: 'NTR 设置分类' })
-    expect(within(nav).queryByRole('button', { name: '子智能体' })).toBeNull()
+    const nav = byRole('navigation', 'NTR 设置分类')
+    expect(queryByRole('button', '子智能体', nav)).toBeNull()
     expect(screen.queryByRole('heading', { level: 3, name: /^子智能体/ })).toBeNull()
-    expect(screen.queryByRole('slider', { name: '子智能体委派', hidden: true })).toBeNull()
+    expect(queryByRole('slider', '子智能体委派', document.body, { includeHidden: true })).toBeNull()
   })
 
   it('writes the picked guidance rung immediately, optimistically, never as an agent save', async () => {
@@ -114,7 +114,7 @@ describe('SubagentCard', () => {
     // off/on carry no enhanced/force warning text; their banners are checked below.
     expect(screen.queryByText(/该档位会增强工具描述/)).toBeNull()
     expect(screen.queryByText(/强制模式会屏蔽/)).toBeNull()
-    const slider = screen.getByRole('slider', { name: '子智能体委派' }) as HTMLInputElement
+    const slider = byRole('slider', '子智能体委派') as HTMLInputElement
     expect(slider.value).toBe('0')
     fireEvent.change(slider, { target: { value: '1' } })
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ guidance: 'on' }]))
@@ -167,7 +167,7 @@ describe('SubagentCard', () => {
     expect(offHint.className).toContain('dwa-deadline-warn')
     expect(offHint.className).toContain('is-neutral')
     expect(screen.queryByText(/关闭 = 不注册本工具/)).toBeNull()
-    fireEvent.change(screen.getByRole('slider', { name: '子智能体委派' }), { target: { value: '1' } })
+    fireEvent.change(byRole('slider', '子智能体委派'), { target: { value: '1' } })
     const onHint = await screen.findByText('NTR将作为子智能体工具注册进原生dsh会话中，下一轮对话生效')
     expect(onHint.className).toContain('dwa-deadline-warn')
     expect(onHint.className).toContain('is-success')
@@ -223,9 +223,9 @@ describe('SubagentCard', () => {
   it('renders no permission row — the delegation policy is always auto', async () => {
     await mountDelegate(BASE)
     await category('子智能体')
-    expect(screen.queryByRole('button', { name: '自动代答' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '直接拒绝' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '人工确认' })).toBeNull()
+    expect(queryByRole('button', '自动代答')).toBeNull()
+    expect(queryByRole('button', '直接拒绝')).toBeNull()
+    expect(queryByRole('button', '人工确认')).toBeNull()
     expect(screen.queryByText('权限', { selector: '.dwa-preference-label' })).toBeNull()
     expect(screen.queryByText(/委派期间的审批请求如何作答/)).toBeNull()
   })
@@ -233,7 +233,7 @@ describe('SubagentCard', () => {
   it('writes a hand-filled minute value as round(minutes*60000)', async () => {
     const { calls } = await mountDelegate(BASE)
     await category('子智能体')
-    const input = screen.getByRole('spinbutton', { name: '单次时限' }) as HTMLInputElement
+    const input = byRole('spinbutton', '单次时限') as HTMLInputElement
     // The display value is the exact ms/60000 with no trailing zeros.
     expect(input.value).toBe('40')
     fireEvent.change(input, { target: { value: '90' } })
@@ -244,7 +244,7 @@ describe('SubagentCard', () => {
   it('commits a hand-filled minute value on Enter as round(minutes*60000)', async () => {
     const { calls } = await mountDelegate(BASE)
     await category('子智能体')
-    const input = screen.getByRole('spinbutton', { name: '单次时限' }) as HTMLInputElement
+    const input = byRole('spinbutton', '单次时限') as HTMLInputElement
     fireEvent.change(input, { target: { value: '90' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ timeoutMs: 5_400_000 }]))
@@ -253,7 +253,7 @@ describe('SubagentCard', () => {
   it('snaps an empty, non-numeric or out-of-range draft back on blur, without writing', async () => {
     const { calls } = await mountDelegate(BASE)
     await category('子智能体')
-    const input = screen.getByRole('spinbutton', { name: '单次时限' }) as HTMLInputElement
+    const input = byRole('spinbutton', '单次时限') as HTMLInputElement
     // 0 minutes → 0 ms (below the 1 s floor); 1500 minutes → 25 h (above the 24 h ceiling).
     for (const bad of ['', 'abc', '0', '1500']) {
       fireEvent.change(input, { target: { value: bad } })
@@ -268,7 +268,7 @@ describe('SubagentCard', () => {
     await mountDelegate({ ...BASE, timeoutMs: 700_000 })
     await category('子智能体')
     expect(screen.getByText('700 秒', { selector: '.dwa-deadline-value' })).toBeDefined()
-    expect(screen.queryByRole('slider', { name: '单次时限' })).toBeNull()
+    expect(queryByRole('slider', '单次时限')).toBeNull()
   })
 
   it('shows the config-file facts on the rows really overridden, with a reset back to the file value', async () => {
@@ -280,7 +280,7 @@ describe('SubagentCard', () => {
     expect(screen.getByText(/配置文件要求：开启/).className).toContain('dwa-deadline-flag')
     expect(screen.getByText(/配置文件要求：5 分钟/).className).toContain('dwa-deadline-flag')
     // The window overrides the baseline → a reset labelled to the config value appears.
-    await click(screen.getByRole('button', { name: '恢复配置文件的值' }))
+    await click(byRole('button', '恢复配置文件的值'))
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ reset: ['timeoutMs'] }]))
   })
 
@@ -288,18 +288,18 @@ describe('SubagentCard', () => {
     await mountDelegate({ ...BASE, guidance: 'on', configured: { guidance: 'on' } })
     await category('子智能体')
     expect(screen.queryByText(/配置文件要求/)).toBeNull()
-    expect(screen.queryByRole('button', { name: '恢复配置文件的值' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '恢复默认值' })).toBeNull()
+    expect(queryByRole('button', '恢复配置文件的值')).toBeNull()
+    expect(queryByRole('button', '恢复默认值')).toBeNull()
   })
 
   it('resetting the window restores the baseline and hides the reset button', async () => {
     const { store, calls } = await mountDelegate({ ...BASE, timeoutMs: 5_400_000 })
     await category('子智能体')
     expect(screen.getByText('90 分钟', { selector: '.dwa-deadline-value' })).toBeDefined()
-    await click(screen.getByRole('button', { name: '恢复默认值' }))
+    await click(byRole('button', '恢复默认值'))
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ reset: ['timeoutMs'] }]))
     expect(store.getSnapshot().delegate?.timeoutMs).toBe(2_400_000)
-    await waitFor(() => expect(screen.queryByRole('button', { name: '恢复默认值' })).toBeNull())
+    await waitFor(() => expect(queryByRole('button', '恢复默认值')).toBeNull())
   })
 
   it('offers no reset on an older host half that reports no defaultTimeoutMs (mixed-version guard)', async () => {
@@ -308,8 +308,8 @@ describe('SubagentCard', () => {
     await mountDelegate({ guidance: 'off', timeoutMs: 5_400_000, toolAvailable: true, restrictAvailable: true })
     await category('子智能体')
     expect(screen.getByText('90 分钟', { selector: '.dwa-deadline-value' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: '恢复默认值' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '恢复配置文件的值' })).toBeNull()
+    expect(queryByRole('button', '恢复默认值')).toBeNull()
+    expect(queryByRole('button', '恢复配置文件的值')).toBeNull()
   })
 
   it('reports a missing tool service as a fact beside the switch', async () => {
@@ -338,7 +338,7 @@ describe('SubagentCard', () => {
   it('reverts the card to the last host answer when a write is refused', async () => {
     const { store } = await mountDelegate(BASE, { failWrite: true })
     await category('子智能体')
-    fireEvent.change(screen.getByRole('slider', { name: '子智能体委派' }), { target: { value: '2' } })
+    fireEvent.change(byRole('slider', '子智能体委派'), { target: { value: '2' } })
     await waitFor(() => expect(store.getSnapshot().notice).toBe('no'))
     expect(store.getSnapshot().delegate?.guidance).toBe('off')
     expect(screen.getByText('关闭', { selector: '.dwa-deadline-value' })).toBeDefined()
@@ -348,13 +348,13 @@ describe('SubagentCard', () => {
     const { store, calls } = await mountDelegate({ ...BASE, globalDefaultAgent: 'codebuddy', resolvedDefaultAgent: 'codebuddy' })
     await category('子智能体')
     expect(screen.getByText('子智能体委派配置')).toBeDefined()
-    expect((screen.getByRole('combobox', { name: '默认子智能体' }) as HTMLSelectElement).value).toBe('')
+    expect((byRole('combobox', '默认子智能体') as HTMLSelectElement).value).toBe('')
     // The cards arrive folded; the axes are behind this agent's own head.
     await expandCard('codebuddy')
     const model = modelTrigger('CodeBuddy')
     await waitFor(() => expect(model.textContent).toContain('DeepSeek V3'))
     const menu = await openModelMenu('CodeBuddy')
-    await click(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 4/ }))
+    await click(byRole('menuitemradio', /Claude Sonnet 4/, menu))
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ agentDefaults: { codebuddy: { model: 'claude-sonnet-4' } } }]))
     expect(store.getSnapshot().delegate?.agentDefaults?.codebuddy).toEqual({ model: 'claude-sonnet-4' })
     expect(writes(calls, 'agent/save')).toEqual([])
@@ -365,7 +365,7 @@ describe('SubagentCard', () => {
     // so no switch and no degradation notice — the card says nothing about it.
     const { store, calls } = await mountDelegate({ ...BASE, continuableAvailable: true })
     await category('子智能体')
-    expect(screen.queryByRole('group', { name: '默认委派模式' })).toBeNull()
+    expect(queryByRole('group', '默认委派模式')).toBeNull()
     expect(screen.queryByText(/默认创建可继续对话的子智能体/)).toBeNull()
     expect(screen.queryByText(/默认只执行单次任务并直接返回结果/)).toBeNull()
     expect(screen.queryByText(/当前运行环境不支持子会话/)).toBeNull()
@@ -377,14 +377,14 @@ describe('SubagentCard', () => {
     cleanup()
     await mountDelegate({ ...BASE, continuableAvailable: false })
     await category('子智能体')
-    expect(screen.queryByRole('group', { name: '默认委派模式' })).toBeNull()
+    expect(queryByRole('group', '默认委派模式')).toBeNull()
     expect(screen.getByText(/当前运行环境不支持子会话，委派将以单次任务执行/)).toBeDefined()
 
     // An older host half that reports no capability at all: still no switch.
     cleanup()
     await mountDelegate(BASE)
     await category('子智能体')
-    expect(screen.queryByRole('group', { name: '默认委派模式' })).toBeNull()
+    expect(queryByRole('group', '默认委派模式')).toBeNull()
     expect(screen.queryByText(/当前运行环境不支持子会话/)).toBeNull()
   })
 
@@ -402,8 +402,8 @@ describe('SubagentCard', () => {
     const rows = Array.from(section.querySelectorAll('.dwa-skills-agents .dwa-preference-label')).map(el => el.textContent)
     expect(rows).toEqual(['pi', 'CodeBuddy'])
 
-    const cbToggle = screen.getByRole('checkbox', { name: '允许 CodeBuddy 在对话中委派子智能体' }) as HTMLInputElement
-    const piToggle = screen.getByRole('checkbox', { name: '允许 pi 在对话中委派子智能体' }) as HTMLInputElement
+    const cbToggle = byRole('checkbox', '允许 CodeBuddy 在对话中委派子智能体') as HTMLInputElement
+    const piToggle = byRole('checkbox', '允许 pi 在对话中委派子智能体') as HTMLInputElement
     expect(cbToggle.checked).toBe(false)
     expect(piToggle.checked).toBe(false)
 
@@ -433,7 +433,7 @@ describe('SubagentCard', () => {
     const gated = await mountDelegate(BASE, { chatDelegateGate })
     await category('子智能体')
 
-    const cbToggle = screen.getByRole('checkbox', { name: '允许 CodeBuddy 在对话中委派子智能体' }) as HTMLInputElement
+    const cbToggle = byRole('checkbox', '允许 CodeBuddy 在对话中委派子智能体') as HTMLInputElement
     await click(cbToggle)
     await click(cbToggle)
     expect(writes(gated.calls, 'agent/set-chat-delegate')).toEqual([{ agentId: 'codebuddy', allowChatDelegate: true }])
@@ -450,7 +450,7 @@ describe('SubagentCard', () => {
     cleanup()
     const failing = await mountDelegate(BASE, { failChatDelegate: 'disk full' })
     await category('子智能体')
-    const failToggle = screen.getByRole('checkbox', { name: '允许 CodeBuddy 在对话中委派子智能体' }) as HTMLInputElement
+    const failToggle = byRole('checkbox', '允许 CodeBuddy 在对话中委派子智能体') as HTMLInputElement
     await click(failToggle)
     await waitFor(() => expect(failing.store.getSnapshot().notice).toBe('disk full'))
     expect(failToggle.checked).toBe(false)

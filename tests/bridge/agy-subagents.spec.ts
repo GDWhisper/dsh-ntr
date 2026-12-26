@@ -72,14 +72,18 @@ function agyHarness(options: { probe?: boolean; tuning?: BridgeTuning; env?: Rec
 describe('Antigravity dispatch lifecycle records', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterAll(async () => {
-    for (const cleanup of cleanups.splice(0)) await cleanup()
+    const results = await Promise.allSettled(cleanups.splice(0).map(cleanup => cleanup()))
+    const failures = results
+      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      .map(r => r.reason)
+    if (failures.length > 0) throw new AggregateError(failures, 'agy-subagents cleanup failed')
   })
 
   function harness(options: Parameters<typeof agyHarness>[0] = {}): AgyHarness {
     const created = agyHarness(options)
     cleanups.push(async () => {
       await created.manager.shutdownAll()
-      rmSync(created.workspace, { recursive: true, force: true })
+      rmSync(created.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
     return created
   }

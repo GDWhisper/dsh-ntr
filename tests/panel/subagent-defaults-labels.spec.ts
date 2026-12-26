@@ -15,7 +15,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it } from 'vitest'
 import { axisChoices, CHOICE_LABEL_MAX, CHOICE_OPTION_MAX, choiceLabel, clipChoiceText, processDefaultValue, resolvedAxisDefaultLabel, textColumns } from '../../src/client/panel/subagent-defaults.tsx'
 import type { AcpAgentCatalog, AcpCatalogChoice, AcpCatalogOption, AgentProbeModelsResult } from '../../src/protocol.ts'
-import { axisSelect, category, click, DELEGATE_BASE, hy4Catalog, modelTrigger, mountDefaults, openModelMenu, optionValues } from './harness.ts'
+import { DELEGATE_BASE, axisSelect, byRole, category, click, findByRole, hy4Catalog, modelTrigger, mountDefaults, openModelMenu, optionValues, queryByRole } from './harness.ts'
 
 afterEach(cleanup)
 
@@ -159,11 +159,11 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: null } })
     await category('子智能体')
     // The fetch gesture proves the memory-only read settled as missing.
-    await screen.findByRole('button', { name: '获取目录' })
+    await findByRole('button', '获取目录')
     expect(modelTrigger('CodeBuddy').querySelector('.dwa-select-button-value')?.textContent).toBe('默认')
     for (const axis of ['思考等级', '权限'] as const) {
       const select = axisSelect(axis, 'CodeBuddy')
-      const option = within(select).getByRole('option', { name: '默认' }) as HTMLOptionElement
+      const option = byRole('option', '默认', select) as HTMLOptionElement
       expect(option.value).toBe('')
       expect(option.textContent).toBe('默认')
     }
@@ -171,7 +171,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
 
   it('the English locale spells Default (X) with the same resolved label', async () => {
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: knownCatalog }, locale: (zh, en) => en })
-    await click(within(screen.getByRole('navigation', { name: 'NTR settings categories' })).getByRole('button', { name: 'Subagents' }))
+    await click(byRole('button', 'Subagents', byRole('navigation', 'NTR settings categories')))
     const model = modelTrigger('CodeBuddy', 'Model')
     await waitFor(() => expect(model.textContent).toContain('Default (Model One · x0.5 credits)'))
   })
@@ -184,7 +184,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     const model = modelTrigger('CodeBuddy')
     await waitFor(() => expect(model.textContent).toContain('默认（Hy4 flash · x0.00 credits）'))
     const menu = await openModelMenu('CodeBuddy')
-    const row = within(menu).getByRole('menuitemradio', { name: /Hy4 flash.*x0\.00 credits/ })
+    const row = byRole('menuitemradio', /Hy4 flash.*x0\.00 credits/, menu)
     expect(row.textContent).toContain('Hy4 flash')
     expect(row.textContent).toContain('x0.00 credits')
   })
@@ -221,7 +221,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
 
   it('the English locale marks the unlisted value "not listed"', async () => {
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: hy4Catalog('hy4free') }, locale: (zh, en) => en })
-    await click(within(screen.getByRole('navigation', { name: 'NTR settings categories' })).getByRole('button', { name: 'Subagents' }))
+    await click(byRole('button', 'Subagents', byRole('navigation', 'NTR settings categories')))
     const model = modelTrigger('CodeBuddy', 'Model')
     await waitFor(() => expect(model.textContent).toContain('Default (hy4free, not listed)'))
   })
@@ -233,7 +233,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
       catalog: { model: slot(longId, [{ value: 'm1', name: 'Model One' }]) },
     }
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: catalog }, locale: (zh, en) => en })
-    await click(within(screen.getByRole('navigation', { name: 'NTR settings categories' })).getByRole('button', { name: 'Subagents' }))
+    await click(byRole('button', 'Subagents', byRole('navigation', 'NTR settings categories')))
     const model = modelTrigger('CodeBuddy', 'Model')
     await waitFor(() => expect(model.textContent).toContain(', not listed)'))
     const label = model.querySelector('.dwa-select-button-value')?.textContent ?? ''
@@ -256,9 +256,9 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     const menu = await openModelMenu('CodeBuddy')
     const kept = within(menu).getByRole('menuitemradio', { name: new RegExp(`${longId}（已失效）`) })
     expect(kept.getAttribute('aria-checked')).toBe('true')
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索菜单项' }), { target: { value: 'yyyyyy' } })
+    fireEvent.change(byRole('searchbox', '搜索菜单项'), { target: { value: 'yyyyyy' } })
     expect(within(menu).getByRole('menuitemradio', { name: new RegExp(`${longId}（已失效）`) })).toBeDefined()
-    expect(within(menu).queryByRole('menuitemradio', { name: /Model One/ })).toBeNull()
+    expect(queryByRole('menuitemradio', /Model One/, menu)).toBeNull()
   })
 
   it('a paragraph-long mode description is capped in the row and in the 默认 parentheses', async () => {
@@ -321,7 +321,7 @@ describe('resolvedAxisDefaultLabel — the process default the 默认 option spe
     await category('子智能体')
     const effort = axisSelect('思考等级', 'CodeBuddy')
     await waitFor(() => expect(optionValues(effort)).toContain('deep'))
-    const option = within(effort).getByRole('option', { name: '默认（Deep · deeper thinking）' }) as HTMLOptionElement
+    const option = byRole('option', '默认（Deep · deeper thinking）', effort) as HTMLOptionElement
     expect(option.value).toBe('')
     expect(option.textContent).toBe('默认（Deep · deeper thinking）')
   })

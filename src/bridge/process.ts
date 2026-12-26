@@ -213,6 +213,28 @@ function reapLiveChildren(): void {
 const KILL_ESCALATION_GRACE_MS = 500
 
 /**
+ * Short Windows graceful-exit window after closing `stdin` before spawning
+ * `taskkill /T /F`.
+ *
+ * Well-behaved stdio ACP agents exit within ~30 ms once `stdin` closes, while
+ * spawning `taskkill.exe` costs ~1.1–2.2 s on Windows and adds process-table
+ * pressure. Waiting briefly on the child handle first skips `taskkill`
+ * completely for clean exits, while a hung agent or `.cmd` shim wrapper that
+ * ignores EOF still gets the full tree kill inside the same `budgetMs`.
+ */
+const WINDOWS_GRACEFUL_STDIN_EXIT_MS = 200
+
+/**
+ * Minimum time reserved for the first `taskkill /T /F` attempt before
+ * `disposeChild` is allowed to spend part of `budgetMs` on the graceful
+ * stdin-EOF wait. Without this floor, a short remaining budget (e.g. 600 ms)
+ * would spend `budgetMs - 500` on EOF, collapse `firstKillWait` to 0, and
+ * immediately run `child.kill("SIGKILL")` before `taskkill /T` can enumerate
+ * a `.cmd` shim's process tree.
+ */
+const WINDOWS_TREE_KILL_HEADROOM_MS = 1_000
+
+/**
  * End the child's stdin, dispatch the platform kill, and wait until the process
  * is gone — bounded, and never rejecting.
  *
@@ -226,6 +248,7 @@ export async function disposeChild(child: ChildProcess, budgetMs: number): Promi
   // same budget, so `budgetMs` can never turn into "grace period + grace
   // period" (see `KILL_ESCALATION_GRACE_MS`).
   const deadline = Date.now() + Math.max(0, budgetMs)
+  const stdinWasWritable = child.stdin != null && !child.stdin.destroyed && !child.stdin.writableEnded
   try {
     child.stdin?.end()
   } catch { /* already gone */ }
@@ -236,11 +259,21 @@ export async function disposeChild(child: ChildProcess, budgetMs: number): Promi
   if (child.exitCode !== null || child.signalCode !== null) return
   const windows = process.platform === 'win32'
   if (windows) {
+    // Graceful half first: `stdin.end()` above tells a compliant stdio agent to
+    // leave on its own. Only spend time waiting when stdin was actually closed
+    // by us AND the remaining budget still leaves room for both the initial
+    // `taskkill /T` pass and the escalation slice.
+    const spareForGraceful = deadline - Date.now() - KILL_ESCALATION_GRACE_MS - WINDOWS_TREE_KILL_HEADROOM_MS
+    if (stdinWasWritable && spareForGraceful > 0) {
+      const gracefulBudget = Math.min(WINDOWS_GRACEFUL_STDIN_EXIT_MS, spareForGraceful)
+      if (await waitForChildExit(child, gracefulBudget)) return
+      if (child.exitCode !== null || child.signalCode !== null) return
+    }
     // Parity with the POSIX branch, which kills the whole process GROUP: on
     // Windows "the group" is the process tree, and it has to be killed while
     // the tree is intact — killing the direct child first (a `cmd.exe` shim
     // wrapper, see `windowsShimLaunch`) re-parents the agent out of
-    // `taskkill /T`'s reach. `stdin.end()` above is the graceful half.
+    // `taskkill /T`'s reach.
     killProcessTree(pid)
   } else {
     try {
@@ -251,7 +284,8 @@ export async function disposeChild(child: ChildProcess, budgetMs: number): Promi
   }
   // Everything except the escalation slice: the second wait is only there to
   // confirm a SIGKILL / taskkill landed, and it must fit inside the same budget.
-  if (await waitForChildExit(child, Math.max(0, budgetMs - KILL_ESCALATION_GRACE_MS))) return
+  const firstKillWait = Math.max(0, deadline - Date.now() - KILL_ESCALATION_GRACE_MS)
+  if (await waitForChildExit(child, firstKillWait)) return
   if (windows) {
     // Redundant tree attempt first, then the backstop that spawns nothing.
     //

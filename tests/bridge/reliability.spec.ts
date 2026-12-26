@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { AcpLlmAdapter, AgentBridge, BridgeManager, killProcessTree, windowsShimLaunch } from '../../src/bridge.ts'
+import { disposeChild } from '../../src/bridge/process.ts'
 import { type AcpAgentDef, type AcpEvent, type StreamChunk } from '../../src/protocol.ts'
 import { dispatchRpc, EventHub } from '../../src/impl.ts'
 import { def, isAlive, MOCK, until } from './harness.ts'
@@ -776,4 +777,47 @@ describe('host shutdown (isolated managers)', () => {
     expect(childPidOf(bridge)).toBeUndefined()
     expect(bridge.state).toBe('stopped')
   }, 15_000)
+
+  it('disposeChild exits cleanly on stdin EOF and force-kills a child that ignores EOF', async () => {
+    const coop = spawn(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on("end", () => process.exit(0))'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    })
+    const stubborn = spawn(process.execPath, ['-e', 'process.stdin.resume(); setInterval(() => {}, 1000)'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    })
+    const shortBudget = spawn(process.execPath, ['-e', 'process.stdin.resume(); setInterval(() => {}, 1000)'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    })
+    try {
+      // 1. Cooperative stdio child: exits on stdin EOF.
+      expect(coop.pid).toBeDefined()
+      await disposeChild(coop, 4_000)
+      expect(coop.exitCode !== null || coop.signalCode !== null).toBe(true)
+      expect(isAlive(coop.pid as number)).toBe(false)
+
+      // 2. Stubborn child ignoring stdin EOF: terminated inside the normal budget.
+      expect(stubborn.pid).toBeDefined()
+      await disposeChild(stubborn, 4_000)
+      expect(stubborn.exitCode !== null || stubborn.signalCode !== null).toBe(true)
+      expect(isAlive(stubborn.pid as number)).toBe(false)
+
+      // 3. Short remaining budget (500 < budgetMs <= 700): skips EOF wait and still terminates.
+      expect(shortBudget.pid).toBeDefined()
+      await disposeChild(shortBudget, 600)
+      expect(shortBudget.exitCode !== null || shortBudget.signalCode !== null).toBe(true)
+      expect(isAlive(shortBudget.pid as number)).toBe(false)
+    } finally {
+      for (const proc of [coop, stubborn, shortBudget]) {
+        if (proc.exitCode === null && proc.signalCode === null) {
+          try { proc.kill('SIGKILL') } catch { /* already gone */ }
+        }
+      }
+    }
+  }, 30_000)
 })

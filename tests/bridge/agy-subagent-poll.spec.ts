@@ -72,7 +72,11 @@ function pollHarness(options: { tuning?: BridgeTuning; paths?: PollPaths } = {})
 describe('Antigravity subagent transcript polling', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterAll(async () => {
-    for (const cleanup of cleanups.splice(0)) await cleanup()
+    const results = await Promise.allSettled(cleanups.splice(0).map(cleanup => cleanup()))
+    const failures = results
+      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      .map(r => r.reason)
+    if (failures.length > 0) throw new AggregateError(failures, 'agy-subagent-poll cleanup failed')
   })
 
   function harness(options: Parameters<typeof pollHarness>[0] = {}): PollHarness {
