@@ -796,7 +796,7 @@ describe('dispatchRpc', () => {
           this.calls.push(['sessionList', { agentId, input }])
           return { ...listResult, agentId }
         },
-        async deleteAgentSession(this: { calls: Array<[string, unknown]> }, agentId: string, sessionId: string, options?: { allowArchived?: boolean }) {
+        async deleteAgentSession(this: { calls: Array<[string, unknown]> }, agentId: string, sessionId: string, options?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }) {
           this.calls.push(['sessionDelete', options === undefined ? { agentId, sessionId } : { agentId, sessionId, options }])
           return { deleted: true as const, cleanedOrphan: false }
         },
@@ -824,6 +824,13 @@ describe('dispatchRpc', () => {
         .resolves.toEqual({ ok: true, value: { deleted: true, cleanedOrphan: false } })
       expect(manager.calls.filter(([name, payload]) => name === 'sessionDelete' && (payload as { options?: unknown }).options === undefined)).toHaveLength(2)
       await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a', allowArchived: 'yes' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a', allowArchived: true, deleteArchivedDsh: true }))
+        .resolves.toEqual({ ok: true, value: { deleted: true, cleanedOrphan: false } })
+      expect(manager.calls).toContainEqual(['sessionDelete', { agentId: 'mock', sessionId: 'native-a', options: { allowArchived: true, deleteArchivedDsh: true } }])
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a', deleteArchivedDsh: true }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a', deleteArchivedDsh: 'yes' }))
         .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     })
 

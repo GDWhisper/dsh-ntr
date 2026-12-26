@@ -72,6 +72,8 @@ function makeService(setup: FakeSetup) {
     localSessions: () => local,
     advisorOwnership: (_agentId, acpSessionId) => advisor[acpSessionId] ?? 'none',
     beginDshSessionExistenceCheck: () => async (id: string) => existence[id] ?? 'absent',
+    canDeleteArchivedDsh: () => false,
+    deleteArchivedDsh: async () => ({ deleted: [], failed: [], cleanupFailures: [] }),
     knownCwds: () => [cwd],
     pruneOrphanRecords: vi.fn(() => 1),
     invalidateAdvisorBinding: vi.fn(),

@@ -740,6 +740,8 @@ describe('SessionAdminService caps cwd bounds', () => {
       localSessions: () => [],
       advisorOwnership: () => 'none',
       beginDshSessionExistenceCheck: () => async () => 'unknown',
+      canDeleteArchivedDsh: () => false,
+      deleteArchivedDsh: async () => ({ deleted: [], failed: [], cleanupFailures: [] }),
       knownCwds: () => known,
       pruneOrphanRecords: () => 0,
       invalidateAdvisorBinding: () => {},

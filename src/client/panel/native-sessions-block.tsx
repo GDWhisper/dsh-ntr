@@ -65,14 +65,19 @@ function blockReasonText(item: NativeSessionItemView, acp: AcpStore, canDelete: 
 }
 
 /** Inline confirmation copy per delete backend (one sentence per constraint 33). */
-function confirmCopy(item: NativeSessionItemView, source: NativeSessionDeleteSource, acp: AcpStore): string {
+function confirmCopy(item: NativeSessionItemView, source: NativeSessionDeleteSource, acp: AcpStore, canDeleteArchivedDsh: boolean): string {
   const archived = item.deleteBlockReason === 'owner_archived'
   const orphan = item.owner?.hostSession === 'absent'
   const suffix = archived
-    ? acp.label(
-        '同时解除与已归档对话的绑定；宿主的已归档对话本身保留，但取消归档后再发消息会开启新的 Agent 会话。',
-        'Also unlinks archived conversations; the archived DSH conversations themselves remain, and sending a message after unarchiving will start a new agent session.',
-      )
+    ? canDeleteArchivedDsh
+      ? acp.label(
+          '同时解除与已归档对话的绑定。默认保留已归档对话，取消归档后再发消息会开启新的 Agent 会话；选择「同时删除 DSH 已归档对话」则永久删除其聊天记录。',
+          'Also unlinks archived conversations. They are kept by default, and sending a message after unarchiving starts a new agent session; "Also delete archived DSH conversations" permanently deletes their chat history.',
+        )
+      : acp.label(
+          '同时解除与已归档对话的绑定；宿主的已归档对话本身保留，但取消归档后再发消息会开启新的 Agent 会话。',
+          'Also unlinks archived conversations; the archived DSH conversations themselves remain, and sending a message after unarchiving will start a new agent session.',
+        )
     : orphan
       ? acp.label('同时清理已失效的本地残留记录。', 'Local leftover records that are no longer valid will also be cleaned up.')
       : ''
@@ -127,6 +132,7 @@ export function NativeSessionsBlock({
   const known = caps?.known === true
   const canList = caps?.canList === true
   const canDelete = caps?.canDelete === true
+  const canDeleteArchivedDsh = caps?.canDeleteArchivedDsh === true
   const supported = entry?.supported
   const loaded = entry?.loaded === true
   const loading = entry?.loading === true
@@ -493,7 +499,7 @@ export function NativeSessionsBlock({
                         </div>
                         {isConfirming && (
                           <div className="dwa-native-session-confirm" role="group" aria-label={acp.label('确认删除原生会话', 'Confirm native session delete')}>
-                            <p className="dwa-hint">{confirmCopy(item, deleteSource, acp)}</p>
+                            <p className="dwa-hint">{confirmCopy(item, deleteSource, acp, canDeleteArchivedDsh)}</p>
                             <div className="dwa-native-session-actions">
                               <button
                                 type="button"
@@ -510,6 +516,23 @@ export function NativeSessionsBlock({
                               >
                                 {archivedAction ? acp.label('确认解绑并删除', 'Confirm unlink & delete') : acp.label('确认删除', 'Confirm delete')}
                               </button>
+                              {archivedAction && canDeleteArchivedDsh && (
+                                <button
+                                  type="button"
+                                  className="dwa-btn dwa-btn-danger"
+                                  aria-busy={busy || undefined}
+                                  disabled={busy}
+                                  title={acp.label('永久删除已归档 DSH 对话的聊天记录，无法恢复', 'Permanently deletes the archived DSH conversation history; this cannot be undone')}
+                                  onClick={() => {
+                                    void acp.deleteAgentSession(agentId, item.sessionId, {
+                                      allowArchived: true,
+                                      deleteArchivedDsh: true,
+                                    })
+                                  }}
+                                >
+                                  {acp.label('同时删除 DSH 已归档对话', 'Also delete archived DSH conversations')}
+                                </button>
+                              )}
                               <button type="button" className="dwa-btn" disabled={busy} onClick={() => setConfirming(undefined)}>
                                 {acp.label('取消', 'Cancel')}
                               </button>

@@ -34,6 +34,7 @@ import { describeError } from './errors.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 import type { LiveSession } from './turn-stream.ts'
 import type { DshSessionExistence, DshSessionExistsProbe } from './types.ts'
+import type { DshArchivedDeleteReport } from './dsh-archived-delete.ts'
 
 // ---- DSH session existence probe (step 4) ----
 
@@ -252,6 +253,10 @@ export interface SessionAdminHost {
   localSessions(): Iterable<LiveSession>
   advisorOwnership(agentId: string, acpSessionId: string): 'owned' | 'none' | 'unverified'
   beginDshSessionExistenceCheck(): DshSessionExistsProbe
+  /** Whether the host can also delete archived DSH conversations through persistence. */
+  canDeleteArchivedDsh(): boolean
+  /** Delete the archived DSH conversations plus their archive and workspace membership. */
+  deleteArchivedDsh(dshSessionIds: readonly string[]): Promise<DshArchivedDeleteReport>
   knownCwds(agentId: string): string[]
   pruneOrphanRecords(agentId: string, acpSessionId: string, goneDshSessionIds: ReadonlySet<string>): number
   invalidateAdvisorBinding(agentId: string, acpSessionId: string): void
@@ -471,6 +476,7 @@ export class SessionAdminService {
       known: bits !== undefined,
       canList: nativeSessionCanList(def, bits),
       canDelete: nativeSessionCanDelete(def, bits),
+      canDeleteArchivedDsh: this.host.canDeleteArchivedDsh(),
       listSource: nativeSessionListSource(def, bits),
       deleteSource: nativeSessionDeleteSource(def, bits),
       ...(defaultCwd === undefined ? {} : { defaultCwd }),
@@ -522,6 +528,7 @@ export class SessionAdminService {
           sessions: await this.annotateItems(agentId, page.sessions),
           canList: true,
           canDelete,
+          canDeleteArchivedDsh: this.host.canDeleteArchivedDsh(),
           listSource,
           deleteSource: nativeSessionDeleteSource(freshDef, this.capabilityBits(agentId)),
         }
@@ -551,6 +558,7 @@ export class SessionAdminService {
         ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
         canList: nativeSessionCanList(freshDef, bits),
         canDelete: nativeSessionCanDelete(freshDef, bits),
+        canDeleteArchivedDsh: this.host.canDeleteArchivedDsh(),
         listSource,
         deleteSource: nativeSessionDeleteSource(freshDef, bits),
       }
@@ -558,7 +566,7 @@ export class SessionAdminService {
   }
 
   /** `agent/session-delete`: capability + ownership checks, ACP wire or local fallback, orphan/archived cleanup. */
-  async delete(agentId: string, sessionId: string, options?: { allowArchived?: boolean }): Promise<AgentSessionDeleteResult> {
+  async delete(agentId: string, sessionId: string, options?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<AgentSessionDeleteResult> {
     if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > SESSION_ADMIN_ID_MAX) {
       throw new AcpError('bad_payload', 'acp: sessionId must be a non-empty string within bounds')
     }
@@ -577,27 +585,57 @@ export class SessionAdminService {
       const ownership = describeNativeOwnership(refs, this.host.advisorOwnership(agentId, sessionId))
       const canDeleteArchived = options?.allowArchived === true && ownership.deleteBlockReason === 'owner_archived'
       if (!ownership.deletable && !canDeleteArchived) throw this.ownershipError(sessionId, ownership)
-      if (deleteSource === 'acp') {
-        const bridge = this.host.probeBridge(agentId)
-        try {
-          await bridge.deleteAgentSession(sessionId)
-        } catch (error) {
-          throw this.asWireError(error, 'session_delete_failed')
-        } finally {
-          this.host.releaseProbe(agentId)
+      // The archived DSH conversations are deleted FIRST so an unavailable
+      // write lock refuses the whole request before any agent-side data is
+      // gone. A native delete failure afterwards is reported with that fact.
+      let hostDeletedDsh: string[] = []
+      let archivedDshCleanupError: string | undefined
+      if (options?.deleteArchivedDsh === true && ownership.archivedDshSessionIds.length > 0) {
+        if (!this.host.canDeleteArchivedDsh()) {
+          throw new AcpError('session_delete_unsupported', 'acp: this host cannot delete archived DSH conversations')
         }
-      } else if (deleteSource === 'cli') {
-        try {
+        const report = await this.host.deleteArchivedDsh(ownership.archivedDshSessionIds)
+        hostDeletedDsh = report.deleted
+        if (report.failed.length > 0) {
+          const failed = report.failed.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')
+          const outcome = report.deleted.length > 0
+            ? `acp: deleted ${report.deleted.length} archived DSH conversation(s), but could not delete: ${failed}`
+            : `acp: could not delete the archived DSH conversation(s): ${failed}`
+          const cleanup = report.cleanupFailures.length > 0
+            ? ` Host cleanup also failed: ${report.cleanupFailures.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')}.`
+            : ''
+          throw new AcpError('session_delete_failed', `${outcome}. The agent session was left untouched.${cleanup}`)
+        }
+        if (report.cleanupFailures.length > 0) {
+          archivedDshCleanupError = report.cleanupFailures.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')
+        }
+      }
+      const deleteLabel = deleteSource === 'cli'
+        ? 'agy conversations clean'
+        : deleteSource === 'disk' ? 'local session delete' : 'session/delete'
+      try {
+        if (deleteSource === 'acp') {
+          const bridge = this.host.probeBridge(agentId)
+          try {
+            await bridge.deleteAgentSession(sessionId)
+          } finally {
+            this.host.releaseProbe(agentId)
+          }
+        } else if (deleteSource === 'cli') {
           await this.fallbacks.deleteAgyClean(freshDef, sessionId)
-        } catch (error) {
-          throw this.asWireError(error, 'session_delete_failed', 'agy conversations clean')
-        }
-      } else {
-        try {
+        } else {
           await this.fallbacks.deleteCodeBuddyDisk(freshDef, sessionId)
-        } catch (error) {
-          throw this.asWireError(error, 'session_delete_failed', 'local session delete')
         }
+      } catch (error) {
+        const wrapped = this.asWireError(error, 'session_delete_failed', deleteLabel)
+        if (hostDeletedDsh.length === 0) throw wrapped
+        const cleanup = archivedDshCleanupError === undefined
+          ? ''
+          : ` Host cleanup also failed: ${archivedDshCleanupError}.`
+        throw new AcpError(
+          wrapped.code,
+          `${wrapped.message} — ${hostDeletedDsh.length} archived DSH conversation(s) were already deleted; refresh and retry to remove the agent session.${cleanup}`,
+        )
       }
       let cleanedOrphan = false
       let unlinkedArchived = false
@@ -632,6 +670,8 @@ export class SessionAdminService {
         deleted: true,
         cleanedOrphan,
         ...(unlinkedArchived ? { unlinkedArchived: true } : {}),
+        ...(hostDeletedDsh.length > 0 ? { deletedArchivedDsh: hostDeletedDsh } : {}),
+        ...(archivedDshCleanupError === undefined ? {} : { archivedDshCleanupError }),
       }
     })
   }

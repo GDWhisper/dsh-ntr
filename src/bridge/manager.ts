@@ -24,6 +24,7 @@ import type {
   BridgeReleaseReport,
   BridgeTuning,
   DshAgentLike,
+  DshArchivedDeleteResolver,
   DshSessionExistsResolver,
   SessionWorkspaceResolver,
   SubagentCatalogReporter,
@@ -113,6 +114,8 @@ export class BridgeManager {
   private advisorSessionHooks?: AdvisorSessionHooks
   /** Fresh per-request DSH session existence probe (wired by the host entry; absent → `unknown`). */
   private dshSessionExistsResolver?: DshSessionExistsResolver
+  /** Fresh per-request host that can delete archived DSH conversations too (absent → unsupported). */
+  private dshArchivedDeleteResolver?: DshArchivedDeleteResolver
   /** Chat-choice cluster: the conversation's bottom-bar selection, the request-path route pin and the ACP-mode verdict cache (see `ChatChoiceService`); it operates on the session registry's pick map (passed by reference). */
   private readonly choices: ChatChoiceService
   /** Chat-session registry + conversation binding + first-turn lock (see `SessionRegistryService`): the DSH session records, the persisted picks and the lock helpers; the process table and the start / resume / retry flows stay here and the service reaches them through host callbacks. */
@@ -276,6 +279,7 @@ export class BridgeManager {
         probeAgentModels: agentId => this.probeAgentModels(agentId),
         advisorSessionHooks: () => this.advisorSessionHooks,
         dshSessionExistsResolver: () => this.dshSessionExistsResolver,
+        dshArchivedDeleteResolver: () => this.dshArchivedDeleteResolver,
       },
     })
     this.usage = wired.usage
@@ -362,6 +366,8 @@ export class BridgeManager {
   setAcpModeResolver(resolver?: AcpModeResolver): void { this.choices.setAcpModeResolver(resolver) }
   /** Native session management: fresh per-request DSH session existence probe (host entry wiring). */
   setDshSessionExistsResolver(resolver?: DshSessionExistsResolver): void { this.dshSessionExistsResolver = resolver }
+  /** Native session management: fresh per-request host for deleting archived DSH conversations too. */
+  setDshArchivedDeleteResolver(resolver?: DshArchivedDeleteResolver): void { this.dshArchivedDeleteResolver = resolver }
   /** Native session management: advisor ownership/invalidation hooks (host entry wiring). */
   setAdvisorSessionHooks(hooks?: AdvisorSessionHooks): void { this.advisorSessionHooks = hooks }
 
@@ -785,7 +791,7 @@ export class BridgeManager {
   }
 
   /** `agent/session-delete`: confirmed native delete plus orphan/archived-record cleanup. */
-  deleteAgentSession(agentId: string, sessionId: string, options?: { allowArchived?: boolean }): Promise<AgentSessionDeleteResult> {
+  deleteAgentSession(agentId: string, sessionId: string, options?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<AgentSessionDeleteResult> {
     return this.sessionAdmin.delete(agentId, sessionId, options)
   }
 

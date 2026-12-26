@@ -1,4 +1,4 @@
-import { EventHub, splitAdapterModelId } from '../impl.ts'
+import { AcpError, EventHub, splitAdapterModelId } from '../impl.ts'
 import type {
   AcpAdvisorRpcFace,
   AcpAgentDef,
@@ -10,6 +10,7 @@ import type { BridgeScope } from './identity.ts'
 import type {
   AdvisorSessionHooks,
   BridgeTuning,
+  DshArchivedDeleteResolver,
   DshSessionExistsResolver,
   SessionWorkspaceResolver,
 } from './types.ts'
@@ -64,6 +65,8 @@ export interface ManagerWiringHost {
   advisorSessionHooks(): AdvisorSessionHooks | undefined
   /** Native session admin: fresh per-request DSH existence probe factory, wired by the host entry. */
   dshSessionExistsResolver(): DshSessionExistsResolver | undefined
+  /** Native session admin: per-request host for deleting archived DSH conversations too. */
+  dshArchivedDeleteResolver(): DshArchivedDeleteResolver | undefined
 }
 
 export interface ManagerWiringInput {
@@ -549,6 +552,14 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     },
     advisorOwnership: (agentId, acpSessionId) => host.advisorSessionHooks()?.inspectByAcpSessionId(agentId, acpSessionId) ?? 'none',
     beginDshSessionExistenceCheck: () => host.dshSessionExistsResolver()?.() ?? (async () => 'unknown' as const),
+    canDeleteArchivedDsh: () => host.dshArchivedDeleteResolver()?.()?.supported === true,
+    deleteArchivedDsh: async dshSessionIds => {
+      const deleter = host.dshArchivedDeleteResolver()?.()
+      if (deleter === undefined) {
+        throw new AcpError('session_delete_unsupported', 'acp: this host cannot delete archived DSH conversations')
+      }
+      return deleter.delete(dshSessionIds)
+    },
     knownCwds: agentId => collectSessionAdminCwds(agentId, defOf(agentId), registry.sessions()),
     pruneOrphanRecords: (agentId, acpSessionId, goneDshSessionIds) =>
       registry.forgetConfirmedGoneAcpSession(agentId, acpSessionId, goneDshSessionIds),

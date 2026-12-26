@@ -19,6 +19,7 @@ import type { ApprovalDeadlineKey } from './protocol.ts'
 import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
 import { createDshSessionExistsProbe } from './bridge/session-admin-service.ts'
+import { createDshArchivedDeleteHost, type DshSessionStorageLike, type DshWorkspaceRegistryLike } from './bridge/dsh-archived-delete.ts'
 import { isAdvisorMcpToolVisible } from './bridge/interop-mcp-runtime.ts'
 import { installPluginReloadObserver, readPluginReloadStatus } from './reload-status.ts'
 import type { UpdateManagerLike } from './update.ts'
@@ -953,18 +954,29 @@ export function apply(ctx: Context, config?: unknown): void {
     const probe = (key: string): unknown => {
       try { return typeof ctx.get === 'function' ? ctx.get(key) : undefined } catch { return undefined }
     }
+    /** The service key is `workspaceRegistry`; `workspace` is the old spelling. */
+    const readWorkspaceRegistry = (): DshWorkspaceRegistryLike | undefined => {
+      for (const name of ['workspaceRegistry', 'workspace'] as const) {
+        const candidate = probe(name) as DshWorkspaceRegistryLike | undefined
+        if (candidate === undefined) continue
+        try {
+          // A registry that is registered but not started yet throws from this
+          // getter; keep the old fail-closed existence probe instead of failing
+          // the caps/list/delete request.
+          if (Array.isArray(candidate.archivedSessionIds)) return candidate
+        } catch { /* try the legacy service key */ }
+      }
+      return undefined
+    }
     manager.setDshSessionExistsResolver(() => {
       const sessions = probe('sessions') as SessionsLike | undefined
       const sessionQuery = probe('sessionQuery') as { listSessions?: () => Promise<readonly unknown[]> } | undefined
       const sessionPersistence = probe('sessionPersistence') as { stat?: (id: string) => unknown } | undefined
+      const workspaceRegistry = readWorkspaceRegistry()
       const archivedSessionIds = (): Iterable<string> | undefined => {
-        for (const name of ['workspaceRegistry', 'workspace'] as const) {
-          const candidate = probe(name) as { archivedSessionIds?: unknown } | undefined
-          if (Array.isArray(candidate?.archivedSessionIds)) {
-            return candidate.archivedSessionIds.filter((id): id is string => typeof id === 'string')
-          }
-        }
-        return undefined
+        const raw = workspaceRegistry?.archivedSessionIds
+        if (!Array.isArray(raw)) return undefined
+        return raw.filter((id): id is string => typeof id === 'string')
       }
       return createDshSessionExistsProbe({
         ...(sessions === undefined ? {} : { liveSession: (id: string) => sessions.get(id) }),
@@ -973,6 +985,13 @@ export function apply(ctx: Context, config?: unknown): void {
         archivedSessionIds,
       })
     })
+    // DSH has no UI-level session delete; its session-persistence seam does
+    // (`reserveDeletion`). Wire the optional host face that deletes the
+    // archived DSH conversations too; an older host simply reports unsupported.
+    manager.setDshArchivedDeleteResolver(() => createDshArchivedDeleteHost({
+      sessionPersistence: probe('sessionPersistence') as DshSessionStorageLike | undefined,
+      workspaceRegistry: readWorkspaceRegistry(),
+    }))
   }
 
   wireWorkspace()

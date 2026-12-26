@@ -268,7 +268,7 @@ export interface AcpManager {
    * `session/delete` plus orphan-record cleanup. Absent on an older host half
    * -> `unsupported`.
    */
-  deleteAgentSession?(agentId: string, sessionId: string, options?: { allowArchived?: boolean }): Promise<AgentSessionDeleteResult>
+  deleteAgentSession?(agentId: string, sessionId: string, options?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<AgentSessionDeleteResult>
   /**
    * Whether ONE DSH chat session runs the ACP agent preset (asked by chat
    * session id). Read-only report for `session/chat-list`; the browser's
@@ -1293,11 +1293,22 @@ export async function dispatchRpc(
         if (body.allowArchived !== undefined && typeof body.allowArchived !== 'boolean') {
           throw new AcpError('bad_payload', 'acp: allowArchived must be a boolean')
         }
+        if (body.deleteArchivedDsh !== undefined && typeof body.deleteArchivedDsh !== 'boolean') {
+          throw new AcpError('bad_payload', 'acp: deleteArchivedDsh must be a boolean')
+        }
+        if (body.deleteArchivedDsh === true && body.allowArchived !== true) {
+          throw new AcpError('bad_payload', 'acp: deleteArchivedDsh requires allowArchived: true')
+        }
         if (manager.deleteAgentSession === undefined) {
           return fail('unsupported', 'acp: agent/session-delete is not available')
         }
-        return ok(await (body.allowArchived === true
-          ? manager.deleteAgentSession(agentId, sessionId, { allowArchived: true })
+        const allowArchived = body.allowArchived === true
+        const deleteArchivedDsh = body.deleteArchivedDsh === true
+        return ok(await (allowArchived
+          ? manager.deleteAgentSession(agentId, sessionId, {
+              allowArchived: true,
+              ...(deleteArchivedDsh ? { deleteArchivedDsh: true } : {}),
+            })
           : manager.deleteAgentSession(agentId, sessionId)))
       }
       case 'agent/usage': {

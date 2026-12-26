@@ -655,7 +655,7 @@ export class AcpStore {
   /** Native session management (`agent/session-list`): one page of the agent's saved sessions. */
   async listAgentSessions(agentId: string, opts?: { cwd?: string; cursor?: string; reset?: boolean }): Promise<void> { return this.nativeSessionsService.list(agentId, opts) }
   /** Native session management (`agent/session-delete`): one confirmed native session delete. */
-  async deleteAgentSession(agentId: string, sessionId: string, opts?: { allowArchived?: boolean }): Promise<void> { return this.nativeSessionsService.deleteSession(agentId, sessionId, opts) }
+  async deleteAgentSession(agentId: string, sessionId: string, opts?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<void> { return this.nativeSessionsService.deleteSession(agentId, sessionId, opts) }
 
   // ---- Panel lifecycle ----
 

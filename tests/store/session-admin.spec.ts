@@ -376,6 +376,54 @@ describe('NativeSessionsService delete', () => {
     })
     expect(store.getSnapshot().agentSessions.codebuddy?.notice).toContain('已归档对话')
   })
+
+  it('forwards deleteArchivedDsh and mentions the deleted archived DSH conversations', async () => {
+    const { store, calls } = makeStore((endpoint) => {
+      if (endpoint === 'agent/session-list') return ok(listOf([row('a')]))
+      if (endpoint === 'agent/session-delete') return ok({
+        deleted: true, cleanedOrphan: false, unlinkedArchived: true, deletedArchivedDsh: ['dsh-1', 'dsh-2'],
+      })
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    await store.deleteAgentSession('codebuddy', 'a', { allowArchived: true, deleteArchivedDsh: true })
+    expect(calls.find(call => call.endpoint === 'agent/session-delete')?.payload).toEqual({
+      agentId: 'codebuddy',
+      sessionId: 'a',
+      allowArchived: true,
+      deleteArchivedDsh: true,
+    })
+    const entry = store.getSnapshot().agentSessions.codebuddy
+    expect(entry?.notice).toContain('已删除 2 个已归档 DSH 对话')
+    expect(entry?.items).toEqual([])
+  })
+
+  it('shows leftover archived-DSH cleanup problems after the row is removed', async () => {
+    const { store } = makeStore((endpoint) => {
+      if (endpoint === 'agent/session-list') return ok(listOf([row('a')]))
+      if (endpoint === 'agent/session-delete') return ok({
+        deleted: true, cleanedOrphan: false, unlinkedArchived: true,
+        deletedArchivedDsh: ['dsh-1'], archivedDshCleanupError: 'dsh-1: archive set: gone',
+      })
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    await store.deleteAgentSession('codebuddy', 'a', { allowArchived: true, deleteArchivedDsh: true })
+    const entry = store.getSnapshot().agentSessions.codebuddy
+    expect(entry?.items).toEqual([])
+    expect(entry?.deleteError).toContain('archive set: gone')
+  })
+
+  it('keeps canDeleteArchivedDsh when a list answer merges caps', async () => {
+    const { store } = makeStore((endpoint) => {
+      if (endpoint === 'agent/session-caps') return ok(capsOf({ canDeleteArchivedDsh: true }))
+      if (endpoint === 'agent/session-list') return ok(listOf([row('a')]))
+      return ok({})
+    })
+    await store.loadAgentSessionCaps('codebuddy')
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.caps?.canDeleteArchivedDsh).toBe(true)
+  })
 })
 
 describe('NativeSessionsService reset on agent deletion', () => {

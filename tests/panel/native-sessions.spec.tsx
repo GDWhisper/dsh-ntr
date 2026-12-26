@@ -405,6 +405,7 @@ describe('NativeSessionsPage', () => {
     expect(unlinkBtn.disabled).toBe(false)
     await click(unlinkBtn)
     expect(within(archRow).getByText(/取消归档后再发消息会开启新的 Agent 会话/)).toBeDefined()
+    expect(queryByRole('button', '同时删除 DSH 已归档对话', archRow)).toBeNull()
     await click(byRole('button', '确认解绑并删除', archRow))
     await waitFor(() => expect(payloads(fixture, 'agent/session-delete')).toEqual([
       { agentId: 'pi', sessionId: 's-arch', allowArchived: true },
@@ -413,6 +414,33 @@ describe('NativeSessionsPage', () => {
     expect(screen.getByText(/解除与已归档对话的绑定/)).toBeDefined()
   })
 
+  it('offers also deleting the archived DSH conversations when the host supports it', async () => {
+    const fixture = await mountPanel({
+      sessionCaps: caps({ canDeleteArchivedDsh: true }),
+      sessionList: () => page([
+        row('s-arch', {
+          title: 'Archived one',
+          deletable: false,
+          deleteBlockReason: 'owner_archived',
+          owner: { kind: 'chat', state: 'parked', hostSession: 'archived' },
+        }),
+      ]),
+      sessionDelete: () => ({ deleted: true, cleanedOrphan: false, unlinkedArchived: true, deletedArchivedDsh: ['dsh-1'] }),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Archived one')).toBeDefined())
+    const archRow = screen.getByText('Archived one').closest('li')!
+    await click(byRole('button', '解绑并删除', archRow))
+    expect(byRole('button', '确认解绑并删除', archRow)).toBeDefined()
+    expect(within(archRow).getByText(/永久删除其聊天记录/)).toBeDefined()
+    await click(byRole('button', '同时删除 DSH 已归档对话', archRow))
+    await waitFor(() => expect(payloads(fixture, 'agent/session-delete')).toEqual([
+      { agentId: 'pi', sessionId: 's-arch', allowArchived: true, deleteArchivedDsh: true },
+    ]))
+    await waitFor(() => expect(screen.queryByText('Archived one')).toBeNull())
+    expect(screen.getByText(/已删除 1 个已归档 DSH 对话/)).toBeDefined()
+  })
   it('shows loading, empty and error states accessibly', async () => {
     let resolveList!: (value: AgentSessionListResult) => void
     const gate = new Promise<AgentSessionListResult>(resolve => { resolveList = resolve })

@@ -188,6 +188,7 @@ export class NativeSessionsService {
         merged.push(item)
       }
       const before = this.entryOf(agentId)
+      const canDeleteArchivedDsh = result.canDeleteArchivedDsh ?? before.caps?.canDeleteArchivedDsh
       const caps: AgentSessionCapsResult = {
         ...(before.caps ?? {
           agentId,
@@ -203,6 +204,7 @@ export class NativeSessionsService {
         known: result.listSource === 'disk' ? (before.caps?.known ?? false) : true,
         canList: result.canList,
         canDelete: result.canDelete,
+        ...(canDeleteArchivedDsh === undefined ? {} : { canDeleteArchivedDsh }),
         listSource: result.listSource ?? 'acp',
         deleteSource: result.deleteSource ?? 'acp',
       }
@@ -256,7 +258,7 @@ export class NativeSessionsService {
    * the row locally (and records it for any in-flight list); failure keeps the
    * row, writes the inline `deleteError` and flashes the page notice.
    */
-  async deleteSession(agentId: string, sessionId: string, opts?: { allowArchived?: boolean }): Promise<void> {
+  async deleteSession(agentId: string, sessionId: string, opts?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<void> {
     const current = this.entryOf(agentId)
     if (current.deletingSessionId !== undefined) return
     // A LIST refresh is not this delete's concern: only the agent lifetime
@@ -270,9 +272,12 @@ export class NativeSessionsService {
       notice: undefined,
     }, state.notice === undefined ? {} : { notice: undefined })
     try {
-      const payload = opts?.allowArchived === true
-        ? { agentId, sessionId, allowArchived: true }
-        : { agentId, sessionId }
+      const payload = {
+        agentId,
+        sessionId,
+        ...(opts?.allowArchived === true ? { allowArchived: true } : {}),
+        ...(opts?.deleteArchivedDsh === true ? { deleteArchivedDsh: true } : {}),
+      }
       const result = await this.host.call<AgentSessionDeleteResult>('agent/session-delete', payload)
       if (this.agentGenerationOf(agentId) !== agentGeneration) return
       if ((this.inFlightLists.get(agentId) ?? 0) > 0) {
@@ -284,23 +289,34 @@ export class NativeSessionsService {
         set.add(sessionId)
       }
       const before = this.entryOf(agentId)
-      const notice = result.unlinkedArchived === true && result.cleanedOrphan
-        ? this.host.label(
-            '已从 Agent 会话列表移除，已解除与已归档对话的绑定，并清理了本地残留记录。',
-            'Removed from the agent session list, unlinked archived conversations, and cleaned up local leftover records.',
+      const dshDeleted = result.deletedArchivedDsh?.length ?? 0
+      const zhParts = ['已从 Agent 会话列表移除']
+      const enParts = ['Removed from the agent session list']
+      if (result.unlinkedArchived === true) {
+        zhParts.push('已解除与已归档对话的绑定')
+        enParts.push('unlinked archived conversations')
+      }
+      if (dshDeleted > 0) {
+        zhParts.push(`已删除 ${dshDeleted} 个已归档 DSH 对话`)
+        enParts.push(`deleted ${dshDeleted} archived DSH conversation${dshDeleted === 1 ? '' : 's'}`)
+      }
+      if (result.cleanedOrphan === true) {
+        zhParts.push('已清理本地残留记录')
+        enParts.push('cleaned up local leftover records')
+      }
+      const notice = zhParts.length > 1
+        ? this.host.label(`${zhParts.join('，')}。`, `${enParts.join(', ')}.`)
+        : undefined
+      const cleanupError = result.archivedDshCleanupError === undefined
+        ? undefined
+        : this.host.label(
+            `已归档 DSH 对话已删除，但归档记录没有清理干净：${result.archivedDshCleanupError}`,
+            `The archived DSH conversations were deleted, but leftover host records could not be cleaned up: ${result.archivedDshCleanupError}`,
           )
-        : result.unlinkedArchived === true
-          ? this.host.label(
-              '已从 Agent 会话列表移除，并解除与已归档对话的绑定。',
-              'Removed from the agent session list and unlinked archived conversations.',
-            )
-          : result.cleanedOrphan
-            ? this.host.label('已从 Agent 会话列表移除，并清理了本地残留记录。', 'Removed from the agent session list and cleaned up local leftover records.')
-            : undefined
       this.patchAgent(agentId, {
         items: before.items.filter(item => item.sessionId !== sessionId),
         deletingSessionId: undefined,
-        deleteError: undefined,
+        deleteError: cleanupError,
         ...(notice === undefined ? {} : { notice }),
       })
     } catch (error) {

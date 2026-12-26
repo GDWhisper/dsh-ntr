@@ -36,6 +36,11 @@ export interface AgentSessionCapsResult {
   canList: boolean
   /** Effective capability: ACP capability OR a supported local fallback. */
   canDelete: boolean
+  /**
+   * Whether the host can also delete the archived DSH conversations that own
+   * such a native session (session persistence deletion + archive cleanup).
+   */
+  canDeleteArchivedDsh?: boolean
   /** Absent on an older host half (= `acp`). */
   listSource?: NativeSessionListSource
   /** Absent on an older host half (= `acp`). */
@@ -77,6 +82,7 @@ export interface AgentSessionListResult {
   nextCursor?: string
   canList: boolean
   canDelete: boolean
+  canDeleteArchivedDsh?: boolean
   listSource?: NativeSessionListSource
   deleteSource?: NativeSessionDeleteSource
 }
@@ -86,6 +92,8 @@ export interface AgentSessionDeletePayload {
   sessionId: string
   /** Explicitly opt in to unlinking parked references owned by archived DSH conversations. */
   allowArchived?: boolean
+  /** With `allowArchived`, also delete those archived DSH conversations themselves. */
+  deleteArchivedDsh?: boolean
 }
 
 export interface AgentSessionDeleteResult {
@@ -93,6 +101,10 @@ export interface AgentSessionDeleteResult {
   cleanedOrphan: boolean
   /** True when parked bindings for archived DSH conversations were unlinked. */
   unlinkedArchived?: boolean
+  /** Archived DSH conversation ids the host deleted when `deleteArchivedDsh` was requested. */
+  deletedArchivedDsh?: string[]
+  /** Non-fatal host cleanup problems left after the requested deletes succeeded. */
+  archivedDshCleanupError?: string
 }
 
 /**
