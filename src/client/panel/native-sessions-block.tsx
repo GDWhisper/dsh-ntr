@@ -161,6 +161,7 @@ export function NativeSessionsBlock({
   const [dirMenuAnchor, setDirMenuAnchor] = useState<HTMLElement | null>(null)
   const mountedRef = useRef(true)
   const agentIdRef = useRef(agentId)
+  const listButtonRef = useRef<HTMLButtonElement | null>(null)
   agentIdRef.current = agentId
   const cwd = cwdDraft ?? cwdFromState
 
@@ -346,6 +347,7 @@ export function NativeSessionsBlock({
               />
             )}
             <button
+              ref={listButtonRef}
               type="button"
               className={listActionClass}
               aria-busy={loading || undefined}
@@ -355,9 +357,36 @@ export function NativeSessionsBlock({
               {buttonLabel}
             </button>
           </div>
-          {showList && error !== undefined && <p className="dwa-error" role="alert">{error}</p>}
-          {showList && deleteError !== undefined && <p className="dwa-error" role="alert">{deleteError}</p>}
-          {showList && notice !== undefined && <p className="dwa-hint" role="status">{notice}</p>}
+          {showList && (error !== undefined || deleteError !== undefined || notice !== undefined) && (
+            <div className="dwa-ns-feedback-stack">
+              {error !== undefined && (
+                <div className="dwa-deadline-warn is-danger dwa-ns-feedback" role="alert">
+                  <span className="dwa-ns-feedback-text">{error}</span>
+                </div>
+              )}
+              {deleteError !== undefined && (
+                <div className="dwa-deadline-warn is-danger dwa-ns-feedback" role="alert">
+                  <span className="dwa-ns-feedback-text">{deleteError}</span>
+                </div>
+              )}
+              {notice !== undefined && (
+                <div className="dwa-deadline-warn is-success dwa-ns-feedback" role="status">
+                  <span className="dwa-ns-feedback-text">{notice}</span>
+                  <button
+                    type="button"
+                    className="dwa-ns-feedback-close"
+                    aria-label={acp.label('关闭提示', 'Dismiss notice')}
+                    onClick={() => {
+                      acp.clearAgentSessionNotice(agentId)
+                      listButtonRef.current?.focus({ preventScroll: true })
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {!showList && (
             <div className="dwa-ns-empty" role="status">
               <p className="dwa-hint">
@@ -560,7 +589,7 @@ export function NativeSessionsBlock({
                     disabled={loadingMore}
                     onClick={() => { void acp.listAgentSessions(agentId, { cwd }) }}
                   >
-                    {acp.label('加载更多', 'Load more')}
+                    {loadingMore ? acp.label('正在加载…', 'Loading…') : acp.label('加载更多', 'Load more')}
                   </button>
                 )}
               </div>

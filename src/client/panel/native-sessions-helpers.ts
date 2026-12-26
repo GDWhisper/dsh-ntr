@@ -28,10 +28,7 @@ export function sameSessionCwd(a: string, b: string): boolean {
   return na === nb || na.toLowerCase() === nb.toLowerCase()
 }
 
-/** Compact session id for row metadata (short ids stay intact; UUIDs shorten to 8 chars). */
-export function shortSessionId(sessionId: string): string {
-  return sessionId.length <= 12 ? sessionId : `${sessionId.slice(0, 8)}…`
-}
+export { formatNoticeSessionName, shortSessionId } from '../store/session-admin.ts'
 
 /** Classify one row into the toolbar's triage buckets (respecting agent-level `canDelete`). */
 export function sessionFilterBucket(

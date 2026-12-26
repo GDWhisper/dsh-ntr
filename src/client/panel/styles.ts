@@ -394,6 +394,17 @@ const STYLE = `
   .dwa-ns-id-btn:hover { color: var(--dsw-alias-label-primary, #111827); text-decoration: underline; }
 }
 .dwa-native-sessions-toolbar > .dwa-btn { flex: none; width: auto; }
+.dwa-ns-feedback-stack { position: sticky; top: 8px; z-index: 3; display: flex; flex-direction: column; gap: 6px; }
+.dwa-ns-feedback-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dwa-ns-feedback-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: currentColor; opacity: 0.72; font: inherit; line-height: 1; cursor: pointer;
+}
+.dwa-root .dwa-ns-feedback-close:focus-visible { outline: 2px solid var(--ntr-accent); outline-offset: 1px; opacity: 1; }
+@media (hover: hover) {
+  .dwa-ns-feedback-close:hover { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
+}
 .dwa-ns-empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   padding: 36px 20px; text-align: center;
@@ -727,6 +738,25 @@ const STYLE = `
 .dwa-deadline-warn.is-neutral { background: var(--dsw-alias-bg-layer-2, #f3f4f6); color: var(--dsw-alias-label-primary, #111827); }
 .dwa-deadline-warn.is-success { background: var(--dsw-alias-state-success-tertiary, #dcfce7); color: var(--ntr-success); }
 .dwa-deadline-warn.is-danger { background: var(--dsw-alias-interactive-bg-hover-danger, #fee2e2); color: var(--ntr-danger); }
+/* Native-session sticky feedback bars reuse .dwa-deadline-warn tones with an
+   opaque layer-1 backing so scrolled rows never bleed through dark-theme tints. */
+.dwa-ns-feedback.dwa-deadline-warn {
+  margin-top: 0; display: flex; align-items: flex-start; gap: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, #e5e7eb);
+  box-shadow: var(--ntr-shadow);
+}
+.dwa-ns-feedback.dwa-deadline-warn.is-danger {
+  border-color: color-mix(in srgb, var(--ntr-danger) 26%, var(--dsw-alias-border-l2, #e5e7eb));
+  background:
+    linear-gradient(var(--dsw-alias-state-error-tertiary, #fef2f2), var(--dsw-alias-state-error-tertiary, #fef2f2)),
+    var(--dsw-alias-bg-layer-1, #fff);
+}
+.dwa-ns-feedback.dwa-deadline-warn.is-success {
+  border-color: color-mix(in srgb, var(--ntr-success) 26%, var(--dsw-alias-border-l2, #e5e7eb));
+  background:
+    linear-gradient(var(--dsw-alias-state-success-tertiary, #dcfce7), var(--dsw-alias-state-success-tertiary, #dcfce7)),
+    var(--dsw-alias-bg-layer-1, #fff);
+}
 .dwa-deadline-reset { display: flex; justify-content: flex-end; margin-top: 8px; }
 /* A reset directly inside a card footer or group stack lets its parent own the gap. */
 .dwa-preferences > .dwa-deadline-reset { margin-top: 0; padding: 12px 16px; border-top: var(--ntr-line-quiet); }

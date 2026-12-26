@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   countSessionBuckets,
   filterNativeSessions,
+  formatNoticeSessionName,
   formatSessionUpdatedAt,
   normalizeDisplayPath,
   sameSessionCwd,
@@ -33,6 +34,14 @@ describe('native-sessions-helpers', () => {
   it('shortens long UUIDs while keeping short ids intact', () => {
     expect(shortSessionId('s-live')).toBe('s-live')
     expect(shortSessionId('79661af3-41f2-464f-99a7-e0b02c8c53ab')).toBe('79661af3…')
+  })
+
+  it('formats session notice names with code-point truncation and id fallback', () => {
+    expect(formatNoticeSessionName('  Fix login  ', 's-1')).toBe('Fix login')
+    expect(formatNoticeSessionName('', '79661af3-41f2-464f-99a7-e0b02c8c53ab')).toBe('79661af3…')
+    expect(formatNoticeSessionName(undefined, 's-short')).toBe('s-short')
+    const emojiTitle = '🚀'.repeat(40)
+    expect(formatNoticeSessionName(emojiTitle, 's-1')).toBe(`${'🚀'.repeat(36)}…`)
   })
 
   it('counts and filters rows by triage bucket and query', () => {

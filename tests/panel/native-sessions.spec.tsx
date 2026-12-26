@@ -332,19 +332,27 @@ describe('NativeSessionsPage', () => {
   })
 
   it('pages with the stored cursor and appends rows', async () => {
+    let resolvePage2!: (value: AgentSessionListResult) => void
+    const page2Gate = new Promise<AgentSessionListResult>(resolve => { resolvePage2 = resolve })
     const fixture = await mountPanel({
       sessionCaps: caps(),
       sessionList: payload => payload.cursor === '2'
-        ? page([row('s-b')], { cwd: payload.cwd ?? '/work' })
+        ? page2Gate
         : page([row('s-a')], { cwd: payload.cwd ?? '/work', nextCursor: '2' }),
     })
     await openSessionsTab()
     await click(await findByRole('button', '列出会话'))
     await waitFor(() => expect(screen.getByText('Title s-a')).toBeDefined())
+    expect(screen.getByText('已加载 1 条会话（还有更多）')).toBeDefined()
     await click(byRole('button', '加载更多'))
+    const loadingBtn = byRole('button', '正在加载…') as HTMLButtonElement
+    expect(loadingBtn.disabled).toBe(true)
+    expect(loadingBtn.getAttribute('aria-busy')).toBe('true')
+    await act(async () => { resolvePage2(page([row('s-b')], { cwd: '/work' })) })
     await waitFor(() => expect(payloads(fixture, 'agent/session-list').at(-1)).toEqual({ agentId: 'pi', cwd: '/work', cursor: '2' }))
     expect(await screen.findByText('Title s-b')).toBeDefined()
     expect(screen.getByText('Title s-a')).toBeDefined()
+    expect(screen.getByText('已加载 1 条新会话，已全部显示')).toBeDefined()
     expect(queryByRole('button', '加载更多')).toBeNull()
   })
 
@@ -503,6 +511,10 @@ describe('NativeSessionsPage', () => {
     await click(byRole('button', '删除', rowA))
     await click(byRole('button', '确认删除', rowA))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('still in use'))
+    const alert = screen.getByRole('alert')
+    expect(alert.className).toContain('is-danger')
+    expect(alert.parentElement?.className).toBe('dwa-ns-feedback-stack')
+    expect(queryByRole('button', '关闭提示')).toBeNull()
     expect(screen.getByText('Row A')).toBeDefined()
     expect(byRole('button', '确认删除', rowA)).toBeDefined()
   })
@@ -547,6 +559,63 @@ describe('NativeSessionsPage', () => {
     expect(within(rowEl).getByText(/同时清理已失效的本地残留记录/)).toBeDefined()
     await click(byRole('button', '确认删除', rowEl))
     await waitFor(() => expect(payloads(fixture, 'agent/session-delete')).toEqual([{ agentId: 'pi', sessionId: 's-disk' }]))
+    expect(await screen.findByText('已从磁盘删除会话「Title s-disk」')).toBeDefined()
+  })
+
+  it('shows a dismissible success notice for plain deletes and refreshes', async () => {
+    await mountPanel({
+      sessionCaps: caps(),
+      sessionList: () => page([row('s-a', { title: 'Row A' }), row('s-b', { title: 'Row B' })]),
+      sessionDelete: () => ({ deleted: true, cleanedOrphan: false }),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Row A')).toBeDefined())
+    expect(screen.getByText('已加载 2 条会话')).toBeDefined()
+
+    const rowA = screen.getByText('Row A').closest('li')!
+    await click(byRole('button', '删除', rowA))
+    await click(byRole('button', '确认删除', rowA))
+    expect(await screen.findByText('已从 Agent 会话列表移除「Row A」')).toBeDefined()
+    await click(byRole('button', '关闭提示'))
+    expect(screen.queryByText('已从 Agent 会话列表移除「Row A」')).toBeNull()
+    expect(document.activeElement).toBe(byRole('button', '刷新'))
+    expect(screen.getByText('Row B')).toBeDefined()
+
+    await click(byRole('button', '刷新'))
+    expect(await screen.findByText('已刷新，共 2 条会话')).toBeDefined()
+  })
+
+  it('renders cleanup errors beside the notice and dismisses only the notice', async () => {
+    await mountPanel({
+      sessionCaps: caps(),
+      sessionList: () => page([row('s-a', { title: 'Row A' })]),
+      sessionDelete: () => ({ deleted: true, cleanedOrphan: false, archivedDshCleanupError: 'archive cleanup failed' }),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    const rowA = await screen.findByText('Row A')
+    await click(byRole('button', '删除', rowA.closest('li')!))
+    await click(byRole('button', '确认删除', rowA.closest('li')!))
+    expect(await screen.findByText('已从 Agent 会话列表移除「Row A」')).toBeDefined()
+    expect(screen.getByRole('alert').textContent).toContain('archive cleanup failed')
+    expect(screen.getByRole('alert').parentElement?.className).toBe('dwa-ns-feedback-stack')
+    await click(byRole('button', '关闭提示'))
+    expect(screen.queryByText('已从 Agent 会话列表移除「Row A」')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('archive cleanup failed')
+  })
+
+  it('hides the sticky feedback stack when the cwd draft changes', async () => {
+    await mountPanel({
+      sessionCaps: caps(),
+      sessionList: () => page([row('s-a', { title: 'Row A' })]),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    expect(await screen.findByText('已加载 1 条会话')).toBeDefined()
+    expect(document.querySelector('.dwa-ns-feedback-stack')).not.toBeNull()
+    fireEvent.change(textbox('工作目录'), { target: { value: '/alt' } })
+    expect(document.querySelector('.dwa-ns-feedback-stack')).toBeNull()
   })
 
   it('explains agy official CLI delete in confirm bar when deleteSource is cli', async () => {

@@ -19,10 +19,11 @@ type RpcResult = { ok: true; value: unknown } | { ok: false; error: { code: stri
 const ok = (value: unknown): RpcResult => ({ ok: true, value })
 const fail = (code: string, message: string): RpcResult => ({ ok: false, error: { code, message } })
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void } {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(r => { resolve = r })
-  return { promise, resolve }
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
 }
 
 const capsOf = (over: Partial<AgentSessionCapsResult> = {}): AgentSessionCapsResult => ({
@@ -157,6 +158,136 @@ describe('NativeSessionsService list', () => {
     entry = store.getSnapshot().agentSessions.codebuddy
     expect(entry?.items.map(item => item.sessionId)).toEqual(['a', 'b', 'c'])
     expect(entry?.nextCursor).toBeUndefined()
+    expect(entry?.notice).toBe('已加载 1 条新会话，已全部显示')
+  })
+
+  it('reports list/refresh/load-more feedback notices while keeping initial empty lists quiet', async () => {
+    let callsCount = 0
+    const { store } = makeStore(endpoint => {
+      if (endpoint === 'agent/session-list') {
+        callsCount += 1
+        if (callsCount === 1) return ok(listOf([]))
+        if (callsCount === 2) return ok(listOf([]))
+        if (callsCount === 3) return ok(listOf([row('a')], '2'))
+        if (callsCount === 4) return ok(listOf([row('a')]))
+        return ok(listOf([row('a'), row('b')]))
+      }
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBeUndefined()
+
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('已刷新，当前目录没有原生会话')
+
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('已刷新，已加载 1 条会话（还有更多）')
+
+    await store.listAgentSessions('codebuddy', { cwd: '/work' })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('没有更多新会话')
+
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('已刷新，共 2 条会话')
+  })
+
+  it('clears a stale list notice when load-more fails', async () => {
+    let failNext = false
+    const { store } = makeStore(endpoint => {
+      if (endpoint === 'agent/session-list') {
+        if (failNext) return fail('session_list_failed', 'page 2 boom')
+        return ok(listOf([row('a')], '2'))
+      }
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('已加载 1 条会话（还有更多）')
+    failNext = true
+    await store.listAgentSessions('codebuddy', { cwd: '/work' })
+    const entry = store.getSnapshot().agentSessions.codebuddy
+    expect(entry?.error).toBe('page 2 boom')
+    expect(entry?.notice).toBeUndefined()
+  })
+
+  it('does not let an in-flight load-more overwrite a fresher delete success notice', async () => {
+    const page2 = deferred<RpcResult>()
+    let listCalls = 0
+    const { store } = makeStore(endpoint => {
+      if (endpoint === 'agent/session-list') {
+        listCalls += 1
+        return listCalls === 1 ? ok(listOf([row('a', { title: 'Row A' })], '2')) : page2.promise
+      }
+      if (endpoint === 'agent/session-delete') return ok({ deleted: true, cleanedOrphan: false })
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    const more = store.listAgentSessions('codebuddy', { cwd: '/work' })
+    await store.deleteAgentSession('codebuddy', 'a')
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('已从 Agent 会话列表移除「Row A」')
+    page2.resolve(ok(listOf([row('a'), row('b')])))
+    await more
+    const entry = store.getSnapshot().agentSessions.codebuddy
+    expect(entry?.items.map(item => item.sessionId)).toEqual(['b'])
+    expect(entry?.notice).toBe('已从 Agent 会话列表移除「Row A」')
+  })
+
+  it('distinguishes an empty page with more cursors from the end of pagination', async () => {
+    let calls = 0
+    const { store } = makeStore(endpoint => {
+      if (endpoint === 'agent/session-list') {
+        calls += 1
+        if (calls === 1) return ok(listOf([row('a')], '2'))
+        if (calls === 2) return ok(listOf([row('a')], '3'))
+        return ok(listOf([row('a')]))
+      }
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    await store.listAgentSessions('codebuddy', { cwd: '/work' })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('本页没有新会话（还有更多）')
+    await store.listAgentSessions('codebuddy', { cwd: '/work' })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('没有更多新会话')
+  })
+
+  it('does not let an older in-flight load-more failure clear a fresher delete success notice', async () => {
+    const page2 = deferred<RpcResult>()
+    let calls = 0
+    const { store } = makeStore(endpoint => {
+      if (endpoint === 'agent/session-list') {
+        calls += 1
+        return calls === 1 ? ok(listOf([row('a', { title: 'Row A' })], '2')) : page2.promise
+      }
+      if (endpoint === 'agent/session-delete') return ok({ deleted: true, cleanedOrphan: false })
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    const more = store.listAgentSessions('codebuddy', { cwd: '/work' })
+    await store.deleteAgentSession('codebuddy', 'a')
+    page2.reject(new Error('page 2 boom'))
+    await more
+    const entry = store.getSnapshot().agentSessions.codebuddy
+    expect(entry?.notice).toBe('已从 Agent 会话列表移除「Row A」')
+    expect(entry?.error).toBe('page 2 boom')
+  })
+
+  it('keeps a dismissal during an in-flight load-more from being overwritten by its completion notice', async () => {
+    const page2 = deferred<RpcResult>()
+    let calls = 0
+    const { store } = makeStore(endpoint => {
+      if (endpoint === 'agent/session-list') {
+        calls += 1
+        return calls === 1 ? ok(listOf([row('a')], '2')) : page2.promise
+      }
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('已加载 1 条会话（还有更多）')
+    const more = store.listAgentSessions('codebuddy', { cwd: '/work' })
+    store.clearAgentSessionNotice('codebuddy')
+    page2.resolve(ok(listOf([row('b')])))
+    await more
+    const entry = store.getSnapshot().agentSessions.codebuddy
+    expect(entry?.items.map(item => item.sessionId)).toEqual(['a', 'b'])
+    expect(entry?.notice).toBeUndefined()
   })
 
   it('marks canList false and writes the page error on session_list_unsupported', async () => {
@@ -234,6 +365,26 @@ describe('NativeSessionsService list', () => {
     // A later delete is not silently ignored by a stuck deletingSessionId.
     await store.deleteAgentSession('codebuddy', 'b')
     expect(deletes).toBe(2)
+  })
+
+  it('keeps the session title in the delete notice when a concurrent reset list clears items first', async () => {
+    const refreshGate = deferred<RpcResult>()
+    let listCalls = 0
+    const { store } = makeStore((endpoint) => {
+      if (endpoint === 'agent/session-list') {
+        listCalls += 1
+        return listCalls === 1 ? ok(listOf([row('a', { title: 'Saved Title' })])) : refreshGate.promise
+      }
+      if (endpoint === 'agent/session-delete') return ok({ deleted: true, cleanedOrphan: false })
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    const deleteTask = store.deleteAgentSession('codebuddy', 'a')
+    const refresh = store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    await deleteTask
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe('已从 Agent 会话列表移除「Saved Title」')
+    refreshGate.resolve(ok(listOf([])))
+    await refresh
   })
 
   it('writes the delete failure even when a list refresh lands during the failed delete', async () => {
@@ -359,6 +510,51 @@ describe('NativeSessionsService delete', () => {
     await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
     await store.deleteAgentSession('codebuddy', 'a')
     expect(store.getSnapshot().agentSessions.codebuddy?.notice).toContain('残留')
+  })
+
+  it('always writes a delete success notice naming the session and backend, and supports dismissing it', async () => {
+    for (const [source, expected] of [
+      ['acp', '已从 Agent 会话列表移除「Plain one」'],
+      ['cli', '已通过 agy 官方命令删除会话「Plain one」'],
+      ['disk', '已从磁盘删除会话「Plain one」'],
+    ] as const) {
+      const { store } = makeStore((endpoint) => {
+        if (endpoint === 'agent/session-caps') return ok(capsOf({ deleteSource: source }))
+        if (endpoint === 'agent/session-list') return ok({ ...listOf([row('a', { title: 'Plain one' })]), deleteSource: source })
+        if (endpoint === 'agent/session-delete') return ok({ deleted: true, cleanedOrphan: false })
+        return ok({})
+      })
+      await store.loadAgentSessionCaps('codebuddy')
+      await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+      await store.deleteAgentSession('codebuddy', 'a')
+      expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBe(expected)
+      store.clearAgentSessionNotice('codebuddy')
+      expect(store.getSnapshot().agentSessions.codebuddy?.notice).toBeUndefined()
+      // Repeating clear or targeting an unknown agent is a safe no-op.
+      store.clearAgentSessionNotice('codebuddy')
+      store.clearAgentSessionNotice('missing-agent')
+    }
+  })
+
+  it('preserves rows and cleanup errors when dismissing the delete notice', async () => {
+    const { store } = makeStore((endpoint) => {
+      if (endpoint === 'agent/session-list') return ok(listOf([row('a', { title: 'Row A' }), row('b', { title: 'Row B' })]))
+      if (endpoint === 'agent/session-delete') {
+        return ok({
+          deleted: true, cleanedOrphan: false, unlinkedArchived: true,
+          deletedArchivedDsh: ['dsh-1'], archivedDshCleanupError: 'archive cleanup failed',
+        })
+      }
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    await store.deleteAgentSession('codebuddy', 'a', { allowArchived: true, deleteArchivedDsh: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toContain('已从 Agent 会话列表移除「Row A」')
+    store.clearAgentSessionNotice('codebuddy')
+    const entry = store.getSnapshot().agentSessions.codebuddy
+    expect(entry?.notice).toBeUndefined()
+    expect(entry?.deleteError).toContain('archive cleanup failed')
+    expect(entry?.items.map(item => item.sessionId)).toEqual(['b'])
   })
 
   it('forwards allowArchived and writes an unlink notice for archived conversations', async () => {

@@ -25,6 +25,23 @@ import type {
 } from '../../protocol.ts'
 import type { AgentSessionsUiState, UiState } from './state.ts'
 
+/** Compact session id for row metadata and notices (short ids stay intact; UUIDs shorten to 8 chars). */
+export function shortSessionId(sessionId: string): string {
+  return sessionId.length <= 12 ? sessionId : `${sessionId.slice(0, 8)}…`
+}
+
+/**
+ * Display label for a session inside feedback notices: trimmed title capped by
+ * Unicode code points so long titles do not bloat the banner, falling back to
+ * `shortSessionId` when the row has no title.
+ */
+export function formatNoticeSessionName(title: string | undefined, sessionId: string, maxChars: number = 36): string {
+  const trimmed = title?.trim() ?? ''
+  if (trimmed === '') return shortSessionId(sessionId)
+  const chars = Array.from(trimmed)
+  return chars.length <= maxChars ? trimmed : `${chars.slice(0, maxChars).join('')}…`
+}
+
 /** What the native-sessions service needs from the store, injected. */
 export interface NativeSessionsHost {
   /** The `/acp` RPC face (the store's own `call`, code-preserving errors included). */
@@ -67,6 +84,8 @@ function isUnsupportedError(error: unknown): boolean {
 export class NativeSessionsService {
   /** Per-agent LIST answer generation: reset/refresh bumps it; agent deletion bumps the agent one below. */
   private readonly listGenerations = new Map<string, number>()
+  /** Per-agent NOTICE generation: newer deletes / dismissals / resets keep an older in-flight list from overwriting notice. */
+  private readonly noticeGenerations = new Map<string, number>()
   /** Per-agent CAPS answer generation: list-authored caps and newer caps reads bump it. */
   private readonly capsGenerations = new Map<string, number>()
   /** Per-agent lifetime generation: ONLY agent deletion bumps it (a cancelled tab must not write back). */
@@ -80,6 +99,14 @@ export class NativeSessionsService {
 
   private listGenerationOf(agentId: string): number {
     return this.listGenerations.get(agentId) ?? 0
+  }
+
+  private noticeGenerationOf(agentId: string): number {
+    return this.noticeGenerations.get(agentId) ?? 0
+  }
+
+  private bumpNoticeGeneration(agentId: string): void {
+    this.noticeGenerations.set(agentId, this.noticeGenerationOf(agentId) + 1)
   }
 
   private capsGenerationOf(agentId: string): number {
@@ -155,13 +182,18 @@ export class NativeSessionsService {
    */
   async list(agentId: string, opts: NativeSessionsListOptions = {}): Promise<void> {
     const reset = opts.reset === true
-    if (reset) this.listGenerations.set(agentId, this.listGenerationOf(agentId) + 1)
+    if (reset) {
+      this.listGenerations.set(agentId, this.listGenerationOf(agentId) + 1)
+      this.bumpNoticeGeneration(agentId)
+    }
     const listGeneration = this.listGenerationOf(agentId)
+    const noticeGeneration = this.noticeGenerationOf(agentId)
     const agentGeneration = this.agentGenerationOf(agentId)
     const current = this.entryOf(agentId)
     const cwd = opts.cwd ?? current.cwd
     const cursor = reset ? opts.cursor : (opts.cursor ?? current.nextCursor)
-    const initial = reset || !current.loaded
+    const wasLoaded = current.loaded
+    const initial = reset || !wasLoaded
     const state = this.host.state()
     this.patchAgent(agentId, {
       cwd,
@@ -179,6 +211,7 @@ export class NativeSessionsService {
       if (!this.listAnswerCurrent(agentId, listGeneration, agentGeneration)) return
       const deleted = this.deletedDuringList.get(agentId)
       const existing = reset || initial ? [] : this.entryOf(agentId).items
+      const existingCount = existing.length
       const seen = new Set(existing.map(item => item.sessionId))
       const merged: NativeSessionItemView[] = [...existing]
       for (const item of result.sessions) {
@@ -187,6 +220,26 @@ export class NativeSessionsService {
         seen.add(item.sessionId)
         merged.push(item)
       }
+      const addedCount = merged.length - existingCount
+      const notice = !initial
+        ? addedCount === 0
+          ? result.nextCursor !== undefined
+            ? this.host.label('本页没有新会话（还有更多）', 'No new sessions on this page (more available)')
+            : this.host.label('没有更多新会话', 'No more new sessions')
+          : result.nextCursor !== undefined
+            ? this.host.label(`已加载 ${addedCount} 条新会话（还有更多）`, `Loaded ${addedCount} new session${addedCount === 1 ? '' : 's'} (more available)`)
+            : this.host.label(`已加载 ${addedCount} 条新会话，已全部显示`, `Loaded ${addedCount} new session${addedCount === 1 ? '' : 's'}; all shown`)
+        : reset && wasLoaded
+          ? merged.length === 0
+            ? this.host.label('已刷新，当前目录没有原生会话', 'Refreshed; no native sessions in this directory')
+            : result.nextCursor !== undefined
+              ? this.host.label(`已刷新，已加载 ${merged.length} 条会话（还有更多）`, `Refreshed; loaded ${merged.length} session${merged.length === 1 ? '' : 's'} (more available)`)
+              : this.host.label(`已刷新，共 ${merged.length} 条会话`, `Refreshed; ${merged.length} session${merged.length === 1 ? '' : 's'} total`)
+          : merged.length === 0
+            ? undefined
+            : result.nextCursor !== undefined
+              ? this.host.label(`已加载 ${merged.length} 条会话（还有更多）`, `Loaded ${merged.length} session${merged.length === 1 ? '' : 's'} (more available)`)
+              : this.host.label(`已加载 ${merged.length} 条会话`, `Loaded ${merged.length} session${merged.length === 1 ? '' : 's'}`)
       const before = this.entryOf(agentId)
       const canDeleteArchivedDsh = result.canDeleteArchivedDsh ?? before.caps?.canDeleteArchivedDsh
       const caps: AgentSessionCapsResult = {
@@ -211,6 +264,8 @@ export class NativeSessionsService {
       // The handshake behind this list is authoritative caps: a slow caps read
       // that started earlier must not overwrite it when it finally answers.
       this.bumpCapsGeneration(agentId)
+      const noticeIsCurrent = this.noticeGenerationOf(agentId) === noticeGeneration
+      if (noticeIsCurrent) this.bumpNoticeGeneration(agentId)
       this.patchAgent(agentId, {
         items: merged,
         nextCursor: result.nextCursor,
@@ -218,6 +273,7 @@ export class NativeSessionsService {
         loading: false,
         loadingMore: false,
         error: undefined,
+        ...(noticeIsCurrent ? { notice } : {}),
         caps,
         cwd: result.cwd,
       })
@@ -225,11 +281,14 @@ export class NativeSessionsService {
       if (!this.listAnswerCurrent(agentId, listGeneration, agentGeneration)) return
       const unsupported = errorCodeOf(error) === 'session_list_unsupported'
       const before = this.entryOf(agentId)
+      const noticeIsCurrent = this.noticeGenerationOf(agentId) === noticeGeneration
       if (unsupported) this.bumpCapsGeneration(agentId)
+      if (noticeIsCurrent) this.bumpNoticeGeneration(agentId)
       this.patchAgent(agentId, {
         loading: false,
         loadingMore: false,
         error: errorMessageOf(error),
+        ...(noticeIsCurrent ? { notice: undefined } : {}),
         ...(unsupported
           ? {
               caps: {
@@ -261,11 +320,14 @@ export class NativeSessionsService {
   async deleteSession(agentId: string, sessionId: string, opts?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<void> {
     const current = this.entryOf(agentId)
     if (current.deletingSessionId !== undefined) return
+    const targetAtStart = current.items.find(item => item.sessionId === sessionId)
+    const deleteSourceAtStart = current.caps?.deleteSource
     // A LIST refresh is not this delete's concern: only the agent lifetime
     // (deletion) may invalidate the answer. If a list is in flight, the id is
     // recorded so its late answer filters the row out.
     const agentGeneration = this.agentGenerationOf(agentId)
     const state = this.host.state()
+    this.bumpNoticeGeneration(agentId)
     this.patchAgent(agentId, {
       deletingSessionId: sessionId,
       deleteError: undefined,
@@ -289,9 +351,20 @@ export class NativeSessionsService {
         set.add(sessionId)
       }
       const before = this.entryOf(agentId)
+      const target = before.items.find(item => item.sessionId === sessionId) ?? targetAtStart
+      const targetName = formatNoticeSessionName(target?.title, sessionId)
+      const deleteSource = before.caps?.deleteSource ?? deleteSourceAtStart ?? 'acp'
       const dshDeleted = result.deletedArchivedDsh?.length ?? 0
-      const zhParts = ['已从 Agent 会话列表移除']
-      const enParts = ['Removed from the agent session list']
+      const zhParts = deleteSource === 'cli'
+        ? [`已通过 agy 官方命令删除会话「${targetName}」`]
+        : deleteSource === 'disk'
+          ? [`已从磁盘删除会话「${targetName}」`]
+          : [`已从 Agent 会话列表移除「${targetName}」`]
+      const enParts = deleteSource === 'cli'
+        ? [`Deleted session "${targetName}" via agy's official command`]
+        : deleteSource === 'disk'
+          ? [`Deleted session "${targetName}" from disk`]
+          : [`Removed "${targetName}" from the agent session list`]
       if (result.unlinkedArchived === true) {
         zhParts.push('已解除与已归档对话的绑定')
         enParts.push('unlinked archived conversations')
@@ -304,20 +377,19 @@ export class NativeSessionsService {
         zhParts.push('已清理本地残留记录')
         enParts.push('cleaned up local leftover records')
       }
-      const notice = zhParts.length > 1
-        ? this.host.label(`${zhParts.join('，')}。`, `${enParts.join(', ')}.`)
-        : undefined
+      const notice = this.host.label(zhParts.join('，'), enParts.join(', '))
       const cleanupError = result.archivedDshCleanupError === undefined
         ? undefined
         : this.host.label(
             `已归档 DSH 对话已删除，但归档记录没有清理干净：${result.archivedDshCleanupError}`,
             `The archived DSH conversations were deleted, but leftover host records could not be cleaned up: ${result.archivedDshCleanupError}`,
           )
+      this.bumpNoticeGeneration(agentId)
       this.patchAgent(agentId, {
         items: before.items.filter(item => item.sessionId !== sessionId),
         deletingSessionId: undefined,
         deleteError: cleanupError,
-        ...(notice === undefined ? {} : { notice }),
+        notice,
       })
     } catch (error) {
       if (this.agentGenerationOf(agentId) !== agentGeneration) return
@@ -326,12 +398,22 @@ export class NativeSessionsService {
     }
   }
 
+  /** Dismiss the inline status notice for one agent without clearing rows or errors. */
+  clearNotice(agentId: string): void {
+    const state = this.host.state()
+    const current = state.agentSessions[agentId]
+    if (current === undefined || current.notice === undefined) return
+    this.bumpNoticeGeneration(agentId)
+    this.patchAgent(agentId, { notice: undefined })
+  }
+
   /**
    * Drop one agent's tab state and bump its generation (agent deletion): a
    * late answer can no longer write back. Never triggers an RPC.
    */
   reset(agentId: string): void {
     this.agentGenerations.set(agentId, this.agentGenerationOf(agentId) + 1)
+    this.bumpNoticeGeneration(agentId)
     this.bumpCapsGeneration(agentId)
     this.deletedDuringList.delete(agentId)
     const state = this.host.state()
