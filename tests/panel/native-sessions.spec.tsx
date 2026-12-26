@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import type { AgentSessionCapsResult, AgentSessionDeleteResult, AgentSessionListResult, NativeSessionItemView } from '../../src/protocol.ts'
 import { createPanelFixture } from '../panel-fixture.ts'
-import { byRole, category, click, findByRole, mountPanel, payloads, queryByRole, textbox } from './harness.ts'
+import { byRole, category, click, findByRole, mountPanel, payloads, queryByRole, stubPopupGeometry, textbox } from './harness.ts'
 
 afterEach(cleanup)
 
@@ -177,8 +177,17 @@ describe('NativeSessionsPage', () => {
     const button = await findByRole('button', '读取并列出')
     expect(payloads(fixture, 'agent/session-list')).toEqual([])
     expect(textbox('工作目录').value).toBe('/work')
-    const select = byRole('combobox', '候选工作目录') as HTMLSelectElement
-    expect(Array.from(select.options).map(option => option.value)).toEqual(['', '/work', '/alt'])
+    stubPopupGeometry()
+    await click(byRole('button', '候选工作目录'))
+    expect(screen.getByRole('menuitemradio', { name: '/work' })).toBeDefined()
+    expect(screen.getByRole('menuitemradio', { name: '/alt' })).toBeDefined()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: '/alt' })).toBeNull())
+    await click(byRole('button', '候选工作目录'))
+    await click(screen.getByRole('menuitemradio', { name: '/alt' }))
+    expect(textbox('工作目录').value).toBe('/alt')
+    expect(screen.queryByRole('menuitemradio', { name: '/alt' })).toBeNull()
+    fireEvent.change(textbox('工作目录'), { target: { value: '/work' } })
 
     await click(button)
     await waitFor(() => expect(payloads(fixture, 'agent/session-list')).toEqual([{ agentId: 'pi', cwd: '/work' }]))
@@ -203,6 +212,38 @@ describe('NativeSessionsPage', () => {
     expect(presentDelete.disabled).toBe(true)
     expect(presentDelete.title).toContain('对应 DSH 对话仍存在')
     expect(within(presentRow).getByText(/对应 DSH 对话仍存在/)).toBeDefined()
+  })
+
+  it('lets Escape close the directory menu before the confirmation bar and restores focus to its trigger', async () => {
+    await mountPanel({
+      sessionCaps: caps(),
+      sessionList: () => page([row('s-a', { title: 'Row A' })]),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Row A')).toBeDefined())
+    const rowA = screen.getByText('Row A').closest('li')!
+    const trigger = byRole('button', '候选工作目录')
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+
+    await click(byRole('button', '删除', rowA))
+    expect(byRole('button', '确认删除', rowA)).toBeDefined()
+    stubPopupGeometry()
+    await click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('menuitemradio', { name: '/alt' })).toBeDefined()
+
+    // First Escape belongs to the open menu only: the delete confirmation stays.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: '/alt' })).toBeNull())
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    expect(byRole('button', '确认删除', rowA)).toBeDefined()
+
+    // Second Escape closes the confirmation bar as usual.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(queryByRole('button', '确认删除', rowA)).toBeNull())
   })
 
   it('filters listed rows by status chips and search query, and shows only differing row cwds', async () => {

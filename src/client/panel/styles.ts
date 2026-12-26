@@ -364,31 +364,34 @@ const STYLE = `
   border: var(--ntr-line); border-radius: var(--ntr-radius-sm);
   background: var(--dsw-alias-bg-layer-1, #fff); overflow: hidden;
 }
-.dwa-ns-dir-combo:focus-within { outline: 2px solid var(--ntr-accent); outline-offset: 1px; }
+.dwa-ns-dir-combo:focus-within {
+  /* One ring around the whole combo: the inner input and button suppress their
+     own focus outlines so keyboard focus is not drawn twice. */
+  outline: 2px solid var(--ntr-accent); outline-offset: 1px;
+}
 .dwa-ns-dir-input.dwa-input {
   flex: 1 1 auto; min-width: 0; width: auto; border: 0; border-radius: 0;
   background: transparent; min-height: 32px; padding: 4px 10px;
 }
 .dwa-ns-dir-input.dwa-input:focus-visible { outline: none; }
-.dwa-ns-dir-picker-wrap {
-  position: relative; flex: 0 0 34px; display: flex; align-items: center; justify-content: center;
-  border-left: var(--ntr-line-quiet); color: var(--ntr-muted); cursor: pointer;
+.dwa-ns-dir-picker-btn {
+  flex: 0 0 34px; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-left: var(--ntr-line-quiet); background: transparent; padding: 0;
+  color: var(--ntr-muted); cursor: pointer;
 }
-.dwa-ns-dir-picker-wrap:focus-within {
+.dwa-root .dwa-ns-dir-picker-btn:focus-visible {
+  outline: none;
   background: var(--dsw-alias-interactive-bg-active, #f3f4f6);
   color: var(--dsw-alias-label-primary, #111827);
-  box-shadow: inset 0 0 0 1px var(--ntr-accent);
 }
-@media (hover: hover) {
-  .dwa-ns-dir-picker-wrap:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); color: var(--dsw-alias-label-primary, #111827); }
-  .dwa-ns-id-btn:hover { color: var(--dsw-alias-label-primary, #111827); text-decoration: underline; }
-}
-.dwa-ns-dir-picker-icon { display: inline-flex; pointer-events: none; }
-.dwa-ns-dir-picker {
-  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
-  border: 0; margin: 0; padding: 0;
-  background: var(--dsw-alias-bg-layer-1, #fff);
+.dwa-ns-dir-picker-btn[aria-expanded="true"] {
+  background: var(--dsw-alias-interactive-bg-active, #f3f4f6);
   color: var(--dsw-alias-label-primary, #111827);
+}
+.dwa-ns-dir-picker-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (hover: hover) {
+  .dwa-ns-dir-picker-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); color: var(--dsw-alias-label-primary, #111827); }
+  .dwa-ns-id-btn:hover { color: var(--dsw-alias-label-primary, #111827); text-decoration: underline; }
 }
 .dwa-native-sessions-toolbar > .dwa-btn { flex: none; width: auto; }
 .dwa-ns-empty {

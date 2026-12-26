@@ -15,6 +15,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AcpStore } from '../store.ts'
 import type { NativeSessionDeleteSource, NativeSessionItemView, NativeSessionOwnerView } from '../../protocol.ts'
+import { AcpMenu, acpMenuOpen } from '../acp-menu.tsx'
+import { ensureAcpStyle } from '../acp-ui.tsx'
 import { copyTextToClipboard } from '../clipboard.ts'
 import { useUi } from './shared.ts'
 import {
@@ -119,6 +121,7 @@ export function NativeSessionsBlock({
   agentSelector?: ReactNode
 }) {
   const ui = useUi(acp)
+  ensureAcpStyle()
   const entry = ui.agentSessions[agentId]
   const caps = entry?.caps
   const known = caps?.known === true
@@ -147,6 +150,9 @@ export function NativeSessionsBlock({
   const [searchQuery, setSearchQuery] = useState('')
   /** Brief copy feedback per session id (`copied` or `denied`). */
   const [copyState, setCopyState] = useState<{ id: string; outcome: 'copied' | 'denied' } | undefined>(undefined)
+  /** Custom candidate-directory menu (avoids OS select popups overflowing the modal). */
+  const [dirMenuOpen, setDirMenuOpen] = useState(false)
+  const [dirMenuAnchor, setDirMenuAnchor] = useState<HTMLElement | null>(null)
   const mountedRef = useRef(true)
   const agentIdRef = useRef(agentId)
   agentIdRef.current = agentId
@@ -169,12 +175,13 @@ export function NativeSessionsBlock({
     setFilter('all')
     setSearchQuery('')
     setCopyState(undefined)
+    setDirMenuOpen(false)
   }, [agentId])
 
   useEffect(() => {
     if (!active || confirming === undefined) return
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.defaultPrevented || acpMenuOpen()) return
       // Consume Escape in capture phase so the host Settings dialog stays open
       // instead of closing behind the confirmation bar (or during an in-flight delete).
       event.preventDefault()
@@ -218,6 +225,7 @@ export function NativeSessionsBlock({
 
   const runList = (): void => {
     if (deletingSessionId !== undefined) return
+    setDirMenuOpen(false)
     setCleared(false)
     setConfirming(undefined)
     void acp.listAgentSessions(agentId, { cwd, reset: true })
@@ -239,6 +247,9 @@ export function NativeSessionsBlock({
   const showList = !cleared
   const hasCandidates = (caps?.cwds.length ?? 0) > 0
   const deleting = deletingSessionId !== undefined
+  useEffect(() => {
+    if (deleting || !hasCandidates) setDirMenuOpen(false)
+  }, [deleting, hasCandidates])
   const filterTabs: Array<{ id: NativeSessionFilter; label: string; count: number }> = [
     { id: 'all', label: acp.label('全部', 'All'), count: counts.all },
     { id: 'deletable', label: acp.label('可清理', 'Deletable'), count: counts.deletable },
@@ -288,23 +299,46 @@ export function NativeSessionsBlock({
                 onChange={event => { changeCwd(event.target.value) }}
               />
               {hasCandidates && (
-                <div className="dwa-ns-dir-picker-wrap" title={acp.label('选择候选工作目录', 'Pick a candidate working directory')}>
-                  <span className="dwa-ns-dir-picker-icon" aria-hidden="true"><ChevronDownIcon /></span>
-                  <select
-                    className="dwa-ns-dir-picker"
-                    aria-label={acp.label('候选工作目录', 'Candidate working directories')}
-                    disabled={deleting}
-                    value={caps?.cwds.includes(cwd) === true ? cwd : ''}
-                    onChange={event => { if (event.target.value !== '') changeCwd(event.target.value) }}
-                  >
-                    <option value="">{acp.label('选择候选目录…', 'Pick a candidate directory…')}</option>
-                    {(caps?.cwds ?? []).map(candidate => (
-                      <option key={candidate} value={candidate}>{candidate}</option>
-                    ))}
-                  </select>
-                </div>
+                <button
+                  type="button"
+                  className="dwa-ns-dir-picker-btn"
+                  aria-label={acp.label('候选工作目录', 'Candidate working directories')}
+                  title={acp.label('选择候选工作目录', 'Pick a candidate working directory')}
+                  aria-haspopup="menu"
+                  aria-expanded={dirMenuOpen}
+                  disabled={deleting}
+                  onClick={event => {
+                    setDirMenuAnchor(event.currentTarget)
+                    setDirMenuOpen(current => !current)
+                  }}
+                >
+                  <ChevronDownIcon />
+                </button>
               )}
             </div>
+            {dirMenuOpen && dirMenuAnchor !== null && (
+              <AcpMenu
+                model={{
+                  title: acp.label('候选工作目录', 'Candidate working directories'),
+                  sections: [{
+                    id: 'cwds',
+                    items: (caps?.cwds ?? []).map(candidate => ({
+                      id: candidate,
+                      label: candidate,
+                      active: candidate === cwd,
+                    })),
+                  }],
+                }}
+                anchor={dirMenuAnchor}
+                label={acp.label}
+                onPick={picked => {
+                  setDirMenuOpen(false)
+                  if (picked !== cwd) changeCwd(picked)
+                  dirMenuAnchor.focus()
+                }}
+                onClose={() => { setDirMenuOpen(false) }}
+              />
+            )}
             <button
               type="button"
               className={listActionClass}
