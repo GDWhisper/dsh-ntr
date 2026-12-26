@@ -55,7 +55,7 @@ export interface NativeSessionOwnerView {
   kind: 'chat' | 'child' | 'advisor' | 'ephemeral'
   state: 'live' | 'parked'
   /** Only for chat/child rows in the parked state. */
-  hostSession?: 'present' | 'absent' | 'unknown'
+  hostSession?: 'present' | 'archived' | 'absent' | 'unknown'
 }
 
 export interface NativeSessionItemView {
@@ -67,7 +67,7 @@ export interface NativeSessionItemView {
   owner?: NativeSessionOwnerView
   /** Host-computed verdict; the browser never derives it. */
   deletable: boolean
-  deleteBlockReason?: 'session_in_use' | 'owner_present' | 'owner_unverified'
+  deleteBlockReason?: 'session_in_use' | 'owner_present' | 'owner_archived' | 'owner_unverified'
 }
 
 export interface AgentSessionListResult {
@@ -84,11 +84,15 @@ export interface AgentSessionListResult {
 export interface AgentSessionDeletePayload {
   agentId: string
   sessionId: string
+  /** Explicitly opt in to unlinking parked references owned by archived DSH conversations. */
+  allowArchived?: boolean
 }
 
 export interface AgentSessionDeleteResult {
   deleted: true
   cleanedOrphan: boolean
+  /** True when parked bindings for archived DSH conversations were unlinked. */
+  unlinkedArchived?: boolean
 }
 
 /**

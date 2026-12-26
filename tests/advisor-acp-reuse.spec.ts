@@ -294,8 +294,8 @@ describe('ACP advisor session reuse', () => {
     harness.dispose()
   })
 
-  it('drops the binding when the shared process is released for a workspace move', async () => {
-    const harness = makeHarness([{ kind: 'advice', text: 'FIRST' }, { kind: 'advice', text: 'SECOND' }])
+  it('drops the binding when the shared process is released for a workspace move or archive', async () => {
+    const harness = makeHarness([{ kind: 'advice', text: 'FIRST' }, { kind: 'advice', text: 'SECOND' }, { kind: 'advice', text: 'THIRD' }])
     const session = makeSession()
     await harness.service.consult(session)
     harness.hub.broadcast({ type: 'session/released', sessionId: 's1', cause: 'workspace', reason: 'workspace restart', releasedAt: 1 } as never)
@@ -305,6 +305,25 @@ describe('ACP advisor session reuse', () => {
     expect(harness.port.calls.starts).toHaveLength(2)
     expect(harness.port.calls.prompts[1]!.sessionId).toBe('s2')
     expect(harness.port.calls.prompts[1]!.text).toContain('ORIGINAL-TASK')
+    harness.hub.broadcast({ type: 'session/released', sessionId: 's2', cause: 'archived', reason: 'archived chat session', releasedAt: 2 } as never)
+    await until(() => harness.port.calls.closes.includes('s2'))
+    await until(() => !harness.service.hidesSession('s2'))
+    await harness.service.consult(session)
+    expect(harness.port.calls.starts).toHaveLength(3)
+    expect(harness.port.calls.prompts[2]!.sessionId).toBe('s3')
+    harness.dispose()
+  })
+
+  it('drops the binding when the reviewed conversation is archived', async () => {
+    const harness = makeHarness([{ kind: 'advice', text: 'FIRST' }, { kind: 'advice', text: 'SECOND' }])
+    const session = makeSession()
+    await harness.service.consult(session)
+    harness.service.onSessionArchived(session.id)
+    await until(() => harness.port.calls.closes.includes('s1'))
+    await until(() => !harness.service.hidesSession('s1'))
+    await harness.service.consult(session)
+    expect(harness.port.calls.starts).toHaveLength(2)
+    expect(harness.port.calls.prompts[1]!.sessionId).toBe('s2')
     harness.dispose()
   })
 

@@ -176,8 +176,15 @@ export function apply(ctx: Context, config?: unknown): void {
    * dependency, and a host without these events keeps archiving exactly as
    * before — only the release is skipped.
    */
+  let onArchivedAdvisorSession: ((dshSessionId: string) => void) | undefined
   const archiveReleases = new ArchiveReleaseTracker({
-    release: dshSessionId => manager.releaseArchivedSession(dshSessionId),
+    release: dshSessionId => {
+      const verdict = manager.releaseArchivedSession(dshSessionId)
+      if (verdict !== 'busy') {
+        try { onArchivedAdvisorSession?.(dshSessionId) } catch { /* never break archive release */ }
+      }
+      return verdict
+    },
   })
   ctx.effect(() => {
     const events = ctx as unknown as HostArchiveEventsLike
@@ -634,9 +641,11 @@ export function apply(ctx: Context, config?: unknown): void {
     inspectByAcpSessionId: (agentId, acpSessionId) => advisorBindingStore.inspectByAcpSessionId(agentId, acpSessionId),
     invalidateByAcpSessionId: (agentId, acpSessionId) => advisor.invalidateByAcpSessionId(agentId, acpSessionId),
   })
+  onArchivedAdvisorSession = dshSessionId => { advisor.onSessionArchived(dshSessionId) }
   ctx.effect(() => {
     const dispose = advisor.attach()
     return () => {
+      onArchivedAdvisorSession = undefined
       manager.advisor = undefined
       manager.setAdvisorSessionHooks(undefined)
       dispose()
@@ -948,10 +957,20 @@ export function apply(ctx: Context, config?: unknown): void {
       const sessions = probe('sessions') as SessionsLike | undefined
       const sessionQuery = probe('sessionQuery') as { listSessions?: () => Promise<readonly unknown[]> } | undefined
       const sessionPersistence = probe('sessionPersistence') as { stat?: (id: string) => unknown } | undefined
+      const archivedSessionIds = (): Iterable<string> | undefined => {
+        for (const name of ['workspaceRegistry', 'workspace'] as const) {
+          const candidate = probe(name) as { archivedSessionIds?: unknown } | undefined
+          if (Array.isArray(candidate?.archivedSessionIds)) {
+            return candidate.archivedSessionIds.filter((id): id is string => typeof id === 'string')
+          }
+        }
+        return undefined
+      }
       return createDshSessionExistsProbe({
         ...(sessions === undefined ? {} : { liveSession: (id: string) => sessions.get(id) }),
         ...(sessionQuery === undefined ? {} : { sessionQuery }),
         ...(sessionPersistence === undefined ? {} : { sessionPersistence }),
+        archivedSessionIds,
       })
     })
   }

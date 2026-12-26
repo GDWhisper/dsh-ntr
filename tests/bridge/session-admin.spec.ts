@@ -305,7 +305,7 @@ describe('native session wire calls', () => {
 
 describe('native session ownership', () => {
   it('treats no local reference as deletable with no owner', () => {
-    expect(describeNativeOwnership([], 'none')).toEqual({ deletable: true, goneDshSessionIds: [] })
+    expect(describeNativeOwnership([], 'none')).toEqual({ deletable: true, goneDshSessionIds: [], archivedDshSessionIds: [] })
   })
 
   it('refuses a live reference of any kind as session_in_use', () => {
@@ -379,14 +379,38 @@ describe('native session ownership', () => {
     })
   })
 
+  it('marks parked archived-only references as owner_archived and collects them for explicit unlink', () => {
+    const verdict = describeNativeOwnership([
+      { kind: 'chat', state: 'parked', dshSessionId: 'd-arch', hostSession: 'archived' },
+    ], 'none')
+    expect(verdict).toMatchObject({
+      deletable: false,
+      deleteBlockReason: 'owner_archived',
+      detail: 'owner_archived',
+      owner: { kind: 'chat', state: 'parked', hostSession: 'archived' },
+      goneDshSessionIds: [],
+      archivedDshSessionIds: ['d-arch'],
+    })
+  })
+
   it('merges multiple references most-conservatively', () => {
     const absent = { kind: 'chat' as const, state: 'parked' as const, dshSessionId: 'd1', hostSession: 'absent' as const }
+    const archived = { kind: 'chat' as const, state: 'parked' as const, dshSessionId: 'd-arch', hostSession: 'archived' as const }
     expect(describeNativeOwnership([absent, { kind: 'chat', state: 'live' }], 'none').deleteBlockReason).toBe('session_in_use')
     expect(describeNativeOwnership([absent, { kind: 'advisor', state: 'parked' }], 'none').detail).toBe('resident_advisor')
     expect(describeNativeOwnership([absent], 'owned').detail).toBe('advisor_binding')
     expect(describeNativeOwnership([absent, { kind: 'chat', state: 'parked', dshSessionId: 'd2', hostSession: 'present' }], 'none').detail).toBe('owner_present')
     expect(describeNativeOwnership([absent, { kind: 'chat', state: 'parked', dshSessionId: 'd2', hostSession: 'unknown' }], 'none').detail).toBe('owner_unverified')
     expect(describeNativeOwnership([absent], 'unverified').detail).toBe('owner_unverified')
+    expect(describeNativeOwnership([archived, { kind: 'chat', state: 'parked', dshSessionId: 'd2', hostSession: 'present' }], 'none').detail).toBe('owner_present')
+    expect(describeNativeOwnership([archived, { kind: 'chat', state: 'parked', dshSessionId: 'd2', hostSession: 'unknown' }], 'none').detail).toBe('owner_unverified')
+    expect(describeNativeOwnership([archived, absent], 'none')).toMatchObject({
+      deletable: false,
+      deleteBlockReason: 'owner_archived',
+      detail: 'owner_archived',
+      goneDshSessionIds: ['d1'],
+      archivedDshSessionIds: ['d-arch'],
+    })
     // The badge names the most conservative reference (advisor over a parked chat).
     expect(describeNativeOwnership([absent, { kind: 'advisor', state: 'parked' }], 'none').owner).toEqual({ kind: 'advisor', state: 'parked' })
   })
@@ -447,6 +471,34 @@ describe('DSH session existence probe', () => {
 
   it('answers unknown when no source can answer', async () => {
     expect(await createDshSessionExistsProbe({})('any')).toBe('unknown')
+  })
+
+  it('classifies existing archived conversations as archived while keeping absent ids absent', async () => {
+    let archivedCalls = 0
+    const probe = createDshSessionExistsProbe({
+      liveSession: id => (id === 'live-arch' ? {} : undefined),
+      sessionQuery: {
+        listSessions: async () => [{ header: { id: 'persisted-arch' } }, { header: { id: 'persisted-active' } }],
+      },
+      sessionPersistence: {},
+      archivedSessionIds: () => {
+        archivedCalls += 1
+        return ['live-arch', 'persisted-arch', 'stale-gone']
+      },
+    })
+    expect(await probe('live-arch')).toBe('archived')
+    expect(await probe('persisted-arch')).toBe('archived')
+    expect(await probe('persisted-active')).toBe('present')
+    expect(await probe('stale-gone')).toBe('absent')
+    expect(archivedCalls).toBe(1)
+  })
+
+  it('falls back to present when reading archivedSessionIds throws', async () => {
+    const probe = createDshSessionExistsProbe({
+      liveSession: () => ({}),
+      archivedSessionIds: () => { throw new Error('workspace not ready') },
+    })
+    expect(await probe('any')).toBe('present')
   })
 })
 
@@ -830,7 +882,65 @@ describe('SessionAdminService through the bridge manager', () => {
         owner: { kind: 'chat', state: 'parked', hostSession: 'present' },
       })
       await expect(manager.deleteAgentSession('mock', 'native-a')).rejects.toMatchObject({ code: 'session_in_use' })
+      await expect(manager.deleteAgentSession('mock', 'native-a', { allowArchived: true })).rejects.toMatchObject({ code: 'session_in_use' })
       expect(manager.chatSessions('dsh-present')[0]?.released).toBe(true)
+    } finally {
+      await close()
+    }
+  }, 30_000)
+
+  it('refuses an archived parked session without allowArchived and unlinks + deletes it with allowArchived', async () => {
+    const { dir, manager, close } = setup({ MOCK_SESSION_LIST: '1', MOCK_SESSION_DELETE: '1' })
+    try {
+      manager.setDshSessionExistsResolver(() => async id => (id === 'dsh-archived' ? 'archived' : 'absent'))
+      const session = await manager.getOrCreateDshSession('dsh-archived', 'mock')
+      session.acpSessionId = 'native-a'
+      manager.releaseChatSession('dsh-archived')
+      const listed = await manager.listAgentSessions('mock', { cwd: dir })
+      expect(listed.sessions.find(row => row.sessionId === 'native-a')).toMatchObject({
+        deletable: false,
+        deleteBlockReason: 'owner_archived',
+        owner: { kind: 'chat', state: 'parked', hostSession: 'archived' },
+      })
+      await expect(manager.deleteAgentSession('mock', 'native-a')).rejects.toMatchObject({ code: 'session_in_use' })
+      expect(manager.chatSessions('dsh-archived')).toHaveLength(1)
+
+      const result = await manager.deleteAgentSession('mock', 'native-a', { allowArchived: true })
+      expect(result).toEqual({ deleted: true, cleanedOrphan: false, unlinkedArchived: true })
+      expect(manager.chatSessions('dsh-archived')).toEqual([])
+    } finally {
+      await close()
+    }
+  }, 30_000)
+
+  it('cleans both archived and absent refs under allowArchived while still refusing unverified refs', async () => {
+    const { dir, manager, close } = setup({ MOCK_SESSION_LIST: '1', MOCK_SESSION_DELETE: '1' })
+    try {
+      manager.setDshSessionExistsResolver(() => async id =>
+        id === 'dsh-arch' ? 'archived' : id === 'dsh-gone' ? 'absent' : 'unknown',
+      )
+      const arch = await manager.getOrCreateDshSession('dsh-arch', 'mock')
+      arch.acpSessionId = 'native-a'
+      const gone = await manager.getOrCreateDshSession('dsh-gone', 'mock')
+      gone.acpSessionId = 'native-a'
+      manager.releaseChatSession('dsh-arch')
+      manager.releaseChatSession('dsh-gone')
+      const listed = await manager.listAgentSessions('mock', { cwd: dir })
+      expect(listed.sessions.find(row => row.sessionId === 'native-a')).toMatchObject({
+        deletable: false,
+        deleteBlockReason: 'owner_archived',
+        owner: { kind: 'chat', state: 'parked', hostSession: 'archived' },
+      })
+      const result = await manager.deleteAgentSession('mock', 'native-a', { allowArchived: true })
+      expect(result).toEqual({ deleted: true, cleanedOrphan: true, unlinkedArchived: true })
+      expect(manager.chatSessions('dsh-arch')).toEqual([])
+      expect(manager.chatSessions('dsh-gone')).toEqual([])
+
+      const unknown = await manager.getOrCreateDshSession('dsh-unknown', 'mock')
+      unknown.acpSessionId = 'native-b'
+      manager.releaseChatSession('dsh-unknown')
+      await expect(manager.deleteAgentSession('mock', 'native-b', { allowArchived: true }))
+        .rejects.toMatchObject({ code: 'session_owner_unverified' })
     } finally {
       await close()
     }

@@ -26,19 +26,27 @@ function ownerBadge(owner: NativeSessionOwnerView | undefined, acp: AcpStore): {
   if (owner.hostSession === 'present') {
     return { text: acp.label('已被已释放对话引用', 'Referenced by a released conversation'), className: 'dwa-badge dwa-badge-info' }
   }
+  if (owner.hostSession === 'archived') {
+    return { text: acp.label('已被已归档对话引用', 'Referenced by an archived conversation'), className: 'dwa-badge dwa-badge-info' }
+  }
   if (owner.hostSession === 'absent') {
     return { text: acp.label('可清理残留', 'Orphan can be cleaned up'), className: 'dwa-badge dwa-badge-success' }
   }
   return { text: acp.label('无法确认引用', 'Unverified reference'), className: 'dwa-badge dwa-badge-warn' }
 }
 
+/** Whether a row is blocked solely by archived DSH conversations (eligible for explicit unlink-and-delete). */
+function isArchivedDelete(item: NativeSessionItemView, canDelete: boolean): boolean {
+  return canDelete && !item.deletable && item.deleteBlockReason === 'owner_archived'
+}
+
 /** Why a row cannot be deleted (the disabled button's `title`). */
 function blockReasonTitle(item: NativeSessionItemView, acp: AcpStore, canDelete: boolean): string | undefined {
   if (!canDelete) return acp.label('该 Agent 未声明 session/delete 能力', 'This agent does not advertise the session/delete capability')
-  if (item.deletable) return undefined
+  if (item.deletable || isArchivedDelete(item, canDelete)) return undefined
   switch (item.deleteBlockReason) {
     case 'session_in_use': return acp.label('仍被 NTR 对话使用', 'Still in use by an NTR conversation')
-    case 'owner_present': return acp.label('对应 DSH 对话仍存在，先删除该对话', 'The DSH conversation still exists; delete it first')
+    case 'owner_present': return acp.label('对应 DSH 对话仍存在，请先归档该对话', 'The DSH conversation still exists; archive it first')
     case 'owner_unverified': return acp.label('无法确认对应 DSH 对话是否已删除', 'Cannot confirm whether the DSH conversation was deleted')
     default: return acp.label('当前不可删除', 'Cannot be deleted now')
   }
@@ -46,26 +54,32 @@ function blockReasonTitle(item: NativeSessionItemView, acp: AcpStore, canDelete:
 
 /** Inline confirmation copy per delete backend (one sentence per constraint 33). */
 function confirmCopy(item: NativeSessionItemView, source: NativeSessionDeleteSource, acp: AcpStore): string {
+  const archived = item.deleteBlockReason === 'owner_archived'
   const orphan = item.owner?.hostSession === 'absent'
-  const orphanSuffix = orphan
-    ? acp.label('同时清理已失效的本地残留记录。', 'Local leftover records that are no longer valid will also be cleaned up.')
-    : ''
+  const suffix = archived
+    ? acp.label(
+        '同时解除与已归档对话的绑定；宿主的已归档对话本身保留，但取消归档后再发消息会开启新的 Agent 会话。',
+        'Also unlinks archived conversations; the archived DSH conversations themselves remain, and sending a message after unarchiving will start a new agent session.',
+      )
+    : orphan
+      ? acp.label('同时清理已失效的本地残留记录。', 'Local leftover records that are no longer valid will also be cleaned up.')
+      : ''
   if (source === 'cli') {
     return acp.label(
       '通过 agy 官方命令删除本地会话及其子代理会话，不影响 DSH 对话；其他进程占用的会话会跳过。',
       'Deletes the local session and its subagent sessions via agy\'s official command; DSH conversations are unaffected and sessions open elsewhere are skipped.',
-    ) + orphanSuffix
+    ) + suffix
   }
   if (source === 'disk') {
     return acp.label(
       '直接从磁盘删除该会话的本地文件，不经过 Agent 协议，不影响 DSH 对话。',
       'Deletes this session\'s local files directly from disk without the Agent protocol; DSH conversations are unaffected.',
-    ) + orphanSuffix
+    ) + suffix
   }
   return acp.label(
     '从 Agent 会话列表移除，不会删除 DSH 对话；范围由 Agent 决定。',
     'Removes the session from the agent session list; DSH conversations are untouched; the scope is decided by the agent.',
-  ) + orphanSuffix
+  ) + suffix
 }
 
 export function NativeSessionsBlock({
@@ -214,6 +228,7 @@ export function NativeSessionsBlock({
             <ul className="dwa-native-sessions-list" aria-label={acp.label('原生会话列表', 'Native sessions list')}>
               {items.map(item => {
                 const badge = ownerBadge(item.owner, acp)
+                const archivedAction = isArchivedDelete(item, canDelete)
                 const reason = blockReasonTitle(item, acp, canDelete)
                 const isConfirming = confirming === item.sessionId
                 const busy = deletingSessionId === item.sessionId
@@ -239,7 +254,7 @@ export function NativeSessionsBlock({
                             title={reason}
                             onClick={() => setConfirming(item.sessionId)}
                           >
-                            {acp.label('删除', 'Delete')}
+                            {archivedAction ? acp.label('解绑并删除', 'Unlink & delete') : acp.label('删除', 'Delete')}
                           </button>
                         </span>
                       </div>
@@ -253,9 +268,15 @@ export function NativeSessionsBlock({
                             className="dwa-btn dwa-btn-danger"
                             aria-busy={busy || undefined}
                             disabled={busy}
-                            onClick={() => { void acp.deleteAgentSession(agentId, item.sessionId) }}
+                            onClick={() => {
+                              void acp.deleteAgentSession(
+                                agentId,
+                                item.sessionId,
+                                archivedAction ? { allowArchived: true } : undefined,
+                              )
+                            }}
                           >
-                            {acp.label('确认删除', 'Confirm delete')}
+                            {archivedAction ? acp.label('确认解绑并删除', 'Confirm unlink & delete') : acp.label('确认删除', 'Confirm delete')}
                           </button>
                           <button type="button" className="dwa-btn" disabled={busy} onClick={() => setConfirming(undefined)}>
                             {acp.label('取消', 'Cancel')}

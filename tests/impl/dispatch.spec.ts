@@ -796,8 +796,8 @@ describe('dispatchRpc', () => {
           this.calls.push(['sessionList', { agentId, input }])
           return { ...listResult, agentId }
         },
-        async deleteAgentSession(this: { calls: Array<[string, unknown]> }, agentId: string, sessionId: string) {
-          this.calls.push(['sessionDelete', { agentId, sessionId }])
+        async deleteAgentSession(this: { calls: Array<[string, unknown]> }, agentId: string, sessionId: string, options?: { allowArchived?: boolean }) {
+          this.calls.push(['sessionDelete', options === undefined ? { agentId, sessionId } : { agentId, sessionId, options }])
           return { deleted: true as const, cleanedOrphan: false }
         },
       }
@@ -817,6 +817,14 @@ describe('dispatchRpc', () => {
       await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a' }))
         .resolves.toEqual({ ok: true, value: { deleted: true, cleanedOrphan: false } })
       expect(manager.calls).toContainEqual(['sessionDelete', { agentId: 'mock', sessionId: 'native-a' }])
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a', allowArchived: true }))
+        .resolves.toEqual({ ok: true, value: { deleted: true, cleanedOrphan: false } })
+      expect(manager.calls).toContainEqual(['sessionDelete', { agentId: 'mock', sessionId: 'native-a', options: { allowArchived: true } }])
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a', allowArchived: false }))
+        .resolves.toEqual({ ok: true, value: { deleted: true, cleanedOrphan: false } })
+      expect(manager.calls.filter(([name, payload]) => name === 'sessionDelete' && (payload as { options?: unknown }).options === undefined)).toHaveLength(2)
+      await expect(dispatchRpc(manager, 'agent/session-delete', { agentId: 'mock', sessionId: 'native-a', allowArchived: 'yes' }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
     })
 
     it('normalizes an empty cwd to undefined instead of failing bad_cwd', async () => {

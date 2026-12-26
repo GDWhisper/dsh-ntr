@@ -370,6 +370,11 @@ export class AcpAdvisorService {
     this.acpRunner.invalidateByAcpSessionId(agentId, acpSessionId)
   }
 
+  /** An archived conversation drops its advisor review work and persisted checkpoint cache. */
+  onSessionArchived(dshSessionId: string): void {
+    this.revokeSessionWork(undefined, dshSessionId)
+  }
+
   /** Whether the on-demand tool may be used for this live root conversation. */
   async toolEligible(session: AdvisorSessionLike, kind?: 'native' | 'ntr'): Promise<boolean> {
     const settings = this.host.settings()

@@ -784,9 +784,9 @@ export class BridgeManager {
     return this.sessionAdmin.list(agentId, input)
   }
 
-  /** `agent/session-delete`: confirmed native delete plus orphan-record cleanup. */
-  deleteAgentSession(agentId: string, sessionId: string): Promise<AgentSessionDeleteResult> {
-    return this.sessionAdmin.delete(agentId, sessionId)
+  /** `agent/session-delete`: confirmed native delete plus orphan/archived-record cleanup. */
+  deleteAgentSession(agentId: string, sessionId: string, options?: { allowArchived?: boolean }): Promise<AgentSessionDeleteResult> {
+    return this.sessionAdmin.delete(agentId, sessionId, options)
   }
 
   resolveAdapterModel(provider: string, model: string): LlmResolvedModelInfo {

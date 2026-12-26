@@ -256,7 +256,7 @@ export class NativeSessionsService {
    * the row locally (and records it for any in-flight list); failure keeps the
    * row, writes the inline `deleteError` and flashes the page notice.
    */
-  async deleteSession(agentId: string, sessionId: string): Promise<void> {
+  async deleteSession(agentId: string, sessionId: string, opts?: { allowArchived?: boolean }): Promise<void> {
     const current = this.entryOf(agentId)
     if (current.deletingSessionId !== undefined) return
     // A LIST refresh is not this delete's concern: only the agent lifetime
@@ -270,7 +270,10 @@ export class NativeSessionsService {
       notice: undefined,
     }, state.notice === undefined ? {} : { notice: undefined })
     try {
-      const result = await this.host.call<AgentSessionDeleteResult>('agent/session-delete', { agentId, sessionId })
+      const payload = opts?.allowArchived === true
+        ? { agentId, sessionId, allowArchived: true }
+        : { agentId, sessionId }
+      const result = await this.host.call<AgentSessionDeleteResult>('agent/session-delete', payload)
       if (this.agentGenerationOf(agentId) !== agentGeneration) return
       if ((this.inFlightLists.get(agentId) ?? 0) > 0) {
         let set = this.deletedDuringList.get(agentId)
@@ -281,13 +284,24 @@ export class NativeSessionsService {
         set.add(sessionId)
       }
       const before = this.entryOf(agentId)
+      const notice = result.unlinkedArchived === true && result.cleanedOrphan
+        ? this.host.label(
+            '已从 Agent 会话列表移除，已解除与已归档对话的绑定，并清理了本地残留记录。',
+            'Removed from the agent session list, unlinked archived conversations, and cleaned up local leftover records.',
+          )
+        : result.unlinkedArchived === true
+          ? this.host.label(
+              '已从 Agent 会话列表移除，并解除与已归档对话的绑定。',
+              'Removed from the agent session list and unlinked archived conversations.',
+            )
+          : result.cleanedOrphan
+            ? this.host.label('已从 Agent 会话列表移除，并清理了本地残留记录。', 'Removed from the agent session list and cleaned up local leftover records.')
+            : undefined
       this.patchAgent(agentId, {
         items: before.items.filter(item => item.sessionId !== sessionId),
         deletingSessionId: undefined,
         deleteError: undefined,
-        ...(result.cleanedOrphan
-          ? { notice: this.host.label('已从 Agent 会话列表移除，并清理了本地残留记录。', 'Removed from the agent session list and cleaned up local leftover records.') }
-          : {}),
+        ...(notice === undefined ? {} : { notice }),
       })
     } catch (error) {
       if (this.agentGenerationOf(agentId) !== agentGeneration) return

@@ -360,6 +360,22 @@ describe('NativeSessionsService delete', () => {
     await store.deleteAgentSession('codebuddy', 'a')
     expect(store.getSnapshot().agentSessions.codebuddy?.notice).toContain('残留')
   })
+
+  it('forwards allowArchived and writes an unlink notice for archived conversations', async () => {
+    const { store, calls } = makeStore((endpoint) => {
+      if (endpoint === 'agent/session-list') return ok(listOf([row('a')]))
+      if (endpoint === 'agent/session-delete') return ok({ deleted: true, cleanedOrphan: false, unlinkedArchived: true })
+      return ok({})
+    })
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    await store.deleteAgentSession('codebuddy', 'a', { allowArchived: true })
+    expect(calls.find(call => call.endpoint === 'agent/session-delete')?.payload).toEqual({
+      agentId: 'codebuddy',
+      sessionId: 'a',
+      allowArchived: true,
+    })
+    expect(store.getSnapshot().agentSessions.codebuddy?.notice).toContain('已归档对话')
+  })
 })
 
 describe('NativeSessionsService reset on agent deletion', () => {

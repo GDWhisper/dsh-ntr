@@ -536,7 +536,7 @@ export interface BridgeReleaseReport {
 // ---- Native session management (`session/list` / `session/delete`) ----
 
 /** Whether one DSH conversation still exists in the host's session corpus. */
-export type DshSessionExistence = 'present' | 'absent' | 'unknown'
+export type DshSessionExistence = 'present' | 'archived' | 'absent' | 'unknown'
 
 /**
  * Answers whether one DSH conversation exists. Built per list / delete

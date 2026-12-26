@@ -53,12 +53,12 @@ export function advisorCompactionSignal(type: unknown, data: unknown): boolean {
   return error === undefined || error === null
 }
 
-/** The hidden session id a workspace-move release just parked (must not be reused). */
+/** The hidden session id a workspace-move or archive release just parked (must not be reused). */
 export function hiddenWorkspaceReleaseSessionId(
   event: { type?: unknown; cause?: unknown; sessionId?: unknown },
   hidden: ReadonlySet<string>,
 ): string | undefined {
-  if (event.type !== 'session/released' || event.cause !== 'workspace') return undefined
+  if (event.type !== 'session/released' || (event.cause !== 'workspace' && event.cause !== 'archived')) return undefined
   return typeof event.sessionId === 'string' && hidden.has(event.sessionId) ? event.sessionId : undefined
 }
 

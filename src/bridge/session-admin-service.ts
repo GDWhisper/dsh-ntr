@@ -48,6 +48,8 @@ export interface DshSessionExistenceServices {
   sessionQuery?: { listSessions?: () => Promise<readonly unknown[]> }
   /** `ctx.sessionPersistence`: single-id `stat` fallback (read-only, no handle). */
   sessionPersistence?: { stat?: (dshSessionId: string) => unknown }
+  /** `workspaceRegistry.archivedSessionIds`: host-archived ids (snapshotted once per probe). */
+  archivedSessionIds?: () => Iterable<string> | undefined
 }
 
 /**
@@ -59,13 +61,34 @@ export interface DshSessionExistenceServices {
  * bearing: without that service the host's corpus silently lists live
  * sessions only, so a miss would read as `absent` for a persisted
  * conversation. The `stat` fallback never opens a session handle.
+ *
+ * An existing conversation whose id appears in `archivedSessionIds` answers
+ * `archived` instead of `present`. A missing/failing archive snapshot falls
+ * back to `present` (fail-closed); a conversation confirmed `absent` stays
+ * `absent` even if a stale id lingers in the archive set.
  */
 export function createDshSessionExistsProbe(services: DshSessionExistenceServices): DshSessionExistsProbe {
   let corpus: Promise<Set<string>> | undefined
+  let archived: Set<string> | undefined
+  let archivedLoaded = false
+  const classifyPresent = (dshSessionId: string): DshSessionExistence => {
+    if (!archivedLoaded) {
+      archivedLoaded = true
+      if (services.archivedSessionIds !== undefined) {
+        try {
+          const raw = services.archivedSessionIds()
+          if (raw !== undefined) archived = new Set(raw)
+        } catch {
+          archived = undefined
+        }
+      }
+    }
+    return archived?.has(dshSessionId) === true ? 'archived' : 'present'
+  }
   return async (dshSessionId) => {
     if (services.liveSession !== undefined) {
       try {
-        if (services.liveSession(dshSessionId) !== undefined) return 'present'
+        if (services.liveSession(dshSessionId) !== undefined) return classifyPresent(dshSessionId)
       } catch { /* fall through to the persisted sources */ }
     }
     const query = services.sessionQuery
@@ -82,7 +105,7 @@ export function createDshSessionExistsProbe(services: DshSessionExistenceService
         return ids
       })()
       try {
-        return (await corpus).has(dshSessionId) ? 'present' : 'absent'
+        return (await corpus).has(dshSessionId) ? classifyPresent(dshSessionId) : 'absent'
       } catch {
         return 'unknown'
       }
@@ -91,7 +114,7 @@ export function createDshSessionExistsProbe(services: DshSessionExistenceService
     if (typeof stat === 'function') {
       try {
         const snapshot = await stat.call(persistence, dshSessionId)
-        return snapshot === undefined ? 'absent' : 'present'
+        return snapshot === undefined ? 'absent' : classifyPresent(dshSessionId)
       } catch {
         return 'unknown'
       }
@@ -107,10 +130,10 @@ export interface NativeOwnerRef {
   kind: NativeSessionOwnerView['kind']
   state: NativeSessionOwnerView['state']
   dshSessionId?: string
-  hostSession?: 'present' | 'absent' | 'unknown'
+  hostSession?: 'present' | 'archived' | 'absent' | 'unknown'
 }
 
-export type NativeDeleteBlock = 'session_in_use' | 'owner_present' | 'owner_unverified'
+export type NativeDeleteBlock = 'session_in_use' | 'owner_present' | 'owner_archived' | 'owner_unverified'
 
 export interface NativeOwnership {
   /** Representative local reference for the UI badge (most conservative one). */
@@ -118,13 +141,15 @@ export interface NativeOwnership {
   deletable: boolean
   deleteBlockReason?: NativeDeleteBlock
   /** Why the delete is refused, for the error message the host composes. */
-  detail?: 'live' | 'resident_advisor' | 'advisor_binding' | 'owner_present' | 'owner_unverified'
+  detail?: 'live' | 'resident_advisor' | 'advisor_binding' | 'owner_present' | 'owner_archived' | 'owner_unverified'
   /** DSH conversations whose host record is confirmed gone (orphan cleanup set). */
   goneDshSessionIds: string[]
+  /** DSH conversations confirmed archived (explicit unlink-and-delete set). */
+  archivedDshSessionIds: string[]
 }
 
 const OWNER_KIND_ORDER: Record<NativeSessionOwnerView['kind'], number> = { advisor: 0, child: 1, chat: 2, ephemeral: 3 }
-const HOST_SESSION_ORDER = { present: 0, unknown: 1, absent: 2 } as const
+const HOST_SESSION_ORDER = { present: 0, unknown: 1, archived: 2, absent: 3 } as const
 
 function ownerViewOf(ref: NativeOwnerRef): NativeSessionOwnerView {
   const hostSession = ref.state === 'parked' && (ref.kind === 'chat' || ref.kind === 'child') ? ref.hostSession : undefined
@@ -135,19 +160,25 @@ function ownerViewOf(ref: NativeOwnerRef): NativeSessionOwnerView {
  * Fold every local reference + the persisted advisor verdict into one delete
  * verdict, most-conservative-wins (see the plan's ownership matrix):
  * live / resident advisor / persisted advisor binding -> `session_in_use`;
- * a parked chat/child whose DSH conversation still exists -> `owner_present`;
+ * a parked chat/child whose unarchived DSH conversation still exists -> `owner_present`;
  * any unknown existence or unreadable advisor cache -> `owner_unverified`;
- * only all-parked-absent (or no references at all) is deletable.
+ * parked chat/child refs whose DSH conversations are all archived -> `owner_archived`
+ * (refused unless the caller opts in with `allowArchived: true`);
+ * only all-parked-absent (or no references at all) is unconditionally deletable.
  */
 export function describeNativeOwnership(
   refs: readonly NativeOwnerRef[],
   advisor: 'owned' | 'none' | 'unverified',
 ): NativeOwnership {
   const gone = new Set<string>()
+  const archived = new Set<string>()
   for (const ref of refs) {
-    if (ref.state === 'parked' && ref.hostSession === 'absent' && ref.dshSessionId !== undefined) gone.add(ref.dshSessionId)
+    if (ref.state !== 'parked' || ref.dshSessionId === undefined) continue
+    if (ref.hostSession === 'absent') gone.add(ref.dshSessionId)
+    else if (ref.hostSession === 'archived') archived.add(ref.dshSessionId)
   }
   const goneDshSessionIds = [...gone]
+  const archivedDshSessionIds = [...archived]
   const ordered = [...refs].sort((a, b) => {
     const byState = (a.state === 'live' ? 0 : 1) - (b.state === 'live' ? 0 : 1)
     if (byState !== 0) return byState
@@ -162,6 +193,7 @@ export function describeNativeOwnership(
     deleteBlockReason,
     detail,
     goneDshSessionIds,
+    archivedDshSessionIds,
   })
   if (ordered.some(ref => ref.state === 'live')) return blocked('session_in_use', 'live')
   if (ordered.some(ref => ref.kind === 'advisor')) return blocked('session_in_use', 'resident_advisor')
@@ -170,7 +202,8 @@ export function describeNativeOwnership(
   if (advisor === 'unverified' || ordered.some(ref => ref.hostSession === 'unknown')) {
     return blocked('owner_unverified', 'owner_unverified')
   }
-  return { ...(owner === undefined ? {} : { owner }), deletable: true, goneDshSessionIds }
+  if (ordered.some(ref => ref.hostSession === 'archived')) return blocked('owner_archived', 'owner_archived')
+  return { ...(owner === undefined ? {} : { owner }), deletable: true, goneDshSessionIds, archivedDshSessionIds }
 }
 
 /**
@@ -367,7 +400,13 @@ export class SessionAdminService {
     if (ownership.detail === 'owner_present') {
       return new AcpError(
         'session_in_use',
-        `acp: native session "${sessionId}" is referenced by a released NTR conversation whose DSH conversation still exists; delete that DSH conversation first`,
+        `acp: native session "${sessionId}" is referenced by a released NTR conversation whose DSH conversation still exists; archive that DSH conversation first`,
+      )
+    }
+    if (ownership.detail === 'owner_archived') {
+      return new AcpError(
+        'session_in_use',
+        `acp: native session "${sessionId}" is referenced by an archived NTR conversation; confirm unlink and delete with allowArchived=true`,
       )
     }
     if (ownership.detail === 'advisor_binding') {
@@ -518,8 +557,8 @@ export class SessionAdminService {
     })
   }
 
-  /** `agent/session-delete`: capability + ownership checks, ACP wire or local fallback, orphan cleanup. */
-  async delete(agentId: string, sessionId: string): Promise<AgentSessionDeleteResult> {
+  /** `agent/session-delete`: capability + ownership checks, ACP wire or local fallback, orphan/archived cleanup. */
+  async delete(agentId: string, sessionId: string, options?: { allowArchived?: boolean }): Promise<AgentSessionDeleteResult> {
     if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > SESSION_ADMIN_ID_MAX) {
       throw new AcpError('bad_payload', 'acp: sessionId must be a non-empty string within bounds')
     }
@@ -536,7 +575,8 @@ export class SessionAdminService {
       const probe = this.host.beginDshSessionExistenceCheck()
       const refs = await this.resolveRefs(this.collectRefs(agentId).get(sessionId) ?? [], probe)
       const ownership = describeNativeOwnership(refs, this.host.advisorOwnership(agentId, sessionId))
-      if (!ownership.deletable) throw this.ownershipError(sessionId, ownership)
+      const canDeleteArchived = options?.allowArchived === true && ownership.deleteBlockReason === 'owner_archived'
+      if (!ownership.deletable && !canDeleteArchived) throw this.ownershipError(sessionId, ownership)
       if (deleteSource === 'acp') {
         const bridge = this.host.probeBridge(agentId)
         try {
@@ -560,11 +600,14 @@ export class SessionAdminService {
         }
       }
       let cleanedOrphan = false
+      let unlinkedArchived = false
       const failures: string[] = []
-      if (ownership.goneDshSessionIds.length > 0) {
+      const pruneIds = [...ownership.goneDshSessionIds, ...ownership.archivedDshSessionIds]
+      if (pruneIds.length > 0) {
         try {
-          this.host.pruneOrphanRecords(agentId, sessionId, new Set(ownership.goneDshSessionIds))
-          cleanedOrphan = true
+          this.host.pruneOrphanRecords(agentId, sessionId, new Set(pruneIds))
+          cleanedOrphan = ownership.goneDshSessionIds.length > 0
+          unlinkedArchived = ownership.archivedDshSessionIds.length > 0
         } catch (error) {
           failures.push(`orphan records: ${describeError(error)}`)
         }
@@ -576,6 +619,7 @@ export class SessionAdminService {
       }
       if (failures.length > 0) {
         cleanedOrphan = false
+        unlinkedArchived = false
         this.host.hub.broadcast({
           type: 'agent/notice',
           agentId,
@@ -584,7 +628,11 @@ export class SessionAdminService {
           text: `acp: deleted native session "${sessionId}" but local cleanup failed (${failures.join('; ')})`,
         })
       }
-      return { deleted: true, cleanedOrphan }
+      return {
+        deleted: true,
+        cleanedOrphan,
+        ...(unlinkedArchived ? { unlinkedArchived: true } : {}),
+      }
     })
   }
 }

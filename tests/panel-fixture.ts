@@ -172,7 +172,7 @@ export interface PanelFixtureOptions {
   sessionList?: (payload: { agentId: string; cwd?: string; cursor?: string }) =>
     AgentSessionListResult | { error: { code: string; message: string } } | Promise<AgentSessionListResult | { error: { code: string; message: string } }>
   /** `agent/session-delete` answer; absent = a successful delete. `{ error }` simulates a refused delete. */
-  sessionDelete?: (payload: { agentId: string; sessionId: string }) =>
+  sessionDelete?: (payload: { agentId: string; sessionId: string; allowArchived?: boolean }) =>
     AgentSessionDeleteResult | { error: { code: string; message: string } } | Promise<AgentSessionDeleteResult | { error: { code: string; message: string } }>
 }
 
@@ -791,7 +791,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           return ok({ agentId: request.agentId, cwd: request.cwd ?? WORKSPACE, sessions: [], canList: true, canDelete: true })
         }
         case 'agent/session-delete': {
-          const request = payload as { agentId: string; sessionId: string }
+          const request = payload as { agentId: string; sessionId: string; allowArchived?: boolean }
           if (options.sessionDelete !== undefined) {
             const answer = await options.sessionDelete(request)
             return 'error' in answer ? { ok: false, error: answer.error } : ok(answer)
