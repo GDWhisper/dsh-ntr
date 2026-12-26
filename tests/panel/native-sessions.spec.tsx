@@ -184,24 +184,80 @@ describe('NativeSessionsPage', () => {
     await waitFor(() => expect(payloads(fixture, 'agent/session-list')).toEqual([{ agentId: 'pi', cwd: '/work' }]))
     expect(screen.getByText('Live one')).toBeDefined()
     expect(screen.getByText('s-live')).toBeDefined()
-    expect(screen.getByText('2026-01-02T00:00:00Z')).toBeDefined()
-    expect(within(screen.getByText('Live one').closest('li')!).getByText('/work')).toBeDefined()
+    // Raw ISO timestamp is preserved in the title tooltip while local formatted time is shown.
+    expect(screen.getByTitle('2026-01-02T00:00:00Z')).toBeDefined()
+    // Matching cwd is omitted from row metadata to avoid repeating the toolbar filter.
+    expect(within(screen.getByText('Live one').closest('li')!).queryByText('/work')).toBeNull()
     expect(screen.getByText('正在使用')).toBeDefined()
     expect(screen.getByText('可清理残留')).toBeDefined()
     expect(screen.getByText('已被已释放对话引用')).toBeDefined()
 
-    // A non-deletable row's button is disabled; the reason lives in hover text only.
+    // A non-deletable row's button is disabled AND the reason is shown inline for touch/keyboard users.
     const liveRow = screen.getByText('Live one').closest('li')!
     const liveDelete = byRole('button', '删除', liveRow) as HTMLButtonElement
     expect(liveDelete.disabled).toBe(true)
     expect(liveDelete.title).toContain('仍被 NTR 对话使用')
-    // No inline reason text; hover carries it.
-    expect(within(liveRow).queryByText('仍被 NTR 对话使用')).toBeNull()
-    expect(liveDelete.getAttribute('aria-describedby')).toBeNull()
+    expect(within(liveRow).getByText('仍被 NTR 对话使用')).toBeDefined()
     const presentRow = screen.getByText('Present one').closest('li')!
     const presentDelete = byRole('button', '删除', presentRow) as HTMLButtonElement
     expect(presentDelete.disabled).toBe(true)
     expect(presentDelete.title).toContain('对应 DSH 对话仍存在')
+    expect(within(presentRow).getByText(/对应 DSH 对话仍存在/)).toBeDefined()
+  })
+
+  it('filters listed rows by status chips and search query, and shows only differing row cwds', async () => {
+    await mountPanel({
+      sessionCaps: caps(),
+      sessionList: () => page([
+        row('s-free', { title: 'Clean me', cwd: '/work', deletable: true }),
+        row('s-arch', {
+          title: 'Old archive',
+          cwd: '/other',
+          deletable: false,
+          deleteBlockReason: 'owner_archived',
+          owner: { kind: 'chat', state: 'parked', hostSession: 'archived' },
+        }),
+        row('s-live', {
+          title: 'Running chat',
+          cwd: '\\work',
+          deletable: false,
+          deleteBlockReason: 'session_in_use',
+          owner: { kind: 'chat', state: 'live' },
+        }),
+      ]),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Clean me')).toBeDefined())
+    // Differing cwd is shown; slash-equivalent cwd is hidden.
+    expect(within(screen.getByText('Old archive').closest('li')!).getByText('/other')).toBeDefined()
+    expect(within(screen.getByText('Running chat').closest('li')!).queryByText('\\work')).toBeNull()
+
+    await click(byRole('button', '可清理 1'))
+    expect(screen.getByText('Clean me')).toBeDefined()
+    expect(screen.queryByText('Old archive')).toBeNull()
+    expect(screen.queryByText('Running chat')).toBeNull()
+    expect(screen.getByText('显示 1 / 3 条')).toBeDefined()
+
+    await click(byRole('button', '全部 3'))
+    fireEvent.change(byRole('searchbox', '筛选会话'), { target: { value: 'missing-xyz' } })
+    expect(screen.getByText('没有匹配的会话。')).toBeDefined()
+    await click(byRole('button', '清除筛选'))
+    expect(screen.getByText('Running chat')).toBeDefined()
+  })
+
+  it('classifies deletable rows as blocked when canDelete is false and references the current button label after cwd change', async () => {
+    await mountPanel({
+      sessionCaps: caps({ canDelete: false }),
+      sessionList: () => page([row('s-a', { deletable: true })], { canDelete: false }),
+    })
+    await openSessionsTab()
+    fireEvent.change(textbox('工作目录'), { target: { value: '/draft' } })
+    expect(screen.getByText(/点击「列出会话」/)).toBeDefined()
+    await click(byRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Title s-a')).toBeDefined())
+    expect(queryByRole('button', /可清理/)).toBeNull()
+    expect(byRole('button', '占用中 1')).toBeDefined()
   })
 
   it('greyed-out deletes with a hover reason when the list says canDelete is false', async () => {

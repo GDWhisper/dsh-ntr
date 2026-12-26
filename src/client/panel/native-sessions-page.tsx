@@ -39,8 +39,8 @@ export function NativeSessionsPage({
           <h3 className="dwa-section-title">{acp.label('会话管理', 'Session management')}</h3>
           <p className="dwa-section-copy">
             {acp.label(
-              '管理各智能体保存的会话；删除不会影响 DSH 对话。',
-              'Manage sessions saved by each agent; deleting them does not affect DSH conversations.',
+              '查看并清理各智能体保存在本地的会话；活跃对话受保护，已归档对话可解绑后删除。',
+              'Inspect and clean up sessions saved by each agent; active conversations stay protected, and archived ones can be unlinked and deleted.',
             )}
           </p>
         </div>
@@ -61,37 +61,27 @@ export function NativeSessionsPage({
         </div>
       )}
       {selectedAgent !== undefined && (
-        <div className="dwa-group-stack">
-          <div className="dwa-preferences">
-            <div className="dwa-preference-row">
-              <div>
-                <div className="dwa-preference-label">{acp.label('智能体', 'Agent')}</div>
-                <div className="dwa-preference-copy">
-                  {acp.label('选择要查看和管理原生会话的智能体。', 'Choose which agent’s native sessions to inspect and manage.')}
-                </div>
-              </div>
-              <select
-                className="dwa-select"
-                aria-label={acp.label('选择智能体', 'Select agent')}
-                value={selectedAgent.id}
-                onChange={event => setSelectedId(event.target.value)}
-              >
-                {agents.map(agent => (
-                  <option key={agent.id} value={agent.id}>{agent.name}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          {/* Keyed by agent id so switching resets local cwd draft / confirm state immediately. */}
-          <NativeSessionsBlock
-            key={selectedAgent.id}
-            acp={acp}
-            agentId={selectedAgent.id}
-            agentName={selectedAgent.name}
-            active={active}
-            showHeading={false}
-          />
-        </div>
+        /* Keyed by agent id so switching resets local cwd draft / filters / confirm state immediately. */
+        <NativeSessionsBlock
+          key={selectedAgent.id}
+          acp={acp}
+          agentId={selectedAgent.id}
+          agentName={selectedAgent.name}
+          active={active}
+          showHeading={false}
+          agentSelector={(
+            <select
+              className="dwa-select dwa-ns-agent-select"
+              aria-label={acp.label('选择智能体', 'Select agent')}
+              value={selectedAgent.id}
+              onChange={event => setSelectedId(event.target.value)}
+            >
+              {agents.map(agent => (
+                <option key={agent.id} value={agent.id}>{agent.name}</option>
+              ))}
+            </select>
+          )}
+        />
       )}
     </section>
   )

@@ -1,7 +1,7 @@
 /**
- * The 「原生会话」 management block: list / page / delete an ACP agent's OWN
+ * The 「会话管理」 block: list / filter / page / delete an ACP agent's OWN
  * saved sessions (ACP `session/list` / `session/delete`), hosted inside the
- * top-level 「原生会话」 settings tab (`native-sessions-page.tsx`).
+ * top-level 「会话管理」 settings tab (`native-sessions-page.tsx`).
  *
  * All data comes from `UiState.agentSessions` (owned by `NativeSessionsService`);
  * this component only renders it and forwards the user's gestures. Entering the
@@ -12,10 +12,20 @@
  * Every visible string goes through `acp.label(zh, en)`; colours come from the
  * shared `dwa-*` classes (host alias tokens only, no hardcoded values).
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AcpStore } from '../store.ts'
 import type { NativeSessionDeleteSource, NativeSessionItemView, NativeSessionOwnerView } from '../../protocol.ts'
+import { copyTextToClipboard } from '../clipboard.ts'
 import { useUi } from './shared.ts'
+import {
+  countSessionBuckets,
+  filterNativeSessions,
+  formatSessionUpdatedAt,
+  normalizeDisplayPath,
+  sameSessionCwd,
+  shortSessionId,
+  type NativeSessionFilter,
+} from './native-sessions-helpers.ts'
 
 /** Ownership badge for one listed row (undefined = no local reference). */
 function ownerBadge(owner: NativeSessionOwnerView | undefined, acp: AcpStore): { text: string; className: string } | undefined {
@@ -40,8 +50,8 @@ function isArchivedDelete(item: NativeSessionItemView, canDelete: boolean): bool
   return canDelete && !item.deletable && item.deleteBlockReason === 'owner_archived'
 }
 
-/** Why a row cannot be deleted (the disabled button's `title`). */
-function blockReasonTitle(item: NativeSessionItemView, acp: AcpStore, canDelete: boolean): string | undefined {
+/** Why a row cannot be deleted (shown inline on the row AND on the disabled button's `title`). */
+function blockReasonText(item: NativeSessionItemView, acp: AcpStore, canDelete: boolean): string | undefined {
   if (!canDelete) return acp.label('该 Agent 未声明 session/delete 能力', 'This agent does not advertise the session/delete capability')
   if (item.deletable || isArchivedDelete(item, canDelete)) return undefined
   switch (item.deleteBlockReason) {
@@ -82,12 +92,21 @@ function confirmCopy(item: NativeSessionItemView, source: NativeSessionDeleteSou
   ) + suffix
 }
 
+function ChevronDownIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 6l4 4 4-4" />
+    </svg>
+  )
+}
+
 export function NativeSessionsBlock({
   acp,
   agentId,
   agentName,
   active,
   showHeading = true,
+  agentSelector,
 }: {
   acp: AcpStore
   agentId: string
@@ -96,6 +115,8 @@ export function NativeSessionsBlock({
   active: boolean
   /** Whether to render the block's own heading and intro line. */
   showHeading?: boolean
+  /** Optional inline agent selector rendered at the start of the compact toolbar. */
+  agentSelector?: ReactNode
 }) {
   const ui = useUi(acp)
   const entry = ui.agentSessions[agentId]
@@ -121,7 +142,20 @@ export function NativeSessionsBlock({
   const [cleared, setCleared] = useState(false)
   /** The row whose inline confirmation bar is open. */
   const [confirming, setConfirming] = useState<string | undefined>(undefined)
+  /** Client-side triage filter and title/id search over loaded rows. */
+  const [filter, setFilter] = useState<NativeSessionFilter>('all')
+  const [searchQuery, setSearchQuery] = useState('')
+  /** Brief copy feedback per session id (`copied` or `denied`). */
+  const [copyState, setCopyState] = useState<{ id: string; outcome: 'copied' | 'denied' } | undefined>(undefined)
+  const mountedRef = useRef(true)
+  const agentIdRef = useRef(agentId)
+  agentIdRef.current = agentId
   const cwd = cwdDraft ?? cwdFromState
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   // Every entry into the tab refreshes the memory-only capability read (never spawns).
   useEffect(() => {
@@ -132,36 +166,69 @@ export function NativeSessionsBlock({
     setCwdDraft(undefined)
     setCleared(false)
     setConfirming(undefined)
+    setFilter('all')
+    setSearchQuery('')
+    setCopyState(undefined)
   }, [agentId])
 
   useEffect(() => {
     if (!active || confirming === undefined) return
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
-      // The request is on air: the confirmation stays put (its buttons are
-      // disabled too), so Escape cannot hide an in-flight delete.
+      // Consume Escape in capture phase so the host Settings dialog stays open
+      // instead of closing behind the confirmation bar (or during an in-flight delete).
+      event.preventDefault()
+      event.stopPropagation()
       if (deletingSessionId === confirming) return
       setConfirming(undefined)
     }
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('keydown', onKey) }
+    document.addEventListener('keydown', onKey, true)
+    return () => { document.removeEventListener('keydown', onKey, true) }
   }, [active, confirming, deletingSessionId])
 
-  // A row that disappeared (deleted / agent reset) closes its confirmation bar.
+  const counts = countSessionBuckets(items, canDelete)
+  const filteredItems = filterNativeSessions(items, filter, searchQuery, canDelete)
+
+  // A row that disappeared (deleted / agent reset / filtered away) closes its
+  // confirmation bar unless its own delete is currently in flight.
   useEffect(() => {
-    if (confirming !== undefined && !items.some(item => item.sessionId === confirming)) setConfirming(undefined)
-  }, [confirming, items])
+    if (confirming === undefined || deletingSessionId === confirming) return
+    if (!filteredItems.some(item => item.sessionId === confirming)) setConfirming(undefined)
+  }, [confirming, deletingSessionId, filteredItems])
+
+  useEffect(() => {
+    if (copyState === undefined) return
+    const timer = setTimeout(() => { setCopyState(undefined) }, 1600)
+    return () => { clearTimeout(timer) }
+  }, [copyState])
+
+  // If the last row in the active bucket was removed, return to `all` instead of showing a fake empty state.
+  useEffect(() => {
+    if (filter !== 'all' && counts[filter] === 0) setFilter('all')
+  }, [filter, counts.deletable, counts.archived, counts.blocked])
 
   const changeCwd = (value: string): void => {
+    if (deletingSessionId !== undefined) return
     setCwdDraft(value)
     setCleared(true)
     setConfirming(undefined)
+    setFilter('all')
+    setSearchQuery('')
   }
 
   const runList = (): void => {
+    if (deletingSessionId !== undefined) return
     setCleared(false)
     setConfirming(undefined)
     void acp.listAgentSessions(agentId, { cwd, reset: true })
+  }
+
+  const copyId = (sessionId: string): void => {
+    const ownerAgentId = agentId
+    void copyTextToClipboard(sessionId).then(outcome => {
+      if (!mountedRef.current || agentIdRef.current !== ownerAgentId) return
+      setCopyState({ id: sessionId, outcome: outcome === 'copied' ? 'copied' : 'denied' })
+    })
   }
 
   const listSource = caps?.listSource
@@ -170,6 +237,17 @@ export function NativeSessionsBlock({
     ? acp.label('读取并列出', 'Read and list')
     : loaded ? acp.label('刷新', 'Refresh') : acp.label('列出会话', 'List sessions')
   const showList = !cleared
+  const hasCandidates = (caps?.cwds.length ?? 0) > 0
+  const deleting = deletingSessionId !== undefined
+  const filterTabs: Array<{ id: NativeSessionFilter; label: string; count: number }> = [
+    { id: 'all', label: acp.label('全部', 'All'), count: counts.all },
+    { id: 'deletable', label: acp.label('可清理', 'Deletable'), count: counts.deletable },
+    { id: 'archived', label: acp.label('已归档', 'Archived'), count: counts.archived },
+    { id: 'blocked', label: acp.label('占用中', 'In use / blocked'), count: counts.blocked },
+  ]
+  const visibleFilterTabs = filterTabs.filter(tab => tab.id === 'all' || tab.count > 0 || filter === tab.id)
+  const listActionClass = !loaded && !cleared ? 'dwa-btn dwa-btn-primary' : 'dwa-btn'
+  const hasUnsupportedState = supported === false || (known && !canList)
 
   // First mount happens on the tab's first entry (the parent gates it with
   // `sessionsEntered`), so there is no hidden-state early return here: once
@@ -179,39 +257,59 @@ export function NativeSessionsBlock({
       {showHeading && (
         <>
           <h3 className="dwa-subsection-title">{acp.label('原生会话', 'Native sessions')}</h3>
-          <p className="dwa-hint">{acp.label('管理该 Agent 保存的会话；删除不会影响 DSH 对话。', 'Manage sessions saved by this agent; deleting them does not affect DSH conversations.')}</p>
+          <p className="dwa-hint">{acp.label('查看并清理该 Agent 保存在本地的会话；活跃对话受保护，已归档对话可解绑后删除。', 'Inspect and clean up sessions saved by this agent; active conversations stay protected, and archived ones can be unlinked and deleted.')}</p>
         </>
       )}
-      {supported === false ? (
-        <p className="dwa-hint" role="status">{acp.label('当前宿主版本不支持原生会话管理。', 'This host version does not support native session management.')}</p>
-      ) : known && !canList ? (
-        <p className="dwa-hint" role="status">{acp.label('该 Agent 未声明 session/list 能力。', 'This agent does not advertise the session/list capability.')}</p>
+      {hasUnsupportedState ? (
+        <>
+          {agentSelector !== undefined && (
+            <div className="dwa-native-sessions-toolbar">
+              {agentSelector}
+            </div>
+          )}
+          {supported === false ? (
+            <p className="dwa-hint" role="status">{acp.label('当前宿主版本不支持原生会话管理。', 'This host version does not support native session management.')}</p>
+          ) : (
+            <p className="dwa-hint" role="status">{acp.label('该 Agent 未声明 session/list 能力。', 'This agent does not advertise the session/list capability.')}</p>
+          )}
+        </>
       ) : (
         <>
           <div className="dwa-native-sessions-toolbar">
-            <input
-              type="text"
-              className="dwa-input dwa-input-mono"
-              aria-label={acp.label('工作目录', 'Working directory')}
-              value={cwd}
-              onChange={event => { changeCwd(event.target.value) }}
-            />
-            <select
-              className="dwa-select"
-              aria-label={acp.label('候选工作目录', 'Candidate working directories')}
-              value={caps?.cwds.includes(cwd) === true ? cwd : ''}
-              onChange={event => { if (event.target.value !== '') changeCwd(event.target.value) }}
-            >
-              <option value="">{acp.label('选择候选目录…', 'Pick a candidate directory…')}</option>
-              {(caps?.cwds ?? []).map(candidate => (
-                <option key={candidate} value={candidate}>{candidate}</option>
-              ))}
-            </select>
+            {agentSelector}
+            <div className="dwa-ns-dir-combo">
+              <input
+                type="text"
+                className="dwa-input dwa-input-mono dwa-ns-dir-input"
+                aria-label={acp.label('工作目录', 'Working directory')}
+                placeholder={acp.label('输入工作目录路径…', 'Enter working directory…')}
+                disabled={deleting}
+                value={cwd}
+                onChange={event => { changeCwd(event.target.value) }}
+              />
+              {hasCandidates && (
+                <div className="dwa-ns-dir-picker-wrap" title={acp.label('选择候选工作目录', 'Pick a candidate working directory')}>
+                  <span className="dwa-ns-dir-picker-icon" aria-hidden="true"><ChevronDownIcon /></span>
+                  <select
+                    className="dwa-ns-dir-picker"
+                    aria-label={acp.label('候选工作目录', 'Candidate working directories')}
+                    disabled={deleting}
+                    value={caps?.cwds.includes(cwd) === true ? cwd : ''}
+                    onChange={event => { if (event.target.value !== '') changeCwd(event.target.value) }}
+                  >
+                    <option value="">{acp.label('选择候选目录…', 'Pick a candidate directory…')}</option>
+                    {(caps?.cwds ?? []).map(candidate => (
+                      <option key={candidate} value={candidate}>{candidate}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
             <button
               type="button"
-              className="dwa-btn"
+              className={listActionClass}
               aria-busy={loading || undefined}
-              disabled={loading}
+              disabled={loading || deleting}
               onClick={runList}
             >
               {buttonLabel}
@@ -220,87 +318,196 @@ export function NativeSessionsBlock({
           {showList && error !== undefined && <p className="dwa-error" role="alert">{error}</p>}
           {showList && deleteError !== undefined && <p className="dwa-error" role="alert">{deleteError}</p>}
           {showList && notice !== undefined && <p className="dwa-hint" role="status">{notice}</p>}
-          {showList && loading && <p className="dwa-hint" role="status">{acp.label('正在读取会话…', 'Loading sessions…')}</p>}
+          {!showList && (
+            <div className="dwa-ns-empty" role="status">
+              <p className="dwa-hint">
+                {acp.label(
+                  `工作目录已更改，点击「${buttonLabel}」查看该目录的会话。`,
+                  `Working directory changed. Click "${buttonLabel}" to load sessions for this directory.`,
+                )}
+              </p>
+            </div>
+          )}
+          {showList && !loading && !loaded && error === undefined && (
+            <div className="dwa-ns-empty" role="status">
+              <p className="dwa-ns-empty-title">
+                {acp.label(`点击「${buttonLabel}」读取会话`, `Click "${buttonLabel}" to load sessions`)}
+              </p>
+              <p className="dwa-hint">
+                {acp.label(
+                  '为避免自动启动智能体进程，这里仅在你点击后读取当前目录的会话记录。',
+                  'To avoid starting agent processes automatically, sessions in this directory are loaded only when requested.',
+                )}
+              </p>
+            </div>
+          )}
+          {showList && loading && <p className="dwa-hint dwa-ns-status" role="status">{acp.label('正在读取会话…', 'Loading sessions…')}</p>}
           {showList && !loading && loaded && items.length === 0 && (
-            <p className="dwa-hint" role="status">{acp.label('该工作目录下没有原生会话。', 'No native sessions in this working directory.')}</p>
+            <div className="dwa-ns-empty" role="status">
+              <p className="dwa-hint">{acp.label('该工作目录下没有原生会话。', 'No native sessions in this working directory.')}</p>
+            </div>
           )}
           {showList && items.length > 0 && (
-            <ul className="dwa-native-sessions-list" aria-label={acp.label('原生会话列表', 'Native sessions list')}>
-              {items.map(item => {
-                const badge = ownerBadge(item.owner, acp)
-                const archivedAction = isArchivedDelete(item, canDelete)
-                const reason = blockReasonTitle(item, acp, canDelete)
-                const isConfirming = confirming === item.sessionId
-                const busy = deletingSessionId === item.sessionId
-                return (
-                  <li key={item.sessionId} className="dwa-card dwa-native-session-row">
-                    <div className="dwa-native-session-head">
-                      <strong className="dwa-native-session-title">{item.title ?? item.sessionId}</strong>
-                      {badge !== undefined && <span className={badge.className}>{badge.text}</span>}
-                    </div>
-                    <div className="dwa-hint dwa-mono">{item.sessionId}</div>
-                    <div className="dwa-hint">{item.cwd}</div>
-                    {item.updatedAt !== undefined && <div className="dwa-hint">{item.updatedAt}</div>}
-                    {!isConfirming && (
-                      <div className="dwa-native-session-actions">
-                        <span
-                          className={reason === undefined ? 'dwa-native-session-delete' : 'dwa-native-session-delete is-disabled'}
-                          title={reason}
-                        >
-                          <button
-                            type="button"
-                            className="dwa-btn dwa-btn-danger"
-                            disabled={reason !== undefined}
-                            title={reason}
-                            onClick={() => setConfirming(item.sessionId)}
-                          >
-                            {archivedAction ? acp.label('解绑并删除', 'Unlink & delete') : acp.label('删除', 'Delete')}
-                          </button>
-                        </span>
-                      </div>
-                    )}
-                    {isConfirming && (
-                      <div className="dwa-native-session-confirm" role="group" aria-label={acp.label('确认删除原生会话', 'Confirm native session delete')}>
-                        <p className="dwa-hint">{confirmCopy(item, deleteSource, acp)}</p>
-                        <div className="dwa-native-session-actions">
-                          <button
-                            type="button"
-                            className="dwa-btn dwa-btn-danger"
-                            aria-busy={busy || undefined}
-                            disabled={busy}
-                            onClick={() => {
-                              void acp.deleteAgentSession(
-                                agentId,
-                                item.sessionId,
-                                archivedAction ? { allowArchived: true } : undefined,
-                              )
-                            }}
-                          >
-                            {archivedAction ? acp.label('确认解绑并删除', 'Confirm unlink & delete') : acp.label('确认删除', 'Confirm delete')}
-                          </button>
-                          <button type="button" className="dwa-btn" disabled={busy} onClick={() => setConfirming(undefined)}>
-                            {acp.label('取消', 'Cancel')}
-                          </button>
+            <>
+              <div className="dwa-ns-triage">
+                <div className="dwa-ns-filters" role="group" aria-label={acp.label('按状态筛选', 'Filter by status')}>
+                  {visibleFilterTabs.map(tab => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={filter === tab.id ? 'dwa-chip is-active' : 'dwa-chip'}
+                      aria-pressed={filter === tab.id}
+                      onClick={() => { setFilter(tab.id) }}
+                    >
+                      {`${tab.label} ${tab.count}`}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="search"
+                  className="dwa-input dwa-ns-search"
+                  aria-label={acp.label('筛选会话', 'Filter sessions')}
+                  placeholder={acp.label('按标题或 ID 筛选…', 'Filter by title or ID…')}
+                  value={searchQuery}
+                  onChange={event => { setSearchQuery(event.target.value) }}
+                />
+              </div>
+              {filteredItems.length === 0 ? (
+                <div className="dwa-ns-empty">
+                  <p className="dwa-hint" role="status">{acp.label('没有匹配的会话。', 'No matching sessions.')}</p>
+                  <button
+                    type="button"
+                    className="dwa-btn dwa-btn-quiet"
+                    onClick={() => { setFilter('all'); setSearchQuery('') }}
+                  >
+                    {acp.label('清除筛选', 'Clear filters')}
+                  </button>
+                </div>
+              ) : (
+                <ul className="dwa-agent-list dwa-native-sessions-list" aria-label={acp.label('原生会话列表', 'Native sessions list')}>
+                  {filteredItems.map(item => {
+                    const badge = ownerBadge(item.owner, acp)
+                    const archivedAction = isArchivedDelete(item, canDelete)
+                    const reason = blockReasonText(item, acp, canDelete)
+                    const isConfirming = confirming === item.sessionId
+                    const busy = deletingSessionId === item.sessionId
+                    const showCwd = !sameSessionCwd(item.cwd, cwd)
+                    const shortId = shortSessionId(item.sessionId)
+                    const rowCopyOutcome = copyState?.id === item.sessionId ? copyState.outcome : undefined
+                    const copyText = rowCopyOutcome === 'copied'
+                      ? acp.label('已复制', 'Copied')
+                      : rowCopyOutcome === 'denied'
+                        ? acp.label('复制失败', 'Copy failed')
+                        : item.title === undefined
+                          ? acp.label('复制 ID', 'Copy ID')
+                          : shortId
+                    const copyLabel = rowCopyOutcome === 'copied'
+                      ? acp.label(`已复制会话 ID ${item.sessionId}`, `Copied session ID ${item.sessionId}`)
+                      : rowCopyOutcome === 'denied'
+                        ? acp.label(`复制会话 ID 失败 ${item.sessionId}`, `Failed to copy session ID ${item.sessionId}`)
+                        : acp.label(`复制会话 ID ${item.sessionId}`, `Copy session ID ${item.sessionId}`)
+                    const formattedTime = item.updatedAt === undefined
+                      ? undefined
+                      : formatSessionUpdatedAt(item.updatedAt, (zh, en) => acp.label(zh, en))
+                    return (
+                      <li key={item.sessionId} className="dwa-agent-card dwa-native-session-row">
+                        <div className="dwa-ns-row-main">
+                          <div className="dwa-ns-row-info">
+                            <div className="dwa-native-session-head">
+                              <strong className="dwa-native-session-title">{item.title ?? item.sessionId}</strong>
+                              {badge !== undefined && <span className={badge.className}>{badge.text}</span>}
+                            </div>
+                            <div className="dwa-ns-meta">
+                              {formattedTime !== undefined && (
+                                <span title={item.updatedAt}>{formattedTime}</span>
+                              )}
+                              <button
+                                type="button"
+                                className="dwa-ns-id-btn dwa-mono"
+                                title={rowCopyOutcome === 'denied' ? acp.label('浏览器拒绝了剪贴板访问', 'Clipboard access was denied') : item.sessionId}
+                                aria-label={copyLabel}
+                                onClick={() => { copyId(item.sessionId) }}
+                              >
+                                {copyText}
+                              </button>
+                              {showCwd && (
+                                <span className="dwa-mono dwa-ns-cwd" title={item.cwd}>{normalizeDisplayPath(item.cwd)}</span>
+                              )}
+                              {reason !== undefined && (
+                                <span className="dwa-ns-block-reason">{reason}</span>
+                              )}
+                            </div>
+                          </div>
+                          {!isConfirming && (
+                            <div className="dwa-ns-row-action">
+                              <span
+                                className={reason === undefined ? 'dwa-native-session-delete' : 'dwa-native-session-delete is-disabled'}
+                                title={reason}
+                              >
+                                <button
+                                  type="button"
+                                  className="dwa-btn dwa-btn-danger dwa-ns-action-btn"
+                                  disabled={reason !== undefined}
+                                  title={reason}
+                                  onClick={() => setConfirming(item.sessionId)}
+                                >
+                                  {archivedAction ? acp.label('解绑并删除', 'Unlink & delete') : acp.label('删除', 'Delete')}
+                                </button>
+                              </span>
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          {showList && nextCursor !== undefined && (
-            <div className="dwa-native-session-actions">
-              <button
-                type="button"
-                className="dwa-btn dwa-btn-secondary"
-                aria-busy={loadingMore || undefined}
-                disabled={loadingMore}
-                onClick={() => { void acp.listAgentSessions(agentId, { cwd }) }}
-              >
-                {acp.label('加载更多', 'Load more')}
-              </button>
-            </div>
+                        {isConfirming && (
+                          <div className="dwa-native-session-confirm" role="group" aria-label={acp.label('确认删除原生会话', 'Confirm native session delete')}>
+                            <p className="dwa-hint">{confirmCopy(item, deleteSource, acp)}</p>
+                            <div className="dwa-native-session-actions">
+                              <button
+                                type="button"
+                                className="dwa-btn dwa-btn-danger"
+                                aria-busy={busy || undefined}
+                                disabled={busy}
+                                onClick={() => {
+                                  void acp.deleteAgentSession(
+                                    agentId,
+                                    item.sessionId,
+                                    archivedAction ? { allowArchived: true } : undefined,
+                                  )
+                                }}
+                              >
+                                {archivedAction ? acp.label('确认解绑并删除', 'Confirm unlink & delete') : acp.label('确认删除', 'Confirm delete')}
+                              </button>
+                              <button type="button" className="dwa-btn" disabled={busy} onClick={() => setConfirming(undefined)}>
+                                {acp.label('取消', 'Cancel')}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              <div className="dwa-ns-footer">
+                <span className="dwa-hint">
+                  {filteredItems.length === items.length
+                    ? nextCursor !== undefined
+                      ? acp.label(`已加载 ${items.length} 条`, `Loaded ${items.length}`)
+                      : acp.label(`共 ${items.length} 条`, `${items.length} total`)
+                    : acp.label(`显示 ${filteredItems.length} / ${items.length} 条`, `Showing ${filteredItems.length} of ${items.length}`)}
+                </span>
+                {nextCursor !== undefined && (
+                  <button
+                    type="button"
+                    className="dwa-btn dwa-btn-secondary"
+                    aria-busy={loadingMore || undefined}
+                    disabled={loadingMore}
+                    onClick={() => { void acp.listAgentSessions(agentId, { cwd }) }}
+                  >
+                    {acp.label('加载更多', 'Load more')}
+                  </button>
+                )}
+              </div>
+            </>
           )}
         </>
       )}
