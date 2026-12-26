@@ -14,7 +14,7 @@ import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import { AcpStore, type RpcCall } from '../../src/client/store.ts'
 import type { AcpAgentDef, AcpDelegateSettings, AcpEvent, DelegateSetPayload } from '../../src/protocol.ts'
 import { createPanelFixture, type PanelRpcCall } from '../panel-fixture.ts'
-import { category, click, expandCard, mountPanel } from './harness.ts'
+import { category, click, expandCard, modelTrigger, mountPanel, openModelMenu } from './harness.ts'
 
 afterEach(cleanup)
 
@@ -351,9 +351,10 @@ describe('SubagentCard', () => {
     expect((screen.getByRole('combobox', { name: '默认子智能体' }) as HTMLSelectElement).value).toBe('')
     // The cards arrive folded; the axes are behind this agent's own head.
     await expandCard('codebuddy')
-    const model = screen.getByRole('combobox', { name: '模型 · CodeBuddy' }) as HTMLSelectElement
-    await waitFor(() => expect(Array.from(model.options).map(option => option.value)).toContain('claude-sonnet-4'))
-    fireEvent.change(model, { target: { value: 'claude-sonnet-4' } })
+    const model = modelTrigger('CodeBuddy')
+    await waitFor(() => expect(model.textContent).toContain('DeepSeek V3'))
+    const menu = await openModelMenu('CodeBuddy')
+    await click(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 4/ }))
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ agentDefaults: { codebuddy: { model: 'claude-sonnet-4' } } }]))
     expect(store.getSnapshot().delegate?.agentDefaults?.codebuddy).toEqual({ model: 'claude-sonnet-4' })
     expect(writes(calls, 'agent/save')).toEqual([])

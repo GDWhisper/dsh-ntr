@@ -362,8 +362,21 @@ export function defaultAgentSelect(): HTMLSelectElement {
 }
 
 /** One agent's axis dropdown, addressed by its aria-label. */
-export function axisSelect(axis: '模型' | '思考等级' | '权限', title: string): HTMLSelectElement {
+export function axisSelect(axis: '思考等级' | '权限', title: string): HTMLSelectElement {
   return screen.getByRole('combobox', { name: `${axis} · ${title}` }) as HTMLSelectElement
+}
+
+/** One agent's searchable model picker button, addressed by its aria-label prefix. */
+export function modelTrigger(title: string, prefix = '模型'): HTMLButtonElement {
+  const escaped = `${prefix} · ${title}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return screen.getByRole('button', { name: new RegExp(`^${escaped}(?:$|:)`) }) as HTMLButtonElement
+}
+
+/** Open the searchable model picker and return its portaled menu. */
+export async function openModelMenu(title: string, prefix = '模型'): Promise<HTMLElement> {
+  stubPopupGeometry()
+  await click(modelTrigger(title, prefix))
+  return await screen.findByRole('menu')
 }
 
 export function optionValues(select: HTMLSelectElement): string[] {

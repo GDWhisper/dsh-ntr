@@ -35,6 +35,7 @@ import type { AcpStore, UiState } from '../store.ts'
 import { PillSwitch } from '../skills-mcp-preference.tsx'
 import { AgentAvatar } from './agent-avatar.tsx'
 import { IdentityField } from './delegate-identity.tsx'
+import { SearchableSelect, type SearchableSelectOption } from './searchable-select.tsx'
 
 /** Warn foreground for a kept-but-stale / deleted option (constraint 34). */
 const WARN_FG = 'var(--dsw-alias-state-warn-primary, #b45309)'
@@ -375,6 +376,46 @@ function AxisSelect(props: {
       `${defaultLabel.text} 是智能体报告的当前值，但它自己的列表里没有这一项，所以没有说明可显示。`,
       `${defaultLabel.text} is what the agent reports as current, but the agent's own list does not include it, so no description is available.`,
     )
+  const defaultOptionLabel = defaultLabel === undefined ? acp.label('默认', 'Default') : defaultOptionText(acp, defaultLabel)
+  if (axis === 'model') {
+    const staleModelDetail = acp.label(
+      '目录中已无该模型，请重新选择或恢复默认。',
+      'This model is no longer in the catalog; pick another or reset to default.',
+    )
+    const modelOptions: SearchableSelectOption[] = [
+      { id: '', label: defaultOptionLabel },
+      ...(kept && value !== '' ? [{
+        id: value,
+        label: stale ? staleValueText(acp, value) : value,
+        ...(stale ? { detail: staleModelDetail } : {}),
+      }] : []),
+      ...(choices ?? []).map(choice => {
+        const desc = choice.description?.trim()
+        return {
+          id: choice.value,
+          label: choice.name === '' ? choice.value : choice.name,
+          ...(desc === undefined || desc === '' ? {} : { detail: desc, selectedDetail: desc }),
+        }
+      }),
+    ]
+    return (
+      <div className="dwa-field" title={unlistedHint}>
+        <div className="dwa-field-head">
+          <label className="dwa-field-label" htmlFor={selectId}>{axisName}</label>
+          {header !== undefined && <span className="dwa-field-tools">{header}</span>}
+        </div>
+        <SearchableSelect
+          acp={acp}
+          id={selectId}
+          label={`${axisName} · ${title}`}
+          value={value ?? ''}
+          options={modelOptions}
+          title={value === undefined || value === '' ? unlistedHint : undefined}
+          onPick={id => onChange(id === '' ? undefined : id)}
+        />
+      </div>
+    )
+  }
   return (
     <div className="dwa-field" title={unlistedHint}>
       <div className="dwa-field-head">
@@ -388,9 +429,7 @@ function AxisSelect(props: {
         value={value ?? ''}
         onChange={event => onChange(event.target.value === '' ? undefined : event.target.value)}
       >
-        <option value="">
-          {defaultLabel === undefined ? acp.label('默认', 'Default') : defaultOptionText(acp, defaultLabel)}
-        </option>
+        <option value="">{defaultOptionLabel}</option>
         {(choices ?? []).map(choice => (
           // The agent's own description rides along (consumption multipliers live
           // there) — the same fact the chat model menu shows as the row detail.

@@ -34,6 +34,8 @@ export interface SearchableSelectProps {
   label: string
   value: string
   options: readonly SearchableSelectOption[]
+  id?: string
+  title?: string
   disabled?: boolean
   onPick: (id: string) => void
 }
@@ -91,9 +93,10 @@ export function SearchableSelect(props: SearchableSelectProps): ReactNode {
     <>
       <button
         type="button"
+        id={props.id}
         className="dwa-select dwa-select-button"
         aria-label={shownText === '' ? label : `${label}: ${shownText}`}
-        title={shownText === '' ? undefined : shownText}
+        title={props.title ?? (shownText === '' ? undefined : shownText)}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled === true}

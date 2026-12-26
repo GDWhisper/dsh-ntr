@@ -21,7 +21,7 @@ import { ModelCatalogService, type CatalogHost } from '../../src/bridge/catalog-
 import { EventHub } from '../../src/impl.ts'
 import { delegateLabel, displayDelegateLabel as hostDisplayDelegateLabel } from '../../src/impl/delegate-label.ts'
 import type { AcpAgentCatalog, AcpCatalogOption, SubagentRecord } from '../../src/protocol.ts'
-import { axisSelect, category, click, DELEGATE_BASE, defaultAgentSelect, mountDefaults, mountPanel, optionValues, writes } from './harness.ts'
+import { axisSelect, category, click, DELEGATE_BASE, defaultAgentSelect, modelTrigger, mountDefaults, mountPanel, openModelMenu, optionValues, writes } from './harness.ts'
 
 afterEach(cleanup)
 
@@ -107,9 +107,14 @@ describe('SubagentDefaults — per-agent axes', () => {
   it('renders model/effort/mode selects from the memory-only catalog', async () => {
     const { calls } = await mountDefaults({ ...DELEGATE_BASE })
     await category('子智能体')
-    const model = axisSelect('模型', 'CodeBuddy')
-    await waitFor(() => expect(optionValues(model)).toContain('deepseek-v3'))
-    expect(optionValues(model)).toEqual(['', 'deepseek-v3', 'claude-sonnet-4'])
+    const model = modelTrigger('CodeBuddy')
+    await waitFor(() => expect(model.textContent).toContain('DeepSeek V3'))
+    const menu = await openModelMenu('CodeBuddy')
+    expect(within(menu).getByRole('menuitemradio', { name: /DeepSeek V3/ })).toBeDefined()
+    expect(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 4/ })).toBeDefined()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(model.getAttribute('aria-expanded')).toBe('false')
     // codebuddy's agent-level thought slot describes its current model.
     expect(optionValues(axisSelect('思考等级', 'CodeBuddy'))).toEqual(['', 'medium', 'high'])
     // No mode option published → only 默认.
@@ -139,21 +144,56 @@ describe('SubagentDefaults — per-agent axes', () => {
       },
     })
     await category('子智能体')
-    const model = axisSelect('模型', 'CodeBuddy')
-    await waitFor(() => expect(optionValues(model)).toContain('hy4-flash'))
-    expect(optionValues(model)).toEqual(['', 'hy4-flash', 'hy4-flash-pro', 'plain'])
-    expect(within(model).getByRole('option', { name: 'Hy4 flash · 消耗倍率 0.3x' })).toBeDefined()
-    expect(within(model).getByRole('option', { name: 'Hy4 flash · 消耗倍率 1x' })).toBeDefined()
+    const model = modelTrigger('CodeBuddy')
+    await waitFor(() => expect(model.textContent).toContain('Hy4 flash'))
+    const menu = await openModelMenu('CodeBuddy')
+    expect(within(menu).getByRole('menuitemradio', { name: /Hy4 flash.*消耗倍率 0\.3x/ })).toBeDefined()
+    expect(within(menu).getByRole('menuitemradio', { name: /Hy4 flash.*消耗倍率 1x/ })).toBeDefined()
     // No description → the bare name, no separator.
-    expect(within(model).getByRole('option', { name: 'Plain' })).toBeDefined()
+    expect(within(menu).getByRole('menuitemradio', { name: 'Plain' })).toBeDefined()
+  })
+
+  it('filters model options by name, description, or raw id in the searchable menu', async () => {
+    const { store, calls } = await mountDefaults({ ...DELEGATE_BASE }, {
+      catalogs: {
+        codebuddy: {
+          catalog: {
+            model: {
+              configId: 'model', name: 'Model', currentValue: 'hy4-flash',
+              choices: [
+                { value: 'hy4-flash', name: 'Hy4 flash', description: '消耗倍率 0.3x' },
+                { value: 'opencode/subq-savant-2.0-free', name: 'SubQ Savant', description: '免费额度' },
+              ],
+            },
+          },
+        },
+      },
+    })
+    await category('子智能体')
+    await waitFor(() => expect(modelTrigger('CodeBuddy').textContent).toContain('Hy4 flash'))
+    const menu = await openModelMenu('CodeBuddy')
+    const search = screen.getByRole('searchbox', { name: '搜索菜单项' })
+    fireEvent.change(search, { target: { value: '免费' } })
+    expect(within(menu).queryByRole('menuitemradio', { name: /Hy4 flash/ })).toBeNull()
+    expect(within(menu).getByRole('menuitemradio', { name: /SubQ Savant/ })).toBeDefined()
+    fireEvent.change(search, { target: { value: 'Hy4' } })
+    expect(within(menu).getByRole('menuitemradio', { name: /Hy4 flash/ })).toBeDefined()
+    fireEvent.change(search, { target: { value: 'no-such-model' } })
+    expect(within(menu).queryAllByRole('menuitemradio')).toEqual([])
+    expect(within(menu).getByText('没有匹配项')).toBeDefined()
+    fireEvent.change(search, { target: { value: 'subq-savant-2.0' } })
+    await click(within(menu).getByRole('menuitemradio', { name: /SubQ Savant/ }))
+    await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ agentDefaults: { codebuddy: { model: 'opencode/subq-savant-2.0-free' } } }]))
+    expect(store.getSnapshot().delegate?.agentDefaults?.codebuddy).toEqual({ model: 'opencode/subq-savant-2.0-free' })
+    expect(modelTrigger('CodeBuddy').textContent).toContain('SubQ Savant · 免费额度')
   })
 
   it('setting a model writes the whole entry with that axis', async () => {
     const { store, calls } = await mountDefaults({ ...DELEGATE_BASE })
     await category('子智能体')
-    const model = axisSelect('模型', 'CodeBuddy')
-    await waitFor(() => expect(optionValues(model)).toContain('claude-sonnet-4'))
-    fireEvent.change(model, { target: { value: 'claude-sonnet-4' } })
+    await waitFor(() => expect(modelTrigger('CodeBuddy').textContent).toContain('DeepSeek V3'))
+    const menu = await openModelMenu('CodeBuddy')
+    await click(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 4/ }))
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ agentDefaults: { codebuddy: { model: 'claude-sonnet-4' } } }]))
     expect(store.getSnapshot().delegate?.agentDefaults?.codebuddy).toEqual({ model: 'claude-sonnet-4' })
   })
@@ -161,9 +201,10 @@ describe('SubagentDefaults — per-agent axes', () => {
   it('clearing the last axis stores an {} all-default override (shadows the baseline)', async () => {
     const { calls } = await mountDefaults({ ...DELEGATE_BASE, agentDefaults: { codebuddy: { model: 'deepseek-v3' } } })
     await category('子智能体')
-    const model = axisSelect('模型', 'CodeBuddy')
-    await waitFor(() => expect(model.value).toBe('deepseek-v3'))
-    fireEvent.change(model, { target: { value: '' } })
+    await waitFor(() => expect(modelTrigger('CodeBuddy').textContent).toContain('DeepSeek V3'))
+    await openModelMenu('CodeBuddy')
+    // The pinned clear action is a sibling above the scrollable `role="menu"` list.
+    await click(screen.getByRole('menuitem', { name: /^默认（DeepSeek V3/ }))
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ agentDefaults: { codebuddy: {} } }]))
   })
 
@@ -207,14 +248,20 @@ describe('SubagentDefaults — per-agent axes', () => {
     }
     const { store } = await mountDefaults({ ...DELEGATE_BASE, agentDefaults: { codebuddy: { model: 'gone', mode: 'lost' } } }, { catalogs: { codebuddy: catalog } })
     await category('子智能体')
-    const model = axisSelect('模型', 'CodeBuddy')
-    await waitFor(() => expect(optionValues(model)).toContain('gone'))
-    for (const [axis, value] of [['模型', 'gone'], ['权限', 'lost']] as const) {
-      const select = axisSelect(axis, 'CodeBuddy')
-      expect(select.value).toBe(value)
-      const option = within(select).getByRole('option', { name: `${value}（已失效）` }) as HTMLOptionElement
-      expect(option.getAttribute('style')).toContain('--dsw-alias-state-warn-primary')
-    }
+    const model = modelTrigger('CodeBuddy')
+    await waitFor(() => expect(model.textContent).toContain('gone（已失效）'))
+    const menu = await openModelMenu('CodeBuddy')
+    const staleItem = within(menu).getByRole('menuitemradio', { name: /gone（已失效）/ })
+    expect(staleItem.getAttribute('aria-checked')).toBe('true')
+    expect(staleItem.textContent).toContain('目录中已无该模型')
+    expect(model.textContent).not.toContain('目录中已无该模型')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(model.getAttribute('aria-expanded')).toBe('false')
+    const mode = axisSelect('权限', 'CodeBuddy')
+    expect(mode.value).toBe('lost')
+    const modeOption = within(mode).getByRole('option', { name: 'lost（已失效）' }) as HTMLOptionElement
+    expect(modeOption.getAttribute('style')).toContain('--dsw-alias-state-warn-primary')
     expect(store.getSnapshot().delegate?.agentDefaults?.codebuddy).toEqual({ model: 'gone', mode: 'lost' })
   })
 
@@ -260,14 +307,17 @@ describe('SubagentDefaults — per-agent axes', () => {
     const catalog: AgentProbeModelsResult = { agentId: 'codebuddy', updatedAt: 1, catalog: {} }
     const { store } = await mountDefaults({ ...DELEGATE_BASE, agentDefaults: { codebuddy: { model: 'gone', mode: 'lost' } } }, { catalogs: { codebuddy: catalog } })
     await category('子智能体')
-    const model = axisSelect('模型', 'CodeBuddy')
-    await waitFor(() => expect(optionValues(model)).toContain('gone'))
-    for (const [axis, value] of [['模型', 'gone'], ['权限', 'lost']] as const) {
-      const select = axisSelect(axis, 'CodeBuddy')
-      expect(select.value).toBe(value)
-      const option = within(select).getByRole('option', { name: `${value}（已失效）` }) as HTMLOptionElement
-      expect(option.getAttribute('style')).toContain('--dsw-alias-state-warn-primary')
-    }
+    const model = modelTrigger('CodeBuddy')
+    await waitFor(() => expect(model.textContent).toContain('gone（已失效）'))
+    const menu = await openModelMenu('CodeBuddy')
+    expect(within(menu).getByRole('menuitemradio', { name: /gone（已失效）/ }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(model.getAttribute('aria-expanded')).toBe('false')
+    const mode = axisSelect('权限', 'CodeBuddy')
+    expect(mode.value).toBe('lost')
+    const option = within(mode).getByRole('option', { name: 'lost（已失效）' }) as HTMLOptionElement
+    expect(option.getAttribute('style')).toContain('--dsw-alias-state-warn-primary')
     const block = model.closest('.dwa-preference-block') as HTMLElement
     expect(within(block).queryByRole('button', { name: '获取目录' })).toBeNull()
     expect(store.getSnapshot().delegate?.agentDefaults?.codebuddy).toEqual({ model: 'gone', mode: 'lost' })
@@ -308,12 +358,13 @@ describe('SubagentDefaults — per-agent axes', () => {
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: catalog } })
     await category('子智能体')
     const effort = axisSelect('思考等级', 'CodeBuddy')
-    const block = axisSelect('模型', 'CodeBuddy').closest('.dwa-preference-block') as HTMLElement
+    const block = modelTrigger('CodeBuddy').closest('.dwa-preference-block') as HTMLElement
     // model=默认 → the catalog current model (m-a) levels.
     await waitFor(() => expect(optionValues(effort)).toEqual(['', 'low']))
     expect(within(block).getByText('等级作用于运行时实际模型，不支持会自动丢弃。')).toBeDefined()
     // Pick m-b → its own levels, and the model=默认 hint goes away on this row.
-    fireEvent.change(axisSelect('模型', 'CodeBuddy'), { target: { value: 'm-b' } })
+    const menu = await openModelMenu('CodeBuddy')
+    await click(within(menu).getByRole('menuitemradio', { name: /Model B/ }))
     await waitFor(() => expect(optionValues(axisSelect('思考等级', 'CodeBuddy'))).toEqual(['', 'high', 'max']))
     expect(within(block).queryByText('等级作用于运行时实际模型，不支持会自动丢弃。')).toBeNull()
   })
@@ -321,7 +372,7 @@ describe('SubagentDefaults — per-agent axes', () => {
   it('shows the per-agent config-file fact and a reset that deletes the override entry', async () => {
     const { calls } = await mountDefaults({ ...DELEGATE_BASE, agentDefaults: { codebuddy: { model: 'claude-sonnet-4' } }, configured: { agentDefaults: { codebuddy: { model: 'deepseek-v3' } } } })
     await category('子智能体')
-    await waitFor(() => expect(optionValues(axisSelect('模型', 'CodeBuddy'))).toContain('claude-sonnet-4'))
+    await waitFor(() => expect(modelTrigger('CodeBuddy').textContent).toContain('Claude Sonnet 4'))
     expect(screen.getByText(/配置文件要求：模型 deepseek-v3/).className).toContain('dwa-deadline-flag')
     await click(screen.getByRole('button', { name: '恢复配置文件的值' }))
     await waitFor(() => expect(writes(calls, 'ui/delegate-set')).toEqual([{ agentDefaults: { codebuddy: null } }]))
@@ -330,7 +381,7 @@ describe('SubagentDefaults — per-agent axes', () => {
   it('no per-agent reset when the entry matches the config baseline', async () => {
     await mountDefaults({ ...DELEGATE_BASE, agentDefaults: { codebuddy: { model: 'deepseek-v3' } }, configured: { agentDefaults: { codebuddy: { model: 'deepseek-v3' } } } })
     await category('子智能体')
-    await waitFor(() => expect(optionValues(axisSelect('模型', 'CodeBuddy'))).toContain('deepseek-v3'))
+    await waitFor(() => expect(modelTrigger('CodeBuddy').textContent).toContain('DeepSeek V3'))
     expect(screen.queryByText(/配置文件要求/)).toBeNull()
     expect(screen.queryByRole('button', { name: '恢复配置文件的值' })).toBeNull()
   })
@@ -347,12 +398,13 @@ describe('SubagentDefaults — per-agent axes', () => {
     const seed: AcpDelegateSettings = { ...DELEGATE_BASE, agentDefaults: { codebuddy: { model: 'deepseek-v3' } } }
     const { store } = await mountDefaults(seed, { failWrite: true })
     await category('子智能体')
-    const model = axisSelect('模型', 'CodeBuddy')
-    await waitFor(() => expect(model.value).toBe('deepseek-v3'))
-    fireEvent.change(model, { target: { value: 'claude-sonnet-4' } })
+    const model = modelTrigger('CodeBuddy')
+    await waitFor(() => expect(model.textContent).toContain('DeepSeek V3'))
+    const menu = await openModelMenu('CodeBuddy')
+    await click(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 4/ }))
     await waitFor(() => expect(store.getSnapshot().notice).toBe('no'))
     expect(store.getSnapshot().delegate?.agentDefaults).toEqual({ codebuddy: { model: 'deepseek-v3' } })
-    expect(model.value).toBe('deepseek-v3')
+    expect(modelTrigger('CodeBuddy').textContent).toContain('DeepSeek V3')
   })
 })
 
@@ -404,7 +456,7 @@ describe('SubagentDefaults — catalog freshness is the user’s call', () => {
   it('never probes on its own: opening the page only reads the cache', async () => {
     const { calls } = await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: cached('codebuddy', 1), pi: cached('pi', 1) } })
     await category('子智能体')
-    await waitFor(() => expect(screen.getByRole('combobox', { name: '模型 · CodeBuddy' })).toBeDefined())
+    await waitFor(() => expect(modelTrigger('CodeBuddy')).toBeDefined())
     // Stale or not, the page spends no probe: one probe can start an agent process.
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(writes(calls, 'agent/probe-models')).toEqual([])
@@ -413,7 +465,7 @@ describe('SubagentDefaults — catalog freshness is the user’s call', () => {
   it('shows the snapshot age and probes only when 刷新目录 is clicked', async () => {
     const { calls } = await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: cached('codebuddy', Date.now() - 3 * 24 * 60 * 60_000) } })
     await category('子智能体')
-    const row = screen.getByRole('combobox', { name: '模型 · CodeBuddy' }).closest('.dwa-preference-block') as HTMLElement
+    const row = modelTrigger('CodeBuddy').closest('.dwa-preference-block') as HTMLElement
     expect(within(row).getByText('目录更新于 3 天前')).toBeDefined()
     expect(writes(calls, 'agent/probe-models')).toEqual([])
     await click(within(row).getByRole('button', { name: '刷新目录' }))
@@ -423,7 +475,7 @@ describe('SubagentDefaults — catalog freshness is the user’s call', () => {
   it('places the catalog refresh and age in the model field label row, outside the label', async () => {
     await mountDefaults({ ...DELEGATE_BASE }, { catalogs: { codebuddy: cached('codebuddy', Date.now() - 3 * 24 * 60 * 60_000) } })
     await category('子智能体')
-    const model = screen.getByRole('combobox', { name: '模型 · CodeBuddy' }) as HTMLSelectElement
+    const model = modelTrigger('CodeBuddy')
     const field = model.closest('.dwa-field') as HTMLElement
     const button = within(field).getByRole('button', { name: '刷新目录' })
     const label = field.querySelector('label') as HTMLLabelElement
@@ -441,7 +493,7 @@ describe('SubagentDefaults — catalog freshness is the user’s call', () => {
       failProbe: true,
     })
     await category('子智能体')
-    const model = screen.getByRole('combobox', { name: '模型 · CodeBuddy' })
+    const model = modelTrigger('CodeBuddy')
     await click(within(model.closest('.dwa-field') as HTMLElement).getByRole('button', { name: '刷新目录' }))
     await waitFor(() => expect(writes(calls, 'agent/probe-models')).toHaveLength(1))
     const card = model.closest('.dwa-preference-block') as HTMLElement
