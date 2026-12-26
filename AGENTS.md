@@ -13,7 +13,7 @@
 
 ## 快速命令
 
-- **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：体积门禁 + 两端 build，含 src 类型墙；**不查测试文件的类型**）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（`check:size` 含非基线 >850 行预警、>1000 行硬拦、>100 KiB 与 `AGENTS.md` / `AGENTS/` 软预警，已接入 `.githooks/pre-commit` 与 `verify.yml` 的 `main` push）
+- **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：体积门禁 + 测试卫生门禁 `check:tests` + 两端 build，含 src 类型墙；**不查测试文件的类型**）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（`check:size` 含非基线 >850 行预警、>1000 行硬拦、>100 KiB 与 `AGENTS.md` / `AGENTS/` 软预警，`check:tests` 守测试池归属 / 并行清理 / jsdom 查询与长真等，已接入 `.githooks/pre-commit` 与 `verify.yml` 的 `main` push）
 - **提交前全量（约 7 分钟，只在收尾跑这一次）**：`npm run verify` = `prepack` + `vitest run tests`，其中 bridge 桶用真实 agent 子进程跑 stdio 全链路（922 例）；`prepack` 另由 `npm pack` / `npm publish` 自动触发，回归不许只挂在那里
 - **改了用户可见文字**：数十个 spec 把中英串逐字钉死（`tests/panel/`、`session-controls.spec.ts`、`acp-menu.spec.tsx` 等），先把改动的串 grep 进 `tests/`、命中即补跑那条 spec（都在 unit 桶、秒级）；唯一必须跑全量的是 `package.json` 的 `description` ↔ `locale/en.json` 的 `meta.description`（钉在 bridge 桶）
 - 定向测试：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`，非 bridge 桶 `npx vitest run --project unit`（约 2 分钟，其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；要亲眼看 UI 渲染走 [host.md §6](./AGENTS/host.md) 的**优先视觉验证**路线（隔离 `dsh web` + `playwright-cli` 无头），不要在桌面 App 里翻无障碍树找入口
@@ -110,7 +110,7 @@
 
 ## 测试约定
 
-测试在 [`tests/`](./tests)，`.spec.ts` 命名；其余按模块就近（`tests/panel/` 设置页、`update.spec.ts` 更新服务、`acp-guard.spec.ts` preset guard 的步进闸门与路由选择），浏览器侧共享纯逻辑放 `acp-view.spec.ts`，组件 / 模块专属用例就近放同名 `.spec.tsx`（如 `release-notes.spec.tsx`），不要塞进 `tests/impl/`（宿主端纯逻辑镜像）——按簇落同名文件。
+测试在 [`tests/`](./tests)，`.spec.ts` 命名；其余按模块就近（`tests/panel/` 设置页、`update.spec.ts` 更新服务、`acp-guard.spec.ts` preset guard 的步进闸门与路由选择），浏览器侧共享纯逻辑放 `acp-view.spec.ts`，组件 / 模块专属用例就近放同名 `.spec.tsx`（如 `release-notes.spec.tsx`），不要塞进 `tests/impl/`（宿主端纯逻辑镜像）——按簇落同名文件。**测试性能与池归属硬规则**（不滥起子进程、纯内存 bridge spec 登记 `IN_PROCESS_BRIDGE_SPECS`、整页 panel 用 `byRole`、`afterAll` 并行清理、计时优先 fake timers）见 [testing.md](./AGENTS/testing.md)，由 `npm run check:tests` 自动校验。
 
 - `tests/impl/`：宿主端纯逻辑单测按 `src/impl/` 的簇同名镜像（`validate.spec.ts` / `catalog.spec.ts` / `paths.spec.ts` / `dispatch.spec.ts` …，共享 fake 在 `harness.ts`），无子进程，秒级返回。
 - `register.spec.ts`：Cordis 上下文注册，用 `fakeCtx()` 模拟宿主。
@@ -136,7 +136,7 @@
 | [host.md](./AGENTS/host.md) | 改宿主接线（通道 / preset / 服务 / 模型 abstain），要亲眼看 UI 渲染（§6 视觉验证），或**宿主升级后 NTR 报错 / 异常：先读 §5 排查** | 动 `src/index.ts`、`presets/acp/acp.patch.yml`、`package.json` 的 `dsh` 字段；每次因宿主升级做兼容修复后补 §5.2 症状行 |
 | [paths.md](./AGENTS/paths.md) | 改任何路径判定 / 比较 / 规范化，或 Windows 上遇到 `bad_cwd` / `cwd_denied` | 动 `isAbsolutePath` / `isUnderPath` / `canonicalizeFsPath` 或浏览器 `isAbsolutePathLike` |
 | [retired.md](./AGENTS/retired.md) | 想恢复某个旧机制、看到幽灵符号，或不确定某符号是否已删 | 又退役一条轴时，把旧符号追加进幽灵清单 |
-| [release.md](./AGENTS/release.md) | 发版：更新 CHANGELOG、bump 版本、打 tag、npm 发布、写 GitHub release note | 发布流程、版本规则或 CHANGELOG 口径变化 |
+| [release.md](./AGENTS/release.md) / [testing.md](./AGENTS/testing.md) | 发版读前者；新增/修改测试、改 `vitest.config.ts` 或 `check:tests` 门禁读后者 | 发布流程变化改前者；动测试池划分、jsdom 测试加速或 `scripts/check-test-hygiene.mjs` 改后者 |
 
 历史推导与实测日志：[acp-convergence.md](./docs/acp-convergence.md)、[acp-mode.md](./docs/acp-mode.md)、[acp-permission-and-sandbox.md](./docs/acp-permission-and-sandbox.md)。待办：[docs/todo.md](./docs/todo.md)（本仓唯一待办清单）。宿主机制见 [dsh-plugin-development-guide.md](./docs/dsh-plugin-development-guide.md)；依赖版本看 `package.json`，TS 选项看 `tsconfig.json`，ACP 规范查 `node_modules/@agentclientprotocol/sdk` 的类型定义。文档不记「某年某月修过什么」——版本净改动进 `CHANGELOG.md`（约束 35），推导进上述收敛记录；JSX / CSS 细节直接看实现文件。
 

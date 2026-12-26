@@ -39,4 +39,15 @@ if git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMRD | g
   fi
 fi
 
+# 当暂存区涉及测试文件、vitest 配置或测试卫生脚本时，跑一次测试卫生门禁（<1s）。
+# 注意：与 check-file-size.mjs 一致，脚本扫描当前工作树（含非暂存改动），避免为此创建临时 worktree。
+if git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMRD | grep -qE '(^tests/.*\.spec\.tsx?$|^vitest\.config\.ts$|^scripts/check-test-hygiene\.mjs$)'; then
+  if command -v node >/dev/null 2>&1 && [ -f scripts/check-test-hygiene.mjs ]; then
+    if ! node scripts/check-test-hygiene.mjs; then
+      echo "[pre-commit] 拒绝提交：测试卫生门禁未通过（确属必要才用 git commit --no-verify 跳过）。" >&2
+      exit 1
+    fi
+  fi
+fi
+
 exit 0
