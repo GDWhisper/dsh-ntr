@@ -154,7 +154,7 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
    dsh plugin --profile web add ./
    ```
    **`DSH_NTR_STATE_DIR` 必须一起设**：插件状态默认落 `$HOME/.dsh/dsh-ntr`（按 `homedir()` 算，不是 `DSH_HOME`），不设就会读写用户真实的 `agents.json` / `model-catalog.json`。也**别往真实 profile 上 `add ./`**——会改掉用户自己的插件清单，且它的依赖可能取不到；隔离 profile 从空开始最稳。
-3. 后台起服务，用 OS 分配的端口（`--port 0`，避开已占用的 3729 与受限端口）：`dsh --profile web --no-open --host 127.0.0.1 --port 0`，等输出里的 `dsh web: http://127.0.0.1:<port>/?token=...` 行，原样拿它开页。
+3. 后台起服务，用 OS 分配的端口（`--port 0`，避开已占用的 3729 与受限端口）：`dsh --profile web --no-open --host 127.0.0.1 --port 0`，等输出里的 `dsh web: http://127.0.0.1:<port>/?token=...` 行，原样拿它开页。**启动时就记下打印出的端口与真实 `node.exe` 的 PID**（`$p = Start-Process ... -PassThru` 取 `$p.Id`；用工具的后台 job 时另查 `Get-CimInstance Win32_Process`），后面的收尾只认这个 PID。
 4. 无头打开并逐层点进去：
    ```
    playwright-cli open "<printed url>"
@@ -164,7 +164,7 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
    playwright-cli click <分类 ref>          # 如「子智能体」
    ```
    断言以 snapshot 的文本为准；布局 / 换行看 `playwright-cli screenshot <ref> --filename=<repo 外路径>`（`.screenshots/` 没被 gitignore，截图放临时目录，别留 `?? .screenshots/`）。
-5. 收尾：`playwright-cli close`、停后台 job、删临时目录。
+5. 收尾必须**按 PID 杀进程树并验证端口关闭**：先 `playwright-cli close`，再 `taskkill /PID <pid> /T /F`，然后轮询 `Get-NetTCPConnection -State Listen -LocalPort <port>` 确认没有 owner，最后删临时 `DSH_HOME`。**停后台 job / `Stop-Job` 只结束 PowerShell 壳，Node 子进程不会跟着退出**（已实测留下孤儿 DSH 服务继续占端口吃 CPU），不能拿它当收尾；`--port 0` 的随机端口更要先记下来。没记到 PID 时，用 `Get-CimInstance Win32_Process` 按 `--profile web` / 临时 `DSH_HOME` 找回自己的那条并杀干净，绝不重复起新实例掩盖。
 
 **实测基线**（`dsh --version` 0.3.0-rc.4）：这套步骤能启动隔离 profile、`DSH_NTR_STATE_DIR` 在临时目录下生成、`--port 0` 给出可用 URL、无头页能走到「NTR 设置 → 子智能体」并读到实际渲染文案。
 
