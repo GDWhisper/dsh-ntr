@@ -386,3 +386,41 @@ describe('NativeSessionsService reset on agent deletion', () => {
     expect(store.getSnapshot().agentSessions.codebuddy).toBeUndefined()
   })
 })
+
+describe('NativeSessionsService local fallback source fields', () => {
+  it('carries listSource and deleteSource from a list answer into merged caps', async () => {
+    const { store } = makeStore((endpoint) => {
+      if (endpoint === 'agent/session-caps') return ok(capsOf({ known: false, canList: true, canDelete: true, listSource: 'disk', deleteSource: 'disk' }))
+      if (endpoint === 'agent/session-list') {
+        return ok({ ...listOf([row('s-1')]), listSource: 'disk', deleteSource: 'disk' })
+      }
+      return ok({})
+    })
+    await store.loadAgentSessionCaps('codebuddy')
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    const entry = store.getSnapshot().agentSessions.codebuddy
+    expect(entry?.caps).toMatchObject({ listSource: 'disk', deleteSource: 'disk', canList: true, canDelete: true })
+  })
+})
+
+describe('NativeSessionsService source contract normalization', () => {
+  it('defaults missing source fields to acp instead of retaining a stale disk source, and keeps known on disk list', async () => {
+    let omitSources = false
+    const { store } = makeStore((endpoint) => {
+      if (endpoint === 'agent/session-caps') return ok(capsOf({ known: false, canList: true, canDelete: true, listSource: 'disk', deleteSource: 'disk' }))
+      if (endpoint === 'agent/session-list') {
+        return ok({
+          ...listOf([row('s-1')]),
+          ...(omitSources ? {} : { listSource: 'disk', deleteSource: 'disk' }),
+        })
+      }
+      return ok({})
+    })
+    await store.loadAgentSessionCaps('codebuddy')
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.caps).toMatchObject({ known: false, listSource: 'disk', deleteSource: 'disk' })
+    omitSources = true
+    await store.listAgentSessions('codebuddy', { cwd: '/work', reset: true })
+    expect(store.getSnapshot().agentSessions.codebuddy?.caps).toMatchObject({ known: true, listSource: 'acp', deleteSource: 'acp' })
+  })
+})

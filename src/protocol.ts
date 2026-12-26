@@ -360,8 +360,10 @@ export type {
   AgentSessionDeleteResult,
   AgentSessionListPayload,
   AgentSessionListResult,
+  NativeSessionDeleteSource,
   NativeSessionItemView,
   NativeSessionListPage,
+  NativeSessionListSource,
   NativeSessionOwnerView,
   NativeSessionRow,
 } from './protocol/session-admin.ts'

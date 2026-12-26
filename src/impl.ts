@@ -364,6 +364,33 @@ export { TurnCreditsAccumulator } from './impl/turn-credits.ts'
 
 export { agyUsageArgs, parseAgyUsageOutput } from './impl/agy-usage.ts'
 
+// ---- Native session local fallbacks (pure half) ----
+
+export {
+  AGY_CLEAN_MAX_OUTPUT_BYTES,
+  AGY_CLEAN_TIMEOUT_MS,
+  CODEBUDDY_DISK_PROJECTS_MAX,
+  CODEBUDDY_DISK_SCAN_CANDIDATES_MAX,
+  CODEBUDDY_DISK_SCAN_FILES_MAX,
+  CODEBUDDY_HEADER_BYTES_MAX,
+  CODEBUDDY_HEADER_LINES_MAX,
+  CODEBUDDY_HEARTBEAT_FILES_MAX,
+  CODEBUDDY_OWNED_ENTRIES_MAX,
+  agyCleanRedirectHome,
+  agyConversationsCleanArgs,
+  agyDryRunConfirmsSession,
+  cleanCliDetail,
+  codeBuddyConfigDir,
+  hasAgyCleanSkip,
+  nativeSessionCanDelete,
+  nativeSessionCanList,
+  nativeSessionDeleteSource,
+  nativeSessionFileIdOk,
+  nativeSessionListSource,
+  parseCodeBuddyTranscriptLine,
+  sameCwdForList,
+} from './impl/native-session-fallback.ts'
+
 // ---- RPC surface ----
 
 export type { AcpManager } from './impl/dispatch.ts'

@@ -22,7 +22,7 @@
 ### 1.1 目标
 
 1. 设置页每个已配置 agent 的详情里新增「原生会话」页：按 `cwd` 列出该 agent 通过 `session/list` 报出的原生会话，支持翻页、刷新、单条删除。
-2. 能力位严格 gate：`list` 未声明 → `session_list_unsupported`；`delete` 未声明 → `session_delete_unsupported`。能力位来自真实的 `initialize` 响应，并把最后已知值持久化，进程停着时也能决定 UI 状态且不为了读能力而拉起进程。
+2. 能力位严格 gate：`list` 未声明 → `session_list_unsupported`；`delete` 未声明 → `session_delete_unsupported`。能力位来自真实的 `initialize` 响应，并把最后已知值持久化，进程停着时也能决定 UI 状态且不为了读能力而拉起进程。（后续增补：CodeBuddy / agy 的原生能力缺失时改走本地兜底，见 §10。）
 3. 删除只在用户显式二次确认后发出一次 ACP `session/delete`；**绝不**在归档 DSH 会话、删除 DSH 会话、空闲释放时自动调用。
 4. 本地所有权保护：仍被一个存在中的 DSH 对话（live 或 persisted，含归档状态）引用的原生会话不可删除；引用它的 DSH 对话已确认不存在时，删除成功后顺带清掉插件里对应的孤儿记录。
 5. 并发与竞态可预期：同一 agent 的列表/删除操作串行；UI 的旧列表响应不能把刚删掉的会话重新带回列表。
@@ -393,3 +393,17 @@ export interface SessionAdminHost {
 6. **本地清理不可回滚**：agent 侧删除成功后清理孤儿记录是不可逆的本地删除；仅对宿主已确认不存在的 DSH 对话执行，`unknown` 一律不清理。
 7. **文件行数门禁**：`advisor-service.ts`（979 eff，剩 21）、`agent-bridge.ts`（964 eff，剩 36）、`store.ts`（936 eff，剩 64）、`manager.ts`（879 eff，剩 121）均已处于预警带（>850，硬限 1000），新增逻辑一律放新模块（`session-admin-ops.ts` / `session-admin-service.ts` / `client/store/session-admin.ts` / `advisor-acp*.ts` / `tests/mock-agent/session-admin.mjs`），原文件只留薄接线；不得抬基线或新增超限文件。
 8. **文档同步**：实施时必须同提交更新 `AGENTS/protocol.md`、`AGENTS/state.md`、`AGENTS/ui-panel.md`，并按仓库规则不手改 `CHANGELOG.md` / `lib/`。
+
+## 10. 本地兜底补充（已实施：agy 官方 CLI 删除 + CodeBuddy 磁盘列表/删除）
+
+- **适用范围**：仅 `agy`（`isAntigravityCommand`）与 CodeBuddy（`isCodeBuddyCommand`）两个已核实存储格式的 flavor；其余 agent 仍严格按 ACP 能力位 gate。原生 ACP `session/list` / `session/delete` 一旦声明恒优先使用原生。
+- **有效能力与来源字段**：`AgentSessionCapsResult` / `AgentSessionListResult` 的 `canList` / `canDelete` 表示有效能力，新增可选 `listSource: 'acp' | 'disk'` 与 `deleteSource: 'acp' | 'cli' | 'disk'`（缺省均视为 `'acp'`）。三个既有 RPC 端点与删除请求 payload 不变。
+- **agy 删除兜底（`deleteSource: 'cli'`）**：agy 1.6.2 声明 `session/list` 但不声明 `session/delete`；单个会话散在 `conversations/<id>.db`(+WAL)、`brain/<id>/`、`annotations/<id>.pbtxt` 和含手动维护 FTS5 索引、无 SQL 触发器的共享库 `conversation_summaries.db`（且混有 `antigravity` IDE 行）。因此不手拆 SQL，调官方 `agy conversations clean <id>`（自带子代理级联、按 `app_data_dir` 隔离与跨进程活跃跳过）：
+  - `conversations` 子命令不接受 `--gemini-dir` / `--app-data-dir`（那是 `agy acp` 专有 flag）也不吃 `ANTIGRAVITY_*` store env，只解析 `<userHome>/.gemini/antigravity-cli`。当 `agyStoreRoot(def, childEnv)` 经 `realpath` 后严格为 `<X>/.gemini/antigravity-cli` 布局时，将子进程 `USERPROFILE`（win32）/`HOME`（posix）设为 `X` 重定向到同一存储根；非该布局报 `session_delete_unsupported` 拒绝，绝不退而删默认库。
+  - 参数 flag 恒在 `<id>` 前（Go `flag` 遇首个位置参数停止解析；sessionId 拒首字符 `-` 防 flag 注入）：先 `['conversations', 'clean', '--dry-run', sessionId]`（要求 exit 0 且缩进数据行含目标 id 列 token（拒从摘要散文子串假确认），非 0 提取 stderr 报错、老版本不支持子命令报 `session_delete_unsupported`），再 `['conversations', 'clean', '--yes', sessionId]`。
+  - 退出码 0 不等于已删：用纯函数 `hasAgyCleanSkip` 检查非 0 计数（`\d+` 排除 `0`）的 `Skipped`/`Skipping` conversation 提示，并核 `conversations/<id>.db` 是否仍存在，任一命中即报 `session_in_use`（报错文案只陈述实际命中的事实）且不写孤儿清理；子进程 `USERPROFILE` 与 `HOME` 同时重定向。进程运行复用 `windowsShimLaunch` + `killProcessTree` + `trackAgentChild` + scratch cwd + 60s 超时与输出上限，env 走 `childEnv(process.env, def.env)`。
+- **CodeBuddy 列表/删除兜底（`listSource: 'disk'` / `deleteSource: 'disk'`）**：codebuddy 2.191.6 的 ACP `initialize` 整个不广告 `sessionCapabilities`（内部 channel `session/delete` 未接到 ACP）。`list` 不需要 probe 握手直接只读扫盘，`caps.known: false` 时按钮也直接给「列出会话」：
+  - 列表（`src/bridge/codebuddy-session-disk.ts`）：根目录 `<CODEBUDDY_CONFIG_DIR 或 ~/.codebuddy>/projects`（env 取子进程合并环境），遍历非 symlink 项目目录下 `.jsonl`（上限有界），按 mtime 新到旧读取前 64 KiB / 200 行提取 `cwd`、`ai-title`/`title` 与 `session-meta.sessionId`（与文件名不符则丢弃），用 `isUnderPath` 双向相等做 cwd 匹配（不手算 `projectKey` slug），至多返回 `SESSION_ADMIN_LIST_MAX` 条、无 `nextCursor`。
+  - 删除对齐 CodeBuddy 自身 `SessionManager.removeAcrossProjects` 的文件删除集：`<id>.jsonl`（先原子改名 `<id>.delete-tombstone`、最后删 tombstone）、`<id>/` 目录树（`subagents/`、`tool-results/`）、可选 `<id>.meta.json`、`<id>.file-rollback.ndjson`；不动跨会话共享的 `file-history/`、全局 `history.jsonl` 与 PID 命名的心跳文件。同时删 `.delete-tombstone` 支持中断后重试收尾，但 `.jsonl` 与 `.delete-tombstone` 并存时拒绝删除。
+  - 额外防线：`<configDir>/sessions/*.json` 心跳指向目标 `sessionId` 且 `process.kill(pid, 0)` 判活时拒绝 `session_in_use`（兜住外部终端正打开、NTR 没有本地归属记录的会话；全量扫描不按文件名截断，超 `CODEBUDDY_HEARTBEAT_FILES_MAX` 或 readdir/lstat 非 ENOENT 错误 fail-closed 报 `session_delete_failed`，核对 `hostname` 与数字文件名 pid，只忽略坏 JSON/死 pid）；删除前对**所有**命中的项目目录做完整预检（id 走 `nativeSessionFileIdOk` 白名单（首字符字母数字/下划线，其余字母数字/`_`/`.`/`-`，禁 `..` 与尾点，兼防 NTFS ADS 与 shell 元字符）、所有文件非 symlink 普通文件、`<id>/` 全树拒 symlink/特殊文件与超限条目、项目目录 realpath 必须是 `projects` 的直子级），全过才执行，执行时 unlink 前复核 `dev/ino/size/mtime`。
+- **共用保护与 UI**：所有后端共用 `withAgentLock` 串行锁、锁内重算归属矩阵与 `describeNativeOwnership` 拦截（live / 顾问 / `owner_present` / `owner_unverified` 一律拒绝，兜底侧不因此放宽），成功后才执行孤儿记录清理与顾问绑定失效（失败回 `cleanedOrphan: false` + 一条 quiet `agent/notice`）。面板每行恒显「删除」按钮，有效 `canDelete: true` 且归属允许时可直接点；确认条按 `deleteSource` 如实说明走的是 Agent 协议、agy 官方命令还是直接删本地文件。

@@ -198,9 +198,13 @@ export class NativeSessionsService {
           cwds: [],
         }),
         agentId,
-        known: true,
+        // A disk-list answer proves no ACP handshake: keep the handshake flag
+        // from `agent/session-caps` rather than fabricating `known: true`.
+        known: result.listSource === 'disk' ? (before.caps?.known ?? false) : true,
         canList: result.canList,
         canDelete: result.canDelete,
+        listSource: result.listSource ?? 'acp',
+        deleteSource: result.deleteSource ?? 'acp',
       }
       // The handshake behind this list is authoritative caps: a slow caps read
       // that started earlier must not overwrite it when it finally answers.

@@ -14,7 +14,9 @@
  */
 
 import { realpathSync } from 'node:fs'
-import { AcpError, resolveSessionAdminCwd } from '../impl.ts'
+import { AcpError, nativeSessionCanDelete, nativeSessionCanList, nativeSessionDeleteSource, nativeSessionListSource, resolveSessionAdminCwd } from '../impl.ts'
+import { deleteAgySessionViaClean } from './agy-session-clean.ts'
+import { deleteCodeBuddySessionOnDisk, listCodeBuddySessionsOnDisk } from './codebuddy-session-disk.ts'
 import type { EventHub } from '../impl.ts'
 import {
   SESSION_ADMIN_CWDS_MAX,
@@ -223,6 +225,19 @@ export interface SessionAdminHost {
   hub: EventHub
 }
 
+/** Local fallback seams; defaults run on real disk / official agy CLI. */
+export interface SessionAdminFallbacks {
+  listCodeBuddyDisk(def: AcpAgentDef, cwd: string): Promise<NativeSessionListPage>
+  deleteCodeBuddyDisk(def: AcpAgentDef, sessionId: string): Promise<void>
+  deleteAgyClean(def: AcpAgentDef, sessionId: string): Promise<void>
+}
+
+const DEFAULT_FALLBACKS: SessionAdminFallbacks = {
+  listCodeBuddyDisk: (def, cwd) => listCodeBuddySessionsOnDisk(def, cwd),
+  deleteCodeBuddyDisk: (def, sessionId) => deleteCodeBuddySessionOnDisk(def, sessionId),
+  deleteAgyClean: (def, sessionId) => deleteAgySessionViaClean(def, sessionId),
+}
+
 async function cachedExistence(
   probe: DshSessionExistsProbe,
   cache: Map<string, DshSessionExistence>,
@@ -250,7 +265,7 @@ export class SessionAdminService {
   /** Per-agent promise-chain mutex (a lock, unlike the streaming `AsyncQueue`). */
   private readonly locks = new Map<string, Promise<void>>()
 
-  constructor(private readonly host: SessionAdminHost) {}
+  constructor(private readonly host: SessionAdminHost, private readonly fallbacks: SessionAdminFallbacks = DEFAULT_FALLBACKS) {}
 
   /** Last-known or live capability bits: a live handshake outranks the cache. */
   private capabilityBits(agentId: string): { list: boolean; delete: boolean } | undefined {
@@ -364,17 +379,18 @@ export class SessionAdminService {
     return new AcpError('session_in_use', `acp: native session "${sessionId}" is still in use by a live NTR conversation`)
   }
 
-  private asWireError(error: unknown, code: 'session_list_failed' | 'session_delete_failed'): AcpError {
+  private asWireError(
+    error: unknown,
+    code: 'session_list_failed' | 'session_delete_failed',
+    label: string = code === 'session_list_failed' ? 'session/list' : 'session/delete',
+  ): AcpError {
     if (error instanceof AcpError) return error
     // The SDK wraps an agent's thrown error as `-32603 Internal error` and
     // keeps the original sentence in `data.details`: surface it instead of
     // collapsing the failure into a generic line.
     const details = (error as { data?: { details?: unknown } }).data?.details
     const suffix = typeof details === 'string' && details !== '' ? ` — ${details}` : ''
-    return new AcpError(
-      code,
-      `acp: ${code === 'session_list_failed' ? 'session/list' : 'session/delete'} failed: ${describeError(error)}${suffix}`,
-    )
+    return new AcpError(code, `acp: ${label} failed: ${describeError(error)}${suffix}`)
   }
 
   /** Candidate cwds, through the same separator/realpath normalization as `defaultCwd`. */
@@ -414,24 +430,63 @@ export class SessionAdminService {
     return {
       agentId,
       known: bits !== undefined,
-      canList: bits?.list ?? false,
-      canDelete: bits?.delete ?? false,
+      canList: nativeSessionCanList(def, bits),
+      canDelete: nativeSessionCanDelete(def, bits),
+      listSource: nativeSessionListSource(def, bits),
+      deleteSource: nativeSessionDeleteSource(def, bits),
       ...(defaultCwd === undefined ? {} : { defaultCwd }),
       cwds,
     }
   }
 
-  /** `agent/session-list`: probe-scoped list + ownership annotation. */
+  /** Attach the shared ownership verdicts to listed native rows. */
+  private async annotateItems(agentId: string, rows: readonly { sessionId: string; cwd: string; title?: string; updatedAt?: string; additionalDirectories?: string[] }[]): Promise<NativeSessionItemView[]> {
+    const probe = this.host.beginDshSessionExistenceCheck()
+    const refsBySession = this.collectRefs(agentId)
+    const items: NativeSessionItemView[] = []
+    for (const row of rows) {
+      const resolved = await this.resolveRefs(refsBySession.get(row.sessionId) ?? [], probe)
+      const ownership = describeNativeOwnership(resolved, this.host.advisorOwnership(agentId, row.sessionId))
+      items.push({
+        ...row,
+        ...(ownership.owner === undefined ? {} : { owner: ownership.owner }),
+        deletable: ownership.deletable,
+        ...(ownership.deleteBlockReason === undefined ? {} : { deleteBlockReason: ownership.deleteBlockReason }),
+      })
+    }
+    return items
+  }
+
+  /** `agent/session-list`: probe-scoped ACP list (or CodeBuddy disk list) + ownership annotation. */
   async list(agentId: string, input: { cwd?: string; cursor?: string }): Promise<AgentSessionListResult> {
     const def = this.requireAgent(agentId)
     const fallbackCwd = def.cwd === undefined || def.cwd === '' ? this.normalizedCwds(agentId)[0] : def.cwd
     const candidate = input.cwd === undefined || input.cwd === '' ? fallbackCwd : input.cwd
     const cwd = resolveSessionAdminCwd(candidate, p => realpathSync(p))
-    this.assertCapability(agentId, 'list')
+    if (nativeSessionListSource(def, this.capabilityBits(agentId)) === 'acp') this.assertCapability(agentId, 'list')
     return this.withAgentLock(agentId, async () => {
       // Re-check INSIDE the lock: an agent delete may have been queued while
       // this request waited (the tombstone is set before the async teardown).
-      this.requireAgent(agentId)
+      const freshDef = this.requireAgent(agentId)
+      const listSource = nativeSessionListSource(freshDef, this.capabilityBits(agentId))
+      const canDelete = nativeSessionCanDelete(freshDef, this.capabilityBits(agentId))
+      if (listSource === 'disk') {
+        let page: NativeSessionListPage
+        try {
+          page = await this.fallbacks.listCodeBuddyDisk(freshDef, cwd)
+        } catch (error) {
+          throw this.asWireError(error, 'session_list_failed', 'local session list')
+        }
+        return {
+          agentId,
+          cwd,
+          sessions: await this.annotateItems(agentId, page.sessions),
+          canList: true,
+          canDelete,
+          listSource,
+          deleteSource: nativeSessionDeleteSource(freshDef, this.capabilityBits(agentId)),
+        }
+      }
       this.assertCapability(agentId, 'list')
       const bridge = this.host.probeBridge(agentId)
       let page: NativeSessionListPage
@@ -450,55 +505,59 @@ export class SessionAdminService {
         this.host.releaseProbe(agentId)
       }
       const bits = liveCaps ?? this.capabilityBits(agentId)
-      const probe = this.host.beginDshSessionExistenceCheck()
-      const refsBySession = this.collectRefs(agentId)
-      const items: NativeSessionItemView[] = []
-      for (const row of page.sessions) {
-        const resolved = await this.resolveRefs(refsBySession.get(row.sessionId) ?? [], probe)
-        const ownership = describeNativeOwnership(resolved, this.host.advisorOwnership(agentId, row.sessionId))
-        items.push({
-          ...row,
-          ...(ownership.owner === undefined ? {} : { owner: ownership.owner }),
-          deletable: ownership.deletable,
-          ...(ownership.deleteBlockReason === undefined ? {} : { deleteBlockReason: ownership.deleteBlockReason }),
-        })
-      }
       return {
         agentId,
         cwd,
-        sessions: items,
+        sessions: await this.annotateItems(agentId, page.sessions),
         ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
-        canList: bits?.list ?? false,
-        canDelete: bits?.delete ?? false,
+        canList: nativeSessionCanList(freshDef, bits),
+        canDelete: nativeSessionCanDelete(freshDef, bits),
+        listSource,
+        deleteSource: nativeSessionDeleteSource(freshDef, bits),
       }
     })
   }
 
-  /** `agent/session-delete`: capability + ownership checks, one wire call, orphan cleanup. */
+  /** `agent/session-delete`: capability + ownership checks, ACP wire or local fallback, orphan cleanup. */
   async delete(agentId: string, sessionId: string): Promise<AgentSessionDeleteResult> {
     if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > SESSION_ADMIN_ID_MAX) {
       throw new AcpError('bad_payload', 'acp: sessionId must be a non-empty string within bounds')
     }
-    this.requireAgent(agentId)
-    this.assertCapability(agentId, 'delete')
+    const initialDef = this.requireAgent(agentId)
+    if (nativeSessionDeleteSource(initialDef, this.capabilityBits(agentId)) === 'acp') this.assertCapability(agentId, 'delete')
     return this.withAgentLock(agentId, async () => {
       // Re-check under the lock: a delete queued before an agent deletion must
       // not touch a tombstoned agent or spawn a probe for it.
-      this.requireAgent(agentId)
-      this.assertCapability(agentId, 'delete')
+      const freshDef = this.requireAgent(agentId)
+      const deleteSource = nativeSessionDeleteSource(freshDef, this.capabilityBits(agentId))
+      if (deleteSource === 'acp') this.assertCapability(agentId, 'delete')
       // Ownership is re-read INSIDE the lock: the list answer may be stale by
       // the time the user confirms the delete.
       const probe = this.host.beginDshSessionExistenceCheck()
       const refs = await this.resolveRefs(this.collectRefs(agentId).get(sessionId) ?? [], probe)
       const ownership = describeNativeOwnership(refs, this.host.advisorOwnership(agentId, sessionId))
       if (!ownership.deletable) throw this.ownershipError(sessionId, ownership)
-      const bridge = this.host.probeBridge(agentId)
-      try {
-        await bridge.deleteAgentSession(sessionId)
-      } catch (error) {
-        throw this.asWireError(error, 'session_delete_failed')
-      } finally {
-        this.host.releaseProbe(agentId)
+      if (deleteSource === 'acp') {
+        const bridge = this.host.probeBridge(agentId)
+        try {
+          await bridge.deleteAgentSession(sessionId)
+        } catch (error) {
+          throw this.asWireError(error, 'session_delete_failed')
+        } finally {
+          this.host.releaseProbe(agentId)
+        }
+      } else if (deleteSource === 'cli') {
+        try {
+          await this.fallbacks.deleteAgyClean(freshDef, sessionId)
+        } catch (error) {
+          throw this.asWireError(error, 'session_delete_failed', 'agy conversations clean')
+        }
+      } else {
+        try {
+          await this.fallbacks.deleteCodeBuddyDisk(freshDef, sessionId)
+        } catch (error) {
+          throw this.asWireError(error, 'session_delete_failed', 'local session delete')
+        }
       }
       let cleanedOrphan = false
       const failures: string[] = []

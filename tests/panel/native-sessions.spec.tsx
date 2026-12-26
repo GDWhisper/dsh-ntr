@@ -370,6 +370,43 @@ describe('NativeSessionsPage', () => {
     expect(payloads(fixture, 'agent/session-list').length).toBeGreaterThan(1)
   })
 
+  it('lists codebuddy disk fallback directly (列出会话 even when known is false) and explains disk delete in confirm bar', async () => {
+    const fixture = await mountPanel({
+      sessionCaps: caps({ known: false, canList: true, canDelete: true, listSource: 'disk', deleteSource: 'disk' }),
+      sessionList: () => page([row('s-disk', { owner: { kind: 'chat', state: 'parked', hostSession: 'absent' } })], {
+        listSource: 'disk',
+        deleteSource: 'disk',
+      }),
+    })
+    await openSessionsTab()
+    expect(screen.queryByText('该 Agent 未声明 session/list 能力。')).toBeNull()
+    const listBtn = await findByRole('button', '列出会话')
+    await click(listBtn)
+    await waitFor(() => expect(screen.getByText('Title s-disk')).toBeDefined())
+    const rowEl = screen.getByText('Title s-disk').closest('li')!
+    const deleteBtn = byRole('button', '删除', rowEl) as HTMLButtonElement
+    expect(deleteBtn.disabled).toBe(false)
+    await click(deleteBtn)
+    expect(within(rowEl).getByText(/直接从磁盘删除该会话的本地文件/)).toBeDefined()
+    expect(within(rowEl).getByText(/同时清理已失效的本地残留记录/)).toBeDefined()
+    await click(byRole('button', '确认删除', rowEl))
+    await waitFor(() => expect(payloads(fixture, 'agent/session-delete')).toEqual([{ agentId: 'pi', sessionId: 's-disk' }]))
+  })
+
+  it('explains agy official CLI delete in confirm bar when deleteSource is cli', async () => {
+    await mountPanel({
+      sessionCaps: caps({ canDelete: true, listSource: 'acp', deleteSource: 'cli' }),
+      sessionList: () => page([row('s-agy')], { canDelete: true, deleteSource: 'cli', listSource: 'acp' }),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Title s-agy')).toBeDefined())
+    const rowEl = screen.getByText('Title s-agy').closest('li')!
+    await click(byRole('button', '删除', rowEl))
+    expect(within(rowEl).getByText(/通过 agy 官方命令删除本地会话及其子代理会话/)).toBeDefined()
+    expect(within(rowEl).queryByText(/范围由 Agent 决定/)).toBeNull()
+  })
+
   it('lands directly on Native sessions when opened via initialPage and on rerender', async () => {
     const fixture = createPanelFixture({ sessionCaps: caps() })
     await fixture.ready

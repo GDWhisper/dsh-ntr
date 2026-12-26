@@ -24,11 +24,22 @@ export const SESSION_ADMIN_LIST_MAX = 500
 /** `agent/session-caps` candidate cwds cap. */
 export const SESSION_ADMIN_CWDS_MAX = 20
 
+/** Which backend answers `agent/session-list` (`acp` wire call or local disk scan). */
+export type NativeSessionListSource = 'acp' | 'disk'
+/** Which backend answers `agent/session-delete` (ACP wire, official CLI, or direct disk files). */
+export type NativeSessionDeleteSource = 'acp' | 'cli' | 'disk'
+
 export interface AgentSessionCapsResult {
   agentId: string
   known: boolean
+  /** Effective capability: ACP capability OR a supported local fallback. */
   canList: boolean
+  /** Effective capability: ACP capability OR a supported local fallback. */
   canDelete: boolean
+  /** Absent on an older host half (= `acp`). */
+  listSource?: NativeSessionListSource
+  /** Absent on an older host half (= `acp`). */
+  deleteSource?: NativeSessionDeleteSource
   defaultCwd?: string
   /** cwds seen in the agent's local records / config, deduped and bounded. */
   cwds: string[]
@@ -66,6 +77,8 @@ export interface AgentSessionListResult {
   nextCursor?: string
   canList: boolean
   canDelete: boolean
+  listSource?: NativeSessionListSource
+  deleteSource?: NativeSessionDeleteSource
 }
 
 export interface AgentSessionDeletePayload {

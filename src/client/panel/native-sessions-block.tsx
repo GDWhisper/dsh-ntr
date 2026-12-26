@@ -14,7 +14,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { AcpStore } from '../store.ts'
-import type { NativeSessionItemView, NativeSessionOwnerView } from '../../protocol.ts'
+import type { NativeSessionDeleteSource, NativeSessionItemView, NativeSessionOwnerView } from '../../protocol.ts'
 import { useUi } from './shared.ts'
 
 /** Ownership badge for one listed row (undefined = no local reference). */
@@ -42,6 +42,30 @@ function blockReasonTitle(item: NativeSessionItemView, acp: AcpStore, canDelete:
     case 'owner_unverified': return acp.label('无法确认对应 DSH 对话是否已删除', 'Cannot confirm whether the DSH conversation was deleted')
     default: return acp.label('当前不可删除', 'Cannot be deleted now')
   }
+}
+
+/** Inline confirmation copy per delete backend (one sentence per constraint 33). */
+function confirmCopy(item: NativeSessionItemView, source: NativeSessionDeleteSource, acp: AcpStore): string {
+  const orphan = item.owner?.hostSession === 'absent'
+  const orphanSuffix = orphan
+    ? acp.label('同时清理已失效的本地残留记录。', 'Local leftover records that are no longer valid will also be cleaned up.')
+    : ''
+  if (source === 'cli') {
+    return acp.label(
+      '通过 agy 官方命令删除本地会话及其子代理会话，不影响 DSH 对话；其他进程占用的会话会跳过。',
+      'Deletes the local session and its subagent sessions via agy\'s official command; DSH conversations are unaffected and sessions open elsewhere are skipped.',
+    ) + orphanSuffix
+  }
+  if (source === 'disk') {
+    return acp.label(
+      '直接从磁盘删除该会话的本地文件，不经过 Agent 协议，不影响 DSH 对话。',
+      'Deletes this session\'s local files directly from disk without the Agent protocol; DSH conversations are unaffected.',
+    ) + orphanSuffix
+  }
+  return acp.label(
+    '从 Agent 会话列表移除，不会删除 DSH 对话；范围由 Agent 决定。',
+    'Removes the session from the agent session list; DSH conversations are untouched; the scope is decided by the agent.',
+  ) + orphanSuffix
 }
 
 export function NativeSessionsBlock({
@@ -126,7 +150,9 @@ export function NativeSessionsBlock({
     void acp.listAgentSessions(agentId, { cwd, reset: true })
   }
 
-  const buttonLabel = !known
+  const listSource = caps?.listSource
+  const deleteSource = caps?.deleteSource ?? 'acp'
+  const buttonLabel = !known && listSource !== 'disk'
     ? acp.label('读取并列出', 'Read and list')
     : loaded ? acp.label('刷新', 'Refresh') : acp.label('列出会话', 'List sessions')
   const showList = !cleared
@@ -220,11 +246,7 @@ export function NativeSessionsBlock({
                     )}
                     {isConfirming && (
                       <div className="dwa-native-session-confirm" role="group" aria-label={acp.label('确认删除原生会话', 'Confirm native session delete')}>
-                        <p className="dwa-hint">
-                          {item.owner?.hostSession === 'absent'
-                            ? acp.label('从 Agent 会话列表移除，不会删除 DSH 对话；范围由 Agent 决定。同时清理已失效的本地残留记录。', 'Removes the session from the agent session list; DSH conversations are untouched; the scope is decided by the agent. Local leftover records that are no longer valid will also be cleaned up.')
-                            : acp.label('从 Agent 会话列表移除，不会删除 DSH 对话；范围由 Agent 决定。', 'Removes the session from the agent session list; DSH conversations are untouched; the scope is decided by the agent.')}
-                        </p>
+                        <p className="dwa-hint">{confirmCopy(item, deleteSource, acp)}</p>
                         <div className="dwa-native-session-actions">
                           <button
                             type="button"
