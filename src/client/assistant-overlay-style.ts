@@ -240,11 +240,21 @@ const ASSISTANT_OVERLAY_CSS = `
 }
 `
 
+let mountedNode: HTMLStyleElement | null = null
+
 export function ensureAssistantOverlayStyle(): void {
   if (typeof document === 'undefined' || document.head === null) return
-  if (document.head.querySelector(`style[${STYLE_ATTR}="${STYLE_ID}"]`) !== null) return
+  if (mountedNode !== null) {
+    if (mountedNode.isConnected) return
+    // A newer plugin module instance already replaced our sheet; do not overwrite it with stale CSS.
+    if (document.head.querySelector(`style[${STYLE_ATTR}="${STYLE_ID}"]`) !== null) return
+  }
+  for (const node of Array.from(document.head.querySelectorAll(`style[${STYLE_ATTR}="${STYLE_ID}"]`))) {
+    node.remove()
+  }
   const style = document.createElement('style')
   style.setAttribute(STYLE_ATTR, STYLE_ID)
   style.textContent = ASSISTANT_OVERLAY_CSS
   document.head.appendChild(style)
+  mountedNode = style
 }

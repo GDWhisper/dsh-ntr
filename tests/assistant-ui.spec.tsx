@@ -524,21 +524,67 @@ describe('Personal assistant UI', () => {
     expect(mocks.assistant.clearResults).toHaveBeenCalledWith([{ sessionId: 'dsh-task-1', cursorAt: 2500 }])
   })
 
-  it('renders the fixed 3-color NTR brand mark in the sidebar launcher and injects sizing styles', () => {
-    const { container, rerender } = render(<AssistantNavIcon size={18} active={false} />)
-    const wrapper = container.querySelector('.ntr-asst-nav-icon') as HTMLElement | null
-    expect(wrapper).not.toBeNull()
-    expect(wrapper?.getAttribute('aria-hidden')).toBe('true')
-    expect(wrapper?.style.width).toBe('18px')
-    expect(wrapper?.style.height).toBe('18px')
-    expect(wrapper?.querySelector('svg.dwa-brand-mark')).not.toBeNull()
-    const overlayStyle = document.head.querySelector('style[data-dsh-ntr-style="assistant-overlay"]')
-    expect(overlayStyle?.textContent).toContain('.ntr-asst-nav-icon > .dwa-brand-mark')
+  it('renders the fixed 3-color NTR brand mark in the sidebar launcher and replaces stale styles without clobbering newer reloads', async () => {
+    const saved = Array.from(document.head.querySelectorAll('style[data-dsh-ntr-style="assistant"], style[data-dsh-ntr-style="assistant-overlay"]'))
+    for (const node of saved) node.remove()
+    try {
+      const staleMain = document.createElement('style')
+      staleMain.setAttribute('data-dsh-ntr-style', 'assistant')
+      staleMain.textContent = '/* stale main css */'
+      document.head.appendChild(staleMain)
+      const staleOverlay = document.createElement('style')
+      staleOverlay.setAttribute('data-dsh-ntr-style', 'assistant-overlay')
+      staleOverlay.textContent = '/* stale overlay css */'
+      document.head.appendChild(staleOverlay)
 
-    rerender(<AssistantNavIcon size={undefined as unknown as number} active={true} />)
-    const defaultWrapper = container.querySelector('.ntr-asst-nav-icon') as HTMLElement | null
-    expect(defaultWrapper?.style.width).toBe('16px')
-    expect(defaultWrapper?.style.height).toBe('16px')
+      vi.resetModules()
+      const v1Style = await import('../src/client/assistant-style.ts')
+      v1Style.ensureAssistantStyle()
+      expect(document.head.querySelector('style[data-dsh-ntr-style="assistant"]')?.textContent).toContain('.ntr-asst-title')
+      expect(document.head.querySelector('style[data-dsh-ntr-style="assistant-overlay"]')?.textContent).toContain('.ntr-asst-nav-icon > .dwa-brand-mark')
+
+      // Simulate a newer reloaded bundle replacing the sheets; V1 must NOT roll them back.
+      vi.resetModules()
+      const v2Style = await import('../src/client/assistant-style.ts')
+      v2Style.ensureAssistantStyle()
+      const v2Main = document.head.querySelector('style[data-dsh-ntr-style="assistant"]')
+      const v2Overlay = document.head.querySelector('style[data-dsh-ntr-style="assistant-overlay"]')
+      expect(v2Main).not.toBeNull()
+      expect(v2Overlay).not.toBeNull()
+      v1Style.ensureAssistantStyle()
+      expect(document.head.querySelector('style[data-dsh-ntr-style="assistant"]')).toBe(v2Main)
+      expect(document.head.querySelector('style[data-dsh-ntr-style="assistant-overlay"]')).toBe(v2Overlay)
+      expect(document.head.querySelectorAll('style[data-dsh-ntr-style="assistant"]').length).toBe(1)
+      expect(document.head.querySelectorAll('style[data-dsh-ntr-style="assistant-overlay"]').length).toBe(1)
+
+      const { container, rerender } = render(<AssistantNavIcon size={18} active={false} />)
+      const wrapper = container.querySelector('.ntr-asst-nav-icon') as HTMLElement | null
+      const svg = wrapper?.querySelector('svg.dwa-brand-mark') as SVGElement | null
+      expect(wrapper).not.toBeNull()
+      expect(wrapper?.getAttribute('aria-hidden')).toBe('true')
+      expect(wrapper?.style.width).toBe('18px')
+      expect(wrapper?.style.height).toBe('18px')
+      expect(svg).not.toBeNull()
+      expect(svg?.getAttribute('width')).toBe('18')
+      expect(svg?.getAttribute('height')).toBe('18')
+      expect(svg?.style.width).toBe('18px')
+      expect(svg?.style.height).toBe('18px')
+
+      rerender(<AssistantNavIcon size={undefined as unknown as number} active={true} />)
+      const defaultWrapper = container.querySelector('.ntr-asst-nav-icon') as HTMLElement | null
+      const defaultSvg = defaultWrapper?.querySelector('svg.dwa-brand-mark') as SVGElement | null
+      expect(defaultWrapper?.style.width).toBe('16px')
+      expect(defaultWrapper?.style.height).toBe('16px')
+      expect(defaultSvg?.getAttribute('width')).toBe('16')
+      expect(defaultSvg?.getAttribute('height')).toBe('16')
+      expect(defaultSvg?.style.width).toBe('16px')
+      expect(defaultSvg?.style.height).toBe('16px')
+    } finally {
+      for (const node of document.head.querySelectorAll('style[data-dsh-ntr-style="assistant"], style[data-dsh-ntr-style="assistant-overlay"]')) {
+        node.remove()
+      }
+      for (const node of saved) document.head.appendChild(node)
+    }
   })
 
   it('shows default NTR 助理 title and supports custom display name in panel and settings', async () => {

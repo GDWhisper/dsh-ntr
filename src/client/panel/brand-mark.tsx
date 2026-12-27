@@ -2,7 +2,7 @@
  * Animated 3-color brand mark for the NTR settings page header.
  *
  * Uses the same expanded open-frame N geometry as `icon.svg` (36x36 viewBox,
- * rendered at native 36x36, no masks or ids so multiple mounts never collide).
+ * defaulting to 36x36 when `size` is omitted, no masks or ids so multiple mounts never collide).
  * Each of the three shapes (shell frame, inner N, floating diamond core) holds
  * its distinct brand color (#4D6BFE blue, #7C3AED violet, #06B6D4 cyan) for
  * 24% of the 6s cycle and shifts cleanly over 9.33% (0.56s) in sync with each
@@ -47,14 +47,16 @@ const BRAND_MARK_CSS = `
 `
 
 /** Decorative 3-color shifting open-frame N mark with a gently turning diamond core. */
-export function NtrBrandMark() {
+export function NtrBrandMark({ size }: { size?: number } = {}) {
+  const dim = size ?? 36
   return (
     <svg
       className="dwa-brand-mark"
-      width="36"
-      height="36"
+      width={dim}
+      height={dim}
       viewBox="0 0 36 36"
       fill="none"
+      style={size === undefined ? undefined : { width: size, height: size }}
       aria-hidden="true"
     >
       <style>{BRAND_MARK_CSS}</style>

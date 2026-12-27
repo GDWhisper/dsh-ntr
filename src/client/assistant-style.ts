@@ -872,13 +872,27 @@ const ASSISTANT_CSS = `
 
 `
 
+let mountedNode: HTMLStyleElement | null = null
+
 export function ensureAssistantStyle(): void {
   if (typeof document === 'undefined' || document.head === null) return
-  if (document.head.querySelector(`style[${STYLE_ATTR}="${STYLE_ID}"]`) === null) {
-    const style = document.createElement('style')
-    style.setAttribute(STYLE_ATTR, STYLE_ID)
-    style.textContent = ASSISTANT_CSS
-    document.head.appendChild(style)
+  if (mountedNode !== null) {
+    if (mountedNode.isConnected) {
+      ensureAssistantOverlayStyle()
+      return
+    }
+    if (document.head.querySelector(`style[${STYLE_ATTR}="${STYLE_ID}"]`) !== null) {
+      ensureAssistantOverlayStyle()
+      return
+    }
   }
+  for (const node of Array.from(document.head.querySelectorAll(`style[${STYLE_ATTR}="${STYLE_ID}"]`))) {
+    node.remove()
+  }
+  const style = document.createElement('style')
+  style.setAttribute(STYLE_ATTR, STYLE_ID)
+  style.textContent = ASSISTANT_CSS
+  document.head.appendChild(style)
+  mountedNode = style
   ensureAssistantOverlayStyle()
 }

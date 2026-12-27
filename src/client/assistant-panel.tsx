@@ -42,7 +42,7 @@ export function AssistantNavIcon({ size = 16 }: { size: number; active: boolean 
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      <NtrBrandMark />
+      <NtrBrandMark size={size} />
     </span>
   )
 }
