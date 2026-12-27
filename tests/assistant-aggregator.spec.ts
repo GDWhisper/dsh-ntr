@@ -89,9 +89,9 @@ describe('AssistantAggregator', () => {
 
     expect(snap.badge).toEqual({
       attention: 2,
-      failedUnread: 1,
+      failedUnread: 0,
       finishedUnread: 0,
-      running: 1,
+      running: 0,
       tone: 'attention',
       count: 2,
     })
@@ -178,6 +178,88 @@ describe('AssistantAggregator', () => {
     expect(snap.items).toEqual([])
     expect(snap.badge.tone).toBe('none')
     expect(snap.binding.state).toBe('unconfigured')
+  })
+
+  it('counts badge running and unread terminal states only for assistant-tracked task runs', async () => {
+    store.recordTerminal({ sessionId: 'chat-done', source: 'acp', status: 'finished', updatedAt: 900 })
+    store.recordTerminal({ sessionId: 'task-done', source: 'acp', status: 'finished', updatedAt: 950 })
+
+    let taskStatus: 'running' | 'finished' = 'finished'
+    let taskFinishedAt = 960
+    let taskAcpRunning = false
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      getAssistantTasks: () => [
+        { sessionId: 'task-done', status: taskStatus, finishedAt: taskFinishedAt, updatedAt: taskFinishedAt },
+      ],
+      listAcpSessions: () => [
+        { sessionId: 'acp-chat', dshSessionId: 'chat-done', running: false, closed: false, title: 'Chat' },
+        { sessionId: 'acp-task', dshSessionId: 'task-done', running: taskAcpRunning, closed: false, title: 'Task' },
+      ],
+      now: () => clock,
+    })
+
+    let snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'chat-done')?.unread).toBe(true)
+    expect(snap.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 1,
+      running: 0,
+      tone: 'finished',
+      count: 1,
+    })
+
+    store.dismiss('task-done', 950)
+    snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'chat-done')?.unread).toBe(true)
+    expect(snap.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+
+    // A later manual follow-up turn in the already-settled task session does not re-trigger the badge.
+    taskAcpRunning = true
+    snap = await agg.buildSnapshot()
+    expect(snap.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+    taskAcpRunning = false
+    clock = 2000
+    agg.noteAcpTurnEnd('task-done', 'failed', 'manual follow-up failed')
+    snap = await agg.buildSnapshot()
+    expect(snap.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+
+    // While a task is actively running, its session contributes to the running dot.
+    taskStatus = 'running'
+    taskFinishedAt = 2100
+    taskAcpRunning = true
+    snap = await agg.buildSnapshot()
+    expect(snap.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 1,
+      tone: 'running',
+      count: 0,
+    })
   })
 
   it('negatively caches untitled native sessions, loads DSH titles for ACP chats, and marks ACP-only rows non-openable', async () => {

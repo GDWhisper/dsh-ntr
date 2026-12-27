@@ -327,15 +327,31 @@ export function AssistantInbox({
 
   const tasks = snapshot?.tasks ?? []
   const items = snapshot?.items ?? []
+  const itemBySessionId = new Map(items.map(item => [item.sessionId, item]))
   const visibleItems = showArchived ? items : items.filter(item => !item.archived)
   const archivedCount = items.filter(item => item.archived).length
-  const unreadResults = items.filter(
-    item => !item.archived && item.unread && (item.status === 'finished' || item.status === 'failed' || item.status === 'aborted'),
-  )
+  const isUnreadResult = (item: AssistantSessionItem | undefined): item is AssistantSessionItem =>
+    item !== undefined
+    && !item.archived
+    && item.unread
+    && (item.status === 'finished' || item.status === 'failed' || item.status === 'aborted')
+  const unreadResults = items.filter(isUnreadResult)
+  const seenTaskSessionIds = new Set<string>()
+  const unreadTaskItems = tasks.flatMap(task => {
+    if (seenTaskSessionIds.has(task.sessionId)) return []
+    const item = itemBySessionId.get(task.sessionId)
+    if (!isUnreadResult(item) || task.status !== item.status) return []
+    seenTaskSessionIds.add(task.sessionId)
+    return [item]
+  })
   const activity = summarizeAssistantActivity(ui, snapshot)
 
   const handleClearResults = (): void => {
     void acp.assistant.clearResults(unreadResults.map(item => ({ sessionId: item.sessionId, cursorAt: item.updatedAt })))
+  }
+
+  const handleClearTaskResults = (): void => {
+    void acp.assistant.clearResults(unreadTaskItems.map(item => ({ sessionId: item.sessionId, cursorAt: item.updatedAt })))
   }
 
   return (
@@ -379,7 +395,13 @@ export function AssistantInbox({
         <section className="ntr-asst-section" aria-label={acp.label('助理跟进中的任务', 'Tasks dispatched by assistant')}>
           <div className="ntr-asst-section-head">
             <h3 className="ntr-asst-section-title">{acp.label('助理跟进中的任务', 'Assistant tasks')}</h3>
-            <span className="ntr-asst-detail">{acp.label('只读', 'Read-only')}</span>
+            {unreadTaskItems.length > 0 ? (
+              <button type="button" className="ntr-asst-btn is-quiet" onClick={handleClearTaskResults}>
+                {acp.label('全部已读', 'Mark all read')}
+              </button>
+            ) : (
+              <span className="ntr-asst-detail">{acp.label('只读', 'Read-only')}</span>
+            )}
           </div>
 
           {snapshot === undefined ? (
@@ -392,7 +414,10 @@ export function AssistantInbox({
             </div>
           ) : (
             <div className="ntr-asst-list">
-              {tasks.map(task => (
+              {tasks.map(task => {
+                const matchedItem = itemBySessionId.get(task.sessionId)
+                const unreadItem = isUnreadResult(matchedItem) && task.status === matchedItem.status ? matchedItem : undefined
+                return (
                 <article key={task.id} className="ntr-asst-card">
                   <div className="ntr-asst-row-top">
                     <span className={`ntr-asst-dot ${dotTone(task.status)}`} aria-hidden="true" />
@@ -404,6 +429,15 @@ export function AssistantInbox({
                     >
                       {task.title}
                     </button>
+                    {unreadItem !== undefined && (
+                      <button
+                        type="button"
+                        className="ntr-asst-receipt-link"
+                        onClick={() => { void acp.assistant.dismiss(unreadItem.sessionId, unreadItem.updatedAt) }}
+                      >
+                        {acp.label('已读', 'Read')}
+                      </button>
+                    )}
                     <button type="button" className="ntr-asst-receipt-link" onClick={() => onOpenSession(task.sessionId)}>
                       {acp.label('打开', 'Open')}
                     </button>
@@ -417,7 +451,8 @@ export function AssistantInbox({
                     <div className="ntr-asst-detail">{task.summary}</div>
                   )}
                 </article>
-              ))}
+                )
+              })}
             </div>
           )}
         </section>

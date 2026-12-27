@@ -391,16 +391,28 @@ export function compareAssistantItems(a: AssistantSessionItem, b: AssistantSessi
   return a.sessionId.localeCompare(b.sessionId)
 }
 
-/** Compute compact badge semantics following strict priority: attention > failed > finished > running. */
-export function computeAssistantBadge(items: readonly AssistantSessionItem[]): AssistantBadgeSummary {
+/**
+ * Compute compact badge semantics following strict priority: attention > failed > finished > running.
+ * Pending approvals/questions count across all non-archived sessions; running and unread terminal
+ * counts only cover sessions explicitly present in `trackedSessionIds`. When `trackedSessionIds`
+ * is omitted (fail-closed), only `attention` items are counted.
+ */
+export function computeAssistantBadge(
+  items: readonly AssistantSessionItem[],
+  trackedSessionIds?: ReadonlySet<string>,
+): AssistantBadgeSummary {
   let attention = 0
   let failedUnread = 0
   let finishedUnread = 0
   let running = 0
   for (const item of items) {
     if (item.archived) continue
-    if (item.status === 'attention') attention++
-    else if (item.status === 'running' || item.status === 'waiting') running++
+    if (item.status === 'attention') {
+      attention++
+      continue
+    }
+    if (trackedSessionIds === undefined || !trackedSessionIds.has(item.sessionId)) continue
+    if (item.status === 'running' || item.status === 'waiting') running++
     else if (item.unread && item.status === 'failed') failedUnread++
     else if (item.unread && (item.status === 'finished' || item.status === 'aborted')) finishedUnread++
   }

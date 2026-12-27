@@ -19,6 +19,7 @@ import {
   type AssistantSessionItem,
   type AssistantSessionStatus,
   type AssistantSnapshot,
+  type AssistantTaskView,
 } from '../protocol/assistant.ts'
 import type { AssistantStateStore } from './assistant-store.ts'
 
@@ -99,6 +100,8 @@ export interface AssistantAggregatorDeps {
   listAcpSessions: () => readonly AggregatedAcpSessionInput[]
   /** Active ACP permission + elicitation requests. */
   listAcpPendingAsks?: () => readonly AggregatedAcpAskInput[]
+  /** Project tasks dispatched by the assistant itself (scopes badge counts to the assistant's own task runs). */
+  getAssistantTasks?: () => readonly Pick<AssistantTaskView, 'sessionId' | 'status' | 'finishedAt' | 'updatedAt'>[]
   /** Live native sessions from `ctx.sessions.list()`. */
   listLiveNativeSessions?: () => readonly { id: string; header: NativeSessionHeaderLike }[]
   /** Optional `ctx.sessionQuery` for persisted native sessions and titles. */
@@ -373,6 +376,14 @@ export class AssistantAggregator {
     const wsLookup = this.buildWorkspaceLookup()
     const items: AssistantSessionItem[] = []
     const acpOwnedDshIds = new Set<string>()
+    const latestTaskBySession = new Map<string, Pick<AssistantTaskView, 'sessionId' | 'status' | 'finishedAt' | 'updatedAt'>>()
+    for (const task of this.deps.getAssistantTasks?.() ?? []) {
+      const prev = latestTaskBySession.get(task.sessionId)
+      if (prev === undefined || task.updatedAt >= prev.updatedAt) {
+        latestTaskBySession.set(task.sessionId, task)
+      }
+    }
+    const trackedSessionIds = new Set<string>()
 
     const asksBySession = new Map<string, AggregatedAcpAskInput[]>()
     for (const ask of this.deps.listAcpPendingAsks?.() ?? []) {
@@ -431,6 +442,18 @@ export class AssistantAggregator {
       const ws = this.resolveWorkspace(publicId, acp.cwd, wsLookup)
       const archived = wsLookup.archived.has(publicId) || (acp.closed && asks.length === 0 && !acp.running && terminal === undefined)
       const unread = !archived && (status === 'attention' || (terminal !== undefined && terminal.updatedAt > dismissedAt && !acp.running))
+      const task = latestTaskBySession.get(publicId)
+      if (task !== undefined) {
+        if (task.status === 'running') {
+          trackedSessionIds.add(publicId)
+        } else if (
+          !acp.running
+          && terminal !== undefined
+          && terminal.updatedAt <= (task.finishedAt ?? task.updatedAt)
+        ) {
+          trackedSessionIds.add(publicId)
+        }
+      }
       items.push({
         sessionId: publicId,
         source: 'acp',
@@ -496,7 +519,7 @@ export class AssistantAggregator {
       settings: state.settings,
       binding: this.deps.getBindingView(),
       items,
-      badge: computeAssistantBadge(items),
+      badge: computeAssistantBadge(items, trackedSessionIds),
       generatedAt,
     }
   }

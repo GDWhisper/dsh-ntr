@@ -90,7 +90,16 @@ describe('assistant protocol helpers', () => {
       'archived',
     ])
 
+    const tracked = new Set(['running', 'unread-done'])
     expect(computeAssistantBadge(items)).toEqual({
+      attention: 1,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'attention',
+      count: 1,
+    })
+    expect(computeAssistantBadge(items, tracked)).toEqual({
       attention: 1,
       failedUnread: 0,
       finishedUnread: 1,
@@ -98,7 +107,15 @@ describe('assistant protocol helpers', () => {
       tone: 'attention',
       count: 1,
     })
-    expect(computeAssistantBadge([mk({ status: 'failed', unread: true }), mk({ status: 'running' })])).toEqual({
+    expect(computeAssistantBadge([mk({ sessionId: 'other', status: 'finished', unread: true }), mk({ sessionId: 'other-run', status: 'running' })], tracked)).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'failed', unread: true }), mk({ sessionId: 'task-2', status: 'running' })], new Set(['task-1', 'task-2']))).toEqual({
       attention: 0,
       failedUnread: 1,
       finishedUnread: 0,
@@ -106,7 +123,15 @@ describe('assistant protocol helpers', () => {
       tone: 'failed',
       count: 1,
     })
-    expect(computeAssistantBadge([mk({ status: 'running' })])).toEqual({
+    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'finished', unread: true })], new Set(['task-1']))).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 1,
+      running: 0,
+      tone: 'finished',
+      count: 1,
+    })
+    expect(computeAssistantBadge([mk({ sessionId: 'task-2', status: 'running' })], new Set(['task-2']))).toEqual({
       attention: 0,
       failedUnread: 0,
       finishedUnread: 0,
@@ -114,6 +139,7 @@ describe('assistant protocol helpers', () => {
       tone: 'running',
       count: 0,
     })
+    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'finished', unread: true, archived: true })], new Set(['task-1'])).tone).toBe('none')
     expect(computeAssistantBadge([mk({ status: 'idle' })]).tone).toBe('none')
   })
 })

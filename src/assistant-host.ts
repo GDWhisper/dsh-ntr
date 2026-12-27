@@ -224,6 +224,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     },
     getSessionQuery: () => ctx.get('sessionQuery') as NativeSessionQueryLike | undefined,
     getWorkspaceRegistry: () => readWorkspaceRegistry(),
+    getAssistantTasks: () => taskTracker.list(),
   })
 
   const readWorkspaces = (): AssistantWorkspaceOption[] => {

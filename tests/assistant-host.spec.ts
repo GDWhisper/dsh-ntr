@@ -79,6 +79,13 @@ describe('assistant host integration', () => {
             list: () => [{ id: 'ws-a', path: '/repo/a', title: 'Repo A', sessionIds: ['native-1'] }],
           }
         }
+        if (key === 'sessionController') {
+          return {
+            create: async () => ({ sessionId: 'dsh-task-1', agentPreset: 'acp' }),
+            rename: async () => {},
+            prompt: async () => {},
+          }
+        }
         return undefined
       },
       on: (name: string, listener: (...args: unknown[]) => unknown) => {
@@ -141,6 +148,7 @@ describe('assistant host integration', () => {
       pendingPermissionViews: () => pendingPermissions,
       pendingElicitationViews: () => [],
       lockedAgentFor: (sid: string) => (sid === 'dsh-acp-1' ? 'a1' : undefined),
+      bindChatAgent: vi.fn(),
     } as unknown as BridgeManager
 
     const host = createAssistantHost({
@@ -200,6 +208,20 @@ describe('assistant host integration', () => {
     const snap2 = await host.rpcSurface.snapshot()
     expect(snap2.items.find(item => item.sessionId === 'native-1')).toMatchObject({ status: 'failed', statusDetail: 'native boom' })
 
+    // Clearing all pending asks drops the badge to none even when ordinary sessions have unread outcomes.
+    pendingPermissions.length = 0
+    const snap3 = await host.rpcSurface.snapshot()
+    expect(snap3.items.find(item => item.sessionId === 'dsh-acp-1')?.unread).toBe(true)
+    expect(snap3.items.find(item => item.sessionId === 'native-1')?.unread).toBe(true)
+    expect(snap3.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+
     // Multiple events coalesce: stream chunks go over assistant/messages, structural over assistant/changed.
     const streamSeen: string[] = []
     hub.subscribe(ev => { if (ev.type === 'assistant/messages') streamSeen.push(ev.type) })
@@ -207,12 +229,61 @@ describe('assistant host integration', () => {
     expect(seenEvents).toEqual(['assistant/changed'])
     expect(streamSeen).toEqual(['assistant/messages'])
 
+    // A task dispatched by the assistant lights up the badge until dismissed,
+    // and a later manual follow-up turn in that settled chat does not re-trigger it.
+    const dispatched = await host.rpcSurface.dispatch?.({ task: 'run check', workspaceId: 'ws-a' })
+    expect(dispatched).toMatchObject({ ok: true, task: { sessionId: 'dsh-task-1', status: 'running' } })
+    sessions = [
+      ...sessions,
+      {
+        sessionId: 'acp-task-1',
+        dshSessionId: 'dsh-task-1',
+        agentId: 'a1',
+        acpSessionId: 'wire-task-1',
+        cwd: '/repo/a',
+        title: 'Task Chat',
+        running: false,
+        closed: false,
+        seq: 1,
+      },
+    ]
+    hub.broadcast({ type: 'session/created', sessionId: 'acp-task-1', session: sessions[sessions.length - 1] })
+    hub.broadcast({ type: 'turn/end', sessionId: 'acp-task-1', turnId: 't-task-1', stopReason: 'end_turn' })
+    const snap4 = await host.rpcSurface.snapshot()
+    expect(snap4.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 1,
+      running: 0,
+      tone: 'finished',
+      count: 1,
+    })
+    const taskItem4 = snap4.items.find(item => item.sessionId === 'dsh-task-1')
+    expect(taskItem4?.unread).toBe(true)
+    host.rpcSurface.dismiss('dsh-task-1', taskItem4!.updatedAt)
+    const snap5 = await host.rpcSurface.snapshot()
+    expect(snap5.badge.tone).toBe('none')
+
+    vi.advanceTimersByTime(100)
+    hub.broadcast({ type: 'turn/end', sessionId: 'acp-task-1', turnId: 't-task-2', stopReason: 'error', error: 'manual fail' })
+    const snap6 = await host.rpcSurface.snapshot()
+    expect(snap6.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+    vi.advanceTimersByTime(100)
+    const seenBeforeDispose = seenEvents.length
+
     // Dispose removes listeners and suppresses future broadcasts.
     host.dispose()
     expect((hostListeners.get('session/event') ?? []).length).toBe(0)
     sessions = []
     hub.broadcast({ type: 'turn/start', sessionId: 'acp-chat-1', turnId: 't2', text: 'x' })
     vi.advanceTimersByTime(200)
-    expect(seenEvents).toEqual(['assistant/changed'])
+    expect(seenEvents.length).toBe(seenBeforeDispose)
   })
 })

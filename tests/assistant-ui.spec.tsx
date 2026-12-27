@@ -341,4 +341,186 @@ describe('Personal assistant UI', () => {
     })
     expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ overrideModel: 'bar' })
   })
+
+  it('lets users dismiss unread assistant-task results directly inside the default tasks drawer tab without touching unrelated items', async () => {
+    const { acp, mocks } = makeFakeStore({}, {
+      badge: { attention: 0, failedUnread: 0, finishedUnread: 1, running: 0, tone: 'finished', count: 1 },
+      tasks: [
+        {
+          id: 't-1',
+          sessionId: 'dsh-task-1',
+          title: 'Finished Task',
+          workspaceId: 'ws-1',
+          workspaceTitle: 'Main Repo',
+          cwd: '/repo/main',
+          agentId: 'a1',
+          task: 'run checks',
+          status: 'finished',
+          createdAt: 1000,
+          updatedAt: 2500,
+          finishedAt: 2500,
+        },
+        {
+          id: 't-dup',
+          sessionId: 'dsh-task-1',
+          title: 'Finished Task Duplicate',
+          workspaceId: 'ws-1',
+          workspaceTitle: 'Main Repo',
+          cwd: '/repo/main',
+          agentId: 'a1',
+          task: 'run checks again',
+          status: 'finished',
+          createdAt: 1000,
+          updatedAt: 2400,
+          finishedAt: 2400,
+        },
+        {
+          id: 't-run',
+          sessionId: 'dsh-task-run',
+          title: 'Running Task',
+          workspaceId: 'ws-1',
+          workspaceTitle: 'Main Repo',
+          cwd: '/repo/main',
+          agentId: 'a1',
+          task: 'still working',
+          status: 'running',
+          createdAt: 1000,
+          updatedAt: 2600,
+        },
+        {
+          id: 't-read',
+          sessionId: 'dsh-task-read',
+          title: 'Already Read Task',
+          workspaceId: 'ws-1',
+          workspaceTitle: 'Main Repo',
+          cwd: '/repo/main',
+          agentId: 'a1',
+          task: 'done earlier',
+          status: 'finished',
+          createdAt: 1000,
+          updatedAt: 1500,
+          finishedAt: 1500,
+        },
+        {
+          id: 't-arch',
+          sessionId: 'dsh-task-arch',
+          title: 'Archived Task',
+          workspaceId: 'ws-1',
+          workspaceTitle: 'Main Repo',
+          cwd: '/repo/main',
+          agentId: 'a1',
+          task: 'archived work',
+          status: 'finished',
+          createdAt: 1000,
+          updatedAt: 1600,
+          finishedAt: 1600,
+        },
+        {
+          id: 't-diverged',
+          sessionId: 'dsh-task-diverged',
+          title: 'Diverged Task',
+          workspaceId: 'ws-1',
+          workspaceTitle: 'Main Repo',
+          cwd: '/repo/main',
+          agentId: 'a1',
+          task: 'original run succeeded',
+          status: 'finished',
+          createdAt: 1000,
+          updatedAt: 1700,
+          finishedAt: 1700,
+        },
+      ],
+      items: [
+        {
+          sessionId: 'dsh-task-1',
+          source: 'acp',
+          kind: 'chat',
+          title: 'Finished Task',
+          status: 'finished',
+          updatedAt: 2500,
+          unread: true,
+          canDecideInline: false,
+          openable: true,
+          archived: false,
+        },
+        {
+          sessionId: 'dsh-task-run',
+          source: 'acp',
+          kind: 'chat',
+          title: 'Running Task',
+          status: 'running',
+          updatedAt: 2600,
+          unread: false,
+          canDecideInline: false,
+          openable: true,
+          archived: false,
+        },
+        {
+          sessionId: 'dsh-task-read',
+          source: 'acp',
+          kind: 'chat',
+          title: 'Already Read Task',
+          status: 'finished',
+          updatedAt: 1500,
+          unread: false,
+          canDecideInline: false,
+          openable: true,
+          archived: false,
+        },
+        {
+          sessionId: 'dsh-task-arch',
+          source: 'acp',
+          kind: 'chat',
+          title: 'Archived Task',
+          status: 'finished',
+          updatedAt: 1600,
+          unread: true,
+          canDecideInline: false,
+          openable: true,
+          archived: true,
+        },
+        {
+          sessionId: 'dsh-task-diverged',
+          source: 'acp',
+          kind: 'chat',
+          title: 'Diverged Task',
+          status: 'failed',
+          updatedAt: 2800,
+          unread: true,
+          canDecideInline: false,
+          openable: true,
+          archived: false,
+        },
+        {
+          sessionId: 'ordinary-chat',
+          source: 'acp',
+          kind: 'chat',
+          title: 'Ordinary Chat',
+          status: 'finished',
+          updatedAt: 2900,
+          unread: true,
+          canDecideInline: false,
+          openable: true,
+          archived: false,
+        },
+      ],
+    })
+
+    render(<AssistantPanel acp={acp} onOpenSession={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: '1 个任务进行中' }))
+    expect(screen.getByRole('button', { name: /助理任务/ }).getAttribute('aria-pressed')).toBe('true')
+
+    // Only the matching unread non-archived task cards (`t-1` and `t-dup` on `dsh-task-1`) show 已读;
+    // `全部已读` deduplicates by sessionId and excludes unrelated, running, read, archived, and diverged items.
+    expect(screen.getAllByRole('button', { name: '已读' })).toHaveLength(2)
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: '已读' })[0])
+    })
+    expect(mocks.assistant.dismiss).toHaveBeenCalledWith('dsh-task-1', 2500)
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '全部已读' }))
+    })
+    expect(mocks.assistant.clearResults).toHaveBeenCalledWith([{ sessionId: 'dsh-task-1', cursorAt: 2500 }])
+  })
 })
