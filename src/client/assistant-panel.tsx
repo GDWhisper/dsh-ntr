@@ -2,10 +2,25 @@
  * Personal assistant navigation icon, non-interactive trailing badge, and main
  * panel registered under `sidebar.panellist`, `sidebar.panellist.trailing`,
  * and `main` (keyed by `ASSISTANT_PANEL_ID`).
+ *
+ * Layout (Plan A, conversation-first):
+ * - First glance shows only the centered single-column conversation with the
+ *   assistant (no manual dispatch form, no side-by-side ops console).
+ * - A quiet pill in the slim header shows live task/confirmation status and
+ *   opens an on-demand read-only slide-over drawer defaulting to tasks
+ *   dispatched by the assistant, with an optional toggle to all host sessions.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { openAcpSettingsDialog, useUi } from './acp-ui.tsx'
-import { AssistantInbox } from './assistant-inbox.tsx'
+import { AssistantChat } from './assistant-chat.tsx'
+import {
+  AssistantInbox,
+  loadAssistantDrawerScope,
+  saveAssistantDrawerScope,
+  subscribeAssistantDrawerScope,
+  summarizeAssistantActivity,
+  type AssistantDrawerScope,
+} from './assistant-inbox.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
 import type { AcpStore } from './store.ts'
@@ -34,12 +49,44 @@ export function AssistantNavIcon({ size = 16 }: { size: number; active: boolean 
   )
 }
 
+function ResetIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.2 8a4.8 4.8 0 1 1 1.4 3.4" />
+      <path d="M3.2 4.5v3.5h3.5" />
+    </svg>
+  )
+}
+
+function SettingsIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
+    </svg>
+  )
+}
+
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  )
+}
+
 function badgeToneClass(tone: AssistantBadgeSummary['tone']): string {
   if (tone === 'attention') return 'is-attention'
   if (tone === 'failed') return 'is-failed'
   if (tone === 'finished') return 'is-finished'
   if (tone === 'running') return 'is-running'
   return ''
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
 }
 
 /**
@@ -73,11 +120,11 @@ function bindingLabel(acp: AcpStore, binding: AssistantBindingView | undefined):
   }
 }
 
-function bindingToneClass(binding: AssistantBindingView | undefined): string {
+function bindingDotClass(binding: AssistantBindingView | undefined): string {
   if (binding === undefined) return ''
-  if (binding.state === 'error') return 'is-error'
+  if (binding.state === 'error') return 'is-failed'
   if (binding.state === 'unconfigured') return 'is-attention'
-  if (binding.state === 'ready') return 'is-ok'
+  if (binding.state === 'ready') return 'is-finished'
   return ''
 }
 
@@ -108,9 +155,12 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   const snapshot = ui.assistant
   const binding = snapshot?.binding
   const messages = snapshot?.messages ?? []
-  const [draft, setDraft] = useState('')
-  const [submitError, setSubmitError] = useState<string>()
-  const bottomRef = useRef<HTMLDivElement | null>(null)
+  const drawerId = useId()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const scope = useSyncExternalStore(subscribeAssistantDrawerScope, loadAssistantDrawerScope)
+  const pillRef = useRef<HTMLButtonElement | null>(null)
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null)
+  const surfaceRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     assistantPanelMounts++
@@ -126,158 +176,187 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   }, [acp])
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [messages.length])
+    const el = surfaceRef.current
+    if (el !== null) el.inert = drawerOpen
+    if (!drawerOpen) return
+    closeBtnRef.current?.focus()
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || isEditableTarget(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      setDrawerOpen(false)
+      pillRef.current?.focus()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => { document.removeEventListener('keydown', onKeyDown) }
+  }, [drawerOpen])
 
   const streaming = messages.some(msg => msg.status === 'streaming')
   const busy = ui.assistantBusy === true || streaming
   const unavailable = binding?.state === 'unconfigured' || binding?.state === 'error'
   const bannerMessage = binding?.state === 'unconfigured'
-    ? acp.label('尚未配置可用的 ACP 智能体，但会话聚合与审批收件箱仍可正常使用', 'No ACP agent is configured yet; session aggregation and approvals remain available')
+    ? acp.label('尚未配置可用的 ACP 智能体，但仍可查看后台任务与待处理确认', 'No ACP agent is configured yet; background tasks and confirmations remain visible')
     : binding?.state === 'error'
       ? (binding.message ?? acp.label('助理会话暂不可用，请检查设置', 'Assistant session is unavailable; check settings'))
       : ui.assistantError
 
-  const handleSend = async (): Promise<void> => {
-    const trimmed = draft.trim()
-    if (trimmed === '' || busy) return
-    setSubmitError(undefined)
-    const result = await acp.assistant.sendPrompt(trimmed)
-    if (result.ok) setDraft('')
-    else setSubmitError(result.message)
+  const activity = summarizeAssistantActivity(ui, snapshot)
+  const pillToneClass = activity.attentionCount > 0
+    ? 'is-attention'
+    : activity.runningTaskCount > 0
+      ? 'is-running'
+      : ''
+  const pillDotClass = activity.attentionCount > 0
+    ? 'is-attention'
+    : activity.runningTaskCount > 0
+      ? 'is-running'
+      : ''
+  const pillLabel = activity.attentionCount > 0
+    ? activity.runningTaskCount > 0
+      ? acp.label(
+          `${String(activity.attentionCount)} 待确认 · ${String(activity.runningTaskCount)} 进行中`,
+          `${String(activity.attentionCount)} pending · ${String(activity.runningTaskCount)} running`,
+        )
+      : acp.label(`${String(activity.attentionCount)} 待确认`, `${String(activity.attentionCount)} pending`)
+    : activity.runningTaskCount > 0
+      ? acp.label(`${String(activity.runningTaskCount)} 个任务进行中`, `${String(activity.runningTaskCount)} running`)
+      : acp.label('后台动态', 'Activity')
+
+  const handleScopeChange = (next: AssistantDrawerScope): void => {
+    saveAssistantDrawerScope(next)
   }
 
   return (
     <div className="ntr-asst-root" aria-label={acp.label('个人助理', 'Personal assistant')}>
-      <header className="ntr-asst-header">
-        <div className="ntr-asst-heading">
-          <NtrBrandMark />
-          <h2 className="ntr-asst-title">{acp.label('个人助理', 'Personal assistant')}</h2>
-          <span className={`ntr-asst-pill ${bindingToneClass(binding)}`}>
-            {bindingLabel(acp, binding)}
-          </span>
-          {binding?.agentId !== undefined && (
-            <span className="ntr-asst-pill">{binding.agentId}</span>
-          )}
-        </div>
-        <div className="ntr-asst-header-actions">
-          <button
-            type="button"
-            className="ntr-asst-btn"
-            onClick={() => { void acp.assistant.refresh() }}
-          >
-            {acp.label('刷新', 'Refresh')}
-          </button>
-          <button
-            type="button"
-            className="ntr-asst-btn"
-            onClick={() => openAcpSettingsDialog('assistant')}
-          >
-            {acp.label('助理设置', 'Assistant settings')}
-          </button>
-        </div>
-      </header>
+      <div
+        ref={surfaceRef}
+        className="ntr-asst-main-layer"
+        aria-hidden={drawerOpen || undefined}
+      >
+        <header className={`ntr-asst-header${messages.length > 0 ? ' has-line' : ''}`}>
+          <div className="ntr-asst-heading">
+            <span className="ntr-asst-avatar" aria-hidden="true">
+              <NtrBrandMark />
+            </span>
+            <h2 className="ntr-asst-title">{acp.label('个人助理', 'Personal assistant')}</h2>
+            <span className="ntr-asst-state">
+              <span className={`ntr-asst-dot ${bindingDotClass(binding)}`} aria-hidden="true" />
+              {bindingLabel(acp, binding)}
+            </span>
+          </div>
 
-      {bannerMessage !== undefined && (
-        <div className={`ntr-asst-banner${binding?.state === 'error' || ui.assistantError !== undefined ? ' is-error' : ''}`} role="status">
-          <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{bannerMessage}</span>
-          {unavailable && (
-            <button type="button" className="ntr-asst-btn" onClick={() => openAcpSettingsDialog('assistant')}>
-              {acp.label('前往设置', 'Open settings')}
+          <div className="ntr-asst-header-actions">
+            <button
+              ref={pillRef}
+              type="button"
+              className={`ntr-asst-pill-btn ${pillToneClass}${drawerOpen ? ' is-open' : ''}`}
+              aria-expanded={drawerOpen}
+              aria-controls={drawerId}
+              onClick={() => {
+                setDrawerOpen(prev => {
+                  const next = !prev
+                  if (next) void acp.assistant.refresh()
+                  return next
+                })
+              }}
+            >
+              {(activity.attentionCount > 0 || activity.runningTaskCount > 0) && (
+                <span className={`ntr-asst-dot ${pillDotClass}`} aria-hidden="true" />
+              )}
+              <span>{pillLabel}</span>
             </button>
-          )}
-        </div>
-      )}
 
-      <div className="ntr-asst-grid">
-        <div className="ntr-asst-pane">
-          <AssistantInbox
-            acp={acp}
-            ui={ui}
-            snapshot={snapshot}
-            onOpenSession={onOpenSession}
-          />
-        </div>
-
-        <aside className="ntr-asst-chat" aria-label={acp.label('助理对话', 'Assistant conversation')}>
-          <div className="ntr-asst-chat-head">
-            <span className="ntr-asst-section-title">{acp.label('助理对话', 'Assistant chat')}</span>
             <button
               type="button"
-              className="ntr-asst-btn is-quiet"
+              className="ntr-asst-icon-btn"
               disabled={busy || messages.length === 0}
+              title={acp.label('重置对话', 'Reset chat')}
+              aria-label={acp.label('重置对话', 'Reset chat')}
               onClick={() => { void acp.assistant.reset() }}
             >
-              {acp.label('重置对话', 'Reset chat')}
+              <ResetIcon />
+            </button>
+
+            <button
+              type="button"
+              className="ntr-asst-icon-btn"
+              title={acp.label('助理设置', 'Assistant settings')}
+              aria-label={acp.label('助理设置', 'Assistant settings')}
+              onClick={() => openAcpSettingsDialog('assistant')}
+            >
+              <SettingsIcon />
             </button>
           </div>
+        </header>
 
-          <div className="ntr-asst-messages">
-            {messages.length === 0 ? (
-              <div className="ntr-asst-empty">
-                {acp.label('在这里直接向个人助理发消息（运行在独立隐藏会话中，不混入普通侧栏）', 'Send a message to the assistant (runs in an isolated hidden session)')}
-              </div>
-            ) : (
-              messages.map(msg => (
-                <div
-                  key={msg.id}
-                  className={`ntr-asst-msg ${msg.role === 'user' ? 'is-user' : 'is-assistant'}${msg.status === 'error' ? ' is-error' : ''}`}
-                >
-                  {msg.text !== ''
-                    ? msg.text
-                    : msg.status === 'streaming'
-                      ? acp.label('正在思考…', 'Thinking…')
-                      : msg.status === 'cancelled'
-                        ? acp.label('已取消', 'Cancelled')
-                        : ''}
-                </div>
-              ))
+        {bannerMessage !== undefined && (
+          <div className={`ntr-asst-banner${binding?.state === 'error' || ui.assistantError !== undefined ? ' is-error' : ''}`} role="status">
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{bannerMessage}</span>
+            {unavailable && (
+              <button type="button" className="ntr-asst-btn" onClick={() => openAcpSettingsDialog('assistant')}>
+                {acp.label('前往设置', 'Open settings')}
+              </button>
             )}
-            <div ref={bottomRef} />
           </div>
+        )}
 
-          <div className="ntr-asst-composer">
-            {submitError !== undefined && (
-              <div className="ntr-asst-detail" style={{ color: 'var(--dsw-alias-state-error-primary, #c93b37)' }} role="alert">
-                {submitError}
-              </div>
-            )}
-            <textarea
-              className="ntr-asst-input"
-              value={draft}
-              placeholder={acp.label('输入指令或提问，Enter 发送，Shift+Enter 换行', 'Ask the assistant (Enter to send, Shift+Enter for newline)')}
-              disabled={busy}
-              onChange={event => setDraft(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  void handleSend()
-                }
-              }}
-            />
-            <div className="ntr-asst-composer-bar">
-              <span className="ntr-asst-detail">
-                {binding?.cwd !== undefined ? binding.cwd : acp.label('独立隐藏工作区', 'Isolated assistant workspace')}
-              </span>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {busy && (
-                  <button type="button" className="ntr-asst-btn" onClick={() => { void acp.assistant.cancel() }}>
-                    {acp.label('停止', 'Stop')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="ntr-asst-btn is-primary"
-                  disabled={busy || draft.trim() === ''}
-                  onClick={() => { void handleSend() }}
-                >
-                  {acp.label('发送', 'Send')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </aside>
+        <AssistantChat
+          acp={acp}
+          ui={ui}
+          snapshot={snapshot}
+          showRelayAsks={!drawerOpen}
+          onOpenSession={onOpenSession}
+        />
       </div>
+
+      {drawerOpen && (
+        <>
+          <div
+            className="ntr-asst-drawer-scrim"
+            aria-hidden="true"
+            onClick={() => {
+              setDrawerOpen(false)
+              pillRef.current?.focus()
+            }}
+          />
+          <aside
+            id={drawerId}
+            className="ntr-asst-side-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={acp.label('后台动态', 'Background activity')}
+          >
+            <div className="ntr-asst-side-drawer-head">
+              <span className="ntr-asst-section-title">{acp.label('后台动态', 'Background activity')}</span>
+              <button
+                ref={closeBtnRef}
+                type="button"
+                className="ntr-asst-icon-btn"
+                aria-label={acp.label('收起后台动态', 'Close activity drawer')}
+                onClick={() => {
+                  setDrawerOpen(false)
+                  pillRef.current?.focus()
+                }}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <div className="ntr-asst-side-drawer-body">
+              <AssistantInbox
+                acp={acp}
+                ui={ui}
+                snapshot={snapshot}
+                scope={scope}
+                onScopeChange={handleScopeChange}
+                onOpenSession={sessionId => {
+                  setDrawerOpen(false)
+                  onOpenSession(sessionId)
+                }}
+              />
+            </div>
+          </aside>
+        </>
+      )}
     </div>
   )
 }

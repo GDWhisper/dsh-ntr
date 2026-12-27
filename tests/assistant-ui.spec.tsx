@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { AssistantNavTrailing, AssistantPanel } from '../src/client/assistant-panel.tsx'
 import { AssistantSettingsTab } from '../src/client/assistant-settings-tab.tsx'
 import { type AcpStore, type UiState } from '../src/client/store.ts'
 import { createInitialUiState } from '../src/client/store/state.ts'
 import type { AssistantSnapshot } from '../src/protocol/assistant.ts'
+
+beforeEach(() => {
+  window.localStorage.clear()
+})
 
 afterEach(() => {
   cleanup()
@@ -21,6 +25,7 @@ function makeFakeStore(uiOverrides: Partial<UiState>, assistantOverrides?: Parti
     messages: [],
     assistantPermissions: [],
     workspaces: [{ id: 'ws-1', title: 'Main Repo', path: '/repo/main' }],
+    tasks: [],
     ...assistantOverrides,
   }
   const ui: UiState = {
@@ -71,7 +76,7 @@ describe('Personal assistant UI', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('keeps inbox usable when unconfigured, renders native approvals read-only, and answers assistant asks inline', async () => {
+  it('opens on conversation-first view without manual dispatch form, relays approvals inline, and sends prompts', async () => {
     const onOpenSession = vi.fn()
     const { acp, mocks } = makeFakeStore({}, {
       binding: { state: 'unconfigured' },
@@ -83,6 +88,21 @@ describe('Personal assistant UI', () => {
           toolName: 'run_cmd',
           options: [{ optionId: 'allow', name: '允许', kind: 'allow_once' }],
           timeoutMode: 'wait',
+        },
+      ],
+      tasks: [
+        {
+          id: 't-1',
+          sessionId: 'dsh-task-1',
+          title: 'Fix retry loop',
+          workspaceId: 'ws-1',
+          workspaceTitle: 'Main Repo',
+          cwd: '/repo/main',
+          agentId: 'a1',
+          task: 'fix retry',
+          status: 'running',
+          createdAt: 1000,
+          updatedAt: 2000,
         },
       ],
       items: [
@@ -103,11 +123,18 @@ describe('Personal assistant UI', () => {
 
     render(<AssistantPanel acp={acp} onOpenSession={onOpenSession} />)
 
-    expect(screen.getByText('尚未配置可用的 ACP 智能体，但会话聚合与审批收件箱仍可正常使用')).toBeTruthy()
-    expect(screen.getByText('等待原生审批')).toBeTruthy()
+    expect(screen.getByText('尚未配置可用的 ACP 智能体，但仍可查看后台任务与待处理确认')).toBeTruthy()
+    expect(screen.queryByText('派发新任务')).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '后台动态' })).toBeNull()
 
-    const jumpButtons = screen.getAllByText('跳转原会话')
-    fireEvent.click(jumpButtons[0])
+    // Inline task receipt card is visible for reassurance with a quiet jump action.
+    expect(screen.getByText('Fix retry loop')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '查看会话' }))
+    expect(onOpenSession).toHaveBeenCalledWith('dsh-task-1')
+
+    // Native approval stays read-only with jump button; assistant approval is actionable inline.
+    expect(screen.getByText('等待原生审批')).toBeTruthy()
+    fireEvent.click(screen.getByText('跳转原会话'))
     expect(onOpenSession).toHaveBeenCalledWith('native-1')
 
     await act(async () => {
@@ -116,36 +143,33 @@ describe('Personal assistant UI', () => {
     expect(mocks.respondPermission).toHaveBeenCalledWith('req-self', 'allow')
 
     // Submitting a prompt calls sendPrompt and clears draft on success.
-    const input = screen.getByPlaceholderText('输入指令或提问，Enter 发送，Shift+Enter 换行') as HTMLTextAreaElement
+    const input = screen.getByPlaceholderText('直接吩咐我做事，Shift+Enter 换行') as HTMLTextAreaElement
     fireEvent.change(input, { target: { value: '帮我汇总状态' } })
     await act(async () => {
-      fireEvent.click(screen.getByText('发送'))
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
     })
     expect(mocks.assistant.sendPrompt).toHaveBeenCalledWith('帮我汇总状态')
     expect(input.value).toBe('')
   })
 
-  it('persists assistant settings toggles and workspace selection', async () => {
-    const { acp, ui, mocks } = makeFakeStore({
-      agents: [{ id: 'a1', title: 'Agent One', command: 'a1', args: [], allowedCwdRoots: [], state: 'ready', liveSessions: [] }],
-    })
-    render(<AssistantSettingsTab acp={acp} ui={ui} />)
-
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText('默认派活工作区'), { target: { value: 'ws-1' } })
-    })
-    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ defaultDispatchWorkspaceId: 'ws-1' })
-
-    const offButtons = screen.getAllByText('关闭')
-    await act(async () => {
-      fireEvent.click(offButtons[0])
-    })
-    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ sidebarPanelEnabled: false })
-  })
-
-  it('hides jump buttons for non-openable ACP rows and labels untitled native rows cleanly', () => {
+  it('defaults activity drawer to assistant tasks, lets user switch to all sessions, and closes on Escape', async () => {
     const onOpenSession = vi.fn()
     const { acp } = makeFakeStore({}, {
+      tasks: [
+        {
+          id: 't-1',
+          sessionId: 'dsh-task-1',
+          title: 'Assistant Dispatched Task',
+          workspaceId: 'ws-1',
+          workspaceTitle: 'Main Repo',
+          cwd: '/repo/main',
+          agentId: 'a1',
+          task: 'do work',
+          status: 'running',
+          createdAt: 1000,
+          updatedAt: 2000,
+        },
+      ],
       items: [
         {
           sessionId: 'rpc-1',
@@ -173,10 +197,109 @@ describe('Personal assistant UI', () => {
         },
       ],
     })
+
     render(<AssistantPanel acp={acp} onOpenSession={onOpenSession} />)
+
+    const pill = screen.getByRole('button', { name: '1 个任务进行中' })
+    fireEvent.click(pill)
+    const drawer = screen.getByRole('dialog', { name: '后台动态' })
+    expect(drawer).toBeTruthy()
+    // Default scope shows only assistant-dispatched tasks (1 receipt + 1 drawer card).
+    expect(screen.getByRole('button', { name: /助理任务/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getAllByText('Assistant Dispatched Task')).toHaveLength(2)
+    expect(screen.queryByText('RPC Only')).toBeNull()
+
+    // Focus moved inside the drawer close button and background chat layer is inert.
+    const closeBtn = screen.getByRole('button', { name: '收起后台动态' })
+    expect(document.activeElement).toBe(closeBtn)
+    expect((document.querySelector('.ntr-asst-main-layer') as HTMLElement).inert).toBe(true)
+
+    // Switch to all host sessions: non-openable ACP row stays non-interactive, untitled native row is labeled cleanly.
+    fireEvent.click(screen.getByRole('button', { name: /全部会话/ }))
+    expect(window.localStorage.getItem('dsh-ntr:assistant-drawer-scope')).toBe('all')
     expect(screen.getByText('RPC Only').tagName).toBe('SPAN')
     expect(screen.getByText('未命名会话')).toBeTruthy()
-    expect(screen.getAllByText('打开')).toHaveLength(1)
+
+    // Escape closes the drawer and restores focus to the trigger pill.
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Escape' })
+    })
+    expect(screen.queryByRole('dialog', { name: '后台动态' })).toBeNull()
+    expect(document.activeElement).toBe(pill)
+
+    // Clicking scrim also closes drawer and restores focus.
+    fireEvent.click(pill)
+    const scrim = document.querySelector('.ntr-asst-drawer-scrim') as HTMLElement
+    fireEvent.click(scrim)
+    expect(screen.queryByRole('dialog', { name: '后台动态' })).toBeNull()
+    expect(document.activeElement).toBe(pill)
+  })
+
+  it('never duplicates pending approval cards when the activity drawer opens', () => {
+    const { acp } = makeFakeStore({}, {
+      assistantPermissions: [
+        {
+          requestId: 'req-once',
+          sessionId: 'asst-1',
+          toolCall: {},
+          toolName: 'run_cmd',
+          options: [{ optionId: 'allow', name: '允许一次', kind: 'allow_once' }],
+          timeoutMode: 'wait',
+        },
+      ],
+    })
+    render(<AssistantPanel acp={acp} onOpenSession={() => {}} />)
+    expect(screen.getAllByRole('button', { name: '允许一次' })).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '1 待确认' }))
+    expect(screen.getByRole('dialog', { name: '后台动态' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: '允许一次' })).toHaveLength(1)
+  })
+
+  it('preserves draft on starter chip click, shows prompt errors, and cancels when busy', async () => {
+    const { acp, mocks } = makeFakeStore({})
+    mocks.assistant.sendPrompt = vi.fn(async () => ({ ok: false as const, message: 'Agent offline' }))
+    const { rerender } = render(<AssistantPanel acp={acp} onOpenSession={() => {}} />)
+
+    const input = screen.getByPlaceholderText('直接吩咐我做事，Shift+Enter 换行') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '未发送草稿' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '帮我看看现在有哪些任务在跑' }))
+    })
+    expect(input.value).toBe('未发送草稿')
+    expect(screen.getByRole('alert').textContent).toBe('Agent offline')
+
+    // Shift+Enter and IME composition do not submit.
+    mocks.assistant.sendPrompt.mockClear()
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(mocks.assistant.sendPrompt).not.toHaveBeenCalled()
+
+    // While busy, Stop button calls cancel.
+    const busyStore = makeFakeStore({ assistantBusy: true })
+    rerender(<AssistantPanel acp={busyStore.acp} onOpenSession={() => {}} />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '停止' }))
+    })
+    expect(busyStore.mocks.assistant.cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists assistant settings toggles and workspace selection', async () => {
+    const { acp, ui, mocks } = makeFakeStore({
+      agents: [{ id: 'a1', title: 'Agent One', command: 'a1', args: [], allowedCwdRoots: [], state: 'ready', liveSessions: [] }],
+    })
+    render(<AssistantSettingsTab acp={acp} ui={ui} />)
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('默认派活工作区'), { target: { value: 'ws-1' } })
+    })
+    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ defaultDispatchWorkspaceId: 'ws-1' })
+
+    const offButtons = screen.getAllByText('关闭')
+    await act(async () => {
+      fireEvent.click(offButtons[0])
+    })
+    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ sidebarPanelEnabled: false })
   })
 
   it('syncs controlled fallback model draft across agent switches and renders stale option markers', async () => {
@@ -202,7 +325,6 @@ describe('Personal assistant UI', () => {
     expect(input.value).toBe('foo')
     expect(screen.getByText('gone-ws（不可用）')).toBeTruthy()
 
-    // Switching agent clears the controlled input draft instead of leaking 'foo' onto a2.
     const nextUi: UiState = {
       ...ui,
       assistant: {

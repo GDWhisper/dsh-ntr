@@ -117,7 +117,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           <div>
             <div className="dwa-preference-label">{acp.label('悬浮球入口', 'Floating orb')}</div>
             <div className="dwa-preference-copy">
-              {acp.label('开启后在视口右下角显示可拖拽浮球与快捷抽屉，可随时处理审批与派活', 'Show a draggable floating orb and quick drawer across panels for approvals and dispatch')}
+              {acp.label('开启后在视口右下角显示可拖拽浮球与快捷对话窗，可随时跟助理沟通并查看后台进展', 'Show a draggable floating orb and quick chat popover across panels')}
             </div>
           </div>
           <div className="dwa-seg">

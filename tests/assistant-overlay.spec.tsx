@@ -20,6 +20,7 @@ function makeOverlayStore(supported: boolean | undefined, snapshotOverrides: Par
     settings: { sidebarPanelEnabled: true, floatingOrbEnabled: true, defaultDispatchWorkspaceId: 'ws-1' },
     binding: { state: 'ready', agentId: 'pi' },
     items: [],
+    messages: [],
     badge: { attention: 1, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'attention', count: 1 },
     generatedAt: 100,
     workspaces: [{ id: 'ws-1', title: 'Repo One', path: '/repo/1' }],
@@ -54,7 +55,8 @@ function makeOverlayStore(supported: boolean | undefined, snapshotOverrides: Par
     respondElicitation: vi.fn(async () => {}),
     assistant: {
       refresh: vi.fn(async () => {}),
-      dispatchTask: vi.fn(async () => ({ ok: true as const, task: snapshot.tasks![0] })),
+      sendPrompt: vi.fn(async () => ({ ok: true as const })),
+      cancel: vi.fn(async () => {}),
       dismiss: vi.fn(async () => {}),
       clearResults: vi.fn(async () => {}),
     },
@@ -77,7 +79,7 @@ describe('AssistantOverlay', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('keeps outer root pointer-events:none, opens drawer on click, dispatches tasks, and closes on Escape', async () => {
+  it('opens a chat-first popover without manual dispatch form, supports inline activity view, and closes on Escape', async () => {
     const onOpenSession = vi.fn()
     const onExpandPanel = vi.fn()
     const { acp, mocks } = makeOverlayStore(true)
@@ -91,38 +93,38 @@ describe('AssistantOverlay', () => {
     await act(async () => {
       fireEvent.click(orb)
     })
-    expect(screen.getByLabelText('个人助理快捷抽屉')).toBeTruthy()
+    expect(screen.getByLabelText('个人助理快捷对话窗')).toBeTruthy()
+    expect(screen.queryByText('派发新任务')).toBeNull()
     expect(screen.getByText('Build feature')).toBeTruthy()
 
-    // Direct task dispatch inside the drawer calls assistant.dispatchTask.
-    fireEvent.click(screen.getByText('派发新任务'))
-    const textarea = screen.getByLabelText('任务内容')
-    fireEvent.change(textarea, { target: { value: 'Add unit tests' } })
-    // Escape inside editable field must NOT close the drawer.
-    fireEvent.keyDown(textarea, { key: 'Escape' })
-    expect(screen.getByLabelText('个人助理快捷抽屉')).toBeTruthy()
+    // Chat composer sends directly to the assistant.
+    const input = screen.getByPlaceholderText('跟助理说一声…') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '帮我查一下进度' } })
+    // Escape inside editable field must NOT close the popover.
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.getByLabelText('个人助理快捷对话窗')).toBeTruthy()
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '派发任务' }))
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
     })
-    expect(mocks.assistant.dispatchTask).toHaveBeenCalledWith({
-      task: 'Add unit tests',
-      workspaceId: 'ws-1',
-    })
+    expect(mocks.assistant.sendPrompt).toHaveBeenCalledWith('帮我查一下进度')
+    expect(input.value).toBe('')
 
-    // Clicking task jumps to the real conversation and closes the drawer.
+    // Clicking the quiet bottom activity indicator switches to the read-only task view.
+    fireEvent.click(screen.getByText('1 个任务后台运行中'))
+    expect(screen.getByText('后台动态')).toBeTruthy()
     fireEvent.click(screen.getByText('Build feature'))
     expect(onOpenSession).toHaveBeenCalledWith('dsh-task-1')
-    expect(screen.queryByLabelText('个人助理快捷抽屉')).toBeNull()
+    expect(screen.queryByLabelText('个人助理快捷对话窗')).toBeNull()
 
-    // Reopen via keyboard-equivalent click and close via Escape (restores focus to orb).
+    // Reopen and close via Escape (restores focus to orb).
     await act(async () => {
       fireEvent.click(orb)
     })
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Escape' })
     })
-    expect(screen.queryByLabelText('个人助理快捷抽屉')).toBeNull()
+    expect(screen.queryByLabelText('个人助理快捷对话窗')).toBeNull()
     expect(document.activeElement).toBe(orb)
 
     // Reopen and expand full panel.
@@ -131,15 +133,13 @@ describe('AssistantOverlay', () => {
     })
     fireEvent.click(screen.getByText('展开完整面板'))
     expect(onExpandPanel).toHaveBeenCalledTimes(1)
-    expect(screen.queryByLabelText('个人助理快捷抽屉')).toBeNull()
+    expect(screen.queryByLabelText('个人助理快捷对话窗')).toBeNull()
   })
 
-  it('drags without toggling drawer, persists clamped position, and hides when full AssistantPanel mounts', async () => {
+  it('drags without toggling popover, persists clamped position, and hides when full AssistantPanel mounts', async () => {
     const { acp } = makeOverlayStore(true)
     const { unmount } = render(
-      <>
-        <AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />
-      </>,
+      <AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />,
     )
 
     const orb = screen.getByLabelText('个人助理浮球（1 项待处理）')
@@ -147,9 +147,9 @@ describe('AssistantOverlay', () => {
       fireEvent.pointerDown(orb, { button: 0, clientX: 200, clientY: 200, pointerId: 1 })
       fireEvent.pointerMove(orb, { clientX: 100, clientY: 80, pointerId: 1 })
       fireEvent.pointerUp(orb, { clientX: 100, clientY: 80, pointerId: 1 })
-      fireEvent.click(orb)
+      fireEvent.click(orb, { detail: 1 })
     })
-    expect(screen.queryByLabelText('个人助理快捷抽屉')).toBeNull()
+    expect(screen.queryByLabelText('个人助理快捷对话窗')).toBeNull()
     const saved = window.localStorage.getItem('dsh-ntr:assistant-orb-pos')
     expect(saved).not.toBeNull()
     unmount()
@@ -161,5 +161,52 @@ describe('AssistantOverlay', () => {
       </>,
     )
     expect(screen.queryByLabelText(/个人助理浮球/)).toBeNull()
+  })
+
+  it('clamps popover horizontally on 390px viewports, stays reachable when idle, and surfaces binding errors', async () => {
+    const origWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    window.localStorage.setItem('dsh-ntr:assistant-orb-pos', JSON.stringify({ left: 180, top: 600 }))
+    try {
+      const { acp } = makeOverlayStore(true, {
+        binding: { state: 'unconfigured' },
+        badge: { attention: 0, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'none', count: 0 },
+        tasks: [],
+      })
+      render(<AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />)
+
+      const orb = screen.getByLabelText('个人助理浮球')
+      await act(async () => {
+        fireEvent.click(orb)
+      })
+      const drawer = screen.getByLabelText('个人助理快捷对话窗') as HTMLElement
+      const left = Number.parseFloat(drawer.style.left)
+      const width = Number.parseFloat(drawer.style.width)
+      expect(left).toBeGreaterThanOrEqual(12)
+      expect(left + width).toBeLessThanOrEqual(378)
+
+      // Surfaces unconfigured status banner inside quick chat popover.
+      expect(screen.getByText('尚未配置可用的 ACP 智能体，仍可查看后台任务与确认请求')).toBeTruthy()
+      // Idle state still keeps the activity drawer button reachable.
+      fireEvent.click(screen.getByRole('button', { name: '后台动态' }))
+      expect(screen.getByRole('button', { name: /助理任务/ })).toBeTruthy()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth })
+    }
+  })
+
+  it('allows keyboard activation even if a previous drag did not emit a synthesized click', async () => {
+    const { acp } = makeOverlayStore(true)
+    render(<AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />)
+
+    const orb = screen.getByLabelText('个人助理浮球（1 项待处理）')
+    await act(async () => {
+      fireEvent.pointerDown(orb, { button: 0, clientX: 200, clientY: 200, pointerId: 1 })
+      fireEvent.pointerMove(orb, { clientX: 150, clientY: 160, pointerId: 1 })
+      fireEvent.pointerUp(orb, { clientX: 150, clientY: 160, pointerId: 1 })
+      // Keyboard Enter/Space emits click with detail === 0.
+      fireEvent.click(orb, { detail: 0 })
+    })
+    expect(screen.getByLabelText('个人助理快捷对话窗')).toBeTruthy()
   })
 })

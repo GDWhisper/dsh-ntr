@@ -1,5 +1,5 @@
 /**
- * Optional viewport-level floating orb and quick drawer mounted on
+ * Optional viewport-level floating orb and chat-first quick popover mounted on
  * `shell.overlay` (`order: 48`, below dialogs/toasts/plugin-reload).
  *
  * The outer root explicitly keeps `pointer-events: none` via inline style so
@@ -8,9 +8,17 @@
  * Automatically hides while the full `AssistantPanel` is mounted so it never
  * covers the assistant composer.
  */
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
-import { useUi } from './acp-ui.tsx'
-import { AssistantInbox } from './assistant-inbox.tsx'
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { openAcpSettingsDialog, useUi } from './acp-ui.tsx'
+import { AssistantChat } from './assistant-chat.tsx'
+import {
+  AssistantInbox,
+  loadAssistantDrawerScope,
+  saveAssistantDrawerScope,
+  subscribeAssistantDrawerScope,
+  summarizeAssistantActivity,
+  type AssistantDrawerScope,
+} from './assistant-inbox.tsx'
 import { isAssistantPanelActive, subscribeAssistantPanelActive } from './assistant-panel.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
@@ -22,8 +30,9 @@ const EDGE_MARGIN = 12
 const DEFAULT_BOTTOM = 84
 const DEFAULT_RIGHT = 20
 const DRAG_THRESHOLD_PX = 5
-const DRAWER_MAX_HEIGHT = 560
-const DRAWER_MIN_HEIGHT = 180
+const DRAWER_MAX_WIDTH = 372
+const DRAWER_MAX_HEIGHT = 540
+const DRAWER_MIN_HEIGHT = 240
 const POS_STORAGE_KEY = 'dsh-ntr:assistant-orb-pos'
 
 interface OrbPos {
@@ -82,6 +91,22 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
 }
 
+function ExpandIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.5 2.5h4v4M13.5 2.5 8.8 7.2M6.5 13.5h-4v-4M2.5 13.5l4.7-4.7" />
+    </svg>
+  )
+}
+
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  )
+}
+
 export interface AssistantOverlayProps {
   acp: AcpStore
   onOpenSession: (sessionId: string) => void
@@ -92,10 +117,13 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
   ensureAssistantStyle()
   const ui = useUi(acp)
   const panelActive = useSyncExternalStore(subscribeAssistantPanelActive, isAssistantPanelActive)
+  const scope = useSyncExternalStore(subscribeAssistantDrawerScope, loadAssistantDrawerScope)
   const snapshot = ui.assistant
+  const binding = snapshot?.binding
   const enabled = ui.assistantSupported === true && snapshot?.settings.floatingOrbEnabled === true && !panelActive
 
   const [open, setOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<'chat' | 'activity'>('chat')
   const [pos, setPos] = useState<OrbPos>(() => loadSavedPos())
   const [pageHidden, setPageHidden] = useState(() => typeof document !== 'undefined' && document.hidden)
   const orbRef = useRef<HTMLButtonElement | null>(null)
@@ -114,7 +142,10 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
   }, [])
 
   useEffect(() => {
-    if (!enabled) setOpen(false)
+    if (!enabled) {
+      setOpen(false)
+      setDrawerTab('chat')
+    }
   }, [enabled])
 
   useEffect(() => {
@@ -124,6 +155,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
       event.preventDefault()
       event.stopPropagation()
       setOpen(false)
+      setDrawerTab('chat')
       orbRef.current?.focus()
     }
     document.addEventListener('keydown', onKeyDown)
@@ -142,6 +174,27 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
     : badge?.tone === 'running'
       ? acp.label('个人助理浮球（有运行中任务）', 'Personal assistant floating orb (tasks running)')
       : acp.label('个人助理浮球', 'Personal assistant floating orb')
+
+  const activity = summarizeAssistantActivity(ui, snapshot)
+  const activityTone: 'none' | 'running' | 'attention' =
+    activity.attentionCount > 0 ? 'attention' : activity.runningTaskCount > 0 ? 'running' : 'none'
+  const activityLabel = activity.attentionCount > 0
+    ? activity.runningTaskCount > 0
+      ? acp.label(
+          `${String(activity.attentionCount)} 待确认 · ${String(activity.runningTaskCount)} 进行中`,
+          `${String(activity.attentionCount)} pending · ${String(activity.runningTaskCount)} running`,
+        )
+      : acp.label(`${String(activity.attentionCount)} 项待确认`, `${String(activity.attentionCount)} pending`)
+    : activity.runningTaskCount > 0
+      ? acp.label(`${String(activity.runningTaskCount)} 个任务后台运行中`, `${String(activity.runningTaskCount)} running in background`)
+      : acp.label('后台动态', 'Activity')
+
+  const unavailable = binding?.state === 'unconfigured' || binding?.state === 'error'
+  const bannerMessage = binding?.state === 'unconfigured'
+    ? acp.label('尚未配置可用的 ACP 智能体，仍可查看后台任务与确认请求', 'No ACP agent configured; tasks and confirmations remain visible')
+    : binding?.state === 'error'
+      ? (binding.message ?? acp.label('助理会话暂不可用，请检查设置', 'Assistant session unavailable; check settings'))
+      : ui.assistantError
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return
@@ -182,35 +235,44 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
     }
   }
 
-  const onClick = (): void => {
-    // Ignore the synthetic click fired right after a completed drag gesture,
-    // while keeping keyboard (Enter/Space) and regular click activation working.
+  const onClick = (event: ReactMouseEvent<HTMLButtonElement>): void => {
+    // Only swallow a synthesized pointer click right after a drag; keyboard
+    // Enter/Space activation (`detail === 0`) always toggles cleanly.
     if (suppressClickRef.current) {
       suppressClickRef.current = false
-      return
+      if (event.detail !== 0) return
     }
     setOpen(prev => {
       const next = !prev
-      if (next) void acp.assistant.refresh()
+      if (next) {
+        setDrawerTab('chat')
+        void acp.assistant.refresh()
+      }
       return next
     })
   }
 
   const vw = typeof window === 'undefined' ? 1280 : window.innerWidth
   const vh = typeof window === 'undefined' ? 800 : window.innerHeight
-  const placeLeft = pos.left > vw / 2
+  const popoverWidth = Math.max(240, Math.min(DRAWER_MAX_WIDTH, vw - EDGE_MARGIN * 2))
+  const desiredLeft = pos.left > vw / 2 ? pos.left + ORB_SIZE - popoverWidth : pos.left
+  const clampedLeft = Math.min(Math.max(EDGE_MARGIN, vw - popoverWidth - EDGE_MARGIN), Math.max(EDGE_MARGIN, Math.round(desiredLeft)))
   const spaceAbove = pos.top - EDGE_MARGIN - 10
   const spaceBelow = vh - (pos.top + ORB_SIZE) - EDGE_MARGIN - 10
   const placeAbove = spaceAbove >= spaceBelow
   const maxHeight = Math.max(DRAWER_MIN_HEIGHT, Math.min(DRAWER_MAX_HEIGHT, placeAbove ? spaceAbove : spaceBelow))
   const drawerStyle = {
-    ...(placeLeft
-      ? { right: Math.max(EDGE_MARGIN, vw - pos.left - ORB_SIZE) }
-      : { left: Math.max(EDGE_MARGIN, pos.left) }),
+    left: clampedLeft,
+    width: popoverWidth,
     ...(placeAbove
       ? { bottom: Math.max(EDGE_MARGIN, vh - pos.top + 10) }
       : { top: Math.max(EDGE_MARGIN, pos.top + ORB_SIZE + 10) }),
+    height: maxHeight,
     maxHeight,
+  }
+
+  const handleScopeChange = (next: AssistantDrawerScope): void => {
+    saveAssistantDrawerScope(next)
   }
 
   return (
@@ -219,46 +281,114 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
         <section
           className="ntr-asst-drawer"
           style={drawerStyle}
-          aria-label={acp.label('个人助理快捷抽屉', 'Assistant quick drawer')}
+          aria-label={acp.label('个人助理快捷对话窗', 'Assistant quick chat')}
         >
           <div className="ntr-asst-drawer-head">
-            <span className="ntr-asst-section-title">{acp.label('个人助理', 'Personal assistant')}</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="ntr-asst-heading">
+              <span className="ntr-asst-avatar is-sm" aria-hidden="true">
+                <NtrBrandMark />
+              </span>
+              <span className="ntr-asst-section-title">
+                {drawerTab === 'chat'
+                  ? acp.label('个人助理', 'Personal assistant')
+                  : acp.label('后台动态', 'Background activity')}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              {drawerTab === 'activity' && (
+                <button
+                  type="button"
+                  className="ntr-asst-receipt-link"
+                  onClick={() => setDrawerTab('chat')}
+                >
+                  {acp.label('返回对话', 'Back to chat')}
+                </button>
+              )}
               <button
                 type="button"
-                className="ntr-asst-btn"
+                className="ntr-asst-icon-btn"
+                title={acp.label('展开完整面板', 'Open full panel')}
+                aria-label={acp.label('展开完整面板', 'Open full panel')}
                 onClick={() => {
                   setOpen(false)
+                  setDrawerTab('chat')
                   onExpandPanel()
                 }}
               >
-                {acp.label('展开完整面板', 'Open full panel')}
+                <ExpandIcon />
               </button>
               <button
                 type="button"
-                className="ntr-asst-btn is-quiet"
+                className="ntr-asst-icon-btn"
+                title={acp.label('收起', 'Close')}
                 aria-label={acp.label('收起抽屉', 'Close drawer')}
                 onClick={() => {
                   setOpen(false)
+                  setDrawerTab('chat')
                   orbRef.current?.focus()
                 }}
               >
-                ✕
+                <CloseIcon />
               </button>
             </div>
           </div>
-          <div className="ntr-asst-drawer-body">
-            <AssistantInbox
+
+          {bannerMessage !== undefined && (
+            <div className={`ntr-asst-banner is-compact${binding?.state === 'error' || ui.assistantError !== undefined ? ' is-error' : ''}`} role="status">
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{bannerMessage}</span>
+              {unavailable && (
+                <button
+                  type="button"
+                  className="ntr-asst-btn"
+                  onClick={() => {
+                    setOpen(false)
+                    setDrawerTab('chat')
+                    openAcpSettingsDialog('assistant')
+                  }}
+                >
+                  {acp.label('前往设置', 'Open settings')}
+                </button>
+              )}
+            </div>
+          )}
+
+          {drawerTab === 'chat' ? (
+            <AssistantChat
               acp={acp}
               ui={ui}
               snapshot={snapshot}
               compact={true}
+              autoFocusInput={true}
+              activityLabel={activityLabel}
+              activityTone={activityTone}
+              onOpenActivity={() => setDrawerTab('activity')}
+              onExpandPanel={() => {
+                setOpen(false)
+                setDrawerTab('chat')
+                onExpandPanel()
+              }}
               onOpenSession={sessionId => {
                 setOpen(false)
+                setDrawerTab('chat')
                 onOpenSession(sessionId)
               }}
             />
-          </div>
+          ) : (
+            <div className="ntr-asst-drawer-body">
+              <AssistantInbox
+                acp={acp}
+                ui={ui}
+                snapshot={snapshot}
+                scope={scope}
+                onScopeChange={handleScopeChange}
+                onOpenSession={sessionId => {
+                  setOpen(false)
+                  setDrawerTab('chat')
+                  onOpenSession(sessionId)
+                }}
+              />
+            </div>
+          )}
         </section>
       )}
 
