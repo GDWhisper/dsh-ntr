@@ -26,6 +26,7 @@ import type { AcpStore } from './store.ts'
 import type { AcpSettingsPage } from './acp-ui.tsx'
 import { AddWizard } from './panel/add-wizard.tsx'
 import { AdvisorCard } from './panel/advisor-card.tsx'
+import { AssistantSettingsTab } from './assistant-settings-tab.tsx'
 import { ApprovalDeadlinesCard } from './panel/approval-deadlines-card.tsx'
 import { AgentRow } from './panel/agent-row.tsx'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
@@ -195,6 +196,7 @@ export function AcpSettingsSection(props: WithStore) {
         {ui.idleRelease !== undefined && <button type="button" aria-pressed={page === 'processes'} onClick={() => setPage('processes')}>{acp.label('进程管理', 'Processes')}</button>}
         {ui.delegate !== undefined && <button type="button" aria-pressed={page === 'subagents'} onClick={() => setPage('subagents')}>{acp.label('子智能体', 'Subagents')}</button>}
         {ui.advisor !== undefined && <button type="button" aria-pressed={page === 'advisor'} onClick={() => setPage('advisor')}>{acp.label('顾问', 'Advisor')}</button>}
+        {(ui.assistant !== undefined || page === 'assistant') && <button type="button" aria-pressed={page === 'assistant'} onClick={() => setPage('assistant')}>{acp.label('个人助理', 'Assistant')}</button>}
         <button type="button" aria-pressed={page === 'sessions'} onClick={() => { setSessionsEntered(true); setPage('sessions') }}>{acp.label('会话管理', 'Session management')}</button>
         <button type="button" aria-pressed={page === 'appearance'} onClick={() => setPage('appearance')}>{acp.label('对话外观', 'Appearance')}</button>
         <button type="button" aria-pressed={page === 'logs'} onClick={() => setPage('logs')}>
@@ -318,6 +320,7 @@ export function AcpSettingsSection(props: WithStore) {
       <div hidden={page !== 'processes'}><IdleReleaseCard acp={acp} ui={ui} /></div>
       <div hidden={page !== 'subagents'}><SubagentCard acp={acp} ui={ui} /></div>
       <div hidden={page !== 'advisor'}><AdvisorCard acp={acp} ui={ui} active={page === 'advisor'} /></div>
+      {page === 'assistant' && <AssistantSettingsTab acp={acp} ui={ui} />}
       {sessionsEntered && (
         <div hidden={page !== 'sessions'}>
           <NativeSessionsPage

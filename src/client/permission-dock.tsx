@@ -101,7 +101,7 @@ export function PermissionDock({ acp, sessionId }: PermissionDockProps) {
   )
 }
 
-function PermissionAskCard(props: { acp: AcpStore; permission: PendingPermission; now: number }) {
+export function PermissionAskCard(props: { acp: AcpStore; permission: PendingPermission; now: number }) {
   const { acp, permission, now } = props
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()

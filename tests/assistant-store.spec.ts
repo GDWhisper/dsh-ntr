@@ -1,0 +1,275 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  ASSISTANT_DISMISSALS_MAX,
+  ASSISTANT_TERMINALS_MAX,
+  DEFAULT_ASSISTANT_SETTINGS,
+  applyAssistantSettingsPatch,
+  compareAssistantItems,
+  computeAssistantBadge,
+  validateAssistantSettingsPatch,
+  type AssistantSessionItem,
+} from '../src/protocol/assistant.ts'
+import {
+  AssistantBindingStore,
+  AssistantStateStore,
+  assistantWorkspaceDir,
+  type StoredAssistantBinding,
+} from '../src/bridge/assistant-store.ts'
+
+describe('assistant protocol helpers', () => {
+  it('validates and applies settings patches including override clearing', () => {
+    expect(validateAssistantSettingsPatch(null)).toEqual({ ok: false, message: 'settings patch must be an object' })
+    expect(validateAssistantSettingsPatch({ floatingOrbEnabled: 'yes' }).ok).toBe(false)
+
+    const parsed = validateAssistantSettingsPatch({
+      floatingOrbEnabled: true,
+      overrideAgentId: '  claude  ',
+      overrideModel: 'model-a',
+      overrideEffort: 'high',
+      defaultDispatchWorkspaceId: 'ws-1',
+    })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+
+    const updated = applyAssistantSettingsPatch(DEFAULT_ASSISTANT_SETTINGS, parsed.patch)
+    expect(updated).toEqual({
+      sidebarPanelEnabled: true,
+      floatingOrbEnabled: true,
+      overrideAgentId: 'claude',
+      overrideModel: 'model-a',
+      overrideEffort: 'high',
+      defaultDispatchWorkspaceId: 'ws-1',
+    })
+
+    // Switching agents without re-supplying model/effort clears the stale pair.
+    const switched = applyAssistantSettingsPatch(updated, { overrideAgentId: 'codex' })
+    expect(switched.overrideAgentId).toBe('codex')
+    expect(switched.overrideModel).toBeUndefined()
+    expect(switched.overrideEffort).toBeUndefined()
+
+    // Clearing agent clears model/effort as well.
+    const cleared = applyAssistantSettingsPatch(updated, { overrideAgentId: null, defaultDispatchWorkspaceId: '   ' })
+    expect(cleared.overrideAgentId).toBeUndefined()
+    expect(cleared.overrideModel).toBeUndefined()
+    expect(cleared.overrideEffort).toBeUndefined()
+    expect(cleared.defaultDispatchWorkspaceId).toBeUndefined()
+  })
+
+  it('orders sessions and computes badge priority strictly', () => {
+    const mk = (overrides: Partial<AssistantSessionItem>): AssistantSessionItem => ({
+      sessionId: 's',
+      source: 'acp',
+      kind: 'chat',
+      title: 't',
+      status: 'idle',
+      updatedAt: 100,
+      unread: false,
+      canDecideInline: false,
+      archived: false,
+      ...overrides,
+    })
+
+    const items: AssistantSessionItem[] = [
+      mk({ sessionId: 'archived', status: 'attention', archived: true, updatedAt: 999 }),
+      mk({ sessionId: 'idle', status: 'idle', updatedAt: 500 }),
+      mk({ sessionId: 'read-done', status: 'finished', unread: false, updatedAt: 600 }),
+      mk({ sessionId: 'unread-done', status: 'finished', unread: true, updatedAt: 200 }),
+      mk({ sessionId: 'running', status: 'running', updatedAt: 150 }),
+      mk({ sessionId: 'attention', status: 'attention', unread: true, updatedAt: 100 }),
+    ]
+
+    expect(items.slice().sort(compareAssistantItems).map(i => i.sessionId)).toEqual([
+      'attention',
+      'running',
+      'unread-done',
+      'read-done',
+      'idle',
+      'archived',
+    ])
+
+    expect(computeAssistantBadge(items)).toEqual({
+      attention: 1,
+      failedUnread: 0,
+      finishedUnread: 1,
+      running: 1,
+      tone: 'attention',
+      count: 1,
+    })
+    expect(computeAssistantBadge([mk({ status: 'failed', unread: true }), mk({ status: 'running' })])).toEqual({
+      attention: 0,
+      failedUnread: 1,
+      finishedUnread: 0,
+      running: 1,
+      tone: 'failed',
+      count: 1,
+    })
+    expect(computeAssistantBadge([mk({ status: 'running' })])).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 1,
+      tone: 'running',
+      count: 0,
+    })
+    expect(computeAssistantBadge([mk({ status: 'idle' })]).tone).toBe('none')
+  })
+})
+
+describe('assistant durable stores', () => {
+  let dir: string
+  let prevStateDir: string | undefined
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-assistant-store-'))
+    prevStateDir = process.env.DSH_NTR_STATE_DIR
+    process.env.DSH_NTR_STATE_DIR = dir
+  })
+
+  afterEach(() => {
+    if (prevStateDir === undefined) delete process.env.DSH_NTR_STATE_DIR
+    else process.env.DSH_NTR_STATE_DIR = prevStateDir
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('anchors assistant workspace under DSH_NTR_STATE_DIR/workspaces/assistant', () => {
+    expect(assistantWorkspaceDir()).toBe(join(dir, 'workspaces', 'assistant'))
+  })
+
+  it('persists, deletes, and fail-closes binding ownership inspection', () => {
+    const file = join(dir, 'assistant-bindings.json')
+    const store = new AssistantBindingStore(file)
+    expect(store.get()).toBeUndefined()
+    expect(store.inspectByAcpSessionId('a1', 'acp-1')).toBe('none')
+
+    const binding: StoredAssistantBinding = {
+      sessionId: 'host-1',
+      acpSessionId: 'acp-1',
+      agentId: 'a1',
+      model: 'm1',
+      effort: null,
+      cwd: assistantWorkspaceDir(),
+      fingerprint: 'fp-1',
+      updatedAt: 1234,
+    }
+    expect(store.save(binding)).toEqual({ ok: true })
+    expect(store.get()).toEqual(binding)
+    expect(store.inspectByAcpSessionId('a1', 'acp-1')).toBe('owned')
+    expect(store.inspectByAcpSessionId('a1', 'other')).toBe('none')
+
+    expect(store.delete()).toEqual({ ok: true })
+    expect(store.get()).toBeUndefined()
+    expect(store.inspectByAcpSessionId('a1', 'acp-1')).toBe('none')
+
+    // Corrupt JSON must fail-closed as 'unverified'.
+    writeFileSync(file, '{not-json', 'utf-8')
+    expect(store.get()).toBeUndefined()
+    expect(store.inspectByAcpSessionId('a1', 'acp-1')).toBe('unverified')
+
+    // Wrong version also fails closed.
+    writeFileSync(file, JSON.stringify({ version: 99, binding }), 'utf-8')
+    expect(store.get()).toBeUndefined()
+    expect(store.inspectByAcpSessionId('a1', 'acp-1')).toBe('unverified')
+
+    // Missing `binding` key or malformed non-matching object also fails closed.
+    writeFileSync(file, JSON.stringify({ version: 1 }), 'utf-8')
+    expect(store.inspectByAcpSessionId('a1', 'acp-1')).toBe('unverified')
+    writeFileSync(file, JSON.stringify({ version: 1, binding: { agentId: 123 } }), 'utf-8')
+    expect(store.inspectByAcpSessionId('a1', 'acp-1')).toBe('unverified')
+  })
+
+  it('refuses destructive writes over corrupt or newer-version state and preserves surviving dismissal cursors', () => {
+    const file = join(dir, 'assistant-state.json')
+    const store = new AssistantStateStore(file)
+
+    // Seed an older terminal record + its dismissal cursor.
+    expect(store.recordTerminal({ sessionId: 'old-term', source: 'acp', status: 'finished', updatedAt: 1 })).toEqual({ ok: true })
+    expect(store.dismiss('old-term', 1)).toEqual({ ok: true })
+
+    // Invalid NaN terminal write must not poison the record.
+    expect(store.recordTerminal({ sessionId: 'old-term', source: 'acp', status: 'failed', updatedAt: Number.NaN })).toEqual({ ok: true })
+    expect(store.load().terminals['old-term']?.updatedAt).toBe(1)
+
+    // Flooding orphaned dismissals must evict orphans before old-term's cursor.
+    const orphans = Array.from({ length: ASSISTANT_DISMISSALS_MAX + 5 }, (_, i) => ({
+      sessionId: `orphan-${String(i)}`,
+      cursorAt: 1000 + i,
+    }))
+    expect(store.dismissMany(orphans)).toEqual({ ok: true })
+    const afterFlood = store.load().dismissals
+    expect(Object.keys(afterFlood)).toHaveLength(ASSISTANT_DISMISSALS_MAX)
+    expect(afterFlood['old-term']?.cursorAt).toBe(1)
+
+    // Corrupt file must stay untouched on automatic or user writes.
+    const corrupt = '{corrupt'
+    writeFileSync(file, corrupt, 'utf-8')
+    expect(store.updateSettings({ floatingOrbEnabled: true }).ok).toBe(false)
+    expect(store.recordTerminal({ sessionId: 'x', source: 'acp', status: 'finished', updatedAt: 5 }).ok).toBe(false)
+    expect(readFileSync(file, 'utf-8')).toBe(corrupt)
+
+    // Newer schema version must also stay untouched.
+    const future = JSON.stringify({ version: 99, settings: { floatingOrbEnabled: true }, terminals: {}, dismissals: {} })
+    writeFileSync(file, future, 'utf-8')
+    expect(store.dismiss('x', 5).ok).toBe(false)
+    expect(readFileSync(file, 'utf-8')).toBe(future)
+  })
+
+  it('persists settings strictly, caps terminals/dismissals by recency, and reports write errors', () => {
+    const file = join(dir, 'assistant-state.json')
+    const store = new AssistantStateStore(file)
+    expect(store.load()).toEqual({
+      settings: DEFAULT_ASSISTANT_SETTINGS,
+      terminals: {},
+      dismissals: {},
+    })
+
+    const saved = store.updateSettings({ floatingOrbEnabled: true, overrideAgentId: 'a1', overrideModel: 'm1' })
+    expect(saved.ok).toBe(true)
+    expect(store.getSettings().floatingOrbEnabled).toBe(true)
+    expect(store.getSettings().overrideModel).toBe('m1')
+
+    expect(store.recordTerminal({ sessionId: 's1', source: 'acp', status: 'finished', updatedAt: 200, summary: 'done' })).toEqual({ ok: true })
+    // Older terminal event must not regress newer record.
+    expect(store.recordTerminal({ sessionId: 's1', source: 'acp', status: 'failed', updatedAt: 100, summary: 'stale' })).toEqual({ ok: true })
+    expect(store.load().terminals.s1?.status).toBe('finished')
+
+    expect(store.dismiss('s1', 300)).toEqual({ ok: true })
+    expect(store.dismiss('s1', 100)).toEqual({ ok: true })
+    expect(store.load().dismissals.s1?.cursorAt).toBe(300)
+
+    const manyDismissals = Array.from({ length: ASSISTANT_DISMISSALS_MAX + 5 }, (_, i) => ({
+      sessionId: `d-${String(i)}`,
+      cursorAt: i + 1,
+    }))
+    expect(store.dismissMany(manyDismissals)).toEqual({ ok: true })
+    const loadedDismissals = store.load().dismissals
+    expect(Object.keys(loadedDismissals)).toHaveLength(ASSISTANT_DISMISSALS_MAX)
+    expect(loadedDismissals['d-0']).toBeUndefined()
+    expect(loadedDismissals[`d-${String(ASSISTANT_DISMISSALS_MAX + 4)}`]?.cursorAt).toBe(ASSISTANT_DISMISSALS_MAX + 5)
+
+    // Pre-populate over cap on disk to verify read-side pruning too.
+    const overTerminals: Record<string, unknown> = {}
+    for (let i = 0; i < ASSISTANT_TERMINALS_MAX + 3; i++) {
+      overTerminals[`t-${String(i)}`] = { sessionId: `t-${String(i)}`, source: 'native', status: 'failed', updatedAt: i + 1 }
+    }
+    writeFileSync(file, JSON.stringify({ version: 1, settings: DEFAULT_ASSISTANT_SETTINGS, terminals: overTerminals, dismissals: {} }), 'utf-8')
+    const pruned = store.load().terminals
+    expect(Object.keys(pruned)).toHaveLength(ASSISTANT_TERMINALS_MAX)
+    expect(pruned['t-0']).toBeUndefined()
+    expect(pruned[`t-${String(ASSISTANT_TERMINALS_MAX + 2)}`]).toBeDefined()
+
+    // Write failure surfaces as persist_failed instead of succeeding silently.
+    const badPath = join(dir, 'as-file-blocker')
+    writeFileSync(badPath, 'not-a-dir', 'utf-8')
+    const badStore = new AssistantStateStore(join(badPath, 'assistant-state.json'))
+    const failed = badStore.updateSettings({ floatingOrbEnabled: true })
+    expect(failed.ok).toBe(false)
+    if (!failed.ok) expect(failed.error).toBe('persist_failed')
+
+    // Confirm raw file is readable valid JSON.
+    const raw = JSON.parse(readFileSync(file, 'utf-8')) as { version: number }
+    expect(raw.version).toBe(1)
+  })
+})

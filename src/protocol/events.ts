@@ -12,6 +12,7 @@ import type { SubagentRecord } from '../protocol-subagent.ts'
 import type { ElicitationFieldView } from './elicitation.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
 import type { AcpAdvisorCallLog, AcpAdvisorReviewPhase, AcpAdvisorTrigger } from './advisor.ts'
+import type { AssistantBindingView, AssistantChatMessage } from './assistant.ts'
 import type { SaveGateStatus } from './save-gate.ts'
 import type { AcpReleaseCause, AgentProcessState, AgentView, SessionView } from './views.ts'
 
@@ -45,6 +46,10 @@ export type AcpEvent =
   /** Transient full-chain-failure notice for the global overlay (D18). */
   | { type: 'advisor/notice'; kind: 'chain_failed'; at: number }
   | { type: 'advisor/session-updated'; dshSessionId: string }
+  /** Coalesced refresh signal for the hosted personal assistant surface. */
+  | { type: 'assistant/changed'; binding: AssistantBindingView; generatedAt: number }
+  /** Lightweight streaming update for the assistant's own conversation (avoids full corpus refresh). */
+  | { type: 'assistant/messages'; messages: AssistantChatMessage[]; binding: AssistantBindingView }
   | { type: 'session/created'; sessionId: string; session: SessionView }
   | { type: 'session/meta'; sessionId: string; session: SessionView }
   | {

@@ -1,0 +1,689 @@
+/**
+ * Dedicated hidden ACP session controller for the hosted personal assistant.
+ *
+ * Mirrors the advisor channel's proven isolation pattern (`advisor-acp.ts` +
+ * `advisor-acp-store.ts`):
+ * - Spawns / resumes one `{ hidden: true }` ACP session anchored in
+ *   `assistantWorkspaceDir()` (`~/.dsh/dsh-ntr/workspaces/assistant/`).
+ * - Exposes `hidesSession(sessionId)` so `SseStreamHost.isSessionHidden`
+ *   suppresses raw `session/*` and `turn/*` frames from the regular chat stream.
+ * - Never writes `ctx.agentDefaultModel`, never touches `chatSessions` or
+ *   `AutoDefaultService`, and never auto-approves permissions (asks continue
+ *   through `PermissionLedger` so users can decide them inline).
+ * - Never silently swaps a missing configured agent, model, or effort.
+ *
+ * Turn lifetime note: `BridgeRpcService.prompt()` starts `runPrompt` in the
+ * background and returns `{ turnId }` before `turn/end` fires. Callers wire
+ * `noteTurnEnd` / `noteReleased` / `noteClosed` (or pass `subscribe` on the
+ * port) so `activeTurn` stays latched until the turn actually settles.
+ */
+import { mkdirSync } from 'node:fs'
+import type { AcpStartSessionOpts } from '../protocol.ts'
+import {
+  ASSISTANT_MESSAGE_MAX_CHARS,
+  ASSISTANT_MESSAGES_MAX,
+  normalizeAssistantSettings,
+  type AssistantBindingView,
+  type AssistantChatMessage,
+  type AssistantSettings,
+} from '../protocol/assistant.ts'
+import { parseCatalogOptions, isChildSessionUpdate, type DelegateLiveOptions } from '../impl.ts'
+import { chunkTextOf } from './turn-facts.ts'
+import {
+  assistantWorkspaceDir,
+  type AssistantBindingStore,
+  type StoredAssistantBinding,
+} from './assistant-store.ts'
+
+export interface AssistantSessionRestore {
+  sessionId: string
+  acpSessionId: string
+  agentId: string
+  cwd: string
+}
+
+/** Narrow bridge surface required by {@link AssistantService} (wired in `src/index.ts`). */
+export interface AssistantAcpPort {
+  /** Probe whether an agent id is currently configured. */
+  defOf(agentId: string): { id: string; command?: string } | undefined
+  /** Resolve the default agent id (`SettingsService.resolvedDefaultAgent()`). */
+  resolvedDefaultAgent(): string | undefined
+  /** Create a new hidden ACP session in the assistant's dedicated workspace. */
+  startSession(agentId: string, cwd: string, opts?: AcpStartSessionOpts): Promise<{ sessionId: string; cwd: string }>
+  /** Bring a parked hidden session live (`session/load`) before its next prompt. */
+  ensureLive?(sessionId: string, restore?: AssistantSessionRestore): Promise<void>
+  /** Agent-side ACP session id behind a host-minted session id. */
+  acpSessionId?(sessionId: string): string | undefined
+  /** Current live configOptions snapshot for a session. */
+  sessionOptions(sessionId: string): DelegateLiveOptions | undefined
+  /** Set a config option on the live session (goes through bridge snapshot update). */
+  setConfigOption(sessionId: string, configId: string, value: string): Promise<void>
+  /** Submit a prompt through the bridge's shared prompt slot (`beginTurn` / `claimTurn`). */
+  prompt(sessionId: string, text: string): Promise<{ turnId: string }>
+  /** Cancel an active turn on the hidden session. */
+  cancel(sessionId: string): Promise<void>
+  /** Close the hidden session and clear its bridge entry. */
+  closeSession(sessionId: string): Promise<void>
+}
+
+export type AssistantServiceErrorCode =
+  | 'empty_prompt'
+  | 'turn_in_flight'
+  | 'cancelled'
+  | 'unconfigured'
+  | 'agent_unavailable'
+  | 'model_unavailable'
+  | 'effort_unavailable'
+  | 'persist_failed'
+  | 'provider_error'
+
+export type AssistantPromptResult =
+  | { ok: true; sessionId: string; turnId: string }
+  | { ok: false; error: AssistantServiceErrorCode; message: string }
+
+export type AssistantSimpleResult =
+  | { ok: true }
+  | { ok: false; error: AssistantServiceErrorCode; message: string }
+
+export interface AssistantServiceDeps {
+  port: AssistantAcpPort
+  bindingStore: AssistantBindingStore
+  getSettings: () => AssistantSettings
+  /** Dedicated workspace directory; defaults to `assistantWorkspaceDir()`. */
+  workspaceDir?: () => string
+  /** Optional listener invoked whenever `getBindingView()` changes. */
+  onBindingChange?: (view: AssistantBindingView) => void
+  /** Optional clock hook for deterministic tests. */
+  now?: () => number
+}
+
+interface ResolvedRoute {
+  agentId: string
+  command?: string
+  model: string | null
+  effort: string | null
+  cwd: string
+  fingerprint: string
+}
+
+interface ScopedError {
+  fingerprint: string | undefined
+  message: string
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+function isUnknownSessionError(err: unknown): boolean {
+  if (err !== null && typeof err === 'object' && 'code' in err && err.code === 'unknown_session') {
+    return true
+  }
+  return errorMessage(err).includes('unknown_session')
+}
+
+function buildFingerprint(
+  agentId: string,
+  command: string | undefined,
+  model: string | null,
+  effort: string | null,
+  cwd: string,
+): string {
+  return JSON.stringify([agentId, command ?? null, model, effort, cwd])
+}
+
+/**
+ * Manages the personal assistant's single reusable hidden ACP session.
+ * All lifecycle mutations preserve explicit error reporting and keep hidden
+ * session ids suppressed for as long as the session may still exist.
+ */
+export class AssistantService {
+  private readonly now: () => number
+  private readonly workspaceDir: () => string
+  private readonly hiddenIds = new Set<string>()
+  private readonly orphanIds = new Set<string>()
+  private liveSessionId: string | undefined
+  private activeTurn = false
+  private activeTurnSessionId: string | undefined
+  private activeTurnId: string | undefined
+  private preparing = false
+  private resetting = false
+  private prepareEpoch = 0
+  private lifecycleEpoch = 0
+  private lastError: ScopedError | undefined
+  private messageSeq = 0
+  private messages: AssistantChatMessage[] = []
+  private activeAssistantMsgId: string | undefined
+
+  constructor(private readonly deps: AssistantServiceDeps) {
+    this.now = deps.now ?? (() => Date.now())
+    this.workspaceDir = deps.workspaceDir ?? (() => assistantWorkspaceDir())
+    const existing = this.deps.bindingStore.get()
+    if (existing !== undefined) {
+      this.hiddenIds.add(existing.sessionId)
+    }
+  }
+
+  /** Whether `sessionId` belongs to the assistant's hidden ACP session (or an unclosed orphan). */
+  hidesSession(sessionId: string): boolean {
+    return this.hiddenIds.has(sessionId)
+  }
+
+  /** Host-minted session id currently owned by the assistant (persisted or live). */
+  getAssistantSessionId(): string | undefined {
+    return this.liveSessionId ?? this.deps.bindingStore.get()?.sessionId
+  }
+
+  /** Recent messages in the assistant's own hidden conversation (shallow-cloned). */
+  getMessages(): AssistantChatMessage[] {
+    return this.messages.map(msg => ({ ...msg }))
+  }
+
+  /** Invalidate persisted binding if native session management deleted the underlying ACP session. */
+  invalidateByAcpSessionId(agentId: string, acpSessionId: string): boolean {
+    const persisted = this.deps.bindingStore.get()
+    if (persisted === undefined || persisted.agentId !== agentId || persisted.acpSessionId !== acpSessionId) {
+      return false
+    }
+    this.lifecycleEpoch++
+    if (this.liveSessionId === persisted.sessionId) this.liveSessionId = undefined
+    if (this.activeTurnSessionId === persisted.sessionId) {
+      this.finalizeActiveMessage('cancelled')
+      this.clearActiveTurn()
+    }
+    const removed = this.deps.bindingStore.delete()
+    if (removed.ok) {
+      this.hiddenIds.delete(persisted.sessionId)
+      if (this.lastError?.fingerprint === persisted.fingerprint) this.lastError = undefined
+    } else {
+      this.lastError = { fingerprint: persisted.fingerprint, message: removed.message }
+    }
+    this.emitBindingChange(this.getBindingView())
+    return removed.ok
+  }
+
+  /** Append streamed assistant text chunks belonging to the active turn. */
+  noteUpdate(sessionId: string, update: unknown): boolean {
+    if (!this.activeTurn || this.activeTurnSessionId !== sessionId || this.activeAssistantMsgId === undefined) {
+      return false
+    }
+    if (update === null || typeof update !== 'object' || isChildSessionUpdate(update)) return false
+    const row = update as { sessionUpdate?: unknown; content?: unknown }
+    if (row.sessionUpdate !== 'agent_message_chunk') return false
+    const chunk = chunkTextOf(row.content)
+    if (chunk === '') return false
+    const target = this.messages.find(msg => msg.id === this.activeAssistantMsgId)
+    if (target === undefined) return false
+    if (target.text.length >= ASSISTANT_MESSAGE_MAX_CHARS) return false
+    const remaining = ASSISTANT_MESSAGE_MAX_CHARS - target.text.length
+    target.text += chunk.length <= remaining ? chunk : `${chunk.slice(0, Math.max(0, remaining - 1))}…`
+    return true
+  }
+
+  /** Pure read-only status summary (never spawns a subprocess). */
+  getBindingView(): AssistantBindingView {
+    const binding = this.deps.bindingStore.get()
+    const route = this.resolveRoute()
+    const activeFp = route.ok ? route.route.fingerprint : undefined
+    const scopedError =
+      this.lastError !== undefined && this.lastError.fingerprint === activeFp
+        ? this.lastError.message
+        : undefined
+    if (!route.ok) {
+      if (scopedError !== undefined) {
+        return { state: 'error', message: scopedError }
+      }
+      if (route.error === 'unconfigured') {
+        return { state: 'unconfigured', message: route.message }
+      }
+      return {
+        state: 'error',
+        ...(binding === undefined
+          ? {}
+          : {
+              agentId: binding.agentId,
+              ...(binding.model === null ? {} : { model: binding.model }),
+              effort: binding.effort,
+              cwd: binding.cwd,
+              updatedAt: binding.updatedAt,
+            }),
+        message: route.message,
+      }
+    }
+    if (scopedError !== undefined) {
+      return {
+        state: 'error',
+        agentId: route.route.agentId,
+        ...(route.route.model === null ? {} : { model: route.route.model }),
+        effort: route.route.effort,
+        cwd: route.route.cwd,
+        ...(binding === undefined ? {} : { updatedAt: binding.updatedAt }),
+        message: scopedError,
+      }
+    }
+    if (binding !== undefined && binding.fingerprint === route.route.fingerprint) {
+      return {
+        state: this.liveSessionId === binding.sessionId ? 'ready' : 'released',
+        agentId: binding.agentId,
+        ...(binding.model === null ? {} : { model: binding.model }),
+        effort: binding.effort,
+        cwd: binding.cwd,
+        updatedAt: binding.updatedAt,
+      }
+    }
+    return {
+      state: 'ready',
+      agentId: route.route.agentId,
+      ...(route.route.model === null ? {} : { model: route.route.model }),
+      effort: route.route.effort,
+      cwd: route.route.cwd,
+    }
+  }
+
+  /** Notify listeners after settings change without killing unrelated sessions. */
+  syncSettings(): AssistantBindingView {
+    this.lastError = undefined
+    const view = this.getBindingView()
+    this.emitBindingChange(view)
+    return view
+  }
+
+  /** Release the turn latch when the bridge emits `turn/end` for the owned session. */
+  noteTurnEnd(sessionId: string, turnId?: string, stopReason?: string, error?: string): void {
+    if (this.activeTurnSessionId !== sessionId) return
+    if (turnId !== undefined && this.activeTurnId !== undefined && this.activeTurnId !== turnId) return
+    if (error !== undefined && error !== '') {
+      this.finalizeActiveMessage('error', error)
+    } else if (stopReason === 'cancelled') {
+      this.finalizeActiveMessage('cancelled')
+    } else {
+      this.finalizeActiveMessage('done')
+    }
+    this.clearActiveTurn()
+    this.emitBindingChange(this.getBindingView())
+  }
+
+  /** Mark the owned hidden session as parked (keeps binding on disk for resume). */
+  noteReleased(sessionId: string): void {
+    const ownedId = this.liveSessionId ?? this.deps.bindingStore.get()?.sessionId
+    if (sessionId !== ownedId) return
+    this.lifecycleEpoch++
+    if (this.liveSessionId === sessionId) this.liveSessionId = undefined
+    if (this.activeTurnSessionId === sessionId) {
+      this.finalizeActiveMessage('cancelled')
+      this.clearActiveTurn()
+    }
+    this.emitBindingChange(this.getBindingView())
+  }
+
+  /** Handle genuine `session/closed`: clear live handle and remove dead persisted binding. */
+  noteClosed(sessionId: string): void {
+    const persisted = this.deps.bindingStore.get()
+    const isOrphan = this.orphanIds.delete(sessionId)
+    if (isOrphan) {
+      this.hiddenIds.delete(sessionId)
+      return
+    }
+    if (this.liveSessionId !== sessionId && persisted?.sessionId !== sessionId) return
+    this.lifecycleEpoch++
+    if (this.liveSessionId === sessionId) this.liveSessionId = undefined
+    if (this.activeTurnSessionId === sessionId) {
+      this.finalizeActiveMessage('cancelled')
+      this.clearActiveTurn()
+    }
+    if (persisted?.sessionId === sessionId) {
+      const removed = this.deps.bindingStore.delete()
+      if (removed.ok) {
+        this.hiddenIds.delete(sessionId)
+      } else {
+        this.lastError = { fingerprint: persisted.fingerprint, message: removed.message }
+      }
+    } else {
+      this.hiddenIds.delete(sessionId)
+    }
+    this.emitBindingChange(this.getBindingView())
+  }
+
+  /**
+   * Send one prompt to the assistant's hidden ACP session through the bridge prompt slot.
+   *
+   * Stays latched (`activeTurn = true`) until `noteTurnEnd` / `noteReleased` /
+   * `noteClosed` fires, matching `BridgeRpcService.prompt()` returning `{ turnId }`
+   * before `turn/end`.
+   */
+  async sendPrompt(rawText: string): Promise<AssistantPromptResult> {
+    const text = rawText.trim()
+    if (text === '') {
+      return { ok: false, error: 'empty_prompt', message: 'Prompt text must not be empty' }
+    }
+    if (this.preparing || this.activeTurn || this.resetting) {
+      return { ok: false, error: 'turn_in_flight', message: 'An assistant turn is already running' }
+    }
+
+    const prepEpoch = ++this.prepareEpoch
+    const startLifecycle = this.lifecycleEpoch
+    this.preparing = true
+    let activeFp: string | undefined
+    try {
+      await this.reapOrphans()
+      if (this.prepareEpoch !== prepEpoch) {
+        return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
+      }
+      const resolved = this.resolveRoute()
+      if (!resolved.ok) {
+        this.lastError = resolved.error === 'unconfigured' ? undefined : { fingerprint: undefined, message: resolved.message }
+        this.emitBindingChange(this.getBindingView())
+        return resolved
+      }
+      const route = resolved.route
+      activeFp = route.fingerprint
+      const ensured = await this.ensureSession(route, startLifecycle, prepEpoch)
+      if (this.prepareEpoch !== prepEpoch) {
+        return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
+      }
+      if (!ensured.ok) {
+        this.lastError = { fingerprint: activeFp, message: ensured.message }
+        this.emitBindingChange(this.getBindingView())
+        return ensured
+      }
+      const applied = await this.applyExplicitOverrides(ensured.sessionId, route)
+      if (this.prepareEpoch !== prepEpoch) {
+        return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
+      }
+      if (!applied.ok) {
+        this.lastError = { fingerprint: activeFp, message: applied.message }
+        this.emitBindingChange(this.getBindingView())
+        return applied
+      }
+      this.activeTurn = true
+      this.activeTurnSessionId = ensured.sessionId
+      this.activeTurnId = undefined
+      const msgSeq = ++this.messageSeq
+      const createdAt = this.now()
+      this.appendMessage({ id: `u-${String(msgSeq)}`, role: 'user', text, createdAt, status: 'done' })
+      const assistantMsgId = `a-${String(msgSeq)}`
+      this.appendMessage({ id: assistantMsgId, role: 'assistant', text: '', createdAt, status: 'streaming' })
+      this.activeAssistantMsgId = assistantMsgId
+      let answered: { turnId: string }
+      try {
+        answered = await this.deps.port.prompt(ensured.sessionId, text)
+      } catch (err) {
+        if (this.activeTurnSessionId === ensured.sessionId) {
+          this.finalizeActiveMessage('error', errorMessage(err))
+          this.clearActiveTurn()
+        }
+        throw err
+      }
+      // Only fill turnId if turn/end did not already arrive during the await.
+      if (this.activeTurn && this.activeTurnSessionId === ensured.sessionId) {
+        this.activeTurnId = answered.turnId
+      }
+      if (this.lastError?.fingerprint === activeFp) this.lastError = undefined
+      this.emitBindingChange(this.getBindingView())
+      return { ok: true, sessionId: ensured.sessionId, turnId: answered.turnId }
+    } catch (err) {
+      const message = errorMessage(err)
+      this.lastError = { fingerprint: activeFp, message }
+      this.emitBindingChange(this.getBindingView())
+      return { ok: false, error: 'provider_error', message }
+    } finally {
+      if (this.prepareEpoch === prepEpoch) this.preparing = false
+    }
+  }
+
+  /** Cancel an in-flight setup or active turn on the assistant's hidden session. */
+  async cancel(): Promise<AssistantSimpleResult> {
+    if (this.preparing) {
+      this.prepareEpoch++
+      this.preparing = false
+    }
+    const sessionId = this.activeTurnSessionId ?? this.liveSessionId ?? this.deps.bindingStore.get()?.sessionId
+    if (sessionId === undefined) return { ok: true }
+    try {
+      await this.deps.port.cancel(sessionId)
+      return { ok: true }
+    } catch (err) {
+      if (isUnknownSessionError(err)) return { ok: true }
+      return { ok: false, error: 'provider_error', message: errorMessage(err) }
+    }
+  }
+
+  /** Close the hidden session and clear its persisted binding. */
+  async reset(): Promise<AssistantSimpleResult> {
+    if (this.preparing || this.activeTurn || this.resetting) {
+      return { ok: false, error: 'turn_in_flight', message: 'Cancel the running assistant turn before resetting' }
+    }
+    this.resetting = true
+    try {
+      await this.reapOrphans()
+      this.lifecycleEpoch++
+      const existing = this.deps.bindingStore.get()
+      const targetId = this.liveSessionId ?? existing?.sessionId
+      if (targetId !== undefined) {
+        const closed = await this.tryClose(targetId)
+        if (!closed.ok) return closed
+        // Session is already gone in the bridge; clear live pointer even if delete fails below.
+        this.liveSessionId = undefined
+        this.emitBindingChange(this.getBindingView())
+      }
+      const removed = this.deps.bindingStore.delete()
+      if (!removed.ok) {
+        return { ok: false, error: 'persist_failed', message: removed.message }
+      }
+      this.liveSessionId = undefined
+      this.lastError = undefined
+      this.messages = []
+      this.activeAssistantMsgId = undefined
+      if (targetId !== undefined) this.hiddenIds.delete(targetId)
+      this.emitBindingChange(this.getBindingView())
+      return { ok: true }
+    } finally {
+      this.resetting = false
+    }
+  }
+
+  private appendMessage(message: AssistantChatMessage): void {
+    this.messages.push(message)
+    if (this.messages.length > ASSISTANT_MESSAGES_MAX) {
+      this.messages.splice(0, this.messages.length - ASSISTANT_MESSAGES_MAX)
+    }
+  }
+
+  private finalizeActiveMessage(status: 'done' | 'error' | 'cancelled', fallbackError?: string): void {
+    if (this.activeAssistantMsgId === undefined) return
+    const target = this.messages.find(msg => msg.id === this.activeAssistantMsgId)
+    if (target !== undefined) {
+      target.status = status
+      if (fallbackError !== undefined && fallbackError !== '' && target.text === '') {
+        target.text = fallbackError
+      }
+    }
+    this.activeAssistantMsgId = undefined
+  }
+
+  private clearActiveTurn(): void {
+    this.activeTurn = false
+    this.activeTurnSessionId = undefined
+    this.activeTurnId = undefined
+  }
+
+  private resolveRoute(): { ok: true; route: ResolvedRoute } | { ok: false; error: AssistantServiceErrorCode; message: string } {
+    const settings = normalizeAssistantSettings(this.deps.getSettings())
+    const cwd = this.workspaceDir()
+    const overrideAgent = settings.overrideAgentId
+    if (overrideAgent !== undefined) {
+      const def = this.deps.port.defOf(overrideAgent)
+      if (def === undefined) {
+        return { ok: false, error: 'agent_unavailable', message: `Configured assistant agent "${overrideAgent}" is not available` }
+      }
+      const model = settings.overrideModel ?? null
+      const effort = settings.overrideEffort ?? null
+      return {
+        ok: true,
+        route: {
+          agentId: overrideAgent,
+          command: def.command,
+          model,
+          effort,
+          cwd,
+          fingerprint: buildFingerprint(overrideAgent, def.command, model, effort, cwd),
+        },
+      }
+    }
+    const fallback = this.deps.port.resolvedDefaultAgent()
+    if (fallback === undefined) {
+      return { ok: false, error: 'unconfigured', message: 'No ACP agent is configured for the assistant' }
+    }
+    const def = this.deps.port.defOf(fallback)
+    if (def === undefined) {
+      return { ok: false, error: 'agent_unavailable', message: `Default agent "${fallback}" is not available` }
+    }
+    return {
+      ok: true,
+      route: {
+        agentId: fallback,
+        command: def.command,
+        model: null,
+        effort: null,
+        cwd,
+        fingerprint: buildFingerprint(fallback, def.command, null, null, cwd),
+      },
+    }
+  }
+
+  private async ensureSession(
+    route: ResolvedRoute,
+    startLifecycle: number,
+    prepEpoch: number,
+  ): Promise<{ ok: true; sessionId: string } | { ok: false; error: AssistantServiceErrorCode; message: string }> {
+    const existing = this.deps.bindingStore.get()
+    if (existing !== undefined && existing.fingerprint === route.fingerprint) {
+      this.hiddenIds.add(existing.sessionId)
+      if (this.liveSessionId !== existing.sessionId && this.deps.port.ensureLive !== undefined) {
+        await this.deps.port.ensureLive(existing.sessionId, {
+          sessionId: existing.sessionId,
+          acpSessionId: existing.acpSessionId,
+          agentId: existing.agentId,
+          cwd: existing.cwd,
+        })
+      }
+      if (this.lifecycleEpoch !== startLifecycle || this.prepareEpoch !== prepEpoch) {
+        return { ok: false, error: 'cancelled', message: 'Assistant session changed while resuming' }
+      }
+      this.liveSessionId = existing.sessionId
+      return { ok: true, sessionId: existing.sessionId }
+    }
+
+    // Rotate away from an older binding whose route/workspace/command fingerprint changed.
+    if (existing !== undefined) {
+      const closed = await this.tryClose(existing.sessionId)
+      if (!closed.ok) return closed
+      this.liveSessionId = undefined
+      const removed = this.deps.bindingStore.delete()
+      if (!removed.ok) {
+        return { ok: false, error: 'persist_failed', message: removed.message }
+      }
+      this.hiddenIds.delete(existing.sessionId)
+      // Drop stale replies from the retired session/agent so the new conversation starts clean.
+      this.messages = []
+      this.activeAssistantMsgId = undefined
+    }
+
+    mkdirSync(route.cwd, { recursive: true })
+    const started = await this.deps.port.startSession(route.agentId, route.cwd, {
+      extraRoots: [route.cwd],
+      alignSpawnCwd: true,
+      hidden: true,
+    })
+    // Register as hidden immediately so late events cannot leak even if cancelled or save fails.
+    this.hiddenIds.add(started.sessionId)
+    if (this.prepareEpoch !== prepEpoch || this.lifecycleEpoch !== startLifecycle) {
+      const closed = await this.tryClose(started.sessionId)
+      if (closed.ok) this.hiddenIds.delete(started.sessionId)
+      else this.orphanIds.add(started.sessionId)
+      return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
+    }
+    const acpSessionId = this.deps.port.acpSessionId?.(started.sessionId) ?? started.sessionId
+    const binding: StoredAssistantBinding = {
+      sessionId: started.sessionId,
+      acpSessionId,
+      agentId: route.agentId,
+      model: route.model,
+      effort: route.effort,
+      cwd: started.cwd,
+      fingerprint: route.fingerprint,
+      updatedAt: this.now(),
+    }
+    const saved = this.deps.bindingStore.save(binding)
+    if (!saved.ok) {
+      const closed = await this.tryClose(started.sessionId)
+      if (closed.ok) {
+        this.hiddenIds.delete(started.sessionId)
+      } else {
+        // Retain hidden flag and track for retry reap so SSE frames cannot leak.
+        this.orphanIds.add(started.sessionId)
+      }
+      return { ok: false, error: 'persist_failed', message: saved.message }
+    }
+    this.liveSessionId = started.sessionId
+    return { ok: true, sessionId: started.sessionId }
+  }
+
+  private async applyExplicitOverrides(sessionId: string, route: ResolvedRoute): Promise<AssistantSimpleResult> {
+    if (route.model === null && route.effort === null) return { ok: true }
+
+    if (route.model !== null) {
+      const modelSelector = parseCatalogOptions(this.deps.port.sessionOptions(sessionId)?.configOptions).model
+      if (modelSelector === undefined) {
+        return { ok: false, error: 'model_unavailable', message: `Agent "${route.agentId}" does not publish model selection` }
+      }
+      if (modelSelector.choices.length > 0 && !modelSelector.choices.some(choice => choice.value === route.model)) {
+        return { ok: false, error: 'model_unavailable', message: `Agent "${route.agentId}" does not offer model "${route.model}"` }
+      }
+      if (modelSelector.currentValue !== route.model) {
+        await this.deps.port.setConfigOption(sessionId, modelSelector.configId, route.model)
+      }
+    }
+
+    if (route.effort !== null) {
+      const thoughtSelector = parseCatalogOptions(this.deps.port.sessionOptions(sessionId)?.configOptions).thought
+      if (thoughtSelector === undefined) {
+        return { ok: false, error: 'effort_unavailable', message: `Agent "${route.agentId}" does not publish reasoning effort selection` }
+      }
+      if (thoughtSelector.choices.length > 0 && !thoughtSelector.choices.some(choice => choice.value === route.effort)) {
+        return { ok: false, error: 'effort_unavailable', message: `Reasoning effort "${route.effort}" is not offered for the active model` }
+      }
+      if (thoughtSelector.currentValue !== route.effort) {
+        await this.deps.port.setConfigOption(sessionId, thoughtSelector.configId, route.effort)
+      }
+    }
+
+    return { ok: true }
+  }
+
+  private async reapOrphans(): Promise<void> {
+    for (const id of [...this.orphanIds]) {
+      const closed = await this.tryClose(id)
+      if (closed.ok) {
+        this.orphanIds.delete(id)
+        this.hiddenIds.delete(id)
+      }
+    }
+  }
+
+  private async tryClose(sessionId: string): Promise<AssistantSimpleResult> {
+    try {
+      await this.deps.port.closeSession(sessionId)
+      return { ok: true }
+    } catch (err) {
+      if (isUnknownSessionError(err)) return { ok: true }
+      return { ok: false, error: 'provider_error', message: errorMessage(err) }
+    }
+  }
+
+  private emitBindingChange(view: AssistantBindingView): void {
+    try {
+      this.deps.onBindingChange?.(view)
+    } catch { /* observer errors must not break assistant operations */ }
+  }
+}

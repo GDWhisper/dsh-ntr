@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AssistantSlice } from '../src/client/store/assistant-slice.ts'
+import { createInitialUiState, type UiState } from '../src/client/store/state.ts'
+import type { AssistantSnapshot } from '../src/protocol/assistant.ts'
+
+function makeSnapshot(overrides: Partial<AssistantSnapshot> = {}): AssistantSnapshot {
+  return {
+    settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false },
+    binding: { state: 'ready', agentId: 'a1' },
+    items: [],
+    badge: { attention: 1, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'attention', count: 1 },
+    generatedAt: 100,
+    messages: [],
+    ...overrides,
+  }
+}
+
+describe('AssistantSlice', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  function makeHarness(callImpl: (endpoint: string, payload?: unknown) => Promise<unknown>) {
+    let ui: UiState = createInitialUiState()
+    const flashError = vi.fn()
+    const slice = new AssistantSlice({
+      call: callImpl as never,
+      mutate: patch => { ui = { ...ui, ...patch } },
+      state: () => ui,
+      flashError,
+    })
+    return { slice, getState: () => ui, flashError }
+  }
+
+  it('patches streaming messages without RPC and does not regress badge on assistant/changed', async () => {
+    const call = vi.fn(async (endpoint: string) => {
+      if (endpoint === 'assistant/snapshot') return makeSnapshot()
+      return {}
+    })
+    const { slice, getState } = makeHarness(call)
+    await slice.refresh()
+    expect(getState().assistantSupported).toBe(true)
+    expect(getState().assistant?.badge).toMatchObject({ tone: 'attention', count: 1 })
+    call.mockClear()
+
+    // assistant/messages updates inline without triggering snapshot RPC.
+    expect(slice.foldEvent({
+      type: 'assistant/messages',
+      messages: [{ id: 'a-1', role: 'assistant', text: 'streamed', createdAt: 1, status: 'streaming' }],
+      binding: { state: 'ready', agentId: 'a1' },
+    })).toBe(true)
+    expect(getState().assistant?.messages?.[0]?.text).toBe('streamed')
+    vi.advanceTimersByTime(500)
+    expect(call).not.toHaveBeenCalled()
+
+    // assistant/changed preserves displayed badge until coalesced snapshot finishes.
+    expect(slice.foldEvent({
+      type: 'assistant/changed',
+      binding: { state: 'released', agentId: 'a1' },
+      generatedAt: 200,
+    })).toBe(true)
+    expect(getState().assistant?.badge).toMatchObject({ tone: 'attention', count: 1 })
+    expect(getState().assistant?.binding.state).toBe('released')
+    vi.advanceTimersByTime(120)
+    await Promise.resolve()
+    expect(call).toHaveBeenCalledWith('assistant/snapshot')
+  })
+
+  it('marks older hosts unsupported and clears pending refresh timers on dispose', async () => {
+    const err = Object.assign(new Error('unknown endpoint assistant/snapshot'), { code: 'unknown_endpoint' })
+    const call = vi.fn(async () => { throw err })
+    const { slice, getState } = makeHarness(call)
+    await slice.refresh()
+    expect(getState().assistantSupported).toBe(false)
+    expect(getState().assistant).toBeUndefined()
+    expect(getState().assistantError).toBeUndefined()
+
+    call.mockClear()
+    slice.foldEvent({ type: 'assistant/changed', binding: { state: 'ready' }, generatedAt: 300 })
+    slice.dispose()
+    vi.advanceTimersByTime(500)
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('ignores stale failed updateSettings errors and tracks overlapping sendPrompt busy count', async () => {
+    let rejectFirst!: (err: Error) => void
+    let resolveSecond!: (val: unknown) => void
+    let resolvePrompt1!: (val: unknown) => void
+    let resolvePrompt2!: (val: unknown) => void
+    let writeCount = 0
+    let promptCount = 0
+    const call = vi.fn((endpoint: string) => {
+      if (endpoint === 'assistant/snapshot') return Promise.resolve(makeSnapshot())
+      if (endpoint === 'assistant/settings-set') {
+        writeCount++
+        if (writeCount === 1) return new Promise((_, reject) => { rejectFirst = reject })
+        return new Promise(resolve => { resolveSecond = resolve })
+      }
+      if (endpoint === 'assistant/prompt') {
+        promptCount++
+        if (promptCount === 1) return new Promise(resolve => { resolvePrompt1 = resolve })
+        return new Promise(resolve => { resolvePrompt2 = resolve })
+      }
+      return Promise.resolve({})
+    })
+    const { slice, getState, flashError } = makeHarness(call)
+    await slice.refresh()
+
+    const w1 = slice.updateSettings({ sidebarPanelEnabled: false })
+    const w2 = slice.updateSettings({ sidebarPanelEnabled: true })
+    resolveSecond({ settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false } })
+    expect(await w2).toBe(true)
+    rejectFirst(new Error('stale failure'))
+    expect(await w1).toBe(false)
+    expect(getState().assistantError).toBeUndefined()
+    expect(flashError).not.toHaveBeenCalled()
+
+    const p1 = slice.sendPrompt('one')
+    const p2 = slice.sendPrompt('two')
+    expect(getState().assistantBusy).toBe(true)
+    resolvePrompt1({ sessionId: 's', turnId: 't1' })
+    await p1
+    expect(getState().assistantBusy).toBe(true)
+    resolvePrompt2({ sessionId: 's', turnId: 't2' })
+    await p2
+    expect(getState().assistantBusy).toBe(false)
+  })
+})

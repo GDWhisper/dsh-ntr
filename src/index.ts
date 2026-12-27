@@ -22,6 +22,7 @@ import { createDshSessionExistsProbe } from './bridge/session-admin-service.ts'
 import { createDshArchivedDeleteHost, type DshSessionStorageLike, type DshWorkspaceRegistryLike } from './bridge/dsh-archived-delete.ts'
 import { isAdvisorMcpToolVisible } from './bridge/interop-mcp-runtime.ts'
 import { installPluginReloadObserver, readPluginReloadStatus } from './reload-status.ts'
+import { createAssistantHost } from './assistant-host.ts'
 import type { UpdateManagerLike } from './update.ts'
 
 export const name = 'dsh-ntr'
@@ -178,6 +179,7 @@ export function apply(ctx: Context, config?: unknown): void {
    * before — only the release is skipped.
    */
   let onArchivedAdvisorSession: ((dshSessionId: string) => void) | undefined
+  let onAssistantDomainChanged: (() => void) | undefined
   const archiveReleases = new ArchiveReleaseTracker({
     release: dshSessionId => {
       const verdict = manager.releaseArchivedSession(dshSessionId)
@@ -226,6 +228,10 @@ export function apply(ctx: Context, config?: unknown): void {
     // The archive set is a workspace-domain global write; anything else is not ours.
     listen('domain/changed', (...args: unknown[]) => {
       try { archiveReleases.onDomainChange(args[0]) } catch { /* never break the host's write */ }
+      try {
+        const ev = args[0] as { domain?: unknown } | undefined
+        if (ev?.domain === 'workspace') onAssistantDomainChanged?.()
+      } catch { /* never break the host's write */ }
     })
     // Draining is event-driven: every frame that can mean "work settled" asks
     // the tracker again. No timer, no interval.
@@ -636,12 +642,36 @@ export function apply(ctx: Context, config?: unknown): void {
     settleAdvice: (dshSessionId, reviewId, accept) => advisor.settleAdvice(dshSessionId, reviewId, accept),
     invalidateAgent: agentId => advisor.invalidateAgent(agentId),
   }
-  // Native session management: the binding store stays here in the entry, so
-  // the manager receives the read-only ownership query + invalidation callback.
-  manager.setAdvisorSessionHooks({
-    inspectByAcpSessionId: (agentId, acpSessionId) => advisorBindingStore.inspectByAcpSessionId(agentId, acpSessionId),
-    invalidateByAcpSessionId: (agentId, acpSessionId) => advisor.invalidateByAcpSessionId(agentId, acpSessionId),
+  const assistantHost = createAssistantHost({
+    ctx,
+    hub,
+    manager,
+    isHiddenByOthers: sessionId => advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId),
   })
+  onAssistantDomainChanged = () => { assistantHost.onDomainChanged() }
+  const mergeOwnership = (
+    a: 'owned' | 'none' | 'unverified',
+    b: 'owned' | 'none' | 'unverified',
+  ): 'owned' | 'none' | 'unverified' => {
+    if (a === 'owned' || b === 'owned') return 'owned'
+    if (a === 'unverified' || b === 'unverified') return 'unverified'
+    return 'none'
+  }
+  // Native session management: protect and clean up both advisor and assistant hidden bindings.
+  manager.setAdvisorSessionHooks({
+    inspectByAcpSessionId: (agentId, acpSessionId) => mergeOwnership(
+      advisorBindingStore.inspectByAcpSessionId(agentId, acpSessionId),
+      assistantHost.inspectByAcpSessionId(agentId, acpSessionId),
+    ),
+    invalidateByAcpSessionId: (agentId, acpSessionId) => {
+      advisor.invalidateByAcpSessionId(agentId, acpSessionId)
+      assistantHost.invalidateByAcpSessionId(agentId, acpSessionId)
+    },
+  })
+  ctx.effect(() => () => {
+    onAssistantDomainChanged = undefined
+    assistantHost.dispose()
+  }, 'dsh-ntr: personal assistant')
   onArchivedAdvisorSession = dshSessionId => { advisor.onSessionArchived(dshSessionId) }
   ctx.effect(() => {
     const dispose = advisor.attach()
@@ -1103,9 +1133,9 @@ export function apply(ctx: Context, config?: unknown): void {
     suppress: event => {
       if (event.type === 'session/created' && event.session.hidden === true) return true
       const sessionId = (event as { sessionId?: unknown }).sessionId
-      return typeof sessionId === 'string' && (advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId))
+      return typeof sessionId === 'string' && (advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId) || assistantHost.hidesSession(sessionId))
     },
-    isSessionHidden: sessionId => advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId),
+    isSessionHidden: sessionId => advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId) || assistantHost.hidesSession(sessionId),
   })
 
   ctx.effect(
@@ -1115,6 +1145,7 @@ export function apply(ctx: Context, config?: unknown): void {
         return dispatchRpc(manager, endpoint, payload, {
           streamEpoch: sseStreams.epoch,
           readReloadStatus: () => readPluginReloadStatus(ctx, manager.activeTurnViews(), readInstallation),
+          assistant: assistantHost.rpcSurface,
         })
       }
       const connection = ctx.connection as ChannelRegisteringConnection

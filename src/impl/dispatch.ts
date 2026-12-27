@@ -30,6 +30,7 @@ import {
   normalizeExposedModels, validateAgentDef, validateApprovalDeadlines, validateDelegateSettings, validateDisabledMcpNames, validateHeroBackdrop, validateIdleReleaseMs, validateMcpServers, validatePermissionTimeoutMode, validateQuestionTimeoutMode, validateTagHalo,
 } from './validate.ts'
 import { validateAdvisorEffort, validateAdvisorModelRef, validateAdvisorPatch, validateAdvisorSessionRoute } from './advisor-settings.ts'
+import { dispatchAssistantRpc, type AssistantRpcSurface } from './assistant-rpc.ts'
 
 // ---- RPC surface ----
 
@@ -498,8 +499,10 @@ export async function dispatchRpc(
   manager: AcpManager,
   endpoint: string,
   payload: unknown,
-  options?: { streamEpoch?: string; readReloadStatus?: () => Promise<PluginReloadStatus> },
+  options?: { streamEpoch?: string; readReloadStatus?: () => Promise<PluginReloadStatus>; assistant?: AssistantRpcSurface },
 ): Promise<RpcResult<unknown>> {
+  const assistantResult = await dispatchAssistantRpc(options?.assistant, endpoint, payload)
+  if (assistantResult !== undefined) return assistantResult
   const body = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
   try {
     switch (endpoint) {

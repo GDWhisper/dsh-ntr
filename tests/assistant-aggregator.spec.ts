@@ -1,0 +1,213 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AssistantStateStore } from '../src/bridge/assistant-store.ts'
+import { AssistantAggregator } from '../src/bridge/assistant-aggregator.ts'
+
+describe('AssistantAggregator', () => {
+  let dir: string
+  let store: AssistantStateStore
+  let clock = 1000
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-assistant-agg-'))
+    store = new AssistantStateStore(join(dir, 'assistant-state.json'))
+    clock = 1000
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('merges ACP and native sessions, skips hidden/self sessions, pairs passive native approvals, and respects dismissals', async () => {
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'unconfigured' }),
+      getAssistantSessionId: () => 'assistant-self',
+      isSessionHidden: id => id === 'advisor-hidden',
+      listAcpSessions: () => [
+        { sessionId: 'assistant-self', running: true, closed: false, title: 'self' },
+        { sessionId: 'advisor-hidden', hidden: true, running: false, closed: false, title: 'hidden' },
+        { sessionId: 'acp-ask', dshSessionId: 'dsh-acp-1', running: false, closed: false, cwd: 'M:/proj/a', title: 'ACP Ask', updatedAt: 500 },
+        { sessionId: 'acp-child', delegatedChild: true, running: true, closed: false, cwd: 'M:/proj/a', title: 'Child Task', updatedAt: 700 },
+      ],
+      listAcpPendingAsks: () => [
+        { requestId: 'req-1', dshSessionId: 'dsh-acp-1', label: 'Run shell command' },
+      ],
+      listLiveNativeSessions: () => [
+        { id: 'dsh-acp-1', header: { id: 'dsh-acp-1', createdAt: 100, cwd: 'M:/proj/a' } },
+        { id: 'native-live', header: { id: 'native-live', createdAt: 200, cwd: 'M:/proj/b' } },
+      ],
+      getSessionQuery: () => ({
+        listSessions: async () => [
+          { header: { id: 'native-cold', createdAt: 300, cwd: 'M:/proj/b' }, live: false, persisted: true },
+          { header: { id: 'advisor-hidden', createdAt: 400 }, live: true, persisted: true },
+        ],
+        readTitleSnapshots: async ids => ids.map(id => ({
+          sessionId: id,
+          status: 'fulfilled',
+          value: {
+            session: { id },
+            title: { title: `Title:${id}` },
+          },
+        })),
+      }),
+      getWorkspaceRegistry: () => ({
+        archivedSessionIds: ['native-archived'],
+        list: () => [
+          { id: 'ws-a', path: 'M:\\proj\\a\\', title: 'Proj A', sessionIds: [] },
+          { id: 'ws-b', path: 'M:/proj/b', title: 'Proj B', sessionIds: ['native-live'] },
+        ],
+      }),
+      now: () => clock,
+    })
+
+    // Passive native approval on native-live should show read-only attention.
+    agg.noteNativeApprovalAsked('native-live', 'ap-1', 'write_file')
+    clock = 1500
+    agg.noteNativeTurnEnd('native-cold', 'error', 'boom')
+
+    let snap = await agg.buildSnapshot()
+    expect(snap.items.map(i => i.sessionId)).toEqual(['native-live', 'dsh-acp-1', 'acp-child', 'native-cold'])
+
+    const nativeLive = snap.items.find(i => i.sessionId === 'native-live')
+    expect(nativeLive?.status).toBe('attention')
+    expect(nativeLive?.canDecideInline).toBe(false)
+    expect(nativeLive?.title).toBe('Title:native-live')
+    expect(nativeLive?.workspaceId).toBe('ws-b')
+
+    const acpAsk = snap.items.find(i => i.sessionId === 'dsh-acp-1')
+    expect(acpAsk?.status).toBe('attention')
+    expect(acpAsk?.canDecideInline).toBe(true)
+    expect(acpAsk?.pendingRequestIds).toEqual(['req-1'])
+    expect(acpAsk?.workspaceId).toBe('ws-a')
+
+    const child = snap.items.find(i => i.sessionId === 'acp-child')
+    expect(child?.kind).toBe('delegated-child')
+    expect(child?.status).toBe('running')
+
+    expect(snap.badge).toEqual({
+      attention: 2,
+      failedUnread: 1,
+      finishedUnread: 0,
+      running: 1,
+      tone: 'attention',
+      count: 2,
+    })
+
+    // Paired decision clears the passive native attention.
+    agg.noteNativeApprovalDecided('native-live', 'ap-1')
+    store.dismiss('native-cold', 1500)
+    snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'native-live')?.status).toBe('idle')
+    expect(snap.items.find(i => i.sessionId === 'native-cold')?.unread).toBe(false)
+    expect(snap.badge.tone).toBe('attention')
+    expect(snap.badge.count).toBe(1)
+  })
+
+  it('prevents hidden/self dsh sessions from leaking as native, merges dual-keyed asks/terminals, clears approvals on turn end, and respects POSIX case', async () => {
+    store.recordTerminal({ sessionId: 'dsh-dual', source: 'acp', status: 'finished', updatedAt: 100, summary: 'older' })
+    store.recordTerminal({ sessionId: 'acp-dual', source: 'acp', status: 'failed', updatedAt: 300, summary: 'newer' })
+
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      getAssistantSessionId: () => 'assistant-acp',
+      listAcpSessions: () => [
+        { sessionId: 'assistant-acp', dshSessionId: 'assistant-dsh', hidden: true, running: false, closed: false },
+        { sessionId: 'acp-dual', dshSessionId: 'dsh-dual', running: false, closed: false, cwd: '/Work/App', title: 'Dual' },
+      ],
+      listAcpPendingAsks: () => [
+        { requestId: 'r-dsh', dshSessionId: 'dsh-dual', label: 'Ask 1' },
+        { requestId: 'r-acp', sessionId: 'acp-dual', label: 'Ask 2' },
+      ],
+      listLiveNativeSessions: () => [
+        { id: 'assistant-dsh', header: { id: 'assistant-dsh', createdAt: 10 } },
+        { id: 'posix-lower', header: { id: 'posix-lower', createdAt: 20, cwd: '/work/app' } },
+        { id: 'posix-root', header: { id: 'posix-root', createdAt: 30, cwd: '/' } },
+      ],
+      getWorkspaceRegistry: () => ({
+        list: () => [
+          { id: 'ws-upper', path: '/Work/App', title: 'Upper', sessionIds: [] },
+          { id: 'ws-empty', path: '', title: 'Empty', sessionIds: [] },
+        ],
+      }),
+      now: () => clock,
+    })
+
+    agg.noteNativeApprovalAsked('posix-lower', 'ap-x', 'bash')
+    agg.noteNativeTurnEnd('posix-lower', 'aborted', 'stopped')
+    // Duplicate/stale terminal check with no pending asks after clearing:
+    let snap = await agg.buildSnapshot()
+    expect(snap.items.some(i => i.sessionId === 'assistant-dsh')).toBe(false)
+    expect(snap.items.find(i => i.sessionId === 'dsh-dual')?.pendingRequestIds).toEqual(['r-dsh', 'r-acp'])
+    expect(snap.items.find(i => i.sessionId === 'dsh-dual')?.workspaceId).toBe('ws-upper')
+    expect(snap.items.find(i => i.sessionId === 'posix-lower')?.workspaceId).toBeUndefined()
+    expect(snap.items.find(i => i.sessionId === 'posix-root')?.workspaceId).toBeUndefined()
+    // noteNativeTurnEnd cleared the paired pending approval so it shows aborted, not stuck on attention.
+    expect(snap.items.find(i => i.sessionId === 'posix-lower')?.status).toBe('aborted')
+
+    // With asks cleared on acp-dual, the newer acp-dual terminal record wins over dsh-dual.
+    const aggNoAsk = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [
+        { sessionId: 'acp-dual', dshSessionId: 'dsh-dual', running: false, closed: false, cwd: '/Work/App', title: 'Dual' },
+      ],
+      now: () => clock,
+    })
+    snap = await aggNoAsk.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'dsh-dual')?.status).toBe('failed')
+    expect(snap.items.find(i => i.sessionId === 'dsh-dual')?.statusDetail).toBe('newer')
+  })
+
+  it('degrades cleanly when optional host services are absent or throw', async () => {
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'unconfigured' }),
+      listAcpSessions: () => [],
+      getSessionQuery: () => ({
+        listSessions: async () => { throw new Error('query down') },
+        readTitleSnapshots: async () => { throw new Error('title down') },
+      }),
+      getWorkspaceRegistry: () => { throw new Error('registry down') },
+    })
+
+    const snap = await agg.buildSnapshot()
+    expect(snap.items).toEqual([])
+    expect(snap.badge.tone).toBe('none')
+    expect(snap.binding.state).toBe('unconfigured')
+  })
+
+  it('negatively caches untitled native sessions, loads DSH titles for ACP chats, and marks ACP-only rows non-openable', async () => {
+    const readTitleSnapshots = vi.fn(async (ids: readonly string[]) =>
+      ids.map(id =>
+        id === 'dsh-acp-untitled'
+          ? { sessionId: id, status: 'fulfilled', value: { session: { id }, title: { title: 'Host Title' } } }
+          : { sessionId: id, status: 'fulfilled', value: { session: { id } } },
+      ),
+    )
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [
+        { sessionId: 'acp-chat', dshSessionId: 'dsh-acp-untitled', running: false, closed: false },
+        { sessionId: 'rpc-only', running: false, closed: false, title: 'RPC Session' },
+      ],
+      listLiveNativeSessions: () => [{ id: 'native-untitled', header: { id: 'native-untitled', createdAt: 50 } }],
+      getSessionQuery: () => ({ readTitleSnapshots }),
+      now: () => clock,
+    })
+
+    const s1 = await agg.buildSnapshot()
+    expect(readTitleSnapshots).toHaveBeenCalledTimes(1)
+    expect(s1.items.find(i => i.sessionId === 'dsh-acp-untitled')).toMatchObject({ title: 'Host Title', openable: true })
+    expect(s1.items.find(i => i.sessionId === 'rpc-only')).toMatchObject({ openable: false })
+    expect(s1.items.find(i => i.sessionId === 'native-untitled')).toMatchObject({ openable: true })
+
+    // Repeating within TTL hits both positive and negative title caches.
+    await agg.buildSnapshot()
+    expect(readTitleSnapshots).toHaveBeenCalledTimes(1)
+  })
+})

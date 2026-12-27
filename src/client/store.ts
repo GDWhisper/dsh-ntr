@@ -42,7 +42,7 @@ import { ChatSessionsService } from "./store/chat-sessions.ts"
 import { LogService } from "./store/log.ts"
 import { SaveBannersService } from "./store/save-banners.ts"
 import { SettingsService } from "./store/settings.ts"
-import { AdvisorService } from "./store/advisor.ts"
+import { AdvisorService } from "./store/advisor.ts"; import { AssistantSlice } from "./store/assistant-slice.ts"
 import type { AgentCommand } from "./store/skills.ts"
 import { SkillsService } from "./store/skills.ts"
 import { NativeSessionsService } from "./store/session-admin.ts"
@@ -104,7 +104,7 @@ export class AcpStore {
    */
   private readonly settingsService: SettingsService
   /** Advisor mode service (settings writes, session switch, transient frames). */
-  readonly advisor: AdvisorService
+  readonly advisor: AdvisorService; readonly assistant: AssistantSlice
   readonly pluginReload: PluginReloadService
   private readonly updateService: UpdateService; private readonly usageService: UsageService
   private readonly catalogService: CatalogService
@@ -129,7 +129,7 @@ export class AcpStore {
     const flashError = (error: unknown): void => { this.flashError(error) }
     const label = (zh: string, en: string): string => this.label(zh, en)
     this.settingsService = new SettingsService({ call, mutate, state, flashError })
-    this.advisor = new AdvisorService({ call, mutate, state, flashError })
+    this.advisor = new AdvisorService({ call, mutate, state, flashError }); this.assistant = new AssistantSlice({ call, mutate, state, flashError })
     this.pluginReload = new PluginReloadService({ call, mutate, state })
     this.updateService = new UpdateService({ call, mutate, state, label, prepareReload: version => this.pluginReload.prepare(version), clearReloadIntent: () => this.pluginReload.clearPrepared(), requestReload: (version, verified) => this.pluginReload.request(version, verified) }); this.usageService = new UsageService({
       call,
@@ -407,7 +407,7 @@ export class AcpStore {
    * reload installs a new store; the old one must not keep consuming frames.
    */
   dispose(): void {
-    this.disposed = true; this.streamClient.dispose(); this.usageService.dispose(); this.pluginReload.dispose()
+    this.disposed = true; this.streamClient.dispose(); this.usageService.dispose(); this.pluginReload.dispose(); this.assistant.dispose()
   }
 
   private async call<T>(endpoint: string, payload: unknown = {}): Promise<T> {
@@ -425,7 +425,7 @@ export class AcpStore {
   /** Snapshot refresh used on panel open and after a stream outage. */
   async resync(): Promise<void> {
     if (this.disposed) return
-    void this.advisor.refresh()
+    void this.advisor.refresh(); void this.assistant.refresh()
     // The reviewing card reads per-session advisor state; an outage can swallow
     // the session-updated frame that ended (or started) a review, so re-read
     // the staged conversation's snapshot from the host on every resync.
@@ -1163,7 +1163,7 @@ export class AcpStore {
   }
 
   private foldEvent(event: AcpEvent): Promise<void> {
-    if (this.advisor.foldEvent(event)) return Promise.resolve()
+    if (this.advisor.foldEvent(event) || this.assistant.foldEvent(event)) return Promise.resolve()
     const release = event.type === 'session/released' ? releaseDetailsFromEvent(event, Date.now()) : undefined
     this.noteChatRowFrame(event, release)
     switch (event.type) {

@@ -1,0 +1,342 @@
+/**
+ * Shared contract for the hosted personal assistant surface: panel identity,
+ * durable settings/state shapes, normalized session aggregation items, badge
+ * priority rules, and RPC/SSE payloads.
+ *
+ * Pure protocol module: types, constants, and side-effect-free helpers only —
+ * no Node APIs, no browser globals, no ACP SDK runtime values.
+ */
+
+import type { PermissionAskKind, PermissionOptionView, PermissionQuestionView } from './events.ts'
+import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
+
+export const ASSISTANT_PANEL_ID = 'personal-assistant'
+export const ASSISTANT_BINDINGS_FILE = 'assistant-bindings.json'
+export const ASSISTANT_STATE_FILE = 'assistant-state.json'
+export const ASSISTANT_WORKSPACE_NAME = 'assistant'
+export const ASSISTANT_BINDINGS_VERSION = 1
+export const ASSISTANT_STATE_VERSION = 1
+export const ASSISTANT_DISMISSALS_MAX = 512
+export const ASSISTANT_TERMINALS_MAX = 512
+export const ASSISTANT_DETAIL_MAX_CHARS = 240
+export const ASSISTANT_MESSAGES_MAX = 120
+export const ASSISTANT_MESSAGE_MAX_CHARS = 200_000
+
+/** Durable user-configurable assistant preferences stored in `assistant-state.json`. */
+export interface AssistantSettings {
+  /** Mount the top-left `sidebar.panellist` launcher and matching `main` panel. */
+  sidebarPanelEnabled: boolean
+  /** Mount the optional viewport-level `shell.overlay` floating orb and drawer. */
+  floatingOrbEnabled: boolean
+  /** Optional explicit agent override; absent falls back to `SettingsService.resolvedDefaultAgent()`. */
+  overrideAgentId?: string
+  /** Optional explicit model override paired with `overrideAgentId`. */
+  overrideModel?: string
+  /** Optional explicit reasoning effort override paired with `overrideAgentId`. */
+  overrideEffort?: string
+  /** Optional default target workspace id used when dispatching background tasks. */
+  defaultDispatchWorkspaceId?: string
+}
+
+export type AssistantSettingsPatch = {
+  sidebarPanelEnabled?: boolean
+  floatingOrbEnabled?: boolean
+  overrideAgentId?: string | null
+  overrideModel?: string | null
+  overrideEffort?: string | null
+  defaultDispatchWorkspaceId?: string | null
+}
+
+export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
+  sidebarPanelEnabled: true,
+  floatingOrbEnabled: false,
+}
+
+/** Public view of the assistant's own hidden ACP session binding. */
+export interface AssistantBindingView {
+  state: 'ready' | 'released' | 'unconfigured' | 'error'
+  agentId?: string
+  model?: string
+  effort?: string | null
+  cwd?: string
+  updatedAt?: number
+  message?: string
+}
+
+export type AssistantSessionSource = 'acp' | 'native'
+export type AssistantSessionKind = 'chat' | 'delegated-child' | 'native'
+export type AssistantSessionStatus =
+  | 'attention'
+  | 'running'
+  | 'waiting'
+  | 'finished'
+  | 'failed'
+  | 'aborted'
+  | 'idle'
+
+/** One normalized session row aggregated from ACP sessions and native host sessions. */
+export interface AssistantSessionItem {
+  sessionId: string
+  source: AssistantSessionSource
+  kind: AssistantSessionKind
+  title: string
+  workspaceId?: string
+  workspaceTitle?: string
+  cwd?: string
+  status: AssistantSessionStatus
+  statusDetail?: string
+  updatedAt: number
+  unread: boolean
+  /** True only for ACP items backed by `PermissionLedger` / elicitation decisions. */
+  canDecideInline: boolean
+  pendingRequestIds?: string[]
+  /** False for ACP-only or RPC sessions without a DSH conversation to open. */
+  openable?: boolean
+  archived: boolean
+}
+
+/** Last recorded terminal outcome for one session (persisted across reloads). */
+export interface AssistantTerminalRecord {
+  sessionId: string
+  source: AssistantSessionSource
+  status: 'finished' | 'failed' | 'aborted'
+  updatedAt: number
+  summary?: string
+}
+
+/** Highest dismissed / acknowledged notification timestamp for one session. */
+export interface AssistantDismissCursor {
+  sessionId: string
+  cursorAt: number
+}
+
+/** Badge summary shared by `sidebar.panellist.trailing` and the optional orb. */
+export interface AssistantBadgeSummary {
+  attention: number
+  failedUnread: number
+  finishedUnread: number
+  running: number
+  /** Highest-priority tone for compact rail/orb rendering. */
+  tone: 'attention' | 'failed' | 'finished' | 'running' | 'none'
+  /** Count shown inside non-interactive badges (0 means hide numeric count). */
+  count: number
+}
+
+/** One chat turn entry in the assistant's own hidden conversation view. */
+export interface AssistantChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  createdAt: number
+  status?: 'streaming' | 'done' | 'error' | 'cancelled'
+}
+
+/** Pending permission ask raised by the assistant's own hidden ACP session. */
+export interface AssistantPendingAskView {
+  requestId: string
+  sessionId: string
+  dshSessionId?: string
+  program?: string
+  toolCall: unknown
+  toolName: string
+  reason?: string
+  options: PermissionOptionView[]
+  timeoutMode: PermissionTimeoutMode
+  deadlineAt?: number
+  askKind?: PermissionAskKind
+  questionTimeoutMode?: QuestionTimeoutMode
+  autoOptionName?: string
+  questions?: PermissionQuestionView[]
+}
+
+/** Registered host workspace option exposed to the assistant settings tab. */
+export interface AssistantWorkspaceOption {
+  id: string
+  title: string
+  path: string
+}
+
+export interface AssistantSnapshot {
+  settings: AssistantSettings
+  binding: AssistantBindingView
+  items: AssistantSessionItem[]
+  badge: AssistantBadgeSummary
+  /** Epoch ms when the aggregator produced this snapshot. */
+  generatedAt: number
+  /** Recent messages in the assistant's own hidden conversation. */
+  messages?: AssistantChatMessage[]
+  /** Pending asks belonging to the assistant's own hidden ACP session (kept off regular docks). */
+  assistantPermissions?: AssistantPendingAskView[]
+  /** Host workspaces available for default dispatch configuration. */
+  workspaces?: AssistantWorkspaceOption[]
+}
+
+export type AssistantPersistError = { ok: false; error: 'persist_failed'; message: string }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function cleanOptionalString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+/** Truncate free-form diagnostic/preview text without throwing on unusual input. */
+export function truncateAssistantDetail(value: string | undefined, max: number = ASSISTANT_DETAIL_MAX_CHARS): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === '') return undefined
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, Math.max(0, max - 1))}…`
+}
+
+/** Normalize raw persisted settings into a valid `AssistantSettings` object. */
+export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
+  if (!isRecord(raw)) return { ...DEFAULT_ASSISTANT_SETTINGS }
+  const out: AssistantSettings = {
+    sidebarPanelEnabled: typeof raw.sidebarPanelEnabled === 'boolean'
+      ? raw.sidebarPanelEnabled
+      : DEFAULT_ASSISTANT_SETTINGS.sidebarPanelEnabled,
+    floatingOrbEnabled: typeof raw.floatingOrbEnabled === 'boolean'
+      ? raw.floatingOrbEnabled
+      : DEFAULT_ASSISTANT_SETTINGS.floatingOrbEnabled,
+  }
+  const overrideAgentId = cleanOptionalString(raw.overrideAgentId)
+  const overrideModel = cleanOptionalString(raw.overrideModel)
+  const overrideEffort = cleanOptionalString(raw.overrideEffort)
+  const defaultDispatchWorkspaceId = cleanOptionalString(raw.defaultDispatchWorkspaceId)
+  if (overrideAgentId !== undefined) {
+    out.overrideAgentId = overrideAgentId
+    if (overrideModel !== undefined) out.overrideModel = overrideModel
+    if (overrideEffort !== undefined) out.overrideEffort = overrideEffort
+  }
+  if (defaultDispatchWorkspaceId !== undefined) {
+    out.defaultDispatchWorkspaceId = defaultDispatchWorkspaceId
+  }
+  return out
+}
+
+/** Apply a partial settings patch; `null` or empty/whitespace strings clear optional overrides. */
+export function applyAssistantSettingsPatch(
+  current: AssistantSettings,
+  patch: AssistantSettingsPatch,
+): AssistantSettings {
+  const next: AssistantSettings = { ...current }
+  if (typeof patch.sidebarPanelEnabled === 'boolean') next.sidebarPanelEnabled = patch.sidebarPanelEnabled
+  if (typeof patch.floatingOrbEnabled === 'boolean') next.floatingOrbEnabled = patch.floatingOrbEnabled
+
+  const applyOptional = (
+    key: 'overrideAgentId' | 'overrideModel' | 'overrideEffort' | 'defaultDispatchWorkspaceId',
+    value: string | null | undefined,
+  ): void => {
+    if (value === undefined) return
+    if (value === null) {
+      delete next[key]
+      return
+    }
+    const cleaned = cleanOptionalString(value)
+    if (cleaned === undefined) delete next[key]
+    else next[key] = cleaned
+  }
+
+  const prevAgent = next.overrideAgentId
+  applyOptional('overrideAgentId', patch.overrideAgentId)
+  // Changing or clearing the agent invalidates model/effort overrides unless explicitly re-supplied.
+  if (next.overrideAgentId === undefined) {
+    delete next.overrideModel
+    delete next.overrideEffort
+  } else if (patch.overrideAgentId !== undefined && next.overrideAgentId !== prevAgent) {
+    if (patch.overrideModel === undefined) delete next.overrideModel
+    if (patch.overrideEffort === undefined) delete next.overrideEffort
+    applyOptional('overrideModel', patch.overrideModel)
+    applyOptional('overrideEffort', patch.overrideEffort)
+  } else {
+    applyOptional('overrideModel', patch.overrideModel)
+    applyOptional('overrideEffort', patch.overrideEffort)
+  }
+
+  applyOptional('defaultDispatchWorkspaceId', patch.defaultDispatchWorkspaceId)
+  return next
+}
+
+/**
+ * Validate an untrusted RPC patch payload for `assistant/settings-set`.
+ * Returns `{ ok: true, patch }` when valid or `{ ok: false, message }` otherwise.
+ */
+export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch: AssistantSettingsPatch } | { ok: false; message: string } {
+  if (!isRecord(raw)) return { ok: false, message: 'settings patch must be an object' }
+  const patch: AssistantSettingsPatch = {}
+  const checkBool = (key: 'sidebarPanelEnabled' | 'floatingOrbEnabled'): string | undefined => {
+    const value = raw[key]
+    if (value === undefined) return undefined
+    if (typeof value !== 'boolean') return `${key} must be a boolean`
+    patch[key] = value
+    return undefined
+  }
+  const checkOptStr = (
+    key: 'overrideAgentId' | 'overrideModel' | 'overrideEffort' | 'defaultDispatchWorkspaceId',
+  ): string | undefined => {
+    const value = raw[key]
+    if (value === undefined) return undefined
+    if (value !== null && typeof value !== 'string') return `${key} must be a string or null`
+    if (typeof value === 'string' && value.length > 512) return `${key} is too long`
+    patch[key] = value
+    return undefined
+  }
+  const err =
+    checkBool('sidebarPanelEnabled')
+    ?? checkBool('floatingOrbEnabled')
+    ?? checkOptStr('overrideAgentId')
+    ?? checkOptStr('overrideModel')
+    ?? checkOptStr('overrideEffort')
+    ?? checkOptStr('defaultDispatchWorkspaceId')
+  if (err !== undefined) return { ok: false, message: err }
+  return { ok: true, patch }
+}
+
+const STATUS_GROUP_RANK: Record<AssistantSessionStatus, number> = {
+  attention: 0,
+  running: 1,
+  waiting: 1,
+  failed: 2,
+  finished: 2,
+  aborted: 2,
+  idle: 4,
+}
+
+function itemRank(item: AssistantSessionItem): number {
+  if (item.archived) return 5
+  const base = STATUS_GROUP_RANK[item.status]
+  // Read terminal items drop below unread results and above idle sessions.
+  if (base === 2 && !item.unread) return 3
+  return base
+}
+
+/** Sort aggregated items: attention → running/waiting → unread results → read results → idle → archived. */
+export function compareAssistantItems(a: AssistantSessionItem, b: AssistantSessionItem): number {
+  const rankDiff = itemRank(a) - itemRank(b)
+  if (rankDiff !== 0) return rankDiff
+  if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
+  return a.sessionId.localeCompare(b.sessionId)
+}
+
+/** Compute compact badge semantics following strict priority: attention > failed > finished > running. */
+export function computeAssistantBadge(items: readonly AssistantSessionItem[]): AssistantBadgeSummary {
+  let attention = 0
+  let failedUnread = 0
+  let finishedUnread = 0
+  let running = 0
+  for (const item of items) {
+    if (item.archived) continue
+    if (item.status === 'attention') attention++
+    else if (item.status === 'running' || item.status === 'waiting') running++
+    else if (item.unread && item.status === 'failed') failedUnread++
+    else if (item.unread && (item.status === 'finished' || item.status === 'aborted')) finishedUnread++
+  }
+  if (attention > 0) return { attention, failedUnread, finishedUnread, running, tone: 'attention', count: attention }
+  if (failedUnread > 0) return { attention, failedUnread, finishedUnread, running, tone: 'failed', count: failedUnread }
+  if (finishedUnread > 0) return { attention, failedUnread, finishedUnread, running, tone: 'finished', count: finishedUnread }
+  if (running > 0) return { attention, failedUnread, finishedUnread, running, tone: 'running', count: 0 }
+  return { attention, failedUnread, finishedUnread, running, tone: 'none', count: 0 }
+}

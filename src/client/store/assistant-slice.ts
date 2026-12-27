@@ -1,0 +1,206 @@
+/**
+ * Personal assistant client slice, lifted out of `AcpStore` so the store facade
+ * stays within its line budget (same pattern as `AdvisorService`).
+ */
+import type { AcpEvent } from '../../protocol.ts'
+import type {
+  AssistantDismissCursor,
+  AssistantSettingsPatch,
+  AssistantSnapshot,
+} from '../../protocol/assistant.ts'
+import type { UiState } from './state.ts'
+
+const EVENT_REFRESH_COALESCE_MS = 100
+
+export interface AssistantClientHost {
+  call<T>(endpoint: string, payload?: unknown): Promise<T>
+  mutate(patch: Partial<UiState>): void
+  state(): UiState
+  flashError(error: unknown): void
+}
+
+export class AssistantSlice {
+  private readSeq = 0
+  private writeSeq = 0
+  private promptInFlight = 0
+  private disposed = false
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(private readonly host: AssistantClientHost) {}
+
+  dispose(): void {
+    this.disposed = true
+    if (this.refreshTimer !== undefined) {
+      clearTimeout(this.refreshTimer)
+      this.refreshTimer = undefined
+    }
+  }
+
+  /** Fold `assistant/*` SSE frames; returns true when handled by this slice. */
+  foldEvent(event: AcpEvent): boolean {
+    if (event.type === 'assistant/messages') {
+      const current = this.host.state().assistant
+      if (current !== undefined) {
+        this.host.mutate({
+          assistant: {
+            ...current,
+            messages: event.messages,
+            binding: event.binding,
+          },
+        })
+      }
+      return true
+    }
+    if (event.type !== 'assistant/changed') return false
+    const current = this.host.state().assistant
+    if (current !== undefined) {
+      this.host.mutate({
+        assistant: {
+          ...current,
+          binding: event.binding,
+          generatedAt: event.generatedAt,
+        },
+      })
+    }
+    this.scheduleRefresh()
+    return true
+  }
+
+  private scheduleRefresh(): void {
+    if (this.disposed || this.refreshTimer !== undefined) return
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = undefined
+      if (!this.disposed) void this.refresh()
+    }, EVENT_REFRESH_COALESCE_MS)
+  }
+
+  async refresh(): Promise<void> {
+    if (this.disposed) return
+    const seq = ++this.readSeq
+    const writeAtStart = this.writeSeq
+    try {
+      const snapshot = await this.host.call<AssistantSnapshot>('assistant/snapshot')
+      if (this.disposed || seq !== this.readSeq) return
+      const current = this.host.state().assistant
+      // Preserve newer local settings if a settings write started while this snapshot was in flight.
+      const merged =
+        this.writeSeq > writeAtStart && current !== undefined
+          ? { ...snapshot, settings: current.settings }
+          : snapshot
+      this.host.mutate({ assistant: merged, assistantSupported: true, assistantError: undefined })
+    } catch (error) {
+      if (this.disposed || seq !== this.readSeq) return
+      const code = (error as { code?: unknown } | null)?.code
+      const message = error instanceof Error ? error.message : String(error)
+      if (
+        code === 'assistant_unavailable'
+        || code === 'unknown_endpoint'
+        || /unknown endpoint/i.test(message)
+      ) {
+        this.host.mutate({ assistant: undefined, assistantSupported: false, assistantError: undefined })
+        return
+      }
+      this.host.mutate({
+        assistantError: message,
+      })
+    }
+  }
+
+  async updateSettings(patch: AssistantSettingsPatch): Promise<boolean> {
+    const seq = ++this.writeSeq
+    try {
+      const result = await this.host.call<{ settings: AssistantSnapshot['settings'] }>('assistant/settings-set', patch)
+      if (this.disposed) return false
+      const current = this.host.state().assistant
+      if (seq === this.writeSeq && current !== undefined) {
+        this.host.mutate({
+          assistant: { ...current, settings: result.settings },
+          assistantSupported: true,
+          assistantError: undefined,
+        })
+      }
+      void this.refresh()
+      return true
+    } catch (error) {
+      if (!this.disposed && seq === this.writeSeq) {
+        this.host.mutate({
+          assistantError: error instanceof Error ? error.message : String(error),
+        })
+        this.host.flashError(error)
+      }
+      return false
+    }
+  }
+
+  async sendPrompt(text: string): Promise<{ ok: true } | { ok: false; message: string }> {
+    this.promptInFlight++
+    this.host.mutate({ assistantBusy: true, assistantError: undefined })
+    try {
+      await this.host.call<{ sessionId: string; turnId: string }>('assistant/prompt', { text })
+      if (!this.disposed) void this.refresh()
+      return { ok: true }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!this.disposed) {
+        this.host.mutate({ assistantError: message })
+        void this.refresh()
+      }
+      return { ok: false, message }
+    } finally {
+      this.promptInFlight = Math.max(0, this.promptInFlight - 1)
+      if (!this.disposed && this.promptInFlight === 0) {
+        this.host.mutate({ assistantBusy: false })
+      }
+    }
+  }
+
+  async cancel(): Promise<void> {
+    try {
+      await this.host.call('assistant/cancel', {})
+      if (!this.disposed) void this.refresh()
+    } catch (error) {
+      if (!this.disposed) {
+        this.host.mutate({
+          assistantError: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+  }
+
+  async reset(): Promise<boolean> {
+    try {
+      await this.host.call('assistant/reset', {})
+      if (!this.disposed) {
+        this.host.mutate({ assistantError: undefined })
+        void this.refresh()
+      }
+      return true
+    } catch (error) {
+      if (!this.disposed) {
+        this.host.mutate({
+          assistantError: error instanceof Error ? error.message : String(error),
+        })
+      }
+      return false
+    }
+  }
+
+  async dismiss(sessionId: string, cursorAt: number): Promise<void> {
+    try {
+      await this.host.call('assistant/dismiss', { sessionId, cursorAt })
+      if (!this.disposed) void this.refresh()
+    } catch (error) {
+      if (!this.disposed) this.host.flashError(error)
+    }
+  }
+
+  async clearResults(entries: readonly AssistantDismissCursor[]): Promise<void> {
+    if (entries.length === 0) return
+    try {
+      await this.host.call('assistant/clear-results', { entries })
+      if (!this.disposed) void this.refresh()
+    } catch (error) {
+      if (!this.disposed) this.host.flashError(error)
+    }
+  }
+}

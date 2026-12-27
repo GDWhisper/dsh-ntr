@@ -5,6 +5,7 @@
  */
 
 import type { AcpAutoDefaultAnswer, AcpAdvisorCallLog, AcpAdvisorModelInfo, AcpAdvisorModelOption, AcpAdvisorPresetOption, AcpAdvisorReviewPhase, AcpAdvisorSessionState, AcpAdvisorSettings, AcpAdvisorTrigger, AcpApprovalDeadlines, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpReleaseCause, AcpSharedMcpSettings, AcpTagHalo, AgentAuthMethodView, AgentCatalogResult, AgentProbeModelsResult, AgentSessionCapsResult, AgentSkillEntry, AgentUsageResult, AgentView, ChatSessionView, DetectedAgentInfo, NativeSessionItemView, PluginUpdateState, SaveGateStatus, SessionTitlePrefixMode, SessionView, SubagentRecord } from "../../protocol.ts"
+import type { AssistantSnapshot } from "../../protocol/assistant.ts"
 import { DEFAULT_HERO_BACKDROP, DEFAULT_SAVE_GATE_TIMEOUT_MS, DEFAULT_SESSION_TITLE_PREFIX, DEFAULT_SESSION_TITLE_PREFIX_MODE, DEFAULT_TAG_HALO } from "../../protocol.ts"
 import type { Block } from "./blocks.ts"
 import type { PendingElicitation } from "./elicitation.ts"
@@ -321,6 +322,14 @@ export interface UiState {
   advisorReview?: { active: boolean; startedAt?: number; reviewId?: string; dshSessionId?: string; phase?: AcpAdvisorReviewPhase; trigger?: AcpAdvisorTrigger }
   /** Transient full-chain-failure notice for the global overlay (D18). */
   advisorNotice?: { kind: 'chain_failed'; at: number }
+  /** Personal assistant snapshot (`assistant/snapshot`). */
+  assistant?: AssistantSnapshot
+  /** Host support verdict: undefined = unknown yet, true = supported, false = older/disabled host. */
+  assistantSupported?: boolean
+  /** True while an `assistant/prompt` dispatch RPC is in flight. */
+  assistantBusy?: boolean
+  /** Last surface-owned assistant read/write/prompt error message. */
+  assistantError?: string
   /** Effective advisor state per conversation, cached by the composer control. */
   advisorSessions: Record<string, AcpAdvisorSessionState>
   /**

@@ -1,0 +1,423 @@
+/**
+ * Host wiring for the personal assistant (`AssistantService` +
+ * `AssistantAggregator` + `AssistantRpcSurface` + coalesced SSE refresh).
+ *
+ * Lives beside `src/index.ts` so the host entry stays within its size cap
+ * while keeping every optional DSH service lookup structural and fail-open.
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import type { BridgeManager } from './bridge.ts'
+import { localChildRegistry } from './bridge.ts'
+import {
+  AssistantAggregator,
+  type AggregatedAcpAskInput,
+  type AggregatedAcpSessionInput,
+  type NativeSessionHeaderLike,
+  type NativeSessionQueryLike,
+  type NativeWorkspaceRegistryLike,
+} from './bridge/assistant-aggregator.ts'
+import { AssistantService, type AssistantAcpPort } from './bridge/assistant-service.ts'
+import { AssistantBindingStore, AssistantStateStore } from './bridge/assistant-store.ts'
+import type { EventHub } from './impl.ts'
+import type { AssistantRpcSurface } from './impl/assistant-rpc.ts'
+import type { SessionView } from './protocol.ts'
+import type { AssistantSnapshot, AssistantWorkspaceOption } from './protocol/assistant.ts'
+
+const BROADCAST_COALESCE_MS = 120
+const STREAM_BROADCAST_COALESCE_MS = 250
+
+interface SessionsListLike {
+  list?: () => readonly { id: string; header?: NativeSessionHeaderLike }[]
+}
+
+interface HostEventsLike {
+  on?(name: string, listener: (...args: unknown[]) => unknown): (() => void) | void
+}
+
+export interface AssistantHostInput {
+  ctx: Context
+  hub: EventHub
+  manager: BridgeManager
+  readWorkspaceRegistry?: () => NativeWorkspaceRegistryLike | undefined
+  isHiddenByOthers: (sessionId: string) => boolean
+  coalesceMs?: number
+}
+
+export interface AssistantHostHandle {
+  hidesSession(sessionId: string): boolean
+  inspectByAcpSessionId(agentId: string, acpSessionId: string): 'owned' | 'none' | 'unverified'
+  invalidateByAcpSessionId(agentId: string, acpSessionId: string): boolean
+  onDomainChanged(): void
+  readonly rpcSurface: AssistantRpcSurface
+  dispose(): void
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
+}
+
+function sessionIdOfAgentEvent(payload: unknown): string | undefined {
+  const agent = asRecord(asRecord(payload)?.agent)
+  const session = asRecord(agent?.session)
+  return typeof session?.id === 'string' && session.id !== '' ? session.id : undefined
+}
+
+function mapAcpSessionView(view: SessionView): AggregatedAcpSessionInput {
+  const dshId = view.dshSessionId
+  const delegatedChild = dshId !== undefined && localChildRegistry().has(dshId)
+  const errorDetail = view.quotaRefusal?.message ?? view.authRefusal?.message ?? view.releaseReason
+  return {
+    sessionId: view.sessionId,
+    ...(dshId === undefined ? {} : { dshSessionId: dshId }),
+    ...(view.hidden === true ? { hidden: true as const } : {}),
+    ...(delegatedChild ? { delegatedChild: true } : {}),
+    cwd: view.cwd,
+    ...(view.title === undefined ? {} : { title: view.title }),
+    running: view.running,
+    closed: view.closed,
+    ...(view.released === undefined ? {} : { released: view.released }),
+    ...(view.releasedAt === undefined ? {} : { updatedAt: view.releasedAt }),
+    ...(errorDetail === undefined ? {} : { errorDetail }),
+  }
+}
+
+function mapTurnEndStatus(stopReason: string | undefined, error: string | undefined): 'finished' | 'failed' | 'aborted' {
+  if (error !== undefined && error !== '') return 'failed'
+  if (stopReason === 'cancelled') return 'aborted'
+  if (stopReason === 'refusal') return 'failed'
+  return 'finished'
+}
+
+export function createAssistantHost(input: AssistantHostInput): AssistantHostHandle {
+  const { ctx, hub, manager, isHiddenByOthers } = input
+  const readWorkspaceRegistry = input.readWorkspaceRegistry ?? ((): NativeWorkspaceRegistryLike | undefined => {
+    for (const key of ['workspaceRegistry', 'workspace'] as const) {
+      const candidate = ctx.get(key) as NativeWorkspaceRegistryLike | undefined
+      if (candidate === undefined) continue
+      try {
+        if (Array.isArray(candidate.archivedSessionIds) || typeof candidate.list === 'function') {
+          return candidate
+        }
+      } catch { /* registry not started yet; try fallback */ }
+    }
+    return undefined
+  })
+  const coalesceMs = input.coalesceMs ?? BROADCAST_COALESCE_MS
+  const streamCoalesceMs = input.coalesceMs ?? STREAM_BROADCAST_COALESCE_MS
+  const bindingStore = new AssistantBindingStore()
+  const stateStore = new AssistantStateStore()
+
+  let disposed = false
+  let pendingBroadcast: ReturnType<typeof setTimeout> | undefined
+  let pendingStreamBroadcast: ReturnType<typeof setTimeout> | undefined
+
+  const scheduleBroadcast = (): void => {
+    if (disposed || pendingBroadcast !== undefined) return
+    pendingBroadcast = setTimeout(() => {
+      pendingBroadcast = undefined
+      if (disposed) return
+      hub.broadcast({
+        type: 'assistant/changed',
+        binding: assistant.getBindingView(),
+        generatedAt: Date.now(),
+      })
+    }, coalesceMs)
+  }
+
+  const scheduleStreamBroadcast = (): void => {
+    if (disposed || pendingStreamBroadcast !== undefined) return
+    pendingStreamBroadcast = setTimeout(() => {
+      pendingStreamBroadcast = undefined
+      if (disposed) return
+      hub.broadcast({
+        type: 'assistant/messages',
+        messages: assistant.getMessages(),
+        binding: assistant.getBindingView(),
+      })
+    }, streamCoalesceMs)
+  }
+
+  const port: AssistantAcpPort = {
+    defOf: agentId => manager.defOf(agentId),
+    resolvedDefaultAgent: () => manager.defaultAgent() ?? manager.autoDefaultAgent().agentId,
+    startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
+    ensureLive: (sessionId, restore) => manager.ensureSessionLive(sessionId, restore),
+    acpSessionId: sessionId => manager.acpSessionIdOf(sessionId),
+    sessionOptions: sessionId => manager.sessionOptions(sessionId),
+    setConfigOption: (sessionId, configId, value) => manager.setConfigOption(sessionId, configId, value),
+    prompt: (sessionId, text) => manager.prompt(sessionId, text),
+    cancel: sessionId => manager.cancel(sessionId),
+    closeSession: sessionId => manager.closeSession(sessionId),
+  }
+
+  const assistant = new AssistantService({
+    port,
+    bindingStore,
+    getSettings: () => stateStore.getSettings(),
+    onBindingChange: () => { scheduleBroadcast() },
+  })
+
+  const aggregator = new AssistantAggregator({
+    stateStore,
+    getBindingView: () => assistant.getBindingView(),
+    getAssistantSessionId: () => assistant.getAssistantSessionId(),
+    isSessionHidden: sessionId => assistant.hidesSession(sessionId) || isHiddenByOthers(sessionId),
+    listAcpSessions: () => (manager.sessions() as SessionView[]).map(mapAcpSessionView),
+    listAcpPendingAsks: (): AggregatedAcpAskInput[] => {
+      const asks: AggregatedAcpAskInput[] = []
+      for (const perm of manager.pendingPermissionViews()) {
+        if (assistant.hidesSession(perm.sessionId)) continue
+        asks.push({
+          requestId: perm.requestId,
+          sessionId: perm.sessionId,
+          ...(perm.dshSessionId === undefined ? {} : { dshSessionId: perm.dshSessionId }),
+          label: perm.reason ?? perm.toolName,
+        })
+      }
+      for (const elicit of manager.pendingElicitationViews()) {
+        if (assistant.hidesSession(elicit.sessionId)) continue
+        asks.push({
+          requestId: elicit.requestId,
+          sessionId: elicit.sessionId,
+          ...(elicit.dshSessionId === undefined ? {} : { dshSessionId: elicit.dshSessionId }),
+          label: elicit.title ?? elicit.message,
+        })
+      }
+      return asks
+    },
+    listLiveNativeSessions: () => {
+      const sessions = (ctx.get('sessions') as SessionsListLike | undefined)
+      if (typeof sessions?.list !== 'function') return []
+      const out: { id: string; header: NativeSessionHeaderLike }[] = []
+      for (const session of sessions.list()) {
+        if (typeof session?.id !== 'string' || session.id === '') continue
+        out.push({
+          id: session.id,
+          header: {
+            id: session.id,
+            ...(session.header?.createdAt === undefined ? {} : { createdAt: session.header.createdAt }),
+            ...(session.header?.cwd === undefined ? {} : { cwd: session.header.cwd }),
+            ...(session.header?.parentSession === undefined ? {} : { parentSession: session.header.parentSession }),
+            ...(session.header?.origin === undefined ? {} : { origin: session.header.origin }),
+          },
+        })
+      }
+      return out
+    },
+    getSessionQuery: () => ctx.get('sessionQuery') as NativeSessionQueryLike | undefined,
+    getWorkspaceRegistry: () => readWorkspaceRegistry(),
+  })
+
+  const readWorkspaces = (): AssistantWorkspaceOption[] => {
+    try {
+      const registry = readWorkspaceRegistry()
+      return (registry?.list?.() ?? []).map(ws => ({ id: ws.id, title: ws.title, path: ws.path }))
+    } catch {
+      return []
+    }
+  }
+
+  const unsubHub = hub.subscribe(event => {
+    switch (event.type) {
+      case 'session/update': {
+        if (assistant.noteUpdate(event.sessionId, event.update)) scheduleStreamBroadcast()
+        break
+      }
+      case 'turn/end': {
+        if (assistant.hidesSession(event.sessionId)) {
+          assistant.noteTurnEnd(event.sessionId, event.turnId, event.stopReason, event.error)
+          scheduleBroadcast()
+        } else {
+          const views = manager.sessions() as SessionView[]
+          const match = views.find(v => v.sessionId === event.sessionId)
+          const publicId = match?.dshSessionId ?? event.sessionId
+          aggregator.noteAcpTurnEnd(publicId, mapTurnEndStatus(event.stopReason, event.error), event.error)
+          scheduleBroadcast()
+        }
+        break
+      }
+      case 'session/released': {
+        if (assistant.hidesSession(event.sessionId)) assistant.noteReleased(event.sessionId)
+        scheduleBroadcast()
+        break
+      }
+      case 'session/closed': {
+        if (assistant.hidesSession(event.sessionId)) assistant.noteClosed(event.sessionId)
+        scheduleBroadcast()
+        break
+      }
+      case 'permission/request':
+      case 'permission/resolved':
+      case 'permission/expired':
+      case 'elicitation/request':
+      case 'elicitation/resolved':
+      case 'session/created':
+      case 'session/meta':
+      case 'turn/start':
+      case 'agent/status': {
+        scheduleBroadcast()
+        break
+      }
+      default:
+        break
+    }
+  })
+
+  const hostDisposers: Array<() => void> = []
+  const events = ctx as unknown as HostEventsLike
+  const listen = (name: string, fn: (...args: unknown[]) => unknown): void => {
+    if (typeof events.on !== 'function') return
+    try {
+      const off = events.on(name, fn)
+      if (typeof off === 'function') hostDisposers.push(off)
+    } catch { /* optional host event */ }
+  }
+
+  listen('agent/status', (...args: unknown[]) => {
+    const payload = asRecord(args[0])
+    const sid = sessionIdOfAgentEvent(payload)
+    if (sid === undefined || isAcpOwnedDshSession(sid)) return
+    if (payload?.status === 'running' || payload?.status === 'idle') {
+      aggregator.noteNativeAgentStatus(sid, payload.status)
+      scheduleBroadcast()
+    }
+  })
+
+  listen('agent/disposed', (...args: unknown[]) => {
+    const sid = sessionIdOfAgentEvent(args[0])
+    if (sid !== undefined) {
+      aggregator.noteNativeDisposed(sid)
+      scheduleBroadcast()
+    }
+  })
+
+  listen('session/disposed', (...args: unknown[]) => {
+    const session = asRecord(args[0])
+    if (typeof session?.id === 'string' && session.id !== '') {
+      aggregator.noteNativeDisposed(session.id)
+      scheduleBroadcast()
+    }
+  })
+
+  const isAcpOwnedDshSession = (sid: string): boolean => {
+    if (manager.lockedAgentFor(sid) !== undefined) return true
+    return (manager.sessions() as SessionView[]).some(view => view.dshSessionId === sid)
+  }
+
+  listen('session/event', (...args: unknown[]) => {
+    const session = asRecord(args[0])
+    const event = asRecord(args[1])
+    const sid = typeof session?.id === 'string' && session.id !== '' ? session.id : undefined
+    if (sid === undefined || typeof event?.type !== 'string') return
+    const data = asRecord(event.data)
+    if (event.type === 'session/title') {
+      if (typeof data?.title === 'string') {
+        aggregator.noteNativeTitle(sid, data.title)
+        scheduleBroadcast()
+      }
+      return
+    }
+    if (isAcpOwnedDshSession(sid)) return
+    switch (event.type) {
+      case 'turn/start':
+        aggregator.noteNativeTurnStart(sid)
+        scheduleBroadcast()
+        break
+      case 'turn/end': {
+        const reason = asRecord(data?.reason)
+        const kind = typeof reason?.kind === 'string' ? reason.kind : undefined
+        const errObj = asRecord(reason?.error)
+        const summary =
+          typeof errObj?.message === 'string'
+            ? errObj.message
+            : typeof reason?.message === 'string'
+              ? reason.message
+              : undefined
+        aggregator.noteNativeTurnEnd(sid, kind, summary)
+        scheduleBroadcast()
+        break
+      }
+      case 'approval/asked': {
+        const id = typeof data?.id === 'string' ? data.id : undefined
+        if (id !== undefined) {
+          const toolName = typeof data?.toolName === 'string' ? data.toolName : undefined
+          aggregator.noteNativeApprovalAsked(sid, id, toolName)
+          scheduleBroadcast()
+        }
+        break
+      }
+      case 'approval/decided': {
+        const id = typeof data?.id === 'string' ? data.id : undefined
+        if (id !== undefined) {
+          aggregator.noteNativeApprovalDecided(sid, id)
+          scheduleBroadcast()
+        }
+        break
+      }
+      default:
+        break
+    }
+  })
+
+  const buildSnapshot = async (): Promise<AssistantSnapshot> => {
+    const snap = await aggregator.buildSnapshot()
+    const assistantPermissions = manager.pendingPermissionViews().filter(view => assistant.hidesSession(view.sessionId))
+    // Include asks from the assistant's own hidden session so the sidebar badge
+    // matches the inbox and never silently hides a stalled assistant approval.
+    const attention = snap.badge.attention + assistantPermissions.length
+    const badge = assistantPermissions.length > 0
+      ? {
+          ...snap.badge,
+          attention,
+          tone: 'attention' as const,
+          count: attention,
+        }
+      : snap.badge
+    return {
+      ...snap,
+      badge,
+      messages: assistant.getMessages(),
+      assistantPermissions,
+      workspaces: readWorkspaces(),
+    }
+  }
+
+  const rpcSurface: AssistantRpcSurface = {
+    snapshot: buildSnapshot,
+    updateSettings: patch => {
+      const saved = stateStore.updateSettings(patch)
+      if (saved.ok) assistant.syncSettings()
+      return saved
+    },
+    prompt: text => assistant.sendPrompt(text),
+    cancel: () => assistant.cancel(),
+    reset: () => assistant.reset(),
+    dismiss: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
+    dismissMany: entries => stateStore.dismissMany(entries),
+    onChanged: scheduleBroadcast,
+  }
+
+  return {
+    hidesSession: sessionId => assistant.hidesSession(sessionId),
+    inspectByAcpSessionId: (agentId, acpSessionId) => bindingStore.inspectByAcpSessionId(agentId, acpSessionId),
+    invalidateByAcpSessionId: (agentId, acpSessionId) => assistant.invalidateByAcpSessionId(agentId, acpSessionId),
+    onDomainChanged: scheduleBroadcast,
+    rpcSurface,
+    dispose: () => {
+      disposed = true
+      if (pendingBroadcast !== undefined) {
+        clearTimeout(pendingBroadcast)
+        pendingBroadcast = undefined
+      }
+      if (pendingStreamBroadcast !== undefined) {
+        clearTimeout(pendingStreamBroadcast)
+        pendingStreamBroadcast = undefined
+      }
+      unsubHub()
+      for (const off of hostDisposers) {
+        try { off() } catch { /* ignore teardown failures */ }
+      }
+      hostDisposers.length = 0
+    },
+  }
+}

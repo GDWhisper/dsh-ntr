@@ -1,0 +1,164 @@
+/**
+ * Pure RPC dispatcher for the hosted personal assistant's `/acp` endpoints.
+ *
+ * Returns `undefined` for any method outside the `assistant/*` namespace so
+ * `src/impl/dispatch.ts` can delegate in a single early-return line without
+ * growing near the file-size cap. Pure module: no Node APIs, no browser
+ * globals, no ACP SDK runtime values.
+ */
+import type { RpcResult } from '../protocol.ts'
+import {
+  validateAssistantSettingsPatch,
+  type AssistantDismissCursor,
+  type AssistantPersistError,
+  type AssistantSettings,
+  type AssistantSettingsPatch,
+  type AssistantSnapshot,
+} from '../protocol/assistant.ts'
+
+export const ASSISTANT_PROMPT_MAX_CHARS = 20_000
+export const ASSISTANT_DISMISS_BATCH_MAX = 512
+
+export interface AssistantRpcPromptOk {
+  sessionId: string
+  turnId: string
+}
+
+export type AssistantRpcServiceResult<T> =
+  | ({ ok: true } & T)
+  | { ok: false; error: string; message: string }
+
+/** Narrow host surface wired in `src/index.ts` for `assistant/*` RPC calls. */
+export interface AssistantRpcSurface {
+  snapshot(): Promise<AssistantSnapshot>
+  updateSettings(patch: AssistantSettingsPatch): { ok: true; settings: AssistantSettings } | AssistantPersistError
+  prompt(text: string): Promise<AssistantRpcServiceResult<AssistantRpcPromptOk>>
+  cancel(): Promise<AssistantRpcServiceResult<Record<never, never>>>
+  reset(): Promise<AssistantRpcServiceResult<Record<never, never>>>
+  dismiss(sessionId: string, cursorAt: number): { ok: true } | AssistantPersistError
+  dismissMany(entries: readonly AssistantDismissCursor[]): { ok: true } | AssistantPersistError
+  /** Optional listener invoked after state-mutating calls so SSE broadcasts refresh. */
+  onChanged?(): void
+}
+
+function fail(code: string, message: string): RpcResult<never> {
+  return { ok: false, error: { code, message, details: {} } }
+}
+
+function ok<T>(value: T): RpcResult<T> {
+  return { ok: true, value }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function parseDismissEntry(raw: unknown): AssistantDismissCursor | undefined {
+  if (!isRecord(raw)) return undefined
+  const { sessionId, cursorAt } = raw
+  if (typeof sessionId !== 'string' || sessionId.trim() === '') return undefined
+  if (typeof cursorAt !== 'number' || !Number.isFinite(cursorAt) || cursorAt < 0) return undefined
+  return { sessionId: sessionId.trim(), cursorAt }
+}
+
+function notifyChanged(surface: AssistantRpcSurface): void {
+  try {
+    surface.onChanged?.()
+  } catch { /* broadcast observer errors must not turn a committed RPC into failure */ }
+}
+
+/**
+ * Dispatch one `assistant/*` RPC call.
+ * Returns `undefined` if `method` does not belong to this namespace.
+ */
+export async function dispatchAssistantRpc(
+  surface: AssistantRpcSurface | undefined,
+  method: string,
+  params: unknown,
+): Promise<RpcResult<unknown> | undefined> {
+  if (!method.startsWith('assistant/')) return undefined
+  if (surface === undefined) {
+    return fail('assistant_unavailable', 'Personal assistant service is not enabled on this host')
+  }
+
+  switch (method) {
+    case 'assistant/snapshot': {
+      try {
+        return ok(await surface.snapshot())
+      } catch (err) {
+        return fail('provider_error', err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    case 'assistant/settings-set': {
+      const parsed = validateAssistantSettingsPatch(params)
+      if (!parsed.ok) return fail('invalid_params', parsed.message)
+      const saved = surface.updateSettings(parsed.patch)
+      if (!saved.ok) return fail(saved.error, saved.message)
+      notifyChanged(surface)
+      return ok({ settings: saved.settings })
+    }
+
+    case 'assistant/prompt': {
+      if (!isRecord(params) || typeof params.text !== 'string') {
+        return fail('invalid_params', 'text must be a string')
+      }
+      if (params.text.trim() === '') {
+        return fail('empty_prompt', 'Prompt text must not be empty')
+      }
+      if (params.text.length > ASSISTANT_PROMPT_MAX_CHARS) {
+        return fail('invalid_params', `Prompt text exceeds ${String(ASSISTANT_PROMPT_MAX_CHARS)} characters`)
+      }
+      const res = await surface.prompt(params.text)
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({ sessionId: res.sessionId, turnId: res.turnId })
+    }
+
+    case 'assistant/cancel': {
+      const res = await surface.cancel()
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({})
+    }
+
+    case 'assistant/reset': {
+      const res = await surface.reset()
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({})
+    }
+
+    case 'assistant/mark-read':
+    case 'assistant/dismiss': {
+      const entry = parseDismissEntry(params)
+      if (entry === undefined) return fail('invalid_params', 'sessionId and non-negative finite cursorAt are required')
+      const res = surface.dismiss(entry.sessionId, entry.cursorAt)
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({})
+    }
+
+    case 'assistant/clear-results': {
+      if (!isRecord(params) || !Array.isArray(params.entries)) {
+        return fail('invalid_params', 'entries must be an array')
+      }
+      if (params.entries.length > ASSISTANT_DISMISS_BATCH_MAX) {
+        return fail('invalid_params', `entries exceeds ${String(ASSISTANT_DISMISS_BATCH_MAX)} items`)
+      }
+      const entries: AssistantDismissCursor[] = []
+      for (const raw of params.entries) {
+        const parsed = parseDismissEntry(raw)
+        if (parsed === undefined) return fail('invalid_params', 'each entry requires sessionId and non-negative finite cursorAt')
+        entries.push(parsed)
+      }
+      const res = surface.dismissMany(entries)
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({})
+    }
+
+    default:
+      return fail('unknown_method', `Unknown assistant RPC method: ${method}`)
+  }
+}

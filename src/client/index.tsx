@@ -20,6 +20,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { AcpStore, type RpcCall } from './store.ts'
 import { turnsFromSnapshot } from './store/turn-credits.ts'
 import { AcpSettingsSection } from './panel.tsx'
+import { ASSISTANT_PANEL_ID, AssistantNavIcon, AssistantNavTrailing, AssistantPanel } from './assistant-panel.tsx'
 import { AcpComposerMode } from './composer-mode.tsx'
 import { AcpContextMeter } from './context-meter.tsx'
 import { AcpComposerAgentTag, AcpSessionControls } from './session-controls.tsx'
@@ -123,6 +124,10 @@ interface StructuralServices {
   uiWorkspace: {
     openSession?(sessionId: string): void
     forkSession?(sessionId: string, onCreated?: (childId: string) => void, options?: { atSeq?: number }): Promise<unknown>
+  }
+  /** Layout service (`ctx.get("layout")`) used to switch back to the conversation panel (`null`). */
+  layout: {
+    selectPanel?(panelId: string | null): void
   }
 }
 
@@ -376,6 +381,12 @@ export function apply(ctx: Context): void {
       // the branched session in the sidebar list, reachable by hand.
     }
   }
+  const openAssistantSession = (sessionId: string): void => {
+    openSession(sessionId)
+    try {
+      service<StructuralServices['layout']>('layout')?.selectPanel?.(null)
+    } catch { /* older host without layout.selectPanel */ }
+  }
 
   /** The injected face every ACP conversation entry receives. */
   const chatFace = (sessionId: unknown): AcpChatInjected & { sessionId: string } => ({
@@ -396,6 +407,65 @@ export function apply(ctx: Context): void {
     inject: () => ({ acp: store }),
   }, AcpSettingsSection)), 'dsh-ntr: settings section')
   ctx.effect(() => installSettingsNavIcon(), 'dsh-ntr: settings nav icon')
+  // Personal assistant sidebar entry, trailing badge, and matching main panel.
+  // Dynamically mounted/unmounted from `assistant.settings.sidebarPanelEnabled`
+  // (default true before the first snapshot arrives).
+  ctx.effect(() => {
+    let mounted = false
+    let disposers: Array<() => void> = []
+    const unmount = (): void => {
+      for (const dispose of disposers) {
+        try { dispose() } catch { /* ignore late slot disposal */ }
+      }
+      disposers = []
+      mounted = false
+    }
+    const mount = (): void => {
+      if (mounted) return
+      let mainDisposer: (() => void) | undefined
+      try {
+        mainDisposer = ctx.slots.inject('main' as never, () => ctx.slots.register({
+          name: 'main' as never,
+          key: ASSISTANT_PANEL_ID,
+          inject: () => ({ acp: store, onOpenSession: openAssistantSession }),
+        } as never, AssistantPanel as unknown as SlotComponent<any>))
+      } catch {
+        // Without the matching `main` entry, registering the sidebar button
+        // would throw `layout.selectPanel: main panel is not registered`.
+        return
+      }
+      mounted = true
+      disposers.push(mainDisposer)
+      const add = (slot: string, factory: () => () => void): void => {
+        try {
+          disposers.push(ctx.slots.inject(slot as never, factory))
+        } catch { /* host missing optional sidebar slot */ }
+      }
+      add('sidebar.panellist', () => ctx.slots.register({
+        name: 'sidebar.panellist' as never,
+        id: ASSISTANT_PANEL_ID,
+        order: 20,
+        label: () => label('个人助理', 'Assistant'),
+      } as never, AssistantNavIcon as unknown as SlotComponent<any>))
+      add('sidebar.panellist.trailing', () => ctx.slots.register({
+        name: 'sidebar.panellist.trailing' as never,
+        id: ASSISTANT_PANEL_ID,
+        inject: () => ({ acp: store }),
+      } as never, AssistantNavTrailing as unknown as SlotComponent<any>))
+    }
+    const sync = (): void => {
+      const snap = store.getSnapshot()
+      const enabled = snap.assistantSupported !== false && (snap.assistant?.settings.sidebarPanelEnabled ?? true)
+      if (enabled) mount()
+      else unmount()
+    }
+    sync()
+    const unsub = store.subscribe(sync)
+    return () => {
+      unsub()
+      unmount()
+    }
+  }, 'dsh-ntr: personal assistant surface')
   ctx.effect(() => installAcpToolView(ctx, store), 'dsh-ntr: ACP tool view')
   // Empty-hero agent-icon particle backdrop. Registered unconditionally at
   // order -1 (wrapping PixelWhale via display:contents) so the React tree
