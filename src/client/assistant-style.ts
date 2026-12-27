@@ -100,10 +100,13 @@ const ASSISTANT_CSS = `
 
 .ntr-asst-title {
   margin: 0;
+  min-width: 0;
   font-size: 14px;
   font-weight: 500;
   color: var(--dsw-alias-label-primary, #1f2329);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ntr-asst-state {
@@ -113,6 +116,7 @@ const ASSISTANT_CSS = `
   font-size: 12px;
   color: var(--dsw-alias-label-tertiary, #8f96a3);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ntr-asst-header-actions {

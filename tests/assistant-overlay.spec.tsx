@@ -87,13 +87,13 @@ describe('AssistantOverlay', () => {
 
     const root = document.querySelector('.ntr-asst-overlay-root') as HTMLElement
     expect(root.style.pointerEvents).toBe('none')
-    const orb = screen.getByLabelText('个人助理浮球（1 项待处理）')
+    const orb = screen.getByLabelText('NTR 助理浮球（1 项待处理）')
     expect(orb.textContent).toContain('1')
 
     await act(async () => {
       fireEvent.click(orb)
     })
-    expect(screen.getByLabelText('个人助理快捷对话窗')).toBeTruthy()
+    expect(screen.getByLabelText('NTR 助理快捷对话窗')).toBeTruthy()
     expect(screen.queryByText('派发新任务')).toBeNull()
     expect(screen.getByText('Build feature')).toBeTruthy()
 
@@ -102,7 +102,7 @@ describe('AssistantOverlay', () => {
     fireEvent.change(input, { target: { value: '帮我查一下进度' } })
     // Escape inside editable field must NOT close the popover.
     fireEvent.keyDown(input, { key: 'Escape' })
-    expect(screen.getByLabelText('个人助理快捷对话窗')).toBeTruthy()
+    expect(screen.getByLabelText('NTR 助理快捷对话窗')).toBeTruthy()
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }))
@@ -115,7 +115,7 @@ describe('AssistantOverlay', () => {
     expect(screen.getByText('后台动态')).toBeTruthy()
     fireEvent.click(screen.getByText('Build feature'))
     expect(onOpenSession).toHaveBeenCalledWith('dsh-task-1')
-    expect(screen.queryByLabelText('个人助理快捷对话窗')).toBeNull()
+    expect(screen.queryByLabelText('NTR 助理快捷对话窗')).toBeNull()
 
     // Reopen and close via Escape (restores focus to orb).
     await act(async () => {
@@ -124,7 +124,7 @@ describe('AssistantOverlay', () => {
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Escape' })
     })
-    expect(screen.queryByLabelText('个人助理快捷对话窗')).toBeNull()
+    expect(screen.queryByLabelText('NTR 助理快捷对话窗')).toBeNull()
     expect(document.activeElement).toBe(orb)
 
     // Reopen and expand full panel.
@@ -133,7 +133,7 @@ describe('AssistantOverlay', () => {
     })
     fireEvent.click(screen.getByText('展开完整面板'))
     expect(onExpandPanel).toHaveBeenCalledTimes(1)
-    expect(screen.queryByLabelText('个人助理快捷对话窗')).toBeNull()
+    expect(screen.queryByLabelText('NTR 助理快捷对话窗')).toBeNull()
   })
 
   it('drags without toggling popover, persists clamped position, and hides when full AssistantPanel mounts', async () => {
@@ -142,14 +142,14 @@ describe('AssistantOverlay', () => {
       <AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />,
     )
 
-    const orb = screen.getByLabelText('个人助理浮球（1 项待处理）')
+    const orb = screen.getByLabelText('NTR 助理浮球（1 项待处理）')
     await act(async () => {
       fireEvent.pointerDown(orb, { button: 0, clientX: 200, clientY: 200, pointerId: 1 })
       fireEvent.pointerMove(orb, { clientX: 100, clientY: 80, pointerId: 1 })
       fireEvent.pointerUp(orb, { clientX: 100, clientY: 80, pointerId: 1 })
       fireEvent.click(orb, { detail: 1 })
     })
-    expect(screen.queryByLabelText('个人助理快捷对话窗')).toBeNull()
+    expect(screen.queryByLabelText('NTR 助理快捷对话窗')).toBeNull()
     const saved = window.localStorage.getItem('dsh-ntr:assistant-orb-pos')
     expect(saved).not.toBeNull()
     unmount()
@@ -160,7 +160,7 @@ describe('AssistantOverlay', () => {
         <AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />
       </>,
     )
-    expect(screen.queryByLabelText(/个人助理浮球/)).toBeNull()
+    expect(screen.queryByLabelText(/NTR 助理浮球/)).toBeNull()
   })
 
   it('clamps popover horizontally on 390px viewports, stays reachable when idle, and surfaces binding errors', async () => {
@@ -175,11 +175,11 @@ describe('AssistantOverlay', () => {
       })
       render(<AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />)
 
-      const orb = screen.getByLabelText('个人助理浮球')
+      const orb = screen.getByLabelText('NTR 助理浮球')
       await act(async () => {
         fireEvent.click(orb)
       })
-      const drawer = screen.getByLabelText('个人助理快捷对话窗') as HTMLElement
+      const drawer = screen.getByLabelText('NTR 助理快捷对话窗') as HTMLElement
       const left = Number.parseFloat(drawer.style.left)
       const width = Number.parseFloat(drawer.style.width)
       expect(left).toBeGreaterThanOrEqual(12)
@@ -199,7 +199,7 @@ describe('AssistantOverlay', () => {
     const { acp } = makeOverlayStore(true)
     render(<AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />)
 
-    const orb = screen.getByLabelText('个人助理浮球（1 项待处理）')
+    const orb = screen.getByLabelText('NTR 助理浮球（1 项待处理）')
     await act(async () => {
       fireEvent.pointerDown(orb, { button: 0, clientX: 200, clientY: 200, pointerId: 1 })
       fireEvent.pointerMove(orb, { clientX: 150, clientY: 160, pointerId: 1 })
@@ -207,6 +207,20 @@ describe('AssistantOverlay', () => {
       // Keyboard Enter/Space emits click with detail === 0.
       fireEvent.click(orb, { detail: 0 })
     })
-    expect(screen.getByLabelText('个人助理快捷对话窗')).toBeTruthy()
+    expect(screen.getByLabelText('NTR 助理快捷对话窗')).toBeTruthy()
+  })
+
+  it('applies custom assistant name to orb and quick chat popover', async () => {
+    const { acp } = makeOverlayStore(true, {
+      settings: { sidebarPanelEnabled: true, floatingOrbEnabled: true, customName: '小智' },
+    })
+    render(<AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />)
+
+    const orb = screen.getByLabelText('小智浮球（1 项待处理）')
+    await act(async () => {
+      fireEvent.click(orb)
+    })
+    expect(screen.getByLabelText('小智快捷对话窗')).toBeTruthy()
+    expect(screen.getByText('小智')).toBeTruthy()
   })
 })

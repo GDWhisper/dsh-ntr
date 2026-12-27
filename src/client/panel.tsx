@@ -196,7 +196,7 @@ export function AcpSettingsSection(props: WithStore) {
         {ui.idleRelease !== undefined && <button type="button" aria-pressed={page === 'processes'} onClick={() => setPage('processes')}>{acp.label('进程管理', 'Processes')}</button>}
         {ui.delegate !== undefined && <button type="button" aria-pressed={page === 'subagents'} onClick={() => setPage('subagents')}>{acp.label('子智能体', 'Subagents')}</button>}
         {ui.advisor !== undefined && <button type="button" aria-pressed={page === 'advisor'} onClick={() => setPage('advisor')}>{acp.label('顾问', 'Advisor')}</button>}
-        {(ui.assistant !== undefined || page === 'assistant') && <button type="button" aria-pressed={page === 'assistant'} onClick={() => setPage('assistant')}>{acp.label('个人助理', 'Assistant')}</button>}
+        {(ui.assistant !== undefined || page === 'assistant') && <button type="button" aria-pressed={page === 'assistant'} onClick={() => setPage('assistant')}>{acp.label('NTR 助理', 'NTR Assistant')}</button>}
         <button type="button" aria-pressed={page === 'sessions'} onClick={() => { setSessionsEntered(true); setPage('sessions') }}>{acp.label('会话管理', 'Session management')}</button>
         <button type="button" aria-pressed={page === 'appearance'} onClick={() => setPage('appearance')}>{acp.label('对话外观', 'Appearance')}</button>
         <button type="button" aria-pressed={page === 'logs'} onClick={() => setPage('logs')}>

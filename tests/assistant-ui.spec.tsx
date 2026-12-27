@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { AssistantNavTrailing, AssistantPanel } from '../src/client/assistant-panel.tsx'
+import { AssistantNavIcon, AssistantNavTrailing, AssistantPanel } from '../src/client/assistant-panel.tsx'
 import { AssistantSettingsTab } from '../src/client/assistant-settings-tab.tsx'
 import { type AcpStore, type UiState } from '../src/client/store.ts'
 import { createInitialUiState } from '../src/client/store/state.ts'
@@ -522,5 +522,78 @@ describe('Personal assistant UI', () => {
       fireEvent.click(screen.getByRole('button', { name: '全部已读' }))
     })
     expect(mocks.assistant.clearResults).toHaveBeenCalledWith([{ sessionId: 'dsh-task-1', cursorAt: 2500 }])
+  })
+
+  it('renders the fixed 3-color NTR brand mark in the sidebar launcher and injects sizing styles', () => {
+    const { container, rerender } = render(<AssistantNavIcon size={18} active={false} />)
+    const wrapper = container.querySelector('.ntr-asst-nav-icon') as HTMLElement | null
+    expect(wrapper).not.toBeNull()
+    expect(wrapper?.getAttribute('aria-hidden')).toBe('true')
+    expect(wrapper?.style.width).toBe('18px')
+    expect(wrapper?.style.height).toBe('18px')
+    expect(wrapper?.querySelector('svg.dwa-brand-mark')).not.toBeNull()
+    const overlayStyle = document.head.querySelector('style[data-dsh-ntr-style="assistant-overlay"]')
+    expect(overlayStyle?.textContent).toContain('.ntr-asst-nav-icon > .dwa-brand-mark')
+
+    rerender(<AssistantNavIcon size={undefined as unknown as number} active={true} />)
+    const defaultWrapper = container.querySelector('.ntr-asst-nav-icon') as HTMLElement | null
+    expect(defaultWrapper?.style.width).toBe('16px')
+    expect(defaultWrapper?.style.height).toBe('16px')
+  })
+
+  it('shows default NTR 助理 title and supports custom display name in panel and settings', async () => {
+    const defaultStore = makeFakeStore({})
+    const { unmount } = render(<AssistantPanel acp={defaultStore.acp} onOpenSession={() => {}} />)
+    expect(screen.getByRole('heading', { name: 'NTR 助理' })).toBeTruthy()
+    expect(screen.getByLabelText('NTR 助理')).toBeTruthy()
+    unmount()
+
+    const customStore = makeFakeStore({}, {
+      settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, customName: '值班管家' },
+    })
+    const { unmount: unmountPanel } = render(<AssistantPanel acp={customStore.acp} onOpenSession={() => {}} />)
+    expect(screen.getByRole('heading', { name: '值班管家' })).toBeTruthy()
+    expect(screen.getByLabelText('值班管家')).toBeTruthy()
+    unmountPanel()
+
+    render(<AssistantSettingsTab acp={customStore.acp} ui={customStore.ui} />)
+    const nameInput = screen.getByLabelText('助理名称') as HTMLInputElement
+    expect(nameInput.value).toBe('值班管家')
+
+    // Enter saves trimmed value.
+    await act(async () => {
+      fireEvent.change(nameInput, { target: { value: '  值班助手  ' } })
+      fireEvent.keyDown(nameInput, { key: 'Enter' })
+    })
+    expect(customStore.mocks.assistant.updateSettings).toHaveBeenCalledWith({ customName: '值班助手' })
+
+    // Blur saves whitespace-only clear as null.
+    await act(async () => {
+      fireEvent.change(nameInput, { target: { value: '   ' } })
+      fireEvent.blur(nameInput)
+    })
+    expect(customStore.mocks.assistant.updateSettings).toHaveBeenCalledWith({ customName: null })
+
+    // Failed reset keeps the current draft visible instead of silently clearing it.
+    customStore.mocks.assistant.updateSettings.mockResolvedValueOnce(false)
+    await act(async () => {
+      fireEvent.change(nameInput, { target: { value: '未保存草稿' } })
+    })
+    const resetBtn = screen.getByRole('button', { name: '恢复默认' })
+    const mouseDownEvent = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    await act(async () => {
+      resetBtn.dispatchEvent(mouseDownEvent)
+      fireEvent.click(resetBtn)
+    })
+    expect(mouseDownEvent.defaultPrevented).toBe(true)
+    expect(customStore.mocks.assistant.updateSettings).toHaveBeenLastCalledWith({ customName: null })
+    expect(nameInput.value).toBe('未保存草稿')
+
+    // Successful reset clears draft back to placeholder.
+    customStore.mocks.assistant.updateSettings.mockResolvedValueOnce(true)
+    await act(async () => {
+      fireEvent.click(resetBtn)
+    })
+    expect(nameInput.value).toBe('')
   })
 })

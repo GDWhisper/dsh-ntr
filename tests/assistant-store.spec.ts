@@ -3,12 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  ASSISTANT_CUSTOM_NAME_MAX_CHARS,
   ASSISTANT_DISMISSALS_MAX,
   ASSISTANT_TERMINALS_MAX,
   DEFAULT_ASSISTANT_SETTINGS,
   applyAssistantSettingsPatch,
+  assistantDisplayName,
   compareAssistantItems,
   computeAssistantBadge,
+  normalizeAssistantSettings,
   validateAssistantSettingsPatch,
   type AssistantSessionItem,
 } from '../src/protocol/assistant.ts'
@@ -56,6 +59,58 @@ describe('assistant protocol helpers', () => {
     expect(cleared.overrideModel).toBeUndefined()
     expect(cleared.overrideEffort).toBeUndefined()
     expect(cleared.defaultDispatchWorkspaceId).toBeUndefined()
+  })
+
+  it('validates, normalizes, and clears customName while falling back to NTR Assistant', () => {
+    const label = (zh: string, _en: string) => zh
+    expect(assistantDisplayName(undefined, label)).toBe('NTR 助理')
+    expect(assistantDisplayName({ customName: '   ' }, label)).toBe('NTR 助理')
+    expect(assistantDisplayName({ customName: '  小鲸鱼  ' }, label)).toBe('小鲸鱼')
+    expect(assistantDisplayName(undefined, (_zh, en) => en)).toBe('NTR Assistant')
+
+    expect(validateAssistantSettingsPatch({ customName: 123 }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ customName: 'line1\nline2' }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ customName: 'bad\u0000name' }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ customName: 'line1\u2028line2' }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ customName: 'a'.repeat(ASSISTANT_CUSTOM_NAME_MAX_CHARS + 1) }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ customName: 'a'.repeat(ASSISTANT_CUSTOM_NAME_MAX_CHARS * 4 + 1) }).ok).toBe(false)
+
+    const valid = validateAssistantSettingsPatch({ customName: '  NTR  小助手  ' })
+    expect(valid).toEqual({ ok: true, patch: { customName: '  NTR  小助手  ' } })
+    if (!valid.ok) return
+
+    const applied = applyAssistantSettingsPatch(DEFAULT_ASSISTANT_SETTINGS, valid.patch)
+    expect(applied.customName).toBe('NTR 小助手')
+
+    expect(applyAssistantSettingsPatch(applied, { customName: '   ' }).customName).toBeUndefined()
+    expect(applyAssistantSettingsPatch(applied, { customName: null }).customName).toBeUndefined()
+
+    const normalized = normalizeAssistantSettings({
+      customName: `  ${'x'.repeat(ASSISTANT_CUSTOM_NAME_MAX_CHARS + 10)}  `,
+    })
+    expect(normalized.customName).toBe('x'.repeat(ASSISTANT_CUSTOM_NAME_MAX_CHARS))
+
+    // Truncating at code-point boundaries never splits a trailing emoji into a lone surrogate.
+    const emojiNormalized = normalizeAssistantSettings({
+      customName: `${'a'.repeat(ASSISTANT_CUSTOM_NAME_MAX_CHARS - 1)}🚀extra`,
+    })
+    expect(emojiNormalized.customName).toBe(`${'a'.repeat(ASSISTANT_CUSTOM_NAME_MAX_CHARS - 1)}🚀`)
+
+    // Control characters and Unicode line separators in persisted files are collapsed.
+    const ctrlNormalized = normalizeAssistantSettings({ customName: 'NTR\u0007\u2028助手' })
+    expect(ctrlNormalized.customName).toBe('NTR 助手')
+
+    // Full disk persistence roundtrip via AssistantStateStore.
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-custom-name-'))
+    try {
+      const store = new AssistantStateStore(join(dir, 'assistant-state.json'))
+      expect(store.updateSettings({ customName: '值班管家' }).ok).toBe(true)
+      expect(store.getSettings().customName).toBe('值班管家')
+      expect(store.updateSettings({ customName: null }).ok).toBe(true)
+      expect(store.getSettings().customName).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('orders sessions and computes badge priority strictly', () => {

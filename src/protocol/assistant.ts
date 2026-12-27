@@ -26,6 +26,11 @@ export const ASSISTANT_TASKS_VERSION = 1
 export const ASSISTANT_TASKS_MAX = 50
 export const ASSISTANT_MAX_ACTIVE_TASKS = 8
 export const ASSISTANT_TASK_MAX_CHARS = 10_000
+export const ASSISTANT_CUSTOM_NAME_MAX_CHARS = 32
+
+/** Default assistant label when no user override is set. */
+export const ASSISTANT_DEFAULT_NAME_ZH = 'NTR 助理'
+export const ASSISTANT_DEFAULT_NAME_EN = 'NTR Assistant'
 
 /** Durable user-configurable assistant preferences stored in `assistant-state.json`. */
 export interface AssistantSettings {
@@ -33,6 +38,8 @@ export interface AssistantSettings {
   sidebarPanelEnabled: boolean
   /** Mount the optional viewport-level `shell.overlay` floating orb and drawer. */
   floatingOrbEnabled: boolean
+  /** Optional user-defined display name for the assistant surface; absent falls back to default. */
+  customName?: string
   /** Optional explicit agent override; absent falls back to `SettingsService.resolvedDefaultAgent()`. */
   overrideAgentId?: string
   /** Optional explicit model override paired with `overrideAgentId`. */
@@ -46,6 +53,7 @@ export interface AssistantSettings {
 export type AssistantSettingsPatch = {
   sidebarPanelEnabled?: boolean
   floatingOrbEnabled?: boolean
+  customName?: string | null
   overrideAgentId?: string | null
   overrideModel?: string | null
   overrideEffort?: string | null
@@ -253,6 +261,27 @@ function cleanOptionalString(value: unknown): string | undefined {
   return trimmed === '' ? undefined : trimmed
 }
 
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
+
+function cleanCustomName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const collapsed = value.replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim()
+  if (collapsed === '') return undefined
+  const chars = Array.from(collapsed)
+  return chars.length <= ASSISTANT_CUSTOM_NAME_MAX_CHARS
+    ? collapsed
+    : chars.slice(0, ASSISTANT_CUSTOM_NAME_MAX_CHARS).join('').trim()
+}
+
+/** Resolve the user-visible assistant label, falling back to `NTR 助理` / `NTR Assistant`. */
+export function assistantDisplayName(
+  settings: Pick<AssistantSettings, 'customName'> | undefined,
+  label: (zh: string, en: string) => string,
+): string {
+  return cleanCustomName(settings?.customName) ?? label(ASSISTANT_DEFAULT_NAME_ZH, ASSISTANT_DEFAULT_NAME_EN)
+}
+
 /** Truncate free-form diagnostic/preview text without throwing on unusual input. */
 export function truncateAssistantDetail(value: string | undefined, max: number = ASSISTANT_DETAIL_MAX_CHARS): string | undefined {
   if (value === undefined) return undefined
@@ -272,10 +301,14 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
       ? raw.floatingOrbEnabled
       : DEFAULT_ASSISTANT_SETTINGS.floatingOrbEnabled,
   }
+  const customName = cleanCustomName(raw.customName)
   const overrideAgentId = cleanOptionalString(raw.overrideAgentId)
   const overrideModel = cleanOptionalString(raw.overrideModel)
   const overrideEffort = cleanOptionalString(raw.overrideEffort)
   const defaultDispatchWorkspaceId = cleanOptionalString(raw.defaultDispatchWorkspaceId)
+  if (customName !== undefined) {
+    out.customName = customName
+  }
   if (overrideAgentId !== undefined) {
     out.overrideAgentId = overrideAgentId
     if (overrideModel !== undefined) out.overrideModel = overrideModel
@@ -295,6 +328,11 @@ export function applyAssistantSettingsPatch(
   const next: AssistantSettings = { ...current }
   if (typeof patch.sidebarPanelEnabled === 'boolean') next.sidebarPanelEnabled = patch.sidebarPanelEnabled
   if (typeof patch.floatingOrbEnabled === 'boolean') next.floatingOrbEnabled = patch.floatingOrbEnabled
+  if (patch.customName !== undefined) {
+    const cleaned = patch.customName === null ? undefined : cleanCustomName(patch.customName)
+    if (cleaned === undefined) delete next.customName
+    else next.customName = cleaned
+  }
 
   const applyOptional = (
     key: 'overrideAgentId' | 'overrideModel' | 'overrideEffort' | 'defaultDispatchWorkspaceId',
@@ -354,9 +392,29 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     patch[key] = value
     return undefined
   }
+  const checkCustomName = (): string | undefined => {
+    const value = raw.customName
+    if (value === undefined) return undefined
+    if (value !== null && typeof value !== 'string') return 'customName must be a string or null'
+    if (typeof value === 'string') {
+      if (value.length > ASSISTANT_CUSTOM_NAME_MAX_CHARS * 4) {
+        return `customName must be at most ${String(ASSISTANT_CUSTOM_NAME_MAX_CHARS)} characters`
+      }
+      if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
+        return 'customName must be a single line without control characters'
+      }
+      const trimmed = value.replace(/\s+/g, ' ').trim()
+      if (trimmed.length > ASSISTANT_CUSTOM_NAME_MAX_CHARS) {
+        return `customName must be at most ${String(ASSISTANT_CUSTOM_NAME_MAX_CHARS)} characters`
+      }
+    }
+    patch.customName = value
+    return undefined
+  }
   const err =
     checkBool('sidebarPanelEnabled')
     ?? checkBool('floatingOrbEnabled')
+    ?? checkCustomName()
     ?? checkOptStr('overrideAgentId')
     ?? checkOptStr('overrideModel')
     ?? checkOptStr('overrideEffort')

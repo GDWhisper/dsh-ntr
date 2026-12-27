@@ -24,28 +24,26 @@ import {
 import { ensureAssistantStyle } from './assistant-style.ts'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
 import type { AcpStore } from './store.ts'
-import { ASSISTANT_PANEL_ID, type AssistantBadgeSummary, type AssistantBindingView } from '../protocol/assistant.ts'
+import {
+  ASSISTANT_PANEL_ID,
+  assistantDisplayName,
+  type AssistantBadgeSummary,
+  type AssistantBindingView,
+} from '../protocol/assistant.ts'
 
 export { ASSISTANT_PANEL_ID }
 
-/** Minimal monochrome geometric icon matching peer sidebar navigation glyphs. */
+/** Fixed 3-color animated NTR brand mark matching the panel avatar and floating orb. */
 export function AssistantNavIcon({ size = 16 }: { size: number; active: boolean }) {
+  ensureAssistantStyle()
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.25"
-      strokeLinecap="round"
-      strokeLinejoin="round"
+    <span
+      className="ntr-asst-nav-icon"
+      style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      <path d="M8 2.2 13 5v6l-5 2.8L3 11V5l5-2.8Z" />
-      <path d="M5.75 7.5 8 8.8l2.25-1.3" />
-      <path d="M8 8.8v2.6" />
-    </svg>
+      <NtrBrandMark />
+    </span>
   )
 }
 
@@ -226,8 +224,10 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
     saveAssistantDrawerScope(next)
   }
 
+  const displayName = assistantDisplayName(snapshot?.settings, acp.label)
+
   return (
-    <div className="ntr-asst-root" aria-label={acp.label('个人助理', 'Personal assistant')}>
+    <div className="ntr-asst-root" aria-label={displayName}>
       <div
         ref={surfaceRef}
         className="ntr-asst-main-layer"
@@ -238,7 +238,7 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
             <span className="ntr-asst-avatar" aria-hidden="true">
               <NtrBrandMark />
             </span>
-            <h2 className="ntr-asst-title">{acp.label('个人助理', 'Personal assistant')}</h2>
+            <h2 className="ntr-asst-title">{displayName}</h2>
             <span className="ntr-asst-state">
               <span className={`ntr-asst-dot ${bindingDotClass(binding)}`} aria-hidden="true" />
               {bindingLabel(acp, binding)}

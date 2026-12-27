@@ -23,7 +23,7 @@ import { isAssistantPanelActive, subscribeAssistantPanelActive } from './assista
 import { ensureAssistantStyle } from './assistant-style.ts'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
 import type { AcpStore } from './store.ts'
-import type { AssistantBadgeSummary } from '../protocol/assistant.ts'
+import { assistantDisplayName, type AssistantBadgeSummary } from '../protocol/assistant.ts'
 
 const ORB_SIZE = 48
 const EDGE_MARGIN = 12
@@ -164,16 +164,17 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
 
   if (!enabled) return null
 
+  const displayName = assistantDisplayName(snapshot?.settings, acp.label)
   const badge = snapshot?.badge
   const hasBadge = badge !== undefined && badge.tone !== 'none'
   const badgeText = badge !== undefined && badge.count > 0
     ? (badge.count > 99 ? '99+' : String(badge.count))
     : undefined
   const orbAriaLabel = badgeText !== undefined
-    ? acp.label(`个人助理浮球（${badgeText} 项待处理）`, `Personal assistant floating orb (${badgeText} pending)`)
+    ? acp.label(`${displayName}浮球（${badgeText} 项待处理）`, `${displayName} floating orb (${badgeText} pending)`)
     : badge?.tone === 'running'
-      ? acp.label('个人助理浮球（有运行中任务）', 'Personal assistant floating orb (tasks running)')
-      : acp.label('个人助理浮球', 'Personal assistant floating orb')
+      ? acp.label(`${displayName}浮球（有运行中任务）`, `${displayName} floating orb (tasks running)`)
+      : acp.label(`${displayName}浮球`, `${displayName} floating orb`)
 
   const activity = summarizeAssistantActivity(ui, snapshot)
   const activityTone: 'none' | 'running' | 'attention' =
@@ -281,7 +282,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
         <section
           className="ntr-asst-drawer"
           style={drawerStyle}
-          aria-label={acp.label('个人助理快捷对话窗', 'Assistant quick chat')}
+          aria-label={acp.label(`${displayName}快捷对话窗`, `${displayName} quick chat`)}
         >
           <div className="ntr-asst-drawer-head">
             <div className="ntr-asst-heading">
@@ -290,7 +291,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
               </span>
               <span className="ntr-asst-section-title">
                 {drawerTab === 'chat'
-                  ? acp.label('个人助理', 'Personal assistant')
+                  ? displayName
                   : acp.label('后台动态', 'Background activity')}
               </span>
             </div>

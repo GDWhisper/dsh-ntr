@@ -21,6 +21,7 @@ import { AcpStore, type RpcCall } from './store.ts'
 import { turnsFromSnapshot } from './store/turn-credits.ts'
 import { AcpSettingsSection } from './panel.tsx'
 import { ASSISTANT_PANEL_ID, AssistantNavIcon, AssistantNavTrailing, AssistantPanel } from './assistant-panel.tsx'
+import { assistantDisplayName } from '../protocol/assistant.ts'
 import { AssistantOverlay } from './assistant-overlay.tsx'
 import { AcpComposerMode } from './composer-mode.tsx'
 import { AcpContextMeter } from './context-meter.tsx'
@@ -415,15 +416,46 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     let mounted = false
     let disposers: Array<() => void> = []
+    let navDisposer: (() => void) | undefined
+    let mountedNavLabel: string | undefined
+    let navFailedForLabel: string | undefined
+    const disposeNav = (): void => {
+      if (navDisposer === undefined) return
+      try { navDisposer() } catch { /* ignore late slot disposal */ }
+      navDisposer = undefined
+      mountedNavLabel = undefined
+    }
+    const registerNav = (displayName: string): void => {
+      disposeNav()
+      try {
+        navDisposer = ctx.slots.inject('sidebar.panellist' as never, () => ctx.slots.register({
+          name: 'sidebar.panellist' as never,
+          id: ASSISTANT_PANEL_ID,
+          order: 20,
+          label: () => assistantDisplayName(store.getSnapshot().assistant?.settings, label),
+        } as never, AssistantNavIcon as unknown as SlotComponent<any>))
+        mountedNavLabel = displayName
+        navFailedForLabel = undefined
+      } catch {
+        // Record the failure for this label so streaming store updates don't
+        // spin retrying a missing optional host slot.
+        navFailedForLabel = displayName
+      }
+    }
     const unmount = (): void => {
+      disposeNav()
+      navFailedForLabel = undefined
       for (const dispose of disposers) {
         try { dispose() } catch { /* ignore late slot disposal */ }
       }
       disposers = []
       mounted = false
     }
-    const mount = (): void => {
-      if (mounted) return
+    const mount = (displayName: string): void => {
+      if (mounted) {
+        if (mountedNavLabel !== displayName && navFailedForLabel !== displayName) registerNav(displayName)
+        return
+      }
       let mainDisposer: (() => void) | undefined
       try {
         mainDisposer = ctx.slots.inject('main' as never, () => ctx.slots.register({
@@ -438,22 +470,14 @@ export function apply(ctx: Context): void {
       }
       mounted = true
       disposers.push(mainDisposer)
-      const add = (slot: string, factory: () => () => void): void => {
-        try {
-          disposers.push(ctx.slots.inject(slot as never, factory))
-        } catch { /* host missing optional sidebar slot */ }
-      }
-      add('sidebar.panellist', () => ctx.slots.register({
-        name: 'sidebar.panellist' as never,
-        id: ASSISTANT_PANEL_ID,
-        order: 20,
-        label: () => label('个人助理', 'Assistant'),
-      } as never, AssistantNavIcon as unknown as SlotComponent<any>))
-      add('sidebar.panellist.trailing', () => ctx.slots.register({
-        name: 'sidebar.panellist.trailing' as never,
-        id: ASSISTANT_PANEL_ID,
-        inject: () => ({ acp: store }),
-      } as never, AssistantNavTrailing as unknown as SlotComponent<any>))
+      registerNav(displayName)
+      try {
+        disposers.push(ctx.slots.inject('sidebar.panellist.trailing' as never, () => ctx.slots.register({
+          name: 'sidebar.panellist.trailing' as never,
+          id: ASSISTANT_PANEL_ID,
+          inject: () => ({ acp: store }),
+        } as never, AssistantNavTrailing as unknown as SlotComponent<any>)))
+      } catch { /* host missing optional sidebar slot */ }
     }
     const expandAssistantPanel = (): void => {
       const trySelect = (): void => {
@@ -472,7 +496,7 @@ export function apply(ctx: Context): void {
     const sync = (): void => {
       const snap = store.getSnapshot()
       const enabled = snap.assistantSupported !== false && (snap.assistant?.settings.sidebarPanelEnabled ?? true)
-      if (enabled) mount()
+      if (enabled) mount(assistantDisplayName(snap.assistant?.settings, label))
       else unmount()
     }
     sync()

@@ -1,10 +1,15 @@
 /**
  * Personal assistant configuration tab mounted inside `AcpSettingsSection`.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore, UiState } from './store.ts'
-import { DEFAULT_ASSISTANT_SETTINGS } from '../protocol/assistant.ts'
+import {
+  ASSISTANT_CUSTOM_NAME_MAX_CHARS,
+  ASSISTANT_DEFAULT_NAME_EN,
+  ASSISTANT_DEFAULT_NAME_ZH,
+  DEFAULT_ASSISTANT_SETTINGS,
+} from '../protocol/assistant.ts'
 
 export interface AssistantSettingsTabProps {
   acp: AcpStore
@@ -18,7 +23,9 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   const workspaces = snapshot?.workspaces ?? []
   const agents = ui.agents
   const [saving, setSaving] = useState(false)
+  const nameHelpId = useId()
   const overrideAgentId = settings.overrideAgentId ?? ''
+  const [nameDraft, setNameDraft] = useState(settings.customName ?? '')
   const [modelDraft, setModelDraft] = useState(settings.overrideModel ?? '')
 
   useEffect(() => {
@@ -32,15 +39,28 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   }, [acp, overrideAgentId, ui.seatCatalogs])
 
   useEffect(() => {
+    setNameDraft(settings.customName ?? '')
+  }, [settings.customName])
+
+  useEffect(() => {
     setModelDraft(settings.overrideModel ?? '')
   }, [overrideAgentId, settings.overrideModel])
 
-  const patch = async (next: Parameters<AcpStore['assistant']['updateSettings']>[0]): Promise<void> => {
+  const patch = async (next: Parameters<AcpStore['assistant']['updateSettings']>[0]): Promise<boolean> => {
     setSaving(true)
     try {
-      await acp.assistant.updateSettings(next)
+      return await acp.assistant.updateSettings(next)
     } finally {
       setSaving(false)
+    }
+  }
+
+  const commitNameDraft = (): void => {
+    const next = nameDraft.replace(/\s+/g, ' ').trim()
+    if (next !== (settings.customName ?? '')) {
+      void patch({ customName: next === '' ? null : next })
+    } else if (nameDraft !== next) {
+      setNameDraft(next)
     }
   }
 
@@ -69,12 +89,12 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
     && !workspaces.some(ws => ws.id === settings.defaultDispatchWorkspaceId)
 
   return (
-    <section className="dwa-section" aria-label={acp.label('个人助理设置', 'Personal assistant settings')}>
+    <section className="dwa-section" aria-label={acp.label('NTR 助理设置', 'NTR Assistant settings')}>
       <div className="dwa-section-heading">
         <div>
-          <h3 className="dwa-section-title">{acp.label('个人助理', 'Personal assistant')}</h3>
+          <h3 className="dwa-section-title">{acp.label(ASSISTANT_DEFAULT_NAME_ZH, ASSISTANT_DEFAULT_NAME_EN)}</h3>
           <p className="dwa-section-copy">
-            {acp.label('管理侧栏入口、专用隐藏会话的智能体覆盖以及默认派活工作区', 'Configure sidebar launcher, dedicated hidden session routing, and default dispatch workspace')}
+            {acp.label('管理显示名称、侧栏入口、专用隐藏会话的智能体覆盖以及默认派活工作区', 'Configure display name, sidebar launcher, dedicated hidden session routing, and default dispatch workspace')}
           </p>
         </div>
       </div>
@@ -88,9 +108,53 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
       <div className="dwa-preferences">
         <div className="dwa-preference-row">
           <div>
+            <div className="dwa-preference-label">{acp.label('助理名称', 'Display name')}</div>
+            <div id={nameHelpId} className="dwa-preference-copy">
+              {acp.label('自定义侧栏入口、面板标题和悬浮窗名称（留空恢复默认「NTR 助理」；图标固定为 NTR 标识）', 'Customize the name in the sidebar, panel header, and floating orb (blank resets to “NTR Assistant”; logo stays fixed to NTR)')}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+            <input
+              type="text"
+              className="ntr-asst-select"
+              aria-label={acp.label('助理名称', 'Display name')}
+              aria-describedby={nameHelpId}
+              disabled={saving}
+              maxLength={ASSISTANT_CUSTOM_NAME_MAX_CHARS}
+              placeholder={acp.label(ASSISTANT_DEFAULT_NAME_ZH, ASSISTANT_DEFAULT_NAME_EN)}
+              value={nameDraft}
+              onChange={event => setNameDraft(event.target.value)}
+              onBlur={commitNameDraft}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  commitNameDraft()
+                }
+              }}
+            />
+            {settings.customName !== undefined && (
+              <button
+                type="button"
+                className="dwa-btn"
+                disabled={saving}
+                onMouseDown={event => { event.preventDefault() }}
+                onClick={() => {
+                  void patch({ customName: null }).then(ok => {
+                    if (ok) setNameDraft('')
+                  })
+                }}
+              >
+                {acp.label('恢复默认', 'Reset')}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="dwa-preference-row">
+          <div>
             <div className="dwa-preference-label">{acp.label('左侧栏入口', 'Sidebar panel entry')}</div>
             <div className="dwa-preference-copy">
-              {acp.label('在宿主左上角导航显示「个人助理」入口和未读角标', 'Show Personal assistant and its unread badge in the left sidebar')}
+              {acp.label('在宿主左上角导航显示「NTR 助理」入口和未读角标', 'Show NTR Assistant and its unread badge in the left sidebar')}
             </div>
           </div>
           <div className="dwa-seg">

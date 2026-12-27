@@ -178,4 +178,30 @@ describe('installSettingsNavIcon', () => {
     expect(second.button.querySelector('rect')).not.toBeNull()
     cleanup()
   })
+
+  it('leaves the fixed 3-color NTR brand mark untouched when another nav row is named NTR', async () => {
+    const { nav, button: settingsBtn, gear: settingsGear } = makeNavRow(SETTINGS_NAV_LABEL)
+    const assistantBtn = document.createElement('button')
+    const assistantLabel = document.createElement('span')
+    assistantLabel.textContent = SETTINGS_NAV_LABEL
+    const glyphWrap = document.createElement('span')
+    glyphWrap.className = 'ntr-asst-nav-icon'
+    const brandSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    brandSvg.setAttribute('class', 'dwa-brand-mark')
+    glyphWrap.appendChild(brandSvg)
+    assistantBtn.appendChild(assistantLabel)
+    assistantBtn.appendChild(glyphWrap)
+    nav.appendChild(assistantBtn)
+
+    const cleanup = installSettingsNavIcon()
+    await flushRaf()
+
+    // The real settings row still gets swapped to the monochrome NTR glyph.
+    expect(settingsBtn.querySelector('svg')).not.toBe(settingsGear)
+    expect(settingsBtn.hasAttribute('data-dsh-ntr-nav-icon')).toBe(true)
+    // The assistant launcher named "NTR" keeps its nested 3-color brand mark.
+    expect(assistantBtn.querySelector('svg')).toBe(brandSvg)
+    expect(assistantBtn.hasAttribute('data-dsh-ntr-nav-icon')).toBe(false)
+    cleanup()
+  })
 })

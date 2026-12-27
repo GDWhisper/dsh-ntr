@@ -80,6 +80,9 @@ function swapNavGlyph(records: SwappedGlyph[]): void {
     // as the first svg. React can re-insert a gear ahead of the glyph; keying
     // on "first svg" would then mint a second glyph or clobber an icon.
     if (button.querySelector(`[${GLYPH_MARK}]`) !== null) continue
+    // Never overwrite the assistant launcher's fixed 3-color NTR brand mark,
+    // even if the user customizes the assistant's name to literally `NTR`.
+    if (button.querySelector('.dwa-brand-mark') !== null) continue
     const gear = button.querySelector('svg')
     if (gear === null) continue
 

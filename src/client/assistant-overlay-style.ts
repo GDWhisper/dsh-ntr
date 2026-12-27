@@ -9,6 +9,19 @@ const STYLE_ATTR = 'data-dsh-ntr-style'
 const STYLE_ID = 'assistant-overlay'
 
 const ASSISTANT_OVERLAY_CSS = `
+/* Sidebar nav icon (fixed NTR brand mark scaled to host icon size) */
+.ntr-asst-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.ntr-asst-nav-icon > .dwa-brand-mark {
+  width: 100%;
+  height: 100%;
+}
+
 /* Sidebar trailing badge */
 .ntr-asst-nav-badge {
   display: inline-flex;
@@ -148,6 +161,14 @@ const ASSISTANT_OVERLAY_CSS = `
   padding: 0 10px 0 12px;
   border-bottom: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.08));
   flex-shrink: 0;
+}
+
+.ntr-asst-drawer-head .ntr-asst-section-title {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ntr-asst-drawer-body {
