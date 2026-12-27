@@ -356,4 +356,62 @@ describe('AssistantService', () => {
       text: 'Task aborted by host restart',
     })
   })
+
+  it('sends attachment-only prompts as ContentBlock[] and strips raw base64 from message views', async () => {
+    const prompt = vi.fn(async () => ({ turnId: 't-att' }))
+    const { port } = createFakePort({ prompt })
+    const svc = new AssistantService({
+      port,
+      bindingStore: store,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      now: () => 6000,
+    })
+
+    const rawBytes = Buffer.from('note body', 'utf-8')
+    const base64 = rawBytes.toString('base64')
+    const res = await svc.sendPrompt('', [
+      { kind: 'file', name: 'note.txt', mimeType: 'text/plain', data: base64, bytes: rawBytes.byteLength },
+    ])
+    expect(res).toMatchObject({ ok: true, turnId: 't-att' })
+    expect(prompt).toHaveBeenCalledTimes(1)
+    const sentPayload = (prompt.mock.calls[0] as unknown as [string, unknown[]])[1]
+    expect(Array.isArray(sentPayload)).toBe(true)
+    expect(sentPayload.some(block => (block as { type?: string }).type === 'resource')).toBe(true)
+
+    const userMsg = svc.getMessages()[0]
+    expect(userMsg).toMatchObject({
+      role: 'user',
+      text: '',
+      attachments: [{ kind: 'file', name: 'note.txt', mimeType: 'text/plain', bytes: rawBytes.byteLength }],
+    })
+    expect(JSON.stringify(userMsg)).not.toContain(base64)
+  })
+
+  it('rolls back provisional messages and uploaded files when port.prompt rejects with image_unsupported', async () => {
+    const { readdirSync, existsSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const prompt = vi.fn(async () => {
+      throw Object.assign(new Error('agent does not support image input'), { code: 'image_unsupported' })
+    })
+    const { port } = createFakePort({ prompt })
+    const svc = new AssistantService({
+      port,
+      bindingStore: store,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      now: () => 7000,
+    })
+
+    const txtBytes = Buffer.from('rollback me', 'utf-8')
+    const imgBytes = Buffer.from('fake-png')
+    const res = await svc.sendPrompt('describe', [
+      { kind: 'file', name: 'ctx.txt', mimeType: 'text/plain', data: txtBytes.toString('base64'), bytes: txtBytes.byteLength },
+      { kind: 'image', name: 'shot.png', mimeType: 'image/png', data: imgBytes.toString('base64'), bytes: imgBytes.byteLength },
+    ])
+    expect(res).toMatchObject({ ok: false, error: 'image_unsupported' })
+    expect(svc.getMessages()).toHaveLength(0)
+    const attDir = join(wsDir, '.attachments')
+    if (existsSync(attDir)) expect(readdirSync(attDir)).toHaveLength(0)
+  })
 })

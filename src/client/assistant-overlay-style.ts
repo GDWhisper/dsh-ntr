@@ -214,6 +214,168 @@ const ASSISTANT_OVERLAY_CSS = `
   cursor: pointer;
 }
 
+/* Composer attachments, drag-and-drop overlay, and bottom-left plus button */
+.ntr-asst-chat-surface {
+  position: relative;
+}
+
+.ntr-asst-drop-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 15;
+  border-radius: 14px;
+  border: 1.5px dashed var(--dsw-alias-state-business-primary, #3f66e6);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #3f66e6) 10%, var(--dsw-alias-bg-base, #fff));
+  color: var(--dsw-alias-state-business-primary, #3f66e6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.ntr-asst-chat-surface .ntr-asst-composer-box.is-compact {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.ntr-asst-composer-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ntr-asst-composer-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ntr-asst-composer-box.is-dragging {
+  border-style: dashed;
+  border-color: var(--dsw-alias-state-business-primary, #3f66e6);
+}
+
+.ntr-asst-attach-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.1));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #5f6570);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ntr-asst-composer-box.is-compact .ntr-asst-attach-btn {
+  width: 26px;
+  height: 26px;
+}
+
+.ntr-asst-attach-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ntr-asst-attach-btn:focus-visible,
+.ntr-asst-draft-att-remove:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #3f66e6));
+  outline-offset: 1px;
+}
+
+.ntr-asst-draft-atts,
+.ntr-asst-msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ntr-asst-msg-attachments {
+  margin-bottom: 4px;
+}
+
+.ntr-asst-msg-attachments:last-child {
+  margin-bottom: 0;
+}
+
+.ntr-asst-draft-att,
+.ntr-asst-msg-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  min-width: 0;
+  padding: 3px 6px 3px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.1));
+  background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.04));
+  color: var(--dsw-alias-label-primary, #1f2329);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.ntr-asst-draft-att.is-image {
+  padding-left: 3px;
+}
+
+.ntr-asst-draft-att-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.ntr-asst-att-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ntr-asst-att-size {
+  color: var(--dsw-alias-label-tertiary, #8f96a3);
+  font-size: 10.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ntr-asst-draft-att-remove {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #5f6570);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ntr-asst-draft-att-remove:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .ntr-asst-attach-btn:not(:disabled):hover,
+  .ntr-asst-draft-att-remove:not(:disabled):hover {
+    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06));
+    color: var(--dsw-alias-label-primary, #1f2329);
+  }
+}
+
 @media (max-width: 480px) {
   .ntr-asst-header {
     padding: 6px 12px;
@@ -240,9 +402,16 @@ const ASSISTANT_OVERLAY_CSS = `
     min-height: 36px;
     min-width: 36px;
   }
-  .ntr-asst-send-btn {
+  .ntr-asst-send-btn,
+  .ntr-asst-attach-btn,
+  .ntr-asst-composer-box.is-compact .ntr-asst-send-btn,
+  .ntr-asst-composer-box.is-compact .ntr-asst-attach-btn {
     width: 36px;
     height: 36px;
+  }
+  .ntr-asst-draft-att-remove {
+    width: 28px;
+    height: 28px;
   }
 }
 

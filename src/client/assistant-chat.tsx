@@ -8,11 +8,18 @@
  * - Pending approvals appear inline as relayed confirmation cards unless
  *   suppressed while the slide-over activity drawer renders them.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent } from 'react'
+import {
+  extractClipboardFiles,
+  formatAttachmentBytes,
+  readAssistantDraftAttachments,
+  revokeDraftAttachmentPreviews,
+  type AssistantDraftAttachment,
+} from './assistant-attachment-utils.ts'
 import { AssistantRelayAsks, AssistantTaskReceipts, summarizeAssistantActivity } from './assistant-inbox.tsx'
 import { AssistantLogo } from './assistant-logo.tsx'
 import type { AcpStore, UiState } from './store.ts'
-import { assistantLogoStyle, type AssistantSnapshot } from '../protocol/assistant.ts'
+import { assistantLogoStyle, type AssistantAttachmentInput, type AssistantSnapshot } from '../protocol/assistant.ts'
 
 export interface AssistantChatProps {
   acp: AcpStore
@@ -29,6 +36,41 @@ export interface AssistantChatProps {
   onExpandPanel?: () => void
 }
 
+function PlusIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+      <path d="M8 3v10M3 8h10" />
+    </svg>
+  )
+}
+
+function ImageIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+      <circle cx="5.5" cy="6" r="1.1" />
+      <path d="M2.5 11.5 6 8l2.5 2.5 2-2 3 3" />
+    </svg>
+  )
+}
+
+function FileIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 2Z" />
+      <path d="M9.5 2v3.5H13" />
+    </svg>
+  )
+}
+
+function CloseMiniIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  )
+}
+
 function SendIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -43,6 +85,11 @@ function StopIcon() {
       <rect x="3.5" y="3.5" width="9" height="9" rx="2" />
     </svg>
   )
+}
+
+function hasFileTransfer(data: DataTransfer | null | undefined): boolean {
+  if (data === null || data === undefined) return false
+  return Array.from(data.types ?? []).includes('Files')
 }
 
 export function AssistantChat({
@@ -62,21 +109,42 @@ export function AssistantChat({
   const messages = snapshot?.messages ?? []
   const tasks = snapshot?.tasks ?? []
   const [draft, setDraft] = useState('')
+  const [attachments, setAttachments] = useState<AssistantDraftAttachment[]>([])
+  const [dragging, setDragging] = useState(false)
+  const [readingFiles, setReadingFiles] = useState(false)
   const [submitError, setSubmitError] = useState<string>()
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const dragDepthRef = useRef(0)
+  const attachmentsRef = useRef<AssistantDraftAttachment[]>([])
+  const readingCountRef = useRef(0)
+  const readQueueRef = useRef<Promise<void>>(Promise.resolve())
   const mountedRef = useRef(true)
   const wasFocusedOnSendRef = useRef(false)
   const prevBusyRef = useRef(false)
+
+  attachmentsRef.current = attachments
 
   const streaming = messages.some(msg => msg.status === 'streaming')
   const busy = ui.assistantBusy === true || streaming
   const lastMsgTextLen = messages.length > 0 ? messages[messages.length - 1].text.length : 0
   const attentionCount = summarizeAssistantActivity(ui, snapshot).attentionCount
+  const canSend = !busy && !readingFiles && (draft.trim() !== '' || attachments.length > 0)
+
+  useEffect(() => {
+    if (busy) {
+      dragDepthRef.current = 0
+      setDragging(false)
+    }
+  }, [busy])
 
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => {
+      mountedRef.current = false
+      revokeDraftAttachmentPreviews(attachmentsRef.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -108,22 +176,121 @@ export function AssistantChat({
     prevBusyRef.current = busy
   }, [busy])
 
-  const sendText = async (text: string, clearIfMatches: boolean): Promise<void> => {
+  const addFiles = (files: readonly File[]): Promise<void> => {
+    if (files.length === 0 || busy) return Promise.resolve()
+    setSubmitError(undefined)
+    readingCountRef.current++
+    setReadingFiles(true)
+    // Serialize reads so rapid file picks, pastes, or drops always validate
+    // against the freshest attachment list and never exceed count/size caps.
+    const next = readQueueRef.current.then(async () => {
+      try {
+        const result = await readAssistantDraftAttachments(files, attachmentsRef.current, acp.label)
+        if (!mountedRef.current) {
+          revokeDraftAttachmentPreviews(result.added)
+          return
+        }
+        if (result.added.length > 0) {
+          const merged = [...attachmentsRef.current, ...result.added]
+          attachmentsRef.current = merged
+          setAttachments(merged)
+        }
+        if (result.error !== undefined) {
+          setSubmitError(result.error)
+        }
+      } finally {
+        readingCountRef.current = Math.max(0, readingCountRef.current - 1)
+        if (mountedRef.current) setReadingFiles(readingCountRef.current > 0)
+      }
+    })
+    readQueueRef.current = next
+    return next
+  }
+
+  const removeAttachment = (localId: string): void => {
+    const current = attachmentsRef.current
+    const target = current.find(item => item.localId === localId)
+    if (target === undefined) return
+    const next = current.filter(item => item.localId !== localId)
+    attachmentsRef.current = next
+    setAttachments(next)
+    revokeDraftAttachmentPreviews([target])
+  }
+
+  const sendText = async (
+    text: string,
+    clearIfMatches: boolean,
+    draftItems: readonly AssistantDraftAttachment[] = [],
+  ): Promise<void> => {
     const trimmed = text.trim()
-    if (trimmed === '' || busy) return
+    if ((trimmed === '' && draftItems.length === 0) || busy || readingFiles) return
     if (clearIfMatches && document.activeElement === inputRef.current) {
       wasFocusedOnSendRef.current = true
     }
     setSubmitError(undefined)
-    const result = await acp.assistant.sendPrompt(trimmed)
+    const payloadAttachments: AssistantAttachmentInput[] = draftItems.map(item => ({
+      kind: item.kind,
+      name: item.name,
+      ...(item.mimeType === undefined ? {} : { mimeType: item.mimeType }),
+      data: item.data,
+      bytes: item.bytes,
+    }))
+    const result = payloadAttachments.length > 0
+      ? await acp.assistant.sendPrompt(trimmed, payloadAttachments)
+      : await acp.assistant.sendPrompt(trimmed)
     if (!mountedRef.current) return
     if (result.ok) {
       if (clearIfMatches) {
         setDraft(current => (current.trim() === trimmed ? '' : current))
+        if (draftItems.length > 0) {
+          const sentIds = new Set(draftItems.map(item => item.localId))
+          const current = attachmentsRef.current
+          const sent = current.filter(item => sentIds.has(item.localId))
+          const remaining = current.filter(item => !sentIds.has(item.localId))
+          attachmentsRef.current = remaining
+          setAttachments(remaining)
+          revokeDraftAttachmentPreviews(sent)
+        }
       }
     } else {
       setSubmitError(result.message)
     }
+  }
+
+  const onDragEnter = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!hasFileTransfer(event.dataTransfer)) return
+    event.preventDefault()
+    dragDepthRef.current++
+    if (!busy) setDragging(true)
+  }
+
+  const onDragOver = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!hasFileTransfer(event.dataTransfer)) return
+    event.preventDefault()
+    if (event.dataTransfer !== null) event.dataTransfer.dropEffect = busy ? 'none' : 'copy'
+  }
+
+  const onDragLeave = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!hasFileTransfer(event.dataTransfer)) return
+    event.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setDragging(false)
+  }
+
+  const onDrop = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!hasFileTransfer(event.dataTransfer)) return
+    event.preventDefault()
+    dragDepthRef.current = 0
+    setDragging(false)
+    const dropped = Array.from(event.dataTransfer.files ?? [])
+    if (dropped.length > 0) void addFiles(dropped)
+  }
+
+  const onPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>): void => {
+    const pasted = extractClipboardFiles(event.clipboardData)
+    if (pasted.length === 0) return
+    event.preventDefault()
+    void addFiles(pasted)
   }
 
   const starters = [
@@ -136,8 +303,56 @@ export function AssistantChat({
   const showEmptyHero = messages.length === 0
   const logoStyle = assistantLogoStyle(snapshot?.settings)
 
+  const attachButton = (
+    <button
+      type="button"
+      className="ntr-asst-attach-btn"
+      disabled={busy || readingFiles}
+      aria-label={acp.label('添加附件', 'Add attachment')}
+      title={acp.label('添加图片或文件', 'Attach image or file')}
+      onClick={() => { fileInputRef.current?.click() }}
+    >
+      <PlusIcon />
+    </button>
+  )
+
+  const sendButton = busy ? (
+    <button
+      type="button"
+      className="ntr-asst-send-btn is-stop"
+      aria-label={acp.label('停止', 'Stop')}
+      title={acp.label('停止', 'Stop')}
+      onClick={() => { void acp.assistant.cancel() }}
+    >
+      <StopIcon />
+    </button>
+  ) : (
+    <button
+      type="button"
+      className="ntr-asst-send-btn"
+      disabled={!canSend}
+      aria-label={acp.label('发送', 'Send')}
+      title={acp.label('发送', 'Send')}
+      onClick={() => { void sendText(draft, true, attachments) }}
+    >
+      <SendIcon />
+    </button>
+  )
+
   return (
-    <div className={`ntr-asst-chat-surface${compact ? ' is-compact' : ''}`}>
+    <div
+      className={`ntr-asst-chat-surface${compact ? ' is-compact' : ''}${dragging ? ' is-dragging' : ''}`}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {dragging && (
+        <div className="ntr-asst-drop-overlay" aria-live="polite">
+          <span>{acp.label('松开以添加图片或文件', 'Drop to attach images or files')}</span>
+        </div>
+      )}
+
       <div className="ntr-asst-chat-scroll" aria-label={acp.label('助理对话', 'Assistant conversation')}>
         <div className="ntr-asst-chat-col">
           {showEmptyHero ? (
@@ -178,7 +393,18 @@ export function AssistantChat({
                     key={msg.id}
                     className={`ntr-asst-msg-user${msg.status === 'error' ? ' is-error' : ''}`}
                   >
-                    {msg.text}
+                    {msg.attachments !== undefined && msg.attachments.length > 0 && (
+                      <div className="ntr-asst-msg-attachments">
+                        {msg.attachments.map((att, idx) => (
+                          <span key={`${msg.id}-att-${String(idx)}`} className="ntr-asst-msg-att-chip" title={att.name}>
+                            {att.kind === 'image' ? <ImageIcon /> : <FileIcon />}
+                            <span className="ntr-asst-att-name">{att.name}</span>
+                            <span className="ntr-asst-att-size">{formatAttachmentBytes(att.bytes)}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {msg.text !== '' && <div>{msg.text}</div>}
                   </div>
                 ) : (
                   <div key={msg.id} className="ntr-asst-msg-row">
@@ -253,55 +479,94 @@ export function AssistantChat({
             </div>
           )}
 
-          <div className={`ntr-asst-composer-box${compact ? ' is-compact' : ''}`}>
-            <textarea
-              ref={inputRef}
-              className="ntr-asst-textarea"
-              rows={1}
-              value={draft}
-              placeholder={compact
-                ? acp.label('跟助理说一声…', 'Message assistant…')
-                : acp.label('直接吩咐我做事，Shift+Enter 换行', 'Tell the assistant what to do (Shift+Enter for newline)')}
-              disabled={busy}
-              onChange={event => setDraft(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  void sendText(draft, true)
-                }
-              }}
-            />
-            <div className="ntr-asst-composer-foot">
-              {!compact ? (
-                <span className="ntr-asst-composer-hint">
-                  {footerHint ?? acp.label('独立隐藏对话 · Enter 发送', 'Isolated hidden chat · Enter to send')}
-                </span>
-              ) : null}
-              <div className="ntr-asst-composer-actions">
-                {busy ? (
-                  <button
-                    type="button"
-                    className="ntr-asst-send-btn is-stop"
-                    aria-label={acp.label('停止', 'Stop')}
-                    title={acp.label('停止', 'Stop')}
-                    onClick={() => { void acp.assistant.cancel() }}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            aria-label={acp.label('选择附件文件', 'Select attachment files')}
+            onChange={event => {
+              const selected = Array.from(event.target.files ?? [])
+              event.target.value = ''
+              if (selected.length > 0) void addFiles(selected)
+            }}
+          />
+
+          <div className={`ntr-asst-composer-box${compact ? ' is-compact' : ''}${dragging ? ' is-dragging' : ''}`}>
+            {attachments.length > 0 && (
+              <div className="ntr-asst-draft-atts" aria-label={acp.label('待发送附件', 'Pending attachments')}>
+                {attachments.map(att => (
+                  <span
+                    key={att.localId}
+                    className={`ntr-asst-draft-att${att.kind === 'image' && att.previewUrl !== undefined ? ' is-image' : ''}`}
                   >
-                    <StopIcon />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="ntr-asst-send-btn"
-                    disabled={draft.trim() === ''}
-                    aria-label={acp.label('发送', 'Send')}
-                    title={acp.label('发送', 'Send')}
-                    onClick={() => { void sendText(draft, true) }}
-                  >
-                    <SendIcon />
-                  </button>
-                )}
+                    {att.kind === 'image' && att.previewUrl !== undefined ? (
+                      <img src={att.previewUrl} alt={att.name} className="ntr-asst-draft-att-thumb" />
+                    ) : (
+                      <FileIcon />
+                    )}
+                    <span className="ntr-asst-att-name" title={att.name}>{att.name}</span>
+                    <span className="ntr-asst-att-size">{formatAttachmentBytes(att.bytes)}</span>
+                    <button
+                      type="button"
+                      className="ntr-asst-draft-att-remove"
+                      disabled={busy}
+                      aria-label={acp.label(`移除 ${att.name}`, `Remove ${att.name}`)}
+                      onClick={() => removeAttachment(att.localId)}
+                    >
+                      <CloseMiniIcon />
+                    </button>
+                  </span>
+                ))}
               </div>
-            </div>
+            )}
+
+            {(() => {
+              const composerTextarea = (
+                <textarea
+                  ref={inputRef}
+                  className="ntr-asst-textarea"
+                  rows={1}
+                  value={draft}
+                  aria-label={acp.label('向助理发送消息', 'Message the assistant')}
+                  aria-busy={readingFiles || undefined}
+                  placeholder={compact
+                    ? acp.label('跟助理说一声…', 'Message assistant…')
+                    : acp.label('直接吩咐我做事，Shift+Enter 换行', 'Tell the assistant what to do (Shift+Enter for newline)')}
+                  disabled={busy}
+                  onChange={event => setDraft(event.target.value)}
+                  onPaste={onPaste}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      void sendText(draft, true, attachments)
+                    }
+                  }}
+                />
+              )
+              return compact ? (
+                <div className="ntr-asst-composer-compact-row">
+                  {attachButton}
+                  {composerTextarea}
+                  {sendButton}
+                </div>
+              ) : (
+                <>
+                  {composerTextarea}
+                  <div className="ntr-asst-composer-foot">
+                    <div className="ntr-asst-composer-foot-left">
+                      {attachButton}
+                      {footerHint !== undefined && footerHint !== '' && (
+                        <span className="ntr-asst-composer-hint">{footerHint}</span>
+                      )}
+                    </div>
+                    <div className="ntr-asst-composer-actions">
+                      {sendButton}
+                    </div>
+                  </div>
+                </>
+              )
+            })()}
           </div>
         </div>
       </div>

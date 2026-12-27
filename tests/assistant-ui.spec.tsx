@@ -812,4 +812,166 @@ describe('Personal assistant UI', () => {
       else delete (document as unknown as { hidden?: boolean }).hidden
     }
   })
+
+  it('replaces the footer hint with a bottom-left plus button and supports attach, paste, drop, and failed-send retention', async () => {
+    const createObjectURL = vi.fn(() => 'blob:mock-preview')
+    const revokeObjectURL = vi.fn()
+    const origCreate = URL.createObjectURL
+    const origRevoke = URL.revokeObjectURL
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+    try {
+      const { acp, mocks } = makeFakeStore(
+        {},
+        {
+          messages: [
+            {
+              id: 'u-prev',
+              role: 'user',
+              text: '已发送',
+              createdAt: 1000,
+              status: 'done',
+              attachments: [{ kind: 'file', name: 'spec.md', mimeType: 'text/markdown', bytes: 120 }],
+            },
+          ],
+        },
+      )
+      const { container } = render(<AssistantPanel acp={acp} onOpenSession={() => {}} />)
+
+      // Footer hint removed; bottom-left plus button present; sent chip visible.
+      expect(screen.queryByText(/独立隐藏对话/)).toBeNull()
+      expect(screen.getByRole('button', { name: '添加附件' })).toBeTruthy()
+      expect(screen.getByText('spec.md')).toBeTruthy()
+
+      const makeFile = (name: string, content: string, type: string): File => {
+        const file = new File([content], name, { type })
+        Object.defineProperty(file, 'arrayBuffer', {
+          value: async () => new TextEncoder().encode(content).buffer,
+        })
+        return file
+      }
+
+      // 1) Pick file via hidden input.
+      const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
+      const docFile = makeFile('readme.txt', 'hello', 'text/plain')
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [docFile] } })
+      })
+      expect(screen.getByText('readme.txt')).toBeTruthy()
+
+      // 2) Paste image via textarea.
+      const textarea = screen.getByRole('textbox')
+      const imgFile = makeFile('clip.png', 'png', 'image/png')
+      await act(async () => {
+        fireEvent.paste(textarea, {
+          clipboardData: {
+            items: [{ kind: 'file', getAsFile: () => imgFile }],
+            files: [imgFile],
+          },
+        })
+      })
+      expect(screen.getByText('clip.png')).toBeTruthy()
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+
+      // 3) Drop file onto chat surface.
+      const surface = container.querySelector('.ntr-asst-chat-surface')!
+      const dropFile = makeFile('drop.log', 'log', 'text/plain')
+      await act(async () => {
+        fireEvent.dragEnter(surface, { dataTransfer: { types: ['Files'] } })
+      })
+      expect(screen.getByText('松开以添加图片或文件')).toBeTruthy()
+      await act(async () => {
+        fireEvent.drop(surface, { dataTransfer: { types: ['Files'], files: [dropFile] } })
+      })
+      expect(screen.getByText('drop.log')).toBeTruthy()
+
+      // Remove one attachment and verify preview URL stays until image is cleared.
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '移除 drop.log' }))
+      })
+      expect(screen.queryByText('drop.log')).toBeNull()
+
+      // Failed send keeps pending attachments.
+      mocks.assistant.sendPrompt.mockResolvedValueOnce({ ok: false, message: 'upload failed' } as never)
+      const sendBtn = screen.getByRole('button', { name: '发送' })
+      expect((sendBtn as HTMLButtonElement).disabled).toBe(false)
+      await act(async () => {
+        fireEvent.click(sendBtn)
+      })
+      expect(screen.getByRole('alert').textContent).toContain('upload failed')
+      expect(screen.getByText('readme.txt')).toBeTruthy()
+      expect(screen.getByText('clip.png')).toBeTruthy()
+
+      // Successful attachment-only send clears pending attachments and revokes blob preview URL.
+      mocks.assistant.sendPrompt.mockResolvedValueOnce({ ok: true })
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '发送' }))
+      })
+      expect(mocks.assistant.sendPrompt).toHaveBeenLastCalledWith('', [
+        expect.objectContaining({ kind: 'file', name: 'readme.txt', bytes: 5 }),
+        expect.objectContaining({ kind: 'image', name: 'clip.png', mimeType: 'image/png', bytes: 3 }),
+      ])
+      expect(screen.queryByText('readme.txt')).toBeNull()
+      expect(screen.queryByText('clip.png')).toBeNull()
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-preview')
+    } finally {
+      URL.createObjectURL = origCreate
+      URL.revokeObjectURL = origRevoke
+    }
+  })
+
+  it('serializes concurrent attachment reads so count caps hold and treats SVG files as text attachments', async () => {
+    const { acp, mocks } = makeFakeStore({}, {})
+    const { container } = render(<AssistantPanel acp={acp} onOpenSession={() => {}} />)
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
+
+    const resolvers: Array<() => void> = []
+    const makeSlowFile = (name: string, type: string): File => {
+      const file = new File(['ok'], name, { type })
+      Object.defineProperty(file, 'arrayBuffer', {
+        value: () =>
+          new Promise<ArrayBuffer>(resolve => {
+            resolvers.push(() => resolve(new TextEncoder().encode('ok').buffer))
+          }),
+      })
+      return file
+    }
+
+    const batchA = Array.from({ length: 6 }, (_, i) => makeSlowFile(`a-${String(i)}.txt`, 'text/plain'))
+    const batchB = Array.from({ length: 5 }, (_, i) => makeSlowFile(i === 0 ? 'logo.svg' : `b-${String(i)}.txt`, i === 0 ? 'image/svg+xml' : 'text/plain'))
+
+    act(() => {
+      fireEvent.change(fileInput, { target: { files: batchA } })
+      fireEvent.change(fileInput, { target: { files: batchB } })
+    })
+
+    // Drain every queued read in order.
+    while (resolvers.length > 0) {
+      await act(async () => {
+        const next = resolvers.shift()
+        next?.()
+        await Promise.resolve()
+      })
+    }
+    // Wait for the microtask queue to settle any newly started batchB reads.
+    for (let i = 0; i < 6; i++) {
+      while (resolvers.length > 0) {
+        await act(async () => {
+          const next = resolvers.shift()
+          next?.()
+          await Promise.resolve()
+        })
+      }
+      await act(async () => { await Promise.resolve() })
+    }
+
+    expect(screen.getByRole('alert').textContent).toContain('最多添加 10 个附件')
+    mocks.assistant.sendPrompt.mockResolvedValueOnce({ ok: true })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    })
+    const sent = (mocks.assistant.sendPrompt.mock.calls[0] as unknown as [string, Array<{ kind: string; name: string }>])[1]
+    expect(sent).toHaveLength(10)
+    expect(sent.find(item => item.name === 'logo.svg')?.kind).toBe('file')
+  })
 })

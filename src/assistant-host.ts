@@ -163,7 +163,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     acpSessionId: sessionId => manager.acpSessionIdOf(sessionId),
     sessionOptions: sessionId => manager.sessionOptions(sessionId),
     setConfigOption: (sessionId, configId, value) => manager.setConfigOption(sessionId, configId, value),
-    prompt: (sessionId, text) => manager.prompt(sessionId, text),
+    prompt: (sessionId, prompt) => manager.prompt(sessionId, prompt),
     cancel: sessionId => manager.cancel(sessionId),
     closeSession: sessionId => manager.closeSession(sessionId),
   }
@@ -480,7 +480,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       if (saved.ok) assistant.syncSettings()
       return saved
     },
-    prompt: text => assistant.sendPrompt(text),
+    prompt: (text, attachments) => assistant.sendPrompt(text, attachments),
     cancel: () => assistant.cancel(),
     reset: async () => {
       const res = await assistant.reset()

@@ -72,6 +72,23 @@ describe('dispatchAssistantRpc', () => {
       ok: false,
       error: { code: 'empty_prompt' },
     })
+    const sampleAtt = {
+      kind: 'image' as const,
+      name: 'pic.png',
+      mimeType: 'image/png',
+      data: Buffer.from('abc').toString('base64'),
+      bytes: 3,
+    }
+    expect(await dispatchAssistantRpc(surface, 'assistant/prompt', { text: '   ', attachments: [sampleAtt] })).toEqual({
+      ok: true,
+      value: { sessionId: 's1', turnId: 't1' },
+    })
+    expect(surface.prompt).toHaveBeenLastCalledWith('   ', [sampleAtt])
+    expect(await dispatchAssistantRpc(surface, 'assistant/prompt', { text: 'hi', attachments: [{ ...sampleAtt, data: '###' }] })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_params' },
+    })
+    onChanged.mockClear()
     expect(await dispatchAssistantRpc(surface, 'assistant/prompt', { text: 'x'.repeat(ASSISTANT_PROMPT_MAX_CHARS + 1) })).toMatchObject({
       ok: false,
       error: { code: 'invalid_params' },

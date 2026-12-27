@@ -22,6 +22,9 @@ export const ASSISTANT_TERMINALS_MAX = 512
 export const ASSISTANT_DETAIL_MAX_CHARS = 240
 export const ASSISTANT_MESSAGES_MAX = 120
 export const ASSISTANT_MESSAGE_MAX_CHARS = 200_000
+export const ASSISTANT_ATTACHMENTS_MAX = 10
+export const ASSISTANT_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024
+export const ASSISTANT_ATTACHMENTS_TOTAL_MAX_BYTES = 12 * 1024 * 1024
 export const ASSISTANT_TASKS_FILE = 'assistant-tasks.json'
 export const ASSISTANT_TASKS_VERSION = 1
 export const ASSISTANT_TASKS_MAX = 50
@@ -143,6 +146,21 @@ export interface AssistantBadgeSummary {
   count: number
 }
 
+export type AssistantAttachmentKind = 'image' | 'file'
+
+/** Attachment metadata retained on `AssistantChatMessage` (never carries raw base64 over SSE). */
+export interface AssistantAttachmentView {
+  kind: AssistantAttachmentKind
+  name: string
+  mimeType?: string
+  bytes: number
+}
+
+/** Upload payload sent over `assistant/prompt` RPC (raw base64 without a `data:` prefix). */
+export interface AssistantAttachmentInput extends AssistantAttachmentView {
+  data: string
+}
+
 /** One chat turn entry in the assistant's own hidden conversation view. */
 export interface AssistantChatMessage {
   id: string
@@ -150,6 +168,7 @@ export interface AssistantChatMessage {
   text: string
   createdAt: number
   status?: 'streaming' | 'done' | 'error' | 'cancelled'
+  attachments?: AssistantAttachmentView[]
 }
 
 /** Pending permission ask raised by the assistant's own hidden ACP session. */
@@ -273,6 +292,73 @@ function cleanOptionalString(value: unknown): string | undefined {
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
+
+function decodedBase64Length(data: string): number | undefined {
+  if (data === '') return 0
+  if (data.length % 4 !== 0 || !BASE64_RE.test(data)) return undefined
+  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
+  return (data.length / 4) * 3 - padding
+}
+
+/** Pure validator for untrusted `assistant/prompt` attachment lists. */
+export function validateAssistantAttachments(
+  raw: unknown,
+): { ok: true; attachments: AssistantAttachmentInput[] } | { ok: false; message: string } {
+  if (raw === undefined) return { ok: true, attachments: [] }
+  if (!Array.isArray(raw)) return { ok: false, message: 'attachments must be an array' }
+  if (raw.length > ASSISTANT_ATTACHMENTS_MAX) {
+    return { ok: false, message: `attachments exceeds ${String(ASSISTANT_ATTACHMENTS_MAX)} items` }
+  }
+  const out: AssistantAttachmentInput[] = []
+  let totalBytes = 0
+  for (const item of raw) {
+    if (!isRecord(item)) return { ok: false, message: 'each attachment must be an object' }
+    if (item.kind !== 'image' && item.kind !== 'file') {
+      return { ok: false, message: 'attachment kind must be "image" or "file"' }
+    }
+    if (typeof item.name !== 'string') return { ok: false, message: 'attachment name must be a string' }
+    const name = item.name.replace(CONTROL_CHAR_RE, '').trim()
+    if (name === '' || name.length > 255) {
+      return { ok: false, message: 'attachment name must be 1–255 characters' }
+    }
+    let mimeType: string | undefined
+    if (item.mimeType !== undefined) {
+      if (typeof item.mimeType !== 'string' || item.mimeType.length > 128) {
+        return { ok: false, message: 'attachment mimeType must be a string' }
+      }
+      const cleaned = item.mimeType.replace(CONTROL_CHAR_RE, '').trim().toLowerCase()
+      if (cleaned !== '') mimeType = cleaned
+    }
+    if (typeof item.data !== 'string') return { ok: false, message: 'attachment data must be base64 string' }
+    const maxBase64Chars = Math.ceil(ASSISTANT_ATTACHMENT_MAX_BYTES / 3) * 4
+    if (item.data.length > maxBase64Chars) {
+      return { ok: false, message: `attachment "${name}" exceeds ${String(ASSISTANT_ATTACHMENT_MAX_BYTES)} bytes` }
+    }
+    const decodedBytes = decodedBase64Length(item.data)
+    if (decodedBytes === undefined) {
+      return { ok: false, message: `attachment "${name}" has invalid base64 data` }
+    }
+    if (decodedBytes > ASSISTANT_ATTACHMENT_MAX_BYTES) {
+      return { ok: false, message: `attachment "${name}" exceeds ${String(ASSISTANT_ATTACHMENT_MAX_BYTES)} bytes` }
+    }
+    if (typeof item.bytes !== 'number' || !Number.isFinite(item.bytes) || item.bytes < 0) {
+      return { ok: false, message: `attachment "${name}" bytes must be a non-negative finite number` }
+    }
+    totalBytes += decodedBytes
+    if (totalBytes > ASSISTANT_ATTACHMENTS_TOTAL_MAX_BYTES) {
+      return { ok: false, message: `total attachment size exceeds ${String(ASSISTANT_ATTACHMENTS_TOTAL_MAX_BYTES)} bytes` }
+    }
+    out.push({
+      kind: item.kind,
+      name,
+      ...(mimeType === undefined ? {} : { mimeType }),
+      data: item.data,
+      bytes: decodedBytes,
+    })
+  }
+  return { ok: true, attachments: out }
+}
 
 function cleanCustomName(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined

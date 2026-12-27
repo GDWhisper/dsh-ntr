@@ -4,6 +4,7 @@
  */
 import type { AcpEvent } from '../../protocol.ts'
 import type {
+  AssistantAttachmentInput,
   AssistantDispatchRequest,
   AssistantDismissCursor,
   AssistantSettingsPatch,
@@ -134,11 +135,17 @@ export class AssistantSlice {
     }
   }
 
-  async sendPrompt(text: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  async sendPrompt(
+    text: string,
+    attachments?: readonly AssistantAttachmentInput[],
+  ): Promise<{ ok: true } | { ok: false; message: string }> {
     this.promptInFlight++
     this.host.mutate({ assistantBusy: true, assistantError: undefined })
     try {
-      await this.host.call<{ sessionId: string; turnId: string }>('assistant/prompt', { text })
+      const payload = attachments !== undefined && attachments.length > 0
+        ? { text, attachments }
+        : { text }
+      await this.host.call<{ sessionId: string; turnId: string }>('assistant/prompt', payload)
       if (!this.disposed) void this.refresh()
       return { ok: true }
     } catch (error) {

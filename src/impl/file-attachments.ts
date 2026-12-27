@@ -147,7 +147,7 @@ export function guessFileMimeType(nameOrPath?: string): string | undefined {
   return FILE_MIME_BY_EXT[extOf(nameOrPath)]
 }
 
-function isKnownBinaryFile(name: string, mimeType: string | undefined): boolean {
+export function isKnownBinaryFile(name: string, mimeType: string | undefined): boolean {
   if (KNOWN_BINARY_EXTS.has(extOf(name))) return true
   if (mimeType === undefined) return false
   const lower = mimeType.split(';', 1)[0].trim().toLowerCase()

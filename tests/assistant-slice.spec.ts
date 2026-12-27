@@ -123,5 +123,13 @@ describe('AssistantSlice', () => {
     resolvePrompt2({ sessionId: 's', turnId: 't2' })
     await p2
     expect(getState().assistantBusy).toBe(false)
+
+    // Forward attachments payload only when non-empty.
+    const att = { kind: 'file' as const, name: 'a.txt', mimeType: 'text/plain', data: 'aGk=', bytes: 2 }
+    call.mockClear()
+    const p3 = slice.sendPrompt('', [att])
+    resolvePrompt2({ sessionId: 's', turnId: 't3' })
+    await p3
+    expect(call).toHaveBeenCalledWith('assistant/prompt', { text: '', attachments: [att] })
   })
 })

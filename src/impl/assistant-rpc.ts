@@ -8,8 +8,10 @@
  */
 import type { RpcResult } from '../protocol.ts'
 import {
+  validateAssistantAttachments,
   validateAssistantDispatchRequest,
   validateAssistantSettingsPatch,
+  type AssistantAttachmentInput,
   type AssistantDispatchRequest,
   type AssistantDismissCursor,
   type AssistantPersistError,
@@ -35,7 +37,7 @@ export type AssistantRpcServiceResult<T> =
 export interface AssistantRpcSurface {
   snapshot(): Promise<AssistantSnapshot>
   updateSettings(patch: AssistantSettingsPatch): { ok: true; settings: AssistantSettings } | AssistantPersistError
-  prompt(text: string): Promise<AssistantRpcServiceResult<AssistantRpcPromptOk>>
+  prompt(text: string, attachments?: readonly AssistantAttachmentInput[]): Promise<AssistantRpcServiceResult<AssistantRpcPromptOk>>
   cancel(): Promise<AssistantRpcServiceResult<Record<never, never>>>
   reset(): Promise<AssistantRpcServiceResult<Record<never, never>>>
   dismiss(sessionId: string, cursorAt: number): { ok: true } | AssistantPersistError
@@ -107,13 +109,17 @@ export async function dispatchAssistantRpc(
       if (!isRecord(params) || typeof params.text !== 'string') {
         return fail('invalid_params', 'text must be a string')
       }
-      if (params.text.trim() === '') {
-        return fail('empty_prompt', 'Prompt text must not be empty')
-      }
       if (params.text.length > ASSISTANT_PROMPT_MAX_CHARS) {
         return fail('invalid_params', `Prompt text exceeds ${String(ASSISTANT_PROMPT_MAX_CHARS)} characters`)
       }
-      const res = await surface.prompt(params.text)
+      const parsedAtt = validateAssistantAttachments(params.attachments)
+      if (!parsedAtt.ok) return fail('invalid_params', parsedAtt.message)
+      if (params.text.trim() === '' && parsedAtt.attachments.length === 0) {
+        return fail('empty_prompt', 'Prompt text or attachment is required')
+      }
+      const res = parsedAtt.attachments.length > 0
+        ? await surface.prompt(params.text, parsedAtt.attachments)
+        : await surface.prompt(params.text)
       if (!res.ok) return fail(res.error, res.message)
       notifyChanged(surface)
       return ok({ sessionId: res.sessionId, turnId: res.turnId })

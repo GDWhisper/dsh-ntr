@@ -18,16 +18,19 @@
  * port) so `activeTurn` stays latched until the turn actually settles.
  */
 import { mkdirSync } from 'node:fs'
+import type { ContentBlock } from '@agentclientprotocol/sdk'
 import type { AcpStartSessionOpts } from '../protocol.ts'
 import {
   ASSISTANT_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGES_MAX,
   normalizeAssistantSettings,
+  type AssistantAttachmentInput,
   type AssistantBindingView,
   type AssistantChatMessage,
   type AssistantSettings,
 } from '../protocol/assistant.ts'
 import { parseCatalogOptions, isChildSessionUpdate, type DelegateLiveOptions } from '../impl.ts'
+import { prepareAssistantPromptBlocks } from './assistant-attachments.ts'
 import { chunkTextOf } from './turn-facts.ts'
 import {
   assistantWorkspaceDir,
@@ -60,7 +63,7 @@ export interface AssistantAcpPort {
   /** Set a config option on the live session (goes through bridge snapshot update). */
   setConfigOption(sessionId: string, configId: string, value: string): Promise<void>
   /** Submit a prompt through the bridge's shared prompt slot (`beginTurn` / `claimTurn`). */
-  prompt(sessionId: string, text: string): Promise<{ turnId: string }>
+  prompt(sessionId: string, prompt: string | ContentBlock[]): Promise<{ turnId: string }>
   /** Cancel an active turn on the hidden session. */
   cancel(sessionId: string): Promise<void>
   /** Close the hidden session and clear its bridge entry. */
@@ -75,6 +78,7 @@ export type AssistantServiceErrorCode =
   | 'agent_unavailable'
   | 'model_unavailable'
   | 'effort_unavailable'
+  | 'image_unsupported'
   | 'persist_failed'
   | 'provider_error'
 
@@ -379,10 +383,11 @@ export class AssistantService {
    * `noteClosed` fires, matching `BridgeRpcService.prompt()` returning `{ turnId }`
    * before `turn/end`.
    */
-  async sendPrompt(rawText: string): Promise<AssistantPromptResult> {
+  async sendPrompt(rawText: string, attachments?: readonly AssistantAttachmentInput[]): Promise<AssistantPromptResult> {
     const text = rawText.trim()
-    if (text === '') {
-      return { ok: false, error: 'empty_prompt', message: 'Prompt text must not be empty' }
+    const hasAttachments = attachments !== undefined && attachments.length > 0
+    if (text === '' && !hasAttachments) {
+      return { ok: false, error: 'empty_prompt', message: 'Prompt text or attachment is required' }
     }
     if (this.preparing || this.activeTurn || this.resetting) {
       return { ok: false, error: 'turn_in_flight', message: 'An assistant turn is already running' }
@@ -423,24 +428,50 @@ export class AssistantService {
         this.emitBindingChange(this.getBindingView())
         return applied
       }
+      const prepared = hasAttachments
+        ? prepareAssistantPromptBlocks(text, attachments, ensured.cwd, this.now())
+        : undefined
+      const promptPayload: string | ContentBlock[] = prepared !== undefined ? prepared.blocks : text
       this.activeTurn = true
       this.activeTurnSessionId = ensured.sessionId
       this.activeTurnId = undefined
       const msgSeq = ++this.messageSeq
       const createdAt = this.now()
-      this.appendMessage({ id: `u-${String(msgSeq)}`, role: 'user', text, createdAt, status: 'done' })
+      const userMsgId = `u-${String(msgSeq)}`
       const assistantMsgId = `a-${String(msgSeq)}`
+      this.appendMessage({
+        id: userMsgId,
+        role: 'user',
+        text: prepared !== undefined ? prepared.displayText : text,
+        createdAt,
+        status: 'done',
+        ...(prepared !== undefined && prepared.views.length > 0 ? { attachments: prepared.views } : {}),
+      })
       this.appendMessage({ id: assistantMsgId, role: 'assistant', text: '', createdAt, status: 'streaming' })
       this.activeAssistantMsgId = assistantMsgId
       let answered: { turnId: string }
       try {
-        answered = await this.deps.port.prompt(ensured.sessionId, text)
+        answered = await this.deps.port.prompt(ensured.sessionId, promptPayload)
       } catch (err) {
         if (this.activeTurnSessionId === ensured.sessionId) {
-          this.finalizeActiveMessage('error', errorMessage(err))
           this.clearActiveTurn()
         }
-        throw err
+        // Roll back the provisional bubbles and uploaded files so a preflight
+        // rejection (e.g. image_unsupported) never leaves duplicate ghosts on retry.
+        this.messages = this.messages.filter(m => m.id !== userMsgId && m.id !== assistantMsgId)
+        if (this.activeAssistantMsgId === assistantMsgId) this.activeAssistantMsgId = undefined
+        prepared?.cleanup()
+        const code = (err as { code?: unknown } | null)?.code
+        const message = errorMessage(err)
+        const errorCode: AssistantServiceErrorCode =
+          code === 'image_unsupported'
+            ? 'image_unsupported'
+            : code === 'turn_in_flight'
+              ? 'turn_in_flight'
+              : 'provider_error'
+        this.lastError = { fingerprint: activeFp, message }
+        this.emitBindingChange(this.getBindingView())
+        return { ok: false, error: errorCode, message }
       }
       // Only fill turnId if turn/end did not already arrive during the await.
       if (this.activeTurn && this.activeTurnSessionId === ensured.sessionId) {
@@ -583,7 +614,7 @@ export class AssistantService {
     route: ResolvedRoute,
     startLifecycle: number,
     prepEpoch: number,
-  ): Promise<{ ok: true; sessionId: string } | { ok: false; error: AssistantServiceErrorCode; message: string }> {
+  ): Promise<{ ok: true; sessionId: string; cwd: string } | { ok: false; error: AssistantServiceErrorCode; message: string }> {
     const existing = this.deps.bindingStore.get()
     if (existing !== undefined && existing.fingerprint === route.fingerprint) {
       this.hiddenIds.add(existing.sessionId)
@@ -600,7 +631,7 @@ export class AssistantService {
         return { ok: false, error: 'cancelled', message: 'Assistant session changed while resuming' }
       }
       this.liveSessionId = existing.sessionId
-      return { ok: true, sessionId: existing.sessionId }
+      return { ok: true, sessionId: existing.sessionId, cwd: existing.cwd }
     }
 
     // Rotate away from an older binding whose route/workspace/command fingerprint changed.
@@ -656,7 +687,7 @@ export class AssistantService {
       return { ok: false, error: 'persist_failed', message: saved.message }
     }
     this.liveSessionId = started.sessionId
-    return { ok: true, sessionId: started.sessionId }
+    return { ok: true, sessionId: started.sessionId, cwd: started.cwd }
   }
 
   private async applyExplicitOverrides(sessionId: string, route: ResolvedRoute): Promise<AssistantSimpleResult> {
