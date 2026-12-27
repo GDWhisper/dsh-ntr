@@ -17,6 +17,7 @@ export interface InteropMcpToolResult {
 
 export interface InteropMcpHttpHandler {
   readonly serverInfo: { readonly name: string; readonly version: string }
+  readonly instructions?: string
   authenticateToken(rawToken: string): boolean
   listTools(rawToken: string, signal?: AbortSignal): Promise<readonly Record<string, unknown>[]> | readonly Record<string, unknown>[]
   callTool(
@@ -283,6 +284,7 @@ export class InteropMcpHttpServer {
           protocolVersion: negotiateProtocolVersion(requested),
           capabilities: { tools: {} },
           serverInfo: this.handler.serverInfo,
+          ...(this.handler.instructions === undefined ? {} : { instructions: this.handler.instructions }),
         }
       }
       case 'ping':

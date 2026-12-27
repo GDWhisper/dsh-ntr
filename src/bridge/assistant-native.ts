@@ -21,7 +21,7 @@ import type {
   NativeTextBlock,
   StoredNativeLlmMessage,
 } from './assistant-native-store.ts'
-import { ASSISTANT_TOOL_SCHEMAS, type AssistantToolExecResult } from './assistant-tools.ts'
+import { ASSISTANT_INSTRUCTIONS, ASSISTANT_TOOL_SCHEMAS, type AssistantToolExecResult } from './assistant-tools.ts'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap {
@@ -75,7 +75,7 @@ export interface AssistantAttachmentsStoreLike {
 export interface AssistantNativeRunnerDeps {
   getLlm: () => AssistantLlmLike | undefined
   getAttachments?: () => AssistantAttachmentsStoreLike | undefined
-  executeTool: (name: string, args: Record<string, unknown>) => Promise<AssistantToolExecResult>
+  executeTool: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<AssistantToolExecResult>
 }
 
 export interface AssistantNativeRunArgs {
@@ -112,12 +112,7 @@ export type AssistantNativeRunResult =
       partialText?: string
     }
 
-const ASSISTANT_SYSTEM_PROMPT = [
-  'You are the user\'s personal NTR Assistant inside DeepSeek Harness (DSH).',
-  'You help monitor workspaces and sessions, answer questions concisely, mark notifications read, and dispatch project-scoped tasks into real top-level ACP or native DSH conversations.',
-  'You have no direct filesystem or shell access. When the user wants code edited, files read, or commands executed inside a project, dispatch a task with `assistant_dispatch_task` instead of claiming you inspected or modified files.',
-  'Use the provided tools directly whenever live workspace or session state is needed. Reply in the user\'s language.',
-].join('\n')
+const ASSISTANT_SYSTEM_PROMPT = ASSISTANT_INSTRUCTIONS
 
 const NATIVE_TOOL_SCHEMAS: AssistantLlmToolSchema[] = ASSISTANT_TOOL_SCHEMAS.map(tool => ({
   name: tool.name,
@@ -602,7 +597,7 @@ export class AssistantNativeRunner {
             execResult = { text: JSON.stringify({ error: parsed.message }), isError: true }
           } else {
             try {
-              execResult = await this.deps.executeTool(call.name, parsed.args)
+              execResult = await this.deps.executeTool(call.name, parsed.args, signal)
             } catch (err) {
               execResult = { text: JSON.stringify({ error: errorMessage(err) }), isError: true }
             }

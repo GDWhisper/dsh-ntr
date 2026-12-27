@@ -9,6 +9,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
+  ASSISTANT_INSTRUCTIONS,
   ASSISTANT_TOOL_SCHEMAS,
   executeAssistantTool,
   type AssistantToolDeps,
@@ -84,10 +85,11 @@ export function createAssistantMcpRuntime(deps: AssistantMcpDeps): AssistantMcpR
 
   const handler: InteropMcpHttpHandler = {
     serverInfo: { name: DSH_ASSISTANT_MCP_NAME, version: PLUGIN_VERSION || '0.0.0' },
+    instructions: ASSISTANT_INSTRUCTIONS,
     authenticateToken,
     listTools: () => ASSISTANT_MCP_TOOLS,
-    callTool: async (_rawToken, params): Promise<InteropMcpToolResult> => {
-      const result = await executeAssistantTool(deps, params.name, params.arguments)
+    callTool: async (_rawToken, params, signal): Promise<InteropMcpToolResult> => {
+      const result = await executeAssistantTool(deps, params.name, params.arguments, signal)
       return {
         content: [{ type: 'text', text: result.text }],
         ...(result.isError ? { isError: true } : {}),

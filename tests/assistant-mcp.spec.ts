@@ -173,6 +173,10 @@ describe('assistant scope isolation & loopback MCP', () => {
         return { status: res.status, json: await res.json() as { result?: { tools?: { name: string }[]; content?: { text: string }[] } } }
       }
 
+      const init = await call(tok1, 11, 'initialize', { protocolVersion: '2025-06-18' })
+      expect(init.status).toBe(200)
+      expect((init.json.result as { instructions?: string } | undefined)?.instructions).toContain('assistant_send_to_session')
+
       const listed = await call(tok1, 2, 'tools/list')
       expect(listed.status).toBe(200)
       expect(listed.json.result?.tools?.map(t => t.name)).toEqual([
@@ -180,6 +184,7 @@ describe('assistant scope isolation & loopback MCP', () => {
         'assistant_list_sessions',
         'assistant_read_session_summary',
         'assistant_dispatch_task',
+        'assistant_send_to_session',
         'assistant_dismiss_notification',
       ])
 

@@ -1,5 +1,5 @@
 /**
- * Shared tool schemas and executor for the personal assistant's 5 tools.
+ * Shared tool schemas and executor for the personal assistant's 6 tools.
  *
  * Used by both:
  * - `src/bridge/assistant-mcp.ts` (loopback HTTP MCP server for `{ kind: 'assistant' }` ACP processes)
@@ -11,7 +11,9 @@ import type {
   AssistantWorkspaceOption,
 } from '../protocol/assistant.ts'
 import { truncateAssistantDetail, validateAssistantDispatchRequest } from '../protocol/assistant.ts'
-import type { AssistantDispatchResult } from './assistant-tasks.ts'
+import { validateAssistantSendRequest } from '../protocol/assistant-send.ts'
+import type { AssistantSendApprovalOutcome, RequestSendApprovalInput } from './assistant-send-approval.ts'
+import type { AssistantDispatchResult, AssistantFollowUpRequest } from './assistant-tasks.ts'
 
 export interface AssistantToolSessionObservationLike {
   header?: { id?: string; cwd?: string }
@@ -26,9 +28,27 @@ export interface AssistantToolDeps {
   isSessionHidden?: (sessionId: string) => boolean
   observeSession?: (sessionId: string) => Promise<AssistantToolSessionObservationLike | undefined>
   dispatchTask: (req: AssistantDispatchRequest) => Promise<AssistantDispatchResult>
+  followUpSession?: (req: AssistantFollowUpRequest) => Promise<AssistantDispatchResult>
+  isDispatchedByAssistant?: (sessionId: string) => boolean
+  isSessionSendApproved?: (sessionId: string) => boolean
+  approveSessionSend?: (sessionId: string) => { ok: true } | { ok: false; message: string }
+  requestSendApproval?: (
+    input: RequestSendApprovalInput,
+    signal?: AbortSignal,
+  ) => Promise<AssistantSendApprovalOutcome>
   dismissNotification: (sessionId: string, cursorAt: number) => { ok: true } | { ok: false; message: string }
   onChanged?: () => void
 }
+
+/** Shared guidance exposed via native system prompt and MCP `initialize.instructions`. */
+export const ASSISTANT_INSTRUCTIONS = [
+  'You are the user\'s personal NTR Assistant inside DeepSeek Harness (DSH).',
+  'You help monitor workspaces and sessions, answer questions concisely, mark notifications read, continue existing task sessions, and dispatch new project-scoped tasks into real top-level ACP or native DSH conversations.',
+  'You have no direct filesystem or shell access. When the user wants code edited, files read, or commands executed inside a project, delegate via `assistant_send_to_session` or `assistant_dispatch_task` instead of claiming you inspected or modified files.',
+  'Follow-up rule: when the user asks for a follow-up on an existing task session (for example committing changes, fixing a follow-up issue, running tests, or clarifying results from a recently finished task), prefer `assistant_send_to_session` with that sessionId instead of spawning a new session. Use `assistant_dispatch_task` only for new, independent tasks.',
+  'Approval gate: never send a message to a session you did not originally dispatch without user consent. Calling `assistant_send_to_session` on such a session pauses for explicit user approval on the host; if the user denies or the approval times out/cancels, stop and report that clearly instead of bypassing the gate or opening a duplicate task session without asking.',
+  'Use the provided tools directly whenever live workspace or session state is needed. Reply in the user\'s language.',
+].join('\n')
 
 export interface AssistantToolSchema {
   name: string
@@ -82,7 +102,7 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
   {
     name: 'assistant_dispatch_task',
-    description: 'Dispatch a project-scoped task as a real top-level ACP or native DSH conversation inside a registered workspace.',
+    description: 'Create a NEW top-level ACP or native DSH conversation inside a registered workspace for an independent project-scoped task. For follow-up instructions on an existing session (such as committing or refining a just-finished task), prefer `assistant_send_to_session` instead.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -108,6 +128,20 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
     },
   },
   {
+    name: 'assistant_send_to_session',
+    description: 'Send a follow-up message to an existing non-archived top-level ACP or native DSH session. Prefer this over `assistant_dispatch_task` for follow-ups on tasks you already dispatched (e.g. commit, re-run, adjust). Sessions NOT originally dispatched by you require explicit user approval before the first message is sent; if denied or timed out, stop and inform the user instead of opening a duplicate session.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        message: { type: 'string' },
+        mode: { type: 'string', enum: ['queue', 'steer'] },
+      },
+      required: ['sessionId', 'message'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'assistant_dismiss_notification',
     description: 'Mark a session notification as read/dismissed up to cursorAt (epoch ms).',
     inputSchema: {
@@ -127,6 +161,7 @@ export async function executeAssistantTool(
   deps: AssistantToolDeps,
   name: string,
   args: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<AssistantToolExecResult> {
   switch (name) {
     case 'assistant_list_workspaces': {
@@ -210,6 +245,145 @@ export async function executeAssistantTool(
       const result = await deps.dispatchTask(parsed.request)
       if (!result.ok) return jsonText({ error: result.error, message: result.message }, true)
       return jsonText({ ok: true, task: result.task })
+    }
+
+    case 'assistant_send_to_session': {
+      const parsed = validateAssistantSendRequest(args)
+      if (!parsed.ok) return jsonText({ error: 'invalid_params', message: parsed.message }, true)
+      if (deps.followUpSession === undefined) {
+        return jsonText({
+          error: 'dispatch_unavailable',
+          message: 'Follow-up sending is not enabled on this host',
+        }, true)
+      }
+      const { sessionId, message, mode = 'queue' } = parsed.request
+      if (deps.isSessionHidden?.(sessionId) === true) {
+        return jsonText({
+          error: 'session_forbidden',
+          message: `Cannot send messages to hidden session "${sessionId}"`,
+        }, true)
+      }
+      const snap = await deps.getSnapshot()
+      const matched = snap.items.find(item => item.sessionId === sessionId)
+      const existingTask = snap.tasks?.find(task => task.sessionId === sessionId)
+      const dispatchedByAssistant = deps.isDispatchedByAssistant !== undefined
+        ? deps.isDispatchedByAssistant(sessionId)
+        : (existingTask !== undefined && existingTask.origin !== 'external')
+      if (matched === undefined && !dispatchedByAssistant) {
+        return jsonText({ error: 'session_not_found', message: `Session "${sessionId}" not found` }, true)
+      }
+      if (matched?.archived === true) {
+        return jsonText({ error: 'session_archived', message: `Session "${sessionId}" is archived` }, true)
+      }
+      if (matched?.kind === 'delegated-child') {
+        return jsonText({
+          error: 'session_forbidden',
+          message: `Cannot send messages to delegated child session "${sessionId}"`,
+        }, true)
+      }
+      if (matched?.openable === false) {
+        return jsonText({
+          error: 'session_not_openable',
+          message: `Session "${sessionId}" is not backed by an interactive DSH conversation`,
+        }, true)
+      }
+
+      const alreadyApproved = dispatchedByAssistant || deps.isSessionSendApproved?.(sessionId) === true
+      let approvalState: 'not_required' | 'allow_once' | 'allow_always' = 'not_required'
+      let approvalPersisted: boolean | undefined
+
+      if (!alreadyApproved) {
+        if (deps.requestSendApproval === undefined) {
+          return jsonText({
+            error: 'approval_unavailable',
+            message: 'User approval gate is unavailable for non-dispatched sessions',
+          }, true)
+        }
+        const sessionTitle = matched?.title || existingTask?.title || sessionId
+        const workspaceTitle = matched?.workspaceTitle ?? existingTask?.workspaceTitle
+        const source = matched?.source ?? existingTask?.channel ?? 'acp'
+        const outcome = await deps.requestSendApproval({
+          sessionId,
+          sessionTitle,
+          ...(workspaceTitle === undefined ? {} : { workspaceTitle }),
+          source,
+          mode,
+          message,
+        }, signal)
+        if (outcome === 'reject') {
+          return jsonText({
+            error: 'approval_denied',
+            message: 'User denied sending a message to this session',
+          }, true)
+        }
+        if (outcome === 'timeout') {
+          return jsonText({
+            error: 'approval_timeout',
+            message: 'Timed out waiting for user approval to message this session',
+          }, true)
+        }
+        if (outcome === 'cancelled') {
+          return jsonText({
+            error: 'approval_cancelled',
+            message: 'Approval request was cancelled before a decision was made',
+          }, true)
+        }
+        // Re-check session visibility, existence, and eligibility BEFORE persisting any permanent approval.
+        if (deps.isSessionHidden?.(sessionId) === true) {
+          return jsonText({
+            error: 'session_forbidden',
+            message: `Cannot send messages to hidden session "${sessionId}"`,
+          }, true)
+        }
+        const refreshed = await deps.getSnapshot()
+        const refreshedItem = refreshed.items.find(item => item.sessionId === sessionId)
+        if (refreshedItem === undefined) {
+          return jsonText({ error: 'session_not_found', message: `Session "${sessionId}" no longer exists` }, true)
+        }
+        if (refreshedItem.archived === true) {
+          return jsonText({ error: 'session_archived', message: `Session "${sessionId}" was archived` }, true)
+        }
+        if (refreshedItem.kind === 'delegated-child') {
+          return jsonText({
+            error: 'session_forbidden',
+            message: `Cannot send messages to delegated child session "${sessionId}"`,
+          }, true)
+        }
+        if (refreshedItem.openable === false) {
+          return jsonText({
+            error: 'session_not_openable',
+            message: `Session "${sessionId}" is not backed by an interactive DSH conversation`,
+          }, true)
+        }
+        approvalState = outcome
+        if (outcome === 'allow_always') {
+          const saved = deps.approveSessionSend?.(sessionId)
+          approvalPersisted = saved?.ok === true
+        }
+      }
+
+      const result = await deps.followUpSession({
+        sessionId,
+        message,
+        mode,
+        origin: dispatchedByAssistant ? 'dispatch' : 'external',
+        ...(matched?.title ?? existingTask?.title ? { sessionTitle: matched?.title ?? existingTask?.title } : {}),
+        ...(matched?.workspaceId ?? existingTask?.workspaceId ? { workspaceId: matched?.workspaceId ?? existingTask?.workspaceId } : {}),
+        ...(matched?.workspaceTitle ?? existingTask?.workspaceTitle ? { workspaceTitle: matched?.workspaceTitle ?? existingTask?.workspaceTitle } : {}),
+        ...(matched?.cwd ?? existingTask?.cwd ? { cwd: matched?.cwd ?? existingTask?.cwd } : {}),
+        ...(matched?.source ?? existingTask?.channel ? { channel: matched?.source ?? existingTask?.channel } : {}),
+        ...(existingTask?.agentId ? { agentId: existingTask.agentId } : {}),
+      })
+      if (!result.ok) return jsonText({ error: result.error, message: result.message }, true)
+      return jsonText({
+        ok: true,
+        sessionId,
+        continued: true,
+        origin: dispatchedByAssistant ? 'dispatch' : 'external',
+        approval: approvalState,
+        ...(approvalPersisted === undefined ? {} : { approvalPersisted }),
+        task: result.task,
+      })
     }
 
     case 'assistant_dismiss_notification': {

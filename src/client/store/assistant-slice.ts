@@ -3,6 +3,7 @@
  * stays within its line budget (same pattern as `AdvisorService`).
  */
 import type { AcpEvent } from '../../protocol.ts'
+import type { AssistantSendApprovalDecision } from '../../protocol/assistant-send.ts'
 import type {
   AssistantAttachmentInput,
   AssistantDispatchRequest,
@@ -225,6 +226,24 @@ export class AssistantSlice {
       return { ok: true, task: result.task }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  async decideSendApproval(
+    approvalId: string,
+    decision: AssistantSendApprovalDecision,
+  ): Promise<{ ok: true } | { ok: false; message: string }> {
+    try {
+      await this.host.call('assistant/send-approval-decide', { approvalId, decision })
+      if (!this.disposed) {
+        this.host.mutate({ assistantError: undefined })
+        void this.refresh()
+      }
+      return { ok: true }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!this.disposed) void this.refresh()
+      return { ok: false, message }
     }
   }
 }

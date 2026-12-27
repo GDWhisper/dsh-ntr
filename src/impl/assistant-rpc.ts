@@ -8,6 +8,10 @@
  */
 import type { RpcResult } from '../protocol.ts'
 import {
+  validateAssistantSendApprovalDecision,
+  type AssistantSendApprovalDecision,
+} from '../protocol/assistant-send.ts'
+import {
   validateAssistantAttachments,
   validateAssistantDispatchRequest,
   validateAssistantSettingsPatch,
@@ -43,6 +47,10 @@ export interface AssistantRpcSurface {
   dismiss(sessionId: string, cursorAt: number): { ok: true } | AssistantPersistError
   dismissMany(entries: readonly AssistantDismissCursor[]): { ok: true } | AssistantPersistError
   dispatch?(request: AssistantDispatchRequest): Promise<AssistantRpcServiceResult<{ task: AssistantTaskView }>>
+  decideSendApproval?(
+    approvalId: string,
+    decision: AssistantSendApprovalDecision,
+  ): { ok: true } | { ok: false; error: string; message: string }
   /** Optional listener invoked after state-mutating calls so SSE broadcasts refresh. */
   onChanged?(): void
 }
@@ -178,6 +186,18 @@ export async function dispatchAssistantRpc(
       if (!res.ok) return fail(res.error, res.message)
       notifyChanged(surface)
       return ok({ task: res.task })
+    }
+
+    case 'assistant/send-approval-decide': {
+      if (surface.decideSendApproval === undefined) {
+        return fail('assistant_unavailable', 'Send approval handling is not enabled on this host')
+      }
+      const parsed = validateAssistantSendApprovalDecision(params)
+      if (!parsed.ok) return fail('invalid_params', parsed.message)
+      const res = surface.decideSendApproval(parsed.approvalId, parsed.decision)
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({})
     }
 
     default:

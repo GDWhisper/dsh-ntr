@@ -32,6 +32,7 @@ import {
   type AssistantSettingsPatch,
   type AssistantTerminalRecord,
 } from '../protocol/assistant.ts'
+import { ASSISTANT_APPROVED_SESSIONS_MAX } from '../protocol/assistant-send.ts'
 import { defaultAgentWorkspace, pluginStateDir } from './state-paths.ts'
 
 /** Persisted hidden ACP session binding for the personal assistant. */
@@ -55,6 +56,8 @@ export interface StoredAssistantState {
   settings: AssistantSettings
   terminals: Record<string, AssistantTerminalRecord>
   dismissals: Record<string, AssistantDismissCursor>
+  /** Session ids permanently approved for `assistant_send_to_session` (`sessionId -> approvedAt`). */
+  approvedSessions: Record<string, number>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -153,7 +156,17 @@ type StateReadResult =
   | { kind: 'unwritable'; reason: string; state: StoredAssistantState }
 
 function emptyAssistantState(): StoredAssistantState {
-  return { settings: { ...DEFAULT_ASSISTANT_SETTINGS }, terminals: {}, dismissals: {} }
+  return { settings: { ...DEFAULT_ASSISTANT_SETTINGS }, terminals: {}, dismissals: {}, approvedSessions: {} }
+}
+
+function parseApprovedSessions(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (!isRecord(raw)) return out
+  for (const [sessionId, value] of Object.entries(raw)) {
+    if (!nonEmptyString(sessionId) || !isFiniteNonNeg(value)) continue
+    out[sessionId] = value
+  }
+  return pruneMapByTime(out, ASSISTANT_APPROVED_SESSIONS_MAX, ts => ts)
 }
 
 function parseTerminals(raw: unknown): Record<string, AssistantTerminalRecord> {
@@ -338,6 +351,7 @@ export class AssistantStateStore {
         settings: normalizeAssistantSettings(parsed.settings),
         terminals,
         dismissals: parseDismissals(parsed.dismissals, terminals),
+        approvedSessions: parseApprovedSessions(parsed.approvedSessions),
       },
     }
   }
@@ -348,11 +362,13 @@ export class AssistantStateStore {
 
   private write(state: StoredAssistantState): { ok: true } | AssistantPersistError {
     const terminals = pruneMapByTime(state.terminals, ASSISTANT_TERMINALS_MAX, item => item.updatedAt)
+    const approvedSessions = pruneMapByTime(state.approvedSessions, ASSISTANT_APPROVED_SESSIONS_MAX, ts => ts)
     return writeJsonAtomic(this.filePath, {
       version: ASSISTANT_STATE_VERSION,
       settings: state.settings,
       terminals,
       dismissals: pruneDismissals(state.dismissals, terminals, ASSISTANT_DISMISSALS_MAX),
+      ...(Object.keys(approvedSessions).length === 0 ? {} : { approvedSessions }),
     })
   }
 
@@ -421,5 +437,21 @@ export class AssistantStateStore {
     }
     if (!changed) return { ok: true }
     return this.write({ ...current, dismissals })
+  }
+
+  isSessionSendApproved(sessionId: string): boolean {
+    if (!nonEmptyString(sessionId)) return false
+    return Object.prototype.hasOwnProperty.call(this.load().approvedSessions, sessionId)
+  }
+
+  approveSessionSend(sessionId: string, approvedAt: number = Date.now()): { ok: true } | AssistantPersistError {
+    if (!nonEmptyString(sessionId) || !isFiniteNonNeg(approvedAt)) return { ok: true }
+    const loaded = this.readForUpdate()
+    if (loaded.kind === 'unwritable') return { ok: false, error: 'persist_failed', message: loaded.reason }
+    const current = loaded.state
+    return this.write({
+      ...current,
+      approvedSessions: { ...current.approvedSessions, [sessionId]: approvedAt },
+    })
   }
 }

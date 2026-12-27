@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { createAssistantHost } from '../src/assistant-host.ts'
 import type { BridgeManager } from '../src/bridge.ts'
+import { prepareRootInteropMcp } from '../src/bridge/mcp.ts'
 import { EventHub, dispatchRpc } from '../src/impl.ts'
 import type { AssistantSnapshot } from '../src/protocol/assistant.ts'
 import type { SessionView } from '../src/protocol.ts'
@@ -346,5 +347,130 @@ describe('assistant host integration', () => {
     hub.broadcast({ type: 'turn/start', sessionId: 'acp-chat-1', turnId: 't2', text: 'x' })
     vi.advanceTimersByTime(200)
     expect(seenEvents.length).toBe(seenBeforeDispose)
+  })
+
+  it('tracks send approvals in badge, keeps them when reset fails mid-turn, and clears them on assistant session release', async () => {
+    vi.useRealTimers()
+    const hub = new EventHub()
+    const promptFn = vi.fn(async () => {})
+    const ctx = {
+      get: (key: string) => {
+        if (key === 'sessions') {
+          return {
+            list: () => [{ id: 'native-ext', header: { id: 'native-ext', createdAt: 100, cwd: '/repo/a' } }],
+          }
+        }
+        if (key === 'workspaceRegistry') {
+          return {
+            archivedSessionIds: [],
+            list: () => [{ id: 'ws-a', path: '/repo/a', title: 'Repo A', sessionIds: ['native-ext'] }],
+          }
+        }
+        if (key === 'sessionController') {
+          return {
+            create: async () => ({ sessionId: 'dsh-new', agentPreset: 'acp' }),
+            prompt: promptFn,
+          }
+        }
+        return undefined
+      },
+      on: () => () => {},
+    } as unknown as Context
+
+    const manager = {
+      defOf: (id: string) => (id === 'a1' ? { id, command: 'a1-cli' } : undefined),
+      defaultAgent: () => 'a1',
+      autoDefaultAgent: () => ({ agentId: 'a1', source: 'first' }),
+      startSession: vi.fn(async (_agentId: string, cwd: string) => ({ sessionId: 'asst-1', cwd })),
+      ensureSessionLive: vi.fn(async () => {}),
+      acpSessionIdOf: () => 'wire-asst-1',
+      sessionOptions: () => ({}),
+      setConfigOption: vi.fn(async () => {}),
+      prompt: vi.fn(async () => ({ turnId: 'turn-1' })),
+      cancel: vi.fn(async () => {}),
+      closeSession: vi.fn(async () => {}),
+      sessions: () => [],
+      pendingPermissionViews: () => [],
+      pendingElicitationViews: () => [],
+      lockedAgentFor: () => undefined,
+      bindChatAgent: vi.fn(),
+    } as unknown as BridgeManager
+
+    const host = createAssistantHost({
+      ctx,
+      hub,
+      manager,
+      isHiddenByOthers: () => false,
+      coalesceMs: 10,
+    })
+
+    try {
+      expect((await host.rpcSurface.prompt('hi')).ok).toBe(true)
+      const prepared = await prepareRootInteropMcp(
+        { id: 'a1', allowChatDelegate: false },
+        { kind: 'assistant' },
+        { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } as never,
+        undefined,
+        undefined,
+        false,
+      )
+      expect(prepared.target).toBeDefined()
+
+      const mcpCallPromise = fetch(prepared.target!.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${prepared.target!.token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'assistant_send_to_session',
+            arguments: { sessionId: 'native-ext', message: 'commit please' },
+          },
+        }),
+      }).then(res => res.json() as Promise<{ result?: { isError?: boolean; content?: { text: string }[] } }>)
+
+      // Wait until the pending approval appears in snapshot.
+      let snap = await host.rpcSurface.snapshot()
+      for (let i = 0; i < 40 && (snap.assistantSendApprovals?.length ?? 0) === 0; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        snap = await host.rpcSurface.snapshot()
+      }
+      expect(snap.assistantSendApprovals).toHaveLength(1)
+      expect(snap.badge).toMatchObject({ attention: 1, tone: 'attention', count: 1 })
+
+      // Reset while turn is active fails with turn_in_flight and preserves the pending approval.
+      const resetRes = await host.rpcSurface.reset()
+      expect(resetRes.ok).toBe(false)
+      expect((await host.rpcSurface.snapshot()).assistantSendApprovals).toHaveLength(1)
+
+      // Releasing the active hidden assistant session cancels the pending approval.
+      hub.broadcast({
+        type: 'session/released',
+        sessionId: 'asst-1',
+        reason: 'idle',
+        session: {
+          sessionId: 'asst-1',
+          agentId: 'a1',
+          acpSessionId: 'wire-asst-1',
+          cwd: '/repo/a',
+          running: false,
+          closed: false,
+          seq: 1,
+        },
+      })
+      const mcpResult = await mcpCallPromise
+      expect(mcpResult.result?.isError).toBe(true)
+      expect(JSON.parse(mcpResult.result!.content![0]!.text).error).toBe('approval_cancelled')
+      expect(promptFn).not.toHaveBeenCalled()
+      const afterSnap = await host.rpcSurface.snapshot()
+      expect(afterSnap.assistantSendApprovals).toBeUndefined()
+      expect(afterSnap.badge.attention).toBe(0)
+    } finally {
+      host.dispose()
+    }
   })
 })

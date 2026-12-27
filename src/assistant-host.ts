@@ -27,6 +27,7 @@ import {
 import { AssistantNativePort } from './bridge/assistant-native-port.ts'
 import { createAssistantMcpRuntime, type AssistantMcpSessionObservationLike } from './bridge/assistant-mcp.ts'
 import { executeAssistantTool, type AssistantToolDeps } from './bridge/assistant-tools.ts'
+import { AssistantSendApprovalLedger } from './bridge/assistant-send-approval.ts'
 import { AssistantTaskTracker, type HostSessionControllerLike } from './bridge/assistant-tasks.ts'
 import type { EventHub } from './impl.ts'
 import type { AssistantRpcSurface } from './impl/assistant-rpc.ts'
@@ -186,7 +187,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const nativeRunner = new AssistantNativeRunner({
     getLlm: () => ctx.get('llm') as AssistantLlmLike | undefined,
     getAttachments: () => ctx.get('attachments') as AssistantAttachmentsStoreLike | undefined,
-    executeTool: (name, args) => executeAssistantTool(toolDeps, name, args),
+    executeTool: (name, args, signal) => executeAssistantTool(toolDeps, name, args, signal),
   })
 
   const nativePort = new AssistantNativePort({
@@ -352,7 +353,10 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         if (assistant.hidesSession(event.sessionId)) {
           // Only revoke when the active bound/live assistant session parks —
           // delayed teardown of a retired orphan must not kill a new session's token.
-          if (event.sessionId === assistant.getAssistantSessionId()) assistantMcp.revokeAll()
+          if (event.sessionId === assistant.getAssistantSessionId()) {
+            assistantMcp.revokeAll()
+            sendApprovals.cancelAll()
+          }
           assistant.noteReleased(event.sessionId)
         } else {
           const publicId = resolvePublicId(event.sessionId, event.session.dshSessionId)
@@ -363,7 +367,10 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       }
       case 'session/closed': {
         if (assistant.hidesSession(event.sessionId)) {
-          if (event.sessionId === assistant.getAssistantSessionId()) assistantMcp.revokeAll()
+          if (event.sessionId === assistant.getAssistantSessionId()) {
+            assistantMcp.revokeAll()
+            sendApprovals.cancelAll()
+          }
           assistant.noteClosed(event.sessionId)
         } else {
           const publicId = resolvePublicId(event.sessionId, event.dshSessionId)
@@ -491,13 +498,19 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     }
   })
 
+  const sendApprovals = new AssistantSendApprovalLedger({
+    onChanged: scheduleBroadcast,
+  })
+
   const buildSnapshot = async (): Promise<AssistantSnapshot> => {
     const snap = await aggregator.buildSnapshot()
     const assistantPermissions = manager.pendingPermissionViews().filter(view => assistant.hidesSession(view.sessionId))
     const assistantElicitations = manager.pendingElicitationViews().filter(view => assistant.hidesSession(view.sessionId))
-    // Include asks and elicitations from the assistant's own hidden session so
+    const assistantSendApprovals = sendApprovals.list()
+    // Include asks, elicitations, and send approvals from the assistant so
     // the sidebar badge matches the inbox and never silently hides a stalled turn.
-    const assistantAskCount = assistantPermissions.length + assistantElicitations.length
+    const assistantAskCount =
+      assistantPermissions.length + assistantElicitations.length + assistantSendApprovals.length
     const attention = snap.badge.attention + assistantAskCount
     const badge = assistantAskCount > 0
       ? {
@@ -513,6 +526,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       messages: assistant.getMessages(),
       assistantPermissions,
       assistantElicitations,
+      ...(assistantSendApprovals.length === 0 ? {} : { assistantSendApprovals }),
       workspaces: readWorkspaces(),
       tasks: taskTracker.list(),
     }
@@ -529,6 +543,11 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       return query.observeSession(sessionId)
     },
     dispatchTask: req => taskTracker.dispatch(req),
+    followUpSession: req => taskTracker.followUp(req),
+    isDispatchedByAssistant: sessionId => taskTracker.isDispatchedByAssistant(sessionId),
+    isSessionSendApproved: sessionId => stateStore.isSessionSendApproved(sessionId),
+    approveSessionSend: sessionId => stateStore.approveSessionSend(sessionId),
+    requestSendApproval: (input, signal) => sendApprovals.request(input, signal),
     dismissNotification: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
     onChanged: scheduleBroadcast,
   }
@@ -543,15 +562,22 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       return saved
     },
     prompt: (text, attachments) => assistant.sendPrompt(text, attachments),
-    cancel: () => assistant.cancel(),
+    cancel: () => {
+      sendApprovals.cancelAll()
+      return assistant.cancel()
+    },
     reset: async () => {
       const res = await assistant.reset()
-      if (res.ok) assistantMcp.revokeAll()
+      if (res.ok) {
+        sendApprovals.cancelAll()
+        assistantMcp.revokeAll()
+      }
       return res
     },
     dismiss: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
     dismissMany: entries => stateStore.dismissMany(entries),
     dispatch: req => taskTracker.dispatch(req),
+    decideSendApproval: (approvalId, decision) => sendApprovals.decide(approvalId, decision),
     onChanged: scheduleBroadcast,
   }
 
@@ -573,6 +599,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         pendingStreamBroadcast = undefined
       }
       unsubHub()
+      sendApprovals.dispose()
       nativePort.cancel()
       assistantMcp.dispose()
       taskTracker.dispose()

@@ -366,6 +366,7 @@ describe('assistant durable stores', () => {
       settings: DEFAULT_ASSISTANT_SETTINGS,
       terminals: {},
       dismissals: {},
+      approvedSessions: {},
     })
 
     const saved = store.updateSettings({ floatingOrbEnabled: true, overrideAgentId: 'a1', overrideModel: 'm1' })

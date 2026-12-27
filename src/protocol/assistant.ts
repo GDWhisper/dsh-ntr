@@ -7,6 +7,7 @@
  * no Node APIs, no browser globals, no ACP SDK runtime values.
  */
 
+import type { AssistantSendApprovalView } from './assistant-send.ts'
 import type { PendingElicitationView } from './elicitation.ts'
 import type { PermissionAskKind, PermissionOptionView, PermissionQuestionView } from './events.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
@@ -259,6 +260,8 @@ export interface AssistantTaskView {
   provider?: string
   model?: string
   task: string
+  /** `'dispatch'` (or omitted for legacy rows) = created by the assistant; `'external'` = existing session adopted after user approval. */
+  origin?: 'dispatch' | 'external'
   status: AssistantTaskStatus
   summary?: string
   createdAt: number
@@ -407,6 +410,8 @@ export interface AssistantSnapshot {
   assistantPermissions?: AssistantPendingAskView[]
   /** Pending form elicitations belonging to the assistant's own hidden ACP session (kept off regular docks). */
   assistantElicitations?: PendingElicitationView[]
+  /** Pending user approvals for assistant messages targeting non-dispatched sessions. */
+  assistantSendApprovals?: AssistantSendApprovalView[]
   /** Host workspaces available for default dispatch configuration. */
   workspaces?: AssistantWorkspaceOption[]
   /** Recent project-scoped tasks dispatched into visible DSH conversations. */

@@ -11,6 +11,7 @@
  */
 import { useState } from 'react'
 import { ensureAcpStyle } from './acp-ui.tsx'
+import { AssistantSendApprovalCard } from './assistant-send-approval-card.tsx'
 import { ElicitationAskCard } from './elicitation-dock.tsx'
 import { useDeadlineClock } from './pending-dock.tsx'
 import { PermissionAskCard } from './permission-dock.tsx'
@@ -122,6 +123,7 @@ export interface AssistantActivitySummary {
 export interface AssistantRelayAskScope {
   assistantPermissions: PendingPermission[]
   assistantElicitations: NonNullable<AssistantSnapshot['assistantElicitations']>
+  assistantSendApprovals: NonNullable<AssistantSnapshot['assistantSendApprovals']>
   sessionPermissions: UiState['permissions']
   sessionElicitations: UiState['elicitations']
   nativeAttention: AssistantSessionItem[]
@@ -140,6 +142,7 @@ export function collectAssistantRelayAsks(
 ): AssistantRelayAskScope {
   const assistantPermissions = (snapshot?.assistantPermissions ?? []).map(pendingPermissionFrom)
   const assistantElicitations = snapshot?.assistantElicitations ?? []
+  const assistantSendApprovals = snapshot?.assistantSendApprovals ?? []
   const tracked = (snapshot?.items ?? []).filter(item => item.assistantTracked === true && !item.archived)
   const trackedRequestIds = new Set<string>()
   for (const item of tracked) {
@@ -154,12 +157,14 @@ export function collectAssistantRelayAsks(
   return {
     assistantPermissions,
     assistantElicitations,
+    assistantSendApprovals,
     sessionPermissions,
     sessionElicitations,
     nativeAttention,
     total:
       assistantPermissions.length
       + assistantElicitations.length
+      + assistantSendApprovals.length
       + sessionPermissions.length
       + sessionElicitations.length
       + nativeAttention.length,
@@ -251,6 +256,7 @@ export function AssistantRelayAsks({
   const relay = collectAssistantRelayAsks(ui, snapshot)
   const assistantAsks: PendingPermission[] = relay.assistantPermissions
   const assistantElicitations = relay.assistantElicitations
+  const assistantSendApprovals = relay.assistantSendApprovals
   const acpPermissions = relay.sessionPermissions
   const acpElicitations = relay.sessionElicitations
   const nativeAttention = relay.nativeAttention
@@ -259,6 +265,7 @@ export function AssistantRelayAsks({
   const hasDeadline =
     assistantAsks.some(ask => ask.deadlineAt !== undefined)
     || assistantElicitations.some(ask => ask.deadlineAt !== undefined)
+    || assistantSendApprovals.length > 0
     || acpPermissions.some(ask => ask.deadlineAt !== undefined)
     || acpElicitations.some(ask => ask.deadlineAt !== undefined)
   const now = useDeadlineClock(hasDeadline)
@@ -292,6 +299,16 @@ export function AssistantRelayAsks({
           </div>
           <ElicitationAskCard acp={acp} elicitation={ask} now={now} />
         </div>
+      ))}
+
+      {assistantSendApprovals.map(approval => (
+        <AssistantSendApprovalCard
+          key={approval.approvalId}
+          acp={acp}
+          approval={approval}
+          now={now}
+          onOpenSession={onOpenSession}
+        />
       ))}
 
       {acpPermissions.map(ask => {

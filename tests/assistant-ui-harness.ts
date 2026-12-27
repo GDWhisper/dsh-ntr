@@ -44,6 +44,7 @@ export function makeFakeStore(uiOverrides: Partial<UiState>, assistantOverrides?
       dismiss: vi.fn(async () => {}),
       clearResults: vi.fn(async () => {}),
       updateSettings: vi.fn(async () => true),
+      decideSendApproval: vi.fn(async () => ({ ok: true as const })),
     },
   }
   return { acp: acp as unknown as AcpStore, ui, mocks: acp }

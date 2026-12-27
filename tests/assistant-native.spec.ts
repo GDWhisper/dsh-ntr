@@ -231,7 +231,7 @@ describe('AssistantNativeRunner', () => {
     if (!result.ok) return
     expect(result.text).toBe('Found ws-1.')
     expect(deltas.join('')).toBe('Found ws-1.')
-    expect(executeTool).toHaveBeenCalledWith('assistant_list_workspaces', {})
+    expect(executeTool).toHaveBeenCalledWith('assistant_list_workspaces', {}, expect.any(AbortSignal))
     // Foreign replayState from anthropic must be stripped when calling openai.
     const firstReqMessages = seenRequests[0].messages as Array<{ role: string; source?: { replayState?: unknown } }>
     expect(firstReqMessages[1].source?.replayState).toBeUndefined()
