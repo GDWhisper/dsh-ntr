@@ -64,6 +64,9 @@ export interface AssistantTaskTrackerDeps {
   getDefaultAgentId: () => string | undefined
   hasAgent: (agentId: string) => boolean
   bindChatAgent: (dshSessionId: string, agentId: string) => void
+  /** Best-effort cleanup for a blank DSH session if setup fails before the task row is registered. */
+  archiveSession?: (dshSessionId: string) => Promise<void> | void
+  onWarning?: (message: string) => void
   onTaskSettled?: (task: AssistantTaskView) => void
   onChanged?: () => void
   now?: () => number
@@ -114,9 +117,12 @@ export class AssistantTaskTracker {
   private corrupt = false
   private disposed = false
 
+  private readonly onWarning: (message: string) => void
+
   constructor(private readonly deps: AssistantTaskTrackerDeps) {
     this.filePath = deps.filePath ?? join(pluginStateDir(), ASSISTANT_TASKS_FILE)
     this.now = deps.now ?? (() => Date.now())
+    this.onWarning = deps.onWarning ?? (message => { console.warn(message) })
     this.loadFromDisk()
   }
 
@@ -126,6 +132,7 @@ export class AssistantTaskTracker {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<StoredAssistantTasksFile>
       if (parsed.version !== ASSISTANT_TASKS_VERSION || !Array.isArray(parsed.tasks)) {
         this.corrupt = true
+        this.onWarning(`dsh-ntr assistant-tasks: unsupported file version or shape; persistence is paused (${this.filePath})`)
         return
       }
       let reconciled = false
@@ -145,8 +152,10 @@ export class AssistantTaskTracker {
         this.sessionToTask.set(item.sessionId, item)
       }
       if (reconciled) this.persist()
-    } catch {
+    } catch (err) {
       this.corrupt = true
+      const message = err instanceof Error ? err.message : String(err)
+      this.onWarning(`dsh-ntr assistant-tasks: corrupt file (${message}); persistence is paused (${this.filePath})`)
     }
   }
 
@@ -234,10 +243,11 @@ export class AssistantTaskTracker {
         workspaceId: workspace.id,
         agentPreset: 'acp',
       })
+      createdSessionId = created.sessionId
       if (this.disposed || abortController.signal.aborted) {
+        await this.cleanupOrphanSession(createdSessionId)
         return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown' }
       }
-      createdSessionId = created.sessionId
       const title = req.title?.trim() || defaultTaskTitle(req.task)
       if (typeof controller.rename === 'function') {
         try {
@@ -245,6 +255,7 @@ export class AssistantTaskTracker {
         } catch { /* title assignment is best-effort */ }
       }
       if (this.disposed || abortController.signal.aborted) {
+        await this.cleanupOrphanSession(createdSessionId)
         return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown' }
       }
       this.deps.bindChatAgent(createdSessionId, agentId)
@@ -291,6 +302,8 @@ export class AssistantTaskTracker {
         const existing = this.sessionToTask.get(createdSessionId)
         if (existing !== undefined && existing.status === 'running') {
           this.settleTask(existing, 'failed', message)
+        } else if (existing === undefined) {
+          await this.cleanupOrphanSession(createdSessionId)
         }
       }
       return { ok: false, error: 'provider_error', message }
@@ -298,6 +311,13 @@ export class AssistantTaskTracker {
       this.abortControllers.delete(tempKey)
       if (countedStarting) this.startingCount = Math.max(0, this.startingCount - 1)
     }
+  }
+
+  private async cleanupOrphanSession(sessionId: string): Promise<void> {
+    if (typeof this.deps.archiveSession !== 'function') return
+    try {
+      await this.deps.archiveSession(sessionId)
+    } catch { /* best-effort orphan session cleanup */ }
   }
 
   private evictOldTasks(): void {

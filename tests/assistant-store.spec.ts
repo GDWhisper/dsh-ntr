@@ -272,4 +272,27 @@ describe('assistant durable stores', () => {
     const raw = JSON.parse(readFileSync(file, 'utf-8')) as { version: number }
     expect(raw.version).toBe(1)
   })
+
+  it('emits a deduplicated warning when assistant-state.json is corrupt or unsupported', () => {
+    const warnings: string[] = []
+    const file = join(dir, 'corrupt-state.json')
+    writeFileSync(file, '{not-json', 'utf-8')
+    const store = new AssistantStateStore(file, msg => { warnings.push(msg) })
+    store.load()
+    store.load()
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('corrupt')
+
+    writeFileSync(file, JSON.stringify({ version: 99, settings: DEFAULT_ASSISTANT_SETTINGS, terminals: {}, dismissals: {} }), 'utf-8')
+    store.load()
+    expect(warnings).toHaveLength(2)
+    expect(warnings[1]).toContain('unsupported')
+
+    // Valid load resets the deduplication latch so a subsequent corruption warns again.
+    writeFileSync(file, JSON.stringify({ version: 1, settings: DEFAULT_ASSISTANT_SETTINGS, terminals: {}, dismissals: {} }), 'utf-8')
+    store.load()
+    writeFileSync(file, JSON.stringify({ version: 99, settings: DEFAULT_ASSISTANT_SETTINGS, terminals: {}, dismissals: {} }), 'utf-8')
+    store.load()
+    expect(warnings).toHaveLength(3)
+  })
 })

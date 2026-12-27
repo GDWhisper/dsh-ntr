@@ -640,7 +640,10 @@ export function apply(ctx: Context, config?: unknown): void {
     setSession: (dshSessionId, enabled, route, reasoningEffort) => advisor.setSession(dshSessionId, enabled, route, reasoningEffort),
     stopReview: dshSessionId => advisor.stopReview(dshSessionId),
     settleAdvice: (dshSessionId, reviewId, accept) => advisor.settleAdvice(dshSessionId, reviewId, accept),
-    invalidateAgent: agentId => advisor.invalidateAgent(agentId),
+    invalidateAgent: agentId => {
+      advisor.invalidateAgent(agentId)
+      if (manager.defOf(agentId) === undefined) assistantHost.invalidateAgent(agentId)
+    },
   }
   const assistantHost = createAssistantHost({
     ctx,

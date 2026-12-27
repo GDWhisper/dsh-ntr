@@ -321,4 +321,39 @@ describe('AssistantService', () => {
     expect(svc.getMessages()).toHaveLength(2)
     expect(svc.getMessages()[0]).toMatchObject({ role: 'user', text: 'hello a2' })
   })
+
+  it('invalidates only the deleted agent binding, aborts mid-override sends on invalidation, and records cancelled task notices', async () => {
+    let releaseOverride!: () => void
+    const prompt = vi.fn(async () => ({ turnId: 't-1' }))
+    const { port } = createFakePort({
+      setConfigOption: vi.fn(async () => {
+        await new Promise<void>(resolve => { releaseOverride = resolve })
+      }),
+      prompt,
+    })
+    const svc = new AssistantService({
+      port,
+      bindingStore: store,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      now: () => 5000,
+    })
+    settings = { ...settings, overrideAgentId: 'a1', overrideModel: 'm2' }
+    const inflight = svc.sendPrompt('hello')
+    await vi.waitFor(() => { expect(releaseOverride).toBeTypeOf('function') })
+    expect(svc.invalidateAgent('other-agent')).toBe(false)
+    expect(store.get()).toBeDefined()
+    expect(svc.invalidateAgent('a1')).toBe(true)
+    expect(store.get()).toBeUndefined()
+    releaseOverride()
+    expect(await inflight).toMatchObject({ ok: false, error: 'cancelled' })
+    expect(prompt).not.toHaveBeenCalled()
+
+    svc.noteTaskNotice('Task aborted by host restart', 'cancelled')
+    expect(svc.getMessages().at(-1)).toMatchObject({
+      role: 'assistant',
+      status: 'cancelled',
+      text: 'Task aborted by host restart',
+    })
+  })
 })

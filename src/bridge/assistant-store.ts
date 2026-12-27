@@ -251,27 +251,48 @@ export class AssistantBindingStore {
 
 /** File-backed store for `assistant-state.json` (settings, terminal ledger, dismissals). */
 export class AssistantStateStore {
-  constructor(private readonly filePath: string = join(pluginStateDir(), ASSISTANT_STATE_FILE)) {}
+  private lastWarnedReason: string | undefined
+
+  constructor(
+    private readonly filePath: string = join(pluginStateDir(), ASSISTANT_STATE_FILE),
+    private readonly onWarning: (message: string) => void = message => { console.warn(message) },
+  ) {}
+
+  private warnOnce(reason: string): void {
+    if (this.lastWarnedReason === reason) return
+    this.lastWarnedReason = reason
+    this.onWarning(`dsh-ntr assistant-state: ${reason}; persistence is paused until repaired (${this.filePath})`)
+  }
 
   private readForUpdate(): StateReadResult {
     let raw: string
     try {
       raw = readFileSync(this.filePath, 'utf-8')
     } catch (err) {
-      if (errnoCode(err) === 'ENOENT') return { kind: 'missing', state: emptyAssistantState() }
+      if (errnoCode(err) === 'ENOENT') {
+        this.lastWarnedReason = undefined
+        return { kind: 'missing', state: emptyAssistantState() }
+      }
       const message = err instanceof Error ? err.message : String(err)
-      return { kind: 'unwritable', reason: `unable to read state file: ${message}`, state: emptyAssistantState() }
+      const reason = `unable to read state file: ${message}`
+      this.warnOnce(reason)
+      return { kind: 'unwritable', reason, state: emptyAssistantState() }
     }
     let parsed: unknown
     try {
       parsed = JSON.parse(raw) as unknown
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      return { kind: 'unwritable', reason: `state file is corrupt: ${message}`, state: emptyAssistantState() }
+      const reason = `state file is corrupt: ${message}`
+      this.warnOnce(reason)
+      return { kind: 'unwritable', reason, state: emptyAssistantState() }
     }
     if (!isRecord(parsed) || parsed.version !== ASSISTANT_STATE_VERSION) {
-      return { kind: 'unwritable', reason: 'state file version is unsupported', state: emptyAssistantState() }
+      const reason = 'state file version is unsupported'
+      this.warnOnce(reason)
+      return { kind: 'unwritable', reason, state: emptyAssistantState() }
     }
+    this.lastWarnedReason = undefined
     const terminals = parseTerminals(parsed.terminals)
     return {
       kind: 'ok',

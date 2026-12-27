@@ -181,7 +181,7 @@ export class AssistantService {
   }
 
   /** Record a concise completion/failure notice from a dispatched project task. */
-  noteTaskNotice(text: string, status: 'done' | 'error' = 'done'): void {
+  noteTaskNotice(text: string, status: 'done' | 'error' | 'cancelled' = 'done'): void {
     const trimmed = text.trim()
     if (trimmed === '') return
     const msgSeq = ++this.messageSeq
@@ -200,6 +200,19 @@ export class AssistantService {
     if (persisted === undefined || persisted.agentId !== agentId || persisted.acpSessionId !== acpSessionId) {
       return false
     }
+    return this.invalidateBinding(persisted)
+  }
+
+  /** Drop persisted binding when its owning agent definition is deleted. */
+  invalidateAgent(agentId: string): boolean {
+    const persisted = this.deps.bindingStore.get()
+    if (persisted === undefined || persisted.agentId !== agentId) {
+      return false
+    }
+    return this.invalidateBinding(persisted)
+  }
+
+  private invalidateBinding(persisted: StoredAssistantBinding): boolean {
     this.lifecycleEpoch++
     if (this.liveSessionId === persisted.sessionId) this.liveSessionId = undefined
     if (this.activeTurnSessionId === persisted.sessionId) {
@@ -393,7 +406,7 @@ export class AssistantService {
       const route = resolved.route
       activeFp = route.fingerprint
       const ensured = await this.ensureSession(route, startLifecycle, prepEpoch)
-      if (this.prepareEpoch !== prepEpoch) {
+      if (this.prepareEpoch !== prepEpoch || this.lifecycleEpoch !== startLifecycle) {
         return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
       }
       if (!ensured.ok) {
@@ -402,7 +415,7 @@ export class AssistantService {
         return ensured
       }
       const applied = await this.applyExplicitOverrides(ensured.sessionId, route)
-      if (this.prepareEpoch !== prepEpoch) {
+      if (this.prepareEpoch !== prepEpoch || this.lifecycleEpoch !== startLifecycle) {
         return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
       }
       if (!applied.ok) {

@@ -415,7 +415,7 @@ export class SessionAdminService {
       )
     }
     if (ownership.detail === 'advisor_binding') {
-      return new AcpError('session_in_use', `acp: native session "${sessionId}" is still referenced by a persisted advisor checkpoint`)
+      return new AcpError('session_in_use', `acp: native session "${sessionId}" is still referenced by a persisted advisor or personal-assistant checkpoint`)
     }
     if (ownership.detail === 'resident_advisor') {
       return new AcpError('session_in_use', `acp: native session "${sessionId}" is still held by a resident advisor session`)

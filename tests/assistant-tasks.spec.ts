@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -148,8 +148,9 @@ describe('AssistantTaskTracker', () => {
     expect(reloaded.activeCount()).toBe(0)
     expect(reloaded.list().every(t => t.status === 'aborted')).toBe(true)
 
-    // dispose() while create() is in flight prevents bindChatAgent and prompt().
+    // dispose() while create() is in flight prevents bindChatAgent/prompt() and archives the blank session.
     let releaseCreate!: () => void
+    const archivedLate: string[] = []
     const bindChatAgent = vi.fn()
     const prompt = vi.fn(async () => ({ accepted: true }))
     const disposing = new AssistantTaskTracker({
@@ -166,6 +167,7 @@ describe('AssistantTaskTracker', () => {
       getDefaultAgentId: () => 'pi',
       hasAgent: () => true,
       bindChatAgent,
+      archiveSession: id => { archivedLate.push(id) },
     })
     const inflight = disposing.dispatch({ task: 'cancelled on unload' })
     await vi.waitFor(() => { expect(releaseCreate).toBeTypeOf('function') })
@@ -174,5 +176,73 @@ describe('AssistantTaskTracker', () => {
     expect(await inflight).toMatchObject({ ok: false, error: 'dispatch_unavailable' })
     expect(bindChatAgent).not.toHaveBeenCalled()
     expect(prompt).not.toHaveBeenCalled()
+    expect(archivedLate).toEqual(['late-s'])
+  })
+
+  it('archives orphan sessions created before setup fails, retains failed prompts, and warns on corrupt or unsupported task files', async () => {
+    const archived: string[] = []
+    const bindFail = new AssistantTaskTracker({
+      filePath,
+      getSessionController: () => ({
+        create: async () => ({ sessionId: 'orphan-1' }),
+        prompt: async () => ({ accepted: true }),
+      }),
+      listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
+      getDefaultWorkspaceId: () => 'ws-1',
+      getDefaultAgentId: () => 'pi',
+      hasAgent: () => true,
+      bindChatAgent: () => { throw new Error('bind failed') },
+      archiveSession: id => { archived.push(id) },
+    })
+    expect(await bindFail.dispatch({ task: 'will fail bind' })).toMatchObject({ ok: false, error: 'provider_error', message: 'bind failed' })
+    expect(archived).toEqual(['orphan-1'])
+    expect(bindFail.list()).toHaveLength(0)
+
+    // Throwing prompt() after task registration keeps the failed row instead of archiving it.
+    const promptFail = new AssistantTaskTracker({
+      filePath: join(dir, 'prompt-fail-tasks.json'),
+      getSessionController: () => ({
+        create: async () => ({ sessionId: 'prompt-fail-1' }),
+        prompt: async () => { throw new Error('prompt boom') },
+      }),
+      listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
+      getDefaultWorkspaceId: () => 'ws-1',
+      getDefaultAgentId: () => 'pi',
+      hasAgent: () => true,
+      bindChatAgent: () => {},
+      archiveSession: id => { archived.push(id) },
+    })
+    expect(await promptFail.dispatch({ task: 'will fail prompt' })).toMatchObject({ ok: false, error: 'provider_error', message: 'prompt boom' })
+    expect(archived).toEqual(['orphan-1'])
+    expect(promptFail.list()).toMatchObject([{ sessionId: 'prompt-fail-1', status: 'failed', summary: 'prompt boom' }])
+
+    const warnings: string[] = []
+    const corruptPath = join(dir, 'corrupt-tasks.json')
+    writeFileSync(corruptPath, '{bad json', 'utf8')
+    new AssistantTaskTracker({
+      filePath: corruptPath,
+      getSessionController: () => undefined,
+      listWorkspaces: () => [],
+      getDefaultWorkspaceId: () => undefined,
+      getDefaultAgentId: () => undefined,
+      hasAgent: () => false,
+      bindChatAgent: () => {},
+      onWarning: msg => { warnings.push(msg) },
+    })
+    const unsupportedPath = join(dir, 'unsupported-tasks.json')
+    writeFileSync(unsupportedPath, JSON.stringify({ version: 99, tasks: [] }), 'utf8')
+    new AssistantTaskTracker({
+      filePath: unsupportedPath,
+      getSessionController: () => undefined,
+      listWorkspaces: () => [],
+      getDefaultWorkspaceId: () => undefined,
+      getDefaultAgentId: () => undefined,
+      hasAgent: () => false,
+      bindChatAgent: () => {},
+      onWarning: msg => { warnings.push(msg) },
+    })
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toContain('corrupt')
+    expect(warnings[1]).toContain('unsupported')
   })
 })

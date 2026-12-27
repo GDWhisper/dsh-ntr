@@ -49,6 +49,7 @@ export interface AssistantHostHandle {
   hidesSession(sessionId: string): boolean
   inspectByAcpSessionId(agentId: string, acpSessionId: string): 'owned' | 'none' | 'unverified'
   invalidateByAcpSessionId(agentId: string, acpSessionId: string): boolean
+  invalidateAgent(agentId: string): boolean
   onDomainChanged(): void
   readonly rpcSurface: AssistantRpcSurface
   dispose(): void
@@ -244,6 +245,12 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     },
     hasAgent: agentId => manager.defOf(agentId) !== undefined,
     bindChatAgent: (dshSessionId, agentId) => manager.bindChatAgent(dshSessionId, agentId),
+    archiveSession: async dshSessionId => {
+      const registry = readWorkspaceRegistry() as { archiveSession?: (id: string) => Promise<void> } | undefined
+      if (typeof registry?.archiveSession === 'function') {
+        await registry.archiveSession(dshSessionId)
+      }
+    },
     onTaskSettled: task => {
       const outcomeLabel =
         task.status === 'finished'
@@ -252,9 +259,10 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
             ? '已中止'
             : '执行失败'
       const detail = task.summary === undefined ? '' : `：${task.summary}`
+      const noticeStatus = task.status === 'failed' ? 'error' : task.status === 'aborted' ? 'cancelled' : 'done'
       assistant.noteTaskNotice(
         `项目任务「${task.title}」（${task.workspaceTitle}）${outcomeLabel}${detail}`,
-        task.status === 'failed' ? 'error' : 'done',
+        noticeStatus,
       )
       scheduleStreamBroadcast()
     },
@@ -485,6 +493,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     hidesSession: sessionId => assistant.hidesSession(sessionId),
     inspectByAcpSessionId: (agentId, acpSessionId) => bindingStore.inspectByAcpSessionId(agentId, acpSessionId),
     invalidateByAcpSessionId: (agentId, acpSessionId) => assistant.invalidateByAcpSessionId(agentId, acpSessionId),
+    invalidateAgent: agentId => assistant.invalidateAgent(agentId),
     onDomainChanged: scheduleBroadcast,
     rpcSurface,
     dispose: () => {
