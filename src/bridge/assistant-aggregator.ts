@@ -390,6 +390,20 @@ export class AssistantAggregator {
       }
     }
     const trackedSessionIds = new Set<string>()
+    const trackedTaskRun = (
+      sessionId: string,
+      running: boolean,
+      terminal: { updatedAt: number } | undefined,
+      hasPendingAsk: boolean,
+    ): boolean => {
+      const task = latestTaskBySession.get(sessionId)
+      if (task === undefined) return false
+      if (task.status === 'running') return true
+      // A settled task no longer owns a pending ask: that ask belongs to a later
+      // manual turn (which must stay out of the assistant's notification scope).
+      if (hasPendingAsk) return false
+      return !running && terminal !== undefined && terminal.updatedAt <= (task.finishedAt ?? task.updatedAt)
+    }
 
     const asksBySession = new Map<string, AggregatedAcpAskInput[]>()
     for (const ask of this.deps.listAcpPendingAsks?.() ?? []) {
@@ -448,18 +462,7 @@ export class AssistantAggregator {
       const ws = this.resolveWorkspace(publicId, acp.cwd, wsLookup)
       const archived = wsLookup.archived.has(publicId) || (acp.closed && asks.length === 0 && !acp.running && terminal === undefined)
       const unread = !archived && (status === 'attention' || (terminal !== undefined && terminal.updatedAt > dismissedAt && !acp.running))
-      const task = latestTaskBySession.get(publicId)
-      if (task !== undefined) {
-        if (task.status === 'running') {
-          trackedSessionIds.add(publicId)
-        } else if (
-          !acp.running
-          && terminal !== undefined
-          && terminal.updatedAt <= (task.finishedAt ?? task.updatedAt)
-        ) {
-          trackedSessionIds.add(publicId)
-        }
-      }
+      if (trackedTaskRun(publicId, acp.running, terminal, asks.length > 0)) trackedSessionIds.add(publicId)
       items.push({
         sessionId: publicId,
         source: 'acp',
@@ -471,6 +474,7 @@ export class AssistantAggregator {
         ...(statusDetail === undefined ? {} : { statusDetail }),
         updatedAt,
         unread,
+        ...(trackedSessionIds.has(publicId) ? { assistantTracked: true } : {}),
         canDecideInline: asks.length > 0,
         ...(asks.length === 0 ? {} : { pendingRequestIds: asks.map(a => a.requestId) }),
         openable: dshId !== undefined,
@@ -502,6 +506,7 @@ export class AssistantAggregator {
       const ws = this.resolveWorkspace(id, header.cwd, wsLookup)
       const archived = wsLookup.archived.has(id)
       const unread = !archived && (status === 'attention' || (terminal !== undefined && terminal.updatedAt > dismissedAt && !running))
+      if (trackedTaskRun(id, running, terminal, pendingCount > 0)) trackedSessionIds.add(id)
       items.push({
         sessionId: id,
         source: 'native',
@@ -513,6 +518,7 @@ export class AssistantAggregator {
         ...(statusDetail === undefined ? {} : { statusDetail }),
         updatedAt,
         unread,
+        ...(trackedSessionIds.has(id) ? { assistantTracked: true } : {}),
         // Native approvals follow host flow; assistant shows read-only status only.
         canDecideInline: false,
         openable: true,
@@ -525,7 +531,7 @@ export class AssistantAggregator {
       settings: state.settings,
       binding: this.deps.getBindingView(),
       items,
-      badge: computeAssistantBadge(items, trackedSessionIds),
+      badge: computeAssistantBadge(items),
       generatedAt,
     }
   }

@@ -207,13 +207,16 @@ describe('assistant host integration', () => {
     expect(snap.assistantElicitations?.map(e => e.requestId)).toEqual(['elicit-asst'])
     expect(snap.workspaces).toEqual([{ id: 'ws-a', title: 'Repo A', path: '/repo/a' }])
 
-    // Hidden assistant session never appears in items, yet both its permission and elicitation count in badge.
+    // Hidden assistant session never appears in items, yet its own permission and
+    // elicitation count in the badge; the ordinary chat/native asks do not.
     expect(snap.items.some(item => item.sessionId === 'asst-1')).toBe(false)
-    expect(snap.badge).toMatchObject({ attention: 4, tone: 'attention', count: 4 })
+    expect(snap.badge).toMatchObject({ attention: 2, tone: 'attention', count: 2 })
     const nativeItem = snap.items.find(item => item.sessionId === 'native-1')
     expect(nativeItem).toMatchObject({ status: 'attention', canDecideInline: false, statusDetail: 'write_file' })
+    expect(nativeItem?.assistantTracked).toBeUndefined()
     const acpItem = snap.items.find(item => item.sessionId === 'dsh-acp-1')
     expect(acpItem).toMatchObject({ status: 'attention', canDecideInline: true, pendingRequestIds: ['req-chat'] })
+    expect(acpItem?.assistantTracked).toBeUndefined()
 
     // Real host turn/end error shape (`reason.error.message`) + ACP-owned title & agent/status filtering.
     for (const fn of hostListeners.get('session/event') ?? []) {
@@ -287,6 +290,25 @@ describe('assistant host integration', () => {
       },
     ]
     hub.broadcast({ type: 'session/created', sessionId: 'acp-task-1', session: sessions[sessions.length - 1] })
+    // A pending ask inside the dispatched task's session is relayed by the
+    // assistant, so it lights the attention badge (unlike the project ask above).
+    pendingPermissions.push({
+      requestId: 'req-task',
+      sessionId: 'acp-task-1',
+      dshSessionId: 'dsh-task-1',
+      toolCall: {},
+      toolName: 'bash',
+      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+      timeoutMode: 'wait' as const,
+    })
+    const snapTaskAsk = await host.rpcSurface.snapshot()
+    expect(snapTaskAsk.badge).toMatchObject({ attention: 1, tone: 'attention', count: 1 })
+    expect(snapTaskAsk.items.find(item => item.sessionId === 'dsh-task-1')).toMatchObject({
+      status: 'attention',
+      assistantTracked: true,
+      pendingRequestIds: ['req-task'],
+    })
+    pendingPermissions.length = 0
     hub.broadcast({ type: 'turn/end', sessionId: 'acp-task-1', turnId: 't-task-1', stopReason: 'end_turn' })
     const snap4 = await host.rpcSurface.snapshot()
     expect(snap4.badge).toEqual({

@@ -182,24 +182,8 @@ describe('assistant protocol helpers', () => {
       'archived',
     ])
 
-    const tracked = new Set(['running', 'unread-done'])
+    // Ordinary sessions (attention included) never light up the assistant badge.
     expect(computeAssistantBadge(items)).toEqual({
-      attention: 1,
-      failedUnread: 0,
-      finishedUnread: 0,
-      running: 0,
-      tone: 'attention',
-      count: 1,
-    })
-    expect(computeAssistantBadge(items, tracked)).toEqual({
-      attention: 1,
-      failedUnread: 0,
-      finishedUnread: 1,
-      running: 1,
-      tone: 'attention',
-      count: 1,
-    })
-    expect(computeAssistantBadge([mk({ sessionId: 'other', status: 'finished', unread: true }), mk({ sessionId: 'other-run', status: 'running' })], tracked)).toEqual({
       attention: 0,
       failedUnread: 0,
       finishedUnread: 0,
@@ -207,7 +191,30 @@ describe('assistant protocol helpers', () => {
       tone: 'none',
       count: 0,
     })
-    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'failed', unread: true }), mk({ sessionId: 'task-2', status: 'running' })], new Set(['task-1', 'task-2']))).toEqual({
+    expect(computeAssistantBadge([mk({ sessionId: 'other', status: 'attention', unread: true }), mk({ sessionId: 'other-run', status: 'running' })])).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+
+    // Only explicitly assistantTracked items count, including their attention state.
+    const trackedItems = items.map(item =>
+      item.sessionId === 'running' || item.sessionId === 'unread-done' || item.sessionId === 'attention'
+        ? { ...item, assistantTracked: true }
+        : item,
+    )
+    expect(computeAssistantBadge(trackedItems)).toEqual({
+      attention: 1,
+      failedUnread: 0,
+      finishedUnread: 1,
+      running: 1,
+      tone: 'attention',
+      count: 1,
+    })
+    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'failed', unread: true, assistantTracked: true }), mk({ sessionId: 'task-2', status: 'running', assistantTracked: true })])).toEqual({
       attention: 0,
       failedUnread: 1,
       finishedUnread: 0,
@@ -215,7 +222,7 @@ describe('assistant protocol helpers', () => {
       tone: 'failed',
       count: 1,
     })
-    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'finished', unread: true })], new Set(['task-1']))).toEqual({
+    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'finished', unread: true, assistantTracked: true })])).toEqual({
       attention: 0,
       failedUnread: 0,
       finishedUnread: 1,
@@ -223,7 +230,7 @@ describe('assistant protocol helpers', () => {
       tone: 'finished',
       count: 1,
     })
-    expect(computeAssistantBadge([mk({ sessionId: 'task-2', status: 'running' })], new Set(['task-2']))).toEqual({
+    expect(computeAssistantBadge([mk({ sessionId: 'task-2', status: 'running', assistantTracked: true })])).toEqual({
       attention: 0,
       failedUnread: 0,
       finishedUnread: 0,
@@ -231,8 +238,26 @@ describe('assistant protocol helpers', () => {
       tone: 'running',
       count: 0,
     })
-    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'finished', unread: true, archived: true })], new Set(['task-1'])).tone).toBe('none')
+    expect(computeAssistantBadge([mk({ sessionId: 'task-1', status: 'finished', unread: true, archived: true, assistantTracked: true })]).tone).toBe('none')
     expect(computeAssistantBadge([mk({ status: 'idle' })]).tone).toBe('none')
+    // Attention counts pending requests (not sessions) so the badge matches the
+    // panel's activity count when one tracked session holds several asks.
+    expect(computeAssistantBadge([
+      mk({
+        sessionId: 'task-many',
+        status: 'attention',
+        unread: true,
+        assistantTracked: true,
+        pendingRequestIds: ['ask-1', 'ask-2'],
+      }),
+    ])).toEqual({
+      attention: 2,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'attention',
+      count: 2,
+    })
   })
 })
 

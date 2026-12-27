@@ -5,7 +5,7 @@ import { AssistantNavIcon, AssistantNavTrailing, AssistantPanel } from '../src/c
 import { AssistantSettingsTab } from '../src/client/assistant-settings-tab.tsx'
 import { type AcpStore, type UiState } from '../src/client/store.ts'
 import { createInitialUiState } from '../src/client/store/state.ts'
-import type { AssistantSnapshot } from '../src/protocol/assistant.ts'
+import { makeFakeStore } from './assistant-ui-harness.ts'
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -15,142 +15,7 @@ afterEach(() => {
   cleanup()
 })
 
-function makeFakeStore(uiOverrides: Partial<UiState>, assistantOverrides?: Partial<AssistantSnapshot>) {
-  const snapshot: AssistantSnapshot = {
-    settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false },
-    binding: { state: 'ready', agentId: 'a1', cwd: '/tmp/assistant' },
-    items: [],
-    badge: { attention: 0, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'none', count: 0 },
-    generatedAt: 1000,
-    messages: [],
-    assistantPermissions: [],
-    workspaces: [{ id: 'ws-1', title: 'Main Repo', path: '/repo/main' }],
-    tasks: [],
-    ...assistantOverrides,
-  }
-  const ui: UiState = {
-    ...createInitialUiState(),
-    assistant: snapshot,
-    ...uiOverrides,
-  }
-  const listeners = new Set<() => void>()
-  const acp = {
-    label: (zh: string) => zh,
-    subscribe: (fn: () => void) => {
-      listeners.add(fn)
-      return () => { listeners.delete(fn) }
-    },
-    getSnapshot: () => ui,
-    respondPermission: vi.fn(async () => {}),
-    respondElicitation: vi.fn(async () => {}),
-    assistant: {
-      refresh: vi.fn(async () => {}),
-      sendPrompt: vi.fn(async () => ({ ok: true as const })),
-      cancel: vi.fn(async () => {}),
-      reset: vi.fn(async () => true),
-      dismiss: vi.fn(async () => {}),
-      clearResults: vi.fn(async () => {}),
-      updateSettings: vi.fn(async () => true),
-    },
-  }
-  return { acp: acp as unknown as AcpStore, ui, mocks: acp }
-}
-
 describe('Personal assistant UI', () => {
-  it('renders non-interactive trailing badge variants for wide and collapsed sidebar', () => {
-    const { acp } = makeFakeStore({}, {
-      badge: { attention: 2, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'attention', count: 2 },
-    })
-    const { container, rerender } = render(<AssistantNavTrailing acp={acp} wide={true} active={false} />)
-    expect(container.textContent).toBe('2')
-    expect(container.querySelector('button, a, input')).toBeNull()
-
-    rerender(<AssistantNavTrailing acp={acp} wide={false} active={false} />)
-    expect(container.textContent).toBe('')
-    expect(container.querySelector('.ntr-asst-nav-dot.is-attention')).not.toBeNull()
-
-    const emptyStore = makeFakeStore({}, {
-      badge: { attention: 0, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'none', count: 0 },
-    })
-    rerender(<AssistantNavTrailing acp={emptyStore.acp} wide={true} active={false} />)
-    expect(container.firstChild).toBeNull()
-  })
-
-  it('opens on conversation-first view without manual dispatch form, relays approvals inline, and sends prompts', async () => {
-    const onOpenSession = vi.fn()
-    const { acp, mocks } = makeFakeStore({}, {
-      binding: { state: 'unconfigured' },
-      assistantPermissions: [
-        {
-          requestId: 'req-self',
-          sessionId: 'asst-1',
-          toolCall: {},
-          toolName: 'run_cmd',
-          options: [{ optionId: 'allow', name: '允许', kind: 'allow_once' }],
-          timeoutMode: 'wait',
-        },
-      ],
-      tasks: [
-        {
-          id: 't-1',
-          sessionId: 'dsh-task-1',
-          title: 'Fix retry loop',
-          workspaceId: 'ws-1',
-          workspaceTitle: 'Main Repo',
-          cwd: '/repo/main',
-          agentId: 'a1',
-          task: 'fix retry',
-          status: 'running',
-          createdAt: 1000,
-          updatedAt: 2000,
-        },
-      ],
-      items: [
-        {
-          sessionId: 'native-1',
-          source: 'native',
-          kind: 'native',
-          title: 'Native Task',
-          status: 'attention',
-          statusDetail: 'write_file',
-          updatedAt: Date.now() - 10_000,
-          unread: true,
-          canDecideInline: false,
-          archived: false,
-        },
-      ],
-    })
-
-    render(<AssistantPanel acp={acp} onOpenSession={onOpenSession} />)
-
-    expect(screen.getByText('尚未配置可用的 ACP 智能体，但仍可查看后台任务与待处理确认')).toBeTruthy()
-    expect(screen.queryByText('派发新任务')).toBeNull()
-    expect(screen.queryByRole('dialog', { name: '后台动态' })).toBeNull()
-
-    // Inline task receipt card is visible for reassurance with a quiet jump action.
-    expect(screen.getByText('Fix retry loop')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '查看会话' }))
-    expect(onOpenSession).toHaveBeenCalledWith('dsh-task-1')
-
-    // Native approval stays read-only with jump button; assistant approval is actionable inline.
-    expect(screen.getByText('等待原生审批')).toBeTruthy()
-    fireEvent.click(screen.getByText('跳转原会话'))
-    expect(onOpenSession).toHaveBeenCalledWith('native-1')
-
-    await act(async () => {
-      fireEvent.click(screen.getByText('允许'))
-    })
-    expect(mocks.respondPermission).toHaveBeenCalledWith('req-self', 'allow')
-
-    // Submitting a prompt calls sendPrompt and clears draft on success.
-    const input = screen.getByPlaceholderText('直接吩咐我做事，Shift+Enter 换行') as HTMLTextAreaElement
-    fireEvent.change(input, { target: { value: '帮我汇总状态' } })
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发送' }))
-    })
-    expect(mocks.assistant.sendPrompt).toHaveBeenCalledWith('帮我汇总状态')
-    expect(input.value).toBe('')
-  })
 
   it('defaults activity drawer to assistant tasks, lets user switch to all sessions, and closes on Escape', async () => {
     const onOpenSession = vi.fn()

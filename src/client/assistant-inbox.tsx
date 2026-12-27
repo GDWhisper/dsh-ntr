@@ -119,15 +119,58 @@ export interface AssistantActivitySummary {
   unreadCount: number
 }
 
+export interface AssistantRelayAskScope {
+  assistantPermissions: PendingPermission[]
+  assistantElicitations: NonNullable<AssistantSnapshot['assistantElicitations']>
+  sessionPermissions: UiState['permissions']
+  sessionElicitations: UiState['elicitations']
+  nativeAttention: AssistantSessionItem[]
+  total: number
+}
+
+/**
+ * Pending questions the assistant may relay: its own hidden session's asks
+ * and asks from assistant-tracked task sessions (matched by the request ids
+ * the host snapshot confirmed). Ordinary project/native chats keep their own
+ * docks and never raise an assistant notification.
+ */
+export function collectAssistantRelayAsks(
+  ui: UiState,
+  snapshot: AssistantSnapshot | undefined,
+): AssistantRelayAskScope {
+  const assistantPermissions = (snapshot?.assistantPermissions ?? []).map(pendingPermissionFrom)
+  const assistantElicitations = snapshot?.assistantElicitations ?? []
+  const tracked = (snapshot?.items ?? []).filter(item => item.assistantTracked === true && !item.archived)
+  const trackedRequestIds = new Set<string>()
+  for (const item of tracked) {
+    for (const requestId of item.pendingRequestIds ?? []) trackedRequestIds.add(requestId)
+  }
+  // Match only host-confirmed request ids. A tracked item's sessionId must not
+  // pull in a manual follow-up ask while the SSE frame beats the next snapshot
+  // (the old snapshot still says assistantTracked and the ask would flash).
+  const sessionPermissions = ui.permissions.filter(ask => trackedRequestIds.has(ask.requestId))
+  const sessionElicitations = ui.elicitations.filter(ask => trackedRequestIds.has(ask.requestId))
+  const nativeAttention = tracked.filter(item => item.source === 'native' && item.status === 'attention')
+  return {
+    assistantPermissions,
+    assistantElicitations,
+    sessionPermissions,
+    sessionElicitations,
+    nativeAttention,
+    total:
+      assistantPermissions.length
+      + assistantElicitations.length
+      + sessionPermissions.length
+      + sessionElicitations.length
+      + nativeAttention.length,
+  }
+}
+
 export function summarizeAssistantActivity(
   ui: UiState,
   snapshot: AssistantSnapshot | undefined,
 ): AssistantActivitySummary {
-  const assistantAsks = (snapshot?.assistantPermissions?.length ?? 0) + (snapshot?.assistantElicitations?.length ?? 0)
-  const nativeAttention = (snapshot?.items ?? []).filter(
-    item => item.source === 'native' && item.status === 'attention' && !item.archived,
-  ).length
-  const attentionCount = assistantAsks + ui.permissions.length + ui.elicitations.length + nativeAttention
+  const attentionCount = collectAssistantRelayAsks(ui, snapshot).total
   const tasks = snapshot?.tasks ?? []
   const runningTaskCount = tasks.filter(task => task.status === 'running').length
   const unreadCount = snapshot?.badge.count ?? 0
@@ -205,12 +248,13 @@ export function AssistantRelayAsks({
   onOpenSession: (sessionId: string) => void
 }) {
   ensureAcpStyle()
-  const assistantAsks: PendingPermission[] = (snapshot?.assistantPermissions ?? []).map(pendingPermissionFrom)
-  const assistantElicitations = snapshot?.assistantElicitations ?? []
-  const acpPermissions = ui.permissions
-  const acpElicitations = ui.elicitations
+  const relay = collectAssistantRelayAsks(ui, snapshot)
+  const assistantAsks: PendingPermission[] = relay.assistantPermissions
+  const assistantElicitations = relay.assistantElicitations
+  const acpPermissions = relay.sessionPermissions
+  const acpElicitations = relay.sessionElicitations
+  const nativeAttention = relay.nativeAttention
   const items = snapshot?.items ?? []
-  const nativeAttention = items.filter(item => item.source === 'native' && item.status === 'attention' && !item.archived)
 
   const hasDeadline =
     assistantAsks.some(ask => ask.deadlineAt !== undefined)
@@ -219,8 +263,7 @@ export function AssistantRelayAsks({
     || acpElicitations.some(ask => ask.deadlineAt !== undefined)
   const now = useDeadlineClock(hasDeadline)
 
-  const total = assistantAsks.length + assistantElicitations.length + acpPermissions.length + acpElicitations.length + nativeAttention.length
-  if (total === 0) return null
+  if (relay.total === 0) return null
 
   const titleByDshId = new Map<string, string>()
   for (const item of items) titleByDshId.set(item.sessionId, item.title)

@@ -87,13 +87,15 @@ describe('AssistantAggregator', () => {
     expect(child?.kind).toBe('delegated-child')
     expect(child?.status).toBe('running')
 
+    // Ordinary sessions keep their attention status for the all-sessions list,
+    // but neither ask is assistant-tracked, so the compact badge stays quiet.
     expect(snap.badge).toEqual({
-      attention: 2,
+      attention: 0,
       failedUnread: 0,
       finishedUnread: 0,
       running: 0,
-      tone: 'attention',
-      count: 2,
+      tone: 'none',
+      count: 0,
     })
 
     // Paired decision clears the passive native attention.
@@ -102,8 +104,8 @@ describe('AssistantAggregator', () => {
     snap = await agg.buildSnapshot()
     expect(snap.items.find(i => i.sessionId === 'native-live')?.status).toBe('idle')
     expect(snap.items.find(i => i.sessionId === 'native-cold')?.unread).toBe(false)
-    expect(snap.badge.tone).toBe('attention')
-    expect(snap.badge.count).toBe(1)
+    expect(snap.badge.tone).toBe('none')
+    expect(snap.badge.count).toBe(0)
   })
 
   it('prevents hidden/self dsh sessions from leaking as native, merges dual-keyed asks/terminals, clears approvals on turn end, and respects POSIX case', async () => {
@@ -260,6 +262,148 @@ describe('AssistantAggregator', () => {
       tone: 'running',
       count: 0,
     })
+  })
+
+  it('counts attention only for assistant-tracked task sessions and drops manual follow-up asks', async () => {
+    let taskStatus: 'running' | 'finished' = 'running'
+    let taskFinishedAt: number | undefined
+    let taskAcpRunning = true
+    let pendingAsks: { requestId: string; dshSessionId: string; label: string }[] = [
+      { requestId: 'ask-task', dshSessionId: 'task-chat', label: 'Confirm task step' },
+      { requestId: 'ask-plain', dshSessionId: 'plain-chat', label: 'Confirm plain step' },
+    ]
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      getAssistantTasks: () => [
+        {
+          sessionId: 'task-chat',
+          status: taskStatus,
+          updatedAt: 1100,
+          ...(taskFinishedAt === undefined ? {} : { finishedAt: taskFinishedAt }),
+        },
+      ],
+      listAcpSessions: () => [
+        { sessionId: 'acp-task', dshSessionId: 'task-chat', running: taskAcpRunning, closed: false, title: 'Task' },
+        { sessionId: 'acp-plain', dshSessionId: 'plain-chat', running: true, closed: false, title: 'Plain' },
+      ],
+      listAcpPendingAsks: () => pendingAsks,
+      now: () => clock,
+    })
+
+    let snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'task-chat')).toMatchObject({
+      status: 'attention',
+      assistantTracked: true,
+      pendingRequestIds: ['ask-task'],
+    })
+    expect(snap.items.find(i => i.sessionId === 'plain-chat')).toMatchObject({ status: 'attention' })
+    expect(snap.items.find(i => i.sessionId === 'plain-chat')?.assistantTracked).toBeUndefined()
+    expect(snap.badge).toEqual({
+      attention: 1,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'attention',
+      count: 1,
+    })
+
+    // The dispatched task settles; a later manual follow-up ask in the same
+    // chat (still acp.running) must not bring the assistant badge back.
+    taskStatus = 'finished'
+    taskFinishedAt = 1200
+    clock = 1200
+    agg.noteAcpTurnEnd('task-chat', 'finished', 'task done')
+    snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'task-chat')?.assistantTracked).toBeUndefined()
+    expect(snap.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+
+    // A settled task that is not running cannot own a pending ask: a late ask
+    // on such a session stays informational and must not light the badge.
+    taskAcpRunning = false
+    snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'task-chat')?.status).toBe('attention')
+    expect(snap.items.find(i => i.sessionId === 'task-chat')?.assistantTracked).toBeUndefined()
+    expect(snap.badge).toEqual({
+      attention: 0,
+      failedUnread: 0,
+      finishedUnread: 0,
+      running: 0,
+      tone: 'none',
+      count: 0,
+    })
+
+    // Once that ask clears, the settled task's matched terminal is tracked again
+    // so its unread finished result can still notify.
+    pendingAsks = pendingAsks.filter(ask => ask.dshSessionId !== 'task-chat')
+    snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'task-chat')).toMatchObject({
+      status: 'finished',
+      unread: true,
+      assistantTracked: true,
+    })
+    expect(snap.badge).toMatchObject({
+      attention: 0,
+      finishedUnread: 1,
+      tone: 'finished',
+      count: 1,
+    })
+  })
+
+  it('tracks native assistant task sessions only while the task owns the run', async () => {
+    let taskStatus: 'running' | 'finished' = 'running'
+    let taskFinishedAt: number | undefined
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      getAssistantTasks: () => [{
+        sessionId: 'native-task',
+        status: taskStatus,
+        updatedAt: 1100,
+        ...(taskFinishedAt === undefined ? {} : { finishedAt: taskFinishedAt }),
+      }],
+      listAcpSessions: () => [],
+      listLiveNativeSessions: () => [
+        { id: 'native-task', header: { id: 'native-task', createdAt: 100 } },
+        { id: 'native-plain', header: { id: 'native-plain', createdAt: 200 } },
+      ],
+      now: () => clock,
+    })
+    agg.noteNativeApprovalAsked('native-task', 'ap-task', 'write_file')
+    agg.noteNativeApprovalAsked('native-plain', 'ap-plain', 'bash')
+    let snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'native-task')).toMatchObject({
+      status: 'attention',
+      assistantTracked: true,
+    })
+    expect(snap.items.find(i => i.sessionId === 'native-plain')?.assistantTracked).toBeUndefined()
+    expect(snap.badge).toMatchObject({ attention: 1, tone: 'attention', count: 1 })
+
+    taskStatus = 'finished'
+    taskFinishedAt = 1200
+    clock = 1200
+    agg.noteNativeTurnEnd('native-task', 'finished', 'done')
+    snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'native-task')).toMatchObject({
+      status: 'finished',
+      assistantTracked: true,
+    })
+    expect(snap.badge).toMatchObject({ finishedUnread: 1, tone: 'finished', count: 1 })
+
+    // A late native approval on the settled, non-running task cannot belong to
+    // it; it stays in the all-sessions list but must not light the badge again.
+    agg.noteNativeApprovalAsked('native-task', 'ap-late', 'write_file')
+    snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'native-task')?.status).toBe('attention')
+    expect(snap.items.find(i => i.sessionId === 'native-task')?.assistantTracked).toBeUndefined()
+    expect(snap.badge).toMatchObject({ attention: 0, tone: 'none', count: 0 })
   })
 
   it('negatively caches untitled native sessions, loads DSH titles for ACP chats, and marks ACP-only rows non-openable', async () => {
