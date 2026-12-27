@@ -2,6 +2,62 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.8.9] - 2026-12-27
+
+这一版集中扩展了设置页的会话管理能力，并顺带改善附件转发与委派配置的选择体验。
+
+### 新增
+
+- **panel**：设置页新增「会话管理」顶级页签，按工作区集中浏览、筛选、搜索与删除原生会话，操作结果内联提示，目录弹层不再溢出设置对话框。([f890459](https://github.com/GDWhisper/dsh-ntr/commit/f890459))
+- **acp**：agy 与 CodeBuddy 即使不提供 ACP 会话列删能力，也能在会话管理里列出并删除原生会话。([103849d](https://github.com/GDWhisper/dsh-ntr/commit/103849d))
+- **presets**：Mistral Vibe 预设新增 macOS / Linux 安装脚本。([8eaa447](https://github.com/GDWhisper/dsh-ntr/commit/8eaa447))
+- **acp**：已归档的原生会话可解绑并删除，删除时还能选择连带删除对应的 DSH 归档会话。([5cb7fe2](https://github.com/GDWhisper/dsh-ntr/commit/5cb7fe2))
+- **mcp**：共享与宿主同步的 MCP 服务器可逐项开关，无需改 JSON、改宿主配置或重启进程。([bdd15e6](https://github.com/GDWhisper/dsh-ntr/commit/bdd15e6))
+- **acp**：非图片附件改为混合转发，小的纯文本随消息嵌入，其余以原文件名与本地路径引用传递。([9faa429](https://github.com/GDWhisper/dsh-ntr/commit/9faa429))
+
+### 改进
+
+- **acp**：会话菜单里的「释放 ACP 进程」与「归档会话」合并到菜单底部并配 NTR 图标。([637e2c6](https://github.com/GDWhisper/dsh-ntr/commit/637e2c6))
+- **panel**：设置页内边距、字号与控件密度与宿主设置页对齐，窄窗口标签栏保持单行。([426cb34](https://github.com/GDWhisper/dsh-ntr/commit/426cb34))
+- **panel**：子智能体委派默认设置的模型选择器支持按名称、描述或 ID 搜索。([6e25370](https://github.com/GDWhisper/dsh-ntr/commit/6e25370))
+
+### 修复
+
+- **acp**：AGY 模型目录在降级应答时不再被清空，未知模型键报错附带恢复提示。([2903b0c](https://github.com/GDWhisper/dsh-ntr/commit/2903b0c))
+- **panel**：折叠的子智能体委派卡片头也显示过期的模型、思考等级与权限标记。([aad1fd9](https://github.com/GDWhisper/dsh-ntr/commit/aad1fd9))
+- **acp**：NTR 模式下输入框「+」菜单保留宿主的附件选择入口。([cd59b7b](https://github.com/GDWhisper/dsh-ntr/commit/cd59b7b))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.8...v0.8.9
+
+---
+
+This patch focuses on expanding session management in settings, alongside smoother attachment forwarding and delegation configuration.
+
+### Added
+
+- **panel**: a dedicated Session management tab gathers native session browsing, filtering, search, and deletion with inline action feedback, and its directory picker stays inside the settings dialog. ([f890459](https://github.com/GDWhisper/dsh-ntr/commit/f890459))
+- **acp**: agy and CodeBuddy can list and delete native sessions even without ACP session listing or deletion support. ([103849d](https://github.com/GDWhisper/dsh-ntr/commit/103849d))
+- **presets**: Mistral Vibe now ships a macOS/Linux install script. ([8eaa447](https://github.com/GDWhisper/dsh-ntr/commit/8eaa447))
+- **acp**: archived native sessions can be unlinked and deleted, with an option to also delete the corresponding archived DSH conversations. ([5cb7fe2](https://github.com/GDWhisper/dsh-ntr/commit/5cb7fe2))
+- **mcp**: individual plugin-shared and host-synced MCP servers can be toggled without editing JSON, changing host configuration, or restarting agent processes. ([bdd15e6](https://github.com/GDWhisper/dsh-ntr/commit/bdd15e6))
+- **acp**: non-image attachments use a hybrid strategy — small text files travel inline and the rest are passed as references with the original filename and local path. ([9faa429](https://github.com/GDWhisper/dsh-ntr/commit/9faa429))
+
+### Improved
+
+- **acp**: the session menu groups Release ACP process with Archive conversation in its pinned footer and marks the release action with the NTR glyph. ([637e2c6](https://github.com/GDWhisper/dsh-ntr/commit/637e2c6))
+- **panel**: settings padding, type scale, and control density align with the host settings pages, and narrow tab bars stay on a single line. ([426cb34](https://github.com/GDWhisper/dsh-ntr/commit/426cb34))
+- **panel**: the model picker under subagent delegation defaults supports searching by name, description, or raw id. ([6e25370](https://github.com/GDWhisper/dsh-ntr/commit/6e25370))
+
+### Fixed
+
+- **acp**: degraded AGY catalog answers no longer clear the learned model catalog, and unknown model key errors include a recovery hint. ([2903b0c](https://github.com/GDWhisper/dsh-ntr/commit/2903b0c))
+- **panel**: collapsed subagent delegation card headers now show stale model, effort, and permission markers. ([aad1fd9](https://github.com/GDWhisper/dsh-ntr/commit/aad1fd9))
+- **acp**: NTR mode keeps the host file-attachment entry in the composer's + menu. ([cd59b7b](https://github.com/GDWhisper/dsh-ntr/commit/cd59b7b))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.8...v0.8.9
+
+---
+
 ## [0.8.8] - 2026-12-25
 
 这一版给会话分支补上了历史交接与分级回退，并在 NTR 轮次末尾显示积分消耗。
