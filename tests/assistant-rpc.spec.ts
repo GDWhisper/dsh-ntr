@@ -98,5 +98,35 @@ describe('dispatchAssistantRpc', () => {
       error: { code: 'persist_failed', message: 'disk full' },
     })
     expect(onChanged).not.toHaveBeenCalled()
+
+    // assistant/dispatch reports unavailable when omitted and validates/forwards when wired.
+    expect(await dispatchAssistantRpc(surface, 'assistant/dispatch', { task: 'run' })).toMatchObject({
+      ok: false,
+      error: { code: 'dispatch_unavailable' },
+    })
+    const task = {
+      id: 't1',
+      sessionId: 'dsh-1',
+      title: 'Run',
+      workspaceId: 'ws-1',
+      workspaceTitle: 'App',
+      cwd: '/repo',
+      agentId: 'pi',
+      task: 'run',
+      status: 'running' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    surface.dispatch = vi.fn(async () => ({ ok: true as const, task }))
+    expect(await dispatchAssistantRpc(surface, 'assistant/dispatch', { task: '  ' })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_params' },
+    })
+    expect(await dispatchAssistantRpc(surface, 'assistant/dispatch', { task: 'run', workspaceId: 'ws-1' })).toEqual({
+      ok: true,
+      value: { task },
+    })
+    expect(surface.dispatch).toHaveBeenCalledWith({ task: 'run', workspaceId: 'ws-1' })
+    expect(onChanged).toHaveBeenCalledTimes(1)
   })
 })

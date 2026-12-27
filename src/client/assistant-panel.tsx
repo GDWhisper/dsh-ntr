@@ -86,6 +86,22 @@ export interface AssistantPanelProps {
   onOpenSession: (sessionId: string) => void
 }
 
+let assistantPanelMounts = 0
+const assistantPanelListeners = new Set<() => void>()
+
+export function isAssistantPanelActive(): boolean {
+  return assistantPanelMounts > 0
+}
+
+export function subscribeAssistantPanelActive(listener: () => void): () => void {
+  assistantPanelListeners.add(listener)
+  return () => { assistantPanelListeners.delete(listener) }
+}
+
+function emitAssistantPanelActive(): void {
+  for (const listener of [...assistantPanelListeners]) listener()
+}
+
 export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   ensureAssistantStyle()
   const ui = useUi(acp)
@@ -95,6 +111,15 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   const [draft, setDraft] = useState('')
   const [submitError, setSubmitError] = useState<string>()
   const bottomRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    assistantPanelMounts++
+    emitAssistantPanelActive()
+    return () => {
+      assistantPanelMounts = Math.max(0, assistantPanelMounts - 1)
+      emitAssistantPanelActive()
+    }
+  }, [])
 
   useEffect(() => {
     void acp.assistant.refresh()

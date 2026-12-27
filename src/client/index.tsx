@@ -21,6 +21,7 @@ import { AcpStore, type RpcCall } from './store.ts'
 import { turnsFromSnapshot } from './store/turn-credits.ts'
 import { AcpSettingsSection } from './panel.tsx'
 import { ASSISTANT_PANEL_ID, AssistantNavIcon, AssistantNavTrailing, AssistantPanel } from './assistant-panel.tsx'
+import { AssistantOverlay } from './assistant-overlay.tsx'
 import { AcpComposerMode } from './composer-mode.tsx'
 import { AcpContextMeter } from './context-meter.tsx'
 import { AcpComposerAgentTag, AcpSessionControls } from './session-controls.tsx'
@@ -407,9 +408,10 @@ export function apply(ctx: Context): void {
     inject: () => ({ acp: store }),
   }, AcpSettingsSection)), 'dsh-ntr: settings section')
   ctx.effect(() => installSettingsNavIcon(), 'dsh-ntr: settings nav icon')
-  // Personal assistant sidebar entry, trailing badge, and matching main panel.
-  // Dynamically mounted/unmounted from `assistant.settings.sidebarPanelEnabled`
-  // (default true before the first snapshot arrives).
+  // Personal assistant sidebar entry, trailing badge, matching main panel, and
+  // optional floating orb overlay. `mainMounted` tracks whether the keyed main
+  // panel is currently registered so the orb never calls selectPanel on a
+  // missing entry when `sidebarPanelEnabled === false`.
   ctx.effect(() => {
     let mounted = false
     let disposers: Array<() => void> = []
@@ -453,6 +455,20 @@ export function apply(ctx: Context): void {
         inject: () => ({ acp: store }),
       } as never, AssistantNavTrailing as unknown as SlotComponent<any>))
     }
+    const expandAssistantPanel = (): void => {
+      const trySelect = (): void => {
+        try { service<StructuralServices['layout']>('layout')?.selectPanel?.(ASSISTANT_PANEL_ID) } catch { /* ignore missing panel */ }
+      }
+      if (!mounted) {
+        void store.assistant.updateSettings({ sidebarPanelEnabled: true }).then(ok => {
+          if (!ok) return
+          sync()
+          if (mounted) trySelect()
+        })
+        return
+      }
+      trySelect()
+    }
     const sync = (): void => {
       const snap = store.getSnapshot()
       const enabled = snap.assistantSupported !== false && (snap.assistant?.settings.sidebarPanelEnabled ?? true)
@@ -461,8 +477,22 @@ export function apply(ctx: Context): void {
     }
     sync()
     const unsub = store.subscribe(sync)
+    let overlayDisposer: (() => void) | undefined
+    try {
+      overlayDisposer = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+        name: 'shell.overlay',
+        id: 'acp-assistant-overlay',
+        order: 48,
+        inject: () => ({
+          acp: store,
+          onOpenSession: openAssistantSession,
+          onExpandPanel: expandAssistantPanel,
+        }),
+      }, AssistantOverlay as unknown as SlotComponent<any>))
+    } catch { /* host missing shell.overlay */ }
     return () => {
       unsub()
+      try { overlayDisposer?.() } catch { /* ignore */ }
       unmount()
     }
   }, 'dsh-ntr: personal assistant surface')

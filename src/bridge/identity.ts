@@ -87,6 +87,8 @@ export type BridgeScope =
   | { kind: 'ephemeral'; token: string }
   /** The throwaway child a model / config probe opens. */
   | { kind: 'probe' }
+  /** The hosted personal assistant's dedicated isolated process (for assistant-only MCP). */
+  | { kind: 'assistant' }
 
 /**
  * Whether `agent + scope` must run in its own isolated child process instead of
@@ -101,7 +103,7 @@ export function shouldIsolateScope(
   options?: { advisorTool?: boolean },
 ): boolean {
   if (isSingleSessionProtocolAgent(def)) return true
-  if (scope.kind === 'child') return true
+  if (scope.kind === 'child' || scope.kind === 'assistant') return true
   if (def.allowChatDelegate === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
   if (options?.advisorTool === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
   return false
@@ -130,6 +132,7 @@ export function bridgeKey(
     case 'child': return `${agentId}\u0000child:${scope.dshSessionId}`
     case 'ephemeral': return `${agentId}\u0000ephemeral:${scope.token}`
     case 'probe': return `${agentId}\u0000probe`
+    case 'assistant': return `${agentId}\u0000assistant`
   }
 }
 

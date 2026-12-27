@@ -40,6 +40,7 @@ export interface AssistantSessionRestore {
   acpSessionId: string
   agentId: string
   cwd: string
+  assistantScope?: true
 }
 
 /** Narrow bridge surface required by {@link AssistantService} (wired in `src/index.ts`). */
@@ -177,6 +178,20 @@ export class AssistantService {
   /** Recent messages in the assistant's own hidden conversation (shallow-cloned). */
   getMessages(): AssistantChatMessage[] {
     return this.messages.map(msg => ({ ...msg }))
+  }
+
+  /** Record a concise completion/failure notice from a dispatched project task. */
+  noteTaskNotice(text: string, status: 'done' | 'error' = 'done'): void {
+    const trimmed = text.trim()
+    if (trimmed === '') return
+    const msgSeq = ++this.messageSeq
+    this.appendMessage({
+      id: `n-${String(msgSeq)}`,
+      role: 'assistant',
+      text: trimmed,
+      createdAt: this.now(),
+      status,
+    })
   }
 
   /** Invalidate persisted binding if native session management deleted the underlying ACP session. */
@@ -565,6 +580,7 @@ export class AssistantService {
           acpSessionId: existing.acpSessionId,
           agentId: existing.agentId,
           cwd: existing.cwd,
+          assistantScope: true,
         })
       }
       if (this.lifecycleEpoch !== startLifecycle || this.prepareEpoch !== prepEpoch) {
@@ -594,6 +610,7 @@ export class AssistantService {
       extraRoots: [route.cwd],
       alignSpawnCwd: true,
       hidden: true,
+      assistantScope: true,
     })
     // Register as hidden immediately so late events cannot leak even if cancelled or save fails.
     this.hiddenIds.add(started.sessionId)

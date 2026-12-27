@@ -16,15 +16,40 @@ export const DSH_SKILLS_MCP_NAME = 'dsh-skills'
 /** Reserved name of the built-in ACP subagents MCP server. */
 export const DSH_ACP_SUBAGENTS_MCP_NAME = 'dsh-acp-subagents'
 
+/** Reserved name of the built-in personal-assistant MCP server (assistant scope only). */
+export const DSH_ASSISTANT_MCP_NAME = 'dsh-assistant'
+
 /**
- * Live per-session credentials + endpoint for injecting `dsh-acp-subagents`.
- * Only attached to isolated root NTR chat processes (`{ kind: 'chat' }`) when
- * `def.allowChatDelegate === true`.
+ * Live per-session credentials + endpoint for injecting an isolated loopback
+ * MCP server (`dsh-acp-subagents` on root chats, or `dsh-assistant` on the
+ * assistant's dedicated `{ kind: 'assistant' }` process).
  */
 export interface InteropMcpLiveTarget {
   readonly url: string
   readonly token: string
   readonly httpSupported: boolean
+  readonly serverName?: string
+}
+
+/** Optional seam supplying the loopback MCP endpoint and scoped token for `{ kind: 'assistant' }`. */
+export interface AssistantMcpSeam {
+  ensureUrl(): Promise<string | undefined>
+  issueToken(agentId: string): { readonly token: string; readonly tokenHash: string } | undefined
+  revokeAgent?(agentId: string): void
+}
+
+let activeAssistantMcpSeam: AssistantMcpSeam | undefined
+
+export function setAssistantMcpSeam(seam: AssistantMcpSeam | undefined): void {
+  activeAssistantMcpSeam = seam
+}
+
+export function clearAssistantMcpSeam(seam: AssistantMcpSeam): void {
+  if (activeAssistantMcpSeam === seam) activeAssistantMcpSeam = undefined
+}
+
+export function revokeAssistantMcpAgent(agentId: string): void {
+  activeAssistantMcpSeam?.revokeAgent?.(agentId)
 }
 
 export function mergeSessionMcpContext(
@@ -49,6 +74,24 @@ export async function prepareRootInteropMcp(
   dshSessionId: string | undefined,
   delegatedChild: boolean | undefined,
 ): Promise<{ target?: InteropMcpLiveTarget; issuedTokenHash?: string }> {
+  if (scope.kind === 'assistant') {
+    const seamRef = activeAssistantMcpSeam
+    if (seamRef === undefined) return {}
+    const url = await seamRef.ensureUrl()
+    if (url === undefined || activeAssistantMcpSeam !== seamRef) return {}
+    const issued = seamRef.issueToken(def.id)
+    if (issued === undefined) return {}
+    // Assistant tokens live outside `InteropTokenStore`; `assistantMcp` revokes
+    // prior tokens on re-issue and clears them on stop/park/close/reset/dispose.
+    return {
+      target: {
+        url,
+        token: issued.token,
+        httpSupported: initResult?.agentCapabilities?.mcpCapabilities?.http === true,
+        serverName: DSH_ASSISTANT_MCP_NAME,
+      },
+    }
+  }
   if (seam === undefined || scope.kind !== 'chat' || delegatedChild === true) return {}
   if (def.allowChatDelegate !== true && seam.advisorToolActive?.() !== true) return {}
   if (typeof dshSessionId !== 'string' || dshSessionId === '') return {}
@@ -109,9 +152,10 @@ export function dshSkillsMcpServer(): AcpMcpServerDef {
  * stdio forwarding otherwise.
  */
 export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerDef {
+  const name = target.serverName ?? DSH_ACP_SUBAGENTS_MCP_NAME
   if (target.httpSupported) {
     return {
-      name: DSH_ACP_SUBAGENTS_MCP_NAME,
+      name,
       transport: 'http',
       url: target.url,
       headers: { Authorization: `Bearer ${target.token}` },
@@ -119,7 +163,7 @@ export function dshInteropMcpServer(target: InteropMcpLiveTarget): AcpMcpServerD
   }
   const bridgePath = fileURLToPath(new URL('../../mcp/interop-bridge.mjs', import.meta.url))
   return {
-    name: DSH_ACP_SUBAGENTS_MCP_NAME,
+    name,
     transport: 'stdio',
     command: process.execPath,
     args: [bridgePath],
@@ -176,8 +220,12 @@ export function sessionMcpServers(
     seen.add(builtin.name)
     result.push(builtin)
   }
-  if (interop !== undefined && !seen.has(DSH_ACP_SUBAGENTS_MCP_NAME)) {
-    result.push(dshInteropMcpServer(interop))
+  if (interop !== undefined) {
+    const interopServer = dshInteropMcpServer(interop)
+    if (!seen.has(interopServer.name)) {
+      seen.add(interopServer.name)
+      result.push(interopServer)
+    }
   }
   return result
 }

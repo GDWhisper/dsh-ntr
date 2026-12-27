@@ -553,6 +553,12 @@ export interface AcpStartSessionOpts {
    * manager port only.
    */
   hidden?: boolean
+  /**
+   * Host-internal: route this session onto the dedicated `{ kind: 'assistant' }`
+   * isolated process scope so assistant-only loopback MCP tools never touch
+   * shared `{ kind: 'agent' }` processes.
+   */
+  assistantScope?: true
 }
 
 /** Built-in default: off — no deployment's request header changes by default. */

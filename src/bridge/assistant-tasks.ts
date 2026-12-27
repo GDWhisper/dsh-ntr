@@ -1,0 +1,358 @@
+/**
+ * Durable tracker and dispatcher for project-scoped tasks created by the
+ * personal assistant.
+ *
+ * Each task creates a REAL top-level NTR/ACP conversation inside the target
+ * workspace via the optional host `sessionController` service so the task
+ * appears in the left sidebar workspace tree, stays openable/continuable, and
+ * survives `dsh-ntr` hot reloads (its fiber belongs to `sessionController`).
+ * No hidden parent `Agent` is required.
+ */
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import {
+  ASSISTANT_MAX_ACTIVE_TASKS,
+  ASSISTANT_TASKS_FILE,
+  ASSISTANT_TASKS_MAX,
+  ASSISTANT_TASKS_VERSION,
+  truncateAssistantDetail,
+  type AssistantDispatchRequest,
+  type AssistantTaskStatus,
+  type AssistantTaskView,
+  type AssistantWorkspaceOption,
+} from '../protocol/assistant.ts'
+import { pluginStateDir } from './state-paths.ts'
+
+interface StoredAssistantTasksFile {
+  version: number
+  tasks: AssistantTaskView[]
+}
+
+/** Structural subset of DSH's `ctx.sessionController` (verified on 0.3.0-rc.4). */
+export interface HostSessionControllerLike {
+  create(request: { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string }): Promise<{ sessionId: string; agentPreset?: string }>
+  rename?(request: { sessionId: string; title: string }): Promise<unknown>
+  prompt(
+    request: {
+      requestId: string
+      sessionId: string
+      mode: 'queue' | 'steer'
+      content: readonly { type: 'text'; text: string }[]
+    },
+    signal: AbortSignal,
+  ): Promise<unknown>
+}
+
+export type AssistantDispatchErrorCode =
+  | 'dispatch_unavailable'
+  | 'workspace_required'
+  | 'workspace_not_found'
+  | 'agent_unavailable'
+  | 'capacity_exceeded'
+  | 'provider_error'
+
+export type AssistantDispatchResult =
+  | { ok: true; task: AssistantTaskView }
+  | { ok: false; error: AssistantDispatchErrorCode; message: string }
+
+export interface AssistantTaskTrackerDeps {
+  filePath?: string
+  getSessionController: () => HostSessionControllerLike | undefined
+  listWorkspaces: () => readonly AssistantWorkspaceOption[]
+  getDefaultWorkspaceId: () => string | undefined
+  getDefaultAgentId: () => string | undefined
+  hasAgent: (agentId: string) => boolean
+  bindChatAgent: (dshSessionId: string, agentId: string) => void
+  onTaskSettled?: (task: AssistantTaskView) => void
+  onChanged?: () => void
+  now?: () => number
+}
+
+function defaultTaskTitle(task: string): string {
+  const firstLine = task.split(/\r?\n/, 1)[0]?.trim() ?? task.trim()
+  return firstLine.length <= 48 ? firstLine : `${firstLine.slice(0, 47)}…`
+}
+
+function isValidTask(value: unknown): value is AssistantTaskView {
+  if (value === null || typeof value !== 'object') return false
+  const row = value as Record<string, unknown>
+  return (
+    typeof row.id === 'string'
+    && typeof row.sessionId === 'string'
+    && typeof row.title === 'string'
+    && typeof row.workspaceId === 'string'
+    && typeof row.workspaceTitle === 'string'
+    && typeof row.cwd === 'string'
+    && typeof row.agentId === 'string'
+    && typeof row.task === 'string'
+    && (row.status === 'running' || row.status === 'finished' || row.status === 'failed' || row.status === 'aborted')
+    && typeof row.createdAt === 'number'
+    && typeof row.updatedAt === 'number'
+  )
+}
+
+function atomicWriteJson(filePath: string, data: unknown): void {
+  mkdirSync(dirname(filePath), { recursive: true })
+  const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 })
+    renameSync(tmp, filePath)
+  } catch (err) {
+    try { rmSync(tmp, { force: true }) } catch { /* ignore temp cleanup errors */ }
+    throw err
+  }
+}
+
+export class AssistantTaskTracker {
+  private readonly filePath: string
+  private readonly now: () => number
+  private readonly tasks: AssistantTaskView[] = []
+  private readonly abortControllers = new Map<string, AbortController>()
+  private readonly sessionToTask = new Map<string, AssistantTaskView>()
+  private startingCount = 0
+  private corrupt = false
+  private disposed = false
+
+  constructor(private readonly deps: AssistantTaskTrackerDeps) {
+    this.filePath = deps.filePath ?? join(pluginStateDir(), ASSISTANT_TASKS_FILE)
+    this.now = deps.now ?? (() => Date.now())
+    this.loadFromDisk()
+  }
+
+  private loadFromDisk(): void {
+    if (!existsSync(this.filePath)) return
+    try {
+      const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<StoredAssistantTasksFile>
+      if (parsed.version !== ASSISTANT_TASKS_VERSION || !Array.isArray(parsed.tasks)) {
+        this.corrupt = true
+        return
+      }
+      let reconciled = false
+      const nowMs = this.now()
+      for (const item of parsed.tasks) {
+        if (!isValidTask(item)) continue
+        // A task persisted as 'running' did not survive the host restart;
+        // reconcile it so stale rows can never permanently exhaust the 8-slot cap.
+        if (item.status === 'running') {
+          item.status = 'aborted'
+          item.updatedAt = nowMs
+          item.finishedAt = nowMs
+          item.summary = item.summary ?? 'Host restarted before task finished'
+          reconciled = true
+        }
+        this.tasks.push(item)
+        this.sessionToTask.set(item.sessionId, item)
+      }
+      if (reconciled) this.persist()
+    } catch {
+      this.corrupt = true
+    }
+  }
+
+  private persist(): void {
+    if (this.corrupt) return
+    try {
+      atomicWriteJson(this.filePath, {
+        version: ASSISTANT_TASKS_VERSION,
+        tasks: this.tasks.slice(0, ASSISTANT_TASKS_MAX),
+      } satisfies StoredAssistantTasksFile)
+    } catch { /* best-effort durable history; runtime state stays coherent */ }
+  }
+
+  list(): AssistantTaskView[] {
+    return this.tasks.map(task => ({ ...task }))
+  }
+
+  activeCount(): number {
+    let count = this.startingCount
+    for (const task of this.tasks) {
+      if (task.status === 'running') count++
+    }
+    return count
+  }
+
+  findBySessionId(sessionId: string): AssistantTaskView | undefined {
+    const task = this.sessionToTask.get(sessionId)
+    return task === undefined ? undefined : { ...task }
+  }
+
+  async dispatch(req: AssistantDispatchRequest): Promise<AssistantDispatchResult> {
+    if (this.disposed) {
+      return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatcher is shut down' }
+    }
+    const controller = this.deps.getSessionController()
+    if (controller === undefined || typeof controller.create !== 'function' || typeof controller.prompt !== 'function') {
+      return {
+        ok: false,
+        error: 'dispatch_unavailable',
+        message: 'This host does not expose sessionController for creating project sessions',
+      }
+    }
+    const workspaceId = req.workspaceId ?? this.deps.getDefaultWorkspaceId()
+    if (workspaceId === undefined || workspaceId.trim() === '') {
+      return {
+        ok: false,
+        error: 'workspace_required',
+        message: 'Select a target workspace or configure a default dispatch workspace first',
+      }
+    }
+    const workspace = this.deps.listWorkspaces().find(ws => ws.id === workspaceId)
+    if (workspace === undefined) {
+      return {
+        ok: false,
+        error: 'workspace_not_found',
+        message: `Workspace "${workspaceId}" is not registered on this host`,
+      }
+    }
+    const agentId = req.agentId ?? this.deps.getDefaultAgentId()
+    if (agentId === undefined || !this.deps.hasAgent(agentId)) {
+      return {
+        ok: false,
+        error: 'agent_unavailable',
+        message: agentId === undefined
+          ? 'No ACP agent is configured for background task dispatch'
+          : `Agent "${agentId}" is not available`,
+      }
+    }
+    if (this.activeCount() >= ASSISTANT_MAX_ACTIVE_TASKS) {
+      return {
+        ok: false,
+        error: 'capacity_exceeded',
+        message: `Maximum of ${String(ASSISTANT_MAX_ACTIVE_TASKS)} concurrent dispatched tasks reached`,
+      }
+    }
+
+    this.startingCount++
+    let countedStarting = true
+    const abortController = new AbortController()
+    const tempKey = `pending-${randomUUID()}`
+    this.abortControllers.set(tempKey, abortController)
+    let createdSessionId: string | undefined
+    try {
+      const created = await controller.create({
+        workspaceId: workspace.id,
+        agentPreset: 'acp',
+      })
+      if (this.disposed || abortController.signal.aborted) {
+        return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown' }
+      }
+      createdSessionId = created.sessionId
+      const title = req.title?.trim() || defaultTaskTitle(req.task)
+      if (typeof controller.rename === 'function') {
+        try {
+          await controller.rename({ sessionId: createdSessionId, title })
+        } catch { /* title assignment is best-effort */ }
+      }
+      if (this.disposed || abortController.signal.aborted) {
+        return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown' }
+      }
+      this.deps.bindChatAgent(createdSessionId, agentId)
+
+      const nowMs = this.now()
+      const task: AssistantTaskView = {
+        id: `task-${randomUUID()}`,
+        sessionId: createdSessionId,
+        title,
+        workspaceId: workspace.id,
+        workspaceTitle: workspace.title || workspace.path,
+        cwd: workspace.path,
+        agentId,
+        task: req.task,
+        status: 'running',
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      }
+      this.tasks.unshift(task)
+      this.sessionToTask.set(createdSessionId, task)
+      this.abortControllers.delete(tempKey)
+      this.abortControllers.set(task.id, abortController)
+      // Transition from startingCount to the running row immediately so the
+      // task is never double-counted against the 8-slot concurrency cap.
+      this.startingCount = Math.max(0, this.startingCount - 1)
+      countedStarting = false
+      this.evictOldTasks()
+      this.persist()
+
+      await controller.prompt(
+        {
+          requestId: `asst-dispatch-${randomUUID()}`,
+          sessionId: createdSessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text: req.task }],
+        },
+        abortController.signal,
+      )
+      this.deps.onChanged?.()
+      return { ok: true, task: { ...task } }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (createdSessionId !== undefined) {
+        const existing = this.sessionToTask.get(createdSessionId)
+        if (existing !== undefined && existing.status === 'running') {
+          this.settleTask(existing, 'failed', message)
+        }
+      }
+      return { ok: false, error: 'provider_error', message }
+    } finally {
+      this.abortControllers.delete(tempKey)
+      if (countedStarting) this.startingCount = Math.max(0, this.startingCount - 1)
+    }
+  }
+
+  private evictOldTasks(): void {
+    if (this.tasks.length <= ASSISTANT_TASKS_MAX) return
+    // Prefer evicting settled rows so active running tasks stay tracked.
+    for (let i = this.tasks.length - 1; i >= 0 && this.tasks.length > ASSISTANT_TASKS_MAX; i--) {
+      if (this.tasks[i].status !== 'running') {
+        const [removed] = this.tasks.splice(i, 1)
+        this.sessionToTask.delete(removed.sessionId)
+      }
+    }
+    while (this.tasks.length > ASSISTANT_TASKS_MAX) {
+      const removed = this.tasks.pop()
+      if (removed !== undefined) this.sessionToTask.delete(removed.sessionId)
+    }
+  }
+
+  /** Settle the tracked task matching a finished ACP/DSH turn (`turn/end`). */
+  noteTurnEnd(sessionId: string, status: Exclude<AssistantTaskStatus, 'running'>, summary?: string): boolean {
+    const task = this.sessionToTask.get(sessionId)
+    if (task === undefined || task.status !== 'running') return false
+    this.settleTask(task, status, summary)
+    return true
+  }
+
+  private settleTask(task: AssistantTaskView, status: Exclude<AssistantTaskStatus, 'running'>, summary?: string): void {
+    const ts = this.now()
+    task.status = status
+    task.updatedAt = ts
+    task.finishedAt = ts
+    const cleanSummary = truncateAssistantDetail(summary)
+    if (cleanSummary !== undefined) task.summary = cleanSummary
+    this.abortControllers.delete(task.id)
+    this.persist()
+    try {
+      this.deps.onTaskSettled?.({ ...task })
+    } catch { /* observer errors must not corrupt task state */ }
+    this.deps.onChanged?.()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const ac of this.abortControllers.values()) ac.abort()
+    this.abortControllers.clear()
+    let changed = false
+    const ts = this.now()
+    for (const task of this.tasks) {
+      if (task.status === 'running') {
+        task.status = 'aborted'
+        task.updatedAt = ts
+        task.finishedAt = ts
+        task.summary = task.summary ?? 'Host unloaded before task finished'
+        changed = true
+      }
+    }
+    if (changed) this.persist()
+  }
+}

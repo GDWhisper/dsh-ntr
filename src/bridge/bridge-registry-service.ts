@@ -20,6 +20,7 @@ import type { BridgeReleaseReport, BridgeReleasedEntry, BridgeSkippedEntry } fro
 import type { ModelCatalogService } from './catalog-service.ts'
 import { bridgeKey, isSingleSessionProtocolAgent, shouldIsolateScope, type BridgeScope } from './identity.ts'
 import { localChildRegistry } from './registries.ts'
+import { revokeAssistantMcpAgent } from './mcp.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
 import type { LiveSession, TurnStreamController } from './turn-stream.ts'
@@ -410,9 +411,11 @@ export class BridgeRegistryService {
       if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${restore.agentId}" is not configured`)
       // A1 agents keep one session per process: a restored session starts a
       // fresh ephemeral holder, exactly like the original `startSession`.
-      const scope: BridgeScope = isSingleSessionProtocolAgent(def)
-        ? { kind: 'ephemeral', token: randomUUID() }
-        : { kind: 'agent' }
+      const scope: BridgeScope = restore.assistantScope === true
+        ? { kind: 'assistant' }
+        : isSingleSessionProtocolAgent(def)
+          ? { kind: 'ephemeral', token: randomUUID() }
+          : { kind: 'agent' }
       const bridge = this.bridgeFor(restore.agentId, scope)
       bridge.restoreHiddenSession({ sessionId, acpSessionId: restore.acpSessionId, cwd: restore.cwd })
     }
@@ -619,6 +622,7 @@ export class BridgeRegistryService {
     // `acpSessionId`).
     this.stoppingAgents.set(agentId, (this.stoppingAgents.get(agentId) ?? 0) + 1)
     this.host.revokeInteropAgent?.(agentId)
+    revokeAssistantMcpAgent(agentId)
     try {
       // A1 gives one agent several processes; collect every one of them first so
       // the teardown covers the whole set instead of the old single slot. The

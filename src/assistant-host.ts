@@ -18,6 +18,8 @@ import {
 } from './bridge/assistant-aggregator.ts'
 import { AssistantService, type AssistantAcpPort } from './bridge/assistant-service.ts'
 import { AssistantBindingStore, AssistantStateStore } from './bridge/assistant-store.ts'
+import { createAssistantMcpRuntime, type AssistantMcpSessionObservationLike } from './bridge/assistant-mcp.ts'
+import { AssistantTaskTracker, type HostSessionControllerLike } from './bridge/assistant-tasks.ts'
 import type { EventHub } from './impl.ts'
 import type { AssistantRpcSurface } from './impl/assistant-rpc.ts'
 import type { SessionView } from './protocol.ts'
@@ -110,6 +112,21 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   let disposed = false
   let pendingBroadcast: ReturnType<typeof setTimeout> | undefined
   let pendingStreamBroadcast: ReturnType<typeof setTimeout> | undefined
+  const acpToDsh = new Map<string, string>()
+
+  const resolvePublicId = (acpSessionId: string, fallbackDshId?: string): string => {
+    if (fallbackDshId !== undefined && fallbackDshId !== '') {
+      acpToDsh.set(acpSessionId, fallbackDshId)
+      return fallbackDshId
+    }
+    const views = manager.sessions() as SessionView[]
+    const match = views.find(v => v.sessionId === acpSessionId)
+    if (match?.dshSessionId !== undefined && match.dshSessionId !== '') {
+      acpToDsh.set(acpSessionId, match.dshSessionId)
+      return match.dshSessionId
+    }
+    return acpToDsh.get(acpSessionId) ?? acpSessionId
+  }
 
   const scheduleBroadcast = (): void => {
     if (disposed || pendingBroadcast !== undefined) return
@@ -217,6 +234,33 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     }
   }
 
+  const taskTracker = new AssistantTaskTracker({
+    getSessionController: () => ctx.get('sessionController') as HostSessionControllerLike | undefined,
+    listWorkspaces: readWorkspaces,
+    getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
+    getDefaultAgentId: () => {
+      const settings = stateStore.getSettings()
+      return settings.overrideAgentId ?? port.resolvedDefaultAgent()
+    },
+    hasAgent: agentId => manager.defOf(agentId) !== undefined,
+    bindChatAgent: (dshSessionId, agentId) => manager.bindChatAgent(dshSessionId, agentId),
+    onTaskSettled: task => {
+      const outcomeLabel =
+        task.status === 'finished'
+          ? '已完成'
+          : task.status === 'aborted'
+            ? '已中止'
+            : '执行失败'
+      const detail = task.summary === undefined ? '' : `：${task.summary}`
+      assistant.noteTaskNotice(
+        `项目任务「${task.title}」（${task.workspaceTitle}）${outcomeLabel}${detail}`,
+        task.status === 'failed' ? 'error' : 'done',
+      )
+      scheduleStreamBroadcast()
+    },
+    onChanged: scheduleBroadcast,
+  })
+
   const unsubHub = hub.subscribe(event => {
     switch (event.type) {
       case 'session/update': {
@@ -228,21 +272,42 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
           assistant.noteTurnEnd(event.sessionId, event.turnId, event.stopReason, event.error)
           scheduleBroadcast()
         } else {
-          const views = manager.sessions() as SessionView[]
-          const match = views.find(v => v.sessionId === event.sessionId)
-          const publicId = match?.dshSessionId ?? event.sessionId
-          aggregator.noteAcpTurnEnd(publicId, mapTurnEndStatus(event.stopReason, event.error), event.error)
+          const publicId = resolvePublicId(event.sessionId)
+          const status = mapTurnEndStatus(event.stopReason, event.error)
+          aggregator.noteAcpTurnEnd(publicId, status, event.error)
+          taskTracker.noteTurnEnd(publicId, status, event.error)
           scheduleBroadcast()
         }
         break
       }
       case 'session/released': {
-        if (assistant.hidesSession(event.sessionId)) assistant.noteReleased(event.sessionId)
+        if (assistant.hidesSession(event.sessionId)) {
+          // Only revoke when the active bound/live assistant session parks —
+          // delayed teardown of a retired orphan must not kill a new session's token.
+          if (event.sessionId === assistant.getAssistantSessionId()) assistantMcp.revokeAll()
+          assistant.noteReleased(event.sessionId)
+        } else {
+          const publicId = resolvePublicId(event.sessionId, event.session.dshSessionId)
+          taskTracker.noteTurnEnd(publicId, 'aborted', event.reason || 'Session released')
+        }
         scheduleBroadcast()
         break
       }
       case 'session/closed': {
-        if (assistant.hidesSession(event.sessionId)) assistant.noteClosed(event.sessionId)
+        if (assistant.hidesSession(event.sessionId)) {
+          if (event.sessionId === assistant.getAssistantSessionId()) assistantMcp.revokeAll()
+          assistant.noteClosed(event.sessionId)
+        } else {
+          const publicId = resolvePublicId(event.sessionId, event.dshSessionId)
+          taskTracker.noteTurnEnd(publicId, 'aborted', `Session closed (${event.reason})`)
+          acpToDsh.delete(event.sessionId)
+        }
+        scheduleBroadcast()
+        break
+      }
+      case 'session/created':
+      case 'session/meta': {
+        resolvePublicId(event.sessionId, event.session.dshSessionId)
         scheduleBroadcast()
         break
       }
@@ -251,8 +316,6 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       case 'permission/expired':
       case 'elicitation/request':
       case 'elicitation/resolved':
-      case 'session/created':
-      case 'session/meta':
       case 'turn/start':
       case 'agent/status': {
         scheduleBroadcast()
@@ -379,8 +442,24 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       messages: assistant.getMessages(),
       assistantPermissions,
       workspaces: readWorkspaces(),
+      tasks: taskTracker.list(),
     }
   }
+
+  const assistantMcp = createAssistantMcpRuntime({
+    listWorkspaces: readWorkspaces,
+    getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
+    getSnapshot: buildSnapshot,
+    isSessionHidden: sessionId => assistant.hidesSession(sessionId) || isHiddenByOthers(sessionId),
+    observeSession: async sessionId => {
+      const query = ctx.get('sessionQuery') as { observeSession?: (id: string) => Promise<AssistantMcpSessionObservationLike> } | undefined
+      if (typeof query?.observeSession !== 'function') return undefined
+      return query.observeSession(sessionId)
+    },
+    dispatchTask: req => taskTracker.dispatch(req),
+    dismissNotification: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
+    onChanged: scheduleBroadcast,
+  })
 
   const rpcSurface: AssistantRpcSurface = {
     snapshot: buildSnapshot,
@@ -391,9 +470,14 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     },
     prompt: text => assistant.sendPrompt(text),
     cancel: () => assistant.cancel(),
-    reset: () => assistant.reset(),
+    reset: async () => {
+      const res = await assistant.reset()
+      if (res.ok) assistantMcp.revokeAll()
+      return res
+    },
     dismiss: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
     dismissMany: entries => stateStore.dismissMany(entries),
+    dispatch: req => taskTracker.dispatch(req),
     onChanged: scheduleBroadcast,
   }
 
@@ -414,6 +498,8 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         pendingStreamBroadcast = undefined
       }
       unsubHub()
+      assistantMcp.dispose()
+      taskTracker.dispose()
       for (const off of hostDisposers) {
         try { off() } catch { /* ignore teardown failures */ }
       }

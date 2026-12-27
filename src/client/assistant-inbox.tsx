@@ -20,6 +20,7 @@ import type {
   AssistantSessionItem,
   AssistantSessionStatus,
   AssistantSnapshot,
+  AssistantTaskStatus,
 } from '../protocol/assistant.ts'
 
 export interface AssistantInboxProps {
@@ -45,7 +46,7 @@ function statusLabel(acp: AcpStore, status: AssistantSessionStatus): string {
 function dotTone(status: AssistantSessionStatus): string {
   if (status === 'attention') return 'is-attention'
   if (status === 'failed') return 'is-failed'
-  if (status === 'finished' || status === 'aborted') return 'is-finished'
+  if (status === 'finished') return 'is-finished'
   if (status === 'running' || status === 'waiting') return 'is-running'
   return ''
 }
@@ -71,9 +72,137 @@ function formatTime(acp: AcpStore, timestamp: number): string {
   return new Date(timestamp).toLocaleDateString()
 }
 
+function taskStatusLabel(acp: AcpStore, status: AssistantTaskStatus): string {
+  switch (status) {
+    case 'running': return acp.label('运行中', 'Running')
+    case 'finished': return acp.label('已完成', 'Finished')
+    case 'failed': return acp.label('失败', 'Failed')
+    case 'aborted': return acp.label('已中止', 'Aborted')
+  }
+}
+
+export function AssistantDispatchForm({
+  acp,
+  ui,
+  snapshot,
+  onDispatched,
+}: {
+  acp: AcpStore
+  ui: UiState
+  snapshot: AssistantSnapshot | undefined
+  onDispatched?: () => void
+}) {
+  const workspaces = snapshot?.workspaces ?? []
+  const defaultWs = snapshot?.settings.defaultDispatchWorkspaceId ?? workspaces[0]?.id ?? ''
+  const [workspaceId, setWorkspaceId] = useState(defaultWs)
+  const [agentId, setAgentId] = useState('')
+  const [task, setTask] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+
+  const effectiveWorkspaceId =
+    workspaceId !== '' && workspaces.some(ws => ws.id === workspaceId)
+      ? workspaceId
+      : defaultWs
+  const effectiveAgentId =
+    agentId !== '' && ui.agents.some(agent => agent.id === agentId)
+      ? agentId
+      : ''
+
+  const handleSubmit = async (): Promise<void> => {
+    const trimmed = task.trim()
+    if (trimmed === '' || busy) return
+    setBusy(true)
+    setError(undefined)
+    const res = await acp.assistant.dispatchTask({
+      task: trimmed,
+      ...(effectiveWorkspaceId === '' ? {} : { workspaceId: effectiveWorkspaceId }),
+      ...(effectiveAgentId === '' ? {} : { agentId: effectiveAgentId }),
+    })
+    setBusy(false)
+    if (res.ok) {
+      setTask('')
+      onDispatched?.()
+    } else {
+      setError(res.message)
+    }
+  }
+
+  return (
+    <div className="ntr-asst-dispatch-form" aria-label={acp.label('派发项目任务', 'Dispatch project task')}>
+      <div className="ntr-asst-dispatch-row">
+        <select
+          className="ntr-asst-select"
+          aria-label={acp.label('目标工作区', 'Target workspace')}
+          disabled={busy || workspaces.length === 0}
+          value={effectiveWorkspaceId}
+          onChange={event => {
+            setWorkspaceId(event.target.value)
+            setError(undefined)
+          }}
+        >
+          {workspaces.length === 0 ? (
+            <option value="">{acp.label('暂无已注册工作区', 'No workspaces')}</option>
+          ) : (
+            workspaces.map(ws => (
+              <option key={ws.id} value={ws.id}>{ws.title || ws.path}</option>
+            ))
+          )}
+        </select>
+        <select
+          className="ntr-asst-select"
+          aria-label={acp.label('执行智能体', 'Agent')}
+          disabled={busy}
+          value={effectiveAgentId}
+          onChange={event => {
+            setAgentId(event.target.value)
+            setError(undefined)
+          }}
+        >
+          <option value="">{acp.label('默认智能体', 'Default agent')}</option>
+          {ui.agents.map(agent => (
+            <option key={agent.id} value={agent.id}>{agent.title || agent.id}</option>
+          ))}
+        </select>
+      </div>
+      <textarea
+        className="ntr-asst-input"
+        aria-label={acp.label('任务内容', 'Task description')}
+        style={{ minHeight: 54 }}
+        disabled={busy}
+        value={task}
+        placeholder={acp.label('描述要派发给该项目的任务（会在对应工作区新建真实对话）', 'Describe the task (creates a visible conversation in the target workspace)')}
+        onChange={event => {
+          setTask(event.target.value)
+          setError(undefined)
+        }}
+      />
+      {error !== undefined && (
+        <div className="ntr-asst-detail" style={{ color: 'var(--dsw-alias-state-error-primary, #c93b37)' }} role="alert">
+          {error}
+        </div>
+      )}
+      <div className="ntr-asst-composer-bar">
+        <span className="ntr-asst-detail">
+          {acp.label('任务会出现在对应项目的左侧会话列表', 'Runs as a top-level conversation in the workspace sidebar')}
+        </span>
+        <button
+          type="button"
+          className="ntr-asst-btn is-primary"
+          disabled={busy || task.trim() === '' || effectiveWorkspaceId === ''}
+          onClick={() => { void handleSubmit() }}
+        >
+          {busy ? acp.label('派发中…', 'Dispatching…') : acp.label('派发任务', 'Dispatch')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function AssistantInbox({ acp, ui, snapshot, onOpenSession, compact = false }: AssistantInboxProps) {
   ensureAcpStyle()
   const [showArchived, setShowArchived] = useState(false)
+  const [dispatchOpen, setDispatchOpen] = useState(false)
 
   const assistantAsks: PendingPermission[] = (snapshot?.assistantPermissions ?? []).map(pendingPermissionFrom)
   const acpPermissions = ui.permissions
@@ -89,6 +218,7 @@ export function AssistantInbox({ acp, ui, snapshot, onOpenSession, compact = fal
 
   const visibleItems = showArchived ? items : items.filter(item => !item.archived)
   const archivedCount = items.filter(item => item.archived).length
+  const tasks = snapshot?.tasks ?? []
   const unreadResults = items.filter(
     item => !item.archived && item.unread && (item.status === 'finished' || item.status === 'failed' || item.status === 'aborted'),
   )
@@ -188,6 +318,58 @@ export function AssistantInbox({ acp, ui, snapshot, onOpenSession, compact = fal
                   {item.statusDetail !== undefined && <span>{item.statusDetail}</span>}
                 </div>
               </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="ntr-asst-section" aria-label={acp.label('派发任务', 'Dispatched tasks')}>
+        <div className="ntr-asst-section-head">
+          <h3 className="ntr-asst-section-title">
+            {acp.label('派发任务', 'Project tasks')}
+            {tasks.length > 0 && <span className="ntr-asst-pill">{tasks.length}</span>}
+          </h3>
+          <button type="button" className="ntr-asst-btn" onClick={() => setDispatchOpen(open => !open)}>
+            {dispatchOpen ? acp.label('收起', 'Hide') : acp.label('派发新任务', 'New task')}
+          </button>
+        </div>
+
+        {dispatchOpen && (
+          <AssistantDispatchForm
+            acp={acp}
+            ui={ui}
+            snapshot={snapshot}
+            onDispatched={() => setDispatchOpen(false)}
+          />
+        )}
+
+        {tasks.length > 0 && (
+          <div className="ntr-asst-list">
+            {tasks.slice(0, compact ? 4 : 12).map(task => (
+              <article key={task.id} className="ntr-asst-card">
+                <div className="ntr-asst-row-top">
+                  <span className={`ntr-asst-dot ${dotTone(task.status)}`} aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="ntr-asst-row-link"
+                    title={task.title}
+                    onClick={() => onOpenSession(task.sessionId)}
+                  >
+                    {task.title}
+                  </button>
+                  <button type="button" className="ntr-asst-btn is-quiet" onClick={() => onOpenSession(task.sessionId)}>
+                    {acp.label('打开', 'Open')}
+                  </button>
+                </div>
+                <div className="ntr-asst-row-meta">
+                  <span className="ntr-asst-pill">{task.workspaceTitle}</span>
+                  <span>{taskStatusLabel(acp, task.status)}</span>
+                  <span>{task.agentId}</span>
+                </div>
+                {task.summary !== undefined && (
+                  <div className="ntr-asst-detail">{task.summary}</div>
+                )}
+              </article>
             ))}
           </div>
         )}

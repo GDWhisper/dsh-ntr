@@ -21,6 +21,11 @@ export const ASSISTANT_TERMINALS_MAX = 512
 export const ASSISTANT_DETAIL_MAX_CHARS = 240
 export const ASSISTANT_MESSAGES_MAX = 120
 export const ASSISTANT_MESSAGE_MAX_CHARS = 200_000
+export const ASSISTANT_TASKS_FILE = 'assistant-tasks.json'
+export const ASSISTANT_TASKS_VERSION = 1
+export const ASSISTANT_TASKS_MAX = 50
+export const ASSISTANT_MAX_ACTIVE_TASKS = 8
+export const ASSISTANT_TASK_MAX_CHARS = 10_000
 
 /** Durable user-configurable assistant preferences stored in `assistant-state.json`. */
 export interface AssistantSettings {
@@ -156,6 +161,69 @@ export interface AssistantWorkspaceOption {
   path: string
 }
 
+export type AssistantTaskStatus = 'running' | 'finished' | 'failed' | 'aborted'
+
+/** One project-scoped task dispatched by the assistant into a real DSH conversation. */
+export interface AssistantTaskView {
+  id: string
+  sessionId: string
+  title: string
+  workspaceId: string
+  workspaceTitle: string
+  cwd: string
+  agentId: string
+  task: string
+  status: AssistantTaskStatus
+  summary?: string
+  createdAt: number
+  updatedAt: number
+  finishedAt?: number
+}
+
+/** Request payload for `assistant/dispatch` and `assistant_dispatch_task`. */
+export interface AssistantDispatchRequest {
+  task: string
+  workspaceId?: string
+  agentId?: string
+  title?: string
+}
+
+/** Pure validator for untrusted `assistant/dispatch` payloads. */
+export function validateAssistantDispatchRequest(
+  raw: unknown,
+): { ok: true; request: AssistantDispatchRequest } | { ok: false; message: string } {
+  if (!isRecord(raw)) return { ok: false, message: 'dispatch payload must be an object' }
+  if (typeof raw.task !== 'string' || raw.task.trim() === '') {
+    return { ok: false, message: 'task must be a non-empty string' }
+  }
+  if (raw.task.length > ASSISTANT_TASK_MAX_CHARS) {
+    return { ok: false, message: `task exceeds ${String(ASSISTANT_TASK_MAX_CHARS)} characters` }
+  }
+  const req: AssistantDispatchRequest = { task: raw.task.trim() }
+  if (raw.workspaceId !== undefined) {
+    if (typeof raw.workspaceId !== 'string' || raw.workspaceId.length > 512) {
+      return { ok: false, message: 'workspaceId must be a string' }
+    }
+    const cleaned = cleanOptionalString(raw.workspaceId)
+    if (cleaned !== undefined) req.workspaceId = cleaned
+  }
+  if (raw.agentId !== undefined) {
+    if (typeof raw.agentId !== 'string' || raw.agentId.length > 128) {
+      return { ok: false, message: 'agentId must be a string' }
+    }
+    const cleaned = cleanOptionalString(raw.agentId)
+    if (cleaned !== undefined) req.agentId = cleaned
+  }
+  if (raw.title !== undefined) {
+    if (typeof raw.title !== 'string' || raw.title.length > 200) {
+      return { ok: false, message: 'title must be a string' }
+    }
+    const cleaned = cleanOptionalString(raw.title)
+    if (cleaned !== undefined) req.title = cleaned
+  }
+  return { ok: true, request: req }
+}
+
 export interface AssistantSnapshot {
   settings: AssistantSettings
   binding: AssistantBindingView
@@ -169,6 +237,8 @@ export interface AssistantSnapshot {
   assistantPermissions?: AssistantPendingAskView[]
   /** Host workspaces available for default dispatch configuration. */
   workspaces?: AssistantWorkspaceOption[]
+  /** Recent project-scoped tasks dispatched into visible DSH conversations. */
+  tasks?: AssistantTaskView[]
 }
 
 export type AssistantPersistError = { ok: false; error: 'persist_failed'; message: string }

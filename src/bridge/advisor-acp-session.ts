@@ -25,6 +25,8 @@ export interface AdvisorAcpSessionRestore {
   acpSessionId: string
   agentId: string
   cwd: string
+  /** Host-internal: restore onto the dedicated `{ kind: 'assistant' }` isolated scope. */
+  assistantScope?: true
 }
 
 /**

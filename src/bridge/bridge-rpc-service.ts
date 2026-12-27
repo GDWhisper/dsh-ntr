@@ -75,9 +75,11 @@ export class BridgeRpcService {
     // The definition decides (the binary limits the process, not the id); an
     // unknown id falls through to the shared slot and `bridgeFor` throws.
     const def = this.host.bridgeRegistry.defOf(agentId)
-    const scope: BridgeScope = isSingleSessionProtocolAgent(def ?? { id: agentId })
-      ? { kind: 'ephemeral', token: randomUUID() }
-      : { kind: 'agent' }
+    const scope: BridgeScope = opts?.assistantScope === true
+      ? { kind: 'assistant' }
+      : isSingleSessionProtocolAgent(def ?? { id: agentId })
+        ? { kind: 'ephemeral', token: randomUUID() }
+        : { kind: 'agent' }
     if (opts === undefined) {
       // The legacy `/acp` path, verbatim: roots-only fence inside openSession,
       // no spawn alignment. `cwd` is additive on the answer (the resolved

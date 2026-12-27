@@ -4,9 +4,11 @@
  */
 import type { AcpEvent } from '../../protocol.ts'
 import type {
+  AssistantDispatchRequest,
   AssistantDismissCursor,
   AssistantSettingsPatch,
   AssistantSnapshot,
+  AssistantTaskView,
 } from '../../protocol/assistant.ts'
 import type { UiState } from './state.ts'
 
@@ -201,6 +203,21 @@ export class AssistantSlice {
       if (!this.disposed) void this.refresh()
     } catch (error) {
       if (!this.disposed) this.host.flashError(error)
+    }
+  }
+
+  async dispatchTask(
+    request: AssistantDispatchRequest,
+  ): Promise<{ ok: true; task: AssistantTaskView } | { ok: false; message: string }> {
+    try {
+      const result = await this.host.call<{ task: AssistantTaskView }>('assistant/dispatch', request)
+      if (!this.disposed) {
+        this.host.mutate({ assistantError: undefined })
+        void this.refresh()
+      }
+      return { ok: true, task: result.task }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
   }
 }

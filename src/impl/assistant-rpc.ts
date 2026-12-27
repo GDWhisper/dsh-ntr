@@ -8,12 +8,15 @@
  */
 import type { RpcResult } from '../protocol.ts'
 import {
+  validateAssistantDispatchRequest,
   validateAssistantSettingsPatch,
+  type AssistantDispatchRequest,
   type AssistantDismissCursor,
   type AssistantPersistError,
   type AssistantSettings,
   type AssistantSettingsPatch,
   type AssistantSnapshot,
+  type AssistantTaskView,
 } from '../protocol/assistant.ts'
 
 export const ASSISTANT_PROMPT_MAX_CHARS = 20_000
@@ -37,6 +40,7 @@ export interface AssistantRpcSurface {
   reset(): Promise<AssistantRpcServiceResult<Record<never, never>>>
   dismiss(sessionId: string, cursorAt: number): { ok: true } | AssistantPersistError
   dismissMany(entries: readonly AssistantDismissCursor[]): { ok: true } | AssistantPersistError
+  dispatch?(request: AssistantDispatchRequest): Promise<AssistantRpcServiceResult<{ task: AssistantTaskView }>>
   /** Optional listener invoked after state-mutating calls so SSE broadcasts refresh. */
   onChanged?(): void
 }
@@ -156,6 +160,18 @@ export async function dispatchAssistantRpc(
       if (!res.ok) return fail(res.error, res.message)
       notifyChanged(surface)
       return ok({})
+    }
+
+    case 'assistant/dispatch': {
+      if (surface.dispatch === undefined) {
+        return fail('dispatch_unavailable', 'Task dispatch is not enabled on this host')
+      }
+      const parsed = validateAssistantDispatchRequest(params)
+      if (!parsed.ok) return fail('invalid_params', parsed.message)
+      const res = await surface.dispatch(parsed.request)
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({ task: res.task })
     }
 
     default:
