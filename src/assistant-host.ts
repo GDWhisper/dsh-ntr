@@ -18,7 +18,15 @@ import {
 } from './bridge/assistant-aggregator.ts'
 import { AssistantService, type AssistantAcpPort } from './bridge/assistant-service.ts'
 import { AssistantBindingStore, AssistantStateStore } from './bridge/assistant-store.ts'
+import { AssistantNativeHistoryStore } from './bridge/assistant-native-store.ts'
+import {
+  AssistantNativeRunner,
+  type AssistantAttachmentsStoreLike,
+  type AssistantLlmLike,
+} from './bridge/assistant-native.ts'
+import { AssistantNativePort } from './bridge/assistant-native-port.ts'
 import { createAssistantMcpRuntime, type AssistantMcpSessionObservationLike } from './bridge/assistant-mcp.ts'
+import { executeAssistantTool, type AssistantToolDeps } from './bridge/assistant-tools.ts'
 import { AssistantTaskTracker, type HostSessionControllerLike } from './bridge/assistant-tasks.ts'
 import type { EventHub } from './impl.ts'
 import type { AssistantRpcSurface } from './impl/assistant-rpc.ts'
@@ -91,6 +99,12 @@ function mapTurnEndStatus(stopReason: string | undefined, error: string | undefi
   return 'finished'
 }
 
+function mapNativeTurnEndStatus(kind: string | undefined): 'finished' | 'failed' | 'aborted' {
+  if (kind === 'aborted' || kind === 'cancelled' || kind === 'interrupted') return 'aborted'
+  if (kind === 'error' || kind === 'blocked') return 'failed'
+  return 'finished'
+}
+
 export function createAssistantHost(input: AssistantHostInput): AssistantHostHandle {
   const { ctx, hub, manager, isHiddenByOthers } = input
   const readWorkspaceRegistry = input.readWorkspaceRegistry ?? ((): NativeWorkspaceRegistryLike | undefined => {
@@ -109,6 +123,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const streamCoalesceMs = input.coalesceMs ?? STREAM_BROADCAST_COALESCE_MS
   const bindingStore = new AssistantBindingStore()
   const stateStore = new AssistantStateStore()
+  const nativeHistoryStore = new AssistantNativeHistoryStore()
 
   let disposed = false
   let pendingBroadcast: ReturnType<typeof setTimeout> | undefined
@@ -168,10 +183,25 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     closeSession: sessionId => manager.closeSession(sessionId),
   }
 
+  const nativeRunner = new AssistantNativeRunner({
+    getLlm: () => ctx.get('llm') as AssistantLlmLike | undefined,
+    getAttachments: () => ctx.get('attachments') as AssistantAttachmentsStoreLike | undefined,
+    executeTool: (name, args) => executeAssistantTool(toolDeps, name, args),
+  })
+
+  const nativePort = new AssistantNativePort({
+    runner: nativeRunner,
+    historyStore: nativeHistoryStore,
+    getSettings: () => stateStore.getSettings(),
+    onBindingChange: () => { scheduleBroadcast() },
+    onMessagesChange: () => { scheduleStreamBroadcast() },
+  })
+
   const assistant = new AssistantService({
     port,
     bindingStore,
     getSettings: () => stateStore.getSettings(),
+    native: nativePort,
     onBindingChange: () => { scheduleBroadcast() },
   })
 
@@ -244,8 +274,37 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       const settings = stateStore.getSettings()
       return settings.overrideAgentId ?? port.resolvedDefaultAgent()
     },
+    getDefaultDispatchChannel: () => stateStore.getSettings().defaultDispatchChannel ?? 'acp',
+    getDefaultDispatchPreset: () => stateStore.getSettings().defaultDispatchPreset,
+    getDefaultDispatchNativeModel: () => stateStore.getSettings().defaultDispatchNativeModel,
+    getDefaultDispatchNativeEffort: () => stateStore.getSettings().defaultDispatchNativeEffort,
     hasAgent: agentId => manager.defOf(agentId) !== undefined,
     bindChatAgent: (dshSessionId, agentId) => manager.bindChatAgent(dshSessionId, agentId),
+    selectNativeModel: async (dshSessionId, model, effort) => {
+      const agents = ctx.get('agents') as {
+        get?(id: string): { model?: { select?(selection: { provider: string; model: string; reasoningEffort?: string }): void } } | undefined
+      } | undefined
+      const liveAgent = typeof agents?.get === 'function' ? agents.get(dshSessionId) : undefined
+      if (typeof liveAgent?.model?.select === 'function') {
+        liveAgent.model.select({
+          provider: model.provider,
+          model: model.model,
+          ...(effort === undefined ? {} : { reasoningEffort: effort }),
+        })
+        return
+      }
+      const controller = ctx.get('sessionController') as HostSessionControllerLike | undefined
+      if (typeof controller?.selectModel === 'function') {
+        await controller.selectModel({
+          sessionId: dshSessionId,
+          provider: model.provider,
+          model: model.model,
+          ...(effort === undefined ? {} : { reasoningEffort: effort }),
+        })
+        return
+      }
+      throw new Error('This host cannot select a specific native model for dispatched sessions')
+    },
     archiveSession: async dshSessionId => {
       const registry = readWorkspaceRegistry() as { archiveSession?: (id: string) => Promise<void> } | undefined
       if (typeof registry?.archiveSession === 'function') {
@@ -406,6 +465,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
               ? reason.message
               : undefined
         aggregator.noteNativeTurnEnd(sid, kind, summary)
+        taskTracker.noteTurnEnd(sid, mapNativeTurnEndStatus(kind), summary)
         scheduleBroadcast()
         break
       }
@@ -458,7 +518,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     }
   }
 
-  const assistantMcp = createAssistantMcpRuntime({
+  const toolDeps: AssistantToolDeps = {
     listWorkspaces: readWorkspaces,
     getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
     getSnapshot: buildSnapshot,
@@ -471,7 +531,9 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     dispatchTask: req => taskTracker.dispatch(req),
     dismissNotification: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
     onChanged: scheduleBroadcast,
-  })
+  }
+
+  const assistantMcp = createAssistantMcpRuntime(toolDeps)
 
   const rpcSurface: AssistantRpcSurface = {
     snapshot: buildSnapshot,
@@ -511,6 +573,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         pendingStreamBroadcast = undefined
       }
       unsubHub()
+      nativePort.cancel()
       assistantMcp.dispose()
       taskTracker.dispose()
       for (const off of hostDisposers) {

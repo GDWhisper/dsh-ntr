@@ -17,6 +17,12 @@ export const ASSISTANT_STATE_FILE = 'assistant-state.json'
 export const ASSISTANT_WORKSPACE_NAME = 'assistant'
 export const ASSISTANT_BINDINGS_VERSION = 1
 export const ASSISTANT_STATE_VERSION = 1
+export const ASSISTANT_NATIVE_HISTORY_FILE = 'assistant-native-history.json'
+export const ASSISTANT_NATIVE_HISTORY_VERSION = 1
+export const ASSISTANT_NATIVE_HISTORY_MAX_MESSAGES = 80
+export const ASSISTANT_NATIVE_HISTORY_MAX_CHARS = 120_000
+export const ASSISTANT_NATIVE_MAX_TOOL_STEPS = 8
+export const ASSISTANT_MAX_FALLBACKS = 8
 export const ASSISTANT_DISMISSALS_MAX = 512
 export const ASSISTANT_TERMINALS_MAX = 512
 export const ASSISTANT_DETAIL_MAX_CHARS = 240
@@ -40,6 +46,15 @@ export const ASSISTANT_DEFAULT_NAME_EN = 'NTR Assistant'
 export type AssistantLogoStyle = 'animated' | 'minimal'
 export const DEFAULT_ASSISTANT_LOGO_STYLE: AssistantLogoStyle = 'animated'
 
+/** Execution channel shared by the assistant brain and task dispatch defaults. */
+export type AssistantChannel = 'acp' | 'native'
+
+/** Native DSH model reference (`provider` must never be `'acp'`). */
+export interface AssistantModelRef {
+  provider: string
+  model: string
+}
+
 /** Durable user-configurable assistant preferences stored in `assistant-state.json`. */
 export interface AssistantSettings {
   /** Mount the top-left `sidebar.panellist` launcher and matching `main` panel. */
@@ -50,6 +65,14 @@ export interface AssistantSettings {
   customName?: string
   /** Optional visual style for the fixed NTR logo (`'animated'` when omitted). */
   logoStyle?: AssistantLogoStyle
+  /** Assistant brain channel (`'acp'` when omitted). */
+  channel?: AssistantChannel
+  /** Native DSH model selected when `channel === 'native'`. */
+  nativeModel?: AssistantModelRef
+  /** Optional reasoning effort override when `channel === 'native'`. */
+  nativeEffort?: string
+  /** Ordered fallback native models tried when `nativeModel` is unavailable or fails. */
+  nativeFallbacks?: AssistantModelRef[]
   /** Optional explicit agent override; absent falls back to `SettingsService.resolvedDefaultAgent()`. */
   overrideAgentId?: string
   /** Optional explicit model override paired with `overrideAgentId`. */
@@ -58,6 +81,14 @@ export interface AssistantSettings {
   overrideEffort?: string
   /** Optional default target workspace id used when dispatching background tasks. */
   defaultDispatchWorkspaceId?: string
+  /** Default channel used when dispatching project tasks (`'acp'` when omitted). */
+  defaultDispatchChannel?: AssistantChannel
+  /** Default DSH agent preset id used when dispatching native tasks (e.g. `'standard'`). */
+  defaultDispatchPreset?: string
+  /** Optional native model selected for newly dispatched native tasks. */
+  defaultDispatchNativeModel?: AssistantModelRef
+  /** Optional reasoning effort selected for newly dispatched native tasks. */
+  defaultDispatchNativeEffort?: string
 }
 
 export type AssistantSettingsPatch = {
@@ -65,10 +96,18 @@ export type AssistantSettingsPatch = {
   floatingOrbEnabled?: boolean
   customName?: string | null
   logoStyle?: AssistantLogoStyle | null
+  channel?: AssistantChannel | null
+  nativeModel?: AssistantModelRef | null
+  nativeEffort?: string | null
+  nativeFallbacks?: AssistantModelRef[] | null
   overrideAgentId?: string | null
   overrideModel?: string | null
   overrideEffort?: string | null
   defaultDispatchWorkspaceId?: string | null
+  defaultDispatchChannel?: AssistantChannel | null
+  defaultDispatchPreset?: string | null
+  defaultDispatchNativeModel?: AssistantModelRef | null
+  defaultDispatchNativeEffort?: string | null
 }
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
@@ -76,9 +115,11 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   floatingOrbEnabled: false,
 }
 
-/** Public view of the assistant's own hidden ACP session binding. */
+/** Public view of the assistant's own session binding (ACP or native). */
 export interface AssistantBindingView {
   state: 'ready' | 'released' | 'unconfigured' | 'error'
+  channel?: AssistantChannel
+  provider?: string
   agentId?: string
   model?: string
   effort?: string | null
@@ -111,6 +152,12 @@ export interface AssistantSessionItem {
   statusDetail?: string
   updatedAt: number
   unread: boolean
+  /**
+   * True only for assistant-tracked task sessions (an active dispatched task,
+   * or its settled outcome is still the current unread result). Only these
+   * items may drive assistant notifications.
+   */
+  assistantTracked?: boolean
   /** True only for ACP items backed by `PermissionLedger` / elicitation decisions. */
   canDecideInline: boolean
   pendingRequestIds?: string[]
@@ -206,7 +253,11 @@ export interface AssistantTaskView {
   workspaceId: string
   workspaceTitle: string
   cwd: string
+  channel?: AssistantChannel
   agentId: string
+  agentPreset?: string
+  provider?: string
+  model?: string
   task: string
   status: AssistantTaskStatus
   summary?: string
@@ -219,8 +270,56 @@ export interface AssistantTaskView {
 export interface AssistantDispatchRequest {
   task: string
   workspaceId?: string
+  channel?: AssistantChannel
   agentId?: string
+  agentPreset?: string
+  model?: AssistantModelRef
+  effort?: string
   title?: string
+}
+
+function cleanModelRef(value: unknown): AssistantModelRef | undefined {
+  if (!isRecord(value)) return undefined
+  const provider = cleanOptionalString(value.provider)
+  const model = cleanOptionalString(value.model)
+  if (provider === undefined || model === undefined || provider === 'acp') return undefined
+  if (provider.length > 128 || model.length > 256) return undefined
+  return { provider, model }
+}
+
+function cleanModelRefList(value: unknown): AssistantModelRef[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: AssistantModelRef[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    const ref = cleanModelRef(item)
+    if (ref === undefined) continue
+    const key = `${ref.provider}\u0000${ref.model}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(ref)
+    if (out.length >= ASSISTANT_MAX_FALLBACKS) break
+  }
+  return out
+}
+
+function validateModelRefValue(value: unknown, field: string): { ok: true; ref: AssistantModelRef } | { ok: false; message: string } {
+  if (!isRecord(value)) return { ok: false, message: `${field} must be an object with provider and model` }
+  if (typeof value.provider !== 'string' || typeof value.model !== 'string') {
+    return { ok: false, message: `${field} requires string provider and model` }
+  }
+  const provider = value.provider.trim()
+  const model = value.model.trim()
+  if (provider === '' || model === '') {
+    return { ok: false, message: `${field} requires non-empty provider and model` }
+  }
+  if (provider === 'acp') {
+    return { ok: false, message: `${field} must reference a native DSH provider, not "acp"` }
+  }
+  if (provider.length > 128 || model.length > 256) {
+    return { ok: false, message: `${field} is too long` }
+  }
+  return { ok: true, ref: { provider, model } }
 }
 
 /** Pure validator for untrusted `assistant/dispatch` payloads. */
@@ -242,12 +341,48 @@ export function validateAssistantDispatchRequest(
     const cleaned = cleanOptionalString(raw.workspaceId)
     if (cleaned !== undefined) req.workspaceId = cleaned
   }
+  if (raw.channel !== undefined) {
+    if (raw.channel !== 'acp' && raw.channel !== 'native') {
+      return { ok: false, message: 'channel must be "acp" or "native"' }
+    }
+    req.channel = raw.channel
+  }
   if (raw.agentId !== undefined) {
     if (typeof raw.agentId !== 'string' || raw.agentId.length > 128) {
       return { ok: false, message: 'agentId must be a string' }
     }
     const cleaned = cleanOptionalString(raw.agentId)
     if (cleaned !== undefined) req.agentId = cleaned
+  }
+  if (raw.agentPreset !== undefined) {
+    if (typeof raw.agentPreset !== 'string' || raw.agentPreset.length > 128) {
+      return { ok: false, message: 'agentPreset must be a string' }
+    }
+    const cleaned = cleanOptionalString(raw.agentPreset)
+    if (cleaned !== undefined) {
+      if (cleaned === 'acp') {
+        return { ok: false, message: 'agentPreset for native dispatch must not be "acp"' }
+      }
+      req.agentPreset = cleaned
+    }
+  }
+  if (raw.model !== undefined) {
+    const parsedModel = validateModelRefValue(raw.model, 'model')
+    if (!parsedModel.ok) return parsedModel
+    req.model = parsedModel.ref
+  }
+  if (raw.effort !== undefined) {
+    if (typeof raw.effort !== 'string' || raw.effort.length > 128) {
+      return { ok: false, message: 'effort must be a string' }
+    }
+    const cleaned = cleanOptionalString(raw.effort)
+    if (cleaned !== undefined) req.effort = cleaned
+  }
+  if (req.channel === 'acp' && (req.agentPreset !== undefined || req.model !== undefined || req.effort !== undefined)) {
+    return { ok: false, message: 'agentPreset, model, and effort are only valid when channel is "native"' }
+  }
+  if (req.channel === 'native' && req.agentId !== undefined) {
+    return { ok: false, message: 'agentId is only valid when channel is "acp"' }
   }
   if (raw.title !== undefined) {
     if (typeof raw.title !== 'string' || raw.title.length > 200) {
@@ -415,6 +550,15 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (raw.logoStyle === 'minimal') {
     out.logoStyle = 'minimal'
   }
+  if (raw.channel === 'native') {
+    out.channel = 'native'
+  }
+  const nativeModel = cleanModelRef(raw.nativeModel)
+  if (nativeModel !== undefined) out.nativeModel = nativeModel
+  const nativeEffort = cleanOptionalString(raw.nativeEffort)
+  if (nativeEffort !== undefined && nativeModel !== undefined) out.nativeEffort = nativeEffort
+  const nativeFallbacks = cleanModelRefList(raw.nativeFallbacks)
+  if (nativeFallbacks !== undefined && nativeFallbacks.length > 0) out.nativeFallbacks = nativeFallbacks
   if (overrideAgentId !== undefined) {
     out.overrideAgentId = overrideAgentId
     if (overrideModel !== undefined) out.overrideModel = overrideModel
@@ -422,6 +566,21 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   }
   if (defaultDispatchWorkspaceId !== undefined) {
     out.defaultDispatchWorkspaceId = defaultDispatchWorkspaceId
+  }
+  if (raw.defaultDispatchChannel === 'native') {
+    out.defaultDispatchChannel = 'native'
+  }
+  const defaultDispatchPreset = cleanOptionalString(raw.defaultDispatchPreset)
+  if (defaultDispatchPreset !== undefined && defaultDispatchPreset !== 'acp') {
+    out.defaultDispatchPreset = defaultDispatchPreset
+  }
+  const defaultDispatchNativeModel = cleanModelRef(raw.defaultDispatchNativeModel)
+  if (defaultDispatchNativeModel !== undefined) {
+    out.defaultDispatchNativeModel = defaultDispatchNativeModel
+  }
+  const defaultDispatchNativeEffort = cleanOptionalString(raw.defaultDispatchNativeEffort)
+  if (defaultDispatchNativeEffort !== undefined && defaultDispatchNativeModel !== undefined) {
+    out.defaultDispatchNativeEffort = defaultDispatchNativeEffort
   }
   return out
 }
@@ -443,9 +602,20 @@ export function applyAssistantSettingsPatch(
     if (patch.logoStyle === 'minimal') next.logoStyle = 'minimal'
     else delete next.logoStyle
   }
+  if (patch.channel !== undefined) {
+    if (patch.channel === 'native') next.channel = 'native'
+    else delete next.channel
+  }
 
   const applyOptional = (
-    key: 'overrideAgentId' | 'overrideModel' | 'overrideEffort' | 'defaultDispatchWorkspaceId',
+    key:
+      | 'nativeEffort'
+      | 'overrideAgentId'
+      | 'overrideModel'
+      | 'overrideEffort'
+      | 'defaultDispatchWorkspaceId'
+      | 'defaultDispatchPreset'
+      | 'defaultDispatchNativeEffort',
     value: string | null | undefined,
   ): void => {
     if (value === undefined) return
@@ -456,6 +626,47 @@ export function applyAssistantSettingsPatch(
     const cleaned = cleanOptionalString(value)
     if (cleaned === undefined) delete next[key]
     else next[key] = cleaned
+  }
+
+  const applyModelRef = (
+    key: 'nativeModel' | 'defaultDispatchNativeModel',
+    effortKey: 'nativeEffort' | 'defaultDispatchNativeEffort',
+    value: AssistantModelRef | null | undefined,
+    effortPatch: string | null | undefined,
+  ): void => {
+    const prev = next[key]
+    if (value !== undefined) {
+      if (value === null) {
+        delete next[key]
+        delete next[effortKey]
+        return
+      }
+      const cleaned = cleanModelRef(value)
+      if (cleaned === undefined) {
+        delete next[key]
+        delete next[effortKey]
+        return
+      }
+      next[key] = cleaned
+      const changed = prev === undefined || prev.provider !== cleaned.provider || prev.model !== cleaned.model
+      if (changed && effortPatch === undefined) delete next[effortKey]
+    }
+    if (next[key] === undefined) {
+      delete next[effortKey]
+    } else {
+      applyOptional(effortKey, effortPatch)
+    }
+  }
+
+  applyModelRef('nativeModel', 'nativeEffort', patch.nativeModel, patch.nativeEffort)
+  if (patch.nativeFallbacks !== undefined) {
+    if (patch.nativeFallbacks === null) {
+      delete next.nativeFallbacks
+    } else {
+      const cleaned = cleanModelRefList(patch.nativeFallbacks) ?? []
+      if (cleaned.length === 0) delete next.nativeFallbacks
+      else next.nativeFallbacks = cleaned
+    }
   }
 
   const prevAgent = next.overrideAgentId
@@ -475,6 +686,24 @@ export function applyAssistantSettingsPatch(
   }
 
   applyOptional('defaultDispatchWorkspaceId', patch.defaultDispatchWorkspaceId)
+  if (patch.defaultDispatchChannel !== undefined) {
+    if (patch.defaultDispatchChannel === 'native') next.defaultDispatchChannel = 'native'
+    else delete next.defaultDispatchChannel
+  }
+  if (patch.defaultDispatchPreset !== undefined) {
+    if (patch.defaultDispatchPreset === null) delete next.defaultDispatchPreset
+    else {
+      const cleaned = cleanOptionalString(patch.defaultDispatchPreset)
+      if (cleaned === undefined || cleaned === 'acp') delete next.defaultDispatchPreset
+      else next.defaultDispatchPreset = cleaned
+    }
+  }
+  applyModelRef(
+    'defaultDispatchNativeModel',
+    'defaultDispatchNativeEffort',
+    patch.defaultDispatchNativeModel,
+    patch.defaultDispatchNativeEffort,
+  )
   return next
 }
 
@@ -493,13 +722,64 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     return undefined
   }
   const checkOptStr = (
-    key: 'overrideAgentId' | 'overrideModel' | 'overrideEffort' | 'defaultDispatchWorkspaceId',
+    key:
+      | 'nativeEffort'
+      | 'overrideAgentId'
+      | 'overrideModel'
+      | 'overrideEffort'
+      | 'defaultDispatchWorkspaceId'
+      | 'defaultDispatchPreset'
+      | 'defaultDispatchNativeEffort',
   ): string | undefined => {
     const value = raw[key]
     if (value === undefined) return undefined
     if (value !== null && typeof value !== 'string') return `${key} must be a string or null`
     if (typeof value === 'string' && value.length > 512) return `${key} is too long`
+    if (key === 'defaultDispatchPreset' && typeof value === 'string' && value.trim() === 'acp') {
+      return 'defaultDispatchPreset must not be "acp"'
+    }
     patch[key] = value
+    return undefined
+  }
+  const checkChannel = (key: 'channel' | 'defaultDispatchChannel'): string | undefined => {
+    const value = raw[key]
+    if (value === undefined) return undefined
+    if (value === null || value === 'acp' || value === 'native') {
+      patch[key] = value
+      return undefined
+    }
+    return `${key} must be "acp", "native", or null`
+  }
+  const checkModelRef = (key: 'nativeModel' | 'defaultDispatchNativeModel'): string | undefined => {
+    const value = raw[key]
+    if (value === undefined) return undefined
+    if (value === null) {
+      patch[key] = null
+      return undefined
+    }
+    const parsed = validateModelRefValue(value, key)
+    if (!parsed.ok) return parsed.message
+    patch[key] = parsed.ref
+    return undefined
+  }
+  const checkFallbacks = (): string | undefined => {
+    const value = raw.nativeFallbacks
+    if (value === undefined) return undefined
+    if (value === null) {
+      patch.nativeFallbacks = null
+      return undefined
+    }
+    if (!Array.isArray(value)) return 'nativeFallbacks must be an array or null'
+    if (value.length > ASSISTANT_MAX_FALLBACKS) {
+      return `nativeFallbacks exceeds ${String(ASSISTANT_MAX_FALLBACKS)} items`
+    }
+    const refs: AssistantModelRef[] = []
+    for (const item of value) {
+      const parsed = validateModelRefValue(item, 'nativeFallbacks[]')
+      if (!parsed.ok) return parsed.message
+      refs.push(parsed.ref)
+    }
+    patch.nativeFallbacks = refs
     return undefined
   }
   const checkCustomName = (): string | undefined => {
@@ -535,10 +815,18 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     ?? checkBool('floatingOrbEnabled')
     ?? checkCustomName()
     ?? checkLogoStyle()
+    ?? checkChannel('channel')
+    ?? checkModelRef('nativeModel')
+    ?? checkOptStr('nativeEffort')
+    ?? checkFallbacks()
     ?? checkOptStr('overrideAgentId')
     ?? checkOptStr('overrideModel')
     ?? checkOptStr('overrideEffort')
     ?? checkOptStr('defaultDispatchWorkspaceId')
+    ?? checkChannel('defaultDispatchChannel')
+    ?? checkOptStr('defaultDispatchPreset')
+    ?? checkModelRef('defaultDispatchNativeModel')
+    ?? checkOptStr('defaultDispatchNativeEffort')
   if (err !== undefined) return { ok: false, message: err }
   return { ok: true, patch }
 }
@@ -571,26 +859,27 @@ export function compareAssistantItems(a: AssistantSessionItem, b: AssistantSessi
 
 /**
  * Compute compact badge semantics following strict priority: attention > failed > finished > running.
- * Pending approvals/questions count across all non-archived sessions; running and unread terminal
- * counts only cover sessions explicitly present in `trackedSessionIds`. When `trackedSessionIds`
- * is omitted (fail-closed), only `attention` items are counted.
+ * Only non-archived items explicitly marked `assistantTracked` contribute: those are the
+ * assistant-dispatched task sessions. Ordinary ACP chats and native sessions keep their own
+ * approvals/questions visible in the all-sessions list, but never light up the assistant badge.
+ * An omitted/false flag is fail-closed (counts nothing).
+ * An attention item contributes its pending request count when `pendingRequestIds` is present
+ * (one for a native approval item), so the badge and the panel activity count share one unit.
  */
-export function computeAssistantBadge(
-  items: readonly AssistantSessionItem[],
-  trackedSessionIds?: ReadonlySet<string>,
-): AssistantBadgeSummary {
+export function computeAssistantBadge(items: readonly AssistantSessionItem[]): AssistantBadgeSummary {
   let attention = 0
   let failedUnread = 0
   let finishedUnread = 0
   let running = 0
   for (const item of items) {
-    if (item.archived) continue
+    if (item.archived || item.assistantTracked !== true) continue
     if (item.status === 'attention') {
-      attention++
+      attention += item.pendingRequestIds !== undefined && item.pendingRequestIds.length > 0
+        ? item.pendingRequestIds.length
+        : 1
       continue
     }
-    if (trackedSessionIds === undefined || !trackedSessionIds.has(item.sessionId)) continue
-    if (item.status === 'running' || item.status === 'waiting') running++
+    else if (item.status === 'running' || item.status === 'waiting') running++
     else if (item.unread && item.status === 'failed') failedUnread++
     else if (item.unread && (item.status === 'finished' || item.status === 'aborted')) finishedUnread++
   }

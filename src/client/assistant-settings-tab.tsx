@@ -3,6 +3,7 @@
  */
 import { useEffect, useId, useState } from 'react'
 import { AssistantLogo } from './assistant-logo.tsx'
+import { AssistantNativeFallbackFields, AssistantNativeModelFields } from './assistant-native-fields.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore, UiState } from './store.ts'
 import {
@@ -27,12 +28,17 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   const [saving, setSaving] = useState(false)
   const nameHelpId = useId()
   const logoStyle = assistantLogoStyle(settings)
+  const channel = settings.channel === 'native' ? 'native' : 'acp'
+  const dispatchChannel = settings.defaultDispatchChannel === 'native' ? 'native' : 'acp'
   const overrideAgentId = settings.overrideAgentId ?? ''
+  const nativePresets = (ui.advisorPresets ?? []).filter(preset => preset.id !== 'acp')
   const [nameDraft, setNameDraft] = useState(settings.customName ?? '')
   const [modelDraft, setModelDraft] = useState(settings.overrideModel ?? '')
 
   useEffect(() => {
     void acp.assistant.refresh()
+    void acp.advisor?.refreshModels?.()
+    void acp.advisor?.refreshPresets?.()
   }, [acp])
 
   useEffect(() => {
@@ -242,113 +248,253 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
 
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('专用智能体', 'Dedicated agent')}</div>
+            <div className="dwa-preference-label">{acp.label('助理通道', 'Assistant channel')}</div>
             <div className="dwa-preference-copy">
-              {acp.label('默认跟随 NTR 当前默认智能体；切换仅影响助理自己的隐藏会话', 'Defaults to NTR’s resolved default agent; changes affect only the assistant session')}
+              {channel === 'native'
+                ? acp.label(
+                  '使用宿主原生模型运行助理，通过内置工具查会话与派任务，历史保存在本地状态目录。切换回 ACP 会清空原生历史。',
+                  'Runs the assistant on a host native model with the 5 built-in tools and local history persistence. Switching back to ACP clears native history.',
+                )
+                : acp.label(
+                  '使用专用隐藏 ACP 会话运行助理，支持文件附件与远端会话恢复。',
+                  'Runs the assistant inside a dedicated hidden ACP session with file attachments and remote resume.',
+                )}
             </div>
           </div>
-          <select
-            className="ntr-asst-select"
-            aria-label={acp.label('专用智能体', 'Dedicated agent')}
-            disabled={saving}
-            value={overrideAgentId}
-            onChange={event => {
-              const value = event.target.value
-              void patch({ overrideAgentId: value === '' ? null : value })
-            }}
-          >
-            <option value="">{acp.label('跟随默认智能体', 'Follow default agent')}</option>
-            {staleAgent && (
-              <option value={overrideAgentId}>
-                {acp.label(`${overrideAgentId}（不可用）`, `${overrideAgentId} (unavailable)`)}
-              </option>
-            )}
-            {agents.map(agent => (
-              <option key={agent.id} value={agent.id}>{agent.title || agent.id}</option>
-            ))}
-          </select>
+          <div className="dwa-seg" role="group" aria-label={acp.label('助理通道', 'Assistant channel')}>
+            <button
+              type="button"
+              className={channel === 'acp' ? 'is-on' : ''}
+              aria-pressed={channel === 'acp'}
+              disabled={saving}
+              onClick={() => { if (channel !== 'acp') void patch({ channel: 'acp' }) }}
+            >
+              {acp.label('ACP 智能体', 'ACP agent')}
+            </button>
+            <button
+              type="button"
+              className={channel === 'native' ? 'is-on' : ''}
+              aria-pressed={channel === 'native'}
+              disabled={saving}
+              onClick={() => { if (channel !== 'native') void patch({ channel: 'native' }) }}
+            >
+              {acp.label('DSH 原生模型', 'DSH native model')}
+            </button>
+          </div>
         </div>
 
-        {overrideAgentId !== '' && (
-          <div className="dwa-preference-row">
-            <div>
-              <div className="dwa-preference-label">{acp.label('模型覆盖', 'Model override')}</div>
-              <div className="dwa-preference-copy">
-                {acp.label('留空则使用该智能体默认模型；不可用时会明确报错，不会自动替换', 'Leave blank for the agent default; unavailable models error explicitly')}
+        {channel === 'native' ? (
+          <>
+            <AssistantNativeModelFields
+              acp={acp}
+              ui={ui}
+              model={settings.nativeModel}
+              effort={settings.nativeEffort}
+              saving={saving}
+              modelLabel={acp.label('助理原生模型', 'Assistant native model')}
+              modelCopy={acp.label('选择宿主已配置的原生模型（不含 ACP）。', 'Pick a configured native host model (excludes ACP).')}
+              effortLabel={acp.label('原生推理等级', 'Native reasoning effort')}
+              effortCopy={acp.label('留空则跟随模型默认；不可用时自动降级到最接近的等级。', 'Blank follows the model default; falls back to the nearest published level.')}
+              emptyLabel={acp.label('未选择', 'Not selected')}
+              onPickModel={next => { void patch({ nativeModel: next }) }}
+              onPickEffort={next => { void patch({ nativeEffort: next }) }}
+            />
+            <AssistantNativeFallbackFields
+              acp={acp}
+              ui={ui}
+              settings={settings}
+              saving={saving}
+              patch={patch}
+            />
+          </>
+        ) : (
+          <>
+            <div className="dwa-preference-row">
+              <div>
+                <div className="dwa-preference-label">{acp.label('专用智能体', 'Dedicated agent')}</div>
+                <div className="dwa-preference-copy">
+                  {acp.label('默认跟随 NTR 当前默认智能体；切换仅影响助理自己的隐藏会话', 'Defaults to NTR’s resolved default agent; changes affect only the assistant session')}
+                </div>
               </div>
-            </div>
-            {modelChoices.length > 0 ? (
               <select
                 className="ntr-asst-select"
-                aria-label={acp.label('模型覆盖', 'Model override')}
+                aria-label={acp.label('专用智能体', 'Dedicated agent')}
                 disabled={saving}
-                value={settings.overrideModel ?? ''}
+                value={overrideAgentId}
                 onChange={event => {
                   const value = event.target.value
-                  void patch({ overrideModel: value === '' ? null : value })
+                  void patch({ overrideAgentId: value === '' ? null : value })
                 }}
               >
-                <option value="">{acp.label('智能体默认模型', 'Agent default')}</option>
-                {staleModel && settings.overrideModel !== undefined && (
-                  <option value={settings.overrideModel}>
-                    {acp.label(`${settings.overrideModel}（不可用）`, `${settings.overrideModel} (unavailable)`)}
+                <option value="">{acp.label('跟随默认智能体', 'Follow default agent')}</option>
+                {staleAgent && (
+                  <option value={overrideAgentId}>
+                    {acp.label(`${overrideAgentId}（不可用）`, `${overrideAgentId} (unavailable)`)}
                   </option>
                 )}
-                {modelChoices.map(model => (
-                  <option key={model.value} value={model.value}>{model.name || model.value}</option>
+                {agents.map(agent => (
+                  <option key={agent.id} value={agent.id}>{agent.title || agent.id}</option>
                 ))}
               </select>
-            ) : (
-              <input
-                key={overrideAgentId}
-                type="text"
-                className="ntr-asst-select"
-                aria-label={acp.label('模型覆盖', 'Model override')}
-                disabled={saving}
-                placeholder={acp.label('默认模型', 'Default model')}
-                value={modelDraft}
-                onChange={event => setModelDraft(event.target.value)}
-                onBlur={commitModelDraft}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    commitModelDraft()
-                  }
-                }}
-              />
+            </div>
+
+            {overrideAgentId !== '' && (
+              <div className="dwa-preference-row">
+                <div>
+                  <div className="dwa-preference-label">{acp.label('模型覆盖', 'Model override')}</div>
+                  <div className="dwa-preference-copy">
+                    {acp.label('留空则使用该智能体默认模型；不可用时会明确报错，不会自动替换', 'Leave blank for the agent default; unavailable models error explicitly')}
+                  </div>
+                </div>
+                {modelChoices.length > 0 ? (
+                  <select
+                    className="ntr-asst-select"
+                    aria-label={acp.label('模型覆盖', 'Model override')}
+                    disabled={saving}
+                    value={settings.overrideModel ?? ''}
+                    onChange={event => {
+                      const value = event.target.value
+                      void patch({ overrideModel: value === '' ? null : value })
+                    }}
+                  >
+                    <option value="">{acp.label('智能体默认模型', 'Agent default')}</option>
+                    {staleModel && settings.overrideModel !== undefined && (
+                      <option value={settings.overrideModel}>
+                        {acp.label(`${settings.overrideModel}（不可用）`, `${settings.overrideModel} (unavailable)`)}
+                      </option>
+                    )}
+                    {modelChoices.map(model => (
+                      <option key={model.value} value={model.value}>{model.name || model.value}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    key={overrideAgentId}
+                    type="text"
+                    className="ntr-asst-select"
+                    aria-label={acp.label('模型覆盖', 'Model override')}
+                    disabled={saving}
+                    placeholder={acp.label('默认模型', 'Default model')}
+                    value={modelDraft}
+                    onChange={event => setModelDraft(event.target.value)}
+                    onBlur={commitModelDraft}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                        event.preventDefault()
+                        commitModelDraft()
+                      }
+                    }}
+                  />
+                )}
+              </div>
             )}
-          </div>
+
+            {overrideAgentId !== '' && (effortChoices.length > 0 || settings.overrideEffort !== undefined) && (
+              <div className="dwa-preference-row">
+                <div>
+                  <div className="dwa-preference-label">{acp.label('推理等级', 'Reasoning effort')}</div>
+                  <div className="dwa-preference-copy">
+                    {acp.label('留空则使用该模型的默认等级；不可用时会明确报错', 'Leave blank for the model default; unavailable levels error explicitly')}
+                  </div>
+                </div>
+                <select
+                  className="ntr-asst-select"
+                  aria-label={acp.label('推理等级', 'Reasoning effort')}
+                  disabled={saving}
+                  value={settings.overrideEffort ?? ''}
+                  onChange={event => {
+                    const value = event.target.value
+                    void patch({ overrideEffort: value === '' ? null : value })
+                  }}
+                >
+                  <option value="">{acp.label('模型默认等级', 'Model default')}</option>
+                  {staleEffort && settings.overrideEffort !== undefined && (
+                    <option value={settings.overrideEffort}>
+                      {acp.label(`${settings.overrideEffort}（不可用）`, `${settings.overrideEffort} (unavailable)`)}
+                    </option>
+                  )}
+                  {effortChoices.map(effort => (
+                    <option key={effort.id} value={effort.id}>{effort.name || effort.id}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </>
         )}
 
-        {overrideAgentId !== '' && (effortChoices.length > 0 || settings.overrideEffort !== undefined) && (
-          <div className="dwa-preference-row">
-            <div>
-              <div className="dwa-preference-label">{acp.label('推理等级', 'Reasoning effort')}</div>
-              <div className="dwa-preference-copy">
-                {acp.label('留空则使用该模型的默认等级；不可用时会明确报错', 'Leave blank for the model default; unavailable levels error explicitly')}
-              </div>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('默认派活通道', 'Default dispatch channel')}</div>
+            <div className="dwa-preference-copy">
+              {acp.label('助理派发项目任务时默认创建 ACP 会话或 DSH 原生会话', 'Default session type created when dispatching project tasks')}
             </div>
-            <select
-              className="ntr-asst-select"
-              aria-label={acp.label('推理等级', 'Reasoning effort')}
-              disabled={saving}
-              value={settings.overrideEffort ?? ''}
-              onChange={event => {
-                const value = event.target.value
-                void patch({ overrideEffort: value === '' ? null : value })
-              }}
-            >
-              <option value="">{acp.label('模型默认等级', 'Model default')}</option>
-              {staleEffort && settings.overrideEffort !== undefined && (
-                <option value={settings.overrideEffort}>
-                  {acp.label(`${settings.overrideEffort}（不可用）`, `${settings.overrideEffort} (unavailable)`)}
-                </option>
-              )}
-              {effortChoices.map(effort => (
-                <option key={effort.id} value={effort.id}>{effort.name || effort.id}</option>
-              ))}
-            </select>
           </div>
+          <div className="dwa-seg" role="group" aria-label={acp.label('默认派活通道', 'Default dispatch channel')}>
+            <button
+              type="button"
+              className={dispatchChannel === 'acp' ? 'is-on' : ''}
+              aria-pressed={dispatchChannel === 'acp'}
+              disabled={saving}
+              onClick={() => { if (dispatchChannel !== 'acp') void patch({ defaultDispatchChannel: 'acp' }) }}
+            >
+              {acp.label('ACP 智能体', 'ACP agent')}
+            </button>
+            <button
+              type="button"
+              className={dispatchChannel === 'native' ? 'is-on' : ''}
+              aria-pressed={dispatchChannel === 'native'}
+              disabled={saving}
+              onClick={() => { if (dispatchChannel !== 'native') void patch({ defaultDispatchChannel: 'native' }) }}
+            >
+              {acp.label('DSH 原生会话', 'DSH native session')}
+            </button>
+          </div>
+        </div>
+
+        {dispatchChannel === 'native' && (
+          <>
+            <div className="dwa-preference-row">
+              <div>
+                <div className="dwa-preference-label">{acp.label('默认派活预设', 'Default dispatch preset')}</div>
+                <div className="dwa-preference-copy">
+                  {acp.label('创建原生任务会话时使用的 DSH 模式预设（默认 standard）', 'DSH agent preset used for dispatched native task sessions (defaults to standard)')}
+                </div>
+              </div>
+              <select
+                className="ntr-asst-select"
+                aria-label={acp.label('默认派活预设', 'Default dispatch preset')}
+                disabled={saving}
+                value={settings.defaultDispatchPreset ?? ''}
+                onChange={event => {
+                  const value = event.target.value
+                  void patch({ defaultDispatchPreset: value === '' ? null : value })
+                }}
+              >
+                <option value="">{acp.label('默认 (standard)', 'Default (standard)')}</option>
+                {settings.defaultDispatchPreset !== undefined
+                  && !nativePresets.some(preset => preset.id === settings.defaultDispatchPreset) && (
+                    <option value={settings.defaultDispatchPreset}>{settings.defaultDispatchPreset}</option>
+                )}
+                {nativePresets.map(preset => (
+                  <option key={preset.id} value={preset.id}>{preset.name ?? preset.id}</option>
+                ))}
+              </select>
+            </div>
+            <AssistantNativeModelFields
+              acp={acp}
+              ui={ui}
+              model={settings.defaultDispatchNativeModel}
+              effort={settings.defaultDispatchNativeEffort}
+              saving={saving}
+              modelLabel={acp.label('默认派活原生模型', 'Default dispatch native model')}
+              modelCopy={acp.label('留空则跟随宿主默认模型', 'Leave blank to use the host default model')}
+              effortLabel={acp.label('默认派活推理等级', 'Default dispatch reasoning effort')}
+              effortCopy={acp.label('留空则跟随所选模型默认等级', 'Leave blank to use the model default effort')}
+              emptyLabel={acp.label('跟随宿主默认', 'Host default')}
+              onPickModel={next => { void patch({ defaultDispatchNativeModel: next }) }}
+              onPickEffort={next => { void patch({ defaultDispatchNativeEffort: next }) }}
+            />
+          </>
         )}
 
         <div className="dwa-preference-row">

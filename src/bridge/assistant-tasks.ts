@@ -17,7 +17,9 @@ import {
   ASSISTANT_TASKS_MAX,
   ASSISTANT_TASKS_VERSION,
   truncateAssistantDetail,
+  type AssistantChannel,
   type AssistantDispatchRequest,
+  type AssistantModelRef,
   type AssistantTaskStatus,
   type AssistantTaskView,
   type AssistantWorkspaceOption,
@@ -33,6 +35,7 @@ interface StoredAssistantTasksFile {
 export interface HostSessionControllerLike {
   create(request: { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string }): Promise<{ sessionId: string; agentPreset?: string }>
   rename?(request: { sessionId: string; title: string }): Promise<unknown>
+  selectModel?(request: { sessionId: string; provider: string; model: string; reasoningEffort?: string }): Promise<unknown>
   prompt(
     request: {
       requestId: string
@@ -49,6 +52,7 @@ export type AssistantDispatchErrorCode =
   | 'workspace_required'
   | 'workspace_not_found'
   | 'agent_unavailable'
+  | 'model_unavailable'
   | 'capacity_exceeded'
   | 'provider_error'
 
@@ -62,8 +66,14 @@ export interface AssistantTaskTrackerDeps {
   listWorkspaces: () => readonly AssistantWorkspaceOption[]
   getDefaultWorkspaceId: () => string | undefined
   getDefaultAgentId: () => string | undefined
+  getDefaultDispatchChannel?: () => AssistantChannel
+  getDefaultDispatchPreset?: () => string | undefined
+  getDefaultDispatchNativeModel?: () => AssistantModelRef | undefined
+  getDefaultDispatchNativeEffort?: () => string | undefined
   hasAgent: (agentId: string) => boolean
   bindChatAgent: (dshSessionId: string, agentId: string) => void
+  /** Apply native provider/model/effort selection to a newly created native session. */
+  selectNativeModel?: (dshSessionId: string, model: AssistantModelRef, effort?: string) => Promise<void> | void
   /** Best-effort cleanup for a blank DSH session if setup fails before the task row is registered. */
   archiveSession?: (dshSessionId: string) => Promise<void> | void
   onWarning?: (message: string) => void
@@ -214,15 +224,46 @@ export class AssistantTaskTracker {
         message: `Workspace "${workspaceId}" is not registered on this host`,
       }
     }
-    const agentId = req.agentId ?? this.deps.getDefaultAgentId()
-    if (agentId === undefined || !this.deps.hasAgent(agentId)) {
-      return {
-        ok: false,
-        error: 'agent_unavailable',
-        message: agentId === undefined
-          ? 'No ACP agent is configured for background task dispatch'
-          : `Agent "${agentId}" is not available`,
+    const channel: AssistantChannel =
+      req.channel
+      ?? (req.agentId !== undefined
+        ? 'acp'
+        : req.agentPreset !== undefined || req.model !== undefined
+          ? 'native'
+          : (this.deps.getDefaultDispatchChannel?.() ?? 'acp'))
+
+    let agentId: string
+    let targetPreset = 'acp'
+    let nativeModel: AssistantModelRef | undefined
+    let nativeEffort: string | undefined
+
+    if (channel === 'native') {
+      const requestedPreset = req.agentPreset ?? this.deps.getDefaultDispatchPreset?.() ?? 'standard'
+      if (requestedPreset === 'acp') {
+        return { ok: false, error: 'agent_unavailable', message: 'Native dispatch preset must not be "acp"' }
       }
+      targetPreset = requestedPreset
+      nativeModel = req.model ?? this.deps.getDefaultDispatchNativeModel?.()
+      nativeEffort = req.effort ?? (req.model === undefined ? this.deps.getDefaultDispatchNativeEffort?.() : undefined)
+      if (nativeModel !== undefined && nativeModel.provider === 'acp') {
+        return { ok: false, error: 'model_unavailable', message: 'Native dispatch model must not use provider "acp"' }
+      }
+      if (nativeModel === undefined && nativeEffort !== undefined) {
+        return { ok: false, error: 'model_unavailable', message: 'Specify a native model when setting reasoning effort for native dispatch' }
+      }
+      agentId = nativeModel !== undefined ? `${nativeModel.provider}/${nativeModel.model}` : targetPreset
+    } else {
+      const resolvedAgent = req.agentId ?? this.deps.getDefaultAgentId()
+      if (resolvedAgent === undefined || !this.deps.hasAgent(resolvedAgent)) {
+        return {
+          ok: false,
+          error: 'agent_unavailable',
+          message: resolvedAgent === undefined
+            ? 'No ACP agent is configured for background task dispatch'
+            : `Agent "${resolvedAgent}" is not available`,
+        }
+      }
+      agentId = resolvedAgent
     }
     if (this.activeCount() >= ASSISTANT_MAX_ACTIVE_TASKS) {
       return {
@@ -241,7 +282,7 @@ export class AssistantTaskTracker {
     try {
       const created = await controller.create({
         workspaceId: workspace.id,
-        agentPreset: 'acp',
+        agentPreset: targetPreset,
       })
       createdSessionId = created.sessionId
       if (this.disposed || abortController.signal.aborted) {
@@ -258,7 +299,22 @@ export class AssistantTaskTracker {
         await this.cleanupOrphanSession(createdSessionId)
         return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown' }
       }
-      this.deps.bindChatAgent(createdSessionId, agentId)
+      if (channel === 'native') {
+        if (nativeModel !== undefined) {
+          if (typeof this.deps.selectNativeModel === 'function') {
+            await this.deps.selectNativeModel(createdSessionId, nativeModel, nativeEffort)
+          } else if (typeof controller.selectModel === 'function') {
+            await controller.selectModel({
+              sessionId: createdSessionId,
+              provider: nativeModel.provider,
+              model: nativeModel.model,
+              ...(nativeEffort === undefined ? {} : { reasoningEffort: nativeEffort }),
+            })
+          }
+        }
+      } else {
+        this.deps.bindChatAgent(createdSessionId, agentId)
+      }
 
       const nowMs = this.now()
       const task: AssistantTaskView = {
@@ -268,7 +324,10 @@ export class AssistantTaskTracker {
         workspaceId: workspace.id,
         workspaceTitle: workspace.title || workspace.path,
         cwd: workspace.path,
+        channel,
         agentId,
+        ...(channel === 'native' ? { agentPreset: targetPreset } : {}),
+        ...(nativeModel === undefined ? {} : { provider: nativeModel.provider, model: nativeModel.model }),
         task: req.task,
         status: 'running',
         createdAt: nowMs,

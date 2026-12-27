@@ -37,6 +37,7 @@ import {
   type AssistantBindingStore,
   type StoredAssistantBinding,
 } from './assistant-store.ts'
+import type { AssistantNativePort } from './assistant-native-port.ts'
 
 export interface AssistantSessionRestore {
   sessionId: string
@@ -94,6 +95,8 @@ export interface AssistantServiceDeps {
   port: AssistantAcpPort
   bindingStore: AssistantBindingStore
   getSettings: () => AssistantSettings
+  /** Optional native DSH model channel controller (`channel === 'native'`). */
+  native?: AssistantNativePort
   /** Dedicated workspace directory; defaults to `assistantWorkspaceDir()`. */
   workspaceDir?: () => string
   /** Optional listener invoked whenever `getBindingView()` changes. */
@@ -159,14 +162,20 @@ export class AssistantService {
   private messageSeq = 0
   private messages: AssistantChatMessage[] = []
   private activeAssistantMsgId: string | undefined
+  private lastChannel: 'acp' | 'native'
 
   constructor(private readonly deps: AssistantServiceDeps) {
     this.now = deps.now ?? (() => Date.now())
     this.workspaceDir = deps.workspaceDir ?? (() => assistantWorkspaceDir())
+    this.lastChannel = deps.getSettings().channel === 'native' ? 'native' : 'acp'
     const existing = this.deps.bindingStore.get()
     if (existing !== undefined) {
       this.hiddenIds.add(existing.sessionId)
     }
+  }
+
+  private isNativeChannel(): boolean {
+    return this.deps.getSettings().channel === 'native'
   }
 
   /** Whether `sessionId` belongs to the assistant's hidden ACP session (or an unclosed orphan). */
@@ -181,11 +190,18 @@ export class AssistantService {
 
   /** Recent messages in the assistant's own hidden conversation (shallow-cloned). */
   getMessages(): AssistantChatMessage[] {
+    if (this.isNativeChannel() && this.deps.native !== undefined) {
+      return this.deps.native.getMessages()
+    }
     return this.messages.map(msg => ({ ...msg }))
   }
 
   /** Record a concise completion/failure notice from a dispatched project task. */
   noteTaskNotice(text: string, status: 'done' | 'error' | 'cancelled' = 'done'): void {
+    if (this.isNativeChannel() && this.deps.native !== undefined) {
+      this.deps.native.noteTaskNotice(text, status)
+      return
+    }
     const trimmed = text.trim()
     if (trimmed === '') return
     const msgSeq = ++this.messageSeq
@@ -254,6 +270,11 @@ export class AssistantService {
 
   /** Pure read-only status summary (never spawns a subprocess). */
   getBindingView(): AssistantBindingView {
+    if (this.isNativeChannel()) {
+      return this.deps.native !== undefined
+        ? this.deps.native.getBindingView()
+        : { state: 'unconfigured', channel: 'native', message: 'Native DSH model channel is not available on this host' }
+    }
     const binding = this.deps.bindingStore.get()
     const route = this.resolveRoute()
     const activeFp = route.ok ? route.route.fingerprint : undefined
@@ -314,7 +335,18 @@ export class AssistantService {
 
   /** Notify listeners after settings change without killing unrelated sessions. */
   syncSettings(): AssistantBindingView {
+    const nextChannel: 'acp' | 'native' = this.isNativeChannel() ? 'native' : 'acp'
+    const prevChannel = this.lastChannel
+    this.lastChannel = nextChannel
     this.lastError = undefined
+    this.deps.native?.clearError()
+    // Switching away from native clears persisted native history (A2 contract).
+    if (prevChannel === 'native' && nextChannel === 'acp' && this.deps.native !== undefined) {
+      const cleared = this.deps.native.reset({ abortInFlight: true })
+      if (!cleared.ok) {
+        this.lastError = { fingerprint: undefined, message: cleared.message }
+      }
+    }
     const view = this.getBindingView()
     this.emitBindingChange(view)
     return view
@@ -384,6 +416,12 @@ export class AssistantService {
    * before `turn/end`.
    */
   async sendPrompt(rawText: string, attachments?: readonly AssistantAttachmentInput[]): Promise<AssistantPromptResult> {
+    if (this.isNativeChannel()) {
+      if (this.deps.native === undefined) {
+        return { ok: false, error: 'unconfigured', message: 'Native DSH model channel is not available on this host' }
+      }
+      return this.deps.native.startPrompt(rawText.trim(), attachments)
+    }
     const text = rawText.trim()
     const hasAttachments = attachments !== undefined && attachments.length > 0
     if (text === '' && !hasAttachments) {
@@ -492,6 +530,10 @@ export class AssistantService {
 
   /** Cancel an in-flight setup or active turn on the assistant's hidden session. */
   async cancel(): Promise<AssistantSimpleResult> {
+    if (this.isNativeChannel()) {
+      this.deps.native?.cancel()
+      return { ok: true }
+    }
     if (this.preparing) {
       this.prepareEpoch++
       this.preparing = false
@@ -509,6 +551,13 @@ export class AssistantService {
 
   /** Close the hidden session and clear its persisted binding. */
   async reset(): Promise<AssistantSimpleResult> {
+    if (this.isNativeChannel()) {
+      if (this.deps.native === undefined) return { ok: true }
+      if (this.deps.native.isBusy()) {
+        return { ok: false, error: 'turn_in_flight', message: 'Cancel the running assistant turn before resetting' }
+      }
+      return this.deps.native.reset()
+    }
     if (this.preparing || this.activeTurn || this.resetting) {
       return { ok: false, error: 'turn_in_flight', message: 'Cancel the running assistant turn before resetting' }
     }
