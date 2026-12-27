@@ -9,6 +9,7 @@ import {
   DEFAULT_ASSISTANT_SETTINGS,
   applyAssistantSettingsPatch,
   assistantDisplayName,
+  assistantLogoStyle,
   compareAssistantItems,
   computeAssistantBadge,
   normalizeAssistantSettings,
@@ -108,6 +109,42 @@ describe('assistant protocol helpers', () => {
       expect(store.getSettings().customName).toBe('值班管家')
       expect(store.updateSettings({ customName: null }).ok).toBe(true)
       expect(store.getSettings().customName).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('validates, normalizes, and persists logoStyle defaulting to animated', () => {
+    expect(assistantLogoStyle(undefined)).toBe('animated')
+    expect(assistantLogoStyle({ logoStyle: 'minimal' })).toBe('minimal')
+    expect(validateAssistantSettingsPatch({ logoStyle: 'rainbow' }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ logoStyle: 123 }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ logoStyle: '' }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ logoStyle: 'MINIMAL' }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ logoStyle: 'minimal' })).toEqual({ ok: true, patch: { logoStyle: 'minimal' } })
+    expect(validateAssistantSettingsPatch({ logoStyle: 'animated' })).toEqual({ ok: true, patch: { logoStyle: 'animated' } })
+    expect(validateAssistantSettingsPatch({ logoStyle: null })).toEqual({ ok: true, patch: { logoStyle: null } })
+
+    const minimal = applyAssistantSettingsPatch(DEFAULT_ASSISTANT_SETTINGS, { logoStyle: 'minimal' })
+    expect(minimal.logoStyle).toBe('minimal')
+    expect(applyAssistantSettingsPatch(minimal, { logoStyle: 'animated' }).logoStyle).toBeUndefined()
+    expect(applyAssistantSettingsPatch(minimal, { logoStyle: null }).logoStyle).toBeUndefined()
+
+    expect(normalizeAssistantSettings({ logoStyle: 'minimal' }).logoStyle).toBe('minimal')
+    expect(normalizeAssistantSettings({ logoStyle: 'animated' }).logoStyle).toBeUndefined()
+    expect(normalizeAssistantSettings({ logoStyle: 'invalid' }).logoStyle).toBeUndefined()
+    expect(normalizeAssistantSettings({ logoStyle: 'MINIMAL' }).logoStyle).toBeUndefined()
+
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-logo-style-'))
+    try {
+      const stateFile = join(dir, 'assistant-state.json')
+      const store = new AssistantStateStore(stateFile)
+      expect(store.updateSettings({ logoStyle: 'minimal' }).ok).toBe(true)
+      expect(store.getSettings().logoStyle).toBe('minimal')
+      expect(store.updateSettings({ logoStyle: 'animated' }).ok).toBe(true)
+      expect(store.getSettings().logoStyle).toBeUndefined()
+      const persisted = JSON.parse(readFileSync(stateFile, 'utf-8')) as { settings: Record<string, unknown> }
+      expect('logoStyle' in persisted.settings).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

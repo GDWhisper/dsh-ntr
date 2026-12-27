@@ -32,6 +32,10 @@ export const ASSISTANT_CUSTOM_NAME_MAX_CHARS = 32
 export const ASSISTANT_DEFAULT_NAME_ZH = 'NTR 助理'
 export const ASSISTANT_DEFAULT_NAME_EN = 'NTR Assistant'
 
+/** Visual style of the fixed NTR logo used across assistant surfaces. */
+export type AssistantLogoStyle = 'animated' | 'minimal'
+export const DEFAULT_ASSISTANT_LOGO_STYLE: AssistantLogoStyle = 'animated'
+
 /** Durable user-configurable assistant preferences stored in `assistant-state.json`. */
 export interface AssistantSettings {
   /** Mount the top-left `sidebar.panellist` launcher and matching `main` panel. */
@@ -40,6 +44,8 @@ export interface AssistantSettings {
   floatingOrbEnabled: boolean
   /** Optional user-defined display name for the assistant surface; absent falls back to default. */
   customName?: string
+  /** Optional visual style for the fixed NTR logo (`'animated'` when omitted). */
+  logoStyle?: AssistantLogoStyle
   /** Optional explicit agent override; absent falls back to `SettingsService.resolvedDefaultAgent()`. */
   overrideAgentId?: string
   /** Optional explicit model override paired with `overrideAgentId`. */
@@ -54,6 +60,7 @@ export type AssistantSettingsPatch = {
   sidebarPanelEnabled?: boolean
   floatingOrbEnabled?: boolean
   customName?: string | null
+  logoStyle?: AssistantLogoStyle | null
   overrideAgentId?: string | null
   overrideModel?: string | null
   overrideEffort?: string | null
@@ -282,6 +289,13 @@ export function assistantDisplayName(
   return cleanCustomName(settings?.customName) ?? label(ASSISTANT_DEFAULT_NAME_ZH, ASSISTANT_DEFAULT_NAME_EN)
 }
 
+/** Resolve the assistant logo style, defaulting to `'animated'`. */
+export function assistantLogoStyle(
+  settings: Pick<AssistantSettings, 'logoStyle'> | undefined,
+): AssistantLogoStyle {
+  return settings?.logoStyle === 'minimal' ? 'minimal' : DEFAULT_ASSISTANT_LOGO_STYLE
+}
+
 /** Truncate free-form diagnostic/preview text without throwing on unusual input. */
 export function truncateAssistantDetail(value: string | undefined, max: number = ASSISTANT_DETAIL_MAX_CHARS): string | undefined {
   if (value === undefined) return undefined
@@ -309,6 +323,9 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (customName !== undefined) {
     out.customName = customName
   }
+  if (raw.logoStyle === 'minimal') {
+    out.logoStyle = 'minimal'
+  }
   if (overrideAgentId !== undefined) {
     out.overrideAgentId = overrideAgentId
     if (overrideModel !== undefined) out.overrideModel = overrideModel
@@ -332,6 +349,10 @@ export function applyAssistantSettingsPatch(
     const cleaned = patch.customName === null ? undefined : cleanCustomName(patch.customName)
     if (cleaned === undefined) delete next.customName
     else next.customName = cleaned
+  }
+  if (patch.logoStyle !== undefined) {
+    if (patch.logoStyle === 'minimal') next.logoStyle = 'minimal'
+    else delete next.logoStyle
   }
 
   const applyOptional = (
@@ -411,10 +432,20 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     patch.customName = value
     return undefined
   }
+  const checkLogoStyle = (): string | undefined => {
+    const value = raw.logoStyle
+    if (value === undefined) return undefined
+    if (value === null || value === 'animated' || value === 'minimal') {
+      patch.logoStyle = value
+      return undefined
+    }
+    return 'logoStyle must be "animated", "minimal", or null'
+  }
   const err =
     checkBool('sidebarPanelEnabled')
     ?? checkBool('floatingOrbEnabled')
     ?? checkCustomName()
+    ?? checkLogoStyle()
     ?? checkOptStr('overrideAgentId')
     ?? checkOptStr('overrideModel')
     ?? checkOptStr('overrideEffort')

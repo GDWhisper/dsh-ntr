@@ -202,6 +202,20 @@ describe('installSettingsNavIcon', () => {
     // The assistant launcher named "NTR" keeps its nested 3-color brand mark.
     expect(assistantBtn.querySelector('svg')).toBe(brandSvg)
     expect(assistantBtn.hasAttribute('data-dsh-ntr-nav-icon')).toBe(false)
+
+    // Minimal assistant logo variant is also preserved when named "NTR".
+    const minimalBtn = document.createElement('button')
+    const minimalLabel = document.createElement('span')
+    minimalLabel.textContent = SETTINGS_NAV_LABEL
+    const minimalSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    minimalSvg.setAttribute('class', 'ntr-asst-logo-minimal')
+    minimalSvg.setAttribute('data-ntr-logo', '1')
+    minimalBtn.appendChild(minimalLabel)
+    minimalBtn.appendChild(minimalSvg)
+    nav.appendChild(minimalBtn)
+    await flushRaf()
+    expect(minimalBtn.querySelector('svg')).toBe(minimalSvg)
+    expect(minimalBtn.hasAttribute('data-dsh-ntr-nav-icon')).toBe(false)
     cleanup()
   })
 })

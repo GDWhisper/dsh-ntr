@@ -70,7 +70,13 @@ const ASSISTANT_CSS = `
   flex-shrink: 0;
 }
 
-.ntr-asst-avatar > .dwa-brand-mark {
+.ntr-asst-avatar:has(> .ntr-asst-logo-minimal) {
+  background: var(--dsw-alias-bg-layer-2, #f4f5f7);
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+
+.ntr-asst-avatar > .dwa-brand-mark,
+.ntr-asst-avatar > .ntr-asst-logo-minimal {
   width: 15px;
   height: 15px;
 }
@@ -81,7 +87,8 @@ const ASSISTANT_CSS = `
   border-radius: 7px;
 }
 
-.ntr-asst-avatar.is-sm > .dwa-brand-mark {
+.ntr-asst-avatar.is-sm > .dwa-brand-mark,
+.ntr-asst-avatar.is-sm > .ntr-asst-logo-minimal {
   width: 13px;
   height: 13px;
 }
@@ -93,7 +100,8 @@ const ASSISTANT_CSS = `
   box-shadow: var(--dsw-elevation-panel, 0 2px 8px rgba(0, 0, 0, 0.06));
 }
 
-.ntr-asst-avatar.is-hero > .dwa-brand-mark {
+.ntr-asst-avatar.is-hero > .dwa-brand-mark,
+.ntr-asst-avatar.is-hero > .ntr-asst-logo-minimal {
   width: 26px;
   height: 26px;
 }

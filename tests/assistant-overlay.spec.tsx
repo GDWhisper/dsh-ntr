@@ -223,4 +223,21 @@ describe('AssistantOverlay', () => {
     expect(screen.getByLabelText('小智快捷对话窗')).toBeTruthy()
     expect(screen.getByText('小智')).toBeTruthy()
   })
+
+  it('renders minimal monochrome logo on orb and popover when logoStyle is minimal', async () => {
+    const { acp } = makeOverlayStore(true, {
+      settings: { sidebarPanelEnabled: true, floatingOrbEnabled: true, logoStyle: 'minimal' },
+    })
+    render(<AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />)
+
+    const orb = screen.getByLabelText('NTR 助理浮球（1 项待处理）')
+    expect(orb.querySelector('svg.ntr-asst-logo-minimal')).not.toBeNull()
+    expect(orb.querySelector('svg.dwa-brand-mark')).toBeNull()
+    await act(async () => {
+      fireEvent.click(orb)
+    })
+    const drawer = screen.getByLabelText('NTR 助理快捷对话窗')
+    expect(drawer.querySelector('.ntr-asst-avatar svg.ntr-asst-logo-minimal')).not.toBeNull()
+    expect(drawer.querySelector('svg.dwa-brand-mark')).toBeNull()
+  })
 })

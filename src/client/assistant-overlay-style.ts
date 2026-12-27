@@ -9,7 +9,7 @@ const STYLE_ATTR = 'data-dsh-ntr-style'
 const STYLE_ID = 'assistant-overlay'
 
 const ASSISTANT_OVERLAY_CSS = `
-/* Sidebar nav icon (fixed NTR brand mark scaled to host icon size) */
+/* Sidebar nav icon (NTR logo scaled to host icon size) */
 .ntr-asst-nav-icon {
   display: inline-flex;
   align-items: center;
@@ -17,9 +17,15 @@ const ASSISTANT_OVERLAY_CSS = `
   flex: none;
 }
 
-.ntr-asst-nav-icon > .dwa-brand-mark {
+.ntr-asst-nav-icon > .dwa-brand-mark,
+.ntr-asst-nav-icon > .ntr-asst-logo-minimal {
   width: 100%;
   height: 100%;
+}
+
+.ntr-asst-logo-minimal {
+  display: block;
+  flex: none;
 }
 
 /* Sidebar trailing badge */
@@ -92,10 +98,15 @@ const ASSISTANT_OVERLAY_CSS = `
   outline-offset: 2px;
 }
 
-.ntr-asst-orb > .dwa-brand-mark {
+.ntr-asst-orb > .dwa-brand-mark,
+.ntr-asst-orb > .ntr-asst-logo-minimal {
   width: 26px;
   height: 26px;
   pointer-events: none;
+}
+
+.ntr-asst-orb > .ntr-asst-logo-minimal {
+  color: var(--dsw-alias-label-primary, #1f2329);
 }
 
 .ntr-asst-orb-badge {

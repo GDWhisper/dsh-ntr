@@ -19,11 +19,11 @@ import {
   summarizeAssistantActivity,
   type AssistantDrawerScope,
 } from './assistant-inbox.tsx'
+import { AssistantLogo } from './assistant-logo.tsx'
 import { isAssistantPanelActive, subscribeAssistantPanelActive } from './assistant-panel.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
-import { NtrBrandMark } from './panel/brand-mark.tsx'
 import type { AcpStore } from './store.ts'
-import { assistantDisplayName, type AssistantBadgeSummary } from '../protocol/assistant.ts'
+import { assistantDisplayName, assistantLogoStyle, type AssistantBadgeSummary } from '../protocol/assistant.ts'
 
 const ORB_SIZE = 48
 const EDGE_MARGIN = 12
@@ -165,6 +165,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
   if (!enabled) return null
 
   const displayName = assistantDisplayName(snapshot?.settings, acp.label)
+  const logoStyle = assistantLogoStyle(snapshot?.settings)
   const badge = snapshot?.badge
   const hasBadge = badge !== undefined && badge.tone !== 'none'
   const badgeText = badge !== undefined && badge.count > 0
@@ -287,7 +288,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
           <div className="ntr-asst-drawer-head">
             <div className="ntr-asst-heading">
               <span className="ntr-asst-avatar is-sm" aria-hidden="true">
-                <NtrBrandMark />
+                <AssistantLogo style={logoStyle} />
               </span>
               <span className="ntr-asst-section-title">
                 {drawerTab === 'chat'
@@ -406,7 +407,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
         onPointerCancel={() => { dragRef.current = undefined }}
         onClick={onClick}
       >
-        <NtrBrandMark />
+        <AssistantLogo style={logoStyle} />
         {hasBadge && (
           badgeText !== undefined
             ? <span className={`ntr-asst-orb-badge ${badgeToneClass(badge.tone)}`} aria-hidden="true">{badgeText}</span>

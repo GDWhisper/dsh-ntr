@@ -433,6 +433,7 @@ export function apply(ctx: Context): void {
           id: ASSISTANT_PANEL_ID,
           order: 20,
           label: () => assistantDisplayName(store.getSnapshot().assistant?.settings, label),
+          inject: () => ({ acp: store }),
         } as never, AssistantNavIcon as unknown as SlotComponent<any>))
         mountedNavLabel = displayName
         navFailedForLabel = undefined

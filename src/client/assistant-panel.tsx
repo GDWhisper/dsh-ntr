@@ -21,20 +21,26 @@ import {
   summarizeAssistantActivity,
   type AssistantDrawerScope,
 } from './assistant-inbox.tsx'
+import { AssistantLogo } from './assistant-logo.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
-import { NtrBrandMark } from './panel/brand-mark.tsx'
 import type { AcpStore } from './store.ts'
 import {
   ASSISTANT_PANEL_ID,
   assistantDisplayName,
+  assistantLogoStyle,
   type AssistantBadgeSummary,
   type AssistantBindingView,
 } from '../protocol/assistant.ts'
 
 export { ASSISTANT_PANEL_ID }
 
-/** Fixed 3-color animated NTR brand mark matching the panel avatar and floating orb. */
-export function AssistantNavIcon({ size = 16 }: { size: number; active: boolean }) {
+function AssistantNavIconLive({ acp, size }: { acp: AcpStore; size: number }) {
+  const ui = useUi(acp)
+  return <AssistantLogo style={assistantLogoStyle(ui.assistant?.settings)} size={size} />
+}
+
+/** NTR logo for the sidebar launcher; switches live between animated and minimal styles. */
+export function AssistantNavIcon({ acp, size = 16 }: { acp?: AcpStore; size: number; active: boolean }) {
   ensureAssistantStyle()
   return (
     <span
@@ -42,7 +48,7 @@ export function AssistantNavIcon({ size = 16 }: { size: number; active: boolean 
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      <NtrBrandMark size={size} />
+      {acp === undefined ? <AssistantLogo size={size} /> : <AssistantNavIconLive acp={acp} size={size} />}
     </span>
   )
 }
@@ -225,6 +231,7 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   }
 
   const displayName = assistantDisplayName(snapshot?.settings, acp.label)
+  const logoStyle = assistantLogoStyle(snapshot?.settings)
 
   return (
     <div className="ntr-asst-root" aria-label={displayName}>
@@ -236,7 +243,7 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
         <header className={`ntr-asst-header${messages.length > 0 ? ' has-line' : ''}`}>
           <div className="ntr-asst-heading">
             <span className="ntr-asst-avatar" aria-hidden="true">
-              <NtrBrandMark />
+              <AssistantLogo style={logoStyle} />
             </span>
             <h2 className="ntr-asst-title">{displayName}</h2>
             <span className="ntr-asst-state">

@@ -642,4 +642,95 @@ describe('Personal assistant UI', () => {
     })
     expect(nameInput.value).toBe('')
   })
+
+  it('switches between animated and minimal NTR logo across nav icon, panel, chat rows, and settings', async () => {
+    const listeners = new Set<() => void>()
+    let liveUi: UiState = {
+      ...createInitialUiState(),
+      assistant: {
+        settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false },
+        binding: { state: 'ready', agentId: 'a1', cwd: '/tmp/assistant' },
+        items: [],
+        badge: { attention: 0, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'none', count: 0 },
+        generatedAt: 1000,
+        messages: [{ id: 'm1', role: 'assistant', text: 'hi', createdAt: 1000, status: 'done' }],
+        assistantPermissions: [],
+        workspaces: [],
+        tasks: [],
+      },
+    }
+    const updateSettings = vi.fn(async () => true)
+    const liveStore = {
+      label: (zh: string) => zh,
+      subscribe: (fn: () => void) => {
+        listeners.add(fn)
+        return () => { listeners.delete(fn) }
+      },
+      getSnapshot: () => liveUi,
+      assistant: {
+        refresh: vi.fn(async () => {}),
+        updateSettings,
+      },
+    } as unknown as AcpStore
+
+    // Default without acp store falls back to animated brand mark.
+    const { container: navContainer, rerender: rerenderNav, unmount: unmountNav } = render(
+      <AssistantNavIcon size={16} active={false} />,
+    )
+    expect(navContainer.querySelector('svg.dwa-brand-mark')).not.toBeNull()
+    expect(navContainer.querySelector('svg.ntr-asst-logo-minimal')).toBeNull()
+
+    // Mounted live nav icon swaps reactively when logoStyle updates via store subscription.
+    rerenderNav(<AssistantNavIcon acp={liveStore} size={16} active={false} />)
+    expect(navContainer.querySelector('svg.dwa-brand-mark')).not.toBeNull()
+    await act(async () => {
+      liveUi = {
+        ...liveUi,
+        assistant: {
+          ...liveUi.assistant!,
+          settings: { ...liveUi.assistant!.settings, logoStyle: 'minimal' },
+        },
+      }
+      for (const listener of listeners) listener()
+    })
+    const minSvg = navContainer.querySelector('svg.ntr-asst-logo-minimal') as SVGElement | null
+    expect(minSvg).not.toBeNull()
+    expect(minSvg?.getAttribute('data-ntr-logo')).toBe('1')
+    expect(minSvg?.getAttribute('width')).toBe('16')
+    expect(minSvg?.style.width).toBe('16px')
+    expect(navContainer.querySelector('svg.dwa-brand-mark')).toBeNull()
+    unmountNav()
+
+    // Panel header AND assistant chat message-row avatar both render minimal logo.
+    const { container: panelContainer, unmount: unmountPanel } = render(
+      <AssistantPanel acp={liveStore} onOpenSession={() => {}} />,
+    )
+    expect(panelContainer.querySelectorAll('.ntr-asst-avatar svg.ntr-asst-logo-minimal').length).toBe(2)
+    expect(panelContainer.querySelector('svg.dwa-brand-mark')).toBeNull()
+    unmountPanel()
+
+    const { rerender: rerenderSettings } = render(<AssistantSettingsTab acp={liveStore} ui={liveUi} />)
+    const animatedBtn = screen.getByRole('button', { name: '动态' })
+    const minimalBtn = screen.getByRole('button', { name: '简约' })
+    expect(minimalBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(animatedBtn.getAttribute('aria-pressed')).toBe('false')
+
+    await act(async () => {
+      fireEvent.click(animatedBtn)
+    })
+    expect(updateSettings).toHaveBeenCalledWith({ logoStyle: 'animated' })
+
+    const animatedUi: UiState = {
+      ...liveUi,
+      assistant: {
+        ...liveUi.assistant!,
+        settings: { ...liveUi.assistant!.settings, logoStyle: undefined },
+      },
+    }
+    rerenderSettings(<AssistantSettingsTab acp={liveStore} ui={animatedUi} />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '简约' }))
+    })
+    expect(updateSettings).toHaveBeenLastCalledWith({ logoStyle: 'minimal' })
+  })
 })

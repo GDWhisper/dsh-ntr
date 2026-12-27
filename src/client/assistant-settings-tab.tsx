@@ -2,6 +2,7 @@
  * Personal assistant configuration tab mounted inside `AcpSettingsSection`.
  */
 import { useEffect, useId, useState } from 'react'
+import { AssistantLogo } from './assistant-logo.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore, UiState } from './store.ts'
 import {
@@ -9,6 +10,7 @@ import {
   ASSISTANT_DEFAULT_NAME_EN,
   ASSISTANT_DEFAULT_NAME_ZH,
   DEFAULT_ASSISTANT_SETTINGS,
+  assistantLogoStyle,
 } from '../protocol/assistant.ts'
 
 export interface AssistantSettingsTabProps {
@@ -24,6 +26,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   const agents = ui.agents
   const [saving, setSaving] = useState(false)
   const nameHelpId = useId()
+  const logoStyle = assistantLogoStyle(settings)
   const overrideAgentId = settings.overrideAgentId ?? ''
   const [nameDraft, setNameDraft] = useState(settings.customName ?? '')
   const [modelDraft, setModelDraft] = useState(settings.overrideModel ?? '')
@@ -110,7 +113,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           <div>
             <div className="dwa-preference-label">{acp.label('助理名称', 'Display name')}</div>
             <div id={nameHelpId} className="dwa-preference-copy">
-              {acp.label('自定义侧栏入口、面板标题和悬浮窗名称（留空恢复默认「NTR 助理」；图标固定为 NTR 标识）', 'Customize the name in the sidebar, panel header, and floating orb (blank resets to “NTR Assistant”; logo stays fixed to NTR)')}
+              {acp.label('自定义侧栏入口、面板标题和悬浮窗名称（留空恢复默认「NTR 助理」）', 'Customize the name in the sidebar, panel header, and floating orb (blank resets to “NTR Assistant”)')}
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
@@ -147,6 +150,39 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                 {acp.label('恢复默认', 'Reset')}
               </button>
             )}
+          </div>
+        </div>
+
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('图标风格', 'Logo style')}</div>
+            <div className="dwa-preference-copy">
+              {acp.label('选择「动态」（三色旋转 NTR 标识）或「简约」（单色黑白线条）', 'Choose Animated (3-color spinning NTR mark) or Minimal (monochrome line icon)')}
+            </div>
+          </div>
+          <div className="dwa-seg" role="group" aria-label={acp.label('图标风格', 'Logo style')}>
+            <button
+              type="button"
+              className={logoStyle === 'animated' ? 'is-on' : ''}
+              aria-pressed={logoStyle === 'animated'}
+              disabled={saving}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              onClick={() => { void patch({ logoStyle: 'animated' }) }}
+            >
+              <AssistantLogo style="animated" size={14} />
+              <span>{acp.label('动态', 'Animated')}</span>
+            </button>
+            <button
+              type="button"
+              className={logoStyle === 'minimal' ? 'is-on' : ''}
+              aria-pressed={logoStyle === 'minimal'}
+              disabled={saving}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              onClick={() => { void patch({ logoStyle: 'minimal' }) }}
+            >
+              <AssistantLogo style="minimal" size={14} />
+              <span>{acp.label('简约', 'Minimal')}</span>
+            </button>
           </div>
         </div>
 

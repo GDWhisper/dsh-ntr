@@ -10,9 +10,9 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { AssistantRelayAsks, AssistantTaskReceipts, summarizeAssistantActivity } from './assistant-inbox.tsx'
-import { NtrBrandMark } from './panel/brand-mark.tsx'
+import { AssistantLogo } from './assistant-logo.tsx'
 import type { AcpStore, UiState } from './store.ts'
-import type { AssistantSnapshot } from '../protocol/assistant.ts'
+import { assistantLogoStyle, type AssistantSnapshot } from '../protocol/assistant.ts'
 
 export interface AssistantChatProps {
   acp: AcpStore
@@ -134,6 +134,7 @@ export function AssistantChat({
 
   const receiptLimit = compact ? 2 : 3
   const showEmptyHero = messages.length === 0
+  const logoStyle = assistantLogoStyle(snapshot?.settings)
 
   return (
     <div className={`ntr-asst-chat-surface${compact ? ' is-compact' : ''}`}>
@@ -142,7 +143,7 @@ export function AssistantChat({
           {showEmptyHero ? (
             <div className={`ntr-asst-hero${compact ? ' is-compact' : ''}`}>
               <div className={`ntr-asst-avatar${compact ? '' : ' is-hero'}`} aria-hidden="true">
-                <NtrBrandMark />
+                <AssistantLogo style={logoStyle} />
               </div>
               <h2 className="ntr-asst-hero-title">
                 {acp.label('有什么我可以帮你统筹的？', 'How can I help coordinate today?')}
@@ -182,7 +183,7 @@ export function AssistantChat({
                 ) : (
                   <div key={msg.id} className="ntr-asst-msg-row">
                     <span className="ntr-asst-avatar" aria-hidden="true">
-                      <NtrBrandMark />
+                      <AssistantLogo style={logoStyle} />
                     </span>
                     <div className={`ntr-asst-msg-assistant${msg.status === 'error' ? ' is-error' : ''}`}>
                       {msg.text !== ''
