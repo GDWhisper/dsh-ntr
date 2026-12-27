@@ -685,6 +685,7 @@ export class AgentBridge {
       def: this.def,
       hub: this.hub,
       elicitations: this.elicitations,
+      allowHiddenElicitations: this.scope.kind === 'assistant',
       acpIndex: this.acpIndex,
       elicitationTimeoutMs: () => this.approvals.elicitationWindowMs,
       onSessionUpdate: params => { this.handleSessionUpdate(params) },

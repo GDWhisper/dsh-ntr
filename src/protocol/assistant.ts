@@ -7,6 +7,7 @@
  * no Node APIs, no browser globals, no ACP SDK runtime values.
  */
 
+import type { PendingElicitationView } from './elicitation.ts'
 import type { PermissionAskKind, PermissionOptionView, PermissionQuestionView } from './events.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
 
@@ -250,6 +251,8 @@ export interface AssistantSnapshot {
   messages?: AssistantChatMessage[]
   /** Pending asks belonging to the assistant's own hidden ACP session (kept off regular docks). */
   assistantPermissions?: AssistantPendingAskView[]
+  /** Pending form elicitations belonging to the assistant's own hidden ACP session (kept off regular docks). */
+  assistantElicitations?: PendingElicitationView[]
   /** Host workspaces available for default dispatch configuration. */
   workspaces?: AssistantWorkspaceOption[]
   /** Recent project-scoped tasks dispatched into visible DSH conversations. */

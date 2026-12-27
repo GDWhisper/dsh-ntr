@@ -120,6 +120,38 @@ describe('handleBridgeElicitationRequest', () => {
     expect(notice?.text).toContain('hidden temporary session')
   })
 
+  it('forwards hidden session elicitations when allowHiddenElicitations is enabled for the assistant scope', async () => {
+    const hub = new EventHub()
+    const elicitations = new ElicitationLedger()
+    const events: AcpEvent[] = []
+    hub.subscribe(e => { events.push(e) })
+    const session = fakeSession({ hidden: true, dshSessionId: undefined })
+    const pending = handleBridgeElicitationRequest(
+      {
+        agentId: 'assistant-agent',
+        elicitationTimeoutMs: 0,
+        hub,
+        elicitations,
+        allowHiddenElicitations: true,
+        sessionByAcpId: () => session,
+        touch: () => undefined,
+      },
+      {
+        mode: 'form',
+        sessionId: 'acp-s1',
+        message: 'Which workspace should I use?',
+        requestedSchema: { type: 'object', properties: { workspace: { type: 'string' } } },
+      },
+    )
+
+    const req = events.find((e): e is Extract<AcpEvent, { type: 'elicitation/request' }> => e.type === 'elicitation/request')
+    expect(req).toBeDefined()
+    expect(elicitations.pendingViews().map(view => view.requestId)).toEqual([req!.requestId])
+
+    elicitations.respond(req!.requestId, { action: 'accept', content: { workspace: 'repo-a' } })
+    await expect(pending).resolves.toEqual({ action: 'accept', content: { workspace: 'repo-a' } })
+  })
+
   it('applies a rewritten form-question deadline to the next ask only', async () => {
     const hub = new EventHub()
     const elicitations = new ElicitationLedger()

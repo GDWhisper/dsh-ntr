@@ -499,7 +499,12 @@ export async function dispatchRpc(
   manager: AcpManager,
   endpoint: string,
   payload: unknown,
-  options?: { streamEpoch?: string; readReloadStatus?: () => Promise<PluginReloadStatus>; assistant?: AssistantRpcSurface },
+  options?: {
+    streamEpoch?: string
+    readReloadStatus?: () => Promise<PluginReloadStatus>
+    assistant?: AssistantRpcSurface
+    isSessionHidden?: (sessionId: string) => boolean
+  },
 ): Promise<RpcResult<unknown>> {
   const assistantResult = await dispatchAssistantRpc(options?.assistant, endpoint, payload)
   if (assistantResult !== undefined) return assistantResult
@@ -655,8 +660,8 @@ export async function dispatchRpc(
           return fail('unsupported', 'acp: pending/list is not available')
         }
         return ok({
-          permissions: manager.pendingPermissionViews(),
-          elicitations: manager.pendingElicitationViews(),
+          permissions: manager.pendingPermissionViews().filter(view => options?.isSessionHidden?.(view.sessionId) !== true),
+          elicitations: manager.pendingElicitationViews().filter(view => options?.isSessionHidden?.(view.sessionId) !== true),
           ...(options?.streamEpoch === undefined ? {} : { epoch: options.streamEpoch }),
         })
       }

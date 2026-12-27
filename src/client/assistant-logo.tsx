@@ -6,9 +6,39 @@
  * the settings nav icon). Both variants honor an explicit `size` via width,
  * height, and inline style so stale stylesheets cannot blow up small icons.
  */
+import { useSyncExternalStore } from 'react'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
 import { NTR_GLYPH_PATHS } from './settings-nav-icon.ts'
 import type { AssistantLogoStyle } from '../protocol/assistant.ts'
+
+const visibilityListeners = new Set<() => void>()
+
+function handleVisibilityChange(): void {
+  for (const listener of [...visibilityListeners]) listener()
+}
+
+function subscribePageHidden(listener: () => void): () => void {
+  if (typeof document === 'undefined') return () => {}
+  if (visibilityListeners.size === 0) {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
+  visibilityListeners.add(listener)
+  return () => {
+    visibilityListeners.delete(listener)
+    if (visibilityListeners.size === 0) {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }
+}
+
+function readPageHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden === true
+}
+
+/** Shared `document.hidden` subscription so assistant animations pause off-screen without duplicate listeners. */
+export function usePageHidden(): boolean {
+  return useSyncExternalStore(subscribePageHidden, readPageHidden, () => false)
+}
 
 export interface AssistantLogoProps {
   style?: AssistantLogoStyle
@@ -16,6 +46,7 @@ export interface AssistantLogoProps {
 }
 
 export function AssistantLogo({ style = 'animated', size }: AssistantLogoProps) {
+  const pageHidden = usePageHidden()
   if (style === 'minimal') {
     const dim = size ?? 24
     return (
@@ -55,5 +86,5 @@ export function AssistantLogo({ style = 'animated', size }: AssistantLogoProps) 
       </svg>
     )
   }
-  return <NtrBrandMark size={size} />
+  return <NtrBrandMark size={size} paused={pageHidden} />
 }

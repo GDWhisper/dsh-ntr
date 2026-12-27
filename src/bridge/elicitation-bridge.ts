@@ -25,6 +25,8 @@ export interface ElicitationBridgeHost {
   readonly elicitationTimeoutMs: number
   readonly hub: EventHub
   readonly elicitations: ElicitationLedger
+  /** Allow hidden sessions owned by the hosted personal assistant to surface form asks in its own UI. */
+  readonly allowHiddenElicitations?: boolean
   sessionByAcpId(acpSessionId: string): LiveSession | undefined
   touch(): void
 }
@@ -74,7 +76,7 @@ export async function handleBridgeElicitationRequest(
     droppedAskNotice(host, `acp: ${host.agentId} asked "${noticeLabel(form.title, form.message)}" on ACP session "${form.acpSessionId}" which is no longer live; answered cancel`)
     return { action: 'cancel' }
   }
-  if (session.hidden === true) {
+  if (session.hidden === true && host.allowHiddenElicitations !== true) {
     // A temporary advisor session has no browser surface (D17/R13): answer
     // immediately instead of holding the review open on an unanswerable card.
     host.hub.broadcast({

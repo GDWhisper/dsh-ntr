@@ -391,6 +391,58 @@ describe('assistant durable stores', () => {
     expect(raw.version).toBe(1)
   })
 
+  it('emits a deduplicated warning when assistant-bindings.json is corrupt or unsupported', () => {
+    const warnings: string[] = []
+    const file = join(dir, 'corrupt-bindings.json')
+    const store = new AssistantBindingStore(file, msg => { warnings.push(msg) })
+
+    // Missing file and explicit null binding stay quiet.
+    expect(store.get()).toBeUndefined()
+    writeFileSync(file, JSON.stringify({ version: 1, binding: null }), 'utf-8')
+    expect(store.get()).toBeUndefined()
+    expect(warnings).toHaveLength(0)
+
+    writeFileSync(file, '{not-json', 'utf-8')
+    expect(store.get()).toBeUndefined()
+    expect(store.get()).toBeUndefined()
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('corrupt')
+
+    writeFileSync(file, JSON.stringify({ version: 99, binding: null }), 'utf-8')
+    expect(store.get()).toBeUndefined()
+    expect(warnings).toHaveLength(2)
+    expect(warnings[1]).toContain('unsupported')
+
+    writeFileSync(file, JSON.stringify({ version: 1, binding: { agentId: 123 } }), 'utf-8')
+    expect(store.get()).toBeUndefined()
+    expect(warnings).toHaveLength(3)
+    expect(warnings[2]).toContain('invalid')
+
+    // Valid binding resets the deduplication latch so a later corruption warns again.
+    expect(store.save({
+      sessionId: 'host-1',
+      acpSessionId: 'acp-1',
+      agentId: 'a1',
+      model: null,
+      effort: null,
+      cwd: assistantWorkspaceDir(),
+      fingerprint: 'fp-1',
+      updatedAt: 1000,
+    })).toEqual({ ok: true })
+    expect(store.get()?.sessionId).toBe('host-1')
+    writeFileSync(file, '{not-json', 'utf-8')
+    expect(store.get()).toBeUndefined()
+    expect(warnings).toHaveLength(4)
+
+    // Non-ENOENT read error (e.g. pointing at a directory) also warns once.
+    const dirWarnings: string[] = []
+    const dirStore = new AssistantBindingStore(dir, msg => { dirWarnings.push(msg) })
+    expect(dirStore.get()).toBeUndefined()
+    expect(dirStore.get()).toBeUndefined()
+    expect(dirWarnings).toHaveLength(1)
+    expect(dirWarnings[0]).toContain('unable to read bindings file')
+  })
+
   it('emits a deduplicated warning when assistant-state.json is corrupt or unsupported', () => {
     const warnings: string[] = []
     const file = join(dir, 'corrupt-state.json')

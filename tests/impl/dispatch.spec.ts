@@ -906,5 +906,29 @@ describe('dispatchRpc', () => {
         },
       })
     })
+
+    it('filters hidden sessions out of pending/list so assistant asks are never double-counted on resync', async () => {
+      const manager = Object.assign(fakeManager(), {
+        pendingPermissionViews: () => [
+          { requestId: 'p-hidden', sessionId: 'asst-1', toolCall: {}, toolName: 'bash', options: [], timeoutMode: 'wait' as const },
+          { requestId: 'p-visible', sessionId: 's1', toolCall: {}, toolName: 'edit', options: [], timeoutMode: 'wait' as const },
+        ],
+        pendingElicitationViews: () => [
+          { requestId: 'e-hidden', sessionId: 'asst-1', message: 'Hidden?', fields: [] },
+          { requestId: 'e-visible', sessionId: 's1', message: 'Visible?', fields: [] },
+        ],
+      })
+      await expect(dispatchRpc(manager, 'pending/list', {}, {
+        streamEpoch: 'epoch-456',
+        isSessionHidden: sessionId => sessionId === 'asst-1',
+      })).resolves.toEqual({
+        ok: true,
+        value: {
+          permissions: [expect.objectContaining({ requestId: 'p-visible' })],
+          elicitations: [expect.objectContaining({ requestId: 'e-visible' })],
+          epoch: 'epoch-456',
+        },
+      })
+    })
   })
 })

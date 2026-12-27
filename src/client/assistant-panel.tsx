@@ -21,7 +21,7 @@ import {
   summarizeAssistantActivity,
   type AssistantDrawerScope,
 } from './assistant-inbox.tsx'
-import { AssistantLogo } from './assistant-logo.tsx'
+import { AssistantLogo, usePageHidden } from './assistant-logo.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore } from './store.ts'
 import {
@@ -100,11 +100,12 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function AssistantNavTrailing({ acp, wide }: { acp: AcpStore; wide: boolean; active: boolean }) {
   ensureAssistantStyle()
   const ui = useUi(acp)
+  const pageHidden = usePageHidden()
   const badge = ui.assistant?.badge
   if (badge === undefined || badge.tone === 'none') return null
   const toneClass = badgeToneClass(badge.tone)
   if (!wide || badge.count <= 0) {
-    return <span className={`ntr-asst-nav-dot ${toneClass}`} aria-hidden="true" />
+    return <span className={`ntr-asst-nav-dot ${toneClass}${pageHidden ? ' is-hidden' : ''}`} aria-hidden="true" />
   }
   const text = badge.count > 99 ? '99+' : String(badge.count)
   return (
@@ -232,9 +233,10 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
 
   const displayName = assistantDisplayName(snapshot?.settings, acp.label)
   const logoStyle = assistantLogoStyle(snapshot?.settings)
+  const pageHidden = usePageHidden()
 
   return (
-    <div className="ntr-asst-root" aria-label={displayName}>
+    <div className={`ntr-asst-root${pageHidden ? ' is-hidden' : ''}`} aria-label={displayName}>
       <div
         ref={surfaceRef}
         className="ntr-asst-main-layer"

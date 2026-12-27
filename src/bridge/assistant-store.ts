@@ -195,17 +195,55 @@ export function assistantWorkspaceDir(home: string = homedir()): string {
 
 /** Single-entry file store for `assistant-bindings.json`. */
 export class AssistantBindingStore {
-  constructor(private readonly filePath: string = join(pluginStateDir(), ASSISTANT_BINDINGS_FILE)) {}
+  private lastWarnedReason: string | undefined
+
+  constructor(
+    private readonly filePath: string = join(pluginStateDir(), ASSISTANT_BINDINGS_FILE),
+    private readonly onWarning: (message: string) => void = message => { console.warn(message) },
+  ) {}
+
+  private warnOnce(reason: string): void {
+    if (this.lastWarnedReason === reason) return
+    this.lastWarnedReason = reason
+    this.onWarning(`dsh-ntr assistant-bindings: ${reason} (${this.filePath})`)
+  }
 
   get(): StoredAssistantBinding | undefined {
+    let raw: string
     try {
-      if (!existsSync(this.filePath)) return undefined
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8')) as unknown
-      if (!isRecord(parsed) || parsed.version !== ASSISTANT_BINDINGS_VERSION) return undefined
-      return parseBinding(parsed.binding)
-    } catch {
+      raw = readFileSync(this.filePath, 'utf-8')
+    } catch (err) {
+      if (errnoCode(err) === 'ENOENT') {
+        this.lastWarnedReason = undefined
+        return undefined
+      }
+      const message = err instanceof Error ? err.message : String(err)
+      this.warnOnce(`unable to read bindings file: ${message}`)
       return undefined
     }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw) as unknown
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      this.warnOnce(`bindings file is corrupt: ${message}`)
+      return undefined
+    }
+    if (!isRecord(parsed) || parsed.version !== ASSISTANT_BINDINGS_VERSION) {
+      this.warnOnce('bindings file version is unsupported')
+      return undefined
+    }
+    if (parsed.binding === null) {
+      this.lastWarnedReason = undefined
+      return undefined
+    }
+    const binding = parseBinding(parsed.binding)
+    if (binding === undefined) {
+      this.warnOnce('bindings file entry is invalid')
+      return undefined
+    }
+    this.lastWarnedReason = undefined
+    return binding
   }
 
   save(binding: StoredAssistantBinding): { ok: true } | AssistantPersistError {

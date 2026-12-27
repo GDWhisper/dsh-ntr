@@ -123,7 +123,7 @@ export function summarizeAssistantActivity(
   ui: UiState,
   snapshot: AssistantSnapshot | undefined,
 ): AssistantActivitySummary {
-  const assistantAsks = snapshot?.assistantPermissions?.length ?? 0
+  const assistantAsks = (snapshot?.assistantPermissions?.length ?? 0) + (snapshot?.assistantElicitations?.length ?? 0)
   const nativeAttention = (snapshot?.items ?? []).filter(
     item => item.source === 'native' && item.status === 'attention' && !item.archived,
   ).length
@@ -206,6 +206,7 @@ export function AssistantRelayAsks({
 }) {
   ensureAcpStyle()
   const assistantAsks: PendingPermission[] = (snapshot?.assistantPermissions ?? []).map(pendingPermissionFrom)
+  const assistantElicitations = snapshot?.assistantElicitations ?? []
   const acpPermissions = ui.permissions
   const acpElicitations = ui.elicitations
   const items = snapshot?.items ?? []
@@ -213,11 +214,12 @@ export function AssistantRelayAsks({
 
   const hasDeadline =
     assistantAsks.some(ask => ask.deadlineAt !== undefined)
+    || assistantElicitations.some(ask => ask.deadlineAt !== undefined)
     || acpPermissions.some(ask => ask.deadlineAt !== undefined)
     || acpElicitations.some(ask => ask.deadlineAt !== undefined)
   const now = useDeadlineClock(hasDeadline)
 
-  const total = assistantAsks.length + acpPermissions.length + acpElicitations.length + nativeAttention.length
+  const total = assistantAsks.length + assistantElicitations.length + acpPermissions.length + acpElicitations.length + nativeAttention.length
   if (total === 0) return null
 
   const titleByDshId = new Map<string, string>()
@@ -235,6 +237,17 @@ export function AssistantRelayAsks({
           {ask.questions === undefined
             ? <PermissionAskCard acp={acp} permission={ask} now={now} />
             : <PermissionQuestionCard acp={acp} permission={ask} now={now} />}
+        </div>
+      ))}
+
+      {assistantElicitations.map(ask => (
+        <div key={ask.requestId} className="ntr-asst-inline-ask">
+          <div className="ntr-asst-row-top">
+            <span className="ntr-asst-relay-label">
+              {acp.label('助理向你提问', 'Assistant asked a question')}
+            </span>
+          </div>
+          <ElicitationAskCard acp={acp} elicitation={ask} now={now} />
         </div>
       ))}
 

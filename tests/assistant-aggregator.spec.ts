@@ -292,4 +292,46 @@ describe('AssistantAggregator', () => {
     await agg.buildSnapshot()
     expect(readTitleSnapshots).toHaveBeenCalledTimes(1)
   })
+
+  it('batches cold title snapshot reads serially and isolates batch errors', async () => {
+    const ids = Array.from({ length: 120 }, (_, i) => `native-${String(i)}`)
+    let inFlight = 0
+    let maxInFlight = 0
+    const batchSizes: number[] = []
+    const readTitleSnapshots = vi.fn(async (batch: readonly string[]) => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      batchSizes.push(batch.length)
+      await Promise.resolve()
+      try {
+        if (batchSizes.length === 2) throw new Error('batch 2 failed')
+        return batch.map(id => ({
+          sessionId: id,
+          status: 'fulfilled',
+          value: { session: { id }, title: { title: `Title ${id}` } },
+        }))
+      } finally {
+        inFlight--
+      }
+    })
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [],
+      listLiveNativeSessions: () => ids.map((id, i) => ({ id, header: { id, createdAt: i + 1 } })),
+      getSessionQuery: () => ({ readTitleSnapshots }),
+      now: () => clock,
+    })
+
+    const snap = await agg.buildSnapshot()
+    expect(batchSizes).toEqual([50, 50, 20])
+    expect(maxInFlight).toBe(1)
+    expect(snap.items.find(i => i.sessionId === 'native-0')?.title).toBe('Title native-0')
+    expect(snap.items.find(i => i.sessionId === 'native-50')?.title).toBe('native-50')
+    expect(snap.items.find(i => i.sessionId === 'native-119')?.title).toBe('Title native-119')
+
+    // Failed batch entries are negatively cached within TTL.
+    await agg.buildSnapshot()
+    expect(readTitleSnapshots).toHaveBeenCalledTimes(3)
+  })
 })

@@ -434,10 +434,12 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const buildSnapshot = async (): Promise<AssistantSnapshot> => {
     const snap = await aggregator.buildSnapshot()
     const assistantPermissions = manager.pendingPermissionViews().filter(view => assistant.hidesSession(view.sessionId))
-    // Include asks from the assistant's own hidden session so the sidebar badge
-    // matches the inbox and never silently hides a stalled assistant approval.
-    const attention = snap.badge.attention + assistantPermissions.length
-    const badge = assistantPermissions.length > 0
+    const assistantElicitations = manager.pendingElicitationViews().filter(view => assistant.hidesSession(view.sessionId))
+    // Include asks and elicitations from the assistant's own hidden session so
+    // the sidebar badge matches the inbox and never silently hides a stalled turn.
+    const assistantAskCount = assistantPermissions.length + assistantElicitations.length
+    const attention = snap.badge.attention + assistantAskCount
+    const badge = assistantAskCount > 0
       ? {
           ...snap.badge,
           attention,
@@ -450,6 +452,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       badge,
       messages: assistant.getMessages(),
       assistantPermissions,
+      assistantElicitations,
       workspaces: readWorkspaces(),
       tasks: taskTracker.list(),
     }

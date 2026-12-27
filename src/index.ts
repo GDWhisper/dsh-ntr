@@ -1128,6 +1128,9 @@ export function apply(ctx: Context, config?: unknown): void {
     })
   }
 
+  const isSessionHidden = (sessionId: string): boolean =>
+    advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId) || assistantHost.hidesSession(sessionId)
+
   const sseStreams = createAcpSseStreamController({
     hub,
     pendingPermissionViews: () => manager.pendingPermissionViews(),
@@ -1136,9 +1139,9 @@ export function apply(ctx: Context, config?: unknown): void {
     suppress: event => {
       if (event.type === 'session/created' && event.session.hidden === true) return true
       const sessionId = (event as { sessionId?: unknown }).sessionId
-      return typeof sessionId === 'string' && (advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId) || assistantHost.hidesSession(sessionId))
+      return typeof sessionId === 'string' && isSessionHidden(sessionId)
     },
-    isSessionHidden: sessionId => advisor.hidesSession(sessionId) || ntrLlm.hidesSession(sessionId) || assistantHost.hidesSession(sessionId),
+    isSessionHidden,
   })
 
   ctx.effect(
@@ -1149,6 +1152,7 @@ export function apply(ctx: Context, config?: unknown): void {
           streamEpoch: sseStreams.epoch,
           readReloadStatus: () => readPluginReloadStatus(ctx, manager.activeTurnViews(), readInstallation),
           assistant: assistantHost.rpcSurface,
+          isSessionHidden,
         })
       }
       const connection = ctx.connection as ChannelRegisteringConnection

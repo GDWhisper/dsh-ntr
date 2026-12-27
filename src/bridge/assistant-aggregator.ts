@@ -25,6 +25,7 @@ import type { AssistantStateStore } from './assistant-store.ts'
 
 const TITLE_CACHE_MAX = 512
 const TITLE_CACHE_TTL_MS = 60_000
+const TITLE_SNAPSHOT_BATCH_SIZE = 50
 const WIN32_HEAD = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/)/
 
 /** Minimal ACP session fact needed by the aggregator. */
@@ -317,24 +318,29 @@ export class AssistantAggregator {
     const query = this.deps.getSessionQuery?.()
     if (query?.readTitleSnapshots === undefined) return
     const nowMs = this.now()
-    const missing = sessionIds.filter(id => !this.isTitleFresh(id, nowMs))
+    const missing = sessionIds.filter(id => !this.isTitleFresh(id, nowMs)).slice(0, TITLE_CACHE_MAX)
     if (missing.length === 0) return
-    try {
-      const results = await query.readTitleSnapshots(missing)
+    // Query cold-session titles in bounded serial batches so large histories
+    // never spike host I/O or concurrency during one snapshot refresh.
+    for (let offset = 0; offset < missing.length; offset += TITLE_SNAPSHOT_BATCH_SIZE) {
+      const batch = missing.slice(offset, offset + TITLE_SNAPSHOT_BATCH_SIZE)
       const resolvedIds = new Set<string>()
-      for (const result of results) {
-        const parsed = extractTitleFromSnapshotResult(result)
-        if (parsed !== undefined) {
-          resolvedIds.add(parsed.sessionId)
-          this.setCachedTitle(parsed.sessionId, parsed.title)
+      try {
+        const results = await query.readTitleSnapshots(batch)
+        for (const result of results) {
+          const parsed = extractTitleFromSnapshotResult(result)
+          if (parsed !== undefined) {
+            resolvedIds.add(parsed.sessionId)
+            this.setCachedTitle(parsed.sessionId, parsed.title)
+          }
         }
-      }
-      // Negatively cache untitled/missing sessions within the same TTL so they
-      // are not re-read on every snapshot.
-      for (const id of missing) {
+      } catch { /* titles are best-effort; isolate failed batches */ }
+      // Negatively cache untitled/missing/failed entries within the same TTL so
+      // they are not re-read on every snapshot.
+      for (const id of batch) {
         if (!resolvedIds.has(id)) this.setCachedTitle(id, undefined)
       }
-    } catch { /* titles are best-effort */ }
+    }
   }
 
   /** Build a sorted unified snapshot across ACP and native host sessions. */

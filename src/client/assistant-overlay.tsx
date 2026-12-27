@@ -19,7 +19,7 @@ import {
   summarizeAssistantActivity,
   type AssistantDrawerScope,
 } from './assistant-inbox.tsx'
-import { AssistantLogo } from './assistant-logo.tsx'
+import { AssistantLogo, usePageHidden } from './assistant-logo.tsx'
 import { isAssistantPanelActive, subscribeAssistantPanelActive } from './assistant-panel.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore } from './store.ts'
@@ -125,19 +125,16 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
   const [open, setOpen] = useState(false)
   const [drawerTab, setDrawerTab] = useState<'chat' | 'activity'>('chat')
   const [pos, setPos] = useState<OrbPos>(() => loadSavedPos())
-  const [pageHidden, setPageHidden] = useState(() => typeof document !== 'undefined' && document.hidden)
+  const pageHidden = usePageHidden()
   const orbRef = useRef<HTMLButtonElement | null>(null)
   const suppressClickRef = useRef(false)
   const dragRef = useRef<{ startX: number; startY: number; originLeft: number; originTop: number; moved: boolean } | undefined>(undefined)
 
   useEffect(() => {
     const onResize = (): void => { setPos(current => clampPos(current)) }
-    const onVisibility = (): void => { setPageHidden(document.hidden) }
     window.addEventListener('resize', onResize)
-    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       window.removeEventListener('resize', onResize)
-      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
 
@@ -278,7 +275,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
   }
 
   return (
-    <div className="ntr-asst-overlay-root" style={{ pointerEvents: 'none' }}>
+    <div className={`ntr-asst-overlay-root${pageHidden ? ' is-hidden' : ''}`} style={{ pointerEvents: 'none' }}>
       {open && (
         <section
           className="ntr-asst-drawer"

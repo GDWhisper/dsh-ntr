@@ -240,4 +240,28 @@ describe('AssistantOverlay', () => {
     expect(drawer.querySelector('.ntr-asst-avatar svg.ntr-asst-logo-minimal')).not.toBeNull()
     expect(drawer.querySelector('svg.dwa-brand-mark')).toBeNull()
   })
+
+  it('marks overlay root and orb hidden when document.hidden is true so running dots pause', async () => {
+    const originalHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+    let hiddenValue = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hiddenValue })
+    try {
+      const { acp } = makeOverlayStore(true, {
+        badge: { attention: 0, failedUnread: 0, finishedUnread: 0, running: 1, tone: 'running', count: 0 },
+      })
+      const { container } = render(<AssistantOverlay acp={acp} onOpenSession={() => {}} onExpandPanel={() => {}} />)
+      expect(container.querySelector('.ntr-asst-overlay-root.is-hidden')).toBeNull()
+      expect(container.querySelector('.ntr-asst-orb.is-hidden')).toBeNull()
+
+      await act(async () => {
+        hiddenValue = true
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(container.querySelector('.ntr-asst-overlay-root.is-hidden')).not.toBeNull()
+      expect(container.querySelector('.ntr-asst-orb.is-hidden')).not.toBeNull()
+    } finally {
+      if (originalHidden !== undefined) Object.defineProperty(document, 'hidden', originalHidden)
+      else delete (document as unknown as { hidden?: boolean }).hidden
+    }
+  })
 })

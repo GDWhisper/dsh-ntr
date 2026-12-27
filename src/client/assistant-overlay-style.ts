@@ -146,8 +146,12 @@ const ASSISTANT_OVERLAY_CSS = `
   animation: ntr-asst-pulse 1.8s ease-in-out infinite;
 }
 
+.ntr-asst-root.is-hidden .ntr-asst-dot.is-running,
+.ntr-asst-overlay-root.is-hidden .ntr-asst-dot.is-running,
+.ntr-asst-nav-dot.is-hidden.is-running,
+.ntr-asst-overlay-root.is-hidden .ntr-asst-orb-dot.is-running,
 .ntr-asst-orb.is-hidden .ntr-asst-orb-dot.is-running {
-  animation: none;
+  animation-play-state: paused;
 }
 
 .ntr-asst-drawer {

@@ -38,6 +38,10 @@ const BRAND_MARK_CSS = `
   66.67%, 90.67% { transform: rotate(180deg); }
   100% { transform: rotate(270deg); }
 }
+.dwa-brand-mark.is-paused .ntr-bm-shell,
+.dwa-brand-mark.is-paused .ntr-bm-n,
+.dwa-brand-mark.is-paused .ntr-bm-core,
+.dwa-brand-mark.is-paused .ntr-bm-core-spin { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .dwa-brand-mark .ntr-bm-shell,
   .dwa-brand-mark .ntr-bm-n,
@@ -47,11 +51,11 @@ const BRAND_MARK_CSS = `
 `
 
 /** Decorative 3-color shifting open-frame N mark with a gently turning diamond core. */
-export function NtrBrandMark({ size }: { size?: number } = {}) {
+export function NtrBrandMark({ size, paused = false }: { size?: number; paused?: boolean } = {}) {
   const dim = size ?? 36
   return (
     <svg
-      className="dwa-brand-mark"
+      className={`dwa-brand-mark${paused ? ' is-paused' : ''}`}
       width={dim}
       height={dim}
       viewBox="0 0 36 36"

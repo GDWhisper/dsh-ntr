@@ -132,6 +132,23 @@ describe('assistant host integration', () => {
       },
     ]
 
+    const pendingElicitations = [
+      {
+        requestId: 'elicit-asst',
+        sessionId: 'asst-1',
+        message: 'Pick a target branch',
+        title: 'Target branch',
+        fields: [
+          {
+            name: 'branch',
+            title: 'Branch',
+            kind: 'string' as const,
+            required: true,
+          },
+        ],
+      },
+    ]
+
     const manager = {
       defOf: (id: string) => (id === 'a1' ? { id, command: 'a1-cli' } : undefined),
       defaultAgent: () => 'a1',
@@ -146,7 +163,7 @@ describe('assistant host integration', () => {
       closeSession: vi.fn(async () => {}),
       sessions: () => sessions,
       pendingPermissionViews: () => pendingPermissions,
-      pendingElicitationViews: () => [],
+      pendingElicitationViews: () => pendingElicitations,
       lockedAgentFor: (sid: string) => (sid === 'dsh-acp-1' ? 'a1' : undefined),
       bindChatAgent: vi.fn(),
     } as unknown as BridgeManager
@@ -187,11 +204,12 @@ describe('assistant host integration', () => {
       { role: 'assistant', text: 'Ready!', status: 'done' },
     ])
     expect(snap.assistantPermissions?.map(p => p.requestId)).toEqual(['req-asst'])
+    expect(snap.assistantElicitations?.map(e => e.requestId)).toEqual(['elicit-asst'])
     expect(snap.workspaces).toEqual([{ id: 'ws-a', title: 'Repo A', path: '/repo/a' }])
 
-    // Hidden assistant session never appears in items, yet its ask IS counted in badge.
+    // Hidden assistant session never appears in items, yet both its permission and elicitation count in badge.
     expect(snap.items.some(item => item.sessionId === 'asst-1')).toBe(false)
-    expect(snap.badge).toMatchObject({ attention: 3, tone: 'attention', count: 3 })
+    expect(snap.badge).toMatchObject({ attention: 4, tone: 'attention', count: 4 })
     const nativeItem = snap.items.find(item => item.sessionId === 'native-1')
     expect(nativeItem).toMatchObject({ status: 'attention', canDecideInline: false, statusDetail: 'write_file' })
     const acpItem = snap.items.find(item => item.sessionId === 'dsh-acp-1')
@@ -210,6 +228,7 @@ describe('assistant host integration', () => {
 
     // Clearing all pending asks drops the badge to none even when ordinary sessions have unread outcomes.
     pendingPermissions.length = 0
+    pendingElicitations.length = 0
     const snap3 = await host.rpcSurface.snapshot()
     expect(snap3.items.find(item => item.sessionId === 'dsh-acp-1')?.unread).toBe(true)
     expect(snap3.items.find(item => item.sessionId === 'native-1')?.unread).toBe(true)
@@ -228,6 +247,26 @@ describe('assistant host integration', () => {
     vi.advanceTimersByTime(60)
     expect(seenEvents).toEqual(['assistant/changed'])
     expect(streamSeen).toEqual(['assistant/messages'])
+
+    // Elicitation request and resolved events each trigger coalesced assistant/changed broadcasts.
+    const beforeElicit = seenEvents.length
+    hub.broadcast({
+      type: 'elicitation/request',
+      requestId: 'elicit-live',
+      sessionId: 'asst-1',
+      message: 'Confirm?',
+      fields: [],
+    })
+    vi.advanceTimersByTime(60)
+    expect(seenEvents.length).toBe(beforeElicit + 1)
+    hub.broadcast({
+      type: 'elicitation/resolved',
+      requestId: 'elicit-live',
+      sessionId: 'asst-1',
+      action: 'accept',
+    })
+    vi.advanceTimersByTime(60)
+    expect(seenEvents.length).toBe(beforeElicit + 2)
 
     // A task dispatched by the assistant lights up the badge until dismissed,
     // and a later manual follow-up turn in that settled chat does not re-trigger it.

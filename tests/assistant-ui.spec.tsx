@@ -733,4 +733,83 @@ describe('Personal assistant UI', () => {
     })
     expect(updateSettings).toHaveBeenLastCalledWith({ logoStyle: 'minimal' })
   })
+
+  it('renders and answers pending elicitations from the assistant hidden session', async () => {
+    const { acp, mocks } = makeFakeStore(
+      {},
+      {
+        assistantElicitations: [
+          {
+            requestId: 'elicit-asst-1',
+            sessionId: 'asst-hidden',
+            title: '选择目标分支',
+            message: '请选择要操作的分支',
+            fields: [
+              {
+                name: 'branch',
+                title: '分支名',
+                kind: 'string',
+                required: true,
+              },
+            ],
+          },
+        ],
+        badge: { attention: 1, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'attention', count: 1 },
+      },
+    )
+
+    render(<AssistantPanel acp={acp} onOpenSession={() => {}} />)
+    expect(screen.getByText('助理向你提问')).toBeTruthy()
+    expect(screen.getByText('1 待确认')).toBeTruthy()
+    fireEvent.change(screen.getByRole('textbox', { name: /分支名/ }), { target: { value: 'main' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    })
+    expect(mocks.respondElicitation).toHaveBeenCalledWith('elicit-asst-1', {
+      action: 'accept',
+      content: { branch: 'main' },
+    })
+  })
+
+  it('pauses animated logo and running dots when document.hidden is true', async () => {
+    const originalHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+    let hiddenValue = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hiddenValue })
+    try {
+      const { acp } = makeFakeStore(
+        {},
+        {
+          badge: { attention: 0, failedUnread: 0, finishedUnread: 0, running: 1, tone: 'running', count: 0 },
+        },
+      )
+      const { container } = render(
+        <>
+          <AssistantNavTrailing acp={acp} wide={false} active={false} />
+          <AssistantPanel acp={acp} onOpenSession={() => {}} />
+        </>,
+      )
+      expect(container.querySelector('.ntr-asst-root.is-hidden')).toBeNull()
+      expect(container.querySelector('.ntr-asst-nav-dot.is-hidden')).toBeNull()
+      expect(container.querySelector('.dwa-brand-mark.is-paused')).toBeNull()
+
+      await act(async () => {
+        hiddenValue = true
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(container.querySelector('.ntr-asst-root.is-hidden')).not.toBeNull()
+      expect(container.querySelector('.ntr-asst-nav-dot.is-hidden')).not.toBeNull()
+      expect(container.querySelector('.dwa-brand-mark.is-paused')).not.toBeNull()
+
+      await act(async () => {
+        hiddenValue = false
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(container.querySelector('.ntr-asst-root.is-hidden')).toBeNull()
+      expect(container.querySelector('.ntr-asst-nav-dot.is-hidden')).toBeNull()
+      expect(container.querySelector('.dwa-brand-mark.is-paused')).toBeNull()
+    } finally {
+      if (originalHidden !== undefined) Object.defineProperty(document, 'hidden', originalHidden)
+      else delete (document as unknown as { hidden?: boolean }).hidden
+    }
+  })
 })

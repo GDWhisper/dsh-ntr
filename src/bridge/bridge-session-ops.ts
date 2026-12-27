@@ -334,6 +334,7 @@ export interface AcpClientHost {
   readonly def: AcpAgentDef
   readonly hub: EventHub
   readonly elicitations: ElicitationLedger
+  readonly allowHiddenElicitations?: boolean
   readonly acpIndex: ReadonlyMap<string, LiveSession>
   readonly elicitationTimeoutMs: () => number
   readonly onSessionUpdate: (params: SessionNotification) => void
@@ -357,6 +358,7 @@ export function buildAcpClient(host: AcpClientHost, writeTextFile: boolean) {
         elicitationTimeoutMs: host.elicitationTimeoutMs(),
         hub: host.hub,
         elicitations: host.elicitations,
+        ...(host.allowHiddenElicitations === true ? { allowHiddenElicitations: true } : {}),
         sessionByAcpId: id => host.acpIndex.get(id),
         touch: () => { host.touch() },
       }, ctx.params, ctx.signal)
