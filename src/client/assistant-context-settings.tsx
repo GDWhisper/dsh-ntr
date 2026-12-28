@@ -163,6 +163,13 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
           <summary style={{ cursor: 'pointer', fontSize: 12, opacity: 0.8, padding: '6px 0' }}>
             {acp.label('高级成本与缓存选项', 'Advanced cost & cache options')}
           </summary>
+          <div
+            style={{
+              marginTop: 4,
+              paddingLeft: 12,
+              borderLeft: '2px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22))',
+            }}
+          >
 
           <div className="dwa-preference-row">
             <div>
@@ -243,8 +250,8 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
                 {acp.label('达到最小 token 数且回合后空闲指定分钟数时生成', 'Generated when history reaches min tokens and stays idle for the configured minutes')}
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
                 <input
                   type="number"
                   className="ntr-asst-select"
@@ -266,7 +273,7 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
                 />
                 {acp.label('tokens', 'tokens')}
               </label>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
                 {acp.label('空闲', 'idle')}
                 <input
                   type="number"
@@ -316,6 +323,7 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
                 }
               }}
             />
+          </div>
           </div>
         </details>
       </div>

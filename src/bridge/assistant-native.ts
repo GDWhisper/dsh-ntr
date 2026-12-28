@@ -40,7 +40,12 @@ export interface AssistantLlmChunk {
   argumentsDelta?: string
   block?: { type?: string; text?: string; id?: string; name?: string; arguments?: string } | null
   reason?: { kind?: string; failure?: { message?: string; code?: string } }
-  usage?: { inputTokens?: number; input_tokens?: number }
+  usage?: {
+    inputTokens?: number
+    input_tokens?: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+  }
   replayState?: unknown
 }
 
@@ -366,11 +371,22 @@ async function consumeStream(
       } else {
         entry.droppedClosed = true
       }
+    } else if (chunk.type === 'usage' && chunk.usage !== undefined && typeof chunk.usage === 'object') {
+      const u = chunk.usage
+      const uncached = typeof u.inputTokens === 'number'
+        ? u.inputTokens
+        : typeof u.input_tokens === 'number'
+          ? u.input_tokens
+          : 0
+      const cacheRead = typeof u.cacheReadTokens === 'number' && Number.isFinite(u.cacheReadTokens) ? u.cacheReadTokens : 0
+      const cacheWrite = typeof u.cacheWriteTokens === 'number' && Number.isFinite(u.cacheWriteTokens) ? u.cacheWriteTokens : 0
+      const totalIn = uncached + cacheRead + cacheWrite
+      if (Number.isFinite(totalIn) && totalIn > 0) inputTokens = Math.round(totalIn)
     } else if (chunk.type === 'finish') {
       finishKind = typeof chunk.reason?.kind === 'string' ? chunk.reason.kind : 'error'
       failureMessage = chunk.reason?.failure?.message
       const usageIn = typeof chunk.usage?.inputTokens === 'number'
-        ? chunk.usage.inputTokens
+        ? chunk.usage.inputTokens + (chunk.usage.cacheReadTokens ?? 0) + (chunk.usage.cacheWriteTokens ?? 0)
         : typeof chunk.usage?.input_tokens === 'number'
           ? chunk.usage.input_tokens
           : undefined

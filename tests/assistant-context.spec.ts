@@ -22,10 +22,10 @@ import {
 import { AssistantNativePort } from '../src/bridge/assistant-native-port.ts'
 import {
   ASSISTANT_SYSTEM_PROMPT,
+  AssistantNativeRunner,
   NATIVE_TOOL_SCHEMAS,
   toNativeRequestMessages,
   type AssistantLlmLike,
-  type AssistantNativeRunner,
 } from '../src/bridge/assistant-native.ts'
 import { dispatchAssistantRpc, type AssistantRpcSurface } from '../src/impl/assistant-rpc.ts'
 
@@ -436,5 +436,38 @@ describe('P2 review regression fixes', () => {
     resolveRun()
     await vi.advanceTimersByTimeAsync(120_000)
     expect(llmStream).not.toHaveBeenCalled()
+  })
+
+  it('captures disjoint DSH TokenUsage chunks (input + cacheRead + cacheWrite)', async () => {
+    const runner = new AssistantNativeRunner({
+      getLlm: () => ({
+        resolveModelInfo: async () => ({ context: { contextWindow: 128_000 } }),
+        stream: async function* () {
+          yield { type: 'text-delta', text: 'ok' }
+          yield {
+            type: 'usage',
+            usage: { inputTokens: 1_200, cacheReadTokens: 8_000, cacheWriteTokens: 300 },
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }),
+      executeTool: async () => ({ text: '{}', isError: false }),
+    })
+    const res = await runner.run({
+      settings: {
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: 'm' },
+      },
+      history: [],
+      text: 'hi',
+      signal: new AbortController().signal,
+    })
+    expect(res.ok).toBe(true)
+    if (res.ok) {
+      expect(res.contextWindow).toBe(128_000)
+      expect(res.inputTokens).toBe(9_500)
+    }
   })
 })

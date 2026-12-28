@@ -36,6 +36,24 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} / ${(ASSISTANT_MEMORY_MAX_BYTES / 1024).toFixed(1)} KB`
 }
 
+function formatSensitiveWarning(
+  raw: string,
+  label: (zh: string, en: string) => string,
+): string {
+  const match = /\(([^)]+)\)/.exec(raw)
+  const reason = match?.[1]
+  if (reason === undefined) {
+    return label(
+      '检测到疑似敏感凭据，已保留本次手动保存，请确认不要在记忆文件中存放密钥或密码。',
+      raw,
+    )
+  }
+  return label(
+    `检测到疑似敏感凭据（${reason}），已保留本次手动保存，请避免在记忆文件中存放真实密钥或密码。`,
+    raw,
+  )
+}
+
 export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving, patch }: AssistantMemorySettingsProps) {
   const mem = resolveAssistantMemorySettings(settings.memory)
   const extractAcpAgentId = mem.extractAcpAgentId ?? ''
@@ -161,7 +179,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
       }
       setDoc(res.document)
       setDraft(res.document.content)
-      if (res.warning !== undefined) setEditorWarning(res.warning)
+      if (res.warning !== undefined) setEditorWarning(formatSensitiveWarning(res.warning, acp.label))
       setEditorStatus(acp.label('已保存', 'Saved'))
       void loadList()
     } finally {
@@ -374,8 +392,8 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                   {acp.label('累计新对话轮数或回合后空闲秒数到达任一阈值即触发', 'Runs when either new completed turns or idle debounce reaches its threshold')}
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
                   {acp.label('每', 'Every')}
                   <input
                     type="number"
@@ -393,7 +411,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                   />
                   {acp.label('轮', 'turns')}
                 </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
                   {acp.label('空闲', 'Idle')}
                   <input
                     type="number"
