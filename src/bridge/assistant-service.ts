@@ -39,6 +39,12 @@ import {
 } from './assistant-store.ts'
 import type { AssistantAcpHistoryStore } from './assistant-acp-history-store.ts'
 import type { AssistantNativePort } from './assistant-native-port.ts'
+import {
+  estimateAssistantTokens,
+  resolveAssistantContextSettings,
+  type AssistantColdWakeAction,
+  type AssistantContextStatusView,
+} from '../protocol/assistant-context.ts'
 
 export interface AssistantSessionRestore {
   sessionId: string
@@ -465,12 +471,47 @@ export class AssistantService {
    * `noteClosed` fires, matching `BridgeRpcService.prompt()` returning `{ turnId }`
    * before `turn/end`.
    */
-  async sendPrompt(rawText: string, attachments?: readonly AssistantAttachmentInput[]): Promise<AssistantPromptResult> {
+  /** Context usage and cold-wake status for the active assistant channel. */
+  getContextStatus(): AssistantContextStatusView {
+    if (this.isNativeChannel() && this.deps.native !== undefined) {
+      return this.deps.native.getContextStatus()
+    }
+    const ctxSettings = resolveAssistantContextSettings(this.deps.getSettings().context)
+    const lastTurnAt = this.messages.length > 0 ? this.messages[this.messages.length - 1]!.createdAt : undefined
+    const idleMs = lastTurnAt === undefined ? undefined : Math.max(0, this.now() - lastTurnAt)
+    const approxText = this.messages.map(m => m.text).join('\n')
+    const estimatedTokens = estimateAssistantTokens(approxText)
+    const coldWakePending =
+      this.messages.length > 0
+      && estimatedTokens >= ctxSettings.shadowSummaryMinTokens
+      && idleMs !== undefined
+      && idleMs >= ctxSettings.cacheWindowMs
+    return {
+      channel: 'acp',
+      estimatedTokens,
+      contextWindow: 0,
+      availableBudgetTokens: 0,
+      compactionThresholdTokens: ctxSettings.softCapTokens,
+      hasRollingSummary: false,
+      hasShadowSummary: false,
+      compacting: false,
+      ...(lastTurnAt === undefined ? {} : { lastTurnAt }),
+      coldWakePending,
+      ...(idleMs === undefined ? {} : { coldWakeIdleMs: idleMs }),
+      coldWakePolicy: ctxSettings.coldWakePolicy,
+    }
+  }
+
+  async sendPrompt(
+    rawText: string,
+    attachments?: readonly AssistantAttachmentInput[],
+    coldWakeAction?: AssistantColdWakeAction,
+  ): Promise<AssistantPromptResult> {
     if (this.isNativeChannel()) {
       if (this.deps.native === undefined) {
         return { ok: false, error: 'unconfigured', message: 'Native DSH model channel is not available on this host' }
       }
-      return this.deps.native.startPrompt(rawText.trim(), attachments)
+      return this.deps.native.startPrompt(rawText.trim(), attachments, coldWakeAction)
     }
     const text = rawText.trim()
     const hasAttachments = attachments !== undefined && attachments.length > 0

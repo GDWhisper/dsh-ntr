@@ -20,6 +20,12 @@ import { AssistantRelayAsks, AssistantTaskReceipts, summarizeAssistantActivity }
 import { AssistantLogo } from './assistant-logo.tsx'
 import type { AcpStore, UiState } from './store.ts'
 import { assistantLogoStyle, type AssistantAttachmentInput, type AssistantSnapshot } from '../protocol/assistant.ts'
+import type { AssistantColdWakeAction } from '../protocol/assistant-context.ts'
+
+function formatTokenCount(tokens: number): string {
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(tokens >= 10_000 ? 0 : 1)}k`
+  return String(tokens)
+}
 
 export interface AssistantChatProps {
   acp: AcpStore
@@ -112,6 +118,9 @@ export function AssistantChat({
   const [attachments, setAttachments] = useState<AssistantDraftAttachment[]>([])
   const [dragging, setDragging] = useState(false)
   const [readingFiles, setReadingFiles] = useState(false)
+  const [compacting, setCompacting] = useState(false)
+  const [compactNotice, setCompactNotice] = useState<string>()
+  const [coldWakeDismissedAt, setColdWakeDismissedAt] = useState<number>()
   const [submitError, setSubmitError] = useState<string>()
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -128,9 +137,16 @@ export function AssistantChat({
 
   const streaming = messages.some(msg => msg.status === 'streaming')
   const busy = ui.assistantBusy === true || streaming
+  const contextStatus = snapshot?.contextStatus
+  const isNativeChannel = contextStatus?.channel === 'native'
+  const showColdWakeBar =
+    contextStatus !== undefined
+    && contextStatus.coldWakePending
+    && contextStatus.coldWakePolicy === 'ask'
+    && coldWakeDismissedAt !== contextStatus.lastTurnAt
   const lastMsgTextLen = messages.length > 0 ? messages[messages.length - 1].text.length : 0
   const attentionCount = summarizeAssistantActivity(ui, snapshot).attentionCount
-  const canSend = !busy && !readingFiles && (draft.trim() !== '' || attachments.length > 0)
+  const canSend = !busy && !compacting && !readingFiles && (draft.trim() !== '' || attachments.length > 0)
 
   useEffect(() => {
     if (busy) {
@@ -217,17 +233,46 @@ export function AssistantChat({
     revokeDraftAttachmentPreviews([target])
   }
 
+  const runManualCompact = async (): Promise<void> => {
+    if (compacting || busy || !isNativeChannel) return
+    setCompacting(true)
+    setSubmitError(undefined)
+    setCompactNotice(undefined)
+    try {
+      const res = await acp.assistant.compact()
+      if (!mountedRef.current) return
+      if (!res.ok) setSubmitError(res.message)
+      else if (res.compacted) {
+        setCompactNotice(acp.label(
+          `已压缩上下文（累计 ${String(res.coveredTurns)} 轮，当前约 ${formatTokenCount(res.estimatedTokens)} tokens）`,
+          `Compacted context (${String(res.coveredTurns)} turns folded, ~${formatTokenCount(res.estimatedTokens)} tokens now)`,
+        ))
+      } else {
+        setCompactNotice(acp.label('当前轮次较少，无需压缩', 'Too few turns to compact yet'))
+      }
+    } finally {
+      if (mountedRef.current) setCompacting(false)
+    }
+  }
+
   const sendText = async (
     text: string,
     clearIfMatches: boolean,
     draftItems: readonly AssistantDraftAttachment[] = [],
-  ): Promise<void> => {
+    coldWakeAction?: AssistantColdWakeAction,
+  ): Promise<boolean> => {
     const trimmed = text.trim()
-    if ((trimmed === '' && draftItems.length === 0) || busy || readingFiles) return
+    if ((trimmed === '' && draftItems.length === 0) || busy || compacting || readingFiles) return false
+    if (trimmed === '/compact' && draftItems.length === 0 && isNativeChannel) {
+      if (clearIfMatches) setDraft('')
+      await runManualCompact()
+      return true
+    }
     if (clearIfMatches && document.activeElement === inputRef.current) {
       wasFocusedOnSendRef.current = true
     }
     setSubmitError(undefined)
+    setCompactNotice(undefined)
     const payloadAttachments: AssistantAttachmentInput[] = draftItems.map(item => ({
       kind: item.kind,
       name: item.name,
@@ -235,10 +280,16 @@ export function AssistantChat({
       data: item.data,
       bytes: item.bytes,
     }))
-    const result = payloadAttachments.length > 0
-      ? await acp.assistant.sendPrompt(trimmed, payloadAttachments)
-      : await acp.assistant.sendPrompt(trimmed)
-    if (!mountedRef.current) return
+    const result = coldWakeAction !== undefined
+      ? await acp.assistant.sendPrompt(
+          trimmed,
+          payloadAttachments.length > 0 ? payloadAttachments : undefined,
+          coldWakeAction,
+        )
+      : payloadAttachments.length > 0
+        ? await acp.assistant.sendPrompt(trimmed, payloadAttachments)
+        : await acp.assistant.sendPrompt(trimmed)
+    if (!mountedRef.current) return false
     if (result.ok) {
       if (clearIfMatches) {
         setDraft(current => (current.trim() === trimmed ? '' : current))
@@ -252,9 +303,10 @@ export function AssistantChat({
           revokeDraftAttachmentPreviews(sent)
         }
       }
-    } else {
-      setSubmitError(result.message)
+      return true
     }
+    setSubmitError(result.message)
+    return false
   }
 
   const onDragEnter = (event: ReactDragEvent<HTMLDivElement>): void => {
@@ -471,6 +523,174 @@ export function AssistantChat({
                 </button>
               )}
             </div>
+          )}
+
+          {showColdWakeBar && contextStatus !== undefined && (
+            <div
+              className="ntr-asst-detail"
+              role="status"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+                background: 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.08))',
+                marginBottom: 6,
+              }}
+            >
+              <div>
+                {contextStatus.channel === 'native'
+                  ? acp.label(
+                      `已空闲约 ${String(Math.max(1, Math.round((contextStatus.coldWakeIdleMs ?? 0) / 60_000)))} 分钟，当前上下文约 ${formatTokenCount(contextStatus.estimatedTokens)} tokens（缓存可能已失效）：`,
+                      `Idle ~${String(Math.max(1, Math.round((contextStatus.coldWakeIdleMs ?? 0) / 60_000)))} min; ~${formatTokenCount(contextStatus.estimatedTokens)} tokens may be cold:`,
+                    )
+                  : acp.label(
+                      `已空闲约 ${String(Math.max(1, Math.round((contextStatus.coldWakeIdleMs ?? 0) / 60_000)))} 分钟，估算上下文约 ${formatTokenCount(contextStatus.estimatedTokens)} tokens。建议先发 /compact 或重置会话（长期记忆会保留）。`,
+                      `Idle ~${String(Math.max(1, Math.round((contextStatus.coldWakeIdleMs ?? 0) / 60_000)))} min; ~${formatTokenCount(contextStatus.estimatedTokens)} tokens. Consider /compact or resetting (long-term memory is kept).`,
+                    )}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {contextStatus.channel === 'native' ? (
+                  <>
+                    {contextStatus.hasShadowSummary && (
+                      <button
+                        type="button"
+                        className="dwa-btn"
+                        disabled={busy || compacting || readingFiles}
+                        onClick={() => {
+                          const hasDraft = draft.trim() !== '' || attachmentsRef.current.length > 0
+                          if (hasDraft) {
+                            void sendText(draft, true, attachmentsRef.current, 'shadow').then(ok => {
+                              if (ok && mountedRef.current) setColdWakeDismissedAt(contextStatus.lastTurnAt)
+                            })
+                          } else {
+                            void acp.assistant.applyShadowSummary().then(res => {
+                              if (!mountedRef.current) return
+                              if (!res.ok) setSubmitError(res.message)
+                              else {
+                                setColdWakeDismissedAt(contextStatus.lastTurnAt)
+                                setCompactNotice(acp.label(
+                                  `已切换至影子摘要（当前约 ${formatTokenCount(res.estimatedTokens)} tokens）`,
+                                  `Switched to shadow summary (~${formatTokenCount(res.estimatedTokens)} tokens now)`,
+                                ))
+                              }
+                            })
+                          }
+                        }}
+                      >
+                        {acp.label(
+                          `用影子摘要继续 (~${formatTokenCount(contextStatus.shadowSummaryTokens ?? 0)})`,
+                          `Use shadow summary (~${formatTokenCount(contextStatus.shadowSummaryTokens ?? 0)})`,
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="dwa-btn"
+                      disabled={busy || compacting || readingFiles}
+                      onClick={() => {
+                        const hasDraft = draft.trim() !== '' || attachmentsRef.current.length > 0
+                        if (hasDraft) {
+                          void sendText(draft, true, attachmentsRef.current, 'compact').then(ok => {
+                            if (ok && mountedRef.current) setColdWakeDismissedAt(contextStatus.lastTurnAt)
+                          })
+                        } else {
+                          setColdWakeDismissedAt(contextStatus.lastTurnAt)
+                          void runManualCompact()
+                        }
+                      }}
+                    >
+                      {acp.label('轻量压缩后继续', 'Compact first')}
+                    </button>
+                    <button
+                      type="button"
+                      className="dwa-btn"
+                      disabled={busy || compacting || readingFiles}
+                      onClick={() => {
+                        const hasDraft = draft.trim() !== '' || attachmentsRef.current.length > 0
+                        if (hasDraft) {
+                          void sendText(draft, true, attachmentsRef.current, 'direct').then(ok => {
+                            if (ok && mountedRef.current) setColdWakeDismissedAt(contextStatus.lastTurnAt)
+                          })
+                        } else {
+                          setColdWakeDismissedAt(contextStatus.lastTurnAt)
+                        }
+                      }}
+                    >
+                      {acp.label('直接继续', 'Continue as-is')}
+                    </button>
+                    <button
+                      type="button"
+                      className="dwa-btn"
+                      disabled={busy || compacting || readingFiles}
+                      onClick={() => {
+                        void acp.assistant.reset().then(ok => {
+                          if (!mountedRef.current) return
+                          if (!ok) setSubmitError(acp.label('重置会话失败，请重试', 'Failed to reset session'))
+                          else setColdWakeDismissedAt(contextStatus.lastTurnAt)
+                        })
+                      }}
+                    >
+                      {acp.label('开新会话', 'New session')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="dwa-btn"
+                      disabled={busy || readingFiles}
+                      onClick={() => {
+                        void acp.assistant.reset().then(ok => {
+                          if (!mountedRef.current) return
+                          if (!ok) setSubmitError(acp.label('重置会话失败，请重试', 'Failed to reset session'))
+                          else setColdWakeDismissedAt(contextStatus.lastTurnAt)
+                        })
+                      }}
+                    >
+                      {acp.label('重置会话', 'Reset session')}
+                    </button>
+                    <button
+                      type="button"
+                      className="dwa-btn"
+                      onClick={() => setColdWakeDismissedAt(contextStatus.lastTurnAt)}
+                    >
+                      {acp.label('知道了', 'Dismiss')}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {isNativeChannel && contextStatus !== undefined && (contextStatus.estimatedTokens > 0 || contextStatus.hasRollingSummary) && (
+            <div
+              className="ntr-asst-detail"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4, opacity: 0.78 }}
+            >
+              <span>
+                {acp.label(
+                  `上下文约 ${formatTokenCount(contextStatus.estimatedTokens)} / ${formatTokenCount(contextStatus.compactionThresholdTokens)} tokens${contextStatus.hasRollingSummary ? ` · 已摘要 ${String(contextStatus.rollingSummaryTurns ?? 0)} 轮` : ''}`,
+                  `Context ~${formatTokenCount(contextStatus.estimatedTokens)} / ${formatTokenCount(contextStatus.compactionThresholdTokens)} tokens${contextStatus.hasRollingSummary ? ` · ${String(contextStatus.rollingSummaryTurns ?? 0)} turns summarized` : ''}`,
+                )}
+              </span>
+              <button
+                type="button"
+                className="ntr-asst-receipt-link"
+                disabled={busy || compacting || contextStatus.compacting}
+                onClick={() => { void runManualCompact() }}
+              >
+                {compacting || contextStatus.compacting
+                  ? acp.label('压缩中…', 'Compacting…')
+                  : acp.label('压缩', 'Compact')}
+              </button>
+            </div>
+          )}
+
+          {compactNotice !== undefined && (
+            <div className="ntr-asst-detail" role="status">{compactNotice}</div>
           )}
 
           {submitError !== undefined && (

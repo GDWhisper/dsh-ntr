@@ -212,6 +212,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     historyStore: nativeHistoryStore,
     getSettings: () => stateStore.getSettings(),
     getMemoryContext: readMemoryContext,
+    getLlm: () => ctx.get('llm') as AssistantLlmLike | undefined,
     onTurnComplete: () => { memoryExtractor.noteTurnCompleted() },
     onBindingChange: () => { scheduleBroadcast() },
     onMessagesChange: () => { scheduleStreamBroadcast() },
@@ -579,6 +580,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       ...(assistantSendApprovals.length === 0 ? {} : { assistantSendApprovals }),
       workspaces: readWorkspaces(),
       tasks: taskTracker.list(),
+      contextStatus: assistant.getContextStatus(),
     }
   }
 
@@ -614,7 +616,19 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       if (saved.ok) assistant.syncSettings()
       return saved
     },
-    prompt: (text, attachments) => assistant.sendPrompt(text, attachments),
+    prompt: (text, attachments, coldWakeAction) => assistant.sendPrompt(text, attachments, coldWakeAction),
+    compact: async () => {
+      if (stateStore.getSettings().channel !== 'native') {
+        return { ok: false, error: 'unsupported_channel', message: 'Local compaction applies only to the native channel; send /compact to the ACP agent instead.' }
+      }
+      return nativePort.compactNow()
+    },
+    applyShadowSummary: () => {
+      if (stateStore.getSettings().channel !== 'native') {
+        return { ok: false, error: 'unsupported_channel', message: 'Shadow summaries apply only to the native channel.' }
+      }
+      return nativePort.applyShadowSummary()
+    },
     cancel: () => {
       sendApprovals.cancelAll()
       return assistant.cancel()
@@ -660,7 +674,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       unsubHub()
       memoryExtractor.dispose()
       sendApprovals.dispose()
-      nativePort.cancel()
+      nativePort.dispose()
       assistantMcp.dispose()
       taskTracker.dispose()
       for (const off of hostDisposers) {

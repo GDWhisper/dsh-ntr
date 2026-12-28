@@ -9,6 +9,7 @@ import type {
   AssistantMemoryListResult,
   AssistantMemoryScope,
 } from '../../protocol/assistant-memory.ts'
+import type { AssistantColdWakeAction } from '../../protocol/assistant-context.ts'
 import type {
   AssistantAttachmentInput,
   AssistantDispatchRequest,
@@ -144,13 +145,14 @@ export class AssistantSlice {
   async sendPrompt(
     text: string,
     attachments?: readonly AssistantAttachmentInput[],
+    coldWakeAction?: AssistantColdWakeAction,
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     this.promptInFlight++
     this.host.mutate({ assistantBusy: true, assistantError: undefined })
     try {
-      const payload = attachments !== undefined && attachments.length > 0
-        ? { text, attachments }
-        : { text }
+      const payload: Record<string, unknown> = { text }
+      if (attachments !== undefined && attachments.length > 0) payload.attachments = attachments
+      if (coldWakeAction !== undefined) payload.coldWakeAction = coldWakeAction
       await this.host.call<{ sessionId: string; turnId: string }>('assistant/prompt', payload)
       if (!this.disposed) void this.refresh()
       return { ok: true }
@@ -325,6 +327,28 @@ export class AssistantSlice {
         message: error instanceof Error ? error.message : String(error),
         ...(errObj?.details?.current === undefined ? {} : { current: errObj.details.current }),
       }
+    }
+  }
+
+  async compact(): Promise<{ ok: true; compacted: boolean; estimatedTokens: number; coveredTurns: number } | { ok: false; message: string }> {
+    try {
+      const res = await this.host.call<{ compacted: boolean; estimatedTokens: number; coveredTurns: number }>('assistant/compact', {})
+      if (!this.disposed) void this.refresh()
+      return { ok: true, ...res }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!this.disposed) void this.refresh()
+      return { ok: false, message }
+    }
+  }
+
+  async applyShadowSummary(): Promise<{ ok: true; applied: boolean; estimatedTokens: number } | { ok: false; message: string }> {
+    try {
+      const res = await this.host.call<{ applied: boolean; estimatedTokens: number }>('assistant/apply-shadow-summary', {})
+      if (!this.disposed) void this.refresh()
+      return { ok: true, ...res }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
   }
 }

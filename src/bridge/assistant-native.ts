@@ -15,11 +15,12 @@ import {
 } from '../protocol/assistant.ts'
 import { resolveAdvisorEffort } from '../impl.ts'
 import { MAX_EMBEDDED_TEXT_BYTES, guessFileMimeType, isKnownBinaryFile } from '../impl/file-attachments.ts'
-import type {
-  NativeContentBlock,
-  NativeImageBlock,
-  NativeTextBlock,
-  StoredNativeLlmMessage,
+import {
+  foldOldToolOutputs,
+  type NativeContentBlock,
+  type NativeImageBlock,
+  type NativeTextBlock,
+  type StoredNativeLlmMessage,
 } from './assistant-native-store.ts'
 import { ASSISTANT_INSTRUCTIONS, ASSISTANT_TOOL_SCHEMAS, type AssistantToolExecResult } from './assistant-tools.ts'
 
@@ -39,6 +40,7 @@ export interface AssistantLlmChunk {
   argumentsDelta?: string
   block?: { type?: string; text?: string; id?: string; name?: string; arguments?: string } | null
   reason?: { kind?: string; failure?: { message?: string; code?: string } }
+  usage?: { inputTokens?: number; input_tokens?: number }
   replayState?: unknown
 }
 
@@ -81,6 +83,8 @@ export interface AssistantNativeRunnerDeps {
 export interface AssistantNativeRunArgs {
   settings: AssistantSettings
   history: readonly StoredNativeLlmMessage[]
+  /** Optional compacted summary of earlier turns (prepended cleanly ahead of history). */
+  rollingSummary?: string
   text: string
   /** Optional cache-friendly memory envelope prepended to the model-facing user message only. */
   memoryPrefix?: string
@@ -106,6 +110,8 @@ export type AssistantNativeRunResult =
       messagesToAppend: StoredNativeLlmMessage[]
       attachmentViews: AssistantAttachmentView[]
       displayText: string
+      contextWindow?: number
+      inputTokens?: number
     }
   | {
       ok: false
@@ -114,9 +120,9 @@ export type AssistantNativeRunResult =
       partialText?: string
     }
 
-const ASSISTANT_SYSTEM_PROMPT = ASSISTANT_INSTRUCTIONS
+export const ASSISTANT_SYSTEM_PROMPT = ASSISTANT_INSTRUCTIONS
 
-const NATIVE_TOOL_SCHEMAS: AssistantLlmToolSchema[] = ASSISTANT_TOOL_SCHEMAS.map(tool => ({
+export const NATIVE_TOOL_SCHEMAS: AssistantLlmToolSchema[] = ASSISTANT_TOOL_SCHEMAS.map(tool => ({
   name: tool.name,
   description: tool.description,
   parameters: tool.inputSchema,
@@ -188,25 +194,52 @@ function candidateChain(settings: AssistantSettings): AssistantModelRef[] {
  * Strips `replayState` when switching provider/model so providers never reject
  * foreign opaque replay metadata.
  */
-function toRequestMessages(
+/**
+ * Convert stored native history into request messages for one exact candidate.
+ * - Merges `rollingSummary` into the leading `user` message content array so
+ *   strict role-alternating providers never see two consecutive `user` messages.
+ * - Preserves byte-stable history prefixes across warm turns (tool folding is
+ *   opt-in for cold compaction rather than shifting a moving boundary per turn).
+ * - Strips `replayState` when switching provider/model.
+ */
+export function toNativeRequestMessages(
   messages: readonly StoredNativeLlmMessage[],
   candidate: AssistantModelRef,
+  rollingSummary?: string,
+  opts?: { foldOldTools?: boolean },
 ): Array<Record<string, unknown>> {
-  return messages.map(msg => {
+  const source = opts?.foldOldTools === true ? foldOldToolOutputs(messages) : messages
+  const summaryBlock =
+    rollingSummary !== undefined && rollingSummary.trim() !== ''
+      ? `<conversation-summary>\n${rollingSummary.trim()}\n</conversation-summary>`
+      : undefined
+  let mergedSummary = false
+  const out: Array<Record<string, unknown>> = []
+  for (const msg of source) {
     if (msg.role === 'user') {
-      return { role: 'user', content: msg.content }
+      if (summaryBlock !== undefined && !mergedSummary) {
+        mergedSummary = true
+        out.push({
+          role: 'user',
+          content: [{ type: 'text', text: summaryBlock }, ...msg.content],
+        })
+      } else {
+        out.push({ role: 'user', content: msg.content })
+      }
+      continue
     }
     if (msg.role === 'tool') {
-      return {
+      out.push({
         role: 'tool',
         toolCallId: msg.toolCallId,
         source: { kind: 'tool', callId: msg.toolCallId },
         ...(msg.isError === true ? { isError: true } : {}),
         content: msg.content,
-      }
+      })
+      continue
     }
     const sameRoute = msg.provider === candidate.provider && msg.model === candidate.model
-    return {
+    out.push({
       role: 'assistant',
       source: {
         kind: 'model',
@@ -215,8 +248,12 @@ function toRequestMessages(
         ...(sameRoute && msg.replayState !== undefined ? { replayState: msg.replayState } : {}),
       },
       content: msg.content,
-    }
-  })
+    })
+  }
+  if (summaryBlock !== undefined && !mergedSummary) {
+    out.unshift({ role: 'user', content: [{ type: 'text', text: summaryBlock }] })
+  }
+  return out
 }
 
 interface PartialBlock {
@@ -250,6 +287,7 @@ interface StreamTurnOutcome {
   visibleText: string
   finishKind: string
   failureMessage?: string
+  inputTokens?: number
   replayState?: unknown
 }
 
@@ -262,6 +300,7 @@ async function consumeStream(
   const order: number[] = []
   let finishKind = 'stop'
   let failureMessage: string | undefined
+  let inputTokens: number | undefined
   let replayState: unknown
 
   const ensure = (index: number): PartialBlock => {
@@ -330,6 +369,12 @@ async function consumeStream(
     } else if (chunk.type === 'finish') {
       finishKind = typeof chunk.reason?.kind === 'string' ? chunk.reason.kind : 'error'
       failureMessage = chunk.reason?.failure?.message
+      const usageIn = typeof chunk.usage?.inputTokens === 'number'
+        ? chunk.usage.inputTokens
+        : typeof chunk.usage?.input_tokens === 'number'
+          ? chunk.usage.input_tokens
+          : undefined
+      if (usageIn !== undefined && Number.isFinite(usageIn) && usageIn > 0) inputTokens = Math.round(usageIn)
       if (chunk.replayState !== undefined) replayState = chunk.replayState
     }
   }
@@ -383,6 +428,7 @@ async function consumeStream(
     visibleText,
     finishKind,
     ...(failureMessage === undefined ? {} : { failureMessage }),
+    ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(alignedReplayState === undefined ? {} : { replayState: alignedReplayState }),
   }
 }
@@ -465,8 +511,12 @@ export class AssistantNativeRunner {
       }
 
       const effort = resolveAdvisorEffort(settings.nativeEffort, effortIdsOf(info)).effort
+      const contextWindow = typeof info?.context?.contextWindow === 'number' && info.context.contextWindow > 0
+        ? Math.floor(info.context.contextWindow)
+        : undefined
       const messagesToAppend: StoredNativeLlmMessage[] = [builtUser.message]
       let finalText = ''
+      let lastInputTokens: number | undefined
       let candidateFailed = false
 
       for (let step = 0; step < ASSISTANT_NATIVE_MAX_TOOL_STEPS; step++) {
@@ -478,10 +528,7 @@ export class AssistantNativeRunner {
             ...(accumulatedPartial === '' ? {} : { partialText: accumulatedPartial }),
           }
         }
-        const requestMessages = [
-          ...toRequestMessages(history, candidate),
-          ...toRequestMessages(messagesToAppend, candidate),
-        ]
+        const requestMessages = toNativeRequestMessages([...history, ...messagesToAppend], candidate, args.rollingSummary)
         let outcome: StreamTurnOutcome
         const stepPrefix = accumulatedPartial === '' ? '' : '\n\n'
         let emittedStepSep = false
@@ -536,6 +583,7 @@ export class AssistantNativeRunner {
           break
         }
 
+        if (outcome.inputTokens !== undefined) lastInputTokens = outcome.inputTokens
         if (outcome.visibleText !== '') {
           finalText = finalText === '' ? outcome.visibleText : `${finalText}\n\n${outcome.visibleText}`
         }
@@ -574,6 +622,8 @@ export class AssistantNativeRunner {
             messagesToAppend,
             attachmentViews: builtUser.views,
             displayText: builtUser.displayText,
+            ...(contextWindow === undefined ? {} : { contextWindow }),
+            ...(lastInputTokens === undefined ? {} : { inputTokens: lastInputTokens }),
           }
         }
 
@@ -638,6 +688,8 @@ export class AssistantNativeRunner {
         messagesToAppend,
         attachmentViews: builtUser.views,
         displayText: builtUser.displayText,
+        ...(contextWindow === undefined ? {} : { contextWindow }),
+        ...(lastInputTokens === undefined ? {} : { inputTokens: lastInputTokens }),
       }
     }
 

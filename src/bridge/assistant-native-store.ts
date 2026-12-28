@@ -7,6 +7,7 @@
  * persisted turn log. Pruning always drops complete leading user turns so a
  * `tool` result message is never orphaned from its `assistant` `tool-call`.
  */
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
@@ -14,11 +15,42 @@ import {
   ASSISTANT_NATIVE_HISTORY_FILE,
   ASSISTANT_NATIVE_HISTORY_MAX_CHARS,
   ASSISTANT_NATIVE_HISTORY_MAX_MESSAGES,
-  ASSISTANT_NATIVE_HISTORY_VERSION,
   type AssistantChatMessage,
   type AssistantPersistError,
 } from '../protocol/assistant.ts'
+import {
+  ASSISTANT_CONTEXT_FOLD_TOOL_AFTER_TURNS,
+  ASSISTANT_CONTEXT_FOLD_TOOL_MAX_CHARS,
+  ASSISTANT_CONTEXT_IMAGE_TOKEN_ESTIMATE,
+  ASSISTANT_CONTEXT_MAX_KEEP_TURNS,
+  ASSISTANT_CONTEXT_MIN_KEEP_TURNS,
+  estimateAssistantTokens,
+} from '../protocol/assistant-context.ts'
 import { pluginStateDir } from './state-paths.ts'
+
+export const NATIVE_HISTORY_SCHEMA_VERSION = 2
+
+export interface StoredRollingSummary {
+  text: string
+  updatedAt: number
+  coveredTurns: number
+}
+
+export interface StoredShadowSummary {
+  text: string
+  /** Number of leading `llmMessages` covered by this shadow summary. */
+  coveredMessageCount: number
+  /** SHA-256 digest of the exact covered prefix to detect any mutation/re-index. */
+  headDigest?: string
+  modelKey: string
+  createdAt: number
+  estimatedTokens: number
+}
+
+/** Compute a deterministic digest over a slice of stored native messages. */
+export function nativeHeadDigest(messages: readonly StoredNativeLlmMessage[]): string {
+  return createHash('sha256').update(JSON.stringify(messages), 'utf8').digest('hex').slice(0, 24)
+}
 
 export interface NativeToolCallBlock {
   type: 'tool-call'
@@ -71,6 +103,14 @@ export interface StoredAssistantNativeHistory {
   uiMessages: AssistantChatMessage[]
   /** SHA-256 hash of the memory bundle last injected into `llmMessages`. */
   injectedMemoryHash?: string
+  /** Compacted rolling summary of older evicted turns. */
+  rollingSummary?: StoredRollingSummary
+  /** Warm-cache shadow summary prepared before cache expiry (never mutates raw history until applied). */
+  shadowSummary?: StoredShadowSummary
+  /** Timestamp of the last completed turn (used for cold-wake checks). */
+  lastTurnAt?: number
+  /** Latest upstream-reported input token count (when provided by the LLM runtime). */
+  lastInputTokens?: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -109,6 +149,98 @@ function estimateMessageChars(msg: StoredNativeLlmMessage): number {
     else if (block.type === 'image') chars += 256
   }
   return chars
+}
+
+/** Estimate tokens for one stored native message (conservative CJK/ASCII + image heuristic). */
+export function estimateNativeMessageTokens(msg: StoredNativeLlmMessage): number {
+  let tokens = 4
+  for (const block of msg.content) {
+    if (block.type === 'text') tokens += estimateAssistantTokens(block.text)
+    else if (block.type === 'tool-call') tokens += estimateAssistantTokens(block.name) + estimateAssistantTokens(block.arguments) + 8
+    else if (block.type === 'image') tokens += ASSISTANT_CONTEXT_IMAGE_TOKEN_ESTIMATE
+  }
+  return tokens
+}
+
+/** Estimate total tokens for a history array plus optional rolling summary text. */
+export function estimateNativeHistoryTokens(
+  messages: readonly StoredNativeLlmMessage[],
+  rollingSummaryText?: string,
+): number {
+  let sum = rollingSummaryText !== undefined && rollingSummaryText !== ''
+    ? estimateAssistantTokens(rollingSummaryText) + 24
+    : 0
+  for (const msg of messages) sum += estimateNativeMessageTokens(msg)
+  return sum
+}
+
+/**
+ * Zero-cost observation masking: fold bulky tool outputs older than
+ * `afterTurns` user turns into a compact single-line placeholder while
+ * preserving tool-call pairing and error markers.
+ */
+export function foldOldToolOutputs(
+  messages: readonly StoredNativeLlmMessage[],
+  afterTurns: number = ASSISTANT_CONTEXT_FOLD_TOOL_AFTER_TURNS,
+  maxChars: number = ASSISTANT_CONTEXT_FOLD_TOOL_MAX_CHARS,
+): StoredNativeLlmMessage[] {
+  if (afterTurns <= 0) return [...messages]
+  const userIndices: number[] = []
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i]!.role === 'user') userIndices.push(i)
+  }
+  if (userIndices.length <= afterTurns) return [...messages]
+  const cutoff = userIndices[userIndices.length - afterTurns]!
+  return messages.map((msg, index) => {
+    if (index >= cutoff || msg.role !== 'tool') return msg
+    const fullText = msg.content.map(b => b.text).join('')
+    if (fullText.length <= maxChars) return msg
+    const tag = msg.isError === true ? 'error tool output' : 'tool output'
+    const marker = `[folded ${tag}; original ${String(fullText.length)} chars]`
+    return { ...msg, content: [{ type: 'text', text: marker }] }
+  })
+}
+
+/**
+ * Split `messages` at a complete user-turn boundary for rolling compaction.
+ * Returns `{ head, tail, headTurns }`, or `undefined` if there are too few
+ * turns to compact safely.
+ */
+export function splitTurnsForCompaction(
+  messages: readonly StoredNativeLlmMessage[],
+  keepBudgetTokens: number,
+  minKeepTurns: number = ASSISTANT_CONTEXT_MIN_KEEP_TURNS,
+  maxKeepTurns: number = ASSISTANT_CONTEXT_MAX_KEEP_TURNS,
+): { head: StoredNativeLlmMessage[]; tail: StoredNativeLlmMessage[]; headTurns: number } | undefined {
+  const userStarts: number[] = []
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i]!.role === 'user') userStarts.push(i)
+  }
+  if (userStarts.length <= minKeepTurns) return undefined
+
+  let keepTurns = 0
+  let keptTokens = 0
+  let splitIndex = messages.length
+  for (let t = userStarts.length - 1; t >= 0; t--) {
+    const start = userStarts[t]!
+    const end = t + 1 < userStarts.length ? userStarts[t + 1]! : messages.length
+    let turnTokens = 0
+    for (let i = start; i < end; i++) turnTokens += estimateNativeMessageTokens(messages[i]!)
+    if (keepTurns >= minKeepTurns && (keepTurns >= maxKeepTurns || keptTokens + turnTokens > keepBudgetTokens)) {
+      break
+    }
+    keptTokens += turnTokens
+    keepTurns++
+    splitIndex = start
+  }
+  if (splitIndex <= 0) return undefined
+  const headTurns = userStarts.filter(idx => idx < splitIndex).length
+  if (headTurns <= 0) return undefined
+  return {
+    head: messages.slice(0, splitIndex),
+    tail: messages.slice(splitIndex),
+    headTurns,
+  }
 }
 
 /**
@@ -282,7 +414,7 @@ export class AssistantNativeHistoryStore {
       this.warnOnce(`history file is corrupt: ${message}`)
       return emptyHistory()
     }
-    if (!isRecord(parsed) || parsed.version !== ASSISTANT_NATIVE_HISTORY_VERSION) {
+    if (!isRecord(parsed) || (parsed.version !== 1 && parsed.version !== NATIVE_HISTORY_SCHEMA_VERSION)) {
       this.warnOnce('history file version is unsupported')
       return emptyHistory()
     }
@@ -291,11 +423,18 @@ export class AssistantNativeHistoryStore {
     const uiRaw = Array.isArray(parsed.uiMessages) ? parsed.uiMessages : []
     const llmMessages: StoredNativeLlmMessage[] = []
     const expectedToolIds = new Set<string>()
+    let droppedAnyMessage = false
     for (const item of llmRaw) {
       const valid = parseLlmMessage(item)
-      if (valid === undefined) continue
+      if (valid === undefined) {
+        droppedAnyMessage = true
+        continue
+      }
       if (valid.role === 'tool') {
-        if (!expectedToolIds.has(valid.toolCallId)) continue
+        if (!expectedToolIds.has(valid.toolCallId)) {
+          droppedAnyMessage = true
+          continue
+        }
         expectedToolIds.delete(valid.toolCallId)
         llmMessages.push(valid)
         continue
@@ -313,10 +452,73 @@ export class AssistantNativeHistoryStore {
       const valid = parseUiMessage(item)
       if (valid !== undefined) uiMessages.push(valid)
     }
+    const pruned = pruneNativeLlmMessages(llmMessages)
+    const historyModified = droppedAnyMessage || pruned.length < llmMessages.length
+    const rollingRaw = isRecord(parsed.rollingSummary) ? parsed.rollingSummary : undefined
+    const rollingSummary: StoredRollingSummary | undefined =
+      rollingRaw !== undefined
+      && typeof rollingRaw.text === 'string'
+      && rollingRaw.text.trim() !== ''
+      && typeof rollingRaw.updatedAt === 'number'
+      && Number.isFinite(rollingRaw.updatedAt)
+      && rollingRaw.updatedAt >= 0
+      && typeof rollingRaw.coveredTurns === 'number'
+      && Number.isInteger(rollingRaw.coveredTurns)
+      && rollingRaw.coveredTurns >= 0
+        ? { text: rollingRaw.text, updatedAt: rollingRaw.updatedAt, coveredTurns: rollingRaw.coveredTurns }
+        : undefined
+    const shadowRaw = !historyModified && isRecord(parsed.shadowSummary) ? parsed.shadowSummary : undefined
+    const shadowCount = shadowRaw !== undefined && typeof shadowRaw.coveredMessageCount === 'number'
+      ? shadowRaw.coveredMessageCount
+      : -1
+    const shadowDigestOk =
+      shadowRaw !== undefined
+      && (shadowRaw.headDigest === undefined
+        || (typeof shadowRaw.headDigest === 'string'
+          && Number.isInteger(shadowCount)
+          && shadowCount > 0
+          && shadowCount < pruned.length
+          && shadowRaw.headDigest === nativeHeadDigest(pruned.slice(0, shadowCount))))
+    const shadowSummary: StoredShadowSummary | undefined =
+      shadowRaw !== undefined
+      && typeof shadowRaw.text === 'string'
+      && shadowRaw.text.trim() !== ''
+      && Number.isInteger(shadowCount)
+      && shadowCount > 0
+      && shadowCount < pruned.length
+      && pruned[shadowCount]?.role === 'user'
+      && shadowDigestOk
+      && typeof shadowRaw.modelKey === 'string'
+      && typeof shadowRaw.createdAt === 'number'
+      && Number.isFinite(shadowRaw.createdAt)
+      && shadowRaw.createdAt >= 0
+      && typeof shadowRaw.estimatedTokens === 'number'
+      && Number.isFinite(shadowRaw.estimatedTokens)
+      && shadowRaw.estimatedTokens >= 0
+        ? {
+            text: shadowRaw.text,
+            coveredMessageCount: shadowCount,
+            ...(typeof shadowRaw.headDigest === 'string' ? { headDigest: shadowRaw.headDigest } : {}),
+            modelKey: shadowRaw.modelKey,
+            createdAt: shadowRaw.createdAt,
+            estimatedTokens: shadowRaw.estimatedTokens,
+          }
+        : undefined
+    const validLastInputTokens =
+      !historyModified
+      && typeof parsed.lastInputTokens === 'number'
+      && Number.isFinite(parsed.lastInputTokens)
+      && parsed.lastInputTokens > 0
+        ? Math.round(parsed.lastInputTokens)
+        : undefined
     return {
-      llmMessages: pruneNativeLlmMessages(llmMessages),
+      llmMessages: pruned,
       uiMessages: uiMessages.slice(-ASSISTANT_MESSAGES_MAX),
-      ...(typeof parsed.injectedMemoryHash === 'string' ? { injectedMemoryHash: parsed.injectedMemoryHash } : {}),
+      ...(typeof parsed.injectedMemoryHash === 'string' && !historyModified ? { injectedMemoryHash: parsed.injectedMemoryHash } : {}),
+      ...(rollingSummary === undefined ? {} : { rollingSummary }),
+      ...(shadowSummary === undefined ? {} : { shadowSummary }),
+      ...(typeof parsed.lastTurnAt === 'number' && Number.isFinite(parsed.lastTurnAt) && parsed.lastTurnAt >= 0 ? { lastTurnAt: parsed.lastTurnAt } : {}),
+      ...(validLastInputTokens === undefined ? {} : { lastInputTokens: validLastInputTokens }),
     }
   }
 
@@ -324,17 +526,21 @@ export class AssistantNativeHistoryStore {
     const llmMessages = pruneNativeLlmMessages(history.llmMessages)
     const uiMessages = history.uiMessages.slice(-ASSISTANT_MESSAGES_MAX)
     return writeJsonAtomic(this.filePath, {
-      version: ASSISTANT_NATIVE_HISTORY_VERSION,
+      version: NATIVE_HISTORY_SCHEMA_VERSION,
       llmMessages,
       uiMessages,
       ...(history.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: history.injectedMemoryHash }),
+      ...(history.rollingSummary === undefined ? {} : { rollingSummary: history.rollingSummary }),
+      ...(history.shadowSummary === undefined ? {} : { shadowSummary: history.shadowSummary }),
+      ...(history.lastTurnAt === undefined ? {} : { lastTurnAt: history.lastTurnAt }),
+      ...(history.lastInputTokens === undefined ? {} : { lastInputTokens: history.lastInputTokens }),
     })
   }
 
   clear(): { ok: true } | AssistantPersistError {
     if (!existsSync(this.filePath)) return { ok: true }
     return writeJsonAtomic(this.filePath, {
-      version: ASSISTANT_NATIVE_HISTORY_VERSION,
+      version: NATIVE_HISTORY_SCHEMA_VERSION,
       llmMessages: [],
       uiMessages: [],
     })

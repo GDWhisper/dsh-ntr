@@ -2,6 +2,7 @@
  * Personal assistant configuration tab mounted inside `AcpSettingsSection`.
  */
 import { useEffect, useId, useState } from 'react'
+import { AssistantContextSettings } from './assistant-context-settings.tsx'
 import { AssistantLogo } from './assistant-logo.tsx'
 import { AssistantMemorySettings } from './assistant-memory-settings.tsx'
 import { AssistantNativeFallbackFields, AssistantNativeModelFields } from './assistant-native-fields.tsx'
@@ -527,6 +528,13 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           </select>
         </div>
       </div>
+
+      <AssistantContextSettings
+        acp={acp}
+        settings={settings}
+        saving={saving}
+        patch={patch}
+      />
 
       <AssistantMemorySettings
         acp={acp}

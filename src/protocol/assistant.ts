@@ -15,6 +15,14 @@ import {
   type AssistantMemorySettings,
   type AssistantMemorySettingsPatch,
 } from './assistant-memory.ts'
+import {
+  applyAssistantContextSettingsPatch,
+  normalizeAssistantContextSettings,
+  validateAssistantContextSettingsPatch,
+  type AssistantContextSettings,
+  type AssistantContextSettingsPatch,
+  type AssistantContextStatusView,
+} from './assistant-context.ts'
 import type { PendingElicitationView } from './elicitation.ts'
 import type { PermissionAskKind, PermissionOptionView, PermissionQuestionView } from './events.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
@@ -99,6 +107,8 @@ export interface AssistantSettings {
   defaultDispatchNativeEffort?: string
   /** Optional durable long-term memory preferences (defaults apply when omitted). */
   memory?: AssistantMemorySettings
+  /** Optional context compaction, shadow summary, and cold-wake cost preferences. */
+  context?: AssistantContextSettings
 }
 
 export type AssistantSettingsPatch = {
@@ -119,6 +129,7 @@ export type AssistantSettingsPatch = {
   defaultDispatchNativeModel?: AssistantModelRef | null
   defaultDispatchNativeEffort?: string | null
   memory?: AssistantMemorySettingsPatch | null
+  context?: AssistantContextSettingsPatch | null
 }
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
@@ -426,6 +437,8 @@ export interface AssistantSnapshot {
   workspaces?: AssistantWorkspaceOption[]
   /** Recent project-scoped tasks dispatched into visible DSH conversations. */
   tasks?: AssistantTaskView[]
+  /** Estimated context usage, summary availability, and cold-wake state. */
+  contextStatus?: AssistantContextStatusView
 }
 
 export type AssistantPersistError = { ok: false; error: 'persist_failed'; message: string }
@@ -601,6 +614,10 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (memory !== undefined) {
     out.memory = memory
   }
+  const context = normalizeAssistantContextSettings(raw.context)
+  if (context !== undefined) {
+    out.context = context
+  }
   return out
 }
 
@@ -732,6 +749,15 @@ export function applyAssistantSettingsPatch(
       else next.memory = mergedMemory
     }
   }
+  if (patch.context !== undefined) {
+    if (patch.context === null) {
+      delete next.context
+    } else {
+      const mergedContext = applyAssistantContextSettingsPatch(next.context, patch.context)
+      if (mergedContext === undefined) delete next.context
+      else next.context = mergedContext
+    }
+  }
   return next
 }
 
@@ -845,6 +871,13 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     patch.memory = parsed.patch
     return undefined
   }
+  const checkContext = (): string | undefined => {
+    if (raw.context === undefined) return undefined
+    const parsed = validateAssistantContextSettingsPatch(raw.context)
+    if (!parsed.ok) return parsed.message
+    patch.context = parsed.patch
+    return undefined
+  }
   const err =
     checkBool('sidebarPanelEnabled')
     ?? checkBool('floatingOrbEnabled')
@@ -863,6 +896,7 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     ?? checkModelRef('defaultDispatchNativeModel')
     ?? checkOptStr('defaultDispatchNativeEffort')
     ?? checkMemory()
+    ?? checkContext()
   if (err !== undefined) return { ok: false, message: err }
   return { ok: true, patch }
 }

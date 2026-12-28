@@ -18,6 +18,7 @@ import type {
   AssistantMemoryWriteRequest,
   AssistantMemoryWriteResult,
 } from '../protocol/assistant-memory.ts'
+import type { AssistantColdWakeAction } from '../protocol/assistant-context.ts'
 import {
   validateAssistantAttachments,
   validateAssistantDispatchRequest,
@@ -48,9 +49,15 @@ export type AssistantRpcServiceResult<T> =
 export interface AssistantRpcSurface {
   snapshot(): Promise<AssistantSnapshot>
   updateSettings(patch: AssistantSettingsPatch): { ok: true; settings: AssistantSettings } | AssistantPersistError
-  prompt(text: string, attachments?: readonly AssistantAttachmentInput[]): Promise<AssistantRpcServiceResult<AssistantRpcPromptOk>>
+  prompt(
+    text: string,
+    attachments?: readonly AssistantAttachmentInput[],
+    coldWakeAction?: AssistantColdWakeAction,
+  ): Promise<AssistantRpcServiceResult<AssistantRpcPromptOk>>
   cancel(): Promise<AssistantRpcServiceResult<Record<never, never>>>
   reset(): Promise<AssistantRpcServiceResult<Record<never, never>>>
+  compact?(): Promise<AssistantRpcServiceResult<{ compacted: boolean; estimatedTokens: number; coveredTurns: number }>>
+  applyShadowSummary?(): AssistantRpcServiceResult<{ applied: boolean; estimatedTokens: number }>
   dismiss(sessionId: string, cursorAt: number): { ok: true } | AssistantPersistError
   dismissMany(entries: readonly AssistantDismissCursor[]): { ok: true } | AssistantPersistError
   dispatch?(request: AssistantDispatchRequest): Promise<AssistantRpcServiceResult<{ task: AssistantTaskView }>>
@@ -137,12 +144,49 @@ export async function dispatchAssistantRpc(
       if (params.text.trim() === '' && parsedAtt.attachments.length === 0) {
         return fail('empty_prompt', 'Prompt text or attachment is required')
       }
-      const res = parsedAtt.attachments.length > 0
-        ? await surface.prompt(params.text, parsedAtt.attachments)
-        : await surface.prompt(params.text)
+      let coldWakeAction: AssistantColdWakeAction | undefined
+      if (params.coldWakeAction !== undefined) {
+        if (
+          params.coldWakeAction !== 'shadow'
+          && params.coldWakeAction !== 'compact'
+          && params.coldWakeAction !== 'direct'
+        ) {
+          return fail('invalid_params', 'coldWakeAction must be "shadow", "compact", or "direct"')
+        }
+        coldWakeAction = params.coldWakeAction
+      }
+      const res = coldWakeAction !== undefined
+        ? await surface.prompt(
+            params.text,
+            parsedAtt.attachments.length > 0 ? parsedAtt.attachments : undefined,
+            coldWakeAction,
+          )
+        : parsedAtt.attachments.length > 0
+          ? await surface.prompt(params.text, parsedAtt.attachments)
+          : await surface.prompt(params.text)
       if (!res.ok) return fail(res.error, res.message)
       notifyChanged(surface)
       return ok({ sessionId: res.sessionId, turnId: res.turnId })
+    }
+
+    case 'assistant/compact': {
+      if (surface.compact === undefined) {
+        return fail('assistant_unavailable', 'Context compaction is not enabled on this host')
+      }
+      const res = await surface.compact()
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({ compacted: res.compacted, estimatedTokens: res.estimatedTokens, coveredTurns: res.coveredTurns })
+    }
+
+    case 'assistant/apply-shadow-summary': {
+      if (surface.applyShadowSummary === undefined) {
+        return fail('assistant_unavailable', 'Shadow summaries are not enabled on this host')
+      }
+      const res = surface.applyShadowSummary()
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({ applied: res.applied, estimatedTokens: res.estimatedTokens })
     }
 
     case 'assistant/cancel': {
