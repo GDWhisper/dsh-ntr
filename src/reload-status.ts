@@ -116,11 +116,12 @@ export async function readPluginReloadStatus(
         ...(installation === undefined ? {} : { installation }) }
     }
     const rows = sessions.list()
-    const titles = new Map(rows.map(row => [row.id, row.title]))
+    const titles = new Map(rows.map(row => [row.id, typeof row.title === 'string' && row.title !== '' ? row.title : row.id]))
     const ids = new Set([...rows.map(row => row.id), ...workspace.list().flatMap(row => row.sessionIds), ...acpTurns.map(turn => turn.dshSessionId ?? turn.sessionId)])
     for (const agent of agents.list()) {
       ids.add(agent.session.id)
-      if (agent.status === 'running') add({ sessionId: agent.session.id, kind: 'turn', label: agent.session.title, count: 1 })
+      const label = typeof agent.session.title === 'string' && agent.session.title !== '' ? agent.session.title : agent.session.id
+      if (agent.status === 'running') add({ sessionId: agent.session.id, kind: 'turn', label, count: 1 })
     }
     const query = async (sessionId: string): Promise<void> => {
       try {
@@ -128,7 +129,7 @@ export async function readPluginReloadStatus(
         if (!Array.isArray(result)) { complete = false; return }
         for (const activity of result as { kind: string; items?: { label?: string }[] }[]) {
           if (typeof activity.kind !== 'string') { complete = false; continue }
-          add({ sessionId, kind: activity.kind, label: titles.get(sessionId), count: Math.max(1, activity.items?.length ?? 1) })
+          add({ sessionId, kind: activity.kind, label: titles.get(sessionId) ?? sessionId, count: Math.max(1, activity.items?.length ?? 1) })
         }
       } catch {
         complete = false

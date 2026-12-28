@@ -874,6 +874,21 @@ describe('host reload activity snapshot', () => {
     expect(ctx.waterfall).toHaveBeenCalledWith('workspace/session-activity', { sessionId: 'background' }, expect.any(Function))
   })
 
+  it('falls back activity labels to sessionId when host Session rows carry no title', async () => {
+    const ctx = host()
+    const status = await readPluginReloadStatus({
+      ...ctx,
+      get: (name: string) => name === 'sessions' ? { list: () => [{ id: 's1' }] }
+        : name === 'workspaceRegistry' ? { list: () => [{ sessionIds: ['s1'] }] }
+        : name === 'agents' ? { list: () => [{ session: { id: 'agent-sess' }, status: 'running' }] } : undefined,
+      waterfall: vi.fn(async (_name: string, request: { sessionId: string }) => [{ kind: 'turn' }]),
+    } as never, [])
+    expect(status.complete).toBe(true)
+    for (const activity of status.activities) expect(typeof activity.label).toBe('string')
+    expect(status.activities.find(a => a.kind === 'turn' && a.sessionId === 's1')?.label).toBe('s1')
+    expect(status.activities.find(a => a.sessionId === 'agent-sess')?.label).toBe('agent-sess')
+  })
+
   it('falls back to the legacy workspace key when workspaceRegistry is absent', async () => {
     const ctx = host()
     const baseGet = ctx.get
