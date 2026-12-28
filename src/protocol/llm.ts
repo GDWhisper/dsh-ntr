@@ -101,10 +101,26 @@ export interface PreparedAdapterCall {
   stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 }
 
+/** Subset of host `ImageAttachmentRef` read by the default `imageRequestTarget`. */
+export interface LlmImageRequestInput {
+  width: number
+  height: number
+  bytes: number
+}
+
+/** Mirrors host `ImageRequestTarget` from `@deepseek-ai/dsh-attachment`. */
+export interface LlmImageRequestTarget {
+  width: number
+  height: number
+  maxImageBytes: number
+  imageTargetBytes: number
+}
+
 export interface LlmAdapterLike {
   providerInfo?(provider: string): LlmProviderInfo
   providerRetryPolicy?(provider: string): unknown
   imageRequestPricing?(provider: string, model: string): unknown
+  imageRequestTarget?(provider: string, model: string, image: LlmImageRequestInput): LlmImageRequestTarget
   listModels?(provider: string): Promise<readonly LlmModelInfo[]>
   resolveModel?(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>
   prepareCall?(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>

@@ -424,6 +424,8 @@ export type {
   GenerateMessageSource,
   GenerateOptions,
   LlmAdapterLike,
+  LlmImageRequestInput,
+  LlmImageRequestTarget,
   LlmModelInfo,
   LlmModelReasoningInfo,
   LlmProviderInfo,

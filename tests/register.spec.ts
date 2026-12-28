@@ -318,11 +318,18 @@ describe('host plugin contract', () => {
       providerInfo: expect.any(Function),
       providerRetryPolicy: expect.any(Function),
       imageRequestPricing: expect.any(Function),
+      imageRequestTarget: expect.any(Function),
       listModels: expect.any(Function),
       resolveModel: expect.any(Function),
       prepareCall: expect.any(Function),
       stream: expect.any(Function),
     }))
+    const adapter = registerAdapter.mock.calls[0]?.[1] as {
+      imageRequestTarget: (provider: string, model: string, image: { width: number; height: number; bytes: number }) => unknown
+    }
+    expect(adapter.imageRequestTarget('acp', 'model-1', { width: 64, height: 32, bytes: 128 })).toEqual({
+      width: 64, height: 32, maxImageBytes: 128, imageTargetBytes: 128,
+    })
   })
 
   it('reports nothing about approval or access-mode routing — both axes are retired', async () => {

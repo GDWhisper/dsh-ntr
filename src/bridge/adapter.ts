@@ -2,6 +2,8 @@ import { rewriteStreamFileLinks } from '../impl.ts'
 import type {
   GenerateOptions,
   LlmAdapterLike,
+  LlmImageRequestInput,
+  LlmImageRequestTarget,
   LlmModelInfo,
   LlmProviderInfo,
   LlmResolvedModelInfo,
@@ -29,6 +31,11 @@ export class AcpLlmAdapter implements LlmAdapterLike {
 
   imageRequestPricing(_provider: string, _model: string): undefined {
     return undefined
+  }
+
+  /** Matches `LlmAdapter.imageRequestTarget` (the host runtime calls it with no fallback). */
+  imageRequestTarget(_provider: string, _model: string, image: LlmImageRequestInput): LlmImageRequestTarget {
+    return { width: image.width, height: image.height, maxImageBytes: image.bytes, imageTargetBytes: image.bytes }
   }
 
   /**
