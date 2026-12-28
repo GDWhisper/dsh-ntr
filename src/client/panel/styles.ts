@@ -429,6 +429,8 @@ const STYLE = `
   background: var(--dsw-alias-bg-layer-1, #fff);
 }
 .dwa-ns-empty-title { margin: 0; font-size: var(--ntr-font); font-weight: 500; color: var(--dsw-alias-label-primary, #111827); }
+/* The list action sits inside the prompt card, so it needs its own step below the copy. */
+.dwa-ns-empty .dwa-btn-primary { margin-top: 4px; }
 .dwa-ns-status { padding: 12px 4px; margin: 0; }
 .dwa-ns-triage { display: flex; align-items: center; justify-content: space-between; gap: var(--ntr-gap-2); flex-wrap: wrap; }
 .dwa-ns-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

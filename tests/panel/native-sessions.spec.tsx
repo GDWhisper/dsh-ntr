@@ -40,6 +40,11 @@ async function openSessionsTab(): Promise<void> {
   await category('会话管理')
 }
 
+/** The cwd toolbar row: one of the two homes the list action button takes. */
+function toolbarOf(): HTMLElement {
+  return document.querySelector('.dwa-native-sessions-toolbar')!
+}
+
 describe('NativeSessionsPage', () => {
   it('stays lazy until entered, refreshes caps on re-entry, and never lists on its own', async () => {
     const fixture = await mountPanel({ sessionCaps: caps() })
@@ -314,6 +319,79 @@ describe('NativeSessionsPage', () => {
     expect(button.title).toContain('该 Agent 未声明 session/delete 能力')
     fireEvent.click(button)
     expect(payloads(fixture, 'agent/session-delete')).toEqual([])
+  })
+
+  it('hosts the list action inside the card that names it, and only in the toolbar once a page is on screen', async () => {
+    await mountPanel({
+      sessionCaps: caps(),
+      sessionList: () => page([row('s-a')]),
+    })
+    await openSessionsTab()
+    const button = await findByRole('button', '列出会话')
+    const prompt = screen.getByText(/点击「列出会话」读取会话/).closest('.dwa-ns-empty')!
+    // The live region is the changing prompt line, not the card: a screen reader
+    // must not re-read the button and the disclaimer on every state flip.
+    expect(prompt.getAttribute('role')).toBeNull()
+    expect(prompt.querySelector('[role="status"]')?.textContent).toContain('点击「列出会话」读取会话')
+    expect(prompt.contains(button)).toBe(true)
+    expect(toolbarOf().contains(button)).toBe(false)
+
+    await click(button)
+    await waitFor(() => expect(screen.getByText('Title s-a')).toBeDefined())
+    expect(toolbarOf().contains(byRole('button', '刷新'))).toBe(true)
+
+    // A scope edit invalidates the shown page, so the button moves into that card too.
+    fireEvent.change(textbox('工作目录'), { target: { value: '/alt' } })
+    const scopeCard = screen.getByText(/工作目录已更改/).closest('.dwa-ns-empty')!
+    const refresh = byRole('button', '刷新')
+    expect(scopeCard.contains(refresh)).toBe(true)
+    expect(toolbarOf().contains(refresh)).toBe(false)
+  })
+
+  it('keeps the retry in the toolbar with no prompt card when the first list fails', async () => {
+    await mountPanel({
+      sessionCaps: caps(),
+      sessionList: () => ({ error: { code: 'session_list_failed', message: 'list exploded' } }),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    expect((await screen.findByRole('alert')).textContent).toContain('list exploded')
+    expect(screen.queryByText(/点击「列出会话」/)).toBeNull()
+    const retry = byRole('button', '列出会话')
+    expect(toolbarOf().contains(retry)).toBe(true)
+    expect(retry.classList.contains('dwa-btn-primary')).toBe(true)
+  })
+
+  it('hosts the in-flight first list in that same card without duplicating the loading copy', async () => {
+    let resolveList!: (value: AgentSessionListResult) => void
+    const gate = new Promise<AgentSessionListResult>(resolve => { resolveList = resolve })
+    await mountPanel({ sessionCaps: caps(), sessionList: () => gate })
+    await openSessionsTab()
+    const button = await findByRole('button', '列出会话')
+    await click(button)
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    expect(button.disabled).toBe(true)
+    // One card, one loading line: the prompt rewrote itself instead of adding a second status.
+    expect(button.closest('.dwa-ns-empty')).toBe(screen.getByText('正在读取会话…').closest('.dwa-ns-empty'))
+    expect(screen.queryByText(/点击「列出会话」/)).toBeNull()
+    expect(screen.queryByText('为避免自动启动智能体进程，这里仅在你点击后读取当前目录的会话记录。')).toBeNull()
+    await act(async () => { resolveList(page([row('s-a')])) })
+    await waitFor(() => expect(screen.getByText('Title s-a')).toBeDefined())
+    expect(toolbarOf().contains(byRole('button', '刷新'))).toBe(true)
+  })
+
+  it('moves the button into the card when the all-directories toggle invalidates the page', async () => {
+    await mountPanel({
+      sessionCaps: caps({ supportsAllDirectories: true }),
+      sessionList: () => page([row('s-a')]),
+    })
+    await openSessionsTab()
+    await click(await findByRole('button', '列出会话'))
+    await waitFor(() => expect(screen.getByText('Title s-a')).toBeDefined())
+    await click(byRole('button', '全部目录'))
+    const scopeCard = screen.getByText(/已切换为全部目录/).closest('.dwa-ns-empty')!
+    expect(scopeCard.contains(byRole('button', '刷新'))).toBe(true)
+    expect(toolbarOf().contains(byRole('button', '刷新'))).toBe(false)
   })
 
   it('clears the shown page when cwd changes and lists the new cwd on the next click', async () => {

@@ -363,8 +363,43 @@ export function NativeSessionsBlock({
     { id: 'blocked', label: acp.label('占用中', 'In use / blocked'), count: counts.blocked },
   ]
   const visibleFilterTabs = filterTabs.filter(tab => tab.id === 'all' || tab.count > 0 || filter === tab.id)
-  const listActionClass = !loaded && !cleared ? 'dwa-btn dwa-btn-primary' : 'dwa-btn'
   const hasUnsupportedState = supported === false || (known && !canList)
+  /* The list action lives inside the card that names it — the not-yet-loaded
+     prompt and the "scope changed" prompt — so the instruction and the button
+     are one unit. It only joins the toolbar once a page is on screen, or after
+     a failed first list, which leaves no card to host it. */
+  const listButtonInCard = !showList || (!loaded && error === undefined)
+  const listButton = (
+    <button
+      ref={listButtonRef}
+      type="button"
+      // In the card it is that card's call to action; in the toolbar it stays
+      // prominent only while nothing has been listed yet (a failed first list).
+      className={listButtonInCard || !loaded ? 'dwa-btn dwa-btn-primary' : 'dwa-btn'}
+      aria-busy={loading || undefined}
+      disabled={loading || globalBusy}
+      onClick={runList}
+    >
+      {buttonLabel}
+    </button>
+  )
+  /* One card hosts the action, so the button keeps its DOM node across a cwd
+     edit: the prompt rewrites itself, the control is not rebuilt. */
+  const listCardTitle = (): string => {
+    if (!showList) {
+      return allDirectories
+        ? acp.label(
+            `已切换为全部目录，点击「${buttonLabel}」扫描所有项目的会话。`,
+            `Switched to all directories. Click "${buttonLabel}" to scan sessions across projects.`,
+          )
+        : acp.label(
+            `工作目录已更改，点击「${buttonLabel}」查看该目录的会话。`,
+            `Working directory changed. Click "${buttonLabel}" to load sessions for this directory.`,
+          )
+    }
+    if (loading) return acp.label('正在读取会话…', 'Loading sessions…')
+    return acp.label(`点击「${buttonLabel}」读取会话`, `Click "${buttonLabel}" to load sessions`)
+  }
 
   return (
     <div className="dwa-native-sessions" role="region" aria-label={acp.label(`${agentName} 原生会话`, `${agentName} native sessions`)}>
@@ -460,16 +495,7 @@ export function NativeSessionsBlock({
                 {acp.label('全部目录', 'All directories')}
               </button>
             )}
-            <button
-              ref={listButtonRef}
-              type="button"
-              className={listActionClass}
-              aria-busy={loading || undefined}
-              disabled={loading || globalBusy}
-              onClick={runList}
-            >
-              {buttonLabel}
-            </button>
+            {!listButtonInCard && listButton}
           </div>
           {showList && (error !== undefined || deleteError !== undefined || notice !== undefined) && (
             <div className="dwa-ns-feedback-stack">
@@ -501,35 +527,23 @@ export function NativeSessionsBlock({
               )}
             </div>
           )}
-          {!showList && (
-            <div className="dwa-ns-empty" role="status">
-              <p className="dwa-hint">
-                {allDirectories
-                  ? acp.label(
-                      `已切换为全部目录，点击「${buttonLabel}」扫描所有项目的会话。`,
-                      `Switched to all directories. Click "${buttonLabel}" to scan sessions across projects.`,
-                    )
-                  : acp.label(
-                      `工作目录已更改，点击「${buttonLabel}」查看该目录的会话。`,
-                      `Working directory changed. Click "${buttonLabel}" to load sessions for this directory.`,
-                    )}
+          {listButtonInCard && (
+            <div className="dwa-ns-empty">
+              <p className="dwa-ns-empty-title" role="status">
+                {listCardTitle()}
               </p>
+              {showList && !loading && (
+                <p className="dwa-hint">
+                  {acp.label(
+                    '为避免自动启动智能体进程，这里仅在你点击后读取当前目录的会话记录。',
+                    'To avoid starting agent processes automatically, sessions in this directory are loaded only when requested.',
+                  )}
+                </p>
+              )}
+              {listButton}
             </div>
           )}
-          {showList && !loading && !loaded && error === undefined && (
-            <div className="dwa-ns-empty" role="status">
-              <p className="dwa-ns-empty-title">
-                {acp.label(`点击「${buttonLabel}」读取会话`, `Click "${buttonLabel}" to load sessions`)}
-              </p>
-              <p className="dwa-hint">
-                {acp.label(
-                  '为避免自动启动智能体进程，这里仅在你点击后读取当前目录的会话记录。',
-                  'To avoid starting agent processes automatically, sessions in this directory are loaded only when requested.',
-                )}
-              </p>
-            </div>
-          )}
-          {showList && loading && <p className="dwa-hint dwa-ns-status" role="status">{acp.label('正在读取会话…', 'Loading sessions…')}</p>}
+          {showList && loading && loaded && <p className="dwa-hint dwa-ns-status" role="status">{acp.label('正在读取会话…', 'Loading sessions…')}</p>}
           {showList && !loading && loaded && items.length === 0 && (
             <div className="dwa-ns-empty" role="status">
               <p className="dwa-hint">
