@@ -8,7 +8,7 @@
  */
 export const CONTEXT_METER_STYLE = `
 .ntr-acp-meter { display: inline-flex; flex: none; }
-.ntr-acp-meter-trigger { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 1px 8px; border: none; border-radius: var(--dsw-radius-sm, 6px); outline: none; background: transparent; color: var(--dsw-alias-label-tertiary, #9ca3af); font-family: inherit; font-size: var(--dsh-content-font-size-secondary, 13px); font-variant-numeric: tabular-nums; line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); white-space: nowrap; cursor: pointer; }
+.ntr-acp-meter-trigger { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 1px 8px; border: none; border-radius: var(--dsw-radius-sm, 6px); outline: none; background: transparent; color: var(--dsw-alias-label-tertiary, #9ca3af); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); font-variant-numeric: tabular-nums; line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px)); white-space: nowrap; cursor: pointer; }
 .ntr-acp-meter-trigger[aria-expanded="true"] { background: var(--dsw-alias-interactive-bg-hover, #0000000d); color: var(--dsw-alias-label-secondary, #6b7280); }
 .ntr-acp-meter-trigger:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #2563eb)); }
 @media (hover: hover) {

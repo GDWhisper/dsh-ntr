@@ -146,6 +146,21 @@ NTR 的 composer 面**只复用宿主模型选择器的显示壳**：一个 28px
 
 **diff 的「新增文件」脚注**只由**旧侧**判定（`isNewFileDiff`：`oldText` 为 `null` / `''` / 与 `newText` 逐字相同）。**严禁**改用「删除行数为 0」——只加行的既有文件同样零删除，把它标成「新增文件」等于把真实编辑藏在错徽章后面（审计 F8）。
 
+### 5.1 会话字号与代码字号跟随宿主（`--dsh-content-font-*` / `--dsh-code-font-*`）
+
+宿主「通用 → 外观」的字号说明原文是「字号大小——**仅影响会话内容的字号**」（0.4.0-rc.1 另有独立的「代码字号」与「正文字体 / 代码字体」）。宿主 `ui-theme` 把 `--dsh-content-font-size`（范围 10–22px、默认 14px）写进 `body`，由 `gradient-shadow-text.css` 派生 `--dsh-content-font-delta`（`= setting − 14`）、`--dsh-content-font-size-secondary`（宿主原式 `min(calc(setting - 1px), max(13px, calc(setting - 2px)))`：14→13、18→16、12→11，默认 13px）与 `--dsh-content-font-delta-secondary`；代码轴是 `--dsh-code-font-size`（范围 10–16px、默认 11px）与 `--dsh-code-font-delta`（`= code−11`），代码字体族经 `body` 上重绑定的 `--ds-font-family-code` 下发。这些变量由 CSS 直接消费，**不写 JS 订阅、不自己读 `ctx.theme` 拼样式**。
+
+- **跟正文字号（`--dsh-content-font-size` + 行高 `calc(Npx + var(--dsh-content-font-delta, 0px))`）**：对话气泡与正文（`.ntr-acp-bubble`、助理 `.ntr-asst-msg-user` / `.ntr-asst-msg-assistant`）、助理输入框（`.ntr-asst-textarea`，`font-family: inherit`）与标题（`.ntr-asst-title`）、表单主标题（`.ntr-elicit-title`）、子代理详情标题（`.ntr-acp-subagent-detail-name`）、空态标题与正文。
+- **跟低一档字号（`--dsh-content-font-size-secondary` + `var(--dsh-content-font-delta-secondary, 0px)`）**：流内工具行（`.ntr-tool-row` / `.ntr-tool-summary` / `.ntr-tool-file-link`）、NTR 视图头 / 子代理条 / 工具头 / 思考折叠、权限卡与问题型权限卡（选项、输入框）、表单提问卡主体与控件、释放 / 接力 / 限流 / 未登录横幅、保存门禁与瞬态提示 toast（`.ntr-save-guard-toast`）、助理根 `.ntr-asst-root`（次级基准）与卡片行标题 / 按钮 / 状态胶囊。说明文字用 `calc(var(--dsh-content-font-size-secondary, 13px) - 1px)`，与宿主 ContextMeter trigger 的算法一致。
+- **跟代码字号与代码字体（`--dsh-code-font-size` / `--dsh-code-font-delta` / `--ds-font-family-code`）**：代码块、工具输出 `pre`、diff 正文与文件头、行内代码（`calc(12px + var(--dsh-code-font-delta, 0px))`）、子代理详情 `pre`；`.ntr-tool-io-card` 继续用宿主简写 `var(--dsw-font-markdown-code-block-small, 11px/16px var(--ds-font-family-code, monospace))`。**严禁**再写死 `ui-monospace, SFMono-Regular…` 绕过宿主 `--ds-font-family-code`（`assistant-memory-settings.tsx` 里旧的 `--dsw-font-mono` 是不存在的 token，已统一改 `--ds-font-family-code`）。
+- **有意保持宿主固定字号、不跟会话字号变的面**（改了反而跟旁边宿主原生件错位）：
+  - 原生外壳与菜单控件：composer 模型 / 权限 / 顾问座位 trigger（13px）、挂牌 `.ntr-acp-chip`（12px，名牌紧凑槽）、`.ntr-nselect-*` 菜单、顾问会话设置浮层（`.ntr-advisor-popover`）与顶部审阅菜单（`.ntr-advisor-panel-menu`）——宿主 `ModelSelect` / `PermissionSelect` / `Button` 本身固定 12–13px。
+  - 任务计划 dock（`.ntr-plan-*`，逐值对齐宿主 `TodoPanel.module.css` 的固定 13px/24px 与 13px/20px）与上下文占用弹层 `.ntr-acp-meter-panel`（对齐宿主 `ContextMeter` 固定 12px 面板）；`.ntr-acp-meter-trigger` 与 `.ntr-turn-credits` 则跟宿主 trigger / `.timeEnd` 的低一档再减 1px 写法。
+  - 徽标 / 计数胶囊小字（`.ntr-acp-badge`、`.ntr-beta-badge`、步骤胶囊之外的紧凑角标、`.ntr-acp-usage-*` 紧凑配额卡等）。
+  - **设置页全部保持 `--ntr-font-*` 固定梯队**（见 [ui-panel.md](./ui-panel.md)）。设置页「待处理权限与提问」镜像复用了对话面的 `ElicitationAskCard`，因此在 `panel/styles.ts` 用更高优先级的 `.dwa-root .ntr-elicit-*` 覆写回 `var(--ntr-font)` / `var(--ntr-font-sm)` / `var(--ntr-font-xs)`（不靠样式注入顺序）。
+  - **触屏防缩放优先**：`@media (pointer: coarse)` 下 `.ntr-elicit-input`、`.ntr-nselect-search`、`.ntr-asst-textarea`、`.ntr-asst-select` 仍强制 `16px`（排在变量规则之后，防 iOS WebView 自动放大）。
+- 回归由 `tests/host-font-scale.spec.ts` 钉死（变量配对、行高 delta 同轴、代码轴 token、设置页镜像覆写、固定规格白名单与粗指针 16px 顺序）。
+
 ## 6. 斜杠菜单隔离
 
 NTR 会话的 `/` 属于 agent：菜单只列 agent 自己的行——命令（`available_commands_update` 声明）与技能（`agent/skills` 按命令行风味扫文件系统的清单）；Enter 对 `/xxx` **不被宿主认领**（整行原样进 agent），草稿恢复经 `matchClaim` 同样不认领宿主命令芯片（ACP 下返回 `undefined`，未实现该钩子的旧宿主来源不补加）；选中命令项只把 `/<name> ` 插回草稿，**绝不执行**宿主命令；选中技能项把定稿的 `use /<token> [Skill Path](<destination>)` 一次性插回草稿，由 agent 自己的 skill 工具加载，**绝不执行**；宿主来源的 `warm` / `lexicon` / `header` 同步停用（技能来源也不触发宿主技能目录预热）。非 ACP 会话的斜杠行为一字不变。

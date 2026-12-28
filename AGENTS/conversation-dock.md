@@ -15,6 +15,7 @@
 - **堆叠**：多问按**到达顺序**最旧在上，列表高度上限 `min(38vh, 320px)` 内滚动——连续询问不会把 composer 推出屏幕。
 - **设置页是镜像，不是替代**：`permissionLedgerCard` 只要 `ui.permissions` 非空就渲染可答复卡片（`approvalRouted` / `fellBackFromConversation` 已删除），文案是「对话打开时在那边的卡片上回答；这里兜底显示其他会话的询问。」每行写 `toolName`（有 `reason` 时附在后面），按钮同样原样。两个面回答的是同一份 `PendingPermission`，写入都走 `respondPermission`。
 - 聊天里那行提示（`TurnStreamController.permissionLine`）指向真正的答案面：有 `dshSessionId` 说「对话卡片」，`/acp` 询问说「设置页」。
+- **字号跟随宿主会话正文刻度**：除任务计划 dock（`.ntr-plan-*` 对齐宿主 `TodoPanel` 固定 13px）外，本页的权限卡、表单提问卡、问题型权限卡、释放 / 接力 / 限流 / 未登录横幅的字号与行高全部走宿主 `--dsh-content-font-size-secondary` + `--dsh-content-font-delta-secondary`（卡标题如 `.ntr-elicit-title` 走 `--dsh-content-font-size` + `--dsh-content-font-delta`；倒计时、选项描述等说明小字走 `calc(var(--dsh-content-font-size-secondary, 13px) - 1px)`），粗指针输入框仍保持 `16px` 防缩放。规则详见 [ui.md §5.1](./ui.md)，测试在 `tests/host-font-scale.spec.ts`。
 
 ### 10.0.1 表单提问卡（`acp-elicitations`，同座）
 

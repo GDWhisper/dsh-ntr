@@ -337,6 +337,22 @@ const STYLE = `
 .dwa-form-label { font-size: var(--ntr-font-sm); font-weight: 600; color: var(--dsw-alias-label-secondary, #4b5563); }
 .dwa-hint { font-size: var(--ntr-font-xs); line-height: 1.55; color: var(--ntr-muted); }
 .dwa-error { font-size: var(--ntr-font-xs); color: var(--ntr-danger); }
+/* The permission ledger mirrors ElicitationAskCard inside the settings page.
+   In conversation its type follows the host content scale; inside settings it
+   stays on --ntr-font-* like every other settings card. Higher specificity than
+   elicitation-style.ts so style injection order cannot flip it. */
+.dwa-root .ntr-elicit-card, .dwa-root .ntr-elicit-collapse { font-size: var(--ntr-font-sm); line-height: 1.5; }
+.dwa-root .ntr-elicit-title { font-size: var(--ntr-font); line-height: 1.5; }
+.dwa-root .ntr-elicit-step,
+.dwa-root .ntr-elicit-field-companion > .ntr-elicit-field-label,
+.dwa-root .ntr-elicit-field-desc,
+.dwa-root .ntr-elicit-option-desc { font-size: var(--ntr-font-xs); line-height: 1.45; }
+.dwa-root .ntr-elicit-option,
+.dwa-root .ntr-elicit-input,
+.dwa-root .ntr-elicit-submit,
+.dwa-root .ntr-elicit-secondary,
+.dwa-root .ntr-elicit-quiet { font-size: var(--ntr-font-sm); line-height: 1.4; }
+.dwa-root .ntr-elicit-input { font-size: var(--ntr-font-sm); }
 .dwa-input { min-height: 36px; font: inherit; font-size: var(--ntr-font-sm); padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; width: 100%; box-sizing: border-box; }
 .dwa-select { min-height: 34px; font: inherit; font-size: var(--ntr-font-sm); padding: 5px 10px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; width: 100%; box-sizing: border-box; max-width: 100%; }
 .dwa-select-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; text-align: left; cursor: pointer; }

@@ -94,6 +94,8 @@
 
 主题完全归宿主：暗色 token 由 `body[data-ds-dark-theme]` 选出，原生控件（select / checkbox / 滚动条）靠宿主写在 `documentElement` 上的 `color-scheme` 继承。插件**不维护 JS 侧主题状态**，也**严禁**自己写 `color-scheme: light dark`——那会跟随系统偏好而不是宿主偏好，两者不一致时面板会和宿主断层。
 
+- **设置页字号不跟宿主「会话字号」变**（宿主该设置官方说明为「仅影响会话内容的字号」），`.dwa-root` 与登录条维持固定 `--ntr-font` 14/13/12px（横幅内登录条 13/12/11px）梯队；但设置页里复用的对话卡（`.dwa-root .ntr-elicit-*`）须用 `.dwa-root` 前缀覆写回 `var(--ntr-font-*)`，不能让它跟着 `--dsh-content-font-size` 放大。会话面、助理面、代码面的跟随规则见 [ui.md §5.1](./ui.md)。
+
 - **写死颜色只允许出现在 `var()` fallback 位**：`var(--dsw-alias-state-error-primary, #dc2626)`。宿主有 token 时跟随主题，缺 token 时保持原浅色。
 - **状态色按宿主配对**：`state-success|warn|business-tertiary` 作底，`state-*-primary` / `state-warn-label` 作前景；危险 hover 用 `interactive-bg-hover-danger`；diff 行用 `file-diff-added|deleted-bg`，统计数字用 `state-success|error-primary`；内联代码底用 `markdown-inline-code`；状态点用 `state-success|warn|error|idle-primary`。需要浅色文字对比时按宿主写法 `color-mix(in srgb, state-success-primary 72%, label-primary)` 派生，不为每种主题写死两份。
 - **宿主没有的 token**（引用它们只会永远落 fallback）：`--dsw-alias-text-primary` / `text-secondary` → `label-primary` / `label-secondary`；`--dsw-alias-button-primary-invert` → `label-primary-foreground`；`--dsw-alias-font-mono` → `--ds-font-family-code`。新增 token 引用前先在本机 DSH 的 `dsh-client-ui-theme/lib/client.js` 里核对定义。

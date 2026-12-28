@@ -210,8 +210,9 @@ const ASSISTANT_OVERLAY_CSS = `
   border-radius: 6px;
   background: transparent;
   color: var(--dsw-alias-label-secondary, #5f6570);
-  font-size: 11.5px;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
   cursor: pointer;
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
 }
 
 /* Composer attachments, drag-and-drop overlay, and bottom-left plus button */
@@ -230,9 +231,10 @@ const ASSISTANT_OVERLAY_CSS = `
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
   font-weight: 500;
   pointer-events: none;
+  line-height: calc(22px + var(--dsh-content-font-delta-secondary, 0px));
 }
 
 .ntr-asst-chat-surface .ntr-asst-composer-box.is-compact {
@@ -318,8 +320,8 @@ const ASSISTANT_OVERLAY_CSS = `
   border: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.1));
   background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.04));
   color: var(--dsw-alias-label-primary, #1f2329);
-  font-size: 11.5px;
-  line-height: 1.3;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
 }
 
 .ntr-asst-draft-att.is-image {

@@ -680,7 +680,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
             style={{
               width: '100%',
               boxSizing: 'border-box',
-              fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)',
+              fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
               fontSize: 12,
               lineHeight: 1.5,
               padding: 10,
