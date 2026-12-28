@@ -85,7 +85,6 @@ export interface ActivateOptions {
   readonly agentPreset?: string
   readonly agentOptions?: AgentOptions
   readonly maxDepth?: number
-  readonly outputSchema?: SubagentActivationSpec['outputSchema']
 }
 
 function textContent(prompt: string | readonly ContentBlock[]): ContentBlock[] {
@@ -276,7 +275,6 @@ export class ContinuableHarness {
       ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
       ...(options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions }),
       ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }),
-      ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),
     })
   }
 

@@ -46,7 +46,7 @@ describe('AcpLocalSubagentProvider (real stdio mock)', () => {
   it('declares the independent-preset local capability and returns a fresh seed', async () => {
     const provider = new AcpLocalSubagentProvider()
     expect(provider.name).toBe(ACP_LOCAL_SUBAGENT_PROVIDER)
-    expect(provider.capabilities).toEqual({ agentOptions: false, agentPreset: true, outputSchema: false, depthLimit: false })
+    expect(provider.capabilities).toEqual({ agentOptions: false, agentPreset: true, depthLimit: false })
     expect(provider.inheritsParentContext).toBe(false)
     // DSH 0.3.0's `registerProvider` throws UNSUPPORTED_CAPABILITY for a
     // provider with neither `start` nor this declaration.

@@ -63,13 +63,11 @@ export const ACP_SUBAGENT_PROVIDER = 'acp'
  * literal, the host's NO_START_CAPABILITIES shape). A child in another process
  * cannot honor parent-enforced start features; the service rejects any
  * request needing them (UNSUPPORTED_CAPABILITY) before start runs — so the
- * activation spec must never carry agentOptions/outputSchema/maxDepth/
- * agentPreset.
+ * activation spec must never carry agentOptions/maxDepth/agentPreset.
  */
 const NO_START_CAPABILITIES = Object.freeze({
   agentOptions: false,
   agentPreset: false,
-  outputSchema: false,
   depthLimit: false,
 })
 

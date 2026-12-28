@@ -41,7 +41,7 @@ describe('AcpSubagentProvider descriptor', () => {
     const { provider } = makeProvider()
     expect(provider.name).toBe(ACP_SUBAGENT_PROVIDER)
     expect(provider.name).toBe('acp')
-    expect(provider.capabilities).toEqual({ agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false })
+    expect(provider.capabilities).toEqual({ agentOptions: false, agentPreset: false, depthLimit: false })
     expect(Object.isFrozen(provider.capabilities)).toBe(true)
     expect(provider.inheritsParentContext).toBe(false)
     expect(typeof provider.start).toBe('function')

@@ -44,7 +44,6 @@ export function acpLocalDelegateLabel(agentId: string, task: string, choices: im
 const LOCAL_CAPABILITIES = Object.freeze({
   agentOptions: false,
   agentPreset: true,
-  outputSchema: false,
   depthLimit: false,
 })
 
