@@ -86,12 +86,6 @@ export const NATIVE_SELECT_STYLE = `
   .ntr-nselect-trigger.is-permission:has(.ntr-nselect-icon) .ntr-nselect-label {
     display: none;
   }
-  /* No room for the effort beside a long model name on a phone: hide the
-     caption instead of leaving an orphaned "H." while the label ellipsizes.
-     The effort is still the next cell in the root menu. */
-  .ntr-nselect-caption {
-    display: none;
-  }
 }
 .ntr-nselect-label {
   min-width: 0;
@@ -100,9 +94,10 @@ export const NATIVE_SELECT_STYLE = `
   white-space: nowrap;
 }
 .ntr-nselect-caption {
-  /* The native priority: the effort text absorbs the deficit first and the
-     model label keeps its pixels. */
-  flex-shrink: 1000;
+  /* The effort level is short and must stay readable: it never shrinks, the
+     model label ellipsizes when the trigger runs out of width. */
+  flex: 0 0 auto;
+  max-width: 50%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
