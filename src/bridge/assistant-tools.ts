@@ -13,6 +13,7 @@ import type {
 import { truncateAssistantDetail, validateAssistantDispatchRequest } from '../protocol/assistant.ts'
 import { validateAssistantSendRequest } from '../protocol/assistant-send.ts'
 import type { AssistantSendApprovalOutcome, RequestSendApprovalInput } from './assistant-send-approval.ts'
+import type { AssistantMemoryStore } from './assistant-memory-store.ts'
 import type { AssistantDispatchResult, AssistantFollowUpRequest } from './assistant-tasks.ts'
 
 export interface AssistantToolSessionObservationLike {
@@ -37,6 +38,9 @@ export interface AssistantToolDeps {
     signal?: AbortSignal,
   ) => Promise<AssistantSendApprovalOutcome>
   dismissNotification: (sessionId: string, cursorAt: number) => { ok: true } | { ok: false; message: string }
+  memoryStore?: AssistantMemoryStore
+  isMemoryEnabled?: () => boolean
+  onMemoryChanged?: () => void
   onChanged?: () => void
 }
 
@@ -47,6 +51,7 @@ export const ASSISTANT_INSTRUCTIONS = [
   'You have no direct filesystem or shell access. When the user wants code edited, files read, or commands executed inside a project, delegate via `assistant_send_to_session` or `assistant_dispatch_task` instead of claiming you inspected or modified files.',
   'Follow-up rule: when the user asks for a follow-up on an existing task session (for example committing changes, fixing a follow-up issue, running tests, or clarifying results from a recently finished task), prefer `assistant_send_to_session` with that sessionId instead of spawning a new session. Use `assistant_dispatch_task` only for new, independent tasks.',
   'Approval gate: never send a message to a session you did not originally dispatch without user consent. Calling `assistant_send_to_session` on such a session pauses for explicit user approval on the host; if the user denies or the approval times out/cancels, stop and report that clearly instead of bypassing the gate or opening a duplicate task session without asking.',
+  'Memory rule: durable cross-session notes live in global memory (`user_profile.md`) and per-workspace project memory (`project_memory.md`). When the user asks to remember, update, or forget a preference/fact, use `assistant_memory_read` and `assistant_memory_write` (full merged Markdown) or `assistant_memory_delete`. Before dispatching or answering project-specific questions, check the Project Memory Index and read the relevant `workspaceId` via `assistant_memory_read`; when dispatching a task to a project, include any relevant memory excerpts in `task` because project sessions do not read assistant memory automatically. Never store passwords, API keys, or tokens.',
   'Use the provided tools directly whenever live workspace or session state is needed. Reply in the user\'s language.',
 ].join('\n')
 
@@ -151,6 +156,51 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
         cursorAt: { type: 'number' },
       },
       required: ['sessionId', 'cursorAt'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'assistant_memory_list',
+    description: 'List metadata (scope, workspaceId, bytes, updatedAt) for global and per-workspace durable assistant memories.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'assistant_memory_read',
+    description: 'Read global memory (`scope: "global"`) or one workspace project memory (`scope: "project"`, `workspaceId`).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', enum: ['global', 'project'] },
+        workspaceId: { type: 'string' },
+      },
+      required: ['scope'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'assistant_memory_write',
+    description: 'Replace global or per-workspace durable memory with the FULL merged Markdown document (<= 8 KiB). Refuses suspected secrets/credentials.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', enum: ['global', 'project'] },
+        workspaceId: { type: 'string' },
+        content: { type: 'string' },
+      },
+      required: ['scope', 'content'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'assistant_memory_delete',
+    description: 'Clear global or per-workspace durable memory (keeps a `.bak` backup for recovery).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', enum: ['global', 'project'] },
+        workspaceId: { type: 'string' },
+      },
+      required: ['scope'],
       additionalProperties: false,
     },
   },
@@ -404,6 +454,52 @@ export async function executeAssistantTool(
       if (!saved.ok) return jsonText({ error: saved.message }, true)
       deps.onChanged?.()
       return jsonText({ ok: true })
+    }
+
+    case 'assistant_memory_list': {
+      if (deps.memoryStore === undefined || deps.isMemoryEnabled?.() === false) {
+        return jsonText({ error: 'memory_disabled', message: 'Assistant long-term memory is disabled.' }, true)
+      }
+      return jsonText(deps.memoryStore.list())
+    }
+
+    case 'assistant_memory_read': {
+      if (deps.memoryStore === undefined || deps.isMemoryEnabled?.() === false) {
+        return jsonText({ error: 'memory_disabled', message: 'Assistant long-term memory is disabled.' }, true)
+      }
+      const scope = args.scope === 'global' || args.scope === 'project' ? args.scope : undefined
+      if (scope === undefined) return jsonText({ error: 'invalid_params', message: 'scope must be "global" or "project"' }, true)
+      const workspaceId = typeof args.workspaceId === 'string' ? args.workspaceId : undefined
+      const res = deps.memoryStore.read(scope, workspaceId)
+      if (!res.ok) return jsonText({ error: res.error, message: res.message }, true)
+      return jsonText(res.document)
+    }
+
+    case 'assistant_memory_write': {
+      if (deps.memoryStore === undefined || deps.isMemoryEnabled?.() === false) {
+        return jsonText({ error: 'memory_disabled', message: 'Assistant long-term memory is disabled.' }, true)
+      }
+      const scope = args.scope === 'global' || args.scope === 'project' ? args.scope : undefined
+      if (scope === undefined) return jsonText({ error: 'invalid_params', message: 'scope must be "global" or "project"' }, true)
+      if (typeof args.content !== 'string') return jsonText({ error: 'invalid_params', message: 'content must be a string' }, true)
+      const workspaceId = typeof args.workspaceId === 'string' ? args.workspaceId : undefined
+      const res = await deps.memoryStore.write({ scope, workspaceId, content: args.content })
+      if (!res.ok) return jsonText({ error: res.error, message: res.message }, true)
+      deps.onMemoryChanged?.()
+      return jsonText({ ok: true, document: res.document })
+    }
+
+    case 'assistant_memory_delete': {
+      if (deps.memoryStore === undefined || deps.isMemoryEnabled?.() === false) {
+        return jsonText({ error: 'memory_disabled', message: 'Assistant long-term memory is disabled.' }, true)
+      }
+      const scope = args.scope === 'global' || args.scope === 'project' ? args.scope : undefined
+      if (scope === undefined) return jsonText({ error: 'invalid_params', message: 'scope must be "global" or "project"' }, true)
+      const workspaceId = typeof args.workspaceId === 'string' ? args.workspaceId : undefined
+      const res = await deps.memoryStore.delete(scope, workspaceId)
+      if (!res.ok) return jsonText({ error: res.error, message: res.message }, true)
+      deps.onMemoryChanged?.()
+      return jsonText({ ok: true, document: res.document })
     }
 
     default:

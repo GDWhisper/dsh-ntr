@@ -39,7 +39,7 @@ export interface ChatRowFrame {
 /** The unary RPC face (narrowed `ctx.connection.rpc.call`). */
 export type RpcCall = (channel: string, endpoint: string, payload: unknown) => Promise<
   | { ok: true; value: unknown }
-  | { ok: false; error: { code: string; message: string } }
+  | { ok: false; error: { code: string; message: string; details?: Record<string, unknown> } }
 >
 
 /**

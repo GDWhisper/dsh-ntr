@@ -17,7 +17,12 @@ import {
   type NativeWorkspaceRegistryLike,
 } from './bridge/assistant-aggregator.ts'
 import { AssistantService, type AssistantAcpPort } from './bridge/assistant-service.ts'
-import { AssistantBindingStore, AssistantStateStore } from './bridge/assistant-store.ts'
+import { AssistantBindingStore, AssistantStateStore, assistantWorkspaceDir } from './bridge/assistant-store.ts'
+import { AssistantAcpHistoryStore } from './bridge/assistant-acp-history-store.ts'
+import { AssistantMemoryStore } from './bridge/assistant-memory-store.ts'
+import { AssistantMemoryExtractor } from './bridge/assistant-memory-extractor.ts'
+import { runAcpExtractionText, runNativeExtractionText } from './bridge/assistant-memory-runners.ts'
+import { resolveAssistantMemorySettings } from './protocol/assistant-memory.ts'
 import { AssistantNativeHistoryStore } from './bridge/assistant-native-store.ts'
 import {
   AssistantNativeRunner,
@@ -125,6 +130,9 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const bindingStore = new AssistantBindingStore()
   const stateStore = new AssistantStateStore()
   const nativeHistoryStore = new AssistantNativeHistoryStore()
+  const acpHistoryStore = new AssistantAcpHistoryStore()
+  const memoryStore = new AssistantMemoryStore()
+  const extractionHiddenIds = new Set<string>()
 
   let disposed = false
   let pendingBroadcast: ReturnType<typeof setTimeout> | undefined
@@ -190,10 +198,21 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     executeTool: (name, args, signal) => executeAssistantTool(toolDeps, name, args, signal),
   })
 
+  const readMemoryContext = (tag: 'assistant-memory' | 'memory-update') => {
+    const memSettings = resolveAssistantMemorySettings(stateStore.getSettings().memory)
+    if (!memSettings.enabled) return undefined
+    const titles = new Map<string, string>()
+    for (const ws of readWorkspaces()) titles.set(ws.id, ws.title)
+    const bundle = memoryStore.buildContextBundle(titles, tag)
+    return bundle.text === '' ? undefined : bundle
+  }
+
   const nativePort = new AssistantNativePort({
     runner: nativeRunner,
     historyStore: nativeHistoryStore,
     getSettings: () => stateStore.getSettings(),
+    getMemoryContext: readMemoryContext,
+    onTurnComplete: () => { memoryExtractor.noteTurnCompleted() },
     onBindingChange: () => { scheduleBroadcast() },
     onMessagesChange: () => { scheduleStreamBroadcast() },
   })
@@ -203,19 +222,50 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     bindingStore,
     getSettings: () => stateStore.getSettings(),
     native: nativePort,
+    acpHistoryStore,
+    getMemoryContext: readMemoryContext,
+    onTurnComplete: () => { memoryExtractor.noteTurnCompleted() },
     onBindingChange: () => { scheduleBroadcast() },
+  })
+
+  const memoryExtractor = new AssistantMemoryExtractor({
+    memoryStore,
+    getSettings: () => stateStore.getSettings(),
+    getRecentMessages: () => assistant.getMessages(),
+    listWorkspaces: () => readWorkspaces().map(ws => ({ id: ws.id, title: ws.title })),
+    resolveDefaultAcpAgent: () => port.resolvedDefaultAgent(),
+    runNativeText: req => runNativeExtractionText(
+      () => ctx.get('llm') as AssistantLlmLike | undefined,
+      req,
+    ),
+    runAcpText: req => runAcpExtractionText(
+      {
+        startSession: (agentId, cwd, opts) => manager.startSession(agentId, cwd, opts),
+        setPermissionPolicy: (sessionId, policy) => manager.setPermissionPolicy(sessionId, policy),
+        sessionOptions: sessionId => manager.sessionOptions(sessionId),
+        setConfigOption: (sessionId, configId, value) => manager.setConfigOption(sessionId, configId, value),
+        prompt: (sessionId, prompt) => manager.prompt(sessionId, prompt),
+        cancel: sessionId => manager.cancel(sessionId),
+        closeSession: sessionId => manager.closeSession(sessionId),
+        subscribe: sink => hub.subscribe(sink),
+      },
+      assistantWorkspaceDir(),
+      extractionHiddenIds,
+      req,
+    ),
+    onMemoryChanged: scheduleBroadcast,
   })
 
   const aggregator = new AssistantAggregator({
     stateStore,
     getBindingView: () => assistant.getBindingView(),
     getAssistantSessionId: () => assistant.getAssistantSessionId(),
-    isSessionHidden: sessionId => assistant.hidesSession(sessionId) || isHiddenByOthers(sessionId),
+    isSessionHidden: sessionId => assistant.hidesSession(sessionId) || extractionHiddenIds.has(sessionId) || isHiddenByOthers(sessionId),
     listAcpSessions: () => (manager.sessions() as SessionView[]).map(mapAcpSessionView),
     listAcpPendingAsks: (): AggregatedAcpAskInput[] => {
       const asks: AggregatedAcpAskInput[] = []
       for (const perm of manager.pendingPermissionViews()) {
-        if (assistant.hidesSession(perm.sessionId)) continue
+        if (assistant.hidesSession(perm.sessionId) || extractionHiddenIds.has(perm.sessionId)) continue
         asks.push({
           requestId: perm.requestId,
           sessionId: perm.sessionId,
@@ -224,7 +274,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         })
       }
       for (const elicit of manager.pendingElicitationViews()) {
-        if (assistant.hidesSession(elicit.sessionId)) continue
+        if (assistant.hidesSession(elicit.sessionId) || extractionHiddenIds.has(elicit.sessionId)) continue
         asks.push({
           requestId: elicit.requestId,
           sessionId: elicit.sessionId,
@@ -536,7 +586,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     listWorkspaces: readWorkspaces,
     getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
     getSnapshot: buildSnapshot,
-    isSessionHidden: sessionId => assistant.hidesSession(sessionId) || isHiddenByOthers(sessionId),
+    isSessionHidden: sessionId => assistant.hidesSession(sessionId) || extractionHiddenIds.has(sessionId) || isHiddenByOthers(sessionId),
     observeSession: async sessionId => {
       const query = ctx.get('sessionQuery') as { observeSession?: (id: string) => Promise<AssistantMcpSessionObservationLike> } | undefined
       if (typeof query?.observeSession !== 'function') return undefined
@@ -549,6 +599,9 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     approveSessionSend: sessionId => stateStore.approveSessionSend(sessionId),
     requestSendApproval: (input, signal) => sendApprovals.request(input, signal),
     dismissNotification: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
+    memoryStore,
+    isMemoryEnabled: () => resolveAssistantMemorySettings(stateStore.getSettings().memory).enabled,
+    onMemoryChanged: scheduleBroadcast,
     onChanged: scheduleBroadcast,
   }
 
@@ -569,6 +622,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     reset: async () => {
       const res = await assistant.reset()
       if (res.ok) {
+        memoryExtractor.noteConversationReset()
         sendApprovals.cancelAll()
         assistantMcp.revokeAll()
       }
@@ -578,11 +632,16 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     dismissMany: entries => stateStore.dismissMany(entries),
     dispatch: req => taskTracker.dispatch(req),
     decideSendApproval: (approvalId, decision) => sendApprovals.decide(approvalId, decision),
+    memoryList: () => memoryStore.list(),
+    memoryRead: (scope, workspaceId) => memoryStore.read(scope, workspaceId),
+    memorySave: req => memoryStore.write(req),
+    memoryDelete: (scope, workspaceId, expectedHash) => memoryStore.delete(scope, workspaceId, expectedHash),
+    memoryRestore: (scope, workspaceId, expectedHash) => memoryStore.restoreBackup(scope, workspaceId, expectedHash),
     onChanged: scheduleBroadcast,
   }
 
   return {
-    hidesSession: sessionId => assistant.hidesSession(sessionId),
+    hidesSession: sessionId => assistant.hidesSession(sessionId) || extractionHiddenIds.has(sessionId),
     inspectByAcpSessionId: (agentId, acpSessionId) => bindingStore.inspectByAcpSessionId(agentId, acpSessionId),
     invalidateByAcpSessionId: (agentId, acpSessionId) => assistant.invalidateByAcpSessionId(agentId, acpSessionId),
     invalidateAgent: agentId => assistant.invalidateAgent(agentId),
@@ -599,6 +658,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         pendingStreamBroadcast = undefined
       }
       unsubHub()
+      memoryExtractor.dispose()
       sendApprovals.dispose()
       nativePort.cancel()
       assistantMcp.dispose()

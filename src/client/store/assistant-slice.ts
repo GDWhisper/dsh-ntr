@@ -5,6 +5,11 @@
 import type { AcpEvent } from '../../protocol.ts'
 import type { AssistantSendApprovalDecision } from '../../protocol/assistant-send.ts'
 import type {
+  AssistantMemoryDocument,
+  AssistantMemoryListResult,
+  AssistantMemoryScope,
+} from '../../protocol/assistant-memory.ts'
+import type {
   AssistantAttachmentInput,
   AssistantDispatchRequest,
   AssistantDismissCursor,
@@ -244,6 +249,82 @@ export class AssistantSlice {
       const message = error instanceof Error ? error.message : String(error)
       if (!this.disposed) void this.refresh()
       return { ok: false, message }
+    }
+  }
+
+  async memoryList(): Promise<AssistantMemoryListResult> {
+    return this.host.call<AssistantMemoryListResult>('assistant/memory-list', {})
+  }
+
+  async memoryRead(scope: AssistantMemoryScope, workspaceId?: string): Promise<AssistantMemoryDocument> {
+    return this.host.call<AssistantMemoryDocument>('assistant/memory-read', {
+      scope,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+    })
+  }
+
+  async memorySave(input: {
+    scope: AssistantMemoryScope
+    workspaceId?: string
+    content: string
+    expectedHash?: string
+  }): Promise<{ ok: true; document: AssistantMemoryDocument; warning?: string } | { ok: false; code?: string; message: string; current?: AssistantMemoryDocument }> {
+    try {
+      const res = await this.host.call<{ document: AssistantMemoryDocument; warning?: string }>(
+        'assistant/memory-save',
+        input,
+      )
+      return { ok: true, document: res.document, ...(res.warning === undefined ? {} : { warning: res.warning }) }
+    } catch (error) {
+      const errObj = error as { code?: unknown; details?: { current?: AssistantMemoryDocument } } | null
+      return {
+        ok: false,
+        ...(typeof errObj?.code === 'string' ? { code: errObj.code } : {}),
+        message: error instanceof Error ? error.message : String(error),
+        ...(errObj?.details?.current === undefined ? {} : { current: errObj.details.current }),
+      }
+    }
+  }
+
+  async memoryDelete(input: {
+    scope: AssistantMemoryScope
+    workspaceId?: string
+    expectedHash?: string
+  }): Promise<{ ok: true; document: AssistantMemoryDocument } | { ok: false; code?: string; message: string; current?: AssistantMemoryDocument }> {
+    try {
+      const res = await this.host.call<{ document: AssistantMemoryDocument }>('assistant/memory-delete', input)
+      return { ok: true, document: res.document }
+    } catch (error) {
+      const errObj = error as { code?: unknown; details?: { current?: AssistantMemoryDocument } } | null
+      return {
+        ok: false,
+        ...(typeof errObj?.code === 'string' ? { code: errObj.code } : {}),
+        message: error instanceof Error ? error.message : String(error),
+        ...(errObj?.details?.current === undefined ? {} : { current: errObj.details.current }),
+      }
+    }
+  }
+
+  async memoryRestore(
+    scope: AssistantMemoryScope,
+    workspaceId?: string,
+    expectedHash?: string,
+  ): Promise<{ ok: true; document: AssistantMemoryDocument } | { ok: false; code?: string; message: string; current?: AssistantMemoryDocument }> {
+    try {
+      const res = await this.host.call<{ document: AssistantMemoryDocument }>('assistant/memory-restore', {
+        scope,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(expectedHash === undefined ? {} : { expectedHash }),
+      })
+      return { ok: true, document: res.document }
+    } catch (error) {
+      const errObj = error as { code?: unknown; details?: { current?: AssistantMemoryDocument } } | null
+      return {
+        ok: false,
+        ...(typeof errObj?.code === 'string' ? { code: errObj.code } : {}),
+        message: error instanceof Error ? error.message : String(error),
+        ...(errObj?.details?.current === undefined ? {} : { current: errObj.details.current }),
+      }
     }
   }
 }

@@ -15,9 +15,10 @@ import {
   type AssistantSettings,
 } from '../protocol/assistant.ts'
 import type { AssistantNativeRunner, AssistantNativeRunErrorCode } from './assistant-native.ts'
-import type {
-  AssistantNativeHistoryStore,
-  StoredNativeLlmMessage,
+import {
+  pruneNativeLlmMessages,
+  type AssistantNativeHistoryStore,
+  type StoredNativeLlmMessage,
 } from './assistant-native-store.ts'
 
 export interface AssistantNativePortDeps {
@@ -26,6 +27,10 @@ export interface AssistantNativePortDeps {
   getSettings: () => AssistantSettings
   onBindingChange: () => void
   onMessagesChange: () => void
+  /** Returns cache-friendly memory block + hash for first turn or delta update. */
+  getMemoryContext?: (tag: 'assistant-memory' | 'memory-update') => { text: string; hash: string } | undefined
+  /** Invoked when a native assistant turn settles with `ok: true`. */
+  onTurnComplete?: () => void
   now?: () => number
 }
 
@@ -37,6 +42,7 @@ export class AssistantNativePort {
   private readonly now: () => number
   private llmMessages: StoredNativeLlmMessage[] = []
   private uiMessages: AssistantChatMessage[] = []
+  private injectedMemoryHash: string | undefined
   private loaded = false
   private abortController: AbortController | undefined
   private activeMsgId: string | undefined
@@ -53,6 +59,7 @@ export class AssistantNativePort {
     const loaded = this.deps.historyStore.load()
     this.llmMessages = loaded.llmMessages
     this.uiMessages = loaded.uiMessages
+    this.injectedMemoryHash = loaded.injectedMemoryHash
   }
 
   isBusy(): boolean {
@@ -156,11 +163,20 @@ export class AssistantNativePort {
     this.deps.onBindingChange()
 
     const historySnapshot = [...this.llmMessages]
+    const isInitialInjection = historySnapshot.length === 0 || this.injectedMemoryHash === undefined
+    const memoryBundle = this.deps.getMemoryContext?.(isInitialInjection ? 'assistant-memory' : 'memory-update')
+    let memoryPrefix: string | undefined
+    let pendingMemoryHash: string | undefined
+    if (memoryBundle !== undefined && memoryBundle.text !== '' && (isInitialInjection || memoryBundle.hash !== this.injectedMemoryHash)) {
+      memoryPrefix = memoryBundle.text
+      pendingMemoryHash = memoryBundle.hash
+    }
     void this.deps.runner
       .run({
         settings,
         history: historySnapshot,
         text,
+        ...(memoryPrefix === undefined ? {} : { memoryPrefix }),
         attachments,
         signal: controller.signal,
         onTextDelta: delta => {
@@ -178,6 +194,9 @@ export class AssistantNativePort {
         const target = this.uiMessages.find(msg => msg.id === assistantMsgId)
         if (result.ok) {
           this.llmMessages.push(...result.messagesToAppend)
+          if (pendingMemoryHash !== undefined) {
+            this.injectedMemoryHash = pendingMemoryHash
+          }
           if (target !== undefined) {
             target.status = 'done'
             if (target.text === '' && result.text !== '') target.text = result.text
@@ -198,6 +217,7 @@ export class AssistantNativePort {
         this.persist()
         this.deps.onMessagesChange()
         this.deps.onBindingChange()
+        if (result.ok) this.deps.onTurnComplete?.()
       })
       .catch(err => {
         if (this.abortController !== controller) return
@@ -238,6 +258,7 @@ export class AssistantNativePort {
     this.lastError = undefined
     this.llmMessages = []
     this.uiMessages = []
+    this.injectedMemoryHash = undefined
     this.deps.onMessagesChange()
     this.deps.onBindingChange()
     return { ok: true }
@@ -251,9 +272,16 @@ export class AssistantNativePort {
   }
 
   private persist(): boolean {
-    const saved = this.deps.historyStore.save({
+    const next = pruneNativeLlmMessages(this.llmMessages)
+  if (next.length < this.llmMessages.length) {
+    // Head turns were evicted — clear injectedMemoryHash so the next prompt re-injects `<assistant-memory>`.
+    this.llmMessages = next
+    this.injectedMemoryHash = undefined
+  }
+  const saved = this.deps.historyStore.save({
       llmMessages: this.llmMessages,
       uiMessages: this.uiMessages,
+      ...(this.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: this.injectedMemoryHash }),
     })
     if (!saved.ok) {
       this.lastError = saved.message

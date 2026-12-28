@@ -37,6 +37,7 @@ import {
   type AssistantBindingStore,
   type StoredAssistantBinding,
 } from './assistant-store.ts'
+import type { AssistantAcpHistoryStore } from './assistant-acp-history-store.ts'
 import type { AssistantNativePort } from './assistant-native-port.ts'
 
 export interface AssistantSessionRestore {
@@ -97,6 +98,12 @@ export interface AssistantServiceDeps {
   getSettings: () => AssistantSettings
   /** Optional native DSH model channel controller (`channel === 'native'`). */
   native?: AssistantNativePort
+  /** Optional UI bubble history store for the ACP channel. */
+  acpHistoryStore?: AssistantAcpHistoryStore
+  /** Returns cache-friendly memory block + hash for first turn or delta update. */
+  getMemoryContext?: (tag: 'assistant-memory' | 'memory-update') => { text: string; hash: string } | undefined
+  /** Invoked when an ACP assistant turn settles cleanly (drives throttled extraction). */
+  onTurnComplete?: () => void
   /** Dedicated workspace directory; defaults to `assistantWorkspaceDir()`. */
   workspaceDir?: () => string
   /** Optional listener invoked whenever `getBindingView()` changes. */
@@ -161,6 +168,8 @@ export class AssistantService {
   private lastError: ScopedError | undefined
   private messageSeq = 0
   private messages: AssistantChatMessage[] = []
+  private injectedMemoryHash: string | undefined
+  private injectedSessionId: string | undefined
   private activeAssistantMsgId: string | undefined
   private lastChannel: 'acp' | 'native'
 
@@ -172,6 +181,29 @@ export class AssistantService {
     if (existing !== undefined) {
       this.hiddenIds.add(existing.sessionId)
     }
+    if (this.deps.acpHistoryStore !== undefined) {
+      const loaded = this.deps.acpHistoryStore.load()
+      this.messages = loaded.messages
+      this.injectedMemoryHash = loaded.injectedMemoryHash
+      this.injectedSessionId = loaded.injectedSessionId
+      let maxSeq = this.messages.length
+      for (const msg of this.messages) {
+        const match = /-(\d+)$/.exec(msg.id)
+        if (match?.[1] !== undefined) {
+          const parsed = Number.parseInt(match[1], 10)
+          if (Number.isFinite(parsed) && parsed > maxSeq) maxSeq = parsed
+        }
+      }
+      this.messageSeq = maxSeq
+    }
+  }
+
+  private persistAcpHistory(): void {
+    this.deps.acpHistoryStore?.save({
+      messages: this.messages,
+      ...(this.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: this.injectedMemoryHash }),
+      ...(this.injectedSessionId === undefined ? {} : { injectedSessionId: this.injectedSessionId }),
+    })
   }
 
   private isNativeChannel(): boolean {
@@ -206,12 +238,13 @@ export class AssistantService {
     if (trimmed === '') return
     const msgSeq = ++this.messageSeq
     this.appendMessage({
-      id: `n-${String(msgSeq)}`,
+      id: `n-${String(this.now())}-${String(msgSeq)}`,
       role: 'assistant',
       text: trimmed,
       createdAt: this.now(),
       status,
     })
+    this.persistAcpHistory()
   }
 
   /** Invalidate persisted binding if native session management deleted the underlying ACP session. */
@@ -238,10 +271,16 @@ export class AssistantService {
     if (this.activeTurnSessionId === persisted.sessionId) {
       this.finalizeActiveMessage('cancelled')
       this.clearActiveTurn()
+      this.persistAcpHistory()
     }
     const removed = this.deps.bindingStore.delete()
     if (removed.ok) {
       this.hiddenIds.delete(persisted.sessionId)
+      if (this.injectedSessionId === persisted.sessionId) {
+        this.injectedSessionId = undefined
+        this.injectedMemoryHash = undefined
+        this.persistAcpHistory()
+      }
       if (this.lastError?.fingerprint === persisted.fingerprint) this.lastError = undefined
     } else {
       this.lastError = { fingerprint: persisted.fingerprint, message: removed.message }
@@ -356,15 +395,19 @@ export class AssistantService {
   noteTurnEnd(sessionId: string, turnId?: string, stopReason?: string, error?: string): void {
     if (this.activeTurnSessionId !== sessionId) return
     if (turnId !== undefined && this.activeTurnId !== undefined && this.activeTurnId !== turnId) return
+    let completedCleanly = false
     if (error !== undefined && error !== '') {
       this.finalizeActiveMessage('error', error)
     } else if (stopReason === 'cancelled') {
       this.finalizeActiveMessage('cancelled')
     } else {
       this.finalizeActiveMessage('done')
+      completedCleanly = true
     }
     this.clearActiveTurn()
+    this.persistAcpHistory()
     this.emitBindingChange(this.getBindingView())
+    if (completedCleanly) this.deps.onTurnComplete?.()
   }
 
   /** Mark the owned hidden session as parked (keeps binding on disk for resume). */
@@ -376,6 +419,7 @@ export class AssistantService {
     if (this.activeTurnSessionId === sessionId) {
       this.finalizeActiveMessage('cancelled')
       this.clearActiveTurn()
+      this.persistAcpHistory()
     }
     this.emitBindingChange(this.getBindingView())
   }
@@ -394,6 +438,12 @@ export class AssistantService {
     if (this.activeTurnSessionId === sessionId) {
       this.finalizeActiveMessage('cancelled')
       this.clearActiveTurn()
+      this.persistAcpHistory()
+    }
+    if (this.injectedSessionId === sessionId) {
+      this.injectedSessionId = undefined
+      this.injectedMemoryHash = undefined
+      this.persistAcpHistory()
     }
     if (persisted?.sessionId === sessionId) {
       const removed = this.deps.bindingStore.delete()
@@ -466,21 +516,35 @@ export class AssistantService {
         this.emitBindingChange(this.getBindingView())
         return applied
       }
+      const isInitialForSession = this.injectedSessionId !== ensured.sessionId
+      const memoryBundle = this.deps.getMemoryContext?.(isInitialForSession ? 'assistant-memory' : 'memory-update')
+      let memoryPrefix: string | undefined
+      let pendingMemoryHash: string | undefined
+      if (memoryBundle !== undefined && memoryBundle.text !== '' && (isInitialForSession || memoryBundle.hash !== this.injectedMemoryHash)) {
+        memoryPrefix = memoryBundle.text
+        pendingMemoryHash = memoryBundle.hash
+      } else if (!isInitialForSession && this.injectedMemoryHash !== undefined && (memoryBundle === undefined || memoryBundle.text === '')) {
+        memoryPrefix = '<memory-update>\nAll durable assistant memories have been cleared or disabled. Do not rely on earlier injected memory entries.\n</memory-update>'
+        pendingMemoryHash = ''
+      }
+      const promptTextForModel = memoryPrefix !== undefined
+        ? (text === '' ? memoryPrefix : `${memoryPrefix}\n\n${text}`)
+        : text
       const prepared = hasAttachments
-        ? prepareAssistantPromptBlocks(text, attachments, ensured.cwd, this.now())
+        ? prepareAssistantPromptBlocks(promptTextForModel, attachments, ensured.cwd, this.now())
         : undefined
-      const promptPayload: string | ContentBlock[] = prepared !== undefined ? prepared.blocks : text
+      const promptPayload: string | ContentBlock[] = prepared !== undefined ? prepared.blocks : promptTextForModel
       this.activeTurn = true
       this.activeTurnSessionId = ensured.sessionId
       this.activeTurnId = undefined
       const msgSeq = ++this.messageSeq
       const createdAt = this.now()
-      const userMsgId = `u-${String(msgSeq)}`
-      const assistantMsgId = `a-${String(msgSeq)}`
+      const userMsgId = `u-${String(createdAt)}-${String(msgSeq)}`
+      const assistantMsgId = `a-${String(createdAt)}-${String(msgSeq)}`
       this.appendMessage({
         id: userMsgId,
         role: 'user',
-        text: prepared !== undefined ? prepared.displayText : text,
+        text,
         createdAt,
         status: 'done',
         ...(prepared !== undefined && prepared.views.length > 0 ? { attachments: prepared.views } : {}),
@@ -512,9 +576,17 @@ export class AssistantService {
         return { ok: false, error: errorCode, message }
       }
       // Only fill turnId if turn/end did not already arrive during the await.
+      if (this.lifecycleEpoch !== startLifecycle) {
+        return { ok: false, error: 'cancelled', message: 'Assistant session changed during prompt dispatch' }
+      }
       if (this.activeTurn && this.activeTurnSessionId === ensured.sessionId) {
         this.activeTurnId = answered.turnId
       }
+      if (pendingMemoryHash !== undefined) {
+        this.injectedSessionId = ensured.sessionId
+        this.injectedMemoryHash = pendingMemoryHash === '' ? undefined : pendingMemoryHash
+      }
+      this.persistAcpHistory()
       if (this.lastError?.fingerprint === activeFp) this.lastError = undefined
       this.emitBindingChange(this.getBindingView())
       return { ok: true, sessionId: ensured.sessionId, turnId: answered.turnId }
@@ -578,9 +650,17 @@ export class AssistantService {
       if (!removed.ok) {
         return { ok: false, error: 'persist_failed', message: removed.message }
       }
+      if (this.deps.acpHistoryStore !== undefined) {
+        const clearedHistory = this.deps.acpHistoryStore.clear()
+        if (!clearedHistory.ok) {
+          return { ok: false, error: 'persist_failed', message: clearedHistory.message }
+        }
+      }
       this.liveSessionId = undefined
       this.lastError = undefined
       this.messages = []
+      this.injectedMemoryHash = undefined
+      this.injectedSessionId = undefined
       this.activeAssistantMsgId = undefined
       if (targetId !== undefined) this.hiddenIds.delete(targetId)
       this.emitBindingChange(this.getBindingView())

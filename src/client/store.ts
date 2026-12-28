@@ -413,10 +413,11 @@ export class AcpStore {
   private async call<T>(endpoint: string, payload: unknown = {}): Promise<T> {
     const result = await this.rpc('/acp', endpoint, payload)
     if (!result.ok) {
-      const error = new Error(result.error.message) as Error & { code?: string }
-      // Keep the protocol code so a save refusal can be told apart from a
-      // transport failure when the banner decides its next-step actions.
+      const error = new Error(result.error.message) as Error & { code?: string; details?: Record<string, unknown> }
+      // Keep the protocol code and structured details so callers can distinguish
+      // save refusals and render optimistic-concurrency recovery payloads.
       error.code = result.error.code
+      if (result.error.details !== undefined) error.details = result.error.details
       throw error
     }
     return result.value as T

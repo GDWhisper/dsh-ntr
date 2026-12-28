@@ -82,6 +82,8 @@ export interface AssistantNativeRunArgs {
   settings: AssistantSettings
   history: readonly StoredNativeLlmMessage[]
   text: string
+  /** Optional cache-friendly memory envelope prepended to the model-facing user message only. */
+  memoryPrefix?: string
   attachments?: readonly AssistantAttachmentInput[]
   signal: AbortSignal
   onTextDelta?: (delta: string) => void
@@ -452,7 +454,10 @@ export class AssistantNativeRunner {
       }
 
       if (builtUser === undefined) {
-        const built = await this.buildUserMessage(text, attachments)
+        const modelText = args.memoryPrefix !== undefined && args.memoryPrefix !== ''
+          ? (text === '' ? args.memoryPrefix : `${args.memoryPrefix}\n\n${text}`)
+          : text
+        const built = await this.buildUserMessage(modelText, attachments)
         if (!built.ok) {
           return { ok: false, error: built.error, message: built.message }
         }

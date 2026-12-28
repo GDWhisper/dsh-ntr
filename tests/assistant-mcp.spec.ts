@@ -186,6 +186,10 @@ describe('assistant scope isolation & loopback MCP', () => {
         'assistant_dispatch_task',
         'assistant_send_to_session',
         'assistant_dismiss_notification',
+        'assistant_memory_list',
+        'assistant_memory_read',
+        'assistant_memory_write',
+        'assistant_memory_delete',
       ])
 
       const sessionsRes = await call(tok1, 3, 'tools/call', { name: 'assistant_list_sessions', arguments: {} })

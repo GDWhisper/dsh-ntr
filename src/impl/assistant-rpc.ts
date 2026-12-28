@@ -11,6 +11,13 @@ import {
   validateAssistantSendApprovalDecision,
   type AssistantSendApprovalDecision,
 } from '../protocol/assistant-send.ts'
+import type {
+  AssistantMemoryDocument,
+  AssistantMemoryListResult,
+  AssistantMemoryScope,
+  AssistantMemoryWriteRequest,
+  AssistantMemoryWriteResult,
+} from '../protocol/assistant-memory.ts'
 import {
   validateAssistantAttachments,
   validateAssistantDispatchRequest,
@@ -51,6 +58,11 @@ export interface AssistantRpcSurface {
     approvalId: string,
     decision: AssistantSendApprovalDecision,
   ): { ok: true } | { ok: false; error: string; message: string }
+  memoryList?(): AssistantMemoryListResult
+  memoryRead?(scope: AssistantMemoryScope, workspaceId?: string): { ok: true; document: AssistantMemoryDocument } | { ok: false; error: string; message: string }
+  memorySave?(req: AssistantMemoryWriteRequest): Promise<AssistantMemoryWriteResult>
+  memoryDelete?(scope: AssistantMemoryScope, workspaceId?: string, expectedHash?: string): Promise<AssistantMemoryWriteResult>
+  memoryRestore?(scope: AssistantMemoryScope, workspaceId?: string, expectedHash?: string): Promise<AssistantMemoryWriteResult>
   /** Optional listener invoked after state-mutating calls so SSE broadcasts refresh. */
   onChanged?(): void
 }
@@ -198,6 +210,115 @@ export async function dispatchAssistantRpc(
       if (!res.ok) return fail(res.error, res.message)
       notifyChanged(surface)
       return ok({})
+    }
+
+    case 'assistant/memory-list': {
+      if (surface.memoryList === undefined) {
+        return fail('assistant_unavailable', 'Assistant memory is not enabled on this host')
+      }
+      return ok(surface.memoryList())
+    }
+
+    case 'assistant/memory-read': {
+      if (surface.memoryRead === undefined) {
+        return fail('assistant_unavailable', 'Assistant memory is not enabled on this host')
+      }
+      if (!isRecord(params) || (params.scope !== 'global' && params.scope !== 'project')) {
+        return fail('invalid_params', 'scope must be "global" or "project"')
+      }
+      const workspaceId = typeof params.workspaceId === 'string' ? params.workspaceId : undefined
+      const res = surface.memoryRead(params.scope, workspaceId)
+      if (!res.ok) return fail(res.error, res.message)
+      return ok(res.document)
+    }
+
+    case 'assistant/memory-save': {
+      if (surface.memorySave === undefined) {
+        return fail('assistant_unavailable', 'Assistant memory is not enabled on this host')
+      }
+      if (!isRecord(params) || (params.scope !== 'global' && params.scope !== 'project') || typeof params.content !== 'string') {
+        return fail('invalid_params', 'scope ("global" | "project") and string content are required')
+      }
+      if (params.expectedHash !== undefined && typeof params.expectedHash !== 'string') {
+        return fail('invalid_params', 'expectedHash must be a string')
+      }
+      const res = await surface.memorySave({
+        scope: params.scope,
+        content: params.content,
+        ...(typeof params.workspaceId === 'string' ? { workspaceId: params.workspaceId } : {}),
+        ...(typeof params.expectedHash === 'string' ? { expectedHash: params.expectedHash } : {}),
+        allowSensitiveWarning: true,
+      })
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: {
+            code: res.error,
+            message: res.message,
+            details: res.current === undefined ? {} : { current: res.current },
+          },
+        }
+      }
+      notifyChanged(surface)
+      return ok({ document: res.document, ...(res.warning === undefined ? {} : { warning: res.warning }) })
+    }
+
+    case 'assistant/memory-delete': {
+      if (surface.memoryDelete === undefined) {
+        return fail('assistant_unavailable', 'Assistant memory is not enabled on this host')
+      }
+      if (!isRecord(params) || (params.scope !== 'global' && params.scope !== 'project')) {
+        return fail('invalid_params', 'scope must be "global" or "project"')
+      }
+      if (params.expectedHash !== undefined && typeof params.expectedHash !== 'string') {
+        return fail('invalid_params', 'expectedHash must be a string')
+      }
+      const res = await surface.memoryDelete(
+        params.scope,
+        typeof params.workspaceId === 'string' ? params.workspaceId : undefined,
+        typeof params.expectedHash === 'string' ? params.expectedHash : undefined,
+      )
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: {
+            code: res.error,
+            message: res.message,
+            details: res.current === undefined ? {} : { current: res.current },
+          },
+        }
+      }
+      notifyChanged(surface)
+      return ok({ document: res.document })
+    }
+
+    case 'assistant/memory-restore': {
+      if (surface.memoryRestore === undefined) {
+        return fail('assistant_unavailable', 'Assistant memory is not enabled on this host')
+      }
+      if (!isRecord(params) || (params.scope !== 'global' && params.scope !== 'project')) {
+        return fail('invalid_params', 'scope must be "global" or "project"')
+      }
+      if (params.expectedHash !== undefined && typeof params.expectedHash !== 'string') {
+        return fail('invalid_params', 'expectedHash must be a string')
+      }
+      const res = await surface.memoryRestore(
+        params.scope,
+        typeof params.workspaceId === 'string' ? params.workspaceId : undefined,
+        typeof params.expectedHash === 'string' ? params.expectedHash : undefined,
+      )
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: {
+            code: res.error,
+            message: res.message,
+            details: res.current === undefined ? {} : { current: res.current },
+          },
+        }
+      }
+      notifyChanged(surface)
+      return ok({ document: res.document })
     }
 
     default:

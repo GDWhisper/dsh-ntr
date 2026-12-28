@@ -69,6 +69,8 @@ export interface StoredAssistantNativeHistory {
   llmMessages: StoredNativeLlmMessage[]
   /** UI-facing transcript shown in `AssistantChat` across host restarts. */
   uiMessages: AssistantChatMessage[]
+  /** SHA-256 hash of the memory bundle last injected into `llmMessages`. */
+  injectedMemoryHash?: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -314,6 +316,7 @@ export class AssistantNativeHistoryStore {
     return {
       llmMessages: pruneNativeLlmMessages(llmMessages),
       uiMessages: uiMessages.slice(-ASSISTANT_MESSAGES_MAX),
+      ...(typeof parsed.injectedMemoryHash === 'string' ? { injectedMemoryHash: parsed.injectedMemoryHash } : {}),
     }
   }
 
@@ -324,6 +327,7 @@ export class AssistantNativeHistoryStore {
       version: ASSISTANT_NATIVE_HISTORY_VERSION,
       llmMessages,
       uiMessages,
+      ...(history.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: history.injectedMemoryHash }),
     })
   }
 

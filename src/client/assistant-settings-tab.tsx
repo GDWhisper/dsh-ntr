@@ -3,6 +3,7 @@
  */
 import { useEffect, useId, useState } from 'react'
 import { AssistantLogo } from './assistant-logo.tsx'
+import { AssistantMemorySettings } from './assistant-memory-settings.tsx'
 import { AssistantNativeFallbackFields, AssistantNativeModelFields } from './assistant-native-fields.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore, UiState } from './store.ts'
@@ -526,6 +527,15 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           </select>
         </div>
       </div>
+
+      <AssistantMemorySettings
+        acp={acp}
+        ui={ui}
+        settings={settings}
+        workspaces={workspaces}
+        saving={saving}
+        patch={patch}
+      />
     </section>
   )
 }

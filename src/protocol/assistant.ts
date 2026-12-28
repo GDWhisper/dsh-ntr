@@ -8,6 +8,13 @@
  */
 
 import type { AssistantSendApprovalView } from './assistant-send.ts'
+import {
+  applyAssistantMemorySettingsPatch,
+  normalizeAssistantMemorySettings,
+  validateAssistantMemorySettingsPatch,
+  type AssistantMemorySettings,
+  type AssistantMemorySettingsPatch,
+} from './assistant-memory.ts'
 import type { PendingElicitationView } from './elicitation.ts'
 import type { PermissionAskKind, PermissionOptionView, PermissionQuestionView } from './events.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
@@ -90,6 +97,8 @@ export interface AssistantSettings {
   defaultDispatchNativeModel?: AssistantModelRef
   /** Optional reasoning effort selected for newly dispatched native tasks. */
   defaultDispatchNativeEffort?: string
+  /** Optional durable long-term memory preferences (defaults apply when omitted). */
+  memory?: AssistantMemorySettings
 }
 
 export type AssistantSettingsPatch = {
@@ -109,6 +118,7 @@ export type AssistantSettingsPatch = {
   defaultDispatchPreset?: string | null
   defaultDispatchNativeModel?: AssistantModelRef | null
   defaultDispatchNativeEffort?: string | null
+  memory?: AssistantMemorySettingsPatch | null
 }
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
@@ -587,6 +597,10 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (defaultDispatchNativeEffort !== undefined && defaultDispatchNativeModel !== undefined) {
     out.defaultDispatchNativeEffort = defaultDispatchNativeEffort
   }
+  const memory = normalizeAssistantMemorySettings(raw.memory)
+  if (memory !== undefined) {
+    out.memory = memory
+  }
   return out
 }
 
@@ -709,6 +723,15 @@ export function applyAssistantSettingsPatch(
     patch.defaultDispatchNativeModel,
     patch.defaultDispatchNativeEffort,
   )
+  if (patch.memory !== undefined) {
+    if (patch.memory === null) {
+      delete next.memory
+    } else {
+      const mergedMemory = applyAssistantMemorySettingsPatch(next.memory, patch.memory)
+      if (mergedMemory === undefined) delete next.memory
+      else next.memory = mergedMemory
+    }
+  }
   return next
 }
 
@@ -815,6 +838,13 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     }
     return 'logoStyle must be "animated", "minimal", or null'
   }
+  const checkMemory = (): string | undefined => {
+    if (raw.memory === undefined) return undefined
+    const parsed = validateAssistantMemorySettingsPatch(raw.memory)
+    if (!parsed.ok) return parsed.message
+    patch.memory = parsed.patch
+    return undefined
+  }
   const err =
     checkBool('sidebarPanelEnabled')
     ?? checkBool('floatingOrbEnabled')
@@ -832,6 +862,7 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     ?? checkOptStr('defaultDispatchPreset')
     ?? checkModelRef('defaultDispatchNativeModel')
     ?? checkOptStr('defaultDispatchNativeEffort')
+    ?? checkMemory()
   if (err !== undefined) return { ok: false, message: err }
   return { ok: true, patch }
 }
