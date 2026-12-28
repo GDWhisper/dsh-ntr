@@ -10,6 +10,7 @@ import {
   ArchiveReleaseTracker,
   archiveActivityFrames,
   parseArchivedSessionIds,
+  sessionStopIdsOf,
 } from '../src/archive-release.ts'
 import type { ArchiveReleaseVerdict } from '../src/archive-release.ts'
 
@@ -36,6 +37,24 @@ describe('parseArchivedSessionIds', () => {
     expect(parseArchivedSessionIds({ ...workspaceWrite(['s1']) as object, value: { archivedSessionIds: [1] } })).toBeUndefined()
     expect(parseArchivedSessionIds({ ...workspaceWrite(['s1']) as object, value: null })).toBeUndefined()
     expect(parseArchivedSessionIds(undefined)).toBeUndefined()
+  })
+})
+
+describe('sessionStopIdsOf', () => {
+  it('reads the 0.4.0 sessionIds array and deduplicates valid non-empty strings', () => {
+    expect(sessionStopIdsOf({ sessionIds: ['a', 'b'] })).toEqual(['a', 'b'])
+    expect(sessionStopIdsOf({ sessionIds: ['a', '', 'a', 7, null, 'b'] })).toEqual(['a', 'b'])
+    expect(sessionStopIdsOf({ sessionIds: ['b'], sessionId: 'a' })).toEqual(['b'])
+    expect(sessionStopIdsOf({ sessionIds: [], sessionId: 'a' })).toEqual([])
+  })
+
+  it('falls back to the legacy sessionId and rejects malformed requests', () => {
+    expect(sessionStopIdsOf({ sessionId: 'a' })).toEqual(['a'])
+    expect(sessionStopIdsOf({ sessionIds: 'not-an-array', sessionId: 'a' })).toEqual(['a'])
+    expect(sessionStopIdsOf({ sessionIds: [1, null] })).toEqual([])
+    for (const bad of [undefined, null, 'a', 1, {}, { sessionId: '' }, { sessionId: 3 }]) {
+      expect(sessionStopIdsOf(bad)).toEqual([])
+    }
   })
 })
 

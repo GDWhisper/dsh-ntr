@@ -71,6 +71,9 @@ export interface CommandUiContribution {
 
 /** Structural subset of the live host `commandUi` service (read purely from memory). */
 export interface CommandUiLike {
+  /** DSH 0.4.0+: contributions live directly on the service instance. */
+  readonly contributions?: ReadonlyMap<string, CommandUiContribution>
+  /** Older hosts (0.3.0): contributions live under `live`. */
   readonly live?: {
     readonly contributions?: ReadonlyMap<string, CommandUiContribution>
   }
@@ -113,6 +116,7 @@ export interface SlashSource {
   candidates?: (session: SlashSession, req: SlashCandidateRequest) => Promise<readonly SlashCandidate[]>
   matchEnter?: (session: SlashSession, line: string, signal: AbortSignal, envelope: { attachments: number }) => Promise<unknown>
   matchSpace?: (session: SlashSession, token: string) => unknown
+  matchClaim?: (session: SlashSession, token: string, signal: AbortSignal) => Promise<unknown>
   onPick?: (pick: SlashPick) => unknown
   warm?: (session: SlashSession) => void
   lexicon?: (session: SlashSession) => readonly string[] | undefined
@@ -144,7 +148,7 @@ export interface SlashIsolationOptions {
   /** Kick a fresh `session/chat-list` read (fire and forget). */
   refresh(sessionId: string): void
   /**
-   * Live host `commandUi` service (`live.contributions` + optional `t`),
+   * Live host `commandUi` service (`contributions`, or `live.contributions` on older hosts, plus optional `t`),
    * read strictly in memory so composer-local actions (`file`) stay reachable
    * from the `+` menu without querying the host command catalog RPC.
    */
@@ -358,8 +362,11 @@ function preservedActionCandidates(
   query: string,
   addSection: string | undefined,
 ): SlashCandidate[] {
-  const contributions = commandUi?.live?.contributions
-  if (contributions === undefined || typeof contributions.get !== 'function') return []
+  const direct = commandUi?.contributions
+  const contributions = direct != null && typeof direct.get === 'function'
+    ? direct
+    : commandUi?.live?.contributions
+  if (contributions == null || typeof contributions.get !== 'function') return []
   const q = query.trim().toLowerCase()
   const rows: SlashCandidate[] = []
   for (const name of PRESERVED_ACTION_NAMES) {
@@ -497,6 +504,7 @@ export function createSlashIsolation(options: SlashIsolationOptions): SlashIsola
       candidates: source.candidates,
       matchEnter: source.matchEnter,
       matchSpace: source.matchSpace,
+      matchClaim: source.matchClaim,
       onPick: source.onPick,
       warm: source.warm,
       lexicon: source.lexicon,
@@ -612,6 +620,16 @@ export function createSlashIsolation(options: SlashIsolationOptions): SlashIsola
       source.matchSpace = matchSpace
       patched.push({ key: 'matchSpace', wrapper: matchSpace })
     }
+    // Restored command chips resolve through matchClaim rather than matchEnter:
+    // in ACP mode they must stay literal draft text, never a host CommandClaim.
+    if (typeof originals.matchClaim === 'function') {
+      const matchClaim: NonNullable<SlashSource['matchClaim']> = async (session, token, signal) => {
+        if (await settledVerdict(session) === true) return undefined
+        return originals.matchClaim!.call(source, session, token, signal)
+      }
+      source.matchClaim = matchClaim
+      patched.push({ key: 'matchClaim', wrapper: matchClaim })
+    }
 
     // A pick inserts text into the draft; it never executes anything. The user
     // still presses Enter, and Enter is not ours to consume — the same line
@@ -679,10 +697,10 @@ export function createSlashIsolation(options: SlashIsolationOptions): SlashIsola
         // would resurrect code nobody is running.
         if (slots[key] !== wrapper) continue
         const original = originals[key]
-        if (original !== undefined) {
-          slots[key] = original
-        } else if (hadOwn.get(key) === false) {
+        if (hadOwn.get(key) === false) {
           delete slots[key]
+        } else if (original !== undefined) {
+          slots[key] = original
         } else {
           slots[key] = undefined
         }

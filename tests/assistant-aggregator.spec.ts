@@ -164,6 +164,56 @@ describe('AssistantAggregator', () => {
     expect(snap.items.find(i => i.sessionId === 'dsh-dual')?.statusDetail).toBe('newer')
   })
 
+  it('resolves 0.4.0 environment main directories alongside legacy ws.path without losing bySession on a broken entry', async () => {
+    const environments = {
+      dirs: { 'env-main': 'M:/work/main/' } as Record<string, string>,
+      mainDirectory(id: string): string {
+        if (!(id in this.dirs)) throw new Error(`unknown environment ${id}`)
+        return this.dirs[id]!
+      },
+    }
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'unconfigured' }),
+      listAcpSessions: () => [
+        { sessionId: 'acp-1', dshSessionId: 'dsh-acp-1', cwd: 'M:\\work\\main', running: false, closed: false, title: 'ACP Main' },
+      ],
+      listLiveNativeSessions: () => [
+        { id: 'native-owned', header: { id: 'native-owned', cwd: 'M:/elsewhere' } },
+        { id: 'native-broken-env', header: { id: 'native-broken-env' } },
+        { id: 'native-legacy', header: { id: 'native-legacy', cwd: 'M:/work/legacy' } },
+      ],
+      getWorkspaceRegistry: () => ({
+        archivedSessionIds: [],
+        environments,
+        list: () => [
+          { id: 'ws-main', defaultEnvironmentId: 'env-main', title: 'Main WS', sessionIds: ['native-owned'] },
+          { id: 'ws-broken', defaultEnvironmentId: 'env-missing', title: 'Broken WS', sessionIds: ['native-broken-env'] },
+          { id: 'ws-legacy', path: 'M:/work/legacy', title: 'Legacy WS', sessionIds: [] },
+        ],
+      }),
+      now: () => clock,
+    })
+
+    const snap = await agg.buildSnapshot()
+    expect(snap.items.find(i => i.sessionId === 'dsh-acp-1')).toMatchObject({
+      workspaceId: 'ws-main',
+      workspaceTitle: 'Main WS',
+    })
+    expect(snap.items.find(i => i.sessionId === 'native-owned')).toMatchObject({
+      workspaceId: 'ws-main',
+      workspaceTitle: 'Main WS',
+    })
+    expect(snap.items.find(i => i.sessionId === 'native-broken-env')).toMatchObject({
+      workspaceId: 'ws-broken',
+      workspaceTitle: 'Broken WS',
+    })
+    expect(snap.items.find(i => i.sessionId === 'native-legacy')).toMatchObject({
+      workspaceId: 'ws-legacy',
+      workspaceTitle: 'Legacy WS',
+    })
+  })
+
   it('degrades cleanly when optional host services are absent or throw', async () => {
     const agg = new AssistantAggregator({
       stateStore: store,

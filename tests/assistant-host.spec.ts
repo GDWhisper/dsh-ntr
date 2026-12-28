@@ -473,4 +473,47 @@ describe('assistant host integration', () => {
       host.dispose()
     }
   })
+
+  it('exposes workspace options resolved from 0.4.0 environments and drops unresolvable ones', async () => {
+    vi.useRealTimers()
+    const hub = new EventHub()
+    const environments = {
+      mainDirectory: (id: string) => {
+        if (id !== 'env-a') throw new Error(`unknown env ${id}`)
+        return '/repo/a'
+      },
+    }
+    const ctx = {
+      get: (key: string) => {
+        if (key === 'workspaceRegistry') {
+          return {
+            archivedSessionIds: [],
+            environments,
+            list: () => [
+              { id: 'ws-a', defaultEnvironmentId: 'env-a', title: 'Repo A', sessionIds: [] },
+              { id: 'ws-missing', defaultEnvironmentId: 'env-gone', title: 'Gone', sessionIds: [] },
+            ],
+          }
+        }
+        return undefined
+      },
+      on: () => () => {},
+    } as unknown as Context
+    const manager = {
+      defOf: () => undefined,
+      defaultAgent: () => 'a1',
+      autoDefaultAgent: () => ({ agentId: 'a1', source: 'first' }),
+      sessions: () => [],
+      pendingPermissionViews: () => [],
+      pendingElicitationViews: () => [],
+    } as unknown as BridgeManager
+
+    const host = createAssistantHost({ ctx, hub, manager, isHiddenByOthers: () => false })
+    try {
+      const snap = await host.rpcSurface.snapshot()
+      expect(snap.workspaces).toEqual([{ id: 'ws-a', title: 'Repo A', path: '/repo/a' }])
+    } finally {
+      host.dispose()
+    }
+  })
 })

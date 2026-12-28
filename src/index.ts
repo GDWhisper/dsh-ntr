@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import { ACP_PRESET_ID, AcpAdvisorBindingStore, AcpAdvisorService, AcpAdvisorToolRegistration, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, NtrLlmService, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
 import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
-import { ArchiveReleaseTracker, archiveActivityFrames } from './archive-release.ts'
+import { ArchiveReleaseTracker, archiveActivityFrames, sessionStopIdsOf } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
 import { AcpSaveGate } from './save-gate.ts'
 import { installHmrReconcileGuard } from './hmr-guard.ts'
@@ -222,9 +222,9 @@ export function apply(ctx: Context, config?: unknown): void {
     // "Stop and archive": the archive write is already durable, so the turn is
     // cancelled without waiting for the agent to acknowledge it.
     listen('workspace/session-stop', (...args: unknown[]) => {
-      const request = args[0] as { sessionId?: unknown } | undefined
-      if (typeof request?.sessionId !== 'string') return
-      try { manager.cancelArchivedSession(request.sessionId) } catch { /* never break the host's stop */ }
+      for (const sessionId of sessionStopIdsOf(args[0])) {
+        try { manager.cancelArchivedSession(sessionId) } catch { /* never break the host's stop */ }
+      }
     })
     // The archive set is a workspace-domain global write; anything else is not ours.
     listen('domain/changed', (...args: unknown[]) => {

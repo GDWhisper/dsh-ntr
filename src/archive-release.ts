@@ -58,6 +58,21 @@ export function parseArchivedSessionIds(change: unknown): string[] | undefined {
 }
 
 /**
+ * The session ids one `workspace/session-stop` request asks to stop: `{ sessionIds }`
+ * on DSH 0.4.0+ (one archived id, or a whole permanent-deletion set), `{ sessionId }`
+ * on older hosts. Non-empty string entries are deduplicated; anything else is ignored.
+ */
+export function sessionStopIdsOf(request: unknown): string[] {
+  if (typeof request !== 'object' || request === null) return []
+  const record = request as Record<string, unknown>
+  if (Array.isArray(record.sessionIds)) {
+    return [...new Set(record.sessionIds.filter((id): id is string => typeof id === 'string' && id !== ''))]
+  }
+  if (typeof record.sessionId === 'string' && record.sessionId !== '') return [record.sessionId]
+  return []
+}
+
+/**
  * The activity array to publish for the host's archive-admission waterfall.
  * The plugin reports the host's own `turn` family, so the confirmation dialog
  * uses its existing wording; a `turn` another provider already reported is not

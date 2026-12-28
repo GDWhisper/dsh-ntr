@@ -72,7 +72,10 @@ export interface NativeSessionRecordLike {
 /** Narrow structural view of a `Workspace` from `ctx.workspaceRegistry.list()`. */
 export interface NativeWorkspaceLike {
   id: string
-  path: string
+  /** Legacy main directory, removed from the entity on DSH 0.4.0. */
+  path?: string
+  /** Default environment whose main directory replaces `path` on DSH 0.4.0. */
+  defaultEnvironmentId?: string
   title: string
   sessionIds?: readonly string[]
 }
@@ -87,6 +90,9 @@ export interface NativeSessionQueryLike {
 export interface NativeWorkspaceRegistryLike {
   list?: () => readonly NativeWorkspaceLike[]
   archivedSessionIds?: readonly string[]
+  environments?: {
+    mainDirectory?(id: string): string | undefined
+  }
 }
 
 export interface AssistantAggregatorDeps {
@@ -139,12 +145,37 @@ function extractTitleFromSnapshotResult(result: unknown): { sessionId: string; t
 }
 
 /**
+ * Main directory of one host workspace: `environments.mainDirectory` of its default
+ * environment on 0.4.0+, legacy `ws.path` on older hosts. Never throws per entry.
+ */
+export function workspaceMainDirectory(
+  registry: NativeWorkspaceRegistryLike | undefined,
+  ws: NativeWorkspaceLike,
+): string | undefined {
+  if (ws === null || typeof ws !== 'object') return undefined
+  try {
+    const environments = registry?.environments
+    const envId = ws.defaultEnvironmentId
+    if (environments !== null && typeof environments === 'object' && typeof environments.mainDirectory === 'function'
+      && typeof envId === 'string' && envId !== '') {
+      const path = environments.mainDirectory(envId)
+      if (typeof path === 'string' && path !== '') return path
+    }
+  } catch { /* unknown environment: fall back to legacy path */ }
+  try {
+    return typeof ws.path === 'string' && ws.path !== '' ? ws.path : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Match `AGENTS/paths.md` style rules: judge by path head only; fold separators
  * and ASCII case only for win32 drive/UNC paths while keeping POSIX byte-exact
  * and preserving the `'/'` root form.
  */
-function normalizePathKey(p: string): string | undefined {
-  if (p === '') return undefined
+function normalizePathKey(p: unknown): string | undefined {
+  if (typeof p !== 'string' || p === '') return undefined
   if (WIN32_HEAD.test(p)) {
     const folded = p.replace(/\\/g, '/').toLowerCase()
     const trimmed = folded.replace(/\/+$/, '')
@@ -289,9 +320,13 @@ export class AssistantAggregator {
       if (registry === undefined) return { bySession, byPath, archived }
       for (const id of registry.archivedSessionIds ?? []) archived.add(id)
       for (const ws of registry.list?.() ?? []) {
-        const key = normalizePathKey(ws.path)
-        if (key !== undefined) byPath.set(key, ws)
-        for (const sid of ws.sessionIds ?? []) bySession.set(sid, ws)
+        try {
+          for (const sid of ws?.sessionIds ?? []) {
+            if (typeof sid === 'string' && sid !== '') bySession.set(sid, ws)
+          }
+          const key = normalizePathKey(workspaceMainDirectory(registry, ws))
+          if (key !== undefined) byPath.set(key, ws)
+        } catch { /* one broken workspace entry must not clear the whole lookup */ }
       }
     } catch { /* optional host service failure must not break snapshot */ }
     return { bySession, byPath, archived }

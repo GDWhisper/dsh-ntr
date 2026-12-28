@@ -85,6 +85,33 @@ describe('host plugin contract', () => {
     ]))
   })
 
+  it('cancels every listed session on both session-stop payload shapes and survives a failing one', () => {
+    const spy = vi.spyOn(BridgeManager.prototype, 'cancelArchivedSession')
+    try {
+      spy.mockReset()
+      spy.mockImplementationOnce(() => { throw new Error('stop boom') }).mockImplementation(() => {})
+      const ctx = fakeCtx()
+      apply(ctx as never, { agents: [{ id: 'a', command: 'x' }] })
+      const listener = ctx.listeners['workspace/session-stop']?.[0]
+      expect(listener).toBeDefined()
+
+      expect(() => listener!({ sessionIds: ['dsh-1', 'dsh-2'] })).not.toThrow()
+      expect(spy.mock.calls.map(call => call[0])).toEqual(['dsh-1', 'dsh-2'])
+
+      spy.mockClear()
+      expect(() => listener!({ sessionId: 'legacy-1' })).not.toThrow()
+      expect(spy.mock.calls.map(call => call[0])).toEqual(['legacy-1'])
+
+      spy.mockClear()
+      listener!(undefined)
+      listener!({ sessionIds: [] })
+      listener!({ sessionId: 42 })
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('answers archive admission with the next result when the plugin has no work', async () => {
     const ctx = fakeCtx()
     apply(ctx as never, { agents: [{ id: 'a', command: 'x' }] })

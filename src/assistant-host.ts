@@ -10,6 +10,7 @@ import type { BridgeManager } from './bridge.ts'
 import { localChildRegistry } from './bridge.ts'
 import {
   AssistantAggregator,
+  workspaceMainDirectory,
   type AggregatedAcpAskInput,
   type AggregatedAcpSessionInput,
   type NativeSessionHeaderLike,
@@ -312,7 +313,14 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const readWorkspaces = (): AssistantWorkspaceOption[] => {
     try {
       const registry = readWorkspaceRegistry()
-      return (registry?.list?.() ?? []).map(ws => ({ id: ws.id, title: ws.title, path: ws.path }))
+      const options: AssistantWorkspaceOption[] = []
+      for (const ws of registry?.list?.() ?? []) {
+        try {
+          const path = workspaceMainDirectory(registry, ws)
+          if (path !== undefined) options.push({ id: ws.id, title: ws.title, path })
+        } catch { /* one broken entry must not clear the workspace options */ }
+      }
+      return options
     } catch {
       return []
     }

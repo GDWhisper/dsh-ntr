@@ -265,6 +265,7 @@ describe('createSlashIsolation', () => {
 
     expect(bare.matchEnter).toBeUndefined()
     expect(bare.matchSpace).toBeUndefined()
+    expect(bare.matchClaim).toBeUndefined()
     expect(bare.warm).toBeUndefined()
   })
 
@@ -748,5 +749,57 @@ describe('createSlashIsolation skills', () => {
       ])
       h.isolation.dispose()
     }
+  })
+
+  it('preserves /file from the 0.4.0 top-level commandUi.contributions Map and falls back from a non-Map one', async () => {
+    const fileContribution: CommandUiContribution = {
+      name: 'file',
+      label: () => 'File',
+      available: () => true,
+      ui: { kind: 'action' },
+    }
+    const topLevel: CommandUiLike = { contributions: new Map([['file', fileContribution]]) }
+    const { source: s1, isolation: i1 } = harness({ commandUi: () => topLevel })
+    i1.sync()
+    const rows1 = await s1.candidates!(ACP, { query: '' })
+    expect(rows1.some(r => r.name === 'file' && r.label === 'File')).toBe(true)
+    expect(s1.onPick!({ candidate: rows1[0], session: ACP })).toBe('handled')
+    i1.dispose()
+
+    const fallbackUi: CommandUiLike = {
+      contributions: {} as never,
+      live: { contributions: new Map([['file', fileContribution]]) },
+    }
+    const { source: s2, isolation: i2 } = harness({ commandUi: () => fallbackUi })
+    i2.sync()
+    const rows2 = await s2.candidates!(ACP, { query: '' })
+    expect(rows2.some(r => r.name === 'file' && r.label === 'File')).toBe(true)
+    i2.dispose()
+  })
+
+  it('silences matchClaim for ACP sessions, passes it through for ordinary ones, and restores it on dispose', async () => {
+    const hostClaim = { token: '/goal', submit: vi.fn() }
+    const matchClaim = vi.fn(async (_session: { sessionId: string }, _token: string, _signal: AbortSignal) => hostClaim)
+    const source: HostSource = { ...hostSource(), matchClaim }
+    const { isolation } = harness({}, source)
+    isolation.sync()
+    expect(source.matchClaim).not.toBe(matchClaim)
+
+    const signal = new AbortController().signal
+    expect(await source.matchClaim!(ACP, '/goal', signal)).toBeUndefined()
+    expect(matchClaim).not.toHaveBeenCalled()
+
+    const receiverChecks: unknown[] = []
+    matchClaim.mockImplementation(function (this: unknown, _session, _token, _signal) {
+      receiverChecks.push(this)
+      return Promise.resolve(hostClaim)
+    })
+    expect(await source.matchClaim!(ORDINARY, '/goal', signal)).toBe(hostClaim)
+    expect(matchClaim).toHaveBeenCalledWith(ORDINARY, '/goal', signal)
+    expect(receiverChecks).toEqual([source])
+
+    isolation.dispose()
+    expect(source.matchClaim).toBe(matchClaim)
+    expect(await source.matchClaim!(ACP, '/goal', signal)).toBe(hostClaim)
   })
 })
