@@ -19,18 +19,24 @@ import { deleteAgySessionViaClean } from './agy-session-clean.ts'
 import { deleteCodeBuddySessionOnDisk, listCodeBuddySessionsOnDisk } from './codebuddy-session-disk.ts'
 import type { EventHub } from '../impl.ts'
 import {
+  SESSION_ADMIN_BATCH_DELETE_MAX,
   SESSION_ADMIN_CWDS_MAX,
   SESSION_ADMIN_ID_MAX,
   type AcpAgentDef,
+  type AgentSessionArchiveDshResult,
   type AgentSessionCapsResult,
+  type AgentSessionDeleteBatchFailure,
+  type AgentSessionDeleteBatchResult,
   type AgentSessionDeleteResult,
   type AgentSessionListResult,
   type NativeSessionItemView,
   type NativeSessionListPage,
   type NativeSessionOwnerView,
+  type NativeSessionRow,
 } from '../protocol.ts'
 import type { AgentBridge } from './agent-bridge.ts'
 import { describeError } from './errors.ts'
+import { collectLinkedDshSessions, createAgySessionSizeEstimator } from './session-admin-helpers.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 import type { LiveSession } from './turn-stream.ts'
 import type { DshSessionExistence, DshSessionExistsProbe } from './types.ts'
@@ -257,6 +263,12 @@ export interface SessionAdminHost {
   canDeleteArchivedDsh(): boolean
   /** Delete the archived DSH conversations plus their archive and workspace membership. */
   deleteArchivedDsh(dshSessionIds: readonly string[]): Promise<DshArchivedDeleteReport>
+  /** Optional batch title resolver for linked DSH conversations (best-effort, never blocks). */
+  lookupDshSessionTitles?: (dshSessionIds: readonly string[]) => Promise<ReadonlyMap<string, string>>
+  /** Whether the host can archive unarchived DSH conversations directly. */
+  canArchiveDsh?: () => boolean
+  /** Archive the given DSH conversations in the host workspace registry. */
+  archiveDsh?: (dshSessionIds: readonly string[]) => Promise<{ archived: string[]; alreadyArchived: string[] }>
   knownCwds(agentId: string): string[]
   pruneOrphanRecords(agentId: string, acpSessionId: string, goneDshSessionIds: ReadonlySet<string>): number
   invalidateAdvisorBinding(agentId: string, acpSessionId: string): void
@@ -265,7 +277,7 @@ export interface SessionAdminHost {
 
 /** Local fallback seams; defaults run on real disk / official agy CLI. */
 export interface SessionAdminFallbacks {
-  listCodeBuddyDisk(def: AcpAgentDef, cwd: string): Promise<NativeSessionListPage>
+  listCodeBuddyDisk(def: AcpAgentDef, cwd?: string): Promise<NativeSessionListPage>
   deleteCodeBuddyDisk(def: AcpAgentDef, sessionId: string): Promise<void>
   deleteAgyClean(def: AcpAgentDef, sessionId: string): Promise<void>
 }
@@ -477,6 +489,8 @@ export class SessionAdminService {
       canList: nativeSessionCanList(def, bits),
       canDelete: nativeSessionCanDelete(def, bits),
       canDeleteArchivedDsh: this.host.canDeleteArchivedDsh(),
+      canArchiveDsh: this.host.canArchiveDsh?.() === true,
+      supportsAllDirectories: true,
       listSource: nativeSessionListSource(def, bits),
       deleteSource: nativeSessionDeleteSource(def, bits),
       ...(defaultCwd === undefined ? {} : { defaultCwd }),
@@ -485,16 +499,42 @@ export class SessionAdminService {
   }
 
   /** Attach the shared ownership verdicts to listed native rows. */
-  private async annotateItems(agentId: string, rows: readonly { sessionId: string; cwd: string; title?: string; updatedAt?: string; additionalDirectories?: string[] }[]): Promise<NativeSessionItemView[]> {
+  private async annotateItems(agentId: string, def: AcpAgentDef, rows: readonly NativeSessionRow[]): Promise<NativeSessionItemView[]> {
     const probe = this.host.beginDshSessionExistenceCheck()
     const refsBySession = this.collectRefs(agentId)
-    const items: NativeSessionItemView[] = []
+    const resolvedRows: Array<{ row: NativeSessionRow; resolved: NativeOwnerRef[]; ownership: NativeOwnership }> = []
+    const dshIdsForTitles = new Set<string>()
     for (const row of rows) {
       const resolved = await this.resolveRefs(refsBySession.get(row.sessionId) ?? [], probe)
       const ownership = describeNativeOwnership(resolved, this.host.advisorOwnership(agentId, row.sessionId))
+      for (const ref of resolved) {
+        if (ref.dshSessionId !== undefined && ref.dshSessionId !== '' && ref.hostSession !== 'absent') {
+          dshIdsForTitles.add(ref.dshSessionId)
+        }
+      }
+      resolvedRows.push({ row, resolved, ownership })
+    }
+    let titles: ReadonlyMap<string, string> | undefined
+    if (dshIdsForTitles.size > 0 && this.host.lookupDshSessionTitles !== undefined) {
+      try {
+        titles = await this.host.lookupDshSessionTitles([...dshIdsForTitles])
+      } catch { /* titles are presentation-only */ }
+    }
+    const items: NativeSessionItemView[] = []
+    const estimateAgySize = createAgySessionSizeEstimator(def)
+    for (const { row, resolved, ownership } of resolvedRows) {
+      const linked = collectLinkedDshSessions(resolved, titles)
+      const owner = ownership.owner === undefined
+        ? undefined
+        : {
+            ...ownership.owner,
+            ...(linked.length === 0 ? {} : { linkedDshSessions: linked }),
+          }
+      const sizeBytes = row.sizeBytes ?? estimateAgySize(row.sessionId)
       items.push({
         ...row,
-        ...(ownership.owner === undefined ? {} : { owner: ownership.owner }),
+        ...(sizeBytes === undefined ? {} : { sizeBytes }),
+        ...(owner === undefined ? {} : { owner }),
         deletable: ownership.deletable,
         ...(ownership.deleteBlockReason === undefined ? {} : { deleteBlockReason: ownership.deleteBlockReason }),
       })
@@ -503,11 +543,15 @@ export class SessionAdminService {
   }
 
   /** `agent/session-list`: probe-scoped ACP list (or CodeBuddy disk list) + ownership annotation. */
-  async list(agentId: string, input: { cwd?: string; cursor?: string }): Promise<AgentSessionListResult> {
+  async list(agentId: string, input: { cwd?: string; allDirectories?: boolean; cursor?: string }): Promise<AgentSessionListResult> {
     const def = this.requireAgent(agentId)
-    const fallbackCwd = def.cwd === undefined || def.cwd === '' ? this.normalizedCwds(agentId)[0] : def.cwd
-    const candidate = input.cwd === undefined || input.cwd === '' ? fallbackCwd : input.cwd
-    const cwd = resolveSessionAdminCwd(candidate, p => realpathSync(p))
+    const allDirectories = input.allDirectories === true
+    let cwd = ''
+    if (!allDirectories) {
+      const fallbackCwd = def.cwd === undefined || def.cwd === '' ? this.normalizedCwds(agentId)[0] : def.cwd
+      const candidate = input.cwd === undefined || input.cwd === '' ? fallbackCwd : input.cwd
+      cwd = resolveSessionAdminCwd(candidate, p => realpathSync(p))
+    }
     if (nativeSessionListSource(def, this.capabilityBits(agentId)) === 'acp') this.assertCapability(agentId, 'list')
     return this.withAgentLock(agentId, async () => {
       // Re-check INSIDE the lock: an agent delete may have been queued while
@@ -518,17 +562,20 @@ export class SessionAdminService {
       if (listSource === 'disk') {
         let page: NativeSessionListPage
         try {
-          page = await this.fallbacks.listCodeBuddyDisk(freshDef, cwd)
+          page = await this.fallbacks.listCodeBuddyDisk(freshDef, allDirectories ? undefined : cwd)
         } catch (error) {
           throw this.asWireError(error, 'session_list_failed', 'local session list')
         }
         return {
           agentId,
           cwd,
-          sessions: await this.annotateItems(agentId, page.sessions),
+          ...(allDirectories ? { allDirectories: true } : {}),
+          sessions: await this.annotateItems(agentId, freshDef, page.sessions),
           canList: true,
           canDelete,
           canDeleteArchivedDsh: this.host.canDeleteArchivedDsh(),
+          canArchiveDsh: this.host.canArchiveDsh?.() === true,
+          supportsAllDirectories: true,
           listSource,
           deleteSource: nativeSessionDeleteSource(freshDef, this.capabilityBits(agentId)),
         }
@@ -539,7 +586,7 @@ export class SessionAdminService {
       let liveCaps: { list: boolean; delete: boolean } | undefined
       try {
         page = await bridge.listAgentSessions({
-          cwd,
+          ...(allDirectories ? {} : { cwd }),
           ...(input.cursor === undefined || input.cursor === '' ? {} : { cursor: input.cursor }),
         })
         // THIS request's probe bridge is the authority (an A1 agent can have
@@ -554,15 +601,128 @@ export class SessionAdminService {
       return {
         agentId,
         cwd,
-        sessions: await this.annotateItems(agentId, page.sessions),
+        ...(allDirectories ? { allDirectories: true } : {}),
+        sessions: await this.annotateItems(agentId, freshDef, page.sessions),
         ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
         canList: nativeSessionCanList(freshDef, bits),
         canDelete: nativeSessionCanDelete(freshDef, bits),
         canDeleteArchivedDsh: this.host.canDeleteArchivedDsh(),
+        canArchiveDsh: this.host.canArchiveDsh?.() === true,
+        supportsAllDirectories: true,
         listSource,
         deleteSource: nativeSessionDeleteSource(freshDef, bits),
       }
     })
+  }
+
+  /** Execute ONE delete inside an already-acquired per-agent lock, optionally reusing an ACP probe bridge. */
+  private async deleteLockedOne(
+    agentId: string,
+    freshDef: AcpAgentDef,
+    deleteSource: 'acp' | 'cli' | 'disk',
+    sessionId: string,
+    options: { allowArchived?: boolean; deleteArchivedDsh?: boolean } | undefined,
+    sharedProbe?: () => AgentBridge,
+  ): Promise<AgentSessionDeleteResult> {
+    // Ownership is re-read INSIDE the lock: the list answer may be stale by
+    // the time the user confirms the delete.
+    const probe = this.host.beginDshSessionExistenceCheck()
+    const refs = await this.resolveRefs(this.collectRefs(agentId).get(sessionId) ?? [], probe)
+    const ownership = describeNativeOwnership(refs, this.host.advisorOwnership(agentId, sessionId))
+    const canDeleteArchived = options?.allowArchived === true && ownership.deleteBlockReason === 'owner_archived'
+    if (!ownership.deletable && !canDeleteArchived) throw this.ownershipError(sessionId, ownership)
+    // The archived DSH conversations are deleted FIRST so an unavailable
+    // write lock refuses the whole request before any agent-side data is
+    // gone. A native delete failure afterwards is reported with that fact.
+    let hostDeletedDsh: string[] = []
+    let archivedDshCleanupError: string | undefined
+    if (options?.deleteArchivedDsh === true && ownership.archivedDshSessionIds.length > 0) {
+      if (!this.host.canDeleteArchivedDsh()) {
+        throw new AcpError('session_delete_unsupported', 'acp: this host cannot delete archived DSH conversations')
+      }
+      const report = await this.host.deleteArchivedDsh(ownership.archivedDshSessionIds)
+      hostDeletedDsh = report.deleted
+      if (report.failed.length > 0) {
+        const failed = report.failed.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')
+        const outcome = report.deleted.length > 0
+          ? `acp: deleted ${report.deleted.length} archived DSH conversation(s), but could not delete: ${failed}`
+          : `acp: could not delete the archived DSH conversation(s): ${failed}`
+        const cleanup = report.cleanupFailures.length > 0
+          ? ` Host cleanup also failed: ${report.cleanupFailures.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')}.`
+          : ''
+        throw new AcpError('session_delete_failed', `${outcome}. The agent session was left untouched.${cleanup}`)
+      }
+      if (report.cleanupFailures.length > 0) {
+        archivedDshCleanupError = report.cleanupFailures.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')
+      }
+    }
+    const deleteLabel = deleteSource === 'cli'
+      ? 'agy conversations clean'
+      : deleteSource === 'disk' ? 'local session delete' : 'session/delete'
+    try {
+      if (deleteSource === 'acp') {
+        if (sharedProbe !== undefined) {
+          await sharedProbe().deleteAgentSession(sessionId)
+        } else {
+          const bridge = this.host.probeBridge(agentId)
+          try {
+            await bridge.deleteAgentSession(sessionId)
+          } finally {
+            this.host.releaseProbe(agentId)
+          }
+        }
+      } else if (deleteSource === 'cli') {
+        await this.fallbacks.deleteAgyClean(freshDef, sessionId)
+      } else {
+        await this.fallbacks.deleteCodeBuddyDisk(freshDef, sessionId)
+      }
+    } catch (error) {
+      const wrapped = this.asWireError(error, 'session_delete_failed', deleteLabel)
+      if (hostDeletedDsh.length === 0) throw wrapped
+      const cleanup = archivedDshCleanupError === undefined
+        ? ''
+        : ` Host cleanup also failed: ${archivedDshCleanupError}.`
+      throw new AcpError(
+        wrapped.code,
+        `${wrapped.message} — ${hostDeletedDsh.length} archived DSH conversation(s) were already deleted; refresh and retry to remove the agent session.${cleanup}`,
+      )
+    }
+    let cleanedOrphan = false
+    let unlinkedArchived = false
+    const failures: string[] = []
+    const pruneIds = [...ownership.goneDshSessionIds, ...ownership.archivedDshSessionIds]
+    if (pruneIds.length > 0) {
+      try {
+        this.host.pruneOrphanRecords(agentId, sessionId, new Set(pruneIds))
+        cleanedOrphan = ownership.goneDshSessionIds.length > 0
+        unlinkedArchived = ownership.archivedDshSessionIds.length > 0
+      } catch (error) {
+        failures.push(`orphan records: ${describeError(error)}`)
+      }
+    }
+    try {
+      this.host.invalidateAdvisorBinding(agentId, sessionId)
+    } catch (error) {
+      failures.push(`advisor binding: ${describeError(error)}`)
+    }
+    if (failures.length > 0) {
+      cleanedOrphan = false
+      unlinkedArchived = false
+      this.host.hub.broadcast({
+        type: 'agent/notice',
+        agentId,
+        level: 'error',
+        quiet: true,
+        text: `acp: deleted native session "${sessionId}" but local cleanup failed (${failures.join('; ')})`,
+      })
+    }
+    return {
+      deleted: true,
+      cleanedOrphan,
+      ...(unlinkedArchived ? { unlinkedArchived: true } : {}),
+      ...(hostDeletedDsh.length > 0 ? { deletedArchivedDsh: hostDeletedDsh } : {}),
+      ...(archivedDshCleanupError === undefined ? {} : { archivedDshCleanupError }),
+    }
   }
 
   /** `agent/session-delete`: capability + ownership checks, ACP wire or local fallback, orphan/archived cleanup. */
@@ -578,100 +738,140 @@ export class SessionAdminService {
       const freshDef = this.requireAgent(agentId)
       const deleteSource = nativeSessionDeleteSource(freshDef, this.capabilityBits(agentId))
       if (deleteSource === 'acp') this.assertCapability(agentId, 'delete')
-      // Ownership is re-read INSIDE the lock: the list answer may be stale by
-      // the time the user confirms the delete.
+      return this.deleteLockedOne(agentId, freshDef, deleteSource, sessionId, options)
+    })
+  }
+
+  /** `agent/session-delete-batch`: sequential per-item delete under one agent lock, reusing one ACP probe bridge. */
+  async deleteBatch(
+    agentId: string,
+    sessionIds: readonly string[],
+    options?: { allowArchived?: boolean; deleteArchivedDsh?: boolean },
+  ): Promise<AgentSessionDeleteBatchResult> {
+    if (!Array.isArray(sessionIds) || sessionIds.length === 0 || sessionIds.length > SESSION_ADMIN_BATCH_DELETE_MAX) {
+      throw new AcpError('bad_payload', `acp: sessionIds must contain 1..${String(SESSION_ADMIN_BATCH_DELETE_MAX)} entries`)
+    }
+    const unique: string[] = []
+    const seen = new Set<string>()
+    for (const id of sessionIds) {
+      if (typeof id !== 'string' || id === '' || id.length > SESSION_ADMIN_ID_MAX) {
+        throw new AcpError('bad_payload', 'acp: every sessionId must be a non-empty string within bounds')
+      }
+      if (!seen.has(id)) { seen.add(id); unique.push(id) }
+    }
+    const initialDef = this.requireAgent(agentId)
+    if (nativeSessionDeleteSource(initialDef, this.capabilityBits(agentId)) === 'acp') this.assertCapability(agentId, 'delete')
+    return this.withAgentLock(agentId, async () => {
+      const freshDef = this.requireAgent(agentId)
+      const deleteSource = nativeSessionDeleteSource(freshDef, this.capabilityBits(agentId))
+      if (deleteSource === 'acp') this.assertCapability(agentId, 'delete')
+      const deleted: string[] = []
+      const failed: AgentSessionDeleteBatchFailure[] = []
+      const cleanupErrors: string[] = []
+      let cleanedOrphans = 0
+      let unlinkedArchived = 0
+      let deletedArchivedDshCount = 0
+      let probe: AgentBridge | undefined
+      const acquireProbe = (): AgentBridge => {
+        probe ??= this.host.probeBridge(agentId)
+        return probe
+      }
+      try {
+        for (let index = 0; index < unique.length; index += 1) {
+          const sessionId = unique[index]!
+          // Stop touching a tombstoned agent mid-batch without discarding already-completed results.
+          if (this.host.defOf(agentId) === undefined || this.host.isAgentDeleted(agentId)) {
+            if (deleted.length === 0 && failed.length === 0) this.requireAgent(agentId)
+            const msg = `acp: agent "${agentId}" is no longer configured`
+            for (let rest = index; rest < unique.length; rest += 1) {
+              failed.push({ sessionId: unique[rest]!, code: 'unknown_agent', message: msg })
+            }
+            break
+          }
+          try {
+            const one = await this.deleteLockedOne(
+              agentId,
+              freshDef,
+              deleteSource,
+              sessionId,
+              options,
+              deleteSource === 'acp' ? acquireProbe : undefined,
+            )
+            deleted.push(sessionId)
+            if (one.cleanedOrphan) cleanedOrphans += 1
+            if (one.unlinkedArchived === true) unlinkedArchived += 1
+            deletedArchivedDshCount += one.deletedArchivedDsh?.length ?? 0
+            if (one.archivedDshCleanupError !== undefined) cleanupErrors.push(`${sessionId}: ${one.archivedDshCleanupError}`)
+          } catch (error) {
+            const acpErr = error instanceof AcpError
+              ? error
+              : new AcpError('session_delete_failed', describeError(error))
+            failed.push({ sessionId, code: acpErr.code, message: acpErr.message })
+          }
+        }
+      } finally {
+        if (probe !== undefined) this.host.releaseProbe(agentId)
+      }
+      return {
+        deleted,
+        failed,
+        cleanedOrphans,
+        unlinkedArchived,
+        deletedArchivedDshCount,
+        ...(cleanupErrors.length === 0 ? {} : { cleanupErrors }),
+      }
+    })
+  }
+
+  /** `agent/session-archive-dsh`: archive unarchived DSH conversations that currently block a parked native session. */
+  async archiveLinkedDsh(agentId: string, sessionId: string, requestedIds?: readonly string[]): Promise<AgentSessionArchiveDshResult> {
+    if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > SESSION_ADMIN_ID_MAX) {
+      throw new AcpError('bad_payload', 'acp: sessionId must be a non-empty string within bounds')
+    }
+    this.requireAgent(agentId)
+    if (this.host.canArchiveDsh?.() !== true || this.host.archiveDsh === undefined) {
+      throw new AcpError('unsupported', 'acp: this host cannot archive DSH conversations from Session management')
+    }
+    return this.withAgentLock(agentId, async () => {
+      this.requireAgent(agentId)
       const probe = this.host.beginDshSessionExistenceCheck()
       const refs = await this.resolveRefs(this.collectRefs(agentId).get(sessionId) ?? [], probe)
       const ownership = describeNativeOwnership(refs, this.host.advisorOwnership(agentId, sessionId))
-      const canDeleteArchived = options?.allowArchived === true && ownership.deleteBlockReason === 'owner_archived'
-      if (!ownership.deletable && !canDeleteArchived) throw this.ownershipError(sessionId, ownership)
-      // The archived DSH conversations are deleted FIRST so an unavailable
-      // write lock refuses the whole request before any agent-side data is
-      // gone. A native delete failure afterwards is reported with that fact.
-      let hostDeletedDsh: string[] = []
-      let archivedDshCleanupError: string | undefined
-      if (options?.deleteArchivedDsh === true && ownership.archivedDshSessionIds.length > 0) {
-        if (!this.host.canDeleteArchivedDsh()) {
-          throw new AcpError('session_delete_unsupported', 'acp: this host cannot delete archived DSH conversations')
-        }
-        const report = await this.host.deleteArchivedDsh(ownership.archivedDshSessionIds)
-        hostDeletedDsh = report.deleted
-        if (report.failed.length > 0) {
-          const failed = report.failed.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')
-          const outcome = report.deleted.length > 0
-            ? `acp: deleted ${report.deleted.length} archived DSH conversation(s), but could not delete: ${failed}`
-            : `acp: could not delete the archived DSH conversation(s): ${failed}`
-          const cleanup = report.cleanupFailures.length > 0
-            ? ` Host cleanup also failed: ${report.cleanupFailures.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')}.`
-            : ''
-          throw new AcpError('session_delete_failed', `${outcome}. The agent session was left untouched.${cleanup}`)
-        }
-        if (report.cleanupFailures.length > 0) {
-          archivedDshCleanupError = report.cleanupFailures.map(entry => `${entry.sessionId}: ${entry.message}`).join('; ')
-        }
+      if (ownership.detail === 'live' || ownership.detail === 'resident_advisor' || ownership.detail === 'advisor_binding') {
+        throw this.ownershipError(sessionId, ownership)
       }
-      const deleteLabel = deleteSource === 'cli'
-        ? 'agy conversations clean'
-        : deleteSource === 'disk' ? 'local session delete' : 'session/delete'
-      try {
-        if (deleteSource === 'acp') {
-          const bridge = this.host.probeBridge(agentId)
-          try {
-            await bridge.deleteAgentSession(sessionId)
-          } finally {
-            this.host.releaseProbe(agentId)
-          }
-        } else if (deleteSource === 'cli') {
-          await this.fallbacks.deleteAgyClean(freshDef, sessionId)
-        } else {
-          await this.fallbacks.deleteCodeBuddyDisk(freshDef, sessionId)
-        }
-      } catch (error) {
-        const wrapped = this.asWireError(error, 'session_delete_failed', deleteLabel)
-        if (hostDeletedDsh.length === 0) throw wrapped
-        const cleanup = archivedDshCleanupError === undefined
-          ? ''
-          : ` Host cleanup also failed: ${archivedDshCleanupError}.`
-        throw new AcpError(
-          wrapped.code,
-          `${wrapped.message} — ${hostDeletedDsh.length} archived DSH conversation(s) were already deleted; refresh and retry to remove the agent session.${cleanup}`,
-        )
+      const presentIds = new Set<string>()
+      const archivedIds = new Set<string>()
+      for (const ref of refs) {
+        if (ref.state !== 'parked' || ref.dshSessionId === undefined || ref.dshSessionId === '') continue
+        if (ref.hostSession === 'present') presentIds.add(ref.dshSessionId)
+        else if (ref.hostSession === 'archived') archivedIds.add(ref.dshSessionId)
       }
-      let cleanedOrphan = false
-      let unlinkedArchived = false
-      const failures: string[] = []
-      const pruneIds = [...ownership.goneDshSessionIds, ...ownership.archivedDshSessionIds]
-      if (pruneIds.length > 0) {
-        try {
-          this.host.pruneOrphanRecords(agentId, sessionId, new Set(pruneIds))
-          cleanedOrphan = ownership.goneDshSessionIds.length > 0
-          unlinkedArchived = ownership.archivedDshSessionIds.length > 0
-        } catch (error) {
-          failures.push(`orphan records: ${describeError(error)}`)
-        }
+      if (requestedIds !== undefined && requestedIds.length === 0) {
+        return { archived: [], alreadyArchived: [] }
+      }
+      const targetIds = requestedIds === undefined
+        ? [...presentIds]
+        : [...new Set(requestedIds)].filter(id => presentIds.has(id) || archivedIds.has(id))
+      const toArchive = targetIds.filter(id => presentIds.has(id))
+      const alreadyArchived = targetIds.filter(id => !presentIds.has(id) && archivedIds.has(id))
+      if (toArchive.length === 0) {
+        return { archived: [], alreadyArchived }
       }
       try {
-        this.host.invalidateAdvisorBinding(agentId, sessionId)
+        const result = await this.host.archiveDsh!(toArchive)
+        return {
+          archived: result.archived,
+          alreadyArchived: [...new Set([...alreadyArchived, ...result.alreadyArchived])],
+        }
       } catch (error) {
-        failures.push(`advisor binding: ${describeError(error)}`)
-      }
-      if (failures.length > 0) {
-        cleanedOrphan = false
-        unlinkedArchived = false
-        this.host.hub.broadcast({
-          type: 'agent/notice',
-          agentId,
-          level: 'error',
-          quiet: true,
-          text: `acp: deleted native session "${sessionId}" but local cleanup failed (${failures.join('; ')})`,
-        })
-      }
-      return {
-        deleted: true,
-        cleanedOrphan,
-        ...(unlinkedArchived ? { unlinkedArchived: true } : {}),
-        ...(hostDeletedDsh.length > 0 ? { deletedArchivedDsh: hostDeletedDsh } : {}),
-        ...(archivedDshCleanupError === undefined ? {} : { archivedDshCleanupError }),
+        if (error instanceof AcpError) throw error
+        const name = error instanceof Error ? error.name : ''
+        const message = describeError(error)
+        if (/ActiveSession/i.test(name) || /active/i.test(message)) {
+          throw new AcpError('session_in_use', `acp: cannot archive active DSH conversation: ${message}`)
+        }
+        throw new AcpError('session_archive_failed', `acp: failed to archive linked DSH conversation(s): ${message}`)
       }
     })
   }

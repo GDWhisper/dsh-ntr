@@ -84,13 +84,27 @@ export interface AgentSessionsUiState {
   supported?: boolean
   caps?: AgentSessionCapsResult
   cwd: string
+  /** True when the current list covers all directories instead of filtering to one `cwd`. */
+  allDirectories?: boolean
   items: NativeSessionItemView[]
   nextCursor?: string
   loaded: boolean
   loading: boolean
   loadingMore: boolean
+  /** True while `loadAll` is auto-paging remaining cursor pages. */
+  loadingAll?: boolean
   error?: string
   deletingSessionId?: string
+  /** Active or recently completed batch-delete progress snapshot. */
+  batchDelete?: {
+    total: number
+    completed: number
+    deleted: number
+    failed: number
+    stopping?: boolean
+  }
+  /** Session id whose linked DSH conversations are currently being archived. */
+  archivingSessionId?: string
   deleteError?: string
   notice?: string
 }

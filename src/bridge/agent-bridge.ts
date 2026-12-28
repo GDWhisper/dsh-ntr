@@ -982,7 +982,7 @@ export class AgentBridge {
   }
 
   /** List the agent's OWN saved sessions through the probe-safe wire path. */
-  listAgentSessions(input: { cwd: string; cursor?: string }): Promise<NativeSessionListPage> {
+  listAgentSessions(input: { cwd?: string; cursor?: string }): Promise<NativeSessionListPage> {
     return this.runSessionAdmin(() => runListAgentSessions(this, () => this.conn, input))
   }
 

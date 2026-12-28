@@ -23,6 +23,10 @@ export const SESSION_ADMIN_DIRS_MAX = 32
 export const SESSION_ADMIN_LIST_MAX = 500
 /** `agent/session-caps` candidate cwds cap. */
 export const SESSION_ADMIN_CWDS_MAX = 20
+/** Max sessions accepted in one `agent/session-delete-batch` request. */
+export const SESSION_ADMIN_BATCH_DELETE_MAX = 100
+/** Max preview snippet characters returned for one native session. */
+export const SESSION_ADMIN_PREVIEW_MAX = 200
 
 /** Which backend answers `agent/session-list` (`acp` wire call or local disk scan). */
 export type NativeSessionListSource = 'acp' | 'disk'
@@ -41,6 +45,10 @@ export interface AgentSessionCapsResult {
    * such a native session (session persistence deletion + archive cleanup).
    */
   canDeleteArchivedDsh?: boolean
+  /** Whether the host can archive unarchived DSH conversations directly from Session management. */
+  canArchiveDsh?: boolean
+  /** Whether `agent/session-list` supports omitting `cwd` to scan across all directories. */
+  supportsAllDirectories?: boolean
   /** Absent on an older host half (= `acp`). */
   listSource?: NativeSessionListSource
   /** Absent on an older host half (= `acp`). */
@@ -53,7 +61,16 @@ export interface AgentSessionCapsResult {
 export interface AgentSessionListPayload {
   agentId: string
   cwd?: string
+  /** When true, list sessions across all directories without filtering by `cwd` (disk / ACP optional-cwd backends). */
+  allDirectories?: boolean
   cursor?: string
+}
+
+/** One DSH conversation linked to a native agent session (for jump/archive triage). */
+export interface NativeSessionLinkedDshView {
+  dshSessionId: string
+  title?: string
+  state: 'live' | 'present' | 'archived' | 'absent' | 'unknown'
 }
 
 export interface NativeSessionOwnerView {
@@ -61,6 +78,8 @@ export interface NativeSessionOwnerView {
   state: 'live' | 'parked'
   /** Only for chat/child rows in the parked state. */
   hostSession?: 'present' | 'archived' | 'absent' | 'unknown'
+  /** Deduplicated linked DSH conversations (with optional host titles) for jumping or archiving. */
+  linkedDshSessions?: NativeSessionLinkedDshView[]
 }
 
 export interface NativeSessionItemView {
@@ -68,6 +87,10 @@ export interface NativeSessionItemView {
   cwd: string
   title?: string
   updatedAt?: string
+  /** Approximate local storage size in bytes (when readable on disk, e.g. CodeBuddy / agy). */
+  sizeBytes?: number
+  /** Short plain-text preview snippet (when cheaply readable on disk, e.g. first user message). */
+  preview?: string
   additionalDirectories?: string[]
   owner?: NativeSessionOwnerView
   /** Host-computed verdict; the browser never derives it. */
@@ -78,11 +101,15 @@ export interface NativeSessionItemView {
 export interface AgentSessionListResult {
   agentId: string
   cwd: string
+  /** True when the result was listed across all directories rather than filtered to one `cwd`. */
+  allDirectories?: boolean
   sessions: NativeSessionItemView[]
   nextCursor?: string
   canList: boolean
   canDelete: boolean
   canDeleteArchivedDsh?: boolean
+  canArchiveDsh?: boolean
+  supportsAllDirectories?: boolean
   listSource?: NativeSessionListSource
   deleteSource?: NativeSessionDeleteSource
 }
@@ -107,6 +134,41 @@ export interface AgentSessionDeleteResult {
   archivedDshCleanupError?: string
 }
 
+export interface AgentSessionDeleteBatchPayload {
+  agentId: string
+  sessionIds: string[]
+  /** Allow unlinking and deleting rows owned by archived DSH conversations. */
+  allowArchived?: boolean
+  /** With `allowArchived`, also delete those archived DSH conversations themselves. */
+  deleteArchivedDsh?: boolean
+}
+
+export interface AgentSessionDeleteBatchFailure {
+  sessionId: string
+  code: string
+  message: string
+}
+
+export interface AgentSessionDeleteBatchResult {
+  deleted: string[]
+  failed: AgentSessionDeleteBatchFailure[]
+  cleanedOrphans: number
+  unlinkedArchived: number
+  deletedArchivedDshCount: number
+  cleanupErrors?: string[]
+}
+
+export interface AgentSessionArchiveDshPayload {
+  agentId: string
+  sessionId: string
+  dshSessionIds?: string[]
+}
+
+export interface AgentSessionArchiveDshResult {
+  archived: string[]
+  alreadyArchived: string[]
+}
+
 /**
  * One sanitized row of an agent's `session/list` answer, before the host adds
  * ownership annotations. Shared with the sanitizer's tests.
@@ -116,6 +178,8 @@ export interface NativeSessionRow {
   cwd: string
   title?: string
   updatedAt?: string
+  sizeBytes?: number
+  preview?: string
   additionalDirectories?: string[]
 }
 

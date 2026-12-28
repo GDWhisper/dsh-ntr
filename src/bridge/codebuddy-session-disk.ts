@@ -89,10 +89,11 @@ async function readHeaderText(path: string): Promise<string> {
   }
 }
 
-function headerInfoOf(text: string): { cwd?: string; sessionId?: string; title?: string } {
+function headerInfoOf(text: string): { cwd?: string; sessionId?: string; title?: string; preview?: string } {
   let cwd: string | undefined
   let title: string | undefined
   let sessionId: string | undefined
+  let preview: string | undefined
   const lines = text.split(/\r?\n/)
   const limit = Math.min(lines.length, CODEBUDDY_HEADER_LINES_MAX)
   for (let index = 0; index < limit; index += 1) {
@@ -102,20 +103,27 @@ function headerInfoOf(text: string): { cwd?: string; sessionId?: string; title?:
     cwd ??= info.cwd
     title ??= info.title
     sessionId ??= info.sessionId
-    if (cwd !== undefined && title !== undefined && sessionId !== undefined) break
+    preview ??= info.preview
+    if (cwd !== undefined && title !== undefined && sessionId !== undefined && preview !== undefined) break
   }
-  return { ...(cwd === undefined ? {} : { cwd }), ...(sessionId === undefined ? {} : { sessionId }), ...(title === undefined ? {} : { title }) }
+  return {
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(title === undefined ? {} : { title }),
+    ...(preview === undefined ? {} : { preview }),
+  }
 }
 
 /**
- * List native sessions from CodeBuddy's `projects/` tree filtered by `cwd`.
+ * List native sessions from CodeBuddy's `projects/` tree, filtered by `cwd`
+ * or across every directory when `queryCwd` is omitted.
  * Newest transcripts first, bounded per query, read-only and fail-open on
  * unreadable individual directories or rows. No pagination cursor: up to
  * `SESSION_ADMIN_LIST_MAX` rows per call.
  */
 export async function listCodeBuddySessionsOnDisk(
   def: AcpAgentDef,
-  queryCwd: string,
+  queryCwd?: string,
   env?: NodeJS.ProcessEnv,
 ): Promise<NativeSessionListPage> {
   const { projectsDir } = codeBuddyDiskPaths(def, env)
@@ -132,7 +140,7 @@ export async function listCodeBuddySessionsOnDisk(
     .sort((a, b) => a.localeCompare(b))
     .slice(0, CODEBUDDY_DISK_PROJECTS_MAX)
 
-  const candidates: Array<{ sessionId: string; path: string; mtimeMs: number }> = []
+  const candidates: Array<{ sessionId: string; path: string; mtimeMs: number; sizeBytes: number }> = []
   for (const name of projectNames) {
     if (candidates.length >= CODEBUDDY_DISK_SCAN_CANDIDATES_MAX) break
     const dir = join(projectsDir, name)
@@ -150,7 +158,7 @@ export async function listCodeBuddySessionsOnDisk(
       const full = join(dir, file.name)
       const st = await lstatIfPresent(full).catch(() => undefined)
       if (st === undefined || !st.isFile() || st.isSymbolicLink()) continue
-      candidates.push({ sessionId, path: full, mtimeMs: st.mtimeMs })
+      candidates.push({ sessionId, path: full, mtimeMs: st.mtimeMs, sizeBytes: st.size })
     }
   }
   candidates.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.sessionId.localeCompare(b.sessionId))
@@ -164,12 +172,14 @@ export async function listCodeBuddySessionsOnDisk(
     const info = headerInfoOf(text)
     if (info.cwd === undefined) continue
     if (info.sessionId !== undefined && info.sessionId !== candidate.sessionId) continue
-    if (!sameCwdForList(info.cwd, queryCwd)) continue
+    if (queryCwd !== undefined && queryCwd !== '' && !sameCwdForList(info.cwd, queryCwd)) continue
     sessions.push({
       sessionId: candidate.sessionId,
       cwd: info.cwd,
       ...(info.title === undefined ? {} : { title: info.title }),
       updatedAt: new Date(candidate.mtimeMs).toISOString(),
+      sizeBytes: candidate.sizeBytes,
+      ...(info.preview === undefined ? {} : { preview: info.preview }),
     })
   }
   return { sessions }

@@ -1,5 +1,6 @@
 import type { AcpReleaseCause, PermissionTimeoutMode, QuestionTimeoutMode, SessionView, SubagentStatus } from '../protocol.ts'
 import type { DshArchivedDeleteHost } from './dsh-archived-delete.ts'
+import type { DshArchiveHost, DshSessionTitlesLookup } from './session-admin-helpers.ts'
 
 /** What the composer showed for an agent before a conversation picked it. */
 export interface DisplayedChatDefaults {
@@ -551,6 +552,10 @@ export type DshSessionExistsResolver = () => DshSessionExistsProbe
 
 /** Fresh per-request host face for deleting archived DSH conversations too. */
 export type DshArchivedDeleteResolver = () => DshArchivedDeleteHost | undefined
+/** Fresh per-request title lookup for linked DSH conversations. */
+export type DshSessionTitlesResolver = () => DshSessionTitlesLookup | undefined
+/** Fresh per-request host face for archiving unarchived DSH conversations. */
+export type DshArchiveResolver = () => DshArchiveHost | undefined
 
 /**
  * The advisor's read-only ownership query and best-effort invalidation for

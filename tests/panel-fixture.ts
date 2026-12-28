@@ -16,7 +16,9 @@ import type {
   AgentProbeModelsResult,
   AgentSavePayload,
   AgentInstallResult,
+  AgentSessionArchiveDshResult,
   AgentSessionCapsResult,
+  AgentSessionDeleteBatchResult,
   AgentSessionDeleteResult,
   AgentSessionListResult,
   AgentTestResult,
@@ -169,11 +171,17 @@ export interface PanelFixtureOptions {
   /** `agent/session-caps` answer; `null` simulates an older host without the endpoint. */
   sessionCaps?: AgentSessionCapsResult | null
   /** `agent/session-list` answer; absent = an empty page for the requested cwd. `{ error }` simulates a refused list. */
-  sessionList?: (payload: { agentId: string; cwd?: string; cursor?: string }) =>
+  sessionList?: (payload: { agentId: string; cwd?: string; allDirectories?: boolean; cursor?: string }) =>
     AgentSessionListResult | { error: { code: string; message: string } } | Promise<AgentSessionListResult | { error: { code: string; message: string } }>
   /** `agent/session-delete` answer; absent = a successful delete. `{ error }` simulates a refused delete. */
   sessionDelete?: (payload: { agentId: string; sessionId: string; allowArchived?: boolean; deleteArchivedDsh?: boolean }) =>
     AgentSessionDeleteResult | { error: { code: string; message: string } } | Promise<AgentSessionDeleteResult | { error: { code: string; message: string } }>
+  /** `agent/session-delete-batch` answer; `null` simulates older host (`unsupported`). */
+  sessionDeleteBatch?: null | ((payload: { agentId: string; sessionIds: string[]; allowArchived?: boolean; deleteArchivedDsh?: boolean }) =>
+    AgentSessionDeleteBatchResult | { error: { code: string; message: string } } | Promise<AgentSessionDeleteBatchResult | { error: { code: string; message: string } }>)
+  /** `agent/session-archive-dsh` answer; `null` simulates older host (`unsupported`). */
+  sessionArchiveDsh?: null | ((payload: { agentId: string; sessionId: string; dshSessionIds?: string[] }) =>
+    AgentSessionArchiveDshResult | { error: { code: string; message: string } } | Promise<AgentSessionArchiveDshResult | { error: { code: string; message: string } }>)
 }
 
 export interface PanelFixture {
@@ -783,7 +791,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           })
         }
         case 'agent/session-list': {
-          const request = payload as { agentId: string; cwd?: string; cursor?: string }
+          const request = payload as { agentId: string; cwd?: string; allDirectories?: boolean; cursor?: string }
           if (options.sessionList !== undefined) {
             const answer = await options.sessionList(request)
             return 'error' in answer ? { ok: false, error: answer.error } : ok(answer)
@@ -797,6 +805,24 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
             return 'error' in answer ? { ok: false, error: answer.error } : ok(answer)
           }
           return ok({ deleted: true, cleanedOrphan: false })
+        }
+        case 'agent/session-delete-batch': {
+          if (options.sessionDeleteBatch === null) return unsupported()
+          const request = payload as { agentId: string; sessionIds: string[]; allowArchived?: boolean; deleteArchivedDsh?: boolean }
+          if (options.sessionDeleteBatch !== undefined) {
+            const answer = await options.sessionDeleteBatch(request)
+            return 'error' in answer ? { ok: false, error: answer.error } : ok(answer)
+          }
+          return ok({ deleted: [...request.sessionIds], failed: [], cleanedOrphans: 0, unlinkedArchived: 0, deletedArchivedDshCount: 0 })
+        }
+        case 'agent/session-archive-dsh': {
+          if (options.sessionArchiveDsh === null) return unsupported()
+          const request = payload as { agentId: string; sessionId: string; dshSessionIds?: string[] }
+          if (options.sessionArchiveDsh !== undefined) {
+            const answer = await options.sessionArchiveDsh(request)
+            return 'error' in answer ? { ok: false, error: answer.error } : ok(answer)
+          }
+          return ok({ archived: ['dsh-1'], alreadyArchived: [] })
         }
         case 'ui/approval-deadlines':
           return options.approvalDeadlines === null ? unsupported() : ok({ deadlines: approvalDeadlines() })

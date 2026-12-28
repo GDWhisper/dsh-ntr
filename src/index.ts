@@ -20,6 +20,7 @@ import type { RosterPresetRow, SessionCatalogLike } from './impl.ts'
 import { UpdateService } from './update.ts'
 import { createDshSessionExistsProbe } from './bridge/session-admin-service.ts'
 import { createDshArchivedDeleteHost, type DshSessionStorageLike, type DshWorkspaceRegistryLike } from './bridge/dsh-archived-delete.ts'
+import { createDshArchiveHost, createDshSessionTitlesLookup, type DshArchiveWorkspaceRegistryLike } from './bridge/session-admin-helpers.ts'
 import { isAdvisorMcpToolVisible } from './bridge/interop-mcp-runtime.ts'
 import { installPluginReloadObserver, readPluginReloadStatus } from './reload-status.ts'
 import { createAssistantHost } from './assistant-host.ts'
@@ -1025,6 +1026,12 @@ export function apply(ctx: Context, config?: unknown): void {
       sessionPersistence: probe('sessionPersistence') as DshSessionStorageLike | undefined,
       workspaceRegistry: readWorkspaceRegistry(),
     }))
+    manager.setDshSessionTitlesResolver(() => createDshSessionTitlesLookup({
+      sessionQuery: probe('sessionQuery') as { readTitleSnapshots?: (ids: readonly string[]) => Promise<readonly unknown[]> } | undefined,
+    }))
+    manager.setDshArchiveResolver(() => createDshArchiveHost(
+      readWorkspaceRegistry() as DshArchiveWorkspaceRegistryLike | undefined,
+    ))
   }
 
   wireWorkspace()

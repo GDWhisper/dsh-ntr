@@ -8,10 +8,13 @@ import { AcpStore, type RpcCall } from '../../src/client/store.ts'
 import type { AcpAgentDef, AcpDelegateSettings, AgentProbeModelsResult, DelegateSetPayload } from '../../src/protocol.ts'
 import { createPanelFixture, type PanelFixture, type PanelFixtureOptions, type PanelPermissionRequest, type PanelRpcCall } from '../panel-fixture.ts'
 
-export async function mountPanel(options: PanelFixtureOptions = {}): Promise<PanelFixture> {
+export async function mountPanel(
+  options: PanelFixtureOptions = {},
+  extra?: { openSession?: (sessionId: string) => void },
+): Promise<PanelFixture> {
   const fixture = createPanelFixture(options)
   await fixture.ready
-  render(createElement(AcpSettingsSection, { acp: fixture.store }))
+  render(createElement(AcpSettingsSection, { acp: fixture.store, ...(extra?.openSession === undefined ? {} : { openSession: extra.openSession }) }))
   return fixture
 }
 

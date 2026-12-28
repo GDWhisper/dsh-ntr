@@ -6,7 +6,7 @@ import type {
   RosterPresetRow,
 } from '../impl.ts'
 import type {
-  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpHeroBackdrop, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSessionCapsResult, AgentSessionDeleteResult, AgentSessionListResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
+  AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpHeroBackdrop, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSessionArchiveDshResult, AgentSessionCapsResult, AgentSessionDeleteBatchResult, AgentSessionDeleteResult, AgentSessionListResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
   AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpAdvisorPatch, AcpAdvisorPresetsResult, AcpAdvisorRpcFace, AcpAdvisorSettings,
@@ -24,8 +24,10 @@ import type {
   BridgeReleaseReport,
   BridgeTuning,
   DshAgentLike,
+  DshArchiveResolver,
   DshArchivedDeleteResolver,
   DshSessionExistsResolver,
+  DshSessionTitlesResolver,
   SessionWorkspaceResolver,
   SubagentCatalogReporter,
 } from './types.ts'
@@ -116,6 +118,8 @@ export class BridgeManager {
   private dshSessionExistsResolver?: DshSessionExistsResolver
   /** Fresh per-request host that can delete archived DSH conversations too (absent → unsupported). */
   private dshArchivedDeleteResolver?: DshArchivedDeleteResolver
+  private dshSessionTitlesResolver?: DshSessionTitlesResolver
+  private dshArchiveResolver?: DshArchiveResolver
   /** Chat-choice cluster: the conversation's bottom-bar selection, the request-path route pin and the ACP-mode verdict cache (see `ChatChoiceService`); it operates on the session registry's pick map (passed by reference). */
   private readonly choices: ChatChoiceService
   /** Chat-session registry + conversation binding + first-turn lock (see `SessionRegistryService`): the DSH session records, the persisted picks and the lock helpers; the process table and the start / resume / retry flows stay here and the service reaches them through host callbacks. */
@@ -280,6 +284,8 @@ export class BridgeManager {
         advisorSessionHooks: () => this.advisorSessionHooks,
         dshSessionExistsResolver: () => this.dshSessionExistsResolver,
         dshArchivedDeleteResolver: () => this.dshArchivedDeleteResolver,
+        dshSessionTitlesResolver: () => this.dshSessionTitlesResolver,
+        dshArchiveResolver: () => this.dshArchiveResolver,
       },
     })
     this.usage = wired.usage
@@ -368,6 +374,8 @@ export class BridgeManager {
   setDshSessionExistsResolver(resolver?: DshSessionExistsResolver): void { this.dshSessionExistsResolver = resolver }
   /** Native session management: fresh per-request host for deleting archived DSH conversations too. */
   setDshArchivedDeleteResolver(resolver?: DshArchivedDeleteResolver): void { this.dshArchivedDeleteResolver = resolver }
+  setDshSessionTitlesResolver(resolver?: DshSessionTitlesResolver): void { this.dshSessionTitlesResolver = resolver }
+  setDshArchiveResolver(resolver?: DshArchiveResolver): void { this.dshArchiveResolver = resolver }
   /** Native session management: advisor ownership/invalidation hooks (host entry wiring). */
   setAdvisorSessionHooks(hooks?: AdvisorSessionHooks): void { this.advisorSessionHooks = hooks }
 
@@ -786,13 +794,23 @@ export class BridgeManager {
   }
 
   /** `agent/session-list`: probe-scoped native session list with ownership annotations. */
-  listAgentSessions(agentId: string, input: { cwd?: string; cursor?: string }): Promise<AgentSessionListResult> {
+  listAgentSessions(agentId: string, input: { cwd?: string; allDirectories?: boolean; cursor?: string }): Promise<AgentSessionListResult> {
     return this.sessionAdmin.list(agentId, input)
   }
 
   /** `agent/session-delete`: confirmed native delete plus orphan/archived-record cleanup. */
   deleteAgentSession(agentId: string, sessionId: string, options?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<AgentSessionDeleteResult> {
     return this.sessionAdmin.delete(agentId, sessionId, options)
+  }
+
+  /** `agent/session-delete-batch`: sequential batch delete sharing one per-agent lock and probe. */
+  deleteAgentSessionsBatch(agentId: string, sessionIds: readonly string[], options?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<AgentSessionDeleteBatchResult> {
+    return this.sessionAdmin.deleteBatch(agentId, sessionIds, options)
+  }
+
+  /** `agent/session-archive-dsh`: archive unarchived DSH conversations blocking a parked session. */
+  archiveAgentSessionDsh(agentId: string, sessionId: string, dshSessionIds?: readonly string[]): Promise<AgentSessionArchiveDshResult> {
+    return this.sessionAdmin.archiveLinkedDsh(agentId, sessionId, dshSessionIds)
   }
 
   resolveAdapterModel(provider: string, model: string): LlmResolvedModelInfo {

@@ -51,13 +51,13 @@ describe('native-sessions-helpers', () => {
       row('s-live', { title: 'Live one', deletable: false, deleteBlockReason: 'session_in_use' }),
       row('s-present', { title: 'Present one', deletable: false, deleteBlockReason: 'owner_present' }),
     ]
-    expect(countSessionBuckets(items)).toEqual({ all: 4, deletable: 1, archived: 1, blocked: 2 })
+    expect(countSessionBuckets(items)).toEqual({ all: 4, deletable: 1, orphan: 0, archived: 1, blocked: 2 })
     expect(filterNativeSessions(items, 'deletable', '').map(i => i.sessionId)).toEqual(['s-free'])
     expect(filterNativeSessions(items, 'archived', '').map(i => i.sessionId)).toEqual(['s-arch'])
     expect(filterNativeSessions(items, 'blocked', '').map(i => i.sessionId)).toEqual(['s-live', 's-present'])
     expect(filterNativeSessions(items, 'all', 's-arch').map(i => i.sessionId)).toEqual(['s-arch'])
     expect(filterNativeSessions(items, 'all', 'PRESENT').map(i => i.sessionId)).toEqual(['s-present'])
-    expect(countSessionBuckets(items, false)).toEqual({ all: 4, deletable: 0, archived: 0, blocked: 4 })
+    expect(countSessionBuckets(items, false)).toEqual({ all: 4, deletable: 0, orphan: 0, archived: 0, blocked: 4 })
     expect(filterNativeSessions(items, 'deletable', '', false)).toEqual([])
     expect(filterNativeSessions(items, 'blocked', '', false)).toHaveLength(4)
   })

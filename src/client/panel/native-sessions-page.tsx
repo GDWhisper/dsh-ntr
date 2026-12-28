@@ -21,6 +21,7 @@ export function NativeSessionsPage({
   agents,
   active,
   onAddAgent,
+  onOpenDshSession,
 }: {
   acp: AcpStore
   ui: UiState
@@ -28,8 +29,10 @@ export function NativeSessionsPage({
   /** Whether the top-level tab is currently visible. */
   active: boolean
   onAddAgent: () => void
+  /** Optional host callback to jump directly to a linked DSH conversation. */
+  onOpenDshSession?: (dshSessionId: string) => void
 }) {
-  const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
+  const [selectedId, setSelectedId] = useState<string | undefined>(() => acp.nativeSessions.getSelectedAgentId())
   const selectedAgent = agents.find(agent => agent.id === selectedId) ?? agents[0]
 
   return (
@@ -69,12 +72,17 @@ export function NativeSessionsPage({
           agentName={selectedAgent.name}
           active={active}
           showHeading={false}
+          onOpenDshSession={onOpenDshSession}
           agentSelector={(
             <select
               className="dwa-select dwa-ns-agent-select"
               aria-label={acp.label('选择智能体', 'Select agent')}
               value={selectedAgent.id}
-              onChange={event => setSelectedId(event.target.value)}
+              onChange={event => {
+                const next = event.target.value
+                setSelectedId(next)
+                acp.nativeSessions.setSelectedAgentId(next)
+              }}
             >
               {agents.map(agent => (
                 <option key={agent.id} value={agent.id}>{agent.name}</option>

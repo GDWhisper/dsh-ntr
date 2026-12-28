@@ -11,6 +11,7 @@
  * `var()` fallback.
  */
 import { AGENT_ICON_FIELD_STYLE } from './agent-icon-field-style.ts'
+import { NATIVE_SESSIONS_EXTRA_STYLE } from './native-sessions-style.ts'
 /**
  * The clock ticks the login readout's spinner is painted with: twelve radial
  * strokes on a 16 grid, the leading one solid and the rest fading behind it,
@@ -1024,6 +1025,7 @@ const STYLE = `
   background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-secondary, #4b5563);
 }
 ${AGENT_ICON_FIELD_STYLE}
+${NATIVE_SESSIONS_EXTRA_STYLE}
 `
 
 const PANEL_STYLE_ID = 'panel'

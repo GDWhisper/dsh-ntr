@@ -10,6 +10,7 @@
 
 import {
   SESSION_ADMIN_ID_MAX,
+  SESSION_ADMIN_PREVIEW_MAX,
   SESSION_ADMIN_TITLE_MAX,
   type AcpAgentDef,
   type NativeSessionDeleteSource,
@@ -134,13 +135,35 @@ export function sameCwdForList(left: string, right: string): boolean {
   return isUnderPath(left, right) && isUnderPath(right, left)
 }
 
+function extractTranscriptText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) {
+    const parts: string[] = []
+    for (const part of value) {
+      if (typeof part === 'string') { parts.push(part); continue }
+      if (typeof part === 'object' && part !== null && !Array.isArray(part)) {
+        const block = part as Record<string, unknown>
+        if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text)
+      }
+    }
+    return parts.length === 0 ? undefined : parts.join(' ')
+  }
+  if (typeof value === 'object' && value !== null) {
+    const obj = value as Record<string, unknown>
+    if (typeof obj.content !== 'undefined') return extractTranscriptText(obj.content)
+    if (typeof obj.text === 'string') return obj.text
+  }
+  return undefined
+}
+
 /**
  * One bounded transcript line's contribution to a disk-list row: `cwd` from
  * any line carrying a string `cwd`, `sessionId` from `session-meta`, and a title
  * from `ai-title` (`aiTitle`) or an explicit `title` field. Tool-call `name`
- * fields and `function_call` names are never used as titles.
+ * fields and `function_call` names are never used as titles. First human user
+ * message text is also extracted as an optional bounded `preview`.
  */
-export function parseCodeBuddyTranscriptLine(line: string): { cwd?: string; sessionId?: string; title?: string } {
+export function parseCodeBuddyTranscriptLine(line: string): { cwd?: string; sessionId?: string; title?: string; preview?: string } {
   let row: Record<string, unknown>
   try {
     const parsed: unknown = JSON.parse(line)
@@ -156,10 +179,22 @@ export function parseCodeBuddyTranscriptLine(line: string): { cwd?: string; sess
     : (typeof row.title === 'string' ? row.title : undefined)
   const collapsed = rawTitle?.replace(/\s+/g, ' ').trim() ?? ''
   const title = collapsed === '' ? undefined : collapsed.slice(0, SESSION_ADMIN_TITLE_MAX)
+  let preview: string | undefined
+  const role = typeof row.role === 'string' ? row.role : (typeof row.message === 'object' && row.message !== null && !Array.isArray(row.message) && typeof (row.message as Record<string, unknown>).role === 'string' ? (row.message as Record<string, unknown>).role as string : undefined)
+  const isUserRow = row.type === 'user' || role === 'user'
+  if (isUserRow && row.isMeta !== true && row.isCompactSummary !== true && row.isSidechain !== true) {
+    const rawPreview = extractTranscriptText(row.message ?? row.content ?? row.text)
+    const cleanPreview = rawPreview?.replace(/\s+/g, ' ').trim() ?? ''
+    const isSyntheticWrapper = /^<(?:command-name|command-message|local-command-stdout|system-reminder)\b/i.test(cleanPreview)
+    if (cleanPreview !== '' && !isSyntheticWrapper) {
+      preview = Array.from(cleanPreview).slice(0, SESSION_ADMIN_PREVIEW_MAX).join('')
+    }
+  }
   return {
     ...(cwd === undefined ? {} : { cwd }),
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(title === undefined ? {} : { title }),
+    ...(preview === undefined ? {} : { preview }),
   }
 }
 

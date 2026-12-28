@@ -113,7 +113,7 @@ export class AcpStore {
   private readonly subagentDetailService: SubagentDetailService
   private readonly saveBannersService: SaveBannersService
   private readonly agentAdminService: AgentAdminService
-  private readonly nativeSessionsService: NativeSessionsService
+  readonly nativeSessions: NativeSessionsService
   private readonly chatChoiceService: ChatChoiceService
   private readonly chatSessionsService: ChatSessionsService; private readonly diagnosticsService: DiagnosticsClientService
   private readonly panelActionsService: PanelActionsService
@@ -173,7 +173,7 @@ export class AcpStore {
       // into the roster itself.
       retryAgentSave: (payload, mode) => this.agentAdminService.saveAgent(payload, mode),
     })
-    this.nativeSessionsService = new NativeSessionsService({ call, mutate, state, label, flashError })
+    this.nativeSessions = new NativeSessionsService({ call, mutate, state, label, flashError })
     this.agentAdminService = new AgentAdminService({
       call,
       mutate,
@@ -183,7 +183,7 @@ export class AcpStore {
       resync: () => this.resync(),
       probeModels: (agentId, model) => this.probeModels(agentId, model),
       invalidateSeatCatalog: agentId => this.catalogService.invalidateSeatCatalog(agentId),
-      resetAgentSessions: agentId => this.nativeSessionsService.reset(agentId),
+      resetAgentSessions: agentId => this.nativeSessions.reset(agentId),
     }, this.saveBannersService)
     this.chatChoiceService = new ChatChoiceService({ call, mutate, state, flashError })
     this.chatSessionsService = new ChatSessionsService({
@@ -652,13 +652,13 @@ export class AcpStore {
   }
 
   /** Native session management (`agent/session-caps`): memory-only capability + cwd read. */
-  async loadAgentSessionCaps(agentId: string): Promise<void> { return this.nativeSessionsService.loadCaps(agentId) }
+  async loadAgentSessionCaps(agentId: string): Promise<void> { return this.nativeSessions.loadCaps(agentId) }
   /** Native session management (`agent/session-list`): one page of the agent's saved sessions. */
-  async listAgentSessions(agentId: string, opts?: { cwd?: string; cursor?: string; reset?: boolean }): Promise<void> { return this.nativeSessionsService.list(agentId, opts) }
+  async listAgentSessions(agentId: string, opts?: { cwd?: string; allDirectories?: boolean; cursor?: string; reset?: boolean }): Promise<void> { return this.nativeSessions.list(agentId, opts) }
   /** Native session management (`agent/session-delete`): one confirmed native session delete. */
-  async deleteAgentSession(agentId: string, sessionId: string, opts?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<void> { return this.nativeSessionsService.deleteSession(agentId, sessionId, opts) }
+  async deleteAgentSession(agentId: string, sessionId: string, opts?: { allowArchived?: boolean; deleteArchivedDsh?: boolean }): Promise<void> { return this.nativeSessions.deleteSession(agentId, sessionId, opts) }
   /** Dismiss the native session management inline notice for one agent. */
-  clearAgentSessionNotice(agentId: string): void { this.nativeSessionsService.clearNotice(agentId) }
+  clearAgentSessionNotice(agentId: string): void { this.nativeSessions.clearNotice(agentId) }
 
   // ---- Panel lifecycle ----
 

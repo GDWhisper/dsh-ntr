@@ -10,8 +10,10 @@ import type { BridgeScope } from './identity.ts'
 import type {
   AdvisorSessionHooks,
   BridgeTuning,
+  DshArchiveResolver,
   DshArchivedDeleteResolver,
   DshSessionExistsResolver,
+  DshSessionTitlesResolver,
   SessionWorkspaceResolver,
 } from './types.ts'
 import {
@@ -67,6 +69,10 @@ export interface ManagerWiringHost {
   dshSessionExistsResolver(): DshSessionExistsResolver | undefined
   /** Native session admin: per-request host for deleting archived DSH conversations too. */
   dshArchivedDeleteResolver(): DshArchivedDeleteResolver | undefined
+  /** Native session admin: optional per-request title lookup for linked DSH conversations. */
+  dshSessionTitlesResolver?(): DshSessionTitlesResolver | undefined
+  /** Native session admin: optional per-request host for archiving unarchived DSH conversations. */
+  dshArchiveResolver?(): DshArchiveResolver | undefined
 }
 
 export interface ManagerWiringInput {
@@ -559,6 +565,18 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
         throw new AcpError('session_delete_unsupported', 'acp: this host cannot delete archived DSH conversations')
       }
       return deleter.delete(dshSessionIds)
+    },
+    lookupDshSessionTitles: async dshSessionIds => {
+      const lookup = host.dshSessionTitlesResolver?.()?.()
+      return lookup === undefined ? new Map() : lookup(dshSessionIds)
+    },
+    canArchiveDsh: () => host.dshArchiveResolver?.()?.()?.supported === true,
+    archiveDsh: async dshSessionIds => {
+      const archiver = host.dshArchiveResolver?.()?.()
+      if (archiver === undefined || !archiver.supported) {
+        throw new AcpError('unsupported', 'acp: this host cannot archive DSH conversations from Session management')
+      }
+      return archiver.archive(dshSessionIds)
     },
     knownCwds: agentId => collectSessionAdminCwds(agentId, defOf(agentId), registry.sessions()),
     pruneOrphanRecords: (agentId, acpSessionId, goneDshSessionIds) =>

@@ -43,7 +43,7 @@ import { SubagentCard } from './panel/subagent-card.tsx'
 import { HeroBackdropSettings } from './panel/hero-backdrop-settings.tsx'
 import { TitlePrefixSettings } from './panel/title-prefix-settings.tsx'
 
-interface WithStore { acp: AcpStore; initialPage?: AcpSettingsPage }
+interface WithStore { acp: AcpStore; initialPage?: AcpSettingsPage; openSession?: (sessionId: string) => void }
 
 /**
  * Local wall-clock `HH:MM:SS` for one runtime-log line. Hand-built on purpose:
@@ -329,6 +329,7 @@ export function AcpSettingsSection(props: WithStore) {
             agents={rosterAgents}
             active={page === 'sessions'}
             onAddAgent={openAdd}
+            onOpenDshSession={props.openSession}
           />
         </div>
       )}

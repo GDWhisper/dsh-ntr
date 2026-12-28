@@ -108,7 +108,7 @@ function sessionCapsOf(host: SessionAdminOpsHost): { list: boolean; delete: bool
 export async function runListAgentSessions(
   host: SessionAdminOpsHost,
   conn: () => ClientConnection | undefined,
-  input: { cwd: string; cursor?: string },
+  input: { cwd?: string; cursor?: string },
 ): Promise<NativeSessionListPage> {
   await host.ensureReady()
   const live = conn()
@@ -117,7 +117,7 @@ export async function runListAgentSessions(
     throw new AcpError('session_list_unsupported', `acp: agent "${host.def.id}" does not advertise the session/list capability`)
   }
   const request = live.agent.request(methods.agent.session.list, {
-    cwd: input.cwd,
+    ...(input.cwd === undefined || input.cwd === '' ? {} : { cwd: input.cwd }),
     ...(input.cursor === undefined || input.cursor === '' ? {} : { cursor: input.cursor }),
   })
   return sanitizeSessionListResult(await host.withSessionAdminTimeout(request, 'session/list'))

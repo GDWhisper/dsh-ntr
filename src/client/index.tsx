@@ -406,7 +406,7 @@ export function apply(ctx: Context): void {
     id: 'acp-agents',
     order: 120,
     label: () => SETTINGS_NAV_LABEL,
-    inject: () => ({ acp: store }),
+    inject: () => ({ acp: store, openSession: openAssistantSession }),
   }, AcpSettingsSection)), 'dsh-ntr: settings section')
   ctx.effect(() => installSettingsNavIcon(), 'dsh-ntr: settings nav icon')
   // Personal assistant sidebar entry, trailing badge, matching main panel, and
@@ -543,7 +543,7 @@ export function apply(ctx: Context): void {
     name: 'shell.overlay',
     id: 'acp-settings-dialog',
     order: 30,
-    inject: () => ({ acp: store }),
+    inject: () => ({ acp: store, openSession: openAssistantSession }),
   }, AcpSettingsDialog as unknown as SlotComponent<any>)), 'dsh-ntr: NTR settings dialog')
 
   // A profile write held by the save gate is visible wherever the user is:

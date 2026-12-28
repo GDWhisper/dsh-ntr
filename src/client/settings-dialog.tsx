@@ -29,6 +29,7 @@ import type { AcpStore } from './store.ts'
 /** The root overlay entry's inject face. */
 export interface AcpSettingsDialogProps {
   acp: AcpStore
+  openSession?: (sessionId: string) => void
 }
 
 /** Frame-wide NTR settings surface; renders nothing while closed. */
@@ -74,7 +75,14 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
           </button>
         </div>
         <div className="ntr-acp-dialog-body">
-          <AcpSettingsSection acp={acp} initialPage={page} />
+          <AcpSettingsSection
+            acp={acp}
+            initialPage={page}
+            openSession={props.openSession === undefined ? undefined : (id => {
+              closeAcpSettingsDialog()
+              props.openSession?.(id)
+            })}
+          />
         </div>
       </div>
     </div>
