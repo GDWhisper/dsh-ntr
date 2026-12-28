@@ -98,7 +98,7 @@
 
 - **写死颜色只允许出现在 `var()` fallback 位**：`var(--dsw-alias-state-error-primary, #dc2626)`。宿主有 token 时跟随主题，缺 token 时保持原浅色。
 - **状态色按宿主配对**：`state-success|warn|business-tertiary` 作底，`state-*-primary` / `state-warn-label` 作前景；危险 hover 用 `interactive-bg-hover-danger`；diff 行用 `file-diff-added|deleted-bg`，统计数字用 `state-success|error-primary`；内联代码底用 `markdown-inline-code`；状态点用 `state-success|warn|error|idle-primary`。需要浅色文字对比时按宿主写法 `color-mix(in srgb, state-success-primary 72%, label-primary)` 派生，不为每种主题写死两份。
-- **宿主没有的 token**（引用它们只会永远落 fallback）：`--dsw-alias-text-primary` / `text-secondary` → `label-primary` / `label-secondary`；`--dsw-alias-button-primary-invert` → `label-primary-foreground`；`--dsw-alias-font-mono` → `--ds-font-family-code`。新增 token 引用前先在本机 DSH 的 `dsh-client-ui-theme/lib/client.js` 里核对定义。
+- **宿主没有的 token**（引用它们只会永远落 fallback）：`--dsw-alias-text-primary` / `text-secondary` → `label-primary` / `label-secondary`；`--dsw-alias-button-primary-invert` → `label-primary-foreground`；`--dsw-alias-font-mono` → `--ds-font-family-code`。新增 token 引用或改动字号 / 字体前，先在**当前运行实例**的 `dsh-client-ui-theme/lib/client.js`（及同目录 CSS）里核对定义与派生公式——「当前运行实例」怎么定位、`builtin-docs` README 与 `stale` / profile 旧拷贝为什么不能当契约，见 [host.md §5.3](./host.md#53-读宿主源码)。
 - `.ntr-acp-code` 的固定深色块（`#0f172a` / `#e2e8f0`）是有意的：两套主题下都可读，不参与 token 化。阴影 `rgba(0,0,0,α)` 同理可接受。
 
 ## 代码索引

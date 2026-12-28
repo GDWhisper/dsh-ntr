@@ -127,7 +127,35 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
 
 ### 5.3 读宿主源码
 
-桌面版解包 `<安装目录>/resources/app.asar`（`npx @electron/asar extract <asar> <dir>`）后，先 `grep` 符号再读函数：
+**先选对「哪一份宿主」**：只认**当前实际运行**的那个 DSH 实例安装目录里的构建产物（`lib/client.js`、`lib/index.js`、CSS）。同一台机器常并存多份同名包，下面这些都**严禁**当成现行契约依据（只能当线索，结论必须回到现行实例的 `lib/` 核实）：
+
+- `~/.dsh/builtin-docs/` 下的 README / 文档：可能滞后于实现（例如字号文档只写了单一正文字号，代码里已有独立代码字号与次级字号公式）；
+- `~/.dsh/profiles/node_modules/` 下的 profile 旧拷贝、`~/.dsh/*stale*`（如 `dsh-ntr-stale-node_modules-*`）等历史备份目录；
+- 本仓 `node_modules/`：那只是 `package.json` 锁定的 devDep 类型墙（§5），只有确认版本号与当前运行实例一致时才能互证。
+
+**定位现行安装目录（不要全盘 `find`）**：
+
+- **CLI / `dsh web`**：从 `dsh` 启动脚本直接推出 `node_modules` 根，再在该包树内定位目标包（实测 Git Bash 可用，`readlink -f` 兼容 nvm 软链；Windows PowerShell 等价写法见下）：
+  ```bash
+  NM_DIR="$(cd "$(dirname "$(readlink -f "$(command -v dsh)")")" && pwd)/node_modules"
+  PKG="@deepseek-ai/dsh-client-ui-theme"   # 换成要查的完整包名；glob 后缀同步换不带 scope 的包名段
+  for d in "$NM_DIR/@deepseek-ai/dsh/node_modules/$PKG" "$NM_DIR/$PKG" "$NM_DIR"/.pnpm/*+dsh-client-ui-theme@*/node_modules/$PKG; do
+    if [ -f "$d/lib/client.js" ]; then echo "$d/lib"; break; fi
+  done
+  ```
+  ```powershell
+  $nm = Join-Path (Split-Path (Get-Command dsh).Source -Parent) 'node_modules'
+  $pkg = '@deepseek-ai/dsh-client-ui-theme'   # 换成要查的完整包名；Filter 后缀同步换不带 scope 的包名段
+  $candidates = @(
+    (Join-Path $nm "@deepseek-ai/dsh/node_modules/$pkg/lib"),
+    (Join-Path $nm "$pkg/lib")
+  ) + @(Get-ChildItem (Join-Path $nm '.pnpm') -Directory -Filter '*+dsh-client-ui-theme@*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "node_modules/$pkg/lib" })
+  $candidates | Where-Object { Test-Path (Join-Path $_ 'client.js') } | Select-Object -First 1
+  ```
+  桌面版内嵌 server 跑的就是这份 CLI 包树时（可从进程命令行 `Get-CimInstance Win32_Process` 核对 `dsh` 入口路径）同样适用。
+- **桌面版（独立 Electron 包）**：解包 `<安装目录>/resources/app.asar`（`npx @electron/asar extract <asar> <dir>`，解到 `$TEMP` 临时目录）后按下表找文件；核对完删临时解包目录。
+
+**读法**：先 `grep` 目标符号 / token / CSS 变量名（如 `--dsh-content-font-size`、`fontFamily`、`gradient-shadow-text`）再读函数或样式表原文，不要凭 README 或旧记忆写字号、公式与 token：
 
 | 文件 | 看什么 |
 |---|---|
@@ -135,7 +163,7 @@ NTR 模式的存在形式只有一种：本包 `package.json` 的 `dsh.bundle.pa
 | `dsh/node_modules/@deepseek-ai/dsh-agent/lib/index.js` | `AgentModel`、`modelSelectionProjectionDefinition`、`installModelSelection` |
 | `dsh/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js` | `composeAgent`（安装顺序）、`prompt`、`selectModel` |
 | `dsh/node_modules/@deepseek-ai/dsh-llm/lib/index.js` | `LlmAdapter` 契约、`GenerateOptions` |
-| `dsh-client-ui-*` / `lib/client.js` | 槽位名与 projection face |
+| `dsh-client-ui-*` 的 `lib/client.js`（含同目录 `*.css`） | 槽位名与 projection face；`dsh-client-ui-theme/lib/client.js` 查主题 token、外观设置（字号 / 字体族）与下发变量，`gradient-shadow-text.css` 等样式表查派生公式 |
 
 常用 grep：`agent.model.select`、`agent/request proposed`、`agent/inbox/inserted`、`installModelSelection`、`registerAdapter(`、`conversation.input.model`。
 
