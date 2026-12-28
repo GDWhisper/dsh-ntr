@@ -15,7 +15,7 @@
     agents:
       - id: pi
         title: pi coding agent (ACP)
-        command: /path/to/bin/pi-acp     # 例如 "codebuddy --acp"
+        command: /path/to/bin/openma-pi-acp     # 例如 "codebuddy --acp"
         cwd: ~/.dsh/dsh-ntr/workspaces
         allowedCwdRoots: [~/.dsh/dsh-ntr/workspaces]
 ```
@@ -36,7 +36,7 @@
 
 ```yaml
       - id: pi
-        command: pi-acp
+        command: openma-pi-acp
         mcpServers:
           - name: codegraph
             transport: stdio          # stdio 需 command；http / sse 需 url

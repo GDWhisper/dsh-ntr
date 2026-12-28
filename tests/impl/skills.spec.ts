@@ -33,6 +33,7 @@ describe('agent skills (impl)', () => {
       expect(skillFlavorOf('kimi-cli')).toBe('kimi')
       expect(skillFlavorOf('npx', ['-y', '@moonshotai/kimi-cli'])).toBe('kimi')
       expect(skillFlavorOf('pi-acp')).toBe('pi')
+      expect(skillFlavorOf('openma-pi-acp')).toBe('pi')
       expect(skillFlavorOf('pi')).toBe('pi')
       expect(skillFlavorOf('omp', ['acp'])).toBe('pi')
       expect(skillFlavorOf('goose', ['acp'])).toBe('goose')

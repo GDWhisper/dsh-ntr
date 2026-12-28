@@ -21,7 +21,7 @@ which compares every cell (including both platforms) against the resolver.
 
 | Agent | id | 官网 | 安装（macOS / Linux） | 安装（Windows） | 依据 |
 |---|---|---|---|---|---|
-| Pi Coding Agent | `pi` | https://pi.dev | — | — | `pi-acp` 只是适配器，需先有 `pi` 本体 |
+| Pi Coding Agent | `pi` | https://pi.dev | — | — | 默认适配器为 `openma-pi-acp`（`@openma/pi-acp` 未进 ACP Registry，无 npx 入口），需先有 `pi` 本体 |
 | Oh My Pi | `omp` | https://github.com/can1357/oh-my-pi | `npm install -g @oh-my-pi/cli` | `npm install -g @oh-my-pi/cli` | npm 包 `bin` = `omp` |
 | CodeBuddy Code | `codebuddy` | https://copilot.tencent.com/ | `npm install -g @tencent-ai/codebuddy-code` | `npm install -g @tencent-ai/codebuddy-code` | Registry `codebuddy-code`（npx） |
 | Claude Code | `claude` | https://github.com/agentclientprotocol/claude-agent-acp | — | — | Registry `claude-acp`（npx），无需安装 |

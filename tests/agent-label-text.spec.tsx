@@ -132,6 +132,12 @@ describe('agent-label-text', () => {
       .toEqual({ name: 'X-High' })
     expect(configChoiceText(zh, 'pi-acp', 'thought_level', { id: 'off', name: 'Thinking: off' }))
       .toEqual({ name: '关闭' })
+    // openma-pi-acp names levels bare (`low`/`high`/`max`); the same table
+    // still gives them the localized level names.
+    expect(configChoiceText(zh, 'openma-pi-acp', 'thought_level', { id: 'low', name: 'low' }))
+      .toEqual({ name: '低' })
+    expect(configChoiceText(en, 'openma-pi-acp', 'thought_level', { id: 'max', name: 'max' }))
+      .toEqual({ name: 'Max' })
   })
 
   it('propagates program through buildPermissionAsk, live/replay frames, and store projection', () => {
