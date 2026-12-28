@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/images/logo-badge.svg" alt="dsh-ntr" width="68" height="68" />
+<img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/logo-badge.svg" alt="dsh-ntr" width="68" height="68" />
 
 <h1>dsh-ntr</h1>
 
@@ -38,7 +38,7 @@ dsh plugin --profile web add dsh-ntr@latest
 ```
 
 <div align="center">
-  <img src="./docs/images/ntr-mode.jpg" alt="Choose the workspace and NTR mode above the composer on the DSH new-session screen" width="100%" />
+  <img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/ntr-mode.jpg" alt="Choose the workspace and NTR mode above the composer on the DSH new-session screen" width="100%" />
   <sub>Pick a workspace and NTR mode on the DSH new-session screen — UI comes from DSH, while models, thinking, tools, and permissions run autonomously inside the agent's own process.</sub>
 </div>
 
@@ -46,10 +46,10 @@ dsh plugin --profile web add dsh-ntr@latest
 <summary><b>More screenshots</b> (add agent / conversation view)</summary>
 
 <div align="center">
-  <img src="./docs/images/ntr-agents.jpg" alt="The Add agent wizard in NTR settings: browse and choose an ACP agent to connect" width="100%" />
+  <img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/ntr-agents.jpg" alt="The Add agent wizard in NTR settings: browse and choose an ACP agent to connect" width="100%" />
   <sub>Ships with presets aligned to the official ACP Registry, plus custom launch commands.</sub>
   <br /><br />
-  <img src="./docs/images/ntr-session.png" alt="dsh-ntr: an NTR conversation with an ACP agent inside DSH, with models, thinking level, and tool activity in the native UI" width="100%" />
+  <img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/ntr-session.png" alt="dsh-ntr: an NTR conversation with an ACP agent inside DSH, with models, thinking level, and tool activity in the native UI" width="100%" />
   <sub>Replies, thinking, and inline tool activity stay in the main chat; full outputs, plans, and diffs stream live to the read-only NTR tab.</sub>
 </div>
 
@@ -63,8 +63,8 @@ Connect CodeBuddy, Pi, Oh My Pi, Claude Code, OpenCode, Qoder, and other ACP age
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/arch-en-dark.svg" />
-    <img src="./docs/images/arch-en-light.svg" alt="DSH UI shell connects via /acp and SSE through dsh-ntr to any autonomous ACP agent process" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/arch-en-dark.svg" />
+    <img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/arch-en-light.svg" alt="DSH UI shell connects via /acp and SSE through dsh-ntr to any autonomous ACP agent process" width="100%" />
   </picture>
 </p>
 

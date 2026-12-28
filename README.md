@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/images/logo-badge.svg" alt="dsh-ntr" width="68" height="68" />
+<img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/logo-badge.svg" alt="dsh-ntr" width="68" height="68" />
 
 <h1>dsh-ntr</h1>
 
@@ -38,7 +38,7 @@ dsh plugin --profile web add dsh-ntr@latest
 ```
 
 <div align="center">
-  <img src="./docs/images/ntr-mode.jpg" alt="在 DSH 新会话页的输入框上方选择工作区与 NTR 模式" width="100%" />
+  <img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/ntr-mode.jpg" alt="在 DSH 新会话页的输入框上方选择工作区与 NTR 模式" width="100%" />
   <sub>在 DSH 新会话页切换工作区与 NTR 模式，会话壳来自 DSH，模型、思考等级、工具与权限全部由独立进程里的 agent 自治。</sub>
 </div>
 
@@ -46,10 +46,10 @@ dsh plugin --profile web add dsh-ntr@latest
 <summary><b>查看更多界面截图</b>（添加智能体 / 对话效果）</summary>
 
 <div align="center">
-  <img src="./docs/images/ntr-agents.jpg" alt="NTR 设置里的「添加智能体」：浏览并选择要接入的 ACP agent" width="100%" />
+  <img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/ntr-agents.jpg" alt="NTR 设置里的「添加智能体」：浏览并选择要接入的 ACP agent" width="100%" />
   <sub>内置对齐官方 ACP Registry 的常见预设，也支持自定义启动命令。</sub>
   <br /><br />
-  <img src="./docs/images/ntr-session.png" alt="dsh-ntr：在 DSH 里用 NTR 模式与 ACP agent 对话，模型、思考等级与工具活动都留在原生界面里" width="100%" />
+  <img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/ntr-session.png" alt="dsh-ntr：在 DSH 里用 NTR 模式与 ACP agent 对话，模型、思考等级与工具活动都留在原生界面里" width="100%" />
   <sub>对话、思考与内联工具活动留在主聊天区；完整输出、计划与 diff 实时同步至只读 NTR 标签页。</sub>
 </div>
 
@@ -63,8 +63,8 @@ dsh plugin --profile web add dsh-ntr@latest
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/arch-zh-dark.svg" />
-    <img src="./docs/images/arch-zh-light.svg" alt="DSH 界面层通过 /acp 与 SSE 经 dsh-ntr 桥接至独立进程中的任意 ACP Agent" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/arch-zh-dark.svg" />
+    <img src="https://raw.githubusercontent.com/GDWhisper/dsh-ntr/main/docs/images/arch-zh-light.svg" alt="DSH 界面层通过 /acp 与 SSE 经 dsh-ntr 桥接至独立进程中的任意 ACP Agent" width="100%" />
   </picture>
 </p>
 
