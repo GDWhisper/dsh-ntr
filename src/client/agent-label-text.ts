@@ -208,9 +208,28 @@ const CODEBUDDY_LABELS: ProgramLabelTable = {
   },
 }
 
+const PI_LABELS: ProgramLabelTable = {
+  configChoices: {
+    // pi-acp names its levels `Thinking: <level>` (it reuses the label for
+    // both the thought option and the legacy `modes` mirror). The composer
+    // already labels the axis, so the level itself is all a row should say.
+    thought_level: {
+      off: { name: { zh: '关闭', en: 'Off' } },
+      minimal: { name: { zh: '最低', en: 'Minimal' } },
+      low: { name: { zh: '低', en: 'Low' } },
+      medium: { name: { zh: '中', en: 'Medium' } },
+      high: { name: { zh: '高', en: 'High' } },
+      xhigh: { name: { zh: '超高', en: 'X-High' } },
+      max: { name: { zh: '最大', en: 'Max' } },
+    },
+  },
+}
+
 const PROGRAM_LABELS: Record<string, ProgramLabelTable> = {
   codebuddy: CODEBUDDY_LABELS,
   cbc: CODEBUDDY_LABELS,
+  'pi-acp': PI_LABELS,
+  pi: PI_LABELS,
 }
 
 function own<T>(table: Record<string, T> | undefined, key: string | undefined): T | undefined {

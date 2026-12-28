@@ -924,7 +924,7 @@ describe('the thought card offers a fetch only for a model nobody has seen', () 
     // though its name is only the raw value (the list was never read).
     expect(items.map(item => item.id)).toEqual(['provider-default', 'max', FETCH_THOUGHT_ITEM])
     expect(items[0]).toMatchObject({ id: 'provider-default', active: false })
-    expect(items[1]).toEqual({ id: 'max', label: 'max', active: true })
+    expect(items[1]).toEqual({ id: 'max', label: '最大', active: true })
   })
 
   it('keeps the recorded level row while the fetch runs or has failed', () => {
@@ -939,7 +939,7 @@ describe('the thought card offers a fetch only for a model nobody has seen', () 
     expect(busy.sections[0]?.items[2]).toMatchObject({ label: '正在获取…', disabled: true })
     const failed = menuFor('thought', { acp, agents: [agent], catalog, route: live, error: 'acp: boom' })
     expect(failed.sections[0]?.items[2]).toMatchObject({ label: '重试获取', disabled: false })
-    expect(failed.sections[0]?.items[1]).toEqual({ id: 'max', label: 'max', active: true })
+    expect(failed.sections[0]?.items[1]).toEqual({ id: 'max', label: '最大', active: true })
   })
 
   it('never shows the button for a model with a record — even an empty one', () => {

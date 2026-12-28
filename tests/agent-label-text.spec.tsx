@@ -125,6 +125,15 @@ describe('agent-label-text', () => {
       .toEqual({ name: 'Fallback' })
   })
 
+  it('shows pi thinking levels without the agent\'s "Thinking:" prefix', () => {
+    expect(configChoiceText(zh, 'pi-acp', 'thought_level', { id: 'max', name: 'Thinking: max' }))
+      .toEqual({ name: '最大' })
+    expect(configChoiceText(en, 'pi', 'thought_level', { id: 'xhigh', name: 'Thinking: xhigh' }))
+      .toEqual({ name: 'X-High' })
+    expect(configChoiceText(zh, 'pi-acp', 'thought_level', { id: 'off', name: 'Thinking: off' }))
+      .toEqual({ name: '关闭' })
+  })
+
   it('propagates program through buildPermissionAsk, live/replay frames, and store projection', () => {
     const def = {
       id: 'renamed-cb',
