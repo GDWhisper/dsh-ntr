@@ -594,6 +594,14 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       if (typeof query?.observeSession !== 'function') return undefined
       return query.observeSession(sessionId)
     },
+    readSessionSurface: async sessionId => {
+      const query = ctx.get('sessionQuery') as {
+        readSurface?: (id: string) => Promise<{ events?: readonly { type?: unknown; data?: unknown }[] } | undefined>
+      } | undefined
+      if (typeof query?.readSurface !== 'function') return undefined
+      const surface = await query.readSurface(sessionId)
+      return Array.isArray(surface?.events) ? surface.events : undefined
+    },
     dispatchTask: req => taskTracker.dispatch(req),
     followUpSession: req => taskTracker.followUp(req),
     isDispatchedByAssistant: sessionId => taskTracker.isDispatchedByAssistant(sessionId),

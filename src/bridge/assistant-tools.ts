@@ -12,6 +12,11 @@ import type {
 } from '../protocol/assistant.ts'
 import { truncateAssistantDetail, validateAssistantDispatchRequest } from '../protocol/assistant.ts'
 import { validateAssistantSendRequest } from '../protocol/assistant-send.ts'
+import {
+  normalizeExcerptLimits,
+  renderSessionExcerpt,
+  type SessionExcerptEventLike,
+} from '../impl/assistant-session-excerpt.ts'
 import type { AssistantSendApprovalOutcome, RequestSendApprovalInput } from './assistant-send-approval.ts'
 import type { AssistantMemoryStore } from './assistant-memory-store.ts'
 import type { AssistantDispatchResult, AssistantFollowUpRequest } from './assistant-tasks.ts'
@@ -28,6 +33,8 @@ export interface AssistantToolDeps {
   getSnapshot: () => Promise<AssistantSnapshot>
   isSessionHidden?: (sessionId: string) => boolean
   observeSession?: (sessionId: string) => Promise<AssistantToolSessionObservationLike | undefined>
+  /** Read current model-surface events (`user/message`, `assistant/message`, `tool/result`) for bounded read-only excerpts. */
+  readSessionSurface?: (sessionId: string) => Promise<readonly SessionExcerptEventLike[] | undefined>
   dispatchTask: (req: AssistantDispatchRequest) => Promise<AssistantDispatchResult>
   followUpSession?: (req: AssistantFollowUpRequest) => Promise<AssistantDispatchResult>
   isDispatchedByAssistant?: (sessionId: string) => boolean
@@ -95,11 +102,14 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
   {
     name: 'assistant_read_session_summary',
-    description: 'Read bounded read-only status and metadata summary for one session id.',
+    description: 'Read bounded read-only status and metadata summary for one non-hidden session id. Set `includeRecentTurns: true` to also return a truncated excerpt of recent conversation turns (default false; retains Turn 1 plus up to `maxTurns` recent turns).',
     inputSchema: {
       type: 'object',
       properties: {
         sessionId: { type: 'string' },
+        includeRecentTurns: { type: 'boolean' },
+        maxTurns: { type: 'number', description: 'Recent turns to retain (default 6, clamped 1–12).' },
+        maxChars: { type: 'number', description: 'Max excerpt characters (default 12000, clamped 500–24000).' },
       },
       required: ['sessionId'],
       additionalProperties: false,
@@ -271,6 +281,22 @@ export async function executeAssistantTool(
       if (matched === undefined && observedHeader === undefined) {
         return jsonText({ error: `Session "${sessionId}" not found` }, true)
       }
+      const includeRecentTurns = args.includeRecentTurns === true
+      let recentTurns: ReturnType<typeof renderSessionExcerpt> | undefined
+      let excerptUnavailable = false
+      if (includeRecentTurns) {
+        if (deps.readSessionSurface === undefined) {
+          excerptUnavailable = true
+        } else {
+          try {
+            const events = await deps.readSessionSurface(sessionId)
+            if (events === undefined) excerptUnavailable = true
+            else recentTurns = renderSessionExcerpt(events, normalizeExcerptLimits({ maxTurns: args.maxTurns, maxChars: args.maxChars }))
+          } catch {
+            excerptUnavailable = true
+          }
+        }
+      }
       return jsonText({
         sessionId,
         ...(matched === undefined ? {} : {
@@ -284,8 +310,11 @@ export async function executeAssistantTool(
           updatedAt: matched.updatedAt,
           unread: matched.unread,
           openable: matched.openable,
+          archived: matched.archived,
         }),
         ...(observedHeader === undefined ? {} : { header: observedHeader }),
+        ...(recentTurns === undefined ? {} : { recentTurns }),
+        ...(excerptUnavailable ? { excerptUnavailable: true } : {}),
       })
     }
 
