@@ -11,17 +11,15 @@
 **不要把 ACP 当成 DSH LLM 层的一个 provider**：那根轴要求经 `session/selectModel` 写 `provider=acp` 路由，于是污染全局默认模型、被目录门禁拒、原生座位必须遮蔽。现行做法是插件只写自己的绑定；guard 在唤醒驱动前用 `agent.model.select()` 把绑定记成该会话的模型选择（0.2.2+ 在 step preparation 前固定路由，`agent/request` 已不许改路由），只有老宿主才回落到 `agent/request` 改写。那根轴的三个后果如今只成立两个：目录门禁对 opt-in agent 放行（`nativeVisible`，advisory）、原生座位仍然必须遮蔽（NTR 面只借显示层），只有「污染全局默认模型」被 `dsh-ntr/agent-default-model` 一行 if 挡住——所以 ACP 依旧**不是**一个可路由的 provider，`listModels()` 永远不治理路由。
 → 归属模型、消息走向、绑定、工作区、preset 外壳、agent 锁定：[AGENTS/architecture.md](./AGENTS/architecture.md)。
 
-## 快速命令
+## 快速命令（按影响面分层验收）
 
-- **迭代门禁（个位数秒）**：`npm run verify:fast`（= `npm run prepack`：体积门禁 + 测试卫生门禁 `check:tests` + 两端 build，含 src 类型墙；**不查测试文件的类型**）——**只改 markdown / 代码注释，到此为止**，加 diff 自查（`check:size` 含非基线 >850 行预警、>1000 行硬拦、>100 KiB 与 `AGENTS.md` / `AGENTS/` 软预警，`check:tests` 守测试池归属 / 并行清理 / jsdom 查询与长真等，已接入 `.githooks/pre-commit` 与 `verify.yml` 的 `main` push）
-- **提交前全量（约 7 分钟，只在收尾跑这一次）**：`npm run verify` = `prepack` + `vitest run tests`，其中 bridge 桶用真实 agent 子进程跑 stdio 全链路（922 例）；`prepack` 另由 `npm pack` / `npm publish` 自动触发，回归不许只挂在那里
-- **改了用户可见文字**：数十个 spec 把中英串逐字钉死（`tests/panel/`、`session-controls.spec.ts`、`acp-menu.spec.tsx` 等），先把改动的串 grep 进 `tests/`、命中即补跑那条 spec（都在 unit 桶、秒级）；唯一必须跑全量的是 `package.json` 的 `description` ↔ `locale/en.json` 的 `meta.description`（钉在 bridge 桶）
-- 定向测试：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`，非 bridge 桶 `npx vitest run --project unit`（约 2 分钟，其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；要亲眼看 UI 渲染走 [host.md §6](./AGENTS/host.md) 的**优先视觉验证**路线（隔离 `dsh web` + `playwright-cli` 无头），不要在桌面 App 里翻无障碍树找入口
+- **门禁档位**：① **仅文档 / 注释**：`npm run verify:fast`（= `prepack`：`check:size` + `check:tests` + 两端 build，个位数秒；**不查测试文件类型**）+ diff 自查；② **纯界面文字 / 样式 / 局部前端**（`src/client/`，不动 `src/bridge/`、`src/protocol/`、`src/index.ts`）：`verify:fast` + grep / 对应 spec（`tests/panel/`、`tests/store/`、`session-controls.spec.ts`、`acp-menu.spec.tsx` 等，秒级；动到 `package.json` `description` ↔ `locale/en.json` `meta.description` 补跑 `tests/bridge.spec.ts`）；③ **单模块纯逻辑**（`src/impl/`、`src/update.ts` 等）：`verify:fast` + 对应 spec（改导出签名/共享类型时加跑所有引用测试，必要时 `npx vitest run --project unit`，约 2 分钟）；④ **核心 / 跨模块 / 进程 / 契约 / 发版收尾**（动到 `src/bridge/`、`src/protocol/`、`src/index.ts`、`presets/acp/acp-guard.mjs`、Windows 路径或进程回收，或发版 / 多提交合并收尾）：全量 `npm run verify`（约 7 分钟，含 bridge 真实子进程 922 例；`prepack` 另由 `npm pack`/`publish` 触发，回归不许只挂在那里；CI `verify.yml` 在 push `main` / PR 上仍跑全量）。
+- **常用定向命令**：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`；非 bridge 桶 `npx vitest run --project unit`（其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；`check:size` 与 `check:tests` 已接入 `.githooks/pre-commit`；要亲眼看 UI 渲染走 [host.md §6](./AGENTS/host.md) 的**优先视觉验证**路线（隔离 `dsh web` + `playwright-cli` 无头），不要在桌面 App 里翻无障碍树找入口。
 
 ## Git 提交
 
 - **格式与边界**：英文 Conventional Commits（`feat(acp):` / `fix(update):` / `chore(release):` / `docs(release):`；纯改本文件或 `AGENTS/` 下文档用 `docs(agents):`），正文写面向用户的动机与影响，不写「某年某月修过什么」；**严禁**写 AI 工具署名（`Co-Authored-By` / `Generated with` 等，`.githooks/commit-msg` 会拦截）；**严禁**日常提交改写 `CHANGELOG.md`（仅发版时由提交区间生成）；动了 `AGENTS/` 描述的代码同提交改对应文档；`lib/` 是构建产物，不提交，只暂存本任务文件。
-- **通过验收即可自行提交**：验收门禁与审核强度按改动类型取（见快速命令）——普通 markdown / 代码注释只跑 `npm run verify:fast` 加 diff 自查；纯界面文字 / 改名再补跑 grep 命中的 spec（秒级；若动到 `description` / locale 那条 meta 则补跑 `npm run verify`），这两类**免独立上下文审核**；**文档迁移或拆分**跑 `npm run verify:fast` 并通过独立上下文核对（防内容遗漏、重复与断链）；涉及逻辑、状态、并发、跨模块或外部契约时，须跑 `npm run verify` 并通过独立上下文审核、修完审核提出的必修项（修复类改动附变异验证）。满足对应档位且只暂存本任务文件时，直接提交，不再逐次征求用户同意；缺任一条就停在「已修复待确认」。前缀按上一条判定。
+- **通过验收即可自行提交**：验证命令按上方「门禁档位」取，不再对所有功能提交一刀切跑 7 分钟全量 `npm run verify`；审核强度同样分级——普通 markdown / 注释与纯界面文字 / 改名**免独立上下文审核**；**文档迁移或拆分**跑 `verify:fast` + 独立上下文核对（防遗漏、重复与断链）；其余逻辑、状态、并发、跨模块或外部契约改动，在通过对应档位测试的基础上，仍须通过独立上下文审核并修完必修项（修复类改动附变异验证）。满足对应档位且只暂存本任务文件时，直接提交，不再逐次征求用户同意；缺任一条就停在「已修复待确认」。前缀按上一条判定。
 
 ## 硬约束（摘要）
 
