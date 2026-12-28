@@ -39,6 +39,7 @@ const IN_PROCESS_BRIDGE_SPECS = [
   'tests/bridge/install-plan.spec.ts',
   'tests/bridge/local-child-reprompt.spec.ts',
   'tests/bridge/logout-recipe.spec.ts',
+  'tests/bridge/modes-thought-duplicate.spec.ts',
   'tests/bridge/region-probe.spec.ts',
   'tests/bridge/turn-replay.spec.ts',
   'tests/bridge/virtual-tool-registration.spec.ts',

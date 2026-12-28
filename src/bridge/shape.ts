@@ -1,5 +1,5 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
-import { usableConfigOptions, type EventHub } from '../impl.ts'
+import { modesDuplicateThought, usableConfigOptions, type EventHub } from '../impl.ts'
 import type { AcpReleaseCause, AgentRefusalDetail, ChatSessionForkInfo, SessionView } from '../protocol.ts'
 import { extractPlanFromToolUpdate, normalizePlanEntries } from '../protocol.ts'
 import { mergeUsageSample } from '../usage.ts'
@@ -332,12 +332,20 @@ export function applyDerivedSessionUpdate(
 ): void {
   switch (update.sessionUpdate) {
     case 'current_mode_update':
-      session.modes = { ...session.modes, currentModeId: update.currentModeId }
+      // An update names the current mode only; it never declares a mode list.
+      // Without one there is no mode axis to move (and no `modes` object to
+      // fabricate — the snapshot would carry a current id with no choices).
+      if (session.modes !== undefined) {
+        session.modes = { ...session.modes, currentModeId: update.currentModeId }
+      }
       break
     case 'config_option_update':
       // Empty answers never overwrite the last known set — see `usableConfigOptions`.
       if (!usableConfigOptions(update.configOptions)) break
       session.configOptions = update.configOptions
+      // Modes that only restate this answer's `thought_level` option are the
+      // thought axis, not a permission-mode axis (see `modesDuplicateThought`).
+      if (modesDuplicateThought(session.modes, session.configOptions)) delete session.modes
       if (agentId !== undefined) onCatalog?.(agentId, session.configOptions, true)
       break
     case 'available_commands_update': {

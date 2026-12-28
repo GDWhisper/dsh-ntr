@@ -45,12 +45,13 @@ import {
 } from './turn-facts.ts'
 import { assertLifecycle, beginTurnSlot, isSettling, lifecycleOf, markClosed, markParked, openTurnSlot, releasePromptSlot, settleTurnSlot } from './session-lifecycle.ts'
 import {
+  adoptSessionConfigOptions,
+  applyLoadedSessionModes,
   buildAcpClient,
   buildAgentView,
   buildInitializeParams,
   buildNewLiveSession,
   buildRestoredHiddenSession,
-  mapSessionModes,
   raceStartupTimeout,
   resetSessionForResume,
   runForkSession,
@@ -1287,8 +1288,8 @@ export class AgentBridge {
       if (this.onCatalog !== undefined && usableConfigOptions(result.configOptions)) {
         this.onCatalog(this.def.id, result.configOptions)
       }
-      session.modes = mapSessionModes(result.modes) ?? session.modes
-      if (usableConfigOptions(result.configOptions)) session.configOptions = result.configOptions
+      applyLoadedSessionModes(session, result.modes, result.configOptions)
+      if (usableConfigOptions(result.configOptions)) adoptSessionConfigOptions(session, result.configOptions)
       this.sessions.set(session.sessionId, session)
       this.released.delete(session.sessionId)
       assertLifecycle(session, this.released)
@@ -1489,7 +1490,7 @@ export class AgentBridge {
     // (opencode offers `thought_level` just for models with variants), and the
     // composer's thought chip is driven by the catalog.
     if (usableConfigOptions(result.configOptions)) {
-      session.configOptions = result.configOptions
+      adoptSessionConfigOptions(session, result.configOptions)
       this.onCatalog?.(this.def.id, result.configOptions, true)
     }
     this.publishMeta(session)

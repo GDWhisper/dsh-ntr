@@ -11,6 +11,7 @@ import {
   MAX_CONFIG_OPTIONS_BYTES,
   hasUnambiguousModelSelector,
   mergeCatalogShape,
+  modesDuplicateThought,
   parseCatalogOptions,
   usableConfigOptions,
   splitAdapterModelId,
@@ -453,6 +454,51 @@ describe('usableConfigOptions', () => {
     const huge = [{ configId: 'model', name: 'x'.repeat(MAX_CONFIG_OPTIONS_BYTES) }]
     expect(usableConfigOptions(huge)).toBe(false)
     expect(usableConfigOptions([{ configId: 'model', name: 'x'.repeat(1024) }])).toBe(true)
+  })
+})
+
+describe('modesDuplicateThought', () => {
+  const thoughtOptions = [{
+    configId: 'thought_level',
+    name: 'Thinking',
+    type: 'select',
+    category: 'thought_level',
+    currentValue: 'high',
+    options: [{ value: 'off', name: 'Off' }, { value: 'high', name: 'High' }],
+  }]
+
+  it('recognises pi-acp modes that carry its thinking levels', () => {
+    expect(modesDuplicateThought({
+      currentModeId: 'high',
+      availableModes: [{ id: 'off' }, { id: 'high' }],
+    }, thoughtOptions)).toBe(true)
+  })
+
+  it('does not treat a real permission-mode list as a thought mirror', () => {
+    expect(modesDuplicateThought({
+      currentModeId: 'default',
+      availableModes: [{ id: 'default' }, { id: 'plan' }],
+    }, thoughtOptions)).toBe(false)
+  })
+
+  it('does not match when the ids disagree or the current value differs', () => {
+    expect(modesDuplicateThought({
+      currentModeId: 'high',
+      availableModes: [{ id: 'off' }],
+    }, thoughtOptions)).toBe(false)
+    expect(modesDuplicateThought({
+      currentModeId: 'off',
+      availableModes: [{ id: 'off' }, { id: 'high' }],
+    }, thoughtOptions)).toBe(false)
+  })
+
+  it('needs a thought option and a non-empty mode list', () => {
+    expect(modesDuplicateThought(undefined, thoughtOptions)).toBe(false)
+    expect(modesDuplicateThought({ currentModeId: 'high', availableModes: [] }, thoughtOptions)).toBe(false)
+    expect(modesDuplicateThought({
+      currentModeId: 'high',
+      availableModes: [{ id: 'off' }, { id: 'high' }],
+    }, [])).toBe(false)
   })
 })
 

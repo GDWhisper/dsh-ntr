@@ -13,7 +13,7 @@ import {
   type PermissionOption, type RequestPermissionResponse, type SessionNotification,
 } from '@agentclientprotocol/sdk'
 import {
-  AcpError, Transcript, parseCatalogOptions, randomUUID,
+  AcpError, Transcript, modesDuplicateThought, parseCatalogOptions, randomUUID,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
 import type { ElicitationLedger, EventHub } from '../impl.ts'
@@ -135,6 +135,46 @@ export function mapSessionModes(modes: AcpSessionModes | null | undefined): Sess
   }
 }
 
+/** `mapSessionModes` with a `modes` payload that merely restates the session's
+ * own `thought_level` option dropped: that list is the thought axis, not a
+ * permission-mode axis (see `modesDuplicateThought`). */
+export function sessionModesFromAnswer(
+  modes: AcpSessionModes | null | undefined,
+  configOptions: unknown,
+): SessionView['modes'] | undefined {
+  const mapped = mapSessionModes(modes)
+  return modesDuplicateThought(mapped, configOptions) ? undefined : mapped
+}
+
+/**
+ * Apply a `session/load` answer's `modes` onto the resumed session. An answer
+ * without `modes` keeps whatever the parked record carried; an answer whose
+ * `modes` only restates its own `thought_level` option clears the parked copy
+ * instead of keeping a stale thinking-level list in the mode seat.
+ */
+export function applyLoadedSessionModes(
+  session: LiveSession,
+  modes: AcpSessionModes | null | undefined,
+  configOptions: unknown,
+): void {
+  if (modes === undefined || modes === null) return
+  const config = usableConfigOptions(configOptions) ? configOptions : session.configOptions
+  // `session.configOptions` is already the narrowed array type.
+  const mapped = sessionModesFromAnswer(modes, config)
+  if (mapped === undefined) delete session.modes
+  else session.modes = mapped
+}
+
+/**
+ * Record the authoritative `configOptions` on a session and drop a `modes`
+ * list that turns out to only restate its own `thought_level` option (an
+ * answer can reveal the duplicate axis after the modes were already kept).
+ */
+export function adoptSessionConfigOptions(session: LiveSession, configOptions: unknown[]): void {
+  session.configOptions = configOptions
+  if (modesDuplicateThought(session.modes, session.configOptions)) delete session.modes
+}
+
 /** Construct a fresh `LiveSession` record from a `session/new` or `session/fork` response. */
 export function buildNewLiveSession(params: {
   agentId: string
@@ -148,7 +188,7 @@ export function buildNewLiveSession(params: {
   hidden?: boolean
   alignSpawnCwd?: boolean
 }): LiveSession {
-  const modes = mapSessionModes(params.modes)
+  const modes = sessionModesFromAnswer(params.modes, params.configOptions)
   return {
     sessionId: randomUUID(),
     agentId: params.agentId,

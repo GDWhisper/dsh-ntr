@@ -88,6 +88,7 @@ export {
   buildAdapterModelId,
   hasUnambiguousModelSelector,
   mergeCatalogShape,
+  modesDuplicateThought,
   parseCatalogOptions,
   splitAdapterModelId,
   usableConfigOptions,

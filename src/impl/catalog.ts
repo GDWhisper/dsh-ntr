@@ -135,6 +135,38 @@ export function parseCatalogOptions(configOptions: unknown): AcpAgentCatalog {
 }
 
 /**
+ * Whether a session's ACP `modes` payload merely restates its own
+ * `thought_level` config option.
+ *
+ * pi-acp publishes pi's thinking levels through BOTH channels: `session/new`
+ * and `session/load` report them as `modes` (so a client's mode selector can
+ * drive `/thinking`), and the same answer carries the same ids as a
+ * `thought_level` select in `configOptions`. Read literally, the live `modes`
+ * outranks the catalog and the permission seat (the agent's own mode switch)
+ * renders a second thinking-level list whose picks go to `session/set_mode` —
+ * a method pi-acp does not implement. When the mode ids are exactly the
+ * thought option's choices and they agree on the current value, the `modes`
+ * copy duplicates the thought axis rather than naming a permission-mode axis:
+ * callers drop it instead of showing that list twice.
+ */
+export function modesDuplicateThought(
+  modes: { currentModeId?: string; availableModes?: ReadonlyArray<{ id: string }> } | undefined,
+  configOptions: unknown,
+): boolean {
+  if (modes === undefined) return false
+  const available = modes.availableModes ?? []
+  if (available.length === 0) return false
+  const thought = parseCatalogOptions(configOptions).thought
+  if (thought === undefined || thought.choices.length !== available.length) return false
+  const ids = new Set(thought.choices.map(choice => choice.value))
+  if (!available.every(mode => ids.has(mode.id))) return false
+  if (modes.currentModeId !== undefined
+    && typeof thought.currentValue === 'string'
+    && modes.currentModeId !== thought.currentValue) return false
+  return true
+}
+
+/**
  * Whether a payload names ONE model selector without relying on category
  * alone. When an agent publishes several `category: 'model'` options and none
  * is explicitly the `model` id, the category is not trustworthy enough to
