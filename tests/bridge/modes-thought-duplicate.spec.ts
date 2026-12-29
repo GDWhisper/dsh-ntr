@@ -116,4 +116,22 @@ describe('session modes that restate thought_level are dropped', () => {
     expect(session.modes).toBeUndefined()
     expect(session.configOptions).toEqual(PI_CONFIG_OPTIONS)
   })
+
+  it('derives modes from a mode config option only for ACP v2, leaving v1 modes authoritative', () => {
+    const modeOptions = [
+      {
+        configId: 'mode', name: 'Permission mode', category: 'mode', type: 'select', currentValue: 'default',
+        options: [{ value: 'default', name: 'Default' }, { value: 'yolo', name: 'Yolo' }],
+      },
+    ]
+    const v1 = freshSession(REAL_MODES, undefined)
+    applyDerivedSessionUpdate(v1, 'omp', update({ sessionUpdate: 'config_option_update', configOptions: modeOptions }))
+    expect(v1.modes?.availableModes.map(mode => mode.id)).toEqual(['default', 'plan'])
+    expect(v1.configOptions).toEqual(modeOptions)
+
+    const v2 = freshSession(undefined, undefined)
+    applyDerivedSessionUpdate(v2, 'qoder-acp', update({ sessionUpdate: 'config_option_update', configOptions: modeOptions }))
+    expect(v2.modes?.currentModeId).toBe('default')
+    expect(v2.modes?.availableModes.map(mode => mode.id)).toEqual(['default', 'yolo'])
+  })
 })

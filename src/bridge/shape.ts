@@ -1,5 +1,6 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
-import { modesDuplicateThought, usableConfigOptions, type EventHub } from '../impl.ts'
+import { isAcpV2ProjectedUpdate, modesDuplicateThought, modesFromConfigOptions, usableConfigOptions, type EventHub } from '../impl.ts'
+import { isAcpV2Agent } from './acp-v2-identity.ts'
 import type { AcpReleaseCause, AgentRefusalDetail, ChatSessionForkInfo, SessionView } from '../protocol.ts'
 import { extractPlanFromToolUpdate, normalizePlanEntries } from '../protocol.ts'
 import { mergeUsageSample } from '../usage.ts'
@@ -330,6 +331,10 @@ export function applyDerivedSessionUpdate(
   onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean) => void,
   onCommands?: (agentId: string, commands: NonNullable<SessionView['availableCommands']>) => void,
 ): void {
+  // Projected ACP v2 child-session frames ride the parent transcript for the
+  // subagent detail view only. They must never rewrite the parent's plan /
+  // usage / title / commands (see `ACP_V2_PARENT_CALL_META_KEY`).
+  if (isAcpV2ProjectedUpdate(update)) return
   switch (update.sessionUpdate) {
     case 'current_mode_update':
       // An update names the current mode only; it never declares a mode list.
@@ -343,6 +348,15 @@ export function applyDerivedSessionUpdate(
       // Empty answers never overwrite the last known set — see `usableConfigOptions`.
       if (!usableConfigOptions(update.configOptions)) break
       session.configOptions = update.configOptions
+      // ACP v2 publishes the permission-mode axis as the `mode` config option;
+      // project it onto `session.modes` only for v2 agents so v1 agents that
+      // already own an authoritative `modes` list are not rewritten.
+      if (agentId !== undefined && isAcpV2Agent({ id: agentId })) {
+        const derivedModes = modesFromConfigOptions(update.configOptions)
+        if (derivedModes !== undefined && !modesDuplicateThought(derivedModes, update.configOptions)) {
+          session.modes = derivedModes
+        }
+      }
       // Modes that only restate this answer's `thought_level` option are the
       // thought axis, not a permission-mode axis (see `modesDuplicateThought`).
       if (modesDuplicateThought(session.modes, session.configOptions)) delete session.modes

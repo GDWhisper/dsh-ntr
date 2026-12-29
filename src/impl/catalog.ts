@@ -9,6 +9,7 @@
  */
 
 import type { AcpAgentCatalog, AcpCatalogOption } from '../protocol.ts'
+import type { SessionView } from '../protocol.ts'
 
 // ---- Model catalog (pure parsing of ACP `configOptions`) ----
 
@@ -164,6 +165,29 @@ export function modesDuplicateThought(
     && typeof thought.currentValue === 'string'
     && modes.currentModeId !== thought.currentValue) return false
   return true
+}
+
+/**
+ * Derive the `session/new`-style `modes` object from a `configOptions` answer's
+ * `mode` select. ACP v2 agents publish the permission-mode axis as a config
+ * option (`configId: 'mode'`) and `session/new` no longer carries `modes`; the
+ * bridge projects one onto the other so the composer's mode control and
+ * `session/set_mode` translation have a single shape to drive. `undefined`
+ * when the answer has no usable mode select (never fabricates an axis).
+ */
+export function modesFromConfigOptions(configOptions: unknown): NonNullable<SessionView['modes']> | undefined {
+  const mode = parseCatalogOptions(configOptions).mode
+  if (mode === undefined || mode.kind === 'boolean') return undefined
+  const currentModeId = typeof mode.currentValue === 'string' ? mode.currentValue : ''
+  if (currentModeId === '' || mode.choices.length === 0) return undefined
+  return {
+    currentModeId,
+    availableModes: mode.choices.map(choice => ({
+      id: choice.value,
+      name: choice.name,
+      ...(choice.description === undefined ? {} : { description: choice.description }),
+    })),
+  }
 }
 
 /**

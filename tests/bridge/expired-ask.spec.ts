@@ -458,7 +458,7 @@ describe('questionAskKindOf gate and chat prose lines', () => {
   })
 })
 
-describe('AgentBridge.handlePermissionRequest for questions', () => {
+describe('AgentBridge permission asks for questions', () => {
   const agyDef: AcpAgentDef = { id: 'agy', command: 'agy', args: ['acp'] }
 
   function bridgeWithSession(tuning: {
@@ -484,8 +484,8 @@ describe('AgentBridge.handlePermissionRequest for questions', () => {
     ;(bridge as unknown as { acpIndex: Map<string, LiveSession> }).acpIndex.set('acp-q', session)
     const ask = (toolCall: unknown) =>
       (bridge as unknown as {
-        handlePermissionRequest: (id: string, tc: unknown, opts: typeof OPTIONS) => Promise<RequestPermissionResponse>
-      }).handlePermissionRequest('acp-q', toolCall, OPTIONS)
+        approvals: { handle: (id: string, tc: unknown, opts: typeof OPTIONS) => Promise<RequestPermissionResponse> }
+      }).approvals.handle('acp-q', toolCall, OPTIONS)
     return { bridge, hub, events, ask }
   }
 
@@ -575,7 +575,7 @@ describe('AgentBridge.handlePermissionRequest for questions', () => {
   })
 })
 
-describe('AgentBridge.handlePermissionRequest for CodeBuddy questions', () => {
+describe('AgentBridge permission asks for CodeBuddy questions', () => {
   const cbDef: AcpAgentDef = { id: 'cb', command: 'codebuddy', args: ['--acp'] }
   const TOOL_CALL = {
     toolCallId: 'call_00_abc',
@@ -610,8 +610,8 @@ describe('AgentBridge.handlePermissionRequest for CodeBuddy questions', () => {
     ;(instance as unknown as { acpIndex: Map<string, LiveSession> }).acpIndex.set('acp-cb', session)
     const ask = (toolCall: unknown) =>
       (instance as unknown as {
-        handlePermissionRequest: (id: string, tc: unknown, opts: typeof OPTIONS) => Promise<RequestPermissionResponse>
-      }).handlePermissionRequest('acp-cb', toolCall, OPTIONS)
+        approvals: { handle: (id: string, tc: unknown, opts: typeof OPTIONS) => Promise<RequestPermissionResponse> }
+      }).approvals.handle('acp-cb', toolCall, OPTIONS)
     return { bridge: instance, events, ask }
   }
 

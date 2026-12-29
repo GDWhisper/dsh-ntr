@@ -18,8 +18,10 @@ import {
   boundSubagentDetailEntry,
   capSubagentRecords,
   isChildSessionUpdate,
+  isAcpV2ProjectedUpdate,
   normalizeSubagentRecordMap,
   randomUUID,
+  subagentParentToolCallIdOf,
   subagentToolCallId,
 } from '../impl.ts'
 import type { AcpAgentDef, SubagentDetailEntry, SubagentDetailResult, SubagentRecord } from '../protocol.ts'
@@ -39,6 +41,7 @@ import { subagentDispatchDeclaresIdentity, subagentDispatchLabel } from './shape
 import { dispatchRecord, dispatchStatus, pruneSessionDispatches, refreshSubagentDispatchLabel } from './dispatch-shape.ts'
 import { createAgySubagentAdapter } from './agy-subagents.ts'
 import { createOpenCodeSubagentAdapter } from './opencode-subagents.ts'
+import { createAcpV2SubagentAdapter } from './acp-v2-subagents.ts'
 import { AGY_ADAPTER_ID, type AgySubagentPollWiring } from './agy-subagent-poll.ts'
 import type { OpenCodeSubagentPollWiring } from './opencode-subagent-poll.ts'
 import type { SubagentAdapterContext, SubagentFactAdapter } from './subagent-adapter.ts'
@@ -129,6 +132,7 @@ export class SubagentService {
       ...(openCodePoll === undefined ? {} : { poll: openCodePoll }),
       ctx,
     }))
+    this.registerAdapter(ctx => createAcpV2SubagentAdapter(ctx))
   }
 
   /** Replace or append an observational subagent fact-source adapter. */
@@ -653,15 +657,18 @@ export class SubagentService {
     for (const session of sessions) {
       for (const entry of session.transcript.since(0)) {
         const update = entry.update as Record<string, unknown>
-        const meta = codebuddyMetaOf(update)
-        if (update.toolCallId !== toolCallId && meta?.parentToolCallId !== toolCallId) continue
+        if (update.toolCallId !== toolCallId && subagentParentToolCallIdOf(update) !== toolCallId) continue
         matched.push(boundSubagentDetailEntry(entry.seq, entry.update))
       }
     }
-    if (matched.length <= MAX_SUBAGENT_DETAIL_ENTRIES) return { entries: matched }
+    const projectedV2 = matched.some(entry => isAcpV2ProjectedUpdate(entry.update))
+    if (matched.length <= MAX_SUBAGENT_DETAIL_ENTRIES) {
+      return { entries: matched, ...(projectedV2 ? { refreshable: true } : {}) }
+    }
     return {
       entries: matched.slice(-MAX_SUBAGENT_DETAIL_ENTRIES),
       omitted: matched.length - MAX_SUBAGENT_DETAIL_ENTRIES,
+      ...(projectedV2 ? { refreshable: true } : {}),
     }
   }
 

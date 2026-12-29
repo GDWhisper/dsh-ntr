@@ -27,6 +27,7 @@
 6. **首轮开始即锁定 agent**：底座粉碎成 composer 上边缘的只读挂牌（`[图标] <agent>`；无图标的自定义 agent 回落到单色 NTR logo）；首轮零可见输出则回滚解锁（§7）。
 7. **NTR 会话的 `/` 属于 agent**：菜单只列 agent 自己声明的命令，Enter 不被宿主认领（[ui.md §6](./ui.md)）。
 8. **MCP 服务器由 agent 自己拉起**：agent 自带的 MCP 照旧生效，`AcpAgentDef.mcpServers` 只是额外追加；MCP 工具不在宿主 `ctx.tools` 里，也不经 `tools/execute` 虚拟工具那条路——与「NTR preset 不挂工具行」不矛盾（§5 末段、[state.md §2](./state.md)）。
+9. **ACP v2 外部适配器（`qoder-acp` / qoder-agent-acp）**：内置预置 `qoder-acp` 在内部字段 `AgentPreset.acpProtocol` 标记 `'v2'`；`buildAcpClient` 据此换用原始 NDJSON 的 v2 客户端（`src/bridge/acp-v2-client.ts`），对外仍是 v1 `ClientConnection` 契约，`AgentBridge` 生命周期/审批/transcript 折叠不变。Qoder 原生子代理以 child session 上报，投影帧带 neutral marker 进父 transcript，主聊天隔离、子代理明细可见（[protocol.md §9](./protocol.md)、[subagent-adapters.md](./subagent-adapters.md)）。
 
 ### 1.2 进程隔离与作用域模型（`isSingleSessionProtocolAgent` × `shouldIsolateScope`）
 

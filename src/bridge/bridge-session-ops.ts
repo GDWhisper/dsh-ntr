@@ -13,7 +13,7 @@ import {
   type PermissionOption, type RequestPermissionResponse, type SessionNotification,
 } from '@agentclientprotocol/sdk'
 import {
-  AcpError, Transcript, hasUnambiguousModelSelector, modesDuplicateThought, parseCatalogOptions, randomUUID,
+  AcpError, Transcript, hasUnambiguousModelSelector, modesDuplicateThought, modesFromConfigOptions, parseCatalogOptions, randomUUID,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
 import type { ElicitationLedger, EventHub } from '../impl.ts'
@@ -30,6 +30,8 @@ import { freshSessionFacts, markLive } from './session-lifecycle.ts'
 import { handleBridgeElicitationRequest } from './elicitation-bridge.ts'
 import { handleBridgeFsRead, handleBridgeFsWrite, SESSION_CLOSE_TIMEOUT_MS } from './agent-bridge-limits.ts'
 import type { ProbeConfigUpdateHub } from './probe-catalog-wait.ts'
+import { isAcpV2Agent } from './acp-v2-identity.ts'
+import { buildAcpV2App } from './acp-v2-client.ts'
 
 export type AcpSessionModes = {
   currentModeId: string
@@ -200,6 +202,14 @@ export function applyLoadedSessionModes(
  */
 export function adoptSessionConfigOptions(session: LiveSession, configOptions: unknown[]): void {
   session.configOptions = configOptions
+  // ACP v2's `session/set_config_option` response is authoritative; keep the
+  // mode seat in sync when the response carries the mode config option.
+  if (isAcpV2Agent({ id: session.agentId })) {
+    const derivedModes = modesFromConfigOptions(configOptions)
+    if (derivedModes !== undefined && !modesDuplicateThought(derivedModes, configOptions)) {
+      session.modes = derivedModes
+    }
+  }
   if (modesDuplicateThought(session.modes, session.configOptions)) delete session.modes
 }
 
@@ -530,12 +540,17 @@ export interface AcpClientHost {
   readonly elicitationTimeoutMs: () => number
   readonly onSessionUpdate: (params: SessionNotification) => void
   readonly onPermissionRequest: (acpSessionId: string, toolCall: unknown, options: PermissionOption[], signal?: AbortSignal) => Promise<RequestPermissionResponse>
+  /** ACP v2 only: control/subagent facts that never become parent transcript updates. */
+  readonly onAcpV2Fact?: (acpSessionId: string, update: unknown) => void
   readonly touch: () => void
   readonly sessionWorkspace?: () => SessionWorkspaceResolver | undefined
 }
 
 /** Wire ACP client notification and request handlers onto a fresh `client()` builder. */
 export function buildAcpClient(host: AcpClientHost, writeTextFile: boolean) {
+  // The built-in qoder-acp preset speaks the draft ACP v2 wire; every other
+  // agent keeps the stable v1 connection byte-for-byte.
+  if (isAcpV2Agent(host.def)) return buildAcpV2App(host)
   const app = client({ name: 'dsh-ntr' })
     .onNotification(methods.client.session.update, ctx => {
       host.onSessionUpdate(ctx.params)

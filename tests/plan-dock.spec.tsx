@@ -251,6 +251,35 @@ describe('client store plan folding & AcpPlanDock gate', () => {
     expect(liveRows[0]?.plan).toEqual(plan)
   })
 
+  it('excludes ACP v2 projected child plan frames from the parent plan in both host and client folds', () => {
+    const session = makeLiveSession()
+    applyDerivedSessionUpdate(session, 'qoder-acp', {
+      sessionUpdate: 'plan',
+      entries: [{ content: 'Parent step', status: 'in_progress' }],
+    } as unknown as SessionUpdate)
+    applyDerivedSessionUpdate(session, 'qoder-acp', {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'child-plan',
+      title: 'update_steps',
+      _meta: { 'dsh-ntr/parentToolCallId': 'launch-1', 'dsh-ntr/childSessionId': 'child-1' },
+      rawInput: { steps: [{ title: 'Child step', status: 'pending' }] },
+    } as unknown as SessionUpdate)
+    expect(session.plan).toEqual([{ content: 'Parent step', status: 'in_progress' }])
+
+    const liveTools = new LiveToolCallIndex()
+    const childBatch = [{
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'child-plan',
+        title: 'update_steps',
+        _meta: { 'dsh-ntr/parentToolCallId': 'launch-1', 'dsh-ntr/childSessionId': 'child-1' },
+        rawInput: { steps: [{ title: 'Child step', status: 'pending' }] },
+      },
+    }]
+    expect(liveTools.foldBatch('acp-v2', childBatch)).toBe(false)
+    expect(planOfBatch(childBatch, 'acp-v2', liveTools)).toBeUndefined()
+  })
+
   it('gates AcpPlanDock strictly on NTR mode, loaded chat id, and non-empty entries', () => {
     const samplePlan = [{ content: 'Step 1', status: 'in_progress' as const }]
     expect(acpPlanEntries(facts({

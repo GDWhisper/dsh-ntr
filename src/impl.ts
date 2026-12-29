@@ -89,6 +89,7 @@ export {
   hasUnambiguousModelSelector,
   mergeCatalogShape,
   modesDuplicateThought,
+  modesFromConfigOptions,
   parseCatalogOptions,
   splitAdapterModelId,
   usableConfigOptions,
@@ -96,11 +97,37 @@ export {
 
 // ---- ACP tool-call notifications ----
 
+// ---- ACP v2 wire normalization ----
+
+export type {
+  AcpV2IdleResolution,
+  AcpV2InitializeSummary,
+  AcpV2LaunchInfo,
+  AcpV2NormalizedUpdate,
+  AcpV2PermissionRequest,
+  AcpV2SessionResult,
+} from './impl/acp-v2.ts'
+export {
+  acpV2ContentText,
+  acpV2IdleOutcome,
+  acpV2LaunchInfoOf,
+  normalizeAcpV2Initialize,
+  normalizeAcpV2PermissionRequest,
+  normalizeAcpV2SessionResult,
+  normalizeAcpV2Update,
+  toAcpV2McpServers,
+  withAcpV2ChildMarker,
+  withAcpV2ChildSessionMarker,
+} from './impl/acp-v2.ts'
+
 export type { AcpContentRow, AcpDiffPayload, AcpToolCallDelta, AcpToolCallSnapshot } from './impl/content.ts'
 export {
+  ACP_V2_CHILD_SESSION_META_KEY,
+  ACP_V2_PARENT_CALL_META_KEY,
   ACP_TOOL_CALL_NAME,
   BOOKKEEPING_UPDATES,
   USER_ECHO_UPDATES,
+  acpV2ChildSessionIdOf,
   acpContentRows,
   acpToolCallArgsOf,
   acpToolCallDelta,
@@ -109,8 +136,10 @@ export {
   dumpJson,
   formatAcpDiff,
   isAcpToolContinuation,
+  isAcpV2ProjectedUpdate,
   isChildSessionUpdate,
   isFinalToolCallStatus,
+  subagentParentToolCallIdOf,
   updateContentToText,
 } from './impl/content.ts'
 

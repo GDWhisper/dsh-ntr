@@ -117,6 +117,25 @@ describe('AcpStore subagent lifecycle records (the panel data layer)', () => {
     expect(detailOf(store, 'acp:call-1')?.entries.map(entry => entry.seq)).toEqual([1, 2])
   })
 
+  it('folds ACP v2 projected child frames through the plugin parent marker', async () => {
+    const { store, apply } = makeStore(async (endpoint) =>
+      endpoint === 'subagents/detail' ? { ok: true, value: { entries: [] } } : { ok: true, value: {} })
+    await apply({ type: 'turn/metrics', sessionId: 'acp-s1', dshSessionId: 'chat-1', turnId: 't1', outputTokens: 1, burstMs: 1, final: true })
+    await store.loadSubagentDetail('chat-1', 'acp:call-v2')
+    await apply({
+      type: 'session/update',
+      sessionId: 'acp-s1',
+      seq: 7,
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'from the v2 child' },
+        _meta: { 'dsh-ntr/parentToolCallId': 'call-v2', 'dsh-ntr/childSessionId': 'child-1' },
+      },
+    })
+    store.flushUpdates()
+    expect(detailOf(store, 'acp:call-v2')?.entries.map(entry => entry.seq)).toEqual([7])
+  })
+
   it('keeps at most 64 worker detail indexes, evicting the least recently opened', async () => {
     const { store } = makeStore()
     for (let index = 0; index < 65; index += 1) {

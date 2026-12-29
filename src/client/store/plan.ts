@@ -8,15 +8,9 @@
  */
 
 import type { AcpPlanEntry, ChatSessionView, SessionView } from '../../protocol.ts'
+import { isChildSessionUpdate } from '../../impl/content.ts'
 import { extractPlanFromToolUpdate, isPlanToolName, normalizePlanEntries } from '../../protocol.ts'
 import type { LiveToolCallIndex } from './live-tools.ts'
-
-function isDetachedWorkerUpdate(update: Record<string, unknown>): boolean {
-  const meta = update._meta
-  if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return false
-  const parentId = (meta as Record<string, unknown>)['codebuddy.ai/parentToolCallId']
-  return typeof parentId === 'string' && parentId.trim() !== ''
-}
 
 function samePlanEntries(a: readonly AcpPlanEntry[] | undefined, b: readonly AcpPlanEntry[] | undefined): boolean {
   if (a === b) return true
@@ -44,7 +38,7 @@ export function planOfBatch(
   for (const item of items) {
     const update = item.update as Record<string, unknown> | undefined
     if (update === undefined || typeof update !== 'object' || update === null) continue
-    if (isDetachedWorkerUpdate(update)) continue
+    if (isChildSessionUpdate(update)) continue
     const kind = update.sessionUpdate
     if (kind === 'plan') {
       latest = normalizePlanEntries(update.entries)

@@ -22,7 +22,7 @@ ACP `session/request_permission` 原样映射：选项列表 / 名称 / 顺序 /
 
 ## 2. 路由：ledger 是唯一管线
 
-`PermissionHandler.handle`（`src/bridge/permission-handler.ts`，`AgentBridge.handlePermissionRequest` 薄委托）对每一条询问建 `PermissionLedger` 条目（到达即收场除外：`auto` + `0`、worker 内部审批、委派问题，即时以 `settleExpiredAsk` 收场、不建条目，见 §2.1 / §2.5），随即用 `permissionRequestFrame` 广播一次 `permission/request`。条目同时保存 `view`（`PendingPermissionFields`），供重连重放（§2.2）；没有 view 的条目仍可被应答，只是无法重放。**会话已不存在的早退**（`sessionForAcp` 查不到或记录已 `closed`）：不建条目、不广播卡，但恰广播一条 `level: 'error'` 的 `agent/notice`（点名工具与失活的 ACP 会话 id）后以 `cancelled` 收场——**严禁静默取消**，那会让 agent 收到「用户取消」而人既无卡也无日志（与 §5 表单提问的 `droppedAskNotice` 同纪律）。
+`PermissionHandler.handle`（`src/bridge/permission-handler.ts`，`AgentBridge.start` 的 `onPermissionRequest` 直接接线）对每一条询问建 `PermissionLedger` 条目（到达即收场除外：`auto` + `0`、worker 内部审批、委派问题，即时以 `settleExpiredAsk` 收场、不建条目，见 §2.1 / §2.5），随即用 `permissionRequestFrame` 广播一次 `permission/request`。条目同时保存 `view`（`PendingPermissionFields`），供重连重放（§2.2）；没有 view 的条目仍可被应答，只是无法重放。**会话已不存在的早退**（`sessionForAcp` 查不到或记录已 `closed`）：不建条目、不广播卡，但恰广播一条 `level: 'error'` 的 `agent/notice`（点名工具与失活的 ACP 会话 id）后以 `cancelled` 收场——**严禁静默取消**，那会让 agent 收到「用户取消」而人既无卡也无日志（与 §5 表单提问的 `droppedAskNotice` 同纪律）。
 
 **帧字段**：
 
@@ -217,7 +217,7 @@ to the config file"、"adopts a deadline the settings page writes while a sessio
 | 主题 | 位置 |
 |---|---|
 | 共享待答账本 | `src/impl/pending-request.ts` · `PendingRequestLedger` / `pendingReplayFrames` |
-| 权限请求处理 | `src/bridge/permission-handler.ts` · `PermissionHandler.handle`（`AgentBridge.handlePermissionRequest` 薄委托）；`src/bridge/turn-facts.ts` · `permissionToolName`；`src/bridge/shape.ts` · `permissionAskReason` |
+| 权限请求处理 | `src/bridge/permission-handler.ts` · `PermissionHandler.handle`（`AgentBridge.start` 的 `onPermissionRequest` 直接接线）；`src/bridge/turn-facts.ts` · `permissionToolName`；`src/bridge/shape.ts` · `permissionAskReason` |
 | 表单提问处理 | `src/bridge/elicitation-bridge.ts` · `handleBridgeElicitationRequest`；`src/impl/elicitation.ts` · `parseElicitationForm` / `validateElicitationOutcome` / `ElicitationLedger` / `elicitationRequestFrame` / `elicitationReplayFrames` |
 | 对话审批与表单卡 | `src/client/pending-dock.tsx` · `PendingDockShell` / `DeadlineBadge` / `useDeadlineClock`；`src/client/permission-dock.tsx` · `PermissionDock`；`src/client/elicitation-dock.tsx` · `ElicitationDock` / `ElicitationAskCard`；`src/client/index.tsx` · `conversation.input.dock` 注册 |
 | 重连重放 | `src/impl.ts` · `permissionRequestFrame` / `permissionReplayFrames` / `elicitationRequestFrame` / `elicitationReplayFrames`；`src/index.ts` · `/api/acp/stream` |

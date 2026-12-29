@@ -8,7 +8,7 @@ import {
 } from '@agentclientprotocol/sdk'
 import {
   AcpError, ElicitationLedger, PermissionLedger, childEnv,
-  downgradeUnsupportedResourceBlocks,
+  downgradeUnsupportedResourceBlocks, isChildSessionUpdate,
   normalizePromptUsage,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
@@ -691,7 +691,8 @@ export class AgentBridge {
       acpIndex: this.acpIndex,
       elicitationTimeoutMs: () => this.approvals.elicitationWindowMs,
       onSessionUpdate: params => { this.handleSessionUpdate(params) },
-      onPermissionRequest: (acpSessionId, toolCall, options, signal) => this.handlePermissionRequest(acpSessionId, toolCall, options, signal),
+      onPermissionRequest: (acpSessionId, toolCall, options, signal) => this.approvals.handle(acpSessionId, toolCall, options, signal),
+      onAcpV2Fact: (acpSessionId, update) => { const live = this.acpIndex.get(acpSessionId); if (live !== undefined && lifecycleOf(live) !== 'closed') this.onSessionFactDispatch?.(live, update as SessionUpdate) },
       touch: () => { this.touch() },
       sessionWorkspace: this.sessionWorkspace,
     }, writeTextFile)
@@ -1690,17 +1691,6 @@ export class AgentBridge {
   }
 
   /**
-   * Handle one `session/request_permission` (see `PermissionHandler.handle`).
-   *
-   * The host's approval chain is deliberately not involved: it could accept an
-   * ask and render nothing, leaving the turn hanging behind something invisible
-   * with no deadline (issue #2).
-   */
-  private handlePermissionRequest(acpSessionId: string, toolCall: unknown, options: PermissionOption[], signal?: AbortSignal): Promise<RequestPermissionResponse> {
-    return this.approvals.handle(acpSessionId, toolCall, options, signal)
-  }
-
-  /**
    * The bridge's narrow extension channel, or `undefined` with no connection.
    *
    * The connection belongs to this bridge alone, which is why the answer path
@@ -1808,7 +1798,7 @@ export class AgentBridge {
     // drain's prose from here (a steered prompt or a hold already consumes it,
     // and the collector checks that before taking anything).
     this.onSessionDrainText?.(session, params.update)
-    if (!replay && (kind === 'tool_call' || kind === 'tool_call_update')) {
+    if (!replay && !isChildSessionUpdate(params.update) && (kind === 'tool_call' || kind === 'tool_call_update')) {
       const { toolCallId, status } = params.update as { toolCallId: string; status?: string | null }
       // Antigravity replays a COMPLETED turn's tool frames on the next prompt.
       // A known id must not re-open the stall watchdog's long tool window: the

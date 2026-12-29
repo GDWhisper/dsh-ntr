@@ -173,6 +173,8 @@ dsh plugin --profile web add ./
   </tr>
 </table>
 
+> **Qoder 原生子代理**：在「添加智能体」中另有 **Qoder (ACP v2)** 预置，使用社区 ACP v2 适配器 [`qoder-agent-acp`](https://github.com/dream2333/qoder-agent-acp)（先执行 `npm install -g qoder-agent-acp`，并保持 `qodercli` 已登录）。它把 Qoder 的原生子代理作为独立 ACP v2 子会话上报：子代理过程不混入主对话，进度与明细进入子代理面板。原 **Qoder**（`qodercli --acp`）预置保持不变。
+
 ---
 
 ## 界面与规则

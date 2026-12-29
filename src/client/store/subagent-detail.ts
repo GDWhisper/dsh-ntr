@@ -174,8 +174,12 @@ export class SubagentDetailService {
 function parentToolCallIdOf(update: Record<string, unknown>): string | undefined {
   const meta = update._meta
   if (meta === null || typeof meta !== 'object') return undefined
-  const value = (meta as Record<string, unknown>)['codebuddy.ai/parentToolCallId']
-  return typeof value === 'string' && value !== '' ? value : undefined
+  const record = meta as Record<string, unknown>
+  for (const key of ['codebuddy.ai/parentToolCallId', 'dsh-ntr/parentToolCallId']) {
+    const value = record[key]
+    if (typeof value === 'string' && value !== '') return value
+  }
+  return undefined
 }
 
 /** Append one entry to a worker's index, dropping the oldest past the per-worker cap. */

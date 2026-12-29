@@ -323,12 +323,14 @@ describe('permission ask withdrawal and close ordering (AgentBridge)', () => {
     acpIndex: Map<string, unknown>
     conn?: unknown
     state: string
-    handlePermissionRequest(
-      acpSessionId: string,
-      toolCall: unknown,
-      options: Array<{ optionId: string; name: string; kind: string }>,
-      signal?: AbortSignal,
-    ): Promise<{ outcome: { outcome: string; optionId?: string } }>
+    approvals: {
+      handle(
+        acpSessionId: string,
+        toolCall: unknown,
+        options: Array<{ optionId: string; name: string; kind: string }>,
+        signal?: AbortSignal,
+      ): Promise<{ outcome: { outcome: string; optionId?: string } }>
+    }
     closeSession(session: unknown, reason: string): Promise<void>
   }
 
@@ -343,7 +345,7 @@ describe('permission ask withdrawal and close ordering (AgentBridge)', () => {
     seam.acpIndex.set('acp-withdraw', { sessionId: 'host-withdraw', acpSessionId: 'acp-withdraw', lifecycle: 'live' })
 
     const controller = new AbortController()
-    const answered = seam.handlePermissionRequest('acp-withdraw', { title: 'Bash' }, askOptions, controller.signal)
+    const answered = seam.approvals.handle('acp-withdraw', { title: 'Bash' }, askOptions, controller.signal)
     const request = events.find((event): event is Extract<AcpEvent, { type: 'permission/request' }> => event.type === 'permission/request')
     expect(request).toBeDefined()
     expect(bridge.permissions.has(request!.requestId)).toBe(true)
@@ -367,7 +369,7 @@ describe('permission ask withdrawal and close ordering (AgentBridge)', () => {
     seam.acpIndex.set('acp-detach', { sessionId: 'host-detach', acpSessionId: 'acp-detach', lifecycle: 'live' })
 
     const controller = new AbortController()
-    const answered = seam.handlePermissionRequest('acp-detach', { title: 'Bash' }, askOptions, controller.signal)
+    const answered = seam.approvals.handle('acp-detach', { title: 'Bash' }, askOptions, controller.signal)
     const request = events.find((event): event is Extract<AcpEvent, { type: 'permission/request' }> => event.type === 'permission/request')
     bridge.permissions.respond(request!.requestId, { outcome: 'selected', optionId: 'allow1' })
     await expect(answered).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow1' } })
@@ -384,7 +386,7 @@ describe('permission ask withdrawal and close ordering (AgentBridge)', () => {
     const session = { sessionId: 'host-close', acpSessionId: 'acp-close', lifecycle: 'live', running: true }
     seam.acpIndex.set('acp-close', session)
 
-    const asked = seam.handlePermissionRequest('acp-close', { title: 'Bash' }, askOptions)
+    const asked = seam.approvals.handle('acp-close', { title: 'Bash' }, askOptions)
     expect(bridge.permissions.sessionIds()).toHaveLength(1)
 
     // A `session/close` the agent never answers (it is blocked on the ask).

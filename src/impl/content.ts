@@ -578,6 +578,54 @@ export function describeUnhandledUpdate(kind: string, update: Record<string, unk
 const OPENCODE_CHILD_TOOL_PREFIX = /^ses_[A-Za-z0-9_-]+:.+$/
 
 /**
+ * Plugin-internal marker for an ACP v2 child-session update projected into
+ * the parent session's transcript for the subagent detail view. It is NOT an
+ * agent wire key: the v2 facade adds it, and the main-chat filters treat it
+ * like CodeBuddy's `parentToolCallId` so the child's prose/tools never render
+ * in the parent conversation.
+ */
+export const ACP_V2_PARENT_CALL_META_KEY = 'dsh-ntr/parentToolCallId'
+/** Plugin-internal marker naming the ACP v2 child session a projected update came from. */
+export const ACP_V2_CHILD_SESSION_META_KEY = 'dsh-ntr/childSessionId'
+
+function metaOf(update: unknown): Record<string, unknown> | undefined {
+  if (typeof update !== 'object' || update === null) return undefined
+  const meta = (update as Record<string, unknown>)._meta
+  return typeof meta === 'object' && meta !== null && !Array.isArray(meta)
+    ? meta as Record<string, unknown>
+    : undefined
+}
+
+/** The parent call id that attributes a projected child update, if any. */
+export function subagentParentToolCallIdOf(update: unknown): string | undefined {
+  const meta = metaOf(update)
+  if (meta === undefined) return undefined
+  for (const key of ['codebuddy.ai/parentToolCallId', ACP_V2_PARENT_CALL_META_KEY]) {
+    const value = meta[key]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  return undefined
+}
+
+/** The ACP v2 child session id carried by a projected child update, if any. */
+export function acpV2ChildSessionIdOf(update: unknown): string | undefined {
+  const meta = metaOf(update)
+  const value = meta?.[ACP_V2_CHILD_SESSION_META_KEY]
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+/** True for an ACP v2 child frame projected onto the parent session (either plugin marker). */
+export function isAcpV2ProjectedUpdate(update: unknown): boolean {
+  const meta = metaOf(update)
+  if (meta === undefined) return false
+  for (const key of [ACP_V2_PARENT_CALL_META_KEY, ACP_V2_CHILD_SESSION_META_KEY]) {
+    const value = meta[key]
+    if (typeof value === 'string' && value.trim() !== '') return true
+  }
+  return false
+}
+
+/**
  * Whether an ACP `session/update` payload is attributed to an internal
  * subagent/worker rather than the parent conversation's own assistant turn:
  * - CodeBuddy worker: `_meta["codebuddy.ai/parentToolCallId"]`
@@ -592,6 +640,8 @@ export function isChildSessionUpdate(update: unknown): boolean {
     const rec = meta as Record<string, unknown>
     const parentId = rec['codebuddy.ai/parentToolCallId']
     if (typeof parentId === 'string' && parentId.trim() !== '') return true
+    const v2ParentId = rec[ACP_V2_PARENT_CALL_META_KEY]
+    if (typeof v2ParentId === 'string' && v2ParentId.trim() !== '') return true
     const ocChild = rec['opencode/child-session']
     if (typeof ocChild === 'object' && ocChild !== null && !Array.isArray(ocChild)) {
       const id = (ocChild as Record<string, unknown>).id

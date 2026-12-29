@@ -2,7 +2,7 @@
  * The delegation-only session permission policy (plan §4.2 / §7.4): a shared
  * bridge's approval knobs must not preempt a delegate session's own rung, and
  * writing the policy must never touch the bridge-level fields. Drives
- * `handlePermissionRequest` directly (the permissions.spec.ts seam precedent):
+ * `PermissionHandler.handle` directly (the permissions.spec.ts seam precedent):
  * the mock agent only offers allow_once/reject_once, and preferOnce needs an
  * ask that offers allow_always beside allow_once.
  */
@@ -23,7 +23,9 @@ type PolicySeam = {
   acpIndex: Map<string, SeamSession>
   permissionTimeoutMode: PermissionTimeoutMode
   permissionTimeoutMs: number
-  handlePermissionRequest(acpSessionId: string, toolCall: unknown, options: Array<{ optionId: string; name: string; kind: string }>): Promise<{ outcome: { outcome: string; optionId?: string } }>
+  approvals: {
+    handle(acpSessionId: string, toolCall: unknown, options: Array<{ optionId: string; name: string; kind: string }>): Promise<{ outcome: { outcome: string; optionId?: string } }>
+  }
 }
 
 /** One bridge, two sessions on it: the main conversation and a delegate. */
@@ -53,13 +55,13 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
   it('bridge auto+0 answers the main ask on arrival; a delegate abort rung still reaches the ledger', async () => {
     const { bridge, seam, events, rpc } = makeSeam('auto', 0)
     // Main session: arrival-settled, no card, no ledger entry (constraint 13).
-    await expect(seam.handlePermissionRequest('acp-main', { title: 'Bash' }, bothKinds))
+    await expect(seam.approvals.handle('acp-main', { title: 'Bash' }, bothKinds))
       .resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'always1' } })
     expect(requestOf(events, 'host-main')).toBeUndefined()
     expect(events.filter(e => e.type === 'permission/expired' && e.sessionId === 'host-main')).toHaveLength(1)
     // Delegate {abort, 30000}: the frame ARRIVES and the service can answer cancelled.
     rpc.setPermissionPolicy('host-deleg', { mode: 'abort', windowMs: 30_000 })
-    const asked = seam.handlePermissionRequest('acp-deleg', { title: 'Bash' }, bothKinds)
+    const asked = seam.approvals.handle('acp-deleg', { title: 'Bash' }, bothKinds)
     const frame = requestOf(events, 'host-deleg')
     expect(frame).toMatchObject({ timeoutMode: 'abort' })
     expect(typeof frame!.deadlineAt).toBe('number')
@@ -70,7 +72,7 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
   it('bridge auto+0 does not preempt a delegate wait rung', async () => {
     const { bridge, seam, events, rpc } = makeSeam('auto', 0)
     rpc.setPermissionPolicy('host-deleg', { mode: 'wait', windowMs: 0 })
-    const asked = seam.handlePermissionRequest('acp-deleg', { title: 'Bash' }, bothKinds)
+    const asked = seam.approvals.handle('acp-deleg', { title: 'Bash' }, bothKinds)
     const frame = requestOf(events, 'host-deleg')
     expect(frame).toMatchObject({ timeoutMode: 'wait' })
     expect(frame).not.toHaveProperty('deadlineAt')
@@ -83,10 +85,10 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
   it('a bridge abort window does not time out a delegate wait rung', async () => {
     const { bridge, seam, events, rpc } = makeSeam('abort', 150)
     rpc.setPermissionPolicy('host-deleg', { mode: 'wait', windowMs: 0 })
-    const asked = seam.handlePermissionRequest('acp-deleg', { title: 'Bash' }, bothKinds)
+    const asked = seam.approvals.handle('acp-deleg', { title: 'Bash' }, bothKinds)
     const frame = requestOf(events, 'host-deleg')
     // The bridge's own timer IS armed — the main ask expires on it…
-    await expect(seam.handlePermissionRequest('acp-main', { title: 'Bash' }, bothKinds))
+    await expect(seam.approvals.handle('acp-main', { title: 'Bash' }, bothKinds))
       .resolves.toEqual({ outcome: { outcome: 'cancelled' } })
     // …but it never touches the delegate's human wait.
     expect(bridge.permissions.has(frame!.requestId)).toBe(true)
@@ -110,7 +112,7 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
 
   it('an ask from a closed/unknown session is cancelled with one error notice, never silently', async () => {
     const { bridge, seam, events } = makeSeam('wait', 300_000)
-    await expect(seam.handlePermissionRequest('acp-gone', { title: 'Bash' }, bothKinds))
+    await expect(seam.approvals.handle('acp-gone', { title: 'Bash' }, bothKinds))
       .resolves.toEqual({ outcome: { outcome: 'cancelled' } })
     const notices = events.filter((e): e is Extract<AcpEvent, { type: 'agent/notice' }> => e.type === 'agent/notice')
     expect(notices).toHaveLength(1)
@@ -129,7 +131,7 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
     // its own, so it settles by option kind instead of hanging a card nobody
     // can see — but the notice + expired frames stay.
     const toolCall = { title: 'Bash', _meta: { 'codebuddy.ai/parentToolCallId': 'call_parent' } }
-    await expect(seam.handlePermissionRequest('acp-main', toolCall, bothKinds))
+    await expect(seam.approvals.handle('acp-main', toolCall, bothKinds))
       .resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'always1' } })
     expect(events.filter(e => e.type === 'permission/request')).toHaveLength(0)
     expect(bridge.permissions.pendingViews()).toHaveLength(0)
@@ -145,7 +147,7 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
   it('a closed session answers like an unknown one: cancelled with one error notice', async () => {
     const { bridge, seam, events } = makeSeam('wait', 300_000)
     seam.acpIndex.set('acp-closed', { sessionId: 'host-closed', acpSessionId: 'acp-closed', lifecycle: 'closed' })
-    await expect(seam.handlePermissionRequest('acp-closed', { title: 'Bash' }, bothKinds))
+    await expect(seam.approvals.handle('acp-closed', { title: 'Bash' }, bothKinds))
       .resolves.toEqual({ outcome: { outcome: 'cancelled' } })
     const notices = events.filter((e): e is Extract<AcpEvent, { type: 'agent/notice' }> => e.type === 'agent/notice')
     expect(notices).toHaveLength(1)
@@ -171,7 +173,7 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
         'codebuddy.ai/memberName': 'explorer',
       },
     }
-    const asked = seam.handlePermissionRequest('acp-main', dispatchCall, bothKinds)
+    const asked = seam.approvals.handle('acp-main', dispatchCall, bothKinds)
     const frame = requestOf(events, 'host-main')
     expect(frame).toBeDefined()
     expect(frame).toMatchObject({ timeoutMode: 'wait' })
@@ -183,9 +185,9 @@ describe('a delegate session policy outranks the bridge knobs (plan §4.2)', () 
   it('preferOnce answers the delegate with allow_once; the main auto+0 keeps allow_always', async () => {
     const { seam, events, rpc } = makeSeam('auto', 0)
     rpc.setPermissionPolicy('host-deleg', { mode: 'auto', windowMs: 0, preferOnce: true })
-    await expect(seam.handlePermissionRequest('acp-deleg', { title: 'Bash' }, bothKinds))
+    await expect(seam.approvals.handle('acp-deleg', { title: 'Bash' }, bothKinds))
       .resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once1' } })
-    await expect(seam.handlePermissionRequest('acp-main', { title: 'Bash' }, bothKinds))
+    await expect(seam.approvals.handle('acp-main', { title: 'Bash' }, bothKinds))
       .resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'always1' } })
     // Both settled on arrival: no card for either, one expiry trace each.
     expect(events.filter(e => e.type === 'permission/request')).toHaveLength(0)

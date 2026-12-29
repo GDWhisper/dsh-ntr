@@ -145,6 +145,7 @@ export const AGENT_TITLE_SHORT_NAMES: Readonly<Record<string, string>> = {
   kiro: 'Kiro',
   qoder: 'Qoder',
   'qoder-cn': 'QoderCN',
+  'qoder-acp': 'QoderACP',
   agy: 'AGY',
   grok: 'Grok',
   gemini: 'Gemini',

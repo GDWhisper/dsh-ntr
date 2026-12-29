@@ -283,6 +283,14 @@ export interface AgentPreset {
   executables: string[]
   defaultCommand: string
   defaultArgs: string[]
+  /**
+   * INTERNAL protocol line for a built-in preset: `'v2'` selects the
+   * experimental ACP v2 client facade instead of the v1 connection. Never
+   * rendered in the settings form and never written from an `agent/save`
+   * payload — the preset id is the single owner of this fact (qoder-agent-acp
+   * serves sessions over ACP v2 only, so a v1 handshake cannot run it).
+   */
+  acpProtocol?: 'v2'
   /** Absent = we do not know a verified install command for this preset. */
   install?: AgentInstallRecipe
 }
@@ -443,6 +451,17 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['qoderclicn'],
     defaultCommand: 'qoderclicn',
     defaultArgs: ['--acp'],
+  },
+  {
+    id: 'qoder-acp',
+    name: 'Qoder (ACP v2)',
+    homepage: 'https://github.com/dream2333/qoder-agent-acp',
+    description: 'Qoder via qoder-agent-acp — ACP v2 adapter with native subagent sessions',
+    executables: ['qoder-agent-acp'],
+    defaultCommand: 'qoder-agent-acp',
+    defaultArgs: [],
+    install: { kind: 'npm', package: 'qoder-agent-acp' },
+    acpProtocol: 'v2',
   },
   {
     id: 'agy',
