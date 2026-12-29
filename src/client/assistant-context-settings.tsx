@@ -6,10 +6,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AssistantSettings, AssistantSettingsPatch } from '../protocol/assistant.ts'
 import {
+  ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS,
   ASSISTANT_CONTEXT_MAX_SOFT_CAP_TOKENS,
   ASSISTANT_CONTEXT_MAX_TRIGGER_RATIO,
   ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS,
   ASSISTANT_CONTEXT_MIN_TRIGGER_RATIO,
+  ASSISTANT_CONTEXT_SOFT_CAP_PRESETS,
   resolveAssistantContextSettings,
   type AssistantColdWakePolicy,
   type AssistantContextSettingsPatch,
@@ -31,10 +33,14 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
   const [shadowIdleMinDraft, setShadowIdleMinDraft] = useState(String(Math.round(ctx.shadowSummaryIdleMs / 60_000)))
   const [cacheMinDraft, setCacheMinDraft] = useState(String(Math.round(ctx.cacheWindowMs / 60_000)))
   const lastCommittedRef = useRef<Record<string, number>>({})
+  const softCapRef = useRef(ctx.softCapTokens)
+  softCapRef.current = ctx.softCapTokens
+  const softCapSeqRef = useRef(0)
 
   const patchCtx = (next: AssistantContextSettingsPatch): Promise<boolean> => patch({ context: next })
 
   useEffect(() => {
+    softCapSeqRef.current += 1
     setSoftCapDraft(String(ctx.softCapTokens))
     lastCommittedRef.current.softCap = ctx.softCapTokens
   }, [ctx.softCapTokens])
@@ -82,6 +88,20 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
     }
   }
 
+  const applySoftCapPreset = (tokens: number): void => {
+    const seq = ++softCapSeqRef.current
+    setSoftCapDraft(String(tokens))
+    lastCommittedRef.current.softCap = tokens
+    if (ctx.softCapTokens !== tokens) {
+      void patchCtx({ softCapTokens: tokens }).then(ok => {
+        if (!ok && seq === softCapSeqRef.current) {
+          setSoftCapDraft(String(softCapRef.current))
+          lastCommittedRef.current.softCap = softCapRef.current
+        }
+      })
+    }
+  }
+
   return (
     <div style={{ marginTop: 20 }}>
       <div className="dwa-section-heading" style={{ marginBottom: 8 }}>
@@ -99,35 +119,55 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
       </div>
 
       <div className="dwa-preferences">
-        <div className="dwa-preference-row">
-          <div>
-            <div className="dwa-preference-label">{acp.label('单会话成本软上限 (tokens)', 'Session token soft cap')}</div>
-            <div className="dwa-preference-copy">
-              {acp.label(
-                `默认 64000（设 0 不限制，或至少 ${String(ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS)}）`,
-                `Default 64000 (0 disables cap, or at least ${String(ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS)})`,
-              )}
+        <div className="dwa-preference-row is-stack">
+          <div className="ntr-asst-softcap-head">
+            <div>
+              <div className="dwa-preference-label">{acp.label('单会话成本软上限 (tokens)', 'Session token soft cap')}</div>
+              <div className="dwa-preference-copy">
+                {acp.label(
+                  `默认 ${String(ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS)}（设 0 不限制，或至少 ${String(ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS)}）`,
+                  `Default ${String(ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS)} (0 disables cap, or at least ${String(ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS)})`,
+                )}
+              </div>
             </div>
+            <input
+              type="number"
+              className="ntr-asst-select"
+              style={{ width: 120 }}
+              aria-label={acp.label('单会话成本软上限', 'Session token soft cap')}
+              min={0}
+              max={ASSISTANT_CONTEXT_MAX_SOFT_CAP_TOKENS}
+              step={1000}
+              disabled={saving}
+              value={softCapDraft}
+              onChange={event => setSoftCapDraft(event.target.value)}
+              onBlur={() => commitInt('softCap', softCapDraft, ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS, ASSISTANT_CONTEXT_MAX_SOFT_CAP_TOKENS, ctx.softCapTokens, v => { softCapSeqRef.current += 1; void patchCtx({ softCapTokens: v }) }, setSoftCapDraft, true)}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  commitInt('softCap', softCapDraft, ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS, ASSISTANT_CONTEXT_MAX_SOFT_CAP_TOKENS, ctx.softCapTokens, v => { softCapSeqRef.current += 1; void patchCtx({ softCapTokens: v }) }, setSoftCapDraft, true)
+                }
+              }}
+            />
           </div>
-          <input
-            type="number"
-            className="ntr-asst-select"
-            style={{ width: 120 }}
-            aria-label={acp.label('单会话成本软上限', 'Session token soft cap')}
-            min={0}
-            max={ASSISTANT_CONTEXT_MAX_SOFT_CAP_TOKENS}
-            step={1000}
-            disabled={saving}
-            value={softCapDraft}
-            onChange={event => setSoftCapDraft(event.target.value)}
-            onBlur={() => commitInt('softCap', softCapDraft, ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS, ASSISTANT_CONTEXT_MAX_SOFT_CAP_TOKENS, ctx.softCapTokens, v => { void patchCtx({ softCapTokens: v }) }, setSoftCapDraft, true)}
-            onKeyDown={event => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                commitInt('softCap', softCapDraft, ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS, ASSISTANT_CONTEXT_MAX_SOFT_CAP_TOKENS, ctx.softCapTokens, v => { void patchCtx({ softCapTokens: v }) }, setSoftCapDraft, true)
-              }
-            }}
-          />
+          <div className="ntr-asst-preset-row" role="group" aria-label={acp.label('单会话成本软上限预设', 'Session token soft cap presets')}>
+            {ASSISTANT_CONTEXT_SOFT_CAP_PRESETS.map(preset => {
+              const active = ctx.softCapTokens === preset.tokens
+              return (
+                <button
+                  key={preset.tokens}
+                  type="button"
+                  className={active ? 'ntr-asst-preset-btn is-on' : 'ntr-asst-preset-btn'}
+                  aria-pressed={active}
+                  disabled={saving}
+                  onMouseDown={event => { event.preventDefault() }}
+                  onClick={() => applySoftCapPreset(preset.tokens)}
+                >
+                  {preset.label}
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         <div className="dwa-preference-row">

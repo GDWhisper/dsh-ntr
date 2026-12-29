@@ -839,4 +839,84 @@ describe('Personal assistant UI', () => {
     expect(sent).toHaveLength(10)
     expect(sent.find(item => item.name === 'logo.svg')?.kind).toBe('file')
   })
+
+  it('defaults session soft cap to 128k, applies preset buttons, and preserves custom input', async () => {
+    const { acp, ui, mocks } = makeFakeStore()
+    mocks.assistant.updateSettings.mockResolvedValue(true)
+    const { rerender } = render(<AssistantSettingsTab acp={acp} ui={ui} />)
+
+    expect(screen.getByText(/默认 128000/)).toBeTruthy()
+    const input = screen.getByLabelText('单会话成本软上限') as HTMLInputElement
+    expect(input.value).toBe('128000')
+
+    const presets = ['64k', '128k', '160k', '200k', '256k', '300k', '400k', '512k', '600k', '1m']
+    for (const label of presets) {
+      const btn = screen.getByRole('button', { name: label })
+      expect(btn.getAttribute('aria-pressed')).toBe(label === '128k' ? 'true' : 'false')
+    }
+
+    // Dirty draft + clicking the already-active preset resets without saving.
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '99999' } })
+    await act(async () => {
+      const btn128 = screen.getByRole('button', { name: '128k' })
+      expect(fireEvent.mouseDown(btn128)).toBe(false)
+      fireEvent.click(btn128)
+    })
+    expect(mocks.assistant.updateSettings).not.toHaveBeenCalled()
+    expect(input.value).toBe('128000')
+
+    // Dirty draft in the input must not override clicking a preset button.
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '99999' } })
+    await act(async () => {
+      const btn256 = screen.getByRole('button', { name: '256k' })
+      expect(fireEvent.mouseDown(btn256)).toBe(false)
+      fireEvent.click(btn256)
+    })
+    expect(mocks.assistant.updateSettings).toHaveBeenCalledTimes(1)
+    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ context: { softCapTokens: 256_000 } })
+    expect(input.value).toBe('256000')
+
+    // Re-render with saved custom value: no preset should remain active.
+    const customUi: UiState = {
+      ...ui,
+      assistant: {
+        ...ui.assistant!,
+        settings: { ...ui.assistant!.settings, context: { softCapTokens: 150_000 } },
+      },
+    }
+    rerender(<AssistantSettingsTab acp={acp} ui={customUi} />)
+    expect((screen.getByLabelText('单会话成本软上限') as HTMLInputElement).value).toBe('150000')
+    for (const label of presets) {
+      expect(screen.getByRole('button', { name: label }).getAttribute('aria-pressed')).toBe('false')
+    }
+
+    // Custom entry still commits via Enter.
+    await act(async () => {
+      fireEvent.change(input, { target: { value: '180000' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    })
+    expect(mocks.assistant.updateSettings).toHaveBeenLastCalledWith({ context: { softCapTokens: 180_000 } })
+  })
+
+  it('reverts soft cap draft and allows retry when saving a preset fails', async () => {
+    const { acp, ui, mocks } = makeFakeStore()
+    mocks.assistant.updateSettings.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    render(<AssistantSettingsTab acp={acp} ui={ui} />)
+
+    const input = screen.getByLabelText('单会话成本软上限') as HTMLInputElement
+    const btn512 = screen.getByRole('button', { name: '512k' })
+    await act(async () => {
+      fireEvent.click(btn512)
+    })
+    expect(mocks.assistant.updateSettings).toHaveBeenNthCalledWith(1, { context: { softCapTokens: 512_000 } })
+    expect(input.value).toBe('128000')
+
+    // Retrying the same preset still submits a save (lastCommittedRef rolled back).
+    await act(async () => {
+      fireEvent.click(btn512)
+    })
+    expect(mocks.assistant.updateSettings).toHaveBeenNthCalledWith(2, { context: { softCapTokens: 512_000 } })
+  })
 })

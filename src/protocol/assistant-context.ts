@@ -13,7 +13,19 @@ export const ASSISTANT_CONTEXT_SAFETY_RATIO = 0.10
 export const ASSISTANT_CONTEXT_DEFAULT_TRIGGER_RATIO = 0.80
 export const ASSISTANT_CONTEXT_MIN_TRIGGER_RATIO = 0.30
 export const ASSISTANT_CONTEXT_MAX_TRIGGER_RATIO = 0.95
-export const ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS = 64_000
+export const ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS = 128_000
+export const ASSISTANT_CONTEXT_SOFT_CAP_PRESETS: ReadonlyArray<{ label: string; tokens: number }> = [
+  { label: '64k', tokens: 64_000 },
+  { label: '128k', tokens: 128_000 },
+  { label: '160k', tokens: 160_000 },
+  { label: '200k', tokens: 200_000 },
+  { label: '256k', tokens: 256_000 },
+  { label: '300k', tokens: 300_000 },
+  { label: '400k', tokens: 400_000 },
+  { label: '512k', tokens: 512_000 },
+  { label: '600k', tokens: 600_000 },
+  { label: '1m', tokens: 1_000_000 },
+]
 export const ASSISTANT_CONTEXT_MAX_SOFT_CAP_TOKENS = 2_000_000
 export const ASSISTANT_CONTEXT_MIN_POSITIVE_SOFT_CAP_TOKENS = 4_000
 export const ASSISTANT_CONTEXT_DEFAULT_SHADOW_MIN_TOKENS = 32_000
@@ -33,7 +45,7 @@ export type AssistantColdWakeAction = 'shadow' | 'compact' | 'direct'
 export interface AssistantContextSettings {
   /** Fraction of available model budget triggering automatic compaction (default 0.80). */
   triggerRatio?: number
-  /** Per-session token soft cap (default 64_000; 0 disables soft cap and follows model window). */
+  /** Per-session token soft cap (default 128_000; 0 disables soft cap and follows model window). */
   softCapTokens?: number
   /** Pre-generate a shadow summary while prompt cache is still warm (default true). */
   shadowSummaryEnabled?: boolean

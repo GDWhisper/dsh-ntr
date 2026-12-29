@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS,
   ASSISTANT_CONTEXT_DEFAULT_WINDOW,
+  ASSISTANT_CONTEXT_SOFT_CAP_PRESETS,
   computeAssistantContextBudget,
   estimateAssistantTokens,
 } from '../src/protocol/assistant-context.ts'
@@ -38,12 +39,27 @@ function turnPair(index: number, text: string): StoredNativeLlmMessage[] {
 
 describe('assistant context budget & protocol validation', () => {
   it('computes dual-watermark threshold as min(available * ratio, softCap)', () => {
-    // 1M window with default 64k soft cap -> soft cap governs.
+    // Default soft cap is 128k with expected presets.
+    expect(ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS).toBe(128_000)
+    expect(ASSISTANT_CONTEXT_SOFT_CAP_PRESETS.map(p => [p.label, p.tokens])).toEqual([
+      ['64k', 64_000],
+      ['128k', 128_000],
+      ['160k', 160_000],
+      ['200k', 200_000],
+      ['256k', 256_000],
+      ['300k', 300_000],
+      ['400k', 400_000],
+      ['512k', 512_000],
+      ['600k', 600_000],
+      ['1m', 1_000_000],
+    ])
+
+    // 1M window with default 128k soft cap -> soft cap governs.
     const large = computeAssistantContextBudget({ contextWindow: 1_000_000 })
     expect(large.contextWindow).toBe(1_000_000)
     expect(large.compactionThresholdTokens).toBe(ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS)
 
-    // 32k window with 64k soft cap -> model window ratio governs.
+    // 32k window with 128k soft cap -> model window ratio governs.
     const small = computeAssistantContextBudget({ contextWindow: 32_000 })
     expect(small.contextWindow).toBe(32_000)
     expect(small.compactionThresholdTokens).toBeLessThan(32_000)
