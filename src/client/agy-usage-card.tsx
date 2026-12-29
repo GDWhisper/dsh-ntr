@@ -1,6 +1,7 @@
 /** Official agy / ACP v2 account-quota card opened from the locked composer tag. */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { AgentUsageBucket } from '../protocol.ts'
 import { placeMenu } from './acp-menu.tsx'
@@ -28,6 +29,7 @@ function ensureStyle(): void {
 .ntr-acp-usage-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .ntr-acp-usage-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ntr-acp-usage-value { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ntr-acp-usage-value-prefix, .ntr-acp-usage-value-suffix, .ntr-acp-usage-value-frac { font-size: 0.85em; font-weight: 400; color: var(--dsw-alias-label-secondary, #6b7280); }
 .ntr-acp-usage-track { height: 4px; margin-top: 5px; border-radius: 999px; overflow: hidden; background: var(--dsw-alias-bg-layer-3, #e5e7eb); }
 .ntr-acp-usage-fill { height: 100%; border-radius: inherit; background: var(--dsw-alias-state-success-primary, #22c55e); }
 .ntr-acp-usage-bucket.is-warn .ntr-acp-usage-fill { background: var(--dsw-alias-state-warn-primary, #eab308); }
@@ -61,8 +63,8 @@ const GROUP_DESC_LABELS: Record<string, Phrase> = {
 }
 
 const BUCKET_NAME_LABELS: Record<string, Phrase> = {
-  'Weekly Limit Remaining': { zh: '每周额度剩余', en: 'Weekly Limit Remaining' },
-  'Five Hour Limit Remaining': { zh: '5 小时额度剩余', en: 'Five Hour Limit Remaining' },
+  'Weekly Limit Remaining': { zh: '每周额度', en: 'Weekly Limit' },
+  'Five Hour Limit Remaining': { zh: '5 小时额度', en: 'Five Hour Limit' },
   'AI Credits': { zh: 'AI 积分', en: 'AI Credits' },
   credits: { zh: '积分', en: 'credits' },
   quota: { zh: '额度', en: 'quota' },
@@ -106,9 +108,62 @@ export function usageBucketTone(bucket: AgentUsageBucket): '' | 'is-warn' | 'is-
   return ''
 }
 
+export function splitLocaleNumber(value: number, locale?: string): { whole: string; fraction?: string } {
+  const parts = new Intl.NumberFormat(locale).formatToParts(value)
+  const decimalIndex = parts.findIndex(part => part.type === 'decimal')
+  if (decimalIndex === -1) return { whole: parts.map(part => part.value).join('') }
+  return {
+    whole: parts.slice(0, decimalIndex).map(part => part.value).join(''),
+    fraction: parts.slice(decimalIndex).map(part => part.value).join(''),
+  }
+}
+
+function formattedNumberNode(value: number): ReactNode {
+  const { whole, fraction } = splitLocaleNumber(value)
+  if (fraction === undefined) return whole
+  return (
+    <>
+      {whole}
+      <span className="ntr-acp-usage-value-frac">{fraction}</span>
+    </>
+  )
+}
+
+export function usageBucketValueNode(bucket: AgentUsageBucket, label: (zh: string, en: string) => string): ReactNode {
+  if (bucket.disabled === true) return label('已禁用', 'Disabled')
+  if (bucket.remainingFraction !== undefined) {
+    const pct = `${String(Math.round(bucket.remainingFraction * 100))}%`
+    const prefix = label('剩余 ', '')
+    const suffix = label('', ' left')
+    return (
+      <>
+        {prefix !== '' && <span className="ntr-acp-usage-value-prefix">{prefix}</span>}
+        {pct}
+        {suffix !== '' && <span className="ntr-acp-usage-value-suffix">{suffix}</span>}
+      </>
+    )
+  }
+  if (bucket.remainingAmount !== undefined) return formattedNumberNode(bucket.remainingAmount)
+  if (bucket.usedAmount !== undefined) {
+    const prefix = label('已用 ', '')
+    const suffix = label('', ' used')
+    return (
+      <>
+        {prefix !== '' && <span className="ntr-acp-usage-value-prefix">{prefix}</span>}
+        {formattedNumberNode(bucket.usedAmount)}
+        {suffix !== '' && <span className="ntr-acp-usage-value-suffix">{suffix}</span>}
+      </>
+    )
+  }
+  return '—'
+}
+
 export function usageBucketValue(bucket: AgentUsageBucket, label: (zh: string, en: string) => string): string {
   if (bucket.disabled === true) return label('已禁用', 'Disabled')
-  if (bucket.remainingFraction !== undefined) return `${String(Math.round(bucket.remainingFraction * 100))}%`
+  if (bucket.remainingFraction !== undefined) {
+    const pct = `${String(Math.round(bucket.remainingFraction * 100))}%`
+    return label(`剩余 ${pct}`, `${pct} left`)
+  }
   if (bucket.remainingAmount !== undefined) return bucket.remainingAmount.toLocaleString()
   if (bucket.usedAmount !== undefined) return label(`已用 ${bucket.usedAmount.toLocaleString()}`, `${bucket.usedAmount.toLocaleString()} used`)
   return '—'
@@ -224,11 +279,12 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
             {group.description !== undefined && <div className="ntr-acp-usage-group-desc">{usageGroupDesc(group.description, acp.label)}</div>}
             {group.buckets.map(bucket => {
               const reset = usageResetText(bucket.resetTime, acp.label)
+              const valueText = usageBucketValue(bucket, acp.label)
               return (
                 <div className={`ntr-acp-usage-bucket ${usageBucketTone(bucket)}`} key={bucket.id}>
                   <div className="ntr-acp-usage-row">
                     <span className="ntr-acp-usage-name">{usageBucketName(bucket.name, acp.label)}</span>
-                    <span className="ntr-acp-usage-value">{usageBucketValue(bucket, acp.label)}</span>
+                    <span className="ntr-acp-usage-value" title={valueText}>{usageBucketValueNode(bucket, acp.label)}</span>
                   </div>
                   {bucket.remainingFraction !== undefined && bucket.disabled !== true && (
                     <div className="ntr-acp-usage-track" aria-hidden>

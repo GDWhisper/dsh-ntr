@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AgyUsageCard,
+  splitLocaleNumber,
   usageBucketName,
   usageBucketTone,
   usageBucketValue,
@@ -54,10 +55,13 @@ describe('AgyUsageCard', () => {
   it('renders quota buckets, reset times and the explicit refresh gesture', () => {
     const { loadAgentUsage } = mount({ agentUsage: { agy: result }, loadingAgentUsage: {} })
     expect(screen.getByText('Gemini 模型')).toBeTruthy()
-    expect(screen.getByText('每周额度剩余')).toBeTruthy()
-    expect(screen.getByText('5 小时额度剩余')).toBeTruthy()
-    expect(screen.getByText('97%')).toBeTruthy()
-    expect(screen.getByText('5%')).toBeTruthy()
+    expect(screen.getByText('每周额度')).toBeTruthy()
+    expect(screen.getByText('5 小时额度')).toBeTruthy()
+    const values = Array.from(document.querySelectorAll<HTMLElement>('.ntr-acp-usage-value'))
+    expect(values[0]?.textContent).toBe('剩余 97%')
+    expect(values[0]?.querySelector('.ntr-acp-usage-value-prefix')?.textContent).toBe('剩余 ')
+    expect(values[1]?.textContent).toBe('剩余 5%')
+    expect(values[1]?.querySelector('.ntr-acp-usage-value-prefix')?.textContent).toBe('剩余 ')
     expect(screen.getAllByText(/重置于/)).toHaveLength(2)
     fireEvent.click(screen.getByRole('button', { name: '刷新' }))
     expect(loadAgentUsage).toHaveBeenCalledWith('agy', true)
@@ -75,32 +79,91 @@ describe('AgyUsageCard', () => {
     const failed: AgentUsageResult = { ...result, status: 'error', message: '网络不可用' }
     mount({ agentUsage: { agy: failed }, loadingAgentUsage: {} })
     expect(screen.getByRole('alert').textContent).toContain('网络不可用')
-    expect(screen.getByText('97%')).toBeTruthy()
+    expect(document.querySelector('.ntr-acp-usage-value')?.textContent).toBe('剩余 97%')
   })
 
   it('uses warn/danger tones only for low remaining shares', () => {
     expect(usageBucketTone({ id: 'a', name: 'A', window: '5h', remainingFraction: 0.5 })).toBe('')
     expect(usageBucketTone({ id: 'a', name: 'A', window: '5h', remainingFraction: 0.2 })).toBe('is-warn')
     expect(usageBucketTone({ id: 'a', name: 'A', window: '5h', remainingFraction: 0.05 })).toBe('is-danger')
-    expect(usageBucketValue({ id: 'a', name: 'A', window: '5h', remainingFraction: 0.5 }, label)).toBe('50%')
+    expect(usageBucketValue({ id: 'a', name: 'A', window: '5h', remainingFraction: 0.5 }, label)).toBe('剩余 50%')
+    expect(usageBucketValue({ id: 'a', name: 'A', window: '5h', remainingFraction: 0.5 }, (_zh, en) => en)).toBe('50% left')
     expect(usageBucketValue({ id: 'a', name: 'A', window: '5h', disabled: true }, label)).toBe('已禁用')
     expect(usageBucketValue({ id: 's', name: 'credits', window: 'session', usedAmount: 0 }, label)).toBe('已用 0')
     expect(usageBucketValue({ id: 's', name: 'credits', window: 'session', usedAmount: 12 }, (_zh, en) => en)).toBe('12 used')
   })
 
-  it('renders usedAmount-only buckets in the popover DOM', () => {
+  it('renders usedAmount-only buckets with subdued prefix and fractional digits', () => {
     const qoder: AgentUsageResult = {
       agentId: 'qoder-cn-acp',
       status: 'ok',
       fetchedAt: Date.parse('2026-12-29T15:00:00Z'),
-      groups: [{ name: 'This session', buckets: [{ id: 'session-credits', name: 'credits', window: 'session', usedAmount: 0 }] }],
+      groups: [{
+        name: 'This session',
+        buckets: [
+          { id: 'session-credits-zero', name: 'credits', window: 'session', usedAmount: 0 },
+          { id: 'session-credits', name: 'credits', window: 'session', usedAmount: 46.598 },
+        ],
+      }],
     }
     const anchor = document.createElement('button')
     document.body.appendChild(anchor)
     render(<AgyUsageCard acp={fakeStore({ agentUsage: { 'qoder-cn-acp': qoder }, loadingAgentUsage: {} }, vi.fn(async () => {}))} agentId="qoder-cn-acp" agentTitle="Qoder CN (ACP v2)" anchor={anchor} onClose={vi.fn()} />)
     expect(screen.getByText('当前会话')).toBeTruthy()
-    expect(screen.getByText('积分')).toBeTruthy()
-    expect(screen.getByText('已用 0')).toBeTruthy()
+    expect(screen.getAllByText('积分')).toHaveLength(2)
+
+    const values = Array.from(document.querySelectorAll<HTMLElement>('.ntr-acp-usage-value'))
+    expect(values[0]?.textContent).toBe('已用 0')
+    expect(values[0]?.querySelector('.ntr-acp-usage-value-prefix')?.textContent).toBe('已用 ')
+    expect(values[0]?.querySelector('.ntr-acp-usage-value-frac')).toBeNull()
+
+    expect(values[1]?.textContent).toBe(`已用 ${new Intl.NumberFormat().format(46.598)}`)
+    expect(values[1]?.getAttribute('title')).toBe(`已用 ${new Intl.NumberFormat().format(46.598)}`)
+    expect(values[1]?.querySelector('.ntr-acp-usage-value-prefix')?.textContent).toBe('已用 ')
+    expect(values[1]?.querySelector('.ntr-acp-usage-value-frac')?.textContent).toBe('.598')
+    expect(splitLocaleNumber(46.598, 'en-US')).toEqual({ whole: '46', fraction: '.598' })
+    expect(splitLocaleNumber(1842, 'en-US')).toEqual({ whole: '1,842' })
+    expect(splitLocaleNumber(46.598, 'de-DE')).toEqual({ whole: '46', fraction: ',598' })
+    expect(splitLocaleNumber(1842, 'de-DE')).toEqual({ whole: '1.842' })
+    expect(splitLocaleNumber(0, 'en-US')).toEqual({ whole: '0' })
+  })
+
+  it('subdues trailing suffixes and renders non-redundant English quota labels', () => {
+    const qoder: AgentUsageResult = {
+      agentId: 'qoder',
+      status: 'ok',
+      fetchedAt: Date.parse('2026-12-29T15:00:00Z'),
+      groups: [
+        {
+          name: 'Gemini Models',
+          buckets: [
+            { id: 'weekly', name: 'Weekly Limit Remaining', window: 'weekly', remainingFraction: 0.5 },
+            { id: 'credits', name: 'AI Credits', window: 'cycle', remainingAmount: 12.5 },
+          ],
+        },
+        { name: 'This session', buckets: [{ id: 'session-credits', name: 'credits', window: 'session', usedAmount: 46.598 }] },
+      ],
+    }
+    const snapshot = { agentUsage: { qoder }, loadingAgentUsage: {} }
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    const store = {
+      subscribe: () => () => {},
+      getSnapshot: () => snapshot,
+      loadAgentUsage: vi.fn(async () => {}),
+      label: (_zh: string, en: string) => en,
+    } as unknown as AcpStore
+    render(<AgyUsageCard acp={store} agentId="qoder" agentTitle="Qoder" anchor={anchor} onClose={vi.fn()} />)
+    expect(screen.getByText('Weekly Limit')).toBeTruthy()
+    const values = Array.from(document.querySelectorAll<HTMLElement>('.ntr-acp-usage-value'))
+    expect(values[0]?.textContent).toBe('50% left')
+    expect(values[0]?.querySelector('.ntr-acp-usage-value-suffix')?.textContent).toBe(' left')
+    expect(values[1]?.textContent).toBe(new Intl.NumberFormat().format(12.5))
+    expect(values[1]?.querySelector('.ntr-acp-usage-value-frac')?.textContent).toBe('.5')
+    expect(values[2]?.textContent).toBe(`${new Intl.NumberFormat().format(46.598)} used`)
+    expect(values[2]?.querySelector('.ntr-acp-usage-value-prefix')).toBeNull()
+    expect(values[2]?.querySelector('.ntr-acp-usage-value-frac')?.textContent).toBe('.598')
+    expect(values[2]?.querySelector('.ntr-acp-usage-value-suffix')?.textContent).toBe(' used')
   })
 
   it('localizes known Qoder and Antigravity quota labels in zh and keeps en / unknown verbatim', () => {
@@ -122,8 +185,10 @@ describe('AgyUsageCard', () => {
     expect(usageGroupDesc('Models within this group: Gemini Helium, Gemini Hydrogen', en)).toBe('Models within this group: Gemini Helium, Gemini Hydrogen')
     expect(usageGroupDesc('Other note', label)).toBe('Other note')
 
-    expect(usageBucketName('Weekly Limit Remaining', label)).toBe('每周额度剩余')
-    expect(usageBucketName('Five Hour Limit Remaining', label)).toBe('5 小时额度剩余')
+    expect(usageBucketName('Weekly Limit Remaining', label)).toBe('每周额度')
+    expect(usageBucketName('Weekly Limit Remaining', en)).toBe('Weekly Limit')
+    expect(usageBucketName('Five Hour Limit Remaining', label)).toBe('5 小时额度')
+    expect(usageBucketName('Five Hour Limit Remaining', en)).toBe('Five Hour Limit')
     expect(usageBucketName('AI Credits', label)).toBe('AI 积分')
     expect(usageBucketName('credits', label)).toBe('积分')
     expect(usageBucketName('1,842 / 2,000 credits', label)).toBe('1,842 / 2,000 积分')
