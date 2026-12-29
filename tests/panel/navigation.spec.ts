@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 import { act, cleanup, fireEvent, isInaccessible, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { acpSettingsDialogFromHost, acpSettingsDialogIsOpen, acpSettingsDialogPage, closeAcpSettingsDialog, openAcpSettingsDialog } from '../../src/client/acp-ui.tsx'
 import { AcpSettingsSection } from '../../src/client/panel.tsx'
+import { AcpSettingsDialog } from '../../src/client/settings-dialog.tsx'
 import { createPanelFixture } from '../panel-fixture.ts'
 import { byRole, category, click, detail, expectHiddenButMounted, findByRole, mountPanel, payloads, permission, queryByRole, textbox } from './harness.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  closeAcpSettingsDialog()
+  cleanup()
+})
 
 describe('AcpSettingsSection navigation', () => {
   it('starts with collapsed agents, no creation form, and no model cache read or probe', async () => {
@@ -367,5 +372,72 @@ describe('AcpSettingsSection navigation', () => {
     }
     await click(byRole('button', '查看诊断', screen.getByRole('status')))
     expect(screen.getByText('宿主报告：preset composition failed')).toBeDefined()
+  })
+
+  it('expands into a portaled wide dialog preserving the active tab, shows a return button there, and hides it when opened standalone', async () => {
+    const fixture = createPanelFixture()
+    render(createElement('div', null,
+      createElement(AcpSettingsSection, { acp: fixture.store }),
+      createElement(AcpSettingsDialog, { acp: fixture.store }),
+    ))
+    await act(async () => { await fixture.ready })
+
+    // Present on Agents alongside Add agent.
+    expect(byRole('button', '添加智能体')).toBeDefined()
+    expect(byRole('button', '在宽窗口中打开')).toBeDefined()
+    expect(queryByRole('button', '返回设置面板')).toBeNull()
+
+    // Hidden during the Add agent wizard and while its hidden draft stays mounted.
+    await click(byRole('button', '添加智能体'))
+    expect(queryByRole('button', '在宽窗口中打开')).toBeNull()
+    await click(byRole('button', '返回智能体列表'))
+    expect(queryByRole('button', '在宽窗口中打开')).toBeNull()
+
+    // Remount fresh (without an active wizard draft) and expand from 会话管理.
+    cleanup()
+    render(createElement('div', null,
+      createElement(AcpSettingsSection, { acp: fixture.store }),
+      createElement(AcpSettingsDialog, { acp: fixture.store }),
+    ))
+    await act(async () => { await fixture.ready })
+    await category('会话管理')
+    await click(byRole('button', '在宽窗口中打开'))
+    expect(acpSettingsDialogIsOpen()).toBe(true)
+    expect(acpSettingsDialogPage()).toBe('sessions')
+    expect(acpSettingsDialogFromHost()).toBe(true)
+
+    // Expanded dialog portals to document.body while the host panel stays mounted beneath.
+    const dialog = byRole('dialog', 'NTR 设置')
+    expect(dialog.parentElement?.parentElement).toBe(document.body)
+    expect(byRole('region', '会话管理', dialog)).toBeDefined()
+    expect(queryByRole('button', '在宽窗口中打开', dialog)).toBeNull()
+
+    // IME composing Escape does not close the dialog; normal Escape does and resets fromHost.
+    fireEvent.keyDown(document, { key: 'Escape', isComposing: true })
+    expect(acpSettingsDialogIsOpen()).toBe(true)
+    await click(byRole('button', '返回设置面板', dialog))
+    expect(acpSettingsDialogIsOpen()).toBe(false)
+    expect(acpSettingsDialogFromHost()).toBe(false)
+    expect(queryByRole('dialog', 'NTR 设置')).toBeNull()
+
+    // Opening directly from conversation clears fromHost even if previously expanded.
+    await click(byRole('button', '在宽窗口中打开'))
+    expect(acpSettingsDialogFromHost()).toBe(true)
+    await act(async () => { openAcpSettingsDialog('diagnostics') })
+    expect(acpSettingsDialogFromHost()).toBe(false)
+    const standaloneDialog = byRole('dialog', 'NTR 设置')
+    expect(byRole('heading', '连接诊断', standaloneDialog)).toBeDefined()
+    expect(queryByRole('button', '在宽窗口中打开', standaloneDialog)).toBeNull()
+    expect(queryByRole('button', '返回设置面板', standaloneDialog)).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(acpSettingsDialogIsOpen()).toBe(false)
+  })
+
+  it('hides expand and return buttons when standalone without onCollapse', async () => {
+    const fixture = createPanelFixture()
+    render(createElement(AcpSettingsSection, { acp: fixture.store, standalone: true }))
+    await act(async () => { await fixture.ready })
+    expect(queryByRole('button', '在宽窗口中打开')).toBeNull()
+    expect(queryByRole('button', '返回设置面板')).toBeNull()
   })
 })

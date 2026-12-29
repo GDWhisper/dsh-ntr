@@ -16,11 +16,13 @@
  */
 
 import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { acpMenuOpen } from './acp-menu.tsx'
 import { AcpSettingsSection } from './panel.tsx'
 import {
   closeAcpSettingsDialog,
   ensureAcpStyle,
+  useAcpSettingsDialogFromHost,
   useAcpSettingsDialogOpen,
   useAcpSettingsDialogPage,
 } from './acp-ui.tsx'
@@ -38,11 +40,12 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
   const { acp } = props
   const open = useAcpSettingsDialogOpen()
   const page = useAcpSettingsDialogPage()
+  const fromHost = useAcpSettingsDialogFromHost()
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
-      if (event.defaultPrevented) return
+      if (event.isComposing || event.defaultPrevented) return
       // Inner surfaces (menus and a pinned tooltip) claim Escape in the
       // capture phase. Only an Escape that reaches the document in the bubble
       // phase — after those surfaces had their chance to consume it — closes
@@ -57,7 +60,7 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
   }, [open])
   if (!open) return null
   const title = acp.label('NTR 设置', 'NTR settings')
-  return (
+  const layer = (
     <div className="ntr-acp-dialog-layer">
       <div className="ntr-acp-dialog-mask" aria-hidden onClick={closeAcpSettingsDialog} />
       <div className="ntr-acp-dialog" role="dialog" aria-modal="true" aria-label={title}>
@@ -78,6 +81,8 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
           <AcpSettingsSection
             acp={acp}
             initialPage={page}
+            standalone
+            onCollapse={fromHost ? closeAcpSettingsDialog : undefined}
             openSession={props.openSession === undefined ? undefined : (id => {
               closeAcpSettingsDialog()
               props.openSession?.(id)
@@ -87,4 +92,7 @@ export function AcpSettingsDialog(props: AcpSettingsDialogProps) {
       </div>
     </div>
   )
+  // Portal to body so the dialog escapes AppFrame's z-index:20 overlayLayer
+  // and stays interactive above the host settings modal (including #root inert).
+  return typeof document === 'undefined' ? layer : createPortal(layer, document.body)
 }

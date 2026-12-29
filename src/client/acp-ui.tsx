@@ -522,6 +522,7 @@ export type AcpSettingsPage = 'agents' | 'mcp' | 'skills' | 'add' | 'approvals' 
  */
 let settingsDialogOpen = false
 let settingsDialogPage: AcpSettingsPage = 'agents'
+let settingsDialogFromHost = false
 const settingsDialogListeners = new Set<() => void>()
 
 function emitSettingsDialog(): void {
@@ -529,10 +530,15 @@ function emitSettingsDialog(): void {
 }
 
 /** Open the NTR settings dialog, optionally landing on one page. */
-export function openAcpSettingsDialog(page: AcpSettingsPage = 'agents'): void {
-  if (settingsDialogOpen && settingsDialogPage === page) return
+export function openAcpSettingsDialog(
+  page: AcpSettingsPage = 'agents',
+  options?: { fromHost?: boolean },
+): void {
+  const fromHost = options?.fromHost === true
+  if (settingsDialogOpen && settingsDialogPage === page && settingsDialogFromHost === fromHost) return
   settingsDialogOpen = true
   settingsDialogPage = page
+  settingsDialogFromHost = fromHost
   emitSettingsDialog()
 }
 
@@ -541,6 +547,7 @@ export function closeAcpSettingsDialog(): void {
   if (!settingsDialogOpen) return
   settingsDialogOpen = false
   settingsDialogPage = 'agents'
+  settingsDialogFromHost = false
   emitSettingsDialog()
 }
 
@@ -552,6 +559,11 @@ export function acpSettingsDialogIsOpen(): boolean {
 /** Current requested page, for tests and non-React readers. */
 export function acpSettingsDialogPage(): AcpSettingsPage {
   return settingsDialogPage
+}
+
+/** Whether the dialog was expanded from the host settings panel. */
+export function acpSettingsDialogFromHost(): boolean {
+  return settingsDialogFromHost
 }
 
 /** Subscribe to the dialog state (the root overlay entry reads it). */
@@ -573,6 +585,17 @@ export function useAcpSettingsDialogPage(): AcpSettingsPage {
       return () => { settingsDialogListeners.delete(cb) }
     },
     acpSettingsDialogPage,
+  )
+}
+
+/** Subscribe to whether the dialog can return to the host settings panel. */
+export function useAcpSettingsDialogFromHost(): boolean {
+  return useSyncExternalStore(
+    cb => {
+      settingsDialogListeners.add(cb)
+      return () => { settingsDialogListeners.delete(cb) }
+    },
+    acpSettingsDialogFromHost,
   )
 }
 

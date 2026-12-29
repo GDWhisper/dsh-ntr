@@ -21,8 +21,10 @@
  */
 
 import { useEffect, useState } from 'react'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { LOG_MAX_ENTRIES } from './store.ts'
 import type { AcpStore } from './store.ts'
+import { openAcpSettingsDialog } from './acp-ui.tsx'
 import type { AcpSettingsPage } from './acp-ui.tsx'
 import { AddWizard } from './panel/add-wizard.tsx'
 import { AdvisorCard } from './panel/advisor-card.tsx'
@@ -45,7 +47,37 @@ import { TitlePrefixSettings } from './panel/title-prefix-settings.tsx'
 import { SettingsTabs } from './panel/settings-tabs.tsx'
 import type { SettingsTabItem } from './panel/settings-tabs.tsx'
 
-interface WithStore { acp: AcpStore; initialPage?: AcpSettingsPage; openSession?: (sessionId: string) => void }
+interface WithStore {
+  acp: AcpStore
+  initialPage?: AcpSettingsPage
+  openSession?: (sessionId: string) => void
+  /** True when already mounted inside the standalone wide `AcpSettingsDialog`. */
+  standalone?: boolean
+  /** Return from the expanded dialog back to the host settings panel behind it. */
+  onCollapse?: () => void
+}
+
+function ExpandIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.5 2.5h4v4" vectorEffect="non-scaling-stroke" />
+      <path d="M13.5 2.5l-4.25 4.25" vectorEffect="non-scaling-stroke" />
+      <path d="M6.5 13.5h-4v-4" vectorEffect="non-scaling-stroke" />
+      <path d="M2.5 13.5l4.25-4.25" vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
+
+function CollapseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M13.5 6.5h-4v-4" vectorEffect="non-scaling-stroke" />
+      <path d="M9.5 6.5l4-4" vectorEffect="non-scaling-stroke" />
+      <path d="M2.5 9.5h4v4" vectorEffect="non-scaling-stroke" />
+      <path d="M6.5 9.5l-4 4" vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
 
 /**
  * Local wall-clock `HH:MM:SS` for one runtime-log line. Hand-built on purpose:
@@ -65,14 +97,15 @@ export function AcpSettingsSection(props: WithStore) {
   const ui = useUi(acp)
   const [page, setPage] = useState<AcpSettingsPage>(props.initialPage ?? 'agents')
   const [sessionsEntered, setSessionsEntered] = useState(props.initialPage === 'sessions')
+  const [addOpen, setAddOpen] = useState(props.initialPage === 'add')
+  const [updateOpen, setUpdateOpen] = useState(false)
   useEffect(() => {
     if (props.initialPage !== undefined) {
       setPage(props.initialPage)
       if (props.initialPage === 'sessions') setSessionsEntered(true)
+      if (props.initialPage === 'add') setAddOpen(true)
     }
   }, [props.initialPage])
-  const [addOpen, setAddOpen] = useState(false)
-  const [updateOpen, setUpdateOpen] = useState(false)
   // A turn changes the derived default (`lastUsedAgent`), and the host pushes no
   // frame for it: re-read it on every mount so the「自动选择」hint and the
   // composer chip describe the agent that NOW serves new NTR sessions.
@@ -144,6 +177,13 @@ export function AcpSettingsSection(props: WithStore) {
     if (next === 'sessions') setSessionsEntered(true)
     setPage(next)
   }
+  const canExpand = props.standalone !== true && page !== 'add' && !addOpen
+  const canCollapse = props.standalone === true && typeof props.onCollapse === 'function'
+  const expandLabel = acp.label('在宽窗口中打开', 'Open in wide view')
+  const collapseLabel = acp.label('返回设置面板', 'Back to settings panel')
+  const expandToDialog = (): void => {
+    openAcpSettingsDialog(page, { fromHost: true })
+  }
 
   return (
     <div className="dwa-root">
@@ -181,10 +221,38 @@ export function AcpSettingsSection(props: WithStore) {
             {acp.label('连接智能体，设置你的对话偏好。', 'Connect agents and set your conversation preferences.')}
           </p>
         </div>
-        {page === 'agents' && configured.length > 0 && (
-          <button type="button" className="dwa-btn dwa-btn-primary" onClick={openAdd}>
-            {acp.label('添加智能体', 'Add agent')}
-          </button>
+        {(canExpand || canCollapse || (page === 'agents' && configured.length > 0)) && (
+          <div className="dwa-page-actions">
+            {canExpand && (
+              <Tooltip label={expandLabel} side="bottom" align="end" portal>
+                <button
+                  type="button"
+                  className="dwa-btn dwa-expand-btn"
+                  aria-label={expandLabel}
+                  onClick={expandToDialog}
+                >
+                  <ExpandIcon />
+                </button>
+              </Tooltip>
+            )}
+            {canCollapse && (
+              <Tooltip label={collapseLabel} side="bottom" align="end" portal>
+                <button
+                  type="button"
+                  className="dwa-btn dwa-expand-btn"
+                  aria-label={collapseLabel}
+                  onClick={props.onCollapse}
+                >
+                  <CollapseIcon />
+                </button>
+              </Tooltip>
+            )}
+            {page === 'agents' && configured.length > 0 && (
+              <button type="button" className="dwa-btn dwa-btn-primary" onClick={openAdd}>
+                {acp.label('添加智能体', 'Add agent')}
+              </button>
+            )}
+          </div>
         )}
       </header>
 

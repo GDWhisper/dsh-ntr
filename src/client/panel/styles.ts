@@ -131,6 +131,7 @@ const STYLE = `
 }
 .dwa-page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .dwa-page-heading { min-width: 0; }
+.dwa-page-actions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .dwa-page-title { margin: 0; font-size: 18px; line-height: 28px; font-weight: 550; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dwa-page-description { margin: 4px 0 0; color: var(--ntr-muted); font-size: var(--ntr-font-sm); line-height: 1.55; }
 .dwa-btn {
@@ -149,6 +150,18 @@ const STYLE = `
 .dwa-btn-quiet:hover { border-color: transparent; color: var(--dsw-alias-label-primary, #111827); }
 .dwa-btn-danger { color: var(--ntr-danger); border-color: var(--dsw-alias-state-error-secondary, #fca5a5); }
 .dwa-btn-danger:hover { background: var(--dsw-alias-interactive-bg-hover-danger, #fee2e2); }
+.dwa-btn.dwa-expand-btn {
+  width: 34px; height: 34px; min-height: 34px; padding: 0; flex: none;
+  color: var(--dsw-alias-label-secondary, #4b5563);
+}
+@media (hover: hover) {
+  .dwa-btn.dwa-expand-btn:hover {
+    background: var(--dsw-alias-interactive-bg-active, #f3f4f6);
+    border-color: var(--dsw-alias-border-l1, #9ca3af);
+    color: var(--dsw-alias-label-primary, #111827);
+  }
+}
+.dwa-expand-btn > svg { width: 16px; height: 16px; display: block; flex: none; }
 /* ── The panel's one grammar: label → card → row ──────────────────────────
  * Three levels, three treatments, and nothing else:
  *   label  a small secondary-ink line above a card (.dwa-section-title);
