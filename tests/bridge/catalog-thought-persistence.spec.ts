@@ -207,4 +207,39 @@ describe('remembering thought levels per model', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('orders reasoning efforts by intensity even when the agent lists them alphabetically', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-thought-order-'))
+    const file = join(dir, 'model-catalog.json')
+    try {
+      const service = new ModelCatalogService(hostFor(new EventHub()), file)
+      service.absorbCatalog('mock', [
+        { configId: 'model', name: 'Model', category: 'model', currentValue: 'model-a', options: modelChoices() },
+        {
+          configId: 'reasoning_effort',
+          name: 'Reasoning Effort',
+          category: 'thought_level',
+          currentValue: 'xhigh',
+          options: [
+            { value: 'xhigh', name: 'Extra High' },
+            { value: 'zeta', name: 'Zeta' },
+            { value: 'high', name: 'High' },
+            { value: 'low', name: 'Low' },
+            { value: 'alpha', name: 'Alpha' },
+            { value: 'max', name: 'Max' },
+            { value: 'medium', name: 'Medium' },
+          ],
+        },
+      ])
+
+      const expected = ['low', 'medium', 'high', 'xhigh', 'max', 'zeta', 'alpha']
+      const surface = service.agentCatalog('mock')
+      expect(surface.reasoning?.efforts.map(level => level.id)).toEqual(expected)
+      expect(surface.reasoning?.defaultEffort).toBe('xhigh')
+      expect(surface.reasoningByModel?.['model-a']?.efforts.map(level => level.id)).toEqual(expected)
+      expect(service.modelReasoning('mock', 'model-a')?.efforts.map(level => level.id)).toEqual(expected)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

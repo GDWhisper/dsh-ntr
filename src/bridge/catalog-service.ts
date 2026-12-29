@@ -76,10 +76,23 @@ export interface CatalogProbeBridge {
   probeConfigOptions(model?: string, options?: ProbeConfigOptionsRequest): Promise<unknown>
 }
 
+const EFFORT_LEVEL_RANK = new Map<string, number>([
+  ['none', 0], ['off', 0], ['disabled', 0],
+  ['minimal', 1],
+  ['low', 2],
+  ['medium', 3],
+  ['high', 4],
+  ['xhigh', 5], ['extra-high', 5],
+  ['max', 6],
+])
+const UNKNOWN_EFFORT_RANK = Number.MAX_SAFE_INTEGER
+
 /**
  * The levels one `thought_level` option declares. No `defaultEffort`: the
  * current value of a per-model observation is one session's pick, not the
- * agent's default for that model.
+ * agent's default for that model. Ordered by reasoning intensity rather than
+ * the agent's array order (Qoder sorts its choices by label A–Z); unknown ids
+ * keep their declared relative order after the known scale.
  */
 function reasoningFromOption(option: AcpCatalogOption): LlmModelReasoningInfo | undefined {
   const efforts: LlmReasoningEffortInfo[] = []
@@ -91,6 +104,9 @@ function reasoningFromOption(option: AcpCatalogOption): LlmModelReasoningInfo | 
       ...(choice.description !== undefined ? { description: choice.description } : {}),
     })
   }
+  efforts.sort((a, b) =>
+    (EFFORT_LEVEL_RANK.get(a.id.toLowerCase()) ?? UNKNOWN_EFFORT_RANK)
+    - (EFFORT_LEVEL_RANK.get(b.id.toLowerCase()) ?? UNKNOWN_EFFORT_RANK))
   return efforts.length === 0 ? undefined : { efforts }
 }
 
