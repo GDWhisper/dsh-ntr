@@ -156,6 +156,15 @@ describe('pre-first-turn thought level stability', () => {
       // Warm catalog: agent defaults to thought_level = 'high'.
       const probe = await gm.probeAgentModels('push-cb')
       expect(probe.catalog.thought?.currentValue).toBe('high')
+      // The full probe sweeps visible models (`model-b`) on its throwaway session;
+      // record only that it never touched thought_level, then isolate the turns below.
+      const probeSets = readFileSync(setLog, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map(line => JSON.parse(line) as { configId: string; value: string })
+      expect(probeSets.every(entry => entry.configId !== 'thought_level')).toBe(true)
+      writeFileSync(setLog, '', 'utf8')
 
       // User picks 'max' on a bare route before sending the first message.
       gm.bindChatAgent(dshSessionId, 'push-cb')
@@ -211,6 +220,9 @@ describe('pre-first-turn thought level stability', () => {
     cleanupRoutes.push(dshSessionId)
 
     try {
+      // Narrow to model-a so the full probe leaves model-b unobserved; the
+      // config_option_update from switching below must then record it and emit.
+      await gm.setExposedModels('shape-cb', ['model-a'])
       await gm.probeAgentModels('shape-cb')
       const beforeUpdates = events.filter(event => event.type === 'catalog/updated').length
 

@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { AcpLlmAdapter, BridgeManager } from '../../src/bridge.ts'
 import { type AcpAgentDef, type AcpEvent, type StreamChunk } from '../../src/protocol.ts'
@@ -70,10 +71,14 @@ describe('model catalog (isolated manager)', () => {
 
     const resolved = await catalogAdapter.resolveModel('acp', 'mock@mock-model-b')
     expect(resolved).toMatchObject({ provider: 'acp', id: 'mock@mock-model-b', name: 'Mock · Mock Model B' })
-    // `mock-model-b` has never been observed: advertise NO levels for it. The
-    // agent-level slot describes model A, and borrowing it here would name
-    // another model's levels as this one's (the composer calls that unknown).
-    expect(resolved.reasoning).toBeUndefined()
+    // Default-open full probes sweep `mock-model-b` in the same throwaway
+    // session, so its own levels are known with no agent-level defaultEffort.
+    expect(resolved.reasoning).toEqual({
+      efforts: [
+        { id: 'off', name: 'Off' },
+        { id: 'high', name: 'High' },
+      ],
+    })
 
     // The base entry carries the same reasoning metadata (agent default model).
     const base = await catalogAdapter.resolveModel('acp', 'mock')
@@ -117,6 +122,26 @@ describe('model catalog (isolated manager)', () => {
     // The base route keeps the agent-level default (the model it is on).
     expect((await catalogAdapter.resolveModel('acp', 'mock')).reasoning?.defaultEffort).toBe('high')
   })
+
+  it('does not borrow agent-level thought levels for an unobserved variant', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/acp-catalog-unobserved-`)
+    const narrowHub = new EventHub()
+    const narrow = new BridgeManager([{ ...def }], narrowHub, 500, join(dir, 'agents.json'), join(dir, 'catalog.json'))
+    const narrowAdapter = new AcpLlmAdapter(narrow)
+    try {
+      await narrow.setExposedModels('mock', ['mock-model-a'])
+      await narrow.probeAgentModels('mock')
+      const base = await narrowAdapter.resolveModel('acp', 'mock')
+      expect(base.reasoning?.defaultEffort).toBe('high')
+      // `mock-model-b` was excluded from the sweep and never observed: the
+      // agent-level slot describes model A, so borrowing it here would lie.
+      const unobserved = await narrowAdapter.resolveModel('acp', 'mock@mock-model-b')
+      expect(unobserved.reasoning).toBeUndefined()
+    } finally {
+      await narrow.shutdownAll()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
 
   it('narrows the ACP seats via setExposedModels; hidden variants still resolve', async () => {
     // Unset is the default-open state: every published model is offered.
