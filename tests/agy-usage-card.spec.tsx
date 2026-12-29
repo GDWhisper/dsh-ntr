@@ -75,5 +75,21 @@ describe('AgyUsageCard', () => {
     expect(usageBucketTone({ id: 'a', name: 'A', window: '5h', remainingFraction: 0.05 })).toBe('is-danger')
     expect(usageBucketValue({ id: 'a', name: 'A', window: '5h', remainingFraction: 0.5 }, label)).toBe('50%')
     expect(usageBucketValue({ id: 'a', name: 'A', window: '5h', disabled: true }, label)).toBe('已禁用')
+    expect(usageBucketValue({ id: 's', name: 'credits', window: 'session', usedAmount: 0 }, label)).toBe('已用 0')
+    expect(usageBucketValue({ id: 's', name: 'credits', window: 'session', usedAmount: 12 }, (_zh, en) => en)).toBe('12 used')
+  })
+
+  it('renders usedAmount-only buckets in the popover DOM', () => {
+    const qoder: AgentUsageResult = {
+      agentId: 'qoder-cn-acp',
+      status: 'ok',
+      fetchedAt: Date.parse('2026-12-29T15:00:00Z'),
+      groups: [{ name: 'This session', buckets: [{ id: 'session-credits', name: 'credits', window: 'session', usedAmount: 0 }] }],
+    }
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    render(<AgyUsageCard acp={fakeStore({ agentUsage: { 'qoder-cn-acp': qoder }, loadingAgentUsage: {} }, vi.fn(async () => {}))} agentId="qoder-cn-acp" agentTitle="Qoder CN (ACP v2)" anchor={anchor} onClose={vi.fn()} />)
+    expect(screen.getByText('This session')).toBeTruthy()
+    expect(screen.getByText('已用 0')).toBeTruthy()
   })
 })

@@ -515,13 +515,15 @@ describe('the agent base retires after the first turn, locks the agent, and the 
     expect(tag.title).toContain('新建会话')
   })
 
-  it('opens account usage only from an agy tag', () => {
+  it('opens account usage from agy and usageAvailable agents', () => {
     const agy: AgentView = { id: 'agy', title: 'Antigravity', command: 'agy', args: ['acp'], allowedCwdRoots: [], state: 'ready', liveSessions: [] }
     expect(agentTagUsageAvailable(agy)).toBe(true)
     expect(agentTagUsageAvailable({ ...agy, command: 'agy.exe' })).toBe(true)
     expect(agentTagUsageAvailable({ ...agy, args: [] })).toBe(false)
+    expect(agentTagUsageAvailable({ id: 'qoder-cn-acp', title: 'Qoder CN (ACP v2)', command: 'qoder-agent-acp', args: [], allowedCwdRoots: [], state: 'ready', liveSessions: [], usageAvailable: true })).toBe(true)
     expect(agentTagUsageAvailable(undefined)).toBe(false)
     expect(agentTagChip('Antigravity', acp, true).title).toContain('账号用量')
+    expect(agentTagChip('Qoder CN (ACP v2)', acp, true).title).toContain('Qoder CN (ACP v2) 账号用量')
   })
 })
 

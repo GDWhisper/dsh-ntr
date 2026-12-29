@@ -32,7 +32,9 @@ import { handleBridgeFsRead, handleBridgeFsWrite, SESSION_CLOSE_TIMEOUT_MS } fro
 import type { ProbeConfigUpdateHub } from './probe-catalog-wait.ts'
 import { prepareRootInteropMcp, type InteropMcpLiveTarget } from './mcp.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
-import { isAcpV2Agent } from './acp-v2-identity.ts'
+import { isAcpV2Agent, isDeclaredAcpV2Agent } from './acp-v2-identity.ts'
+import { emitAcpV2Quota } from './acp-v2-quota-hub.ts'
+import { isAntigravityCommand } from '../protocol.ts'
 import { buildAcpV2App } from './acp-v2-client.ts'
 
 export type AcpSessionModes = {
@@ -131,6 +133,8 @@ export function buildAgentView(
   sessions: Iterable<LiveSession>,
   idleTimeoutMs: number,
 ): AgentView {
+  const hasV2Quota = isAcpV2Agent(def) && (initResult?.agentCapabilities as Record<string, unknown> | undefined)?.quota !== undefined
+  const usageAvailable = isAntigravityCommand(def) || (initResult === undefined ? isDeclaredAcpV2Agent(def) : hasV2Quota)
   return {
     id: def.id,
     title: def.title ?? def.id,
@@ -151,6 +155,7 @@ export function buildAgentView(
     agentCapabilities: initResult?.agentCapabilities,
     liveSessions: [...sessions].filter(session => session.hidden !== true).map(session => session.sessionId),
     idleTimeoutMs,
+    ...(usageAvailable ? { usageAvailable: true } : {}),
   }
 }
 
@@ -600,15 +605,17 @@ export interface AcpClientHost {
   readonly onPermissionRequest: (acpSessionId: string, toolCall: unknown, options: PermissionOption[], signal?: AbortSignal) => Promise<RequestPermissionResponse>
   /** ACP v2 only: control/subagent facts that never become parent transcript updates. */
   readonly onAcpV2Fact?: (acpSessionId: string, update: unknown) => void
+  /** ACP v2 only: pushed `quota/status_update` notifications. */
+  readonly onAcpV2Quota?: (params: unknown) => void
   readonly touch: () => void
   readonly sessionWorkspace?: () => SessionWorkspaceResolver | undefined
 }
 
 /** Wire ACP client notification and request handlers onto a fresh `client()` builder. */
 export function buildAcpClient(host: AcpClientHost, writeTextFile: boolean) {
-  // The built-in qoder-acp preset speaks the draft ACP v2 wire; every other
-  // agent keeps the stable v1 connection byte-for-byte.
-  if (isAcpV2Agent(host.def)) return buildAcpV2App(host)
+  // Built-in ACP v2 presets (qoder-acp / qoder-cn-acp) and v2-negotiated agents
+  // speak the draft ACP v2 wire; every other agent keeps the stable v1 connection.
+  if (isAcpV2Agent(host.def)) return buildAcpV2App({ ...host, onAcpV2Quota: host.onAcpV2Quota ?? (params => { emitAcpV2Quota(host.hub, host.def.id, params) }) })
   const app = client({ name: 'dsh-ntr' })
     .onNotification(methods.client.session.update, ctx => {
       host.onSessionUpdate(ctx.params)

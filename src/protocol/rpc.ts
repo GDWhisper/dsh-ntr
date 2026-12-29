@@ -58,6 +58,8 @@ export interface DetectedAgentInfo {
   executablePath?: string
   defaultCommand: string
   defaultArgs: string[]
+  /** Initial env entries seeded for an unconfigured preset (never re-applied once saved). */
+  defaultEnv?: Record<string, string>
   currentConfig?: AcpAgentDef
   /**
    * The install command this host would run, already resolved for this

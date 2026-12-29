@@ -162,6 +162,7 @@ export function normalizeAcpV2Initialize(raw: unknown): AcpV2InitializeSummary {
       sse: false,
     },
     ...(isRecord(authCaps) && isRecord(authCaps.logout) ? { auth: { logout: {} } } : {}),
+    ...(isRecord(caps.quota) ? { quota: {} } : {}),
   }
   const rawMethods = Array.isArray(body.authMethods) ? body.authMethods : []
   const authMethods: Array<Rec> = []

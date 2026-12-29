@@ -437,6 +437,7 @@ export class AgentBridge {
   view(): AgentView {
     return buildAgentView(this.def, this.state, this.stderrTail, this.initResult, this.sessions.values(), this.idle.idleTimeoutMs)
   }
+  quotaStatus(): Promise<unknown> | undefined { return this.state === 'ready' && this.conn !== undefined && (this.initResult?.agentCapabilities as Record<string, unknown> | undefined)?.quota !== undefined ? this.conn.agent.request('quota/status' as never, {}) : undefined }
 
   /**
    * The last startup / connection error. The manager folds it into the

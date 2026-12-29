@@ -79,6 +79,70 @@ describe('AgyUsageService', () => {
     expect(failed.groups).toEqual(good.groups)
     expect(failed.fetchedAt).toBe(good.fetchedAt)
   })
+
+  it('pulls ACP v2 quota, avoids caching transient not-ready, and broadcasts notePush snapshots', async () => {
+    const qoderDef: AcpAgentDef = { id: 'qoder-cn-acp', command: 'qoder-agent-acp', args: [], env: { QODERCLI_PATH: 'qoderclicn' } }
+    let state: 'not-ready' | 'ok' | 'unsupported' = 'not-ready'
+    const pushed: unknown[] = []
+    let calls = 0
+    const service = new AgyUsageService({
+      defOf: id => (id === 'qoder-cn-acp' ? qoderDef : undefined),
+      acpV2Quota: async () => {
+        calls += 1
+        if (state === 'not-ready') return { status: 'not-ready' }
+        if (state === 'unsupported') return { status: 'unsupported' }
+        return {
+          status: 'ok',
+          raw: {
+            pools: [{ poolId: 'plan', label: 'Plan quota', state: 'available', meters: [{ meterId: 'usage', used: 10, limit: 100, remaining: 90, unit: 'credits' }] }],
+          },
+        }
+      },
+      onUsageUpdate: result => { pushed.push(result) },
+    })
+
+    const notReady = await service.get('qoder-cn-acp')
+    expect(notReady.status).toBe('error')
+    expect(notReady.notReady).toBe(true)
+    state = 'ok'
+    // Transient not-ready must not be pinned in the 60s cache.
+    const live = await service.get('qoder-cn-acp')
+    expect(calls).toBe(2)
+    expect(live.status).toBe('ok')
+    expect(live.groups[0]?.buckets[0]).toMatchObject({ remainingFraction: 0.9 })
+
+    // A pushed update refreshes cache immediately and notifies subscribers.
+    service.notePush('qoder-cn-acp', {
+      pools: [{ poolId: 'plan', label: 'Plan quota', state: 'available', meters: [{ meterId: 'usage', used: 25, limit: 100, remaining: 75, unit: 'credits' }] }],
+    })
+    expect(pushed).toHaveLength(1)
+    expect((await service.get('qoder-cn-acp')).groups[0]?.buckets[0]).toMatchObject({ remainingFraction: 0.75 })
+    expect(calls).toBe(2)
+
+    state = 'unsupported'
+    const unsupported = await service.get('qoder-cn-acp', true)
+    expect(unsupported.status).toBe('unsupported')
+    expect(unsupported.groups[0]?.buckets[0]).toMatchObject({ remainingFraction: 0.75 })
+  })
+
+  it('does not let an in-flight pull overwrite a newer pushed quota snapshot', async () => {
+    const qoderDef: AcpAgentDef = { id: 'qoder-cn-acp', command: 'qoder-agent-acp', args: [] }
+    let releasePull!: (value: { status: 'ok'; raw: unknown }) => void
+    const service = new AgyUsageService({
+      defOf: id => (id === 'qoder-cn-acp' ? qoderDef : undefined),
+      acpV2Quota: () => new Promise(resolve => { releasePull = resolve }),
+    })
+    const pending = service.get('qoder-cn-acp')
+    service.notePush('qoder-cn-acp', {
+      pools: [{ poolId: 'plan', label: 'Plan quota', state: 'available', meters: [{ meterId: 'usage', used: 50, limit: 100, remaining: 50 }] }],
+    })
+    releasePull({
+      status: 'ok',
+      raw: { pools: [{ poolId: 'plan', label: 'Plan quota', state: 'available', meters: [{ meterId: 'usage', used: 10, limit: 100, remaining: 90 }] }] },
+    })
+    expect((await pending).groups[0]?.buckets[0]).toMatchObject({ remainingFraction: 0.5 })
+    expect((await service.get('qoder-cn-acp')).groups[0]?.buckets[0]).toMatchObject({ remainingFraction: 0.5 })
+  })
 })
 
 describe('runAgyUsageProcess', () => {

@@ -116,6 +116,15 @@ export const DEFAULT_KNOWN_PRESETS: DetectedAgentInfo[] = [
     defaultArgs: [],
   },
   {
+    id: 'qoder-cn-acp',
+    name: 'Qoder CN (ACP v2)',
+    description: 'Qoder CN via qoder-agent-acp — ACP v2 adapter with QODERCLI_PATH=qoderclicn',
+    detected: false,
+    defaultCommand: 'qoder-agent-acp',
+    defaultArgs: [],
+    defaultEnv: { QODERCLI_PATH: 'qoderclicn' },
+  },
+  {
     id: 'agy',
     name: 'Antigravity CLI',
     description: 'Antigravity — run as `agy acp --dangerously-skip-permissions` over stdio',

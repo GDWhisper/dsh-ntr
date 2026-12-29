@@ -15,6 +15,7 @@ import type { AcpAdvisorCallLog, AcpAdvisorReviewPhase, AcpAdvisorTrigger } from
 import type { AssistantBindingView, AssistantChatMessage } from './assistant.ts'
 import type { SaveGateStatus } from './save-gate.ts'
 import type { AcpReleaseCause, AgentProcessState, AgentView, SessionView } from './views.ts'
+import type { AgentUsageResult } from './usage.ts'
 
 // ---- Host → browser events (`/api/acp/stream`, SSE) ----
 
@@ -342,6 +343,7 @@ export type AcpEvent =
    * rolled back: the conversation may switch agents again, and its base must
    * return. The failed ACP session is closed with it.
    */
+  | { type: 'agent/usage'; usage: AgentUsageResult }
   | { type: 'chat/agent-unlocked'; dshSessionId: string }
 
 export interface PermissionOptionView {

@@ -182,7 +182,11 @@ export function initialForm(detected: DetectedAgentInfo, activeAgent: AgentView 
     // never happen as a side effect of merely opening the form.
     rootsOpen: roots.length > 1,
     roots,
-    envRows: Object.entries(config?.env ?? {}).map(([key, value]) => ({ key, value })),
+    // Seed `defaultEnv` only when creating an unconfigured preset (neither
+    // `currentConfig` nor `activeAgent` exists); during a degraded detect
+    // fallback `currentConfig` is absent while `activeAgent` is still present,
+    // and seeding there would resurrect a cleared env or overwrite a custom one.
+    envRows: Object.entries(config !== undefined || activeAgent !== undefined ? (config?.env ?? {}) : (detected.defaultEnv ?? {})).map(([key, value]) => ({ key, value })),
     exposed: config?.exposedModels === undefined ? undefined : [...config.exposedModels],
     autoDiscoverModels: config?.autoDiscoverModels !== false,
     // Off is the default and the only state the file does not spell out, so an

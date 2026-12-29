@@ -48,6 +48,7 @@ import { PersistenceService } from './persistence-service.ts'
 import { AutoDefaultService } from './auto-default-service.ts'
 import { SkillsService } from './skills-service.ts'
 import { AgyUsageService } from './agy-usage-service.ts'
+import { registerAcpV2QuotaListener } from './acp-v2-quota-hub.ts'
 import { SessionBootService } from './session-boot-service.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import { DiagnosticsFacade } from './diagnostics-facade.ts'
@@ -148,7 +149,33 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
   let autoDefault!: AutoDefaultService
   let boot!: SessionBootService
 
-  const usage = new AgyUsageService({ defOf: agentId => defsMap.get(agentId) })
+  const usage = new AgyUsageService({
+    defOf: agentId => defsMap.get(agentId),
+    acpV2Quota: async agentId => {
+      const candidates = bridgeRegistry.bridgesOf(agentId)
+      const ready = candidates.filter(bridge => bridge.state === 'ready')
+      if (ready.length === 0) return { status: 'not-ready' }
+      const ordered = [...ready.filter(b => b.scope.kind !== 'probe'), ...ready.filter(b => b.scope.kind === 'probe')]
+      let lastError: unknown
+      let attempted = false
+      for (const bridge of ordered) {
+        const req = bridge.quotaStatus()
+        if (req === undefined) continue
+        attempted = true
+        try {
+          return { status: 'ok', raw: await req }
+        } catch (error) {
+          lastError = error
+        }
+      }
+      if (attempted) throw lastError
+      return { status: 'unsupported' }
+    },
+    onUsageUpdate: result => {
+      hub.broadcast({ type: 'agent/usage', usage: result })
+    },
+  })
+  registerAcpV2QuotaListener(hub, (agentId, params) => { usage.notePush(agentId, params) })
   // Move any state left loose in the host's `~/.dsh` root into this plugin's
   // own directory BEFORE reading it (see `migrateLegacyState`). Storage paths
   // injected by a caller are that caller's business; the migration only runs

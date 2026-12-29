@@ -171,6 +171,36 @@ describe('AcpStore agent management', () => {
     expect(payloadEquals(buildPayload(bareForm, bareDetected, false), bare)).toBe(true)
   })
 
+  it('seeds preset defaultEnv only for unconfigured agents and never resurrects it once saved', async () => {
+    const { buildPayload, initialForm, payloadEquals } = await import('../src/client/panel.tsx')
+    const preset: DetectedAgentInfo = {
+      id: 'qoder-cn-acp',
+      name: 'Qoder CN (ACP v2)',
+      detected: true,
+      defaultCommand: 'qoder-agent-acp',
+      defaultArgs: [],
+      defaultEnv: { QODERCLI_PATH: 'qoderclicn' },
+    }
+    const created = initialForm(preset, undefined)
+    expect(created.envRows).toEqual([{ key: 'QODERCLI_PATH', value: 'qoderclicn' }])
+    expect(buildPayload(created, preset, false).env).toEqual({ QODERCLI_PATH: 'qoderclicn' })
+
+    const cleared: AcpAgentDef = { id: 'qoder-cn-acp', title: 'Qoder CN (ACP v2)', command: 'qoder-agent-acp', args: [], allowedCwdRoots: [] }
+    const savedDetected: DetectedAgentInfo = { ...preset, currentConfig: cleared }
+    expect(initialForm(savedDetected, undefined).envRows).toEqual([])
+    expect(payloadEquals(buildPayload(initialForm(savedDetected, undefined), savedDetected, false), cleared)).toBe(true)
+
+    const overridden: AcpAgentDef = { ...cleared, env: { QODERCLI_PATH: 'C:\\custom\\qoderclicn.exe' } }
+    expect(initialForm({ ...preset, currentConfig: overridden }, undefined).envRows).toEqual([
+      { key: 'QODERCLI_PATH', value: 'C:\\custom\\qoderclicn.exe' },
+    ])
+
+    // Degraded detect fallback: `currentConfig` is absent while `activeAgent`
+    // is still known — must NOT re-seed `defaultEnv` onto an already-saved row.
+    const activeOnly = { id: 'qoder-cn-acp', title: 'Qoder CN (ACP v2)', command: 'qoder-agent-acp', args: [], cwd: '', allowedCwdRoots: [], state: 'stopped' as const }
+    expect(initialForm(preset, activeOnly).envRows).toEqual([])
+  })
+
   it('loads the chat-bound ACP sessions by chat id and switches the agent mode', async () => {
     const calls: Array<{ endpoint: string; payload: unknown }> = []
     let listed = { sessions: [] as unknown[] }

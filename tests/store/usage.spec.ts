@@ -291,4 +291,84 @@ describe('AcpStore agy usage', () => {
     expect(store.getSnapshot().agentUsage.agy).toEqual(result)
     store.dispose()
   })
+
+  it('tracks usageAvailable agents and applies pushed agent/usage events immediately', async () => {
+    const v2Agent: AgentView = {
+      id: 'qoder-cn-acp',
+      title: 'Qoder CN (ACP v2)',
+      command: 'qoder-agent-acp',
+      args: [],
+      allowedCwdRoots: [],
+      state: 'ready',
+      liveSessions: ['s1'],
+      usageAvailable: true,
+    }
+    const v2Session: SessionView = { ...agySession(), agentId: 'qoder-cn-acp' }
+    expect(usagePollAgents({ agents: [v2Agent], sessions: [v2Session] })).toEqual(['qoder-cn-acp'])
+
+    const initial: AgentUsageResult = { ...result, agentId: 'qoder-cn-acp' }
+    const pushed: AgentUsageResult = { ...initial, groups: [{ name: 'Plan quota', buckets: [{ id: 'plan-usage', name: '10 / 100 credits', window: 'plan', remainingFraction: 0.9 }] }] }
+    const store = new AcpStore(async (_channel, endpoint) => {
+      return endpoint === 'agent/usage' ? { ok: true, value: initial } : { ok: true, value: {} }
+    }, zh => zh)
+    const apply = (event: unknown): Promise<void> =>
+      (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent(event)
+    await apply({ type: 'agent/status', agentId: 'qoder-cn-acp', state: 'ready', agent: v2Agent })
+    await apply({ type: 'session/created', session: v2Session })
+    await flush()
+    await apply({ type: 'agent/usage', usage: pushed })
+    expect(store.getSnapshot().agentUsage['qoder-cn-acp']).toEqual(pushed)
+    // Unwarmed agents must not retain stray push snapshots.
+    await apply({ type: 'agent/usage', usage: { ...pushed, agentId: 'ghost' } })
+    expect(store.getSnapshot().agentUsage.ghost).toBeUndefined()
+    store.dispose()
+  })
+
+  it('prevents stale in-flight pulls and out-of-order pushes from overwriting fresher data, and retries right after notReady', async () => {
+    const v2Agent: AgentView = {
+      id: 'qoder-cn-acp',
+      title: 'Qoder CN (ACP v2)',
+      command: 'qoder-agent-acp',
+      args: [],
+      allowedCwdRoots: [],
+      state: 'ready',
+      liveSessions: ['s1'],
+      usageAvailable: true,
+    }
+    const v2Session: SessionView = { ...agySession(), agentId: 'qoder-cn-acp' }
+    let calls = 0
+    let settlePull!: (value: AgentUsageResult) => void
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint !== 'agent/usage') return { ok: true, value: {} }
+      calls += 1
+      if (calls === 1) return { ok: true, value: { agentId: 'qoder-cn-acp', status: 'error', groups: [], message: 'not ready', notReady: true } }
+      return { ok: true, value: await new Promise<AgentUsageResult>(resolve => { settlePull = resolve }) }
+    }, zh => zh)
+    const apply = (event: unknown): Promise<void> =>
+      (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent(event)
+
+    // First pre-start read returns notReady: must NOT throttle the next read.
+    await store.loadAgentUsage('qoder-cn-acp')
+    expect(calls).toBe(1)
+    await apply({ type: 'agent/status', agentId: 'qoder-cn-acp', state: 'ready', agent: v2Agent })
+    await apply({ type: 'session/created', session: v2Session })
+    expect(calls).toBe(2)
+
+    // Newer push lands while the second pull is in flight.
+    const fresher: AgentUsageResult = {
+      agentId: 'qoder-cn-acp',
+      status: 'ok',
+      fetchedAt: 2_000,
+      groups: [{ name: 'Plan quota', buckets: [{ id: 'plan-usage', name: '50 / 100 credits', window: 'plan', remainingFraction: 0.5 }] }],
+    }
+    await apply({ type: 'agent/usage', usage: fresher })
+    // Older out-of-order push is dropped.
+    await apply({ type: 'agent/usage', usage: { ...fresher, fetchedAt: 1_000, groups: [] } })
+    expect(store.getSnapshot().agentUsage['qoder-cn-acp']).toEqual(fresher)
+    // Stale pull settles after the push: must NOT overwrite fresher snapshot.
+    settlePull({ ...fresher, fetchedAt: 1_500, groups: [] })
+    await flush()
+    expect(store.getSnapshot().agentUsage['qoder-cn-acp']).toEqual(fresher)
+    store.dispose()
+  })
 })

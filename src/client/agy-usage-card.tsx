@@ -55,6 +55,7 @@ export function usageBucketValue(bucket: AgentUsageBucket, label: (zh: string, e
   if (bucket.disabled === true) return label('已禁用', 'Disabled')
   if (bucket.remainingFraction !== undefined) return `${String(Math.round(bucket.remainingFraction * 100))}%`
   if (bucket.remainingAmount !== undefined) return bucket.remainingAmount.toLocaleString()
+  if (bucket.usedAmount !== undefined) return label(`已用 ${bucket.usedAmount.toLocaleString()}`, `${bucket.usedAmount.toLocaleString()} used`)
   return '—'
 }
 
@@ -151,19 +152,19 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
       </div>
       <div className="ntr-acp-usage-body">
         {result === undefined && (
-          <div className="ntr-acp-usage-empty">{loading ? acp.label('正在读取 agy 用量…', 'Reading agy usage…') : acp.label('尚未读取用量。', 'No usage read yet.')}</div>
+          <div className="ntr-acp-usage-empty">{loading ? acp.label(`正在读取 ${agentTitle} 用量…`, `Reading ${agentTitle} usage…`) : acp.label('尚未读取用量。', 'No usage read yet.')}</div>
         )}
         {result?.status === 'ok' && result.groups.length === 0 && (
-          <div className="ntr-acp-usage-empty">{acp.label('agy 没有返回可显示的配额。', 'agy returned no displayable quota.')}</div>
+          <div className="ntr-acp-usage-empty">{acp.label(`${agentTitle} 没有返回可显示的配额。`, `${agentTitle} returned no displayable quota.`)}</div>
         )}
         {result?.status === 'error' && (
           <div className="ntr-acp-usage-error" role="alert">{result.message ?? acp.label('用量查询失败。', 'Usage query failed.')}</div>
         )}
         {result?.status === 'unsupported' && (
-          <div className="ntr-acp-usage-empty">{result.message ?? acp.label('当前 agy 不支持用量查询。', 'This agy build does not support usage queries.')}</div>
+          <div className="ntr-acp-usage-empty">{result.message ?? acp.label(`当前 ${agentTitle} 不支持用量查询。`, `This ${agentTitle} build does not support usage queries.`)}</div>
         )}
-        {result !== undefined && result.groups.length > 0 && result.groups.map(group => (
-          <div className="ntr-acp-usage-group" key={group.name}>
+        {result !== undefined && result.groups.length > 0 && result.groups.map((group, gIndex) => (
+          <div className="ntr-acp-usage-group" key={`${group.name}-${String(gIndex)}`}>
             <div className="ntr-acp-usage-group-name">{group.name}</div>
             {group.description !== undefined && <div className="ntr-acp-usage-group-desc">{group.description}</div>}
             {group.buckets.map(bucket => {

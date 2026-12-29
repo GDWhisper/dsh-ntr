@@ -496,8 +496,10 @@ export class BridgeRegistryService {
             : 'stopped'
     const base = views.find(view => view.state === state) ?? views[0]
     const liveSessions = new Set<string>()
+    let usageAvailable = false
     for (const view of views) {
       for (const sessionId of view.liveSessions) liveSessions.add(sessionId)
+      if (view.usageAvailable === true) usageAvailable = true
     }
     // `stderrTail` rides along only when the AGGREGATE is `error`, and then
     // `base` is an error view — its tail is the right diagnostic. A ready
@@ -506,6 +508,7 @@ export class BridgeRegistryService {
       ...base,
       state,
       liveSessions: [...liveSessions],
+      ...(usageAvailable ? { usageAvailable: true } : {}),
       ...(authState === undefined ? {} : { authState }),
       ...(logout === undefined ? {} : { logout }),
     }

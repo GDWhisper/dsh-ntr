@@ -667,6 +667,7 @@ export function detectHostAgents(configuredDefs: readonly AcpAgentDef[]): Detect
       executablePath: detectedPath,
       defaultCommand: preset.defaultCommand,
       defaultArgs: [...preset.defaultArgs],
+      ...(preset.defaultEnv === undefined ? {} : { defaultEnv: { ...preset.defaultEnv } }),
       currentConfig: current,
       ...installFieldFor(installPlanForAgent(preset.id, current)),
     }

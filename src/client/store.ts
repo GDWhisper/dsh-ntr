@@ -1333,6 +1333,7 @@ export class AcpStore {
         void this.refreshAutoDefault()
         return this.loadAgentCatalog(event.agentId)
       }
+      case 'agent/usage': { this.usageService.applyPush(event.usage); return Promise.resolve() }
       case 'agent/exposure': {
         // The host changed an agent's model visibility outside `agent/save`
         // (see `CatalogService.applyExposure`). Same projection, same

@@ -180,6 +180,7 @@ describe('AcpStore agent management', () => {
         detected: false,
         defaultCommand: p.defaultCommand,
         defaultArgs: p.defaultArgs,
+        ...(p.defaultEnv === undefined ? {} : { defaultEnv: p.defaultEnv }),
       })),
     )
     // Every entry must be spawnable exactly as written: unique id, a command,
@@ -233,6 +234,20 @@ describe('AcpStore agent management', () => {
       defaultArgs: ['-y', 'glm-acp-agent'],
       description: 'GLM Agent ACP bridge — run as `npx -y glm-acp-agent` over stdio',
     })
+    expect(AGENT_PRESETS.find(p => p.id === 'qoder-cn-acp')).toMatchObject({
+      name: 'Qoder CN (ACP v2)',
+      executables: ['qoder-agent-acp'],
+      defaultCommand: 'qoder-agent-acp',
+      defaultArgs: [],
+      defaultEnv: { QODERCLI_PATH: 'qoderclicn' },
+      install: { kind: 'npm', package: 'qoder-agent-acp' },
+      acpProtocol: 'v2',
+    })
+    const { isAcpV2Agent } = await import('../../src/bridge/acp-v2-identity.ts')
+    const { detectHostAgents } = await import('../../src/bridge/process.ts')
+    expect(isAcpV2Agent({ id: 'qoder-cn-acp' })).toBe(true)
+    const detectedCn = detectHostAgents([]).find(entry => entry.id === 'qoder-cn-acp')
+    expect(detectedCn?.defaultEnv).toEqual({ QODERCLI_PATH: 'qoderclicn' })
     expect(AGENT_PRESETS.find(p => p.id === 'phanthy')).toMatchObject({
       name: 'Phanthy Code',
       homepage: 'https://code.phanthy.com',

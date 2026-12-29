@@ -99,6 +99,7 @@ export {
 
 // ---- ACP v2 wire normalization ----
 
+export { parseAcpV2QuotaPools } from './impl/acp-v2-quota.ts'
 export type {
   AcpProtocolPhase,
   AcpV2IdleResolution,

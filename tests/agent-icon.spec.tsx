@@ -21,6 +21,7 @@ describe('agent marks', () => {
     expect(resolveAgentBrand('omp', 'Oh My Pi')).toBe('pi')
     expect(resolveAgentBrand('agy', 'Antigravity CLI')).toBe('antigravity')
     expect(resolveAgentBrand('qoder-cn', 'Qoder CN')).toBe('qoder')
+    expect(resolveAgentBrand('qoder-cn-acp', 'Qoder CN (ACP v2)')).toBe('qoder')
     expect(resolveAgentBrand('copilot', 'GitHub Copilot')).toBe('copilot')
     expect(resolveAgentBrand('cline', 'Cline')).toBe('cline')
     expect(resolveAgentBrand('kilo', 'Kilo Code')).toBe('kilo')

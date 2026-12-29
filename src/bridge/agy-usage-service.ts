@@ -13,9 +13,10 @@ import type { ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { agyUsageArgs, childEnv, parseAgyUsageOutput } from '../impl.ts'
+import { agyUsageArgs, childEnv, parseAcpV2QuotaPools, parseAgyUsageOutput } from '../impl.ts'
 import type { AcpAgentDef, AgentUsageResult } from '../protocol.ts'
 import { isAntigravityCommand } from '../protocol.ts'
+import { isAcpV2Agent } from './acp-v2-identity.ts'
 import { findExecutable, killProcessTree, trackAgentChild, windowsShimLaunch } from './process.ts'
 import { pluginStateDir } from './state-paths.ts'
 
@@ -23,9 +24,14 @@ export const AGY_USAGE_TIMEOUT_MS = 30_000
 export const AGY_USAGE_MAX_BYTES = 1 << 20
 export const AGY_USAGE_MAX_STDERR_BYTES = 64 << 10
 export const AGY_USAGE_CACHE_MS = 60_000
+export const ACP_V2_QUOTA_TIMEOUT_MS = 10_000
 
 export interface AgyUsageHost {
   defOf(agentId: string): AcpAgentDef | undefined
+  /** Read raw ACP v2 `quota/status` from a live bridge. */
+  acpV2Quota?: (agentId: string) => Promise<{ status: 'ok'; raw: unknown } | { status: 'not-ready' } | { status: 'unsupported' }>
+  /** Broadcast a pushed quota snapshot (`quota/status_update`) to connected browsers. */
+  onUsageUpdate?: (result: AgentUsageResult) => void
 }
 
 export interface AgyUsageProcessResult {
@@ -150,25 +156,46 @@ export class AgyUsageService {
   private readonly cache = new Map<string, { at: number; result: AgentUsageResult }>()
   private readonly lastGood = new Map<string, AgentUsageResult>()
   private readonly inflight = new Map<string, Promise<AgentUsageResult>>()
+  /** Monotonic push counter per agent: an in-flight pull must not overwrite a newer push. */
+  private readonly pushRevision = new Map<string, number>()
 
   constructor(private readonly host: AgyUsageHost, private readonly runner: AgyUsageRunner = runAgyUsageProcess) {}
+
+  /** Fold a live ACP v2 `quota/status_update` push into the cache and broadcast it. */
+  notePush(agentId: string, raw: unknown): void {
+    const def = this.host.defOf(agentId)
+    if (def === undefined || !isAcpV2Agent(def)) return
+    const groups = parseAcpV2QuotaPools(raw)
+    if (groups === undefined) return
+    const result: AgentUsageResult = { agentId, status: 'ok', fetchedAt: Date.now(), groups }
+    this.pushRevision.set(agentId, (this.pushRevision.get(agentId) ?? 0) + 1)
+    this.lastGood.set(agentId, result)
+    this.cache.set(agentId, { at: Date.now(), result })
+    this.host.onUsageUpdate?.(result)
+  }
 
   async get(agentId: string, refresh = false): Promise<AgentUsageResult> {
     const def = this.host.defOf(agentId)
     if (def === undefined) return errorResult(agentId, '智能体不存在或已被删除。')
-    if (!isAntigravityCommand(def)) return unsupportedResult(agentId, '该智能体不是 agy，不提供账号用量。')
+    const agy = isAntigravityCommand(def)
+    const v2 = !agy && isAcpV2Agent(def)
+    if (!agy && !v2) return unsupportedResult(agentId, '该智能体不提供账号用量查询。')
     const cached = this.cache.get(agentId)
     if (!refresh && cached !== undefined && Date.now() - cached.at < AGY_USAGE_CACHE_MS) return cached.result
     const running = this.inflight.get(agentId)
     if (running !== undefined) return running
-    const task = this.read(def)
-      .then(result => {
+    const startRev = this.pushRevision.get(agentId) ?? 0
+    const task = (agy ? this.read(def) : this.readAcpV2(def))
+      .then(({ result, cacheable }) => {
+        if ((this.pushRevision.get(agentId) ?? 0) !== startRev) {
+          return this.cache.get(agentId)?.result ?? this.lastGood.get(agentId) ?? result
+        }
         if (result.status === 'ok') this.lastGood.set(agentId, result)
         const previous = this.lastGood.get(agentId)
         const visible = result.status !== 'ok' && previous !== undefined
           ? { ...result, groups: previous.groups, fetchedAt: previous.fetchedAt }
           : result
-        this.cache.set(agentId, { at: Date.now(), result: visible })
+        if (cacheable) this.cache.set(agentId, { at: Date.now(), result: visible })
         return visible
       })
       .finally(() => { this.inflight.delete(agentId) })
@@ -176,18 +203,49 @@ export class AgyUsageService {
     return task
   }
 
-  private async read(def: AcpAgentDef): Promise<AgentUsageResult> {
+  private async readAcpV2(def: AcpAgentDef): Promise<{ result: AgentUsageResult; cacheable: boolean }> {
+    const fetcher = this.host.acpV2Quota
+    if (fetcher === undefined) return { result: unsupportedResult(def.id, '当前宿主不支持 ACP v2 额度查询。'), cacheable: true }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const outcome = await Promise.race([
+        fetcher(def.id),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => { reject(new Error('quota-timeout')) }, ACP_V2_QUOTA_TIMEOUT_MS)
+          timer.unref?.()
+        }),
+      ])
+      if (outcome.status === 'not-ready') {
+        // Transient pre-start state: never pin in host cache or client throttle
+        // so the first live session can fetch immediately.
+        return { result: { ...errorResult(def.id, '智能体尚未启动，发送消息后可查看额度。'), notReady: true }, cacheable: false }
+      }
+      if (outcome.status === 'unsupported') {
+        return { result: unsupportedResult(def.id, '该智能体未提供额度查询能力。'), cacheable: true }
+      }
+      const groups = parseAcpV2QuotaPools(outcome.raw)
+      if (groups === undefined) return { result: errorResult(def.id, '智能体返回了无法识别的额度数据。'), cacheable: true }
+      return { result: { agentId: def.id, status: 'ok', fetchedAt: Date.now(), groups }, cacheable: true }
+    } catch (error) {
+      const timedOut = error instanceof Error && error.message === 'quota-timeout'
+      return { result: errorResult(def.id, timedOut ? '额度查询超时，请稍后重试。' : '无法读取额度，请检查智能体状态与登录态。'), cacheable: true }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  private async read(def: AcpAgentDef): Promise<{ result: AgentUsageResult; cacheable: boolean }> {
     const out = await this.runner(def)
-    if (out.error !== undefined) return errorResult(def.id, '无法启动 agy 用量查询，请检查智能体命令与代理配置。')
-    if (out.timedOut) return errorResult(def.id, 'agy 用量查询超时，请稍后重试。')
+    if (out.error !== undefined) return { result: errorResult(def.id, '无法启动 agy 用量查询，请检查智能体命令与代理配置。'), cacheable: true }
+    if (out.timedOut) return { result: errorResult(def.id, 'agy 用量查询超时，请稍后重试。'), cacheable: true }
     if (out.code !== 0) {
       if (/unknown command|invalid command|flag provided but not defined|unrecognized command/i.test(out.stderr)) {
-        return unsupportedResult(def.id, '当前 agy 版本过旧，请升级到 1.5.22 或更高版本。')
+        return { result: unsupportedResult(def.id, '当前 agy 版本过旧，请升级到 1.5.22 或更高版本。'), cacheable: true }
       }
-      return errorResult(def.id, '无法读取用量，请检查 agy 登录态、代理与网络。')
+      return { result: errorResult(def.id, '无法读取用量，请检查 agy 登录态、代理与网络。'), cacheable: true }
     }
     const groups = parseAgyUsageOutput(out.stdout)
-    if (groups === undefined) return errorResult(def.id, 'agy 返回了无法识别的用量数据。')
-    return { agentId: def.id, status: 'ok', fetchedAt: Date.now(), groups }
+    if (groups === undefined) return { result: errorResult(def.id, 'agy 返回了无法识别的用量数据。'), cacheable: true }
+    return { result: { agentId: def.id, status: 'ok', fetchedAt: Date.now(), groups }, cacheable: true }
   }
 }

@@ -1,5 +1,5 @@
 /**
- * Raw ACP v2 client connection for the `qoder-acp` preset (draft v2 wire).
+ * Raw ACP v2 client connection for ACP v2 agents (draft v2 wire; e.g. `qoder-acp` / `qoder-cn-acp`).
  *
  * WHY raw JSON-RPC over the SDK's v1 connection helper: ACP v2 is an
  * experimental draft whose schema moved faster than the stable SDK entry the
@@ -445,6 +445,10 @@ export function createAcpV2Connection(host: AcpClientHost, stream: AcpStream): C
   async function handleNotification(method: string, params: unknown): Promise<void> {
     if (method === 'session/update') {
       processSessionUpdate(params)
+      return
+    }
+    if (method === 'quota/status_update') {
+      host.onAcpV2Quota?.(params)
       return
     }
     if (method === '$/cancel_request' && isRecord(params)) {

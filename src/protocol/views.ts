@@ -79,6 +79,12 @@ export interface AgentView {
    * but.
    */
   logout?: AgentLogoutView
+  /**
+   * Whether this agent supports account-level quota display from the locked
+   * composer tag (`agy usage --json` or ACP v2 `capabilities.quota`). Absent
+   * on older hosts; browsers fall back to `isAntigravityCommand(agent)`.
+   */
+  usageAvailable?: boolean
 }
 
 /** The logout entry one agent offers (see {@link AgentView.logout}). */

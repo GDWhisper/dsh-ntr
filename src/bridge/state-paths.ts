@@ -283,6 +283,8 @@ export interface AgentPreset {
   executables: string[]
   defaultCommand: string
   defaultArgs: string[]
+  /** Initial env entries seeded when creating this preset (e.g. QODERCLI_PATH for CN). */
+  defaultEnv?: Record<string, string>
   /**
    * INTERNAL protocol line for a built-in preset: `'v2'` selects the
    * experimental ACP v2 client facade instead of the v1 connection. Never
@@ -474,6 +476,18 @@ export const AGENT_PRESETS: AgentPreset[] = [
     executables: ['qoder-agent-acp'],
     defaultCommand: 'qoder-agent-acp',
     defaultArgs: [],
+    install: { kind: 'npm', package: 'qoder-agent-acp' },
+    acpProtocol: 'v2',
+  },
+  {
+    id: 'qoder-cn-acp',
+    name: 'Qoder CN (ACP v2)',
+    homepage: 'https://github.com/dream2333/qoder-agent-acp',
+    description: 'Qoder CN via qoder-agent-acp — ACP v2 adapter with QODERCLI_PATH=qoderclicn',
+    executables: ['qoder-agent-acp'],
+    defaultCommand: 'qoder-agent-acp',
+    defaultArgs: [],
+    defaultEnv: { QODERCLI_PATH: 'qoderclicn' },
     install: { kind: 'npm', package: 'qoder-agent-acp' },
     acpProtocol: 'v2',
   },

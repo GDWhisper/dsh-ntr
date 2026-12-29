@@ -173,7 +173,7 @@ dsh plugin --profile web add ./
   </tr>
 </table>
 
-> **Qoder 原生子代理**：在「添加智能体」中另有 **Qoder (ACP v2)** 预置，使用社区 ACP v2 适配器 [`qoder-agent-acp`](https://github.com/dream2333/qoder-agent-acp)（先执行 `npm install -g qoder-agent-acp`，并保持 `qodercli` 已登录）。它把 Qoder 的原生子代理作为独立 ACP v2 子会话上报：子代理过程不混入主对话，进度与明细进入子代理面板。原 **Qoder**（`qodercli --acp`）预置保持不变。任何其他只支持 ACP v2 的 agent 也可作为自定义智能体直接添加：NTR 默认按 v1 握手，检测到对方仅支持 v2 时自动重连协商，无需额外设置项。
+> **Qoder 原生子代理**：在「添加智能体」中另有 **Qoder (ACP v2)** 与 **Qoder CN (ACP v2)** 预置，均使用社区 ACP v2 适配器 [`qoder-agent-acp`](https://github.com/dream2333/qoder-agent-acp)（先执行 `npm install -g qoder-agent-acp`，并分别保持 `qodercli` / `qoderclicn` 已登录；CN 预置默认注入 `QODERCLI_PATH=qoderclicn`，不与国际版共享登录态）。它们把 Qoder 的原生子代理作为独立 ACP v2 子会话上报：子代理过程不混入主对话，进度与明细进入子代理面板。原 **Qoder**（`qodercli --acp`）与 **Qoder CN**（`qoderclicn --acp`）预置保持不变。任何其他只支持 ACP v2 的 agent 也可作为自定义智能体直接添加：NTR 默认按 v1 握手，检测到对方仅支持 v2 时自动重连协商，无需额外设置项。
 
 ---
 

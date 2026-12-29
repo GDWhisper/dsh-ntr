@@ -43,7 +43,7 @@ export function usagePollAgents(state: Pick<UiState, 'agents' | 'sessions'>): st
     if (session.closed || session.released === true) continue
     if (agents.has(session.agentId)) continue
     const agent = state.agents.find(candidate => candidate.id === session.agentId)
-    if (agent === undefined || !isAntigravityCommand(agent)) continue
+    if (agent === undefined || (agent.usageAvailable !== true && !isAntigravityCommand(agent))) continue
     agents.add(session.agentId)
   }
   return [...agents].sort()
@@ -66,6 +66,8 @@ export class UsageService {
   private readonly warmed = new Set<string>()
   /** Bumped when an agent's snapshot is dropped, so a late read cannot revive it. */
   private readonly dropped = new Map<string, number>()
+  /** Bumped on each accepted push so an in-flight pull cannot overwrite fresher data. */
+  private readonly pushRev = new Map<string, number>()
   /** One passive-read timer per warm agent; any read (tick or gesture) re-arms it. */
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The derived live set this service last acted on, so frame floods stay free. */
@@ -89,13 +91,18 @@ export class UsageService {
     const token = (this.readSeq += 1)
     this.reads.set(agentId, token)
     const generation = this.dropped.get(agentId) ?? 0
+    const startPush = this.pushRev.get(agentId) ?? 0
+    let notReady = false
     this.host.mutate({ loadingAgentUsage: { ...this.host.state().loadingAgentUsage, [agentId]: true } })
     try {
       const result = await this.host.call<AgentUsageResult>('agent/usage', { agentId, ...(refresh ? { refresh: true } : {}) })
       if (this.superseded(agentId, generation)) return
+      notReady = result.notReady === true
+      if ((this.pushRev.get(agentId) ?? 0) !== startPush) return
       this.host.mutate({ agentUsage: { ...this.host.state().agentUsage, [agentId]: result } })
     } catch (error) {
       if (this.superseded(agentId, generation)) return
+      if ((this.pushRev.get(agentId) ?? 0) !== startPush) return
       const raw = error instanceof Error ? error.message : String(error)
       const message = raw.includes('unknown endpoint agent/usage')
         ? this.host.label('宿主服务运行着旧版本代码，请重启 dsh web 以启用用量查询。', 'Host running older code. Restart dsh web to enable usage queries.')
@@ -118,11 +125,30 @@ export class UsageService {
       // hands the agent back to a new conversation, whose read owns a new token.
       if (this.reads.get(agentId) === token) this.reads.delete(agentId)
       if (!this.superseded(agentId, generation)) {
-        this.attemptedAt.set(agentId, Date.now())
+        // A transient `not-ready` answer must not start the 5m throttle or the
+        // first live session will stay stuck until the user manually refreshes.
+        if (!notReady && (this.pushRev.get(agentId) ?? 0) === startPush) {
+          this.attemptedAt.set(agentId, Date.now())
+        }
         this.host.mutate({ loadingAgentUsage: { ...this.host.state().loadingAgentUsage, [agentId]: false } })
         if (this.warmed.has(agentId)) this.arm(agentId)
       }
     }
+  }
+
+  /** Fold one host-pushed `agent/usage` update (ACP v2 `quota/status_update`). */
+  applyPush(result: AgentUsageResult): void {
+    if (this.disposed) return
+    const existing = this.host.state().agentUsage[result.agentId]
+    if (!this.warmed.has(result.agentId) && existing === undefined) return
+    if (existing?.fetchedAt !== undefined && result.fetchedAt !== undefined && result.fetchedAt < existing.fetchedAt) return
+    const next: AgentUsageResult = result.status !== 'ok' && existing !== undefined && existing.groups.length > 0
+      ? { ...result, groups: existing.groups, fetchedAt: existing.fetchedAt }
+      : result
+    this.pushRev.set(result.agentId, (this.pushRev.get(result.agentId) ?? 0) + 1)
+    this.attemptedAt.set(result.agentId, Date.now())
+    this.host.mutate({ agentUsage: { ...this.host.state().agentUsage, [result.agentId]: next } })
+    if (this.warmed.has(result.agentId)) this.arm(result.agentId)
   }
 
   /**

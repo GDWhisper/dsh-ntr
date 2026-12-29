@@ -1,27 +1,30 @@
 /**
- * Account-quota read by the official `agy usage --json` command.
+ * Account-quota read from an agent (`agy usage --json` or ACP v2 `quota/status`).
  *
  * This is deliberately separate from `SessionView.usage` (context occupancy)
- * and turn token usage: these buckets are shared by the signed-in agy account
- * across the CLI, ACP hosts and IDE, not by one DSH conversation.
+ * and turn token usage: these buckets are shared by the signed-in account
+ * across the CLI, ACP hosts and IDE (except a session-scoped pool an agent
+ * explicitly includes, such as Qoder's `session` credits meter).
  *
  * Pure contract only: no Node APIs, no SDK runtime values, no credentials.
  */
 
 export interface AgentUsageBucket {
-  /** Stable agy bucket id, for example `gemini-5h` or `3p-weekly`. */
+  /** Stable bucket id, for example `gemini-5h`, `3p-weekly`, or `plan-usage`. */
   id: string
-  /** agy's own display name. */
+  /** Display name for this bucket. */
   name: string
-  /** agy's window id (`5h`, `weekly`, or a future value). */
+  /** Window id (`5h`, `weekly`, `session`, or a future value). */
   window: string
-  /** Remaining share in [0, 1], when agy reports a percentage-style bucket. */
+  /** Remaining share in [0, 1], when the agent reports a percentage/limit bucket. */
   remainingFraction?: number
-  /** Remaining absolute amount, when agy reports a credit-style bucket. */
+  /** Remaining absolute amount, when the agent reports a credit-style bucket. */
   remainingAmount?: number
+  /** Used amount when only consumption (no limit/remaining) is reported. */
+  usedAmount?: number
   /** UTC reset timestamp; absent for disabled or not-yet-known buckets. */
   resetTime?: string
-  /** agy explicitly disabled this bucket for the account. */
+  /** The agent explicitly disabled/unavailabled this bucket for the account. */
   disabled?: boolean
 }
 
@@ -45,6 +48,8 @@ export interface AgentUsageResult {
   groups: AgentUsageGroup[]
   /** Human-readable, credential-free failure/unsupported explanation. */
   message?: string
+  /** True when the agent is not running yet (transient; must not start the client's 5m throttle). */
+  notReady?: boolean
 }
 
 export interface AgentUsagePayload {

@@ -42,6 +42,7 @@ which compares every cell (including both platforms) against the resolver.
 | Qoder | `qoder` | https://qoder.com | `npm install -g @qoder-ai/qodercli` | `npm install -g @qoder-ai/qodercli` | Registry `qoder`（npx） |
 | Qoder CN | `qoder-cn` | https://qoder.com.cn | — | — | 未找到 CN 版发布包 |
 | Qoder (ACP v2) | `qoder-acp` | https://github.com/dream2333/qoder-agent-acp | `npm install -g qoder-agent-acp` | `npm install -g qoder-agent-acp` | 社区 ACP v2 适配器（非 Qoder 官方）；支持原生子代理会话 |
+| Qoder CN (ACP v2) | `qoder-cn-acp` | https://github.com/dream2333/qoder-agent-acp | `npm install -g qoder-agent-acp` | `npm install -g qoder-agent-acp` | 同上，默认注入 `QODERCLI_PATH=qoderclicn` 指向国内版 CLI（独立 `~/.qoder-cn` 登录态） |
 | Antigravity CLI | `agy` | https://antigravity.google/docs/ide/extensions | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `irm https://antigravity.google/cli/install.ps1 \| iex` | 官网安装脚本 |
 | Grok Build | `grok` | https://x.ai/cli | — | — | npm 包 `latest` 仍指向 0.1.4，会装错版本 |
 | Gemini CLI | `gemini` | https://geminicli.com | `npm install -g @google/gemini-cli` | `npm install -g @google/gemini-cli` | Registry `gemini`（npx） |

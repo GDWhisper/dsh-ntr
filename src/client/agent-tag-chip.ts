@@ -24,8 +24,8 @@ export function agentTagVisible(
   return (acpMode ?? true) && lockedTo !== undefined
 }
 
-export function agentTagUsageAvailable(agent: Pick<AgentView, 'command' | 'args'> | undefined): boolean {
-  return agent !== undefined && isAntigravityCommand(agent)
+export function agentTagUsageAvailable(agent: Pick<AgentView, 'command' | 'args' | 'usageAvailable'> | undefined): boolean {
+  return agent !== undefined && (agent.usageAvailable === true || isAntigravityCommand(agent))
 }
 
 /**
@@ -76,8 +76,8 @@ export function agentTagChip(
     label: agentTitle,
     title: usageAvailable
       ? acp.label(
-        `这条会话已锁定在 ${agentTitle}；点击查看 agy 账号用量。换 agent 请新建会话。`,
-        `This conversation is locked to ${agentTitle}. Click to view agy account usage. Start a new conversation to use another agent.`,
+        `这条会话已锁定在 ${agentTitle}；点击查看 ${agentTitle} 账号用量。换 agent 请新建会话。`,
+        `This conversation is locked to ${agentTitle}. Click to view ${agentTitle} account usage. Start a new conversation to use another agent.`,
       )
       : acp.label(
         `这条会话已锁定在 ${agentTitle}；首轮开始后不能切换 agent（上下文属于它）。换 agent 请新建会话。`,
