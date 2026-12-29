@@ -16,7 +16,7 @@ export const DEFAULT_KNOWN_PRESETS: DetectedAgentInfo[] = [
     name: 'Pi Coding Agent',
     description: 'Automata / Pi Coding Agent with native ACP bridge support',
     detected: false,
-    defaultCommand: 'openma-pi-acp',
+    defaultCommand: 'pi-acp',
     defaultArgs: [],
   },
   {

@@ -230,7 +230,6 @@ const PROGRAM_LABELS: Record<string, ProgramLabelTable> = {
   cbc: CODEBUDDY_LABELS,
   'pi-acp': PI_LABELS,
   pi: PI_LABELS,
-  'openma-pi-acp': PI_LABELS,
 }
 
 function own<T>(table: Record<string, T> | undefined, key: string | undefined): T | undefined {

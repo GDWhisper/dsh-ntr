@@ -302,8 +302,8 @@ export const AGENT_PRESETS: AgentPreset[] = [
     name: 'Pi Coding Agent',
     homepage: 'https://pi.dev',
     description: 'Automata / Pi Coding Agent with native ACP bridge support',
-    executables: ['openma-pi-acp', 'pi-acp', 'pi'],
-    defaultCommand: 'openma-pi-acp',
+    executables: ['pi-acp', 'pi'],
+    defaultCommand: 'pi-acp',
     defaultArgs: [],
   },
   {

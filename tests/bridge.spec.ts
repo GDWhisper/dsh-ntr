@@ -911,7 +911,7 @@ describe('ACP bridge over stdio (mock agent)', () => {
     const detected = detectHostAgents([])
     const piPreset = detected.find(d => d.id === 'pi')
     expect(piPreset).toBeDefined()
-    expect(piPreset?.defaultCommand).toBe('openma-pi-acp')
+    expect(piPreset?.defaultCommand).toBe('pi-acp')
     expect(piPreset?.defaultArgs).toEqual([])
   })
 

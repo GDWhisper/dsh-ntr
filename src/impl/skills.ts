@@ -51,7 +51,7 @@ const SKILL_FLAVOR_MATCHERS: ReadonlyArray<{
   { flavor: 'codex', names: ['codex', 'codex-acp'] },
   { flavor: 'gemini', names: ['gemini'] },
   { flavor: 'kimi', names: ['kimi', 'kimi-cli'] },
-  { flavor: 'pi', names: ['pi', 'pi-acp', 'openma-pi-acp', 'omp'], stems: ['pi'] },
+  { flavor: 'pi', names: ['pi', 'pi-acp', 'omp'], stems: ['pi'] },
   { flavor: 'goose', names: ['goose'] },
   { flavor: 'droid', names: ['droid'] },
 ]
