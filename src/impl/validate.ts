@@ -9,7 +9,7 @@
  */
 
 import type { AcpAgentDef, AcpAuthRegion, AcpDelegateAgentDefaults, AcpDelegateConfig, AcpHeroBackdrop, AcpMcpServerDef, AcpPluginConfig, AcpTagHalo, ApprovalDeadlineKey, ApprovalDeadlinePatch, DelegateGuidance, DelegateSetPayload, DelegateSettingKey, PermissionTimeoutMode, QuestionTimeoutMode } from '../protocol.ts'
-import { DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MODE_MAX, DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS, IDLE_RELEASE_MS, MCP_SERVER_NAME_MAX, findAgentIconError, findMcpServersError } from '../protocol.ts'
+import { DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MODE_MAX, DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS, IDLE_RELEASE_MS, MCP_SERVER_NAME_MAX, findAgentIconError, findMcpServersError, sanitizeDoubaoAgentDef } from '../protocol.ts'
 import { splitCommandLine } from './command-line.ts'
 import { AcpError } from './errors.ts'
 import { isAbsolutePath } from './paths.ts'
@@ -702,7 +702,13 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
   if (lastAuthMethodId !== undefined && lastAuthMethodId.length > 128) {
     throw new AcpError('bad_config', `acp: agent "${id}" lastAuthMethodId must be at most 128 chars`)
   }
-  return {
+  // Doubao CLI's MCP helper fails `session/new` for ANY non-empty `mcpServers`
+  // (measured on 2.39.1), so a definition whose command is `doubao` is stored
+  // with `mcpServers` / `allowChatDelegate` dropped and the two per-agent MCP
+  // opt-outs pinned off. Applied here, at the ONE validation chord every write
+  // path (`agent/save`, `agent/test`, boot load) goes through, so a hand-edited
+  // `agents.json` or an older browser bundle cannot persist a broken state.
+  return sanitizeDoubaoAgentDef({
     id,
     title,
     ...(icon === undefined ? {} : { icon }),
@@ -727,7 +733,7 @@ export function validateAgentDef(entry: unknown, label = 'agent'): AcpAgentDef {
     ...(region === undefined ? {} : { region }),
     ...(typeof lastAuthAt === 'number' ? { lastAuthAt } : {}),
     ...(lastAuthMethodId === undefined ? {} : { lastAuthMethodId }),
-  }
+  })
 }
 
 /** Validate the raw plugin config; throws AcpError on any violation (boot fails loudly). */

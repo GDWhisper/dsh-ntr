@@ -33,6 +33,7 @@ import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DELEGATE_GUIDANCE, DELEGATE_TIMEOUT_MAX_MS, DELEGATE_TIMEOUT_MIN_MS } from '../../protocol.ts'
 import type { AcpDelegateSettings, DelegateGuidance, DelegateSettingKey } from '../../protocol.ts'
 import { PillSwitch } from '../skills-mcp-preference.tsx'
+import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
 import { partitionAgents, tickLeft } from './shared.ts'
 import { SubagentDefaults } from './subagent-defaults.tsx'
@@ -315,6 +316,7 @@ function ChatDelegateSection(props: { acp: AcpStore; ui: UiState }) {
     id: info.id,
     name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
     enabled: info.currentConfig?.allowChatDelegate === true,
+    command: info.currentConfig?.command ?? ui.agents.find(agent => agent.id === info.id)?.command ?? info.defaultCommand,
   }))
   if (agents.length === 0) return null
 
@@ -360,21 +362,36 @@ function ChatDelegateSection(props: { acp: AcpStore; ui: UiState }) {
         </Tooltip>
       </div>
       <div className="dwa-skills-agents">
-        {agents.map(agent => (
-          <div key={agent.id} className="dwa-preference-row">
-            <span className="dwa-preference-label" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{agent.name}</span>
-            <span className="dwa-skills-row-control">
-              <PillSwitch
-                checked={agent.enabled}
-                label={acp.label(
-                  `允许 ${agent.name} 在对话中委派子智能体`,
-                  `Allow ${agent.name} to delegate subagents in chat`,
+        {agents.map(agent => {
+          // In-chat delegation injects the `dsh-acp-subagents` MCP server;
+          // Doubao fails `session/new` on any non-empty MCP list, so its
+          // switch is locked off and explained inline.
+          const locked = isDoubaoCommand({ command: agent.command })
+          return (
+            <div key={agent.id} className="dwa-preference-row">
+              <span className="dwa-preference-label" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                {agent.name}
+                {locked && (
+                  <span className="dwa-lock-note" title={acp.label(DOUBAO_CAPABILITY_COPY.chatDelegate.zh, DOUBAO_CAPABILITY_COPY.chatDelegate.en)}>
+                    {acp.label(DOUBAO_CAPABILITY_COPY.chatDelegate.zh, DOUBAO_CAPABILITY_COPY.chatDelegate.en)}
+                  </span>
                 )}
-                onChange={checked => void toggleAgent(agent.id, checked)}
-              />
-            </span>
-          </div>
-        ))}
+              </span>
+              <span className="dwa-skills-row-control">
+                <PillSwitch
+                  checked={locked ? false : agent.enabled}
+                  disabled={locked}
+                  title={locked ? acp.label(DOUBAO_CAPABILITY_COPY.chatDelegate.zh, DOUBAO_CAPABILITY_COPY.chatDelegate.en) : undefined}
+                  label={acp.label(
+                    `允许 ${agent.name} 在对话中委派子智能体`,
+                    `Allow ${agent.name} to delegate subagents in chat`,
+                  )}
+                  onChange={checked => void toggleAgent(agent.id, checked)}
+                />
+              </span>
+            </div>
+          )
+        })}
       </div>
     </div>
   )

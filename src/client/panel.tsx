@@ -24,6 +24,7 @@ import { useEffect, useState } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { LOG_MAX_ENTRIES } from './store.ts'
 import type { AcpStore } from './store.ts'
+import type { DetectedAgentInfo } from '../protocol.ts'
 import { openAcpSettingsDialog } from './acp-ui.tsx'
 import type { AcpSettingsPage } from './acp-ui.tsx'
 import { AddWizard } from './panel/add-wizard.tsx'
@@ -130,15 +131,19 @@ export function AcpSettingsSection(props: WithStore) {
   // under the master switch they are narrowed by. The name follows the roster's
   // own precedence (live title → saved definition → preset), so the two pages
   // never spell one agent two ways.
+  const agentCommand = (info: DetectedAgentInfo): string =>
+    info.currentConfig?.command ?? ui.agents.find(agent => agent.id === info.id)?.command ?? info.defaultCommand
   const skillsAgents = configured.map(({ info }) => ({
     id: info.id,
     name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
     enabled: info.currentConfig?.skillsMcpEnabled !== false,
+    command: agentCommand(info),
   }))
   const sharedMcpAgents = configured.map(({ info }) => ({
     id: info.id,
     name: ui.agents.find(agent => agent.id === info.id)?.title ?? info.currentConfig?.title ?? info.name,
     enabled: info.currentConfig?.sharedMcpEnabled !== false,
+    command: agentCommand(info),
   }))
   const rosterAgents = configured.map(({ info }) => ({
     id: info.id,

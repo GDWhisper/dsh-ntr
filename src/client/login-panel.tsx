@@ -51,7 +51,7 @@ import { loginMethodText } from './login-method-text.ts'
 import { LoginOtherVersions, LoginVersionSelect } from './login-other-versions.tsx'
 import { ensureStyle } from './panel/styles.ts'
 import type { AcpStore, UiState } from './store.ts'
-import { configuredProgramKey, type AcpAuthRegion, type AgentAuthMethodView } from '../protocol.ts'
+import { configuredProgramKey, DOUBAO_CAPABILITY_COPY, type AcpAuthRegion, type AgentAuthMethodView } from '../protocol.ts'
 
 export interface LoginPanelProps {
   acp: AcpStore
@@ -284,7 +284,9 @@ export function LoginMethods({ acp, agentId, agentName, variant = 'strip' }: Log
       {variant === 'card' && loading && <div className="dwa-hint">{readingLoginMethodsLabel(acp)}</div>}
       {error !== undefined && <div className="dwa-error">{error}</div>}
       {!loading && methods !== undefined && methods.length === 0 && (
-        <div className="dwa-hint">{acp.label('该 agent 未提供登录方式；如需登录请查阅其官方文档。', 'This agent offers no login method; see its official docs to sign in.')}</div>
+        program === 'doubao'
+          ? <div className="dwa-hint" role="note">{acp.label(DOUBAO_CAPABILITY_COPY.loginCli.zh, DOUBAO_CAPABILITY_COPY.loginCli.en)}</div>
+          : <div className="dwa-hint">{acp.label('该 agent 未提供登录方式；如需登录请查阅其官方文档。', 'This agent offers no login method; see its official docs to sign in.')}</div>
       )}
       {facts.versioned && variant === 'strip' && (
         <LoginVersionSelect

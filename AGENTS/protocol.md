@@ -34,6 +34,9 @@
 
 线格式由 `toAcpMcpServers` 一次性转换：**stdio 那条不带 `type`**（带了 agent 会静默丢弃），http/sse 带 `type`；`env` / `headers` 是 `[{name,value}]` 数组。四个入口传的都是 `AgentBridge.mcpServersForSession` 的产物——由 `resolveSessionMcp`（`SessionMcpLiveContext`）调用 `sessionMcpServers`（`src/bridge/mcp.ts`）按「agent 私有 >（`def.sharedMcpEnabled !== false` 时）插件全局 `sharedMcpServers` >（开启同步时）宿主 `readHostMcpSources`（`src/bridge/host-mcp.ts`，合并 `ctx.mcpManager` 的服务器表与 `ctx.get('loader')` 里名为 `@deepseek-ai/dsh-mcp-client` 或 `@deepseek-ai/dsh-mcp-manager/server` 的装载行；只取已启用、不含 `${credential:...}` 模板且未配置 OAuth 的合法项，管理器表支持 `stdio`/`http`/`streamable-http`/`sse`、装载行只认 `stdio`/`streamable-http`）> 内置 `dsh-skills` >（独立根聊天豁免时）内置 `dsh-acp-subagents`」合并出的新数组，各项开关与列表均在**请求时**经活读取接缝取值（详见 [state.md §2 / §2.2](./state.md)；配置与逐条停用名单读写走 `ui/shared-mcp`、`ui/shared-mcp-set`、`agent/set-shared-mcp`）。`dshInteropMcpServer` 依 `initResult.agentCapabilities.mcpCapabilities.http === true` 优先直连回环 Streamable HTTP（`127.0.0.1:0/mcp` + `Authorization: Bearer`），否则降级为 `process.execPath` 启动 `mcp/interop-bridge.mjs`（带 `ELECTRON_RUN_AS_NODE=1`，无 `type` 字段，`202 Accepted` 空响应不写 stdout 不解析 JSON）。
 
+**豆包 CLI 例外**：`doubao acp serve` 对任何非空 `mcpServers` 都让 `session/new` 返回 `Internal error: MCP server startup failed`（`HELPER_UNAVAILABLE`），所以 `resolveSessionMcp` 对 `configuredProgramKey(def.command) === 'doubao'` 恒返回 `[]`（私有 / 共享 / 宿主同步 / `dsh-skills` / interop 全部不发），`prepareRootInteropMcp` 不为豆包签发令牌，`shouldIsolateScope` 也不因委派或按需顾问隔离豆包；四个入口仍都走同一函数，无旁路。配套能力锁见 `src/protocol/doubao-capability.ts`（`onDemandLocked`、`sanitizeDoubaoAgentDef`）与 [state.md §2](./state.md)。
+
+
 ### 内置 `dsh-skills` MCP（进程归属与懒加载语义）
 
 `dsh-ntr` 是 ACP client，只在建会话请求里**传**连接配置；对端 agent 是 MCP client，**掌握** `dsh-skills` 进程的生命周期（是否启动、何时启动、是否常驻、何时回收）。插件不管理这个子进程，也不提供跨 agent 的进程控制抽象。ACP 配置无法便携地表达「首次 `tools/call` 才启动进程」，所以开关只决定**后续**建会话声明什么：不回收既有进程、不给既有会话补发配置，关闭也不等于进程退出。

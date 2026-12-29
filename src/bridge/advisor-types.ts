@@ -117,6 +117,12 @@ export interface AcpAdvisorHost {
   ntr?: AdvisorNtrPort
   /** Resolve the live host agent for an NTR conversation (advice injection). */
   ntrAgent?: (dshSessionId: string) => AdvisorAgentLike | undefined
+  /**
+   * The launch command of the ACP agent serving this conversation (when the
+   * session runs on NTR). Used to detect Doubao conversations, whose sessions
+   * cannot receive the on-demand advisor MCP tool.
+   */
+  sessionCommand?: (session: AdvisorSessionLike) => string | undefined
   now?: () => number
   newId?: () => string
   record?: {

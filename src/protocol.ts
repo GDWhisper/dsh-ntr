@@ -43,6 +43,22 @@ export {
 } from './protocol/agent-def.ts'
 
 export type {
+  DoubaoCapabilities,
+  DoubaoCapabilityText,
+  DoubaoPromptInput,
+} from './protocol/doubao-capability.ts'
+export {
+  DOUBAO_CAPABILITIES,
+  DOUBAO_CAPABILITY_COPY,
+  DOUBAO_CAPABILITY_ERROR_CODE,
+  DOUBAO_PROGRAM_KEY,
+  doubaoToolAdvisorBlocked,
+  isDoubaoCommand,
+  isDoubaoProgramCommand,
+  sanitizeDoubaoAgentDef,
+} from './protocol/doubao-capability.ts'
+
+export type {
   AcpPresetStatus,
   AcpReleaseCause,
   ActiveTurnView,

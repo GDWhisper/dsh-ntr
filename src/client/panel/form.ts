@@ -11,7 +11,7 @@
  */
 import { formatCommandLine, splitCommandLine } from '../acp-ui.tsx'
 import type { AcpAgentDef, AcpAuthRegion, AcpMcpServerDef, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
-import { findAgentIconError, findMcpServersError } from '../../protocol.ts'
+import { findAgentIconError, findMcpServersError, isDoubaoProgramCommand } from '../../protocol.ts'
 import { canonicalJson, exposureKey, sameStringArray, sameStringMap } from './shared.ts'
 
 /** Everything the connection form edits, in one object (kept in the row). */
@@ -198,7 +198,9 @@ export function initialForm(detected: DetectedAgentInfo, activeAgent: AgentView 
     // The MCP list comes back from the host in its NORMALIZED shape (defaults
     // filled in), so re-serializing it reproduces exactly what is stored —
     // that is what keeps the card from being permanently dirty.
-    mcpText: config?.mcpServers === undefined ? '' : JSON.stringify(config.mcpServers, null, 2),
+    mcpText: config?.mcpServers === undefined || isDoubaoProgramCommand(
+      activeAgent?.command ?? config?.command ?? detected.defaultCommand,
+    ) ? '' : JSON.stringify(config.mcpServers, null, 2),
     // On is the default and the only state the file does not spell out, so an
     // absent field seeds the form as on.
     skillsMcpEnabled: config?.skillsMcpEnabled !== false,
@@ -283,6 +285,11 @@ export function buildPayload(form: AgentForm, detected: DetectedAgentInfo, newCu
   // An unparseable MCP text yields `undefined` here and `mcpInvalid` in the
   // form, which disables saving — so this never throws inside a render.
   const mcpServers = parseMcpServers(form.mcpText)
+  // Doubao CLI fails `session/new` on ANY non-empty MCP list (measured on
+  // 2.39.1), so its payload never carries MCP servers or MCP-related opt-ins —
+  // the host sanitizes the same way, and stripping here keeps a saved Doubao
+  // card from immediately reading dirty against the sanitized host record.
+  const doubao = isDoubaoProgramCommand(parsed.command)
   const payload: AgentSavePayload = {
     id: newCustom ? form.agentId.trim() : detected.id,
     ...(form.title.trim() === '' ? {} : { title: form.title.trim() }),
@@ -299,19 +306,19 @@ export function buildPayload(form: AgentForm, detected: DetectedAgentInfo, newCu
     // records the opt-in, otherwise a full save would silently hide the agent's
     // models from DSH's own catalog again.
     ...(form.nativeVisible ? { nativeVisible: true } : {}),
-    ...(form.allowChatDelegate ? { allowChatDelegate: true } : {}),
+    ...(!doubao && form.allowChatDelegate ? { allowChatDelegate: true } : {}),
     // `''` sends nothing: the host then applies its own default.
     ...(idleRaw === '' || !idleValid(idleRaw) ? {} : { idleTimeoutMs: Number(idleRaw) }),
     // The MCP list is OPTIONAL: absent = the agent connects only to the
     // servers it configures for itself.
-    ...(mcpServers === undefined ? {} : { mcpServers }),
+    ...(doubao || mcpServers === undefined ? {} : { mcpServers }),
     // Carried so a full save cannot clear the value the RPC wrote.
     ...(form.defaultMode.trim() === '' ? {} : { defaultMode: form.defaultMode.trim() }),
     // Carried so a full save cannot silently re-enable the built-in server:
     // the host rebuilds the definition from this payload. On is the default,
     // so only the opt-out is sent (and only that is persisted).
-    ...(form.skillsMcpEnabled ? {} : { skillsMcpEnabled: false }),
-    ...(form.sharedMcpEnabled ? {} : { sharedMcpEnabled: false }),
+    ...(doubao || !form.skillsMcpEnabled ? { skillsMcpEnabled: false } : {}),
+    ...(doubao || !form.sharedMcpEnabled ? { sharedMcpEnabled: false } : {}),
     ...(form.writeTextFileMode === 'enabled'
       ? { writeTextFileEnabled: true }
       : form.writeTextFileMode === 'disabled'

@@ -18,6 +18,7 @@ import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AcpHostMcpServerSummary, AcpMcpServerDef } from '../protocol.ts'
 import type { AcpStore, UiState } from './store.ts'
 import { PillSwitch } from './skills-mcp-preference.tsx'
+import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from '../protocol.ts'
 import { mcpTextValid, parseMcpServers } from './panel/form.ts'
 
 const SHARED_EXPLANATION = [
@@ -74,7 +75,7 @@ function hostBadgeClass(tone: 'ok' | 'warn' | 'muted'): string {
 export function SharedMcpPreference(props: {
   acp: AcpStore
   ui: UiState
-  agents: readonly { id: string; name: string; enabled: boolean }[]
+  agents: readonly { id: string; name: string; enabled: boolean; command?: string }[]
 }) {
   const { acp, ui, agents } = props
   const sharedMcp = ui.sharedMcp
@@ -323,18 +324,36 @@ export function SharedMcpPreference(props: {
             </div>
           </div>
           <div className="dwa-skills-agents">
-            {agents.map(agent => (
-              <div key={agent.id} className="dwa-preference-row">
-                <span className="dwa-preference-label">{agent.name}</span>
-                <span className="dwa-skills-row-control">
-                  <PillSwitch
-                    checked={agent.enabled}
-                    label={acp.label(`对 ${agent.name} 启用统一 MCP`, `Enable unified MCP for ${agent.name}`)}
-                    onChange={checked => void toggleAgent(agent.id, checked)}
-                  />
-                </span>
-              </div>
-            ))}
+            {agents.map(agent => {
+              // Doubao fails `session/new` on any non-empty MCP list, so its
+              // unified-MCP row is locked off and explained instead of offering
+              // a switch that cannot work. The host enforces the same rule.
+              const locked = agent.command !== undefined && isDoubaoCommand({ command: agent.command })
+              return (
+                <div key={agent.id} className="dwa-preference-row">
+                  <span className="dwa-preference-label">
+                    {agent.name}
+                    {locked && (
+                      <span className="dwa-lock-note" title={acp.label(DOUBAO_CAPABILITY_COPY.sharedMcp.zh, DOUBAO_CAPABILITY_COPY.sharedMcp.en)}>
+                        {acp.label(DOUBAO_CAPABILITY_COPY.lockedShort.zh, DOUBAO_CAPABILITY_COPY.lockedShort.en)}
+                      </span>
+                    )}
+                  </span>
+                  <span className="dwa-skills-row-control">
+                    <PillSwitch
+                      checked={locked ? false : agent.enabled}
+                      disabled={locked}
+                      title={locked ? acp.label(DOUBAO_CAPABILITY_COPY.sharedMcp.zh, DOUBAO_CAPABILITY_COPY.sharedMcp.en) : undefined}
+                      label={acp.label(`对 ${agent.name} 启用统一 MCP`, `Enable unified MCP for ${agent.name}`)}
+                      onChange={checked => {
+                        if (locked) return
+                        void toggleAgent(agent.id, checked)
+                      }}
+                    />
+                  </span>
+                </div>
+              )
+            })}
           </div>
         </div>
       )}

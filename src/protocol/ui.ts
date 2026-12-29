@@ -137,6 +137,7 @@ export const AGENT_TITLE_SHORT_NAMES: Readonly<Record<string, string>> = {
   pi: 'Pi',
   omp: 'OMP',
   codebuddy: 'CB',
+  doubao: 'Doubao',
   claude: 'Claude',
   codex: 'Codex',
   opencode: 'OpenCode',

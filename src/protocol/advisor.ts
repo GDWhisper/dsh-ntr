@@ -347,6 +347,12 @@ export interface AcpAdvisorSessionState {
   preset?: string | null
   /** Present on NTR conversations, whose review cadence counts tool calls. */
   ntr?: true
+  /**
+   * On-demand ("tool" mode) advisor is unavailable for this conversation
+   * because its agent cannot receive the advisor's MCP tool server (Doubao).
+   * Automatic review still works; the UI locks the session switch in tool mode.
+   */
+  onDemandLocked?: true
 }
 
 /** `session/advisor` and `session/advisor-set` answer. */
@@ -478,9 +484,13 @@ export function advisorMasterEnabled(
 
 /** Whether this conversation's own switch is on (explicit record ?? the default). */
 export function advisorSessionEnabled(
-  state: Pick<AcpAdvisorSessionState, 'enabled' | 'recorded' | 'sessionEnabled'>,
+  state: Pick<AcpAdvisorSessionState, 'enabled' | 'recorded' | 'sessionEnabled' | 'onDemandLocked'>,
   live?: Pick<AcpAdvisorSettings, 'nativeDefaultEnabled'>,
 ): boolean {
+  // Doubao in on-demand mode: on-demand review would inject the advisor MCP
+  // tool into Doubao, which fails its session startup — the switch is locked
+  // off regardless of the stored/default per-session answer.
+  if (state.onDemandLocked === true) return false
   return state.recorded === true
     ? (state.sessionEnabled ?? state.enabled)
     : (live?.nativeDefaultEnabled ?? state.enabled)

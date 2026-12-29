@@ -17,6 +17,7 @@ import type {
 } from '../protocol.ts'
 import {
   ADVISOR_CHANNELS,
+  DOUBAO_CAPABILITY_COPY,
   advisorModelKey,
   advisorModelStale,
   advisorSessionSettings,
@@ -432,8 +433,12 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       ? acp.label('本会话选择', 'Session override')
       : acp.label('跟随全局默认', 'Global default')
   const modeLabel = mode === 'tool' ? acp.label('按需询问', 'On demand') : acp.label('自动审查', 'Automatic review')
-  const switchHint =
-    state.sessionEnabled === undefined
+  // Doubao conversations in on-demand mode: on-demand review needs an advisor
+  // MCP tool injected into the main agent, which fails Doubao's session create.
+  const locked = state.onDemandLocked === true
+  const switchHint = locked
+    ? acp.label(DOUBAO_CAPABILITY_COPY.advisorOnDemand.zh, DOUBAO_CAPABILITY_COPY.advisorOnDemand.en)
+    : state.sessionEnabled === undefined
       ? acp.label('使用全局开关', 'Global switch')
       : acp.label('本会话开关', 'Session switch')
   const primaryStale = channel === 'native' ? nativeStale : acpStale
@@ -590,17 +595,22 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
                 type="button"
                 role="switch"
                 className="ntr-advisor-switch"
-                aria-checked={view.enabled}
+                aria-checked={locked ? false : view.enabled}
                 aria-label={acp.label('本会话顾问开关', "This conversation's advisor switch")}
                 title={switchHint}
-                aria-disabled={saving || undefined}
+                aria-disabled={saving || locked || undefined}
                 onClick={() => {
-                  if (!saving) onSetEnabled(!view.enabled)
+                  if (!saving && !locked) onSetEnabled(!view.enabled)
                 }}
               >
                 <span className="ntr-advisor-switch-knob" aria-hidden="true" />
               </button>
             </div>
+            {locked && (
+              <div className="ntr-advisor-pop-note" role="note">
+                {acp.label(DOUBAO_CAPABILITY_COPY.advisorOnDemand.zh, DOUBAO_CAPABILITY_COPY.advisorOnDemand.en)}
+              </div>
+            )}
             <button
               ref={modelRowRef}
               type="button"
@@ -954,7 +964,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
           </div>
           <div className="ntr-advisor-pop-row">
             <div className="ntr-advisor-pop-hint">{switchHint}</div>
-            {state.sessionEnabled !== undefined && (
+            {state.sessionEnabled !== undefined && !locked && (
               <button
                 type="button"
                 className="ntr-advisor-pop-link"

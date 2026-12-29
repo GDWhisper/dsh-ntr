@@ -17,6 +17,7 @@ import type {
   AcpAdvisorTrigger,
 } from '../protocol.ts'
 import { advisorAvailable, advisorChannelConfigured, advisorPresetAllowed, advisorSessionSettings } from '../protocol.ts'
+import { isDoubaoProgramCommand } from '../protocol/doubao-capability.ts'
 import type { AdvisorMessageLike } from '../impl.ts'
 import type { AcpAdvisorAcpRunner, AdvisorAcpPort } from './advisor-acp.ts'
 import type { AcpAdvisorNativeRunner } from './advisor-native.ts'
@@ -54,6 +55,8 @@ export interface AdvisorRpcDeps {
   sessionKind(session: AdvisorSessionLike): 'native' | 'ntr' | 'none'
   sessionPreset(session: AdvisorSessionLike): string | undefined
   sessionRecord(session: AdvisorSessionLike): Promise<AcpAdvisorSessionConfig>
+  /** Launch command of the ACP agent serving this conversation (Doubao guard). */
+  sessionCommand?(session: AdvisorSessionLike): string | undefined
   activitySnapshot(session: AdvisorSessionLike): AcpAdvisorActivity[] | undefined
   activeReviews(): ReadonlyMap<string, AdvisorActiveReviewEntry>
   nativeRunner: AcpAdvisorNativeRunner
@@ -214,7 +217,9 @@ export class AdvisorRpcSurface {
     const config = await this.deps.sessionRecord(session)
     const effective = advisorSessionSettings(settings, config.route, config.reasoningEffort)
     const recorded = config.enabled
-    const enabled = allowed ? (recorded ?? settings.nativeDefaultEnabled) : false
+    const onDemandLocked = isDoubaoProgramCommand(this.deps.sessionCommand?.(session))
+    const lockedNow = kind === 'ntr' && onDemandLocked && settings.mode === 'tool'
+    const enabled = allowed && !lockedNow ? (recorded ?? settings.nativeDefaultEnabled) : false
     const state = this.deps.stateOf(session)
     const active = allowed ? this.activeReviewFor(session) : undefined
     const activity = this.deps.activitySnapshot(session)
@@ -224,7 +229,7 @@ export class AdvisorRpcSurface {
       mode: settings.mode,
       visible: allowed && advisorAvailable(settings),
       enabled,
-      ...(recorded === undefined ? {} : { recorded: true, sessionEnabled: recorded }),
+      ...(recorded === undefined ? {} : { recorded: true, sessionEnabled: lockedNow ? false : recorded }),
       ...(config.route === undefined ? {} : { sessionRoute: cloneAdvisorSessionRoute(config.route) }),
       ...(config.reasoningEffort === undefined ? {} : { sessionEffort: config.reasoningEffort }),
       ...(effective.reasoningEffort === undefined ? {} : { reasoningEffort: effective.reasoningEffort }),
@@ -240,6 +245,7 @@ export class AdvisorRpcSurface {
       masterEnabled: advisorAvailable(settings),
       ...(eligible ? { preset: preset ?? null } : {}),
       ...(kind === 'ntr' ? { ntr: true as const } : {}),
+      ...(lockedNow ? { onDemandLocked: true as const } : {}),
     }
   }
 

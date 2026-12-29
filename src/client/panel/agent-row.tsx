@@ -19,7 +19,7 @@ import {
 } from '../store.ts'
 import type { AcpStore } from '../store.ts'
 import type { ActiveTurnView, AgentInstallResult, AgentSaveMode, AgentSavePayload, AgentView, DetectedAgentInfo } from '../../protocol.ts'
-import { effectiveExposedModels } from '../../protocol.ts'
+import { effectiveExposedModels, isDoubaoProgramCommand } from '../../protocol.ts'
 import { AgentDetails } from './agent-details.tsx'
 import { AgentAvatar } from './agent-avatar.tsx'
 import type { AgentForm } from './form.ts'
@@ -250,7 +250,10 @@ export function AgentRow({
   const rootValues = form.roots.map(root => root.trim()).filter(root => root !== '')
   const rootsInvalid = form.rootsOpen && (rootValues.length === 0 || rootValues.some(root => !isAbsolutePathLike(root)))
   const idleInvalid = !idleValid(form.idleStr)
-  const mcpInvalid = !mcpTextValid(form.mcpText)
+  // Doubao ignores the private MCP list entirely (the host strips it), so stale
+  // draft text in a form whose command just became Doubao must not block save.
+  const doubaoMcp = isDoubaoProgramCommand(splitCommandLine(form.commandLine).command)
+  const mcpInvalid = !doubaoMcp && !mcpTextValid(form.mcpText)
   const iconInvalid = iconValueInvalid(form.icon)
   const formIncomplete = splitCommandLine(form.commandLine).command === '' || !idValid || idTaken || idDeleted || cwdInvalid || rootsInvalid || idleInvalid || mcpInvalid || iconInvalid
 

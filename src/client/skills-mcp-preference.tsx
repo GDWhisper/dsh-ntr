@@ -34,6 +34,7 @@
 import { useEffect, useState } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AcpStore, UiState } from './store.ts'
+import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from '../protocol.ts'
 
 /** The one-line card copy: what the thing is, and that it is read-only. */
 const EXPLANATION = [
@@ -88,17 +89,26 @@ export function PillSwitch(props: {
   onChange: (checked: boolean) => void
   /** The accessible name: no row spells its switch out in visible text. */
   label: string
+  /** Locked capability (e.g. Doubao cannot receive MCP servers): shows off, unclickable. */
+  disabled?: boolean
+  /** Optional hover explanation when the label alone is not the whole story. */
+  title?: string
 }) {
-  const { checked, onChange, label } = props
+  const { checked, onChange, label, disabled, title } = props
   return (
     // `title` is the hover explanation the removed label text used to carry; the
     // `aria-label` stays the accessible name, and the two do not conflict.
-    <label className="dwa-pill" title={label}>
+    <label className={disabled === true ? 'dwa-pill is-disabled' : 'dwa-pill'} title={title ?? label}>
       <input
         type="checkbox"
         checked={checked}
         aria-label={label}
-        onChange={event => onChange(event.target.checked)}
+        aria-disabled={disabled === true ? true : undefined}
+        disabled={disabled === true}
+        onChange={event => {
+          if (disabled === true) return
+          onChange(event.target.checked)
+        }}
       />
       <span className="dwa-pill-track" aria-hidden="true">
         <span className="dwa-pill-knob" />
@@ -120,7 +130,7 @@ export function SkillsMcpPreference(props: {
   acp: AcpStore
   ui: UiState
   /** Already-added agents, in the order the 智能体 page lists them. */
-  agents: readonly { id: string; name: string; enabled: boolean }[]
+  agents: readonly { id: string; name: string; enabled: boolean; command?: string }[]
 }) {
   const { acp, ui, agents } = props
   // An UNREAD value is off, never "probably on": the host answers `false` by
@@ -164,6 +174,7 @@ export function SkillsMcpPreference(props: {
               name={agent.name}
               enabled={agent.enabled}
               masterOn={masterOn}
+              command={agent.command}
             />
           ))}
         </div>
@@ -195,8 +206,15 @@ export function AgentSkillsMcpRow(props: {
   enabled: boolean
   /** The deployment-wide kill-switch. */
   masterOn: boolean
+  /** The configured launch command (Doubao's is locked off: MCP fails its sessions). */
+  command?: string
 }) {
-  const { acp, agentId, name, enabled, masterOn } = props
+  const { acp, agentId, name, enabled, masterOn, command } = props
+  // Doubao CLI fails `session/new` on ANY non-empty MCP list, so its row is
+  // locked off and explained inline instead of offering a switch that cannot
+  // work. The host enforces the same rule in `resolveSessionMcp`.
+  const locked = command !== undefined && isDoubaoCommand({ command })
+  const lockedText = acp.label(DOUBAO_CAPABILITY_COPY.lockedShort.zh, DOUBAO_CAPABILITY_COPY.lockedShort.en)
   // One pop per row, and only ever for the click that turns the row ON while
   // the master is already off — that is the one action waiting on the master.
   // Turning a row OFF needs no reminder: opting out is the answer the master
@@ -209,16 +227,26 @@ export function AgentSkillsMcpRow(props: {
   useEffect(() => {
     if (masterOn) setTouched(false)
   }, [masterOn])
-  const warning = touched && !masterOn
+  const warning = touched && !masterOn && !locked
   const warningText = acp.label(MASTER_OFF_WARNING[0], MASTER_OFF_WARNING[1])
   return (
     <div className="dwa-preference-row">
-      <span className="dwa-preference-label">{name}</span>
+      <span className="dwa-preference-label">
+        {name}
+        {locked && (
+          <span className="dwa-lock-note" title={acp.label(DOUBAO_CAPABILITY_COPY.skillsMcp.zh, DOUBAO_CAPABILITY_COPY.skillsMcp.en)}>
+            {lockedText}
+          </span>
+        )}
+      </span>
       <span className="dwa-skills-row-control">
         <PillSwitch
-          checked={enabled}
+          checked={locked ? false : enabled}
+          disabled={locked}
+          title={locked ? acp.label(DOUBAO_CAPABILITY_COPY.skillsMcp.zh, DOUBAO_CAPABILITY_COPY.skillsMcp.en) : undefined}
           label={agentSwitchLabel(acp, name)}
           onChange={checked => {
+            if (locked) return
             setTouched(checked && !masterOn)
             void acp.setAgentSkillsMcp(agentId, checked)
           }}

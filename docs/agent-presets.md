@@ -32,6 +32,7 @@ which compares every cell (including both platforms) against the resolver.
 | Pi Coding Agent | `pi` | https://pi.dev | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`<br>`npm install -g pi-acp` | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`<br>`npm install -g pi-acp` | 官网 quickstart 的 npm 安装行 + ACP 适配器 `pi-acp`（`pi` 本体不自带 ACP） |
 | Oh My Pi | `omp` | https://github.com/can1357/oh-my-pi | `npm install -g @oh-my-pi/cli` | `npm install -g @oh-my-pi/cli` | npm 包 `bin` = `omp` |
 | CodeBuddy Code | `codebuddy` | https://copilot.tencent.com/ | `npm install -g @tencent-ai/codebuddy-code` | `npm install -g @tencent-ai/codebuddy-code` | Registry `codebuddy-code`（npx） |
+| Doubao CLI | `doubao` | https://www.doubao.com/ | `npm install -g @bytedance/doubao-cli` | `npm install -g @bytedance/doubao-cli` | 官方 npm 包 `@bytedance/doubao-cli`（`bin` = `doubao`，README 安装命令；原生支持 `doubao acp serve`，MCP 下发由 NTR 强制置空） |
 | Claude Code | `claude` | https://github.com/agentclientprotocol/claude-agent-acp | — | — | Registry `claude-acp`（npx），无需安装 |
 | Codex | `codex` | https://github.com/agentclientprotocol/codex-acp | — | — | Registry `codex-acp`（npx），无需安装 |
 | OpenCode | `opencode` | https://opencode.ai | `curl -fsSL https://opencode.ai/v2/install \| bash` | — | 官网安装页；npm 已非首选，Windows 走官网二进制包 |
@@ -99,3 +100,51 @@ winning:
 
 The desktop app must stay running (tray is enough; closing its window does not
 quit it) for the sidecar proxy to exist.
+
+## Doubao CLI: ACP `doubao acp serve` and its capability guardrails
+
+Doubao CLI ships a native ACP v1 endpoint (`doubao acp serve`), so NTR talks to
+it directly without any wrapper plugin (`magpie-plugin-doubao-cli-acp` is only
+a magpie provider wrapper around the same command).
+
+Measured on Doubao CLI `2.39.1` (Windows; also verified via `BridgeManager` +
+`AcpLlmAdapter` end-to-end):
+
+- **Supported:** `session/new`, `session/load` (resume after idle release or
+  crash), model selector (`model` configOption, 20 variants) and thought-level
+  selector (`effort`: `low` / `medium` / `high` / `xhigh` / `max`), modes
+  (`default` / `plan` / `bypass_permissions`), `session/set_config_option`,
+  `session/set_mode`, tool calls and `session/request_permission` approvals.
+- **MCP is the hard limit:** whenever `session/new` or `session/load` carries a
+  **non-empty `mcpServers` array**, Doubao's own MCP helper fails to start the
+  server (`HELPER_UNAVAILABLE` / `mcp_server_start_failed`, stderr logs
+  `STDIO MCP initialize failed`) and returns `Internal error: MCP server
+  startup failed`. NTR therefore **always sends `mcpServers: []` to Doubao** at
+  the single merger (`resolveSessionMcp` in `src/bridge/mcp.ts`) and never
+  issues interop MCP tokens for it (`prepareRootInteropMcp`). The rule is keyed
+  on `configuredProgramKey(def.command) === 'doubao'`, so a renamed preset or a
+  custom agent running `doubao acp serve` is covered too.
+- **Consequences for NTR features that inject MCP** (all locked in the UI and
+  refused by the host RPC when enabled for Doubao):
+  - DSH Skill Discovery (`dsh-skills` MCP): off for Doubao;
+  - Shared / host-synced MCP: not sent to Doubao;
+  - Agent-private `mcpServers` in the settings form: disabled and ignored on
+    save;
+  - In-chat ACP delegation (`allowChatDelegate` → `dsh-acp-subagents` MCP):
+    off for Doubao;
+  - On-demand advisor mode (`advisor.mode === 'tool'`): Doubao receives no
+    `advisor` MCP tool because injecting `dsh-acp-subagents` would break
+    `session/new`. **Automatic review (`advisor.mode === 'proactive'`)** runs
+    host-side and **still works** with Doubao.
+  - NTR Assistant's dedicated ACP session: Doubao cannot receive the
+    `dsh-assistant` MCP tools it relies on, so selecting Doubao as the NTR
+    Assistant's dedicated agent is refused with an explanation.
+- **Other capabilities:** `session/close` is not implemented by Doubao
+  (`Method not found` immediately; NTR already treats it as an optional
+  capability and tears down locally, so closing never hangs or fails).
+  `initialize` advertises `loadSession: true` and `sessionCapabilities.list`
+  (native session list works; `session/delete` is not advertised). Image input
+  is not advertised in `promptCapabilities` (NTR rejects images up front with
+  `image_unsupported`). ACP `initialize.authMethods` is `[]` — sign in from a
+  terminal with `doubao login`; the login panel says this explicitly instead
+  of leaving an empty generic hint.

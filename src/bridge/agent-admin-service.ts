@@ -34,7 +34,7 @@ import type {
   SaveGateFlushResult,
   SaveGateStatus,
 } from '../protocol.ts'
-import { DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS } from '../protocol.ts'
+import { DEFAULT_MODE_MAX, DEFAULT_SAVE_GATE_TIMEOUT_MS, DOUBAO_CAPABILITY_COPY, DOUBAO_CAPABILITY_ERROR_CODE, isDoubaoCommand, sanitizeDoubaoAgentDef } from '../protocol.ts'
 import type { AcpSaveGate } from '../save-gate.ts'
 import { SaveGateAborted } from '../save-gate.ts'
 import { AgentBridge, TEST_EXIT_GRACE_MS } from './agent-bridge.ts'
@@ -234,6 +234,9 @@ export class AgentAdminService {
   }
 
   async saveAgent(def: AcpAgentDef, mode: AgentSaveMode = 'direct'): Promise<AgentSaveResult> {
+    // Doubao never receives an MCP server: drop whatever a stale form, an older
+    // bundle or a script sent, BEFORE the gate captures the payload.
+    def = sanitizeDoubaoAgentDef(def)
     // A deleted id never comes back through this entry point. Re-creating one
     // would need an explicit "recreate" gesture that clears the tombstone; no
     // such caller exists today, and a plain save must not reopen the race.
@@ -358,6 +361,10 @@ export class AgentAdminService {
     if (def.defaultMode === undefined && liveDefaultMode !== undefined) {
       def = { ...def, defaultMode: liveDefaultMode }
     }
+    // The inheritance above can re-introduce `allowChatDelegate`; Doubao must
+    // still go out without MCP (its command may also have just been edited to
+    // `doubao`).
+    def = sanitizeDoubaoAgentDef(def)
     const defaultWorkspace = ensureDefaultWorkspace()
     const resolvedCwd = def.cwd ?? defaultWorkspace
     // Deduplicated on purpose: the panel pre-fills the same path in several
@@ -493,6 +500,9 @@ export class AgentAdminService {
   async setChatDelegate(agentId: string, allowChatDelegate: boolean): Promise<void> {
     const def = this.host.defOf(agentId)
     if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    if (allowChatDelegate && isDoubaoCommand(def)) {
+      throw new AcpError(DOUBAO_CAPABILITY_ERROR_CODE, DOUBAO_CAPABILITY_COPY.chatDelegate.en)
+    }
     const previous = def.allowChatDelegate
     if (allowChatDelegate) def.allowChatDelegate = true
     else delete def.allowChatDelegate
@@ -527,6 +537,9 @@ export class AgentAdminService {
   async setSkillsMcp(agentId: string, skillsMcpEnabled: boolean): Promise<void> {
     const def = this.host.defOf(agentId)
     if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    if (skillsMcpEnabled && isDoubaoCommand(def)) {
+      throw new AcpError(DOUBAO_CAPABILITY_ERROR_CODE, DOUBAO_CAPABILITY_COPY.skillsMcp.en)
+    }
     const previous = def.skillsMcpEnabled
     if (skillsMcpEnabled) delete def.skillsMcpEnabled
     else def.skillsMcpEnabled = false
@@ -548,6 +561,9 @@ export class AgentAdminService {
   async setSharedMcp(agentId: string, sharedMcpEnabled: boolean): Promise<void> {
     const def = this.host.defOf(agentId)
     if (def === undefined) throw new AcpError('unknown_agent', `acp: agent "${agentId}" is not configured`)
+    if (sharedMcpEnabled && isDoubaoCommand(def)) {
+      throw new AcpError(DOUBAO_CAPABILITY_ERROR_CODE, DOUBAO_CAPABILITY_COPY.sharedMcp.en)
+    }
     const previous = def.sharedMcpEnabled
     if (sharedMcpEnabled) delete def.sharedMcpEnabled
     else def.sharedMcpEnabled = false

@@ -48,7 +48,7 @@ export type AssistantRpcServiceResult<T> =
 /** Narrow host surface wired in `src/index.ts` for `assistant/*` RPC calls. */
 export interface AssistantRpcSurface {
   snapshot(): Promise<AssistantSnapshot>
-  updateSettings(patch: AssistantSettingsPatch): { ok: true; settings: AssistantSettings } | AssistantPersistError
+  updateSettings(patch: AssistantSettingsPatch): { ok: true; settings: AssistantSettings } | AssistantPersistError | { ok: false; error: 'unsupported'; message: string }
   prompt(
     text: string,
     attachments?: readonly AssistantAttachmentInput[],

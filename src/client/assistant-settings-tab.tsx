@@ -15,6 +15,8 @@ import {
   DEFAULT_ASSISTANT_SETTINGS,
   assistantLogoStyle,
 } from '../protocol/assistant.ts'
+import { DOUBAO_CAPABILITY_COPY, isDoubaoProgramCommand } from '../protocol.ts'
+import { effectiveDefault } from './route-reasoning.ts'
 
 export interface AssistantSettingsTabProps {
   acp: AcpStore
@@ -93,6 +95,17 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
     : (selectedCatalog?.reasoning?.efforts ?? [])
 
   const staleAgent = overrideAgentId !== '' && !agents.some(agent => agent.id === overrideAgentId)
+  // Doubao cannot receive the `dsh-assistant` MCP server the assistant's hidden
+  // session needs; it is shown but unselectable, with the reason right below.
+  const isDoubaoAgent = (command: string | undefined): boolean => isDoubaoProgramCommand(command ?? '')
+  const doubaoAgentSelected = overrideAgentId !== '' && agents.some(agent => agent.id === overrideAgentId && isDoubaoAgent(agent.command))
+  // The current value must stay selectable (`value` needs a matching enabled
+  // option): a persisted/legacy Doubao pick still renders, with the refusal copy.
+  const lockDoubaoOptions = !doubaoAgentSelected
+  // "Follow default agent" can resolve to Doubao too; say so before a turn fails.
+  const followedAgentId = overrideAgentId === '' ? effectiveDefault(ui) : undefined
+  const followedDoubao = followedAgentId !== undefined
+    && agents.some(agent => agent.id === followedAgentId && isDoubaoAgent(agent.command))
   const staleModel = settings.overrideModel !== undefined && modelChoices.length > 0 && !modelChoices.some(m => m.value === settings.overrideModel)
   const staleEffort = settings.overrideEffort !== undefined && effortChoices.length > 0 && !effortChoices.some(e => e.id === settings.overrideEffort)
   const staleWorkspace =
@@ -334,11 +347,21 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                     {acp.label(`${overrideAgentId}（不可用）`, `${overrideAgentId} (unavailable)`)}
                   </option>
                 )}
-                {agents.map(agent => (
-                  <option key={agent.id} value={agent.id}>{agent.title || agent.id}</option>
-                ))}
+                {agents.map(agent => {
+                  const unsupported = isDoubaoAgent(agent.command)
+                  return (
+                    <option key={agent.id} value={agent.id} disabled={unsupported && lockDoubaoOptions}>
+                      {agent.title || agent.id}{unsupported ? acp.label('（豆包不支持助理工具）', ' (Doubao: no assistant tools)') : ''}
+                    </option>
+                  )
+                })}
               </select>
             </div>
+            {(doubaoAgentSelected || followedDoubao) && (
+              <p className="dwa-hint dwa-error" role="alert">
+                {acp.label(DOUBAO_CAPABILITY_COPY.assistantOverride.zh, DOUBAO_CAPABILITY_COPY.assistantOverride.en)}
+              </p>
+            )}
 
             {overrideAgentId !== '' && (
               <div className="dwa-preference-row">

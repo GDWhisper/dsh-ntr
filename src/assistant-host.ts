@@ -37,6 +37,7 @@ import { AssistantSendApprovalLedger } from './bridge/assistant-send-approval.ts
 import { AssistantTaskTracker, type HostSessionControllerLike } from './bridge/assistant-tasks.ts'
 import type { EventHub } from './impl.ts'
 import type { AssistantRpcSurface } from './impl/assistant-rpc.ts'
+import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from './protocol.ts'
 import type { SessionView } from './protocol.ts'
 import type { AssistantSnapshot, AssistantWorkspaceOption } from './protocol/assistant.ts'
 
@@ -633,6 +634,14 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const rpcSurface: AssistantRpcSurface = {
     snapshot: buildSnapshot,
     updateSettings: patch => {
+      // Doubao cannot receive the `dsh-assistant` MCP server its hidden session
+      // requires, so it must never be picked as the assistant's dedicated agent.
+      if (typeof patch.overrideAgentId === 'string') {
+        const def = manager.defOf(patch.overrideAgentId)
+        if (def !== undefined && isDoubaoCommand(def)) {
+          return { ok: false, error: 'unsupported', message: DOUBAO_CAPABILITY_COPY.assistantOverride.en }
+        }
+      }
       const saved = stateStore.updateSettings(patch)
       if (saved.ok) assistant.syncSettings()
       return saved

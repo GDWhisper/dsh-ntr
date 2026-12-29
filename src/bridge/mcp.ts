@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { InitializeResponse, McpServer, McpServerHttp, McpServerSse, McpServerStdio } from '@agentclientprotocol/sdk'
 import type { AcpAgentDef, AcpMcpServerDef } from '../protocol.ts'
+import { isDoubaoCommand, isDoubaoProgramCommand } from '../protocol/doubao-capability.ts'
 import type { BridgeScope } from './identity.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { pluginStateDir } from './state-paths.ts'
@@ -67,13 +68,16 @@ export function mergeSessionMcpContext(
  * loopback server injected.
  */
 export async function prepareRootInteropMcp(
-  def: Pick<AcpAgentDef, 'id' | 'allowChatDelegate'>,
+  def: Pick<AcpAgentDef, 'id' | 'allowChatDelegate'> & Partial<Pick<AcpAgentDef, 'command'>>,
   scope: BridgeScope,
   initResult: InitializeResponse | undefined,
   seam: InteropMcpBridgeSeam | undefined,
   dshSessionId: string | undefined,
   delegatedChild: boolean | undefined,
 ): Promise<{ target?: InteropMcpLiveTarget; issuedTokenHash?: string }> {
+  // Doubao fails `session/new` on ANY non-empty `mcpServers`, so never mint a
+  // loopback interop target for it (neither chat-delegate/advisor nor assistant).
+  if (def.command !== undefined && isDoubaoProgramCommand(def.command)) return {}
   if (scope.kind === 'assistant') {
     const seamRef = activeAssistantMcpSeam
     if (seamRef === undefined) return {}
@@ -236,9 +240,15 @@ export function sessionMcpServers(
  * and `sharedMcpEnabled !== false`) without mutating `def`.
  */
 export function resolveSessionMcp(
-  def: Pick<AcpAgentDef, 'mcpServers' | 'skillsMcpEnabled' | 'sharedMcpEnabled'>,
+  def: Pick<AcpAgentDef, 'mcpServers' | 'skillsMcpEnabled' | 'sharedMcpEnabled'> & Partial<Pick<AcpAgentDef, 'command'>>,
   live: boolean | SessionMcpLiveContext | undefined,
 ): AcpMcpServerDef[] {
+  // Hard guardrail (AGENTS.md rule 32's four-entry-point list applies to every
+  // other agent; Doubao is the measured exception): Doubao CLI's MCP helper
+  // rejects ANY non-empty `mcpServers` array (`mcp_server_start_failed`), so its
+  // list is ALWAYS `[]` — private, shared, host-synced, `dsh-skills` and
+  // `dsh-acp-subagents`/`dsh-assistant` interop alike.
+  if (isDoubaoCommand(def)) return []
   const ctx: SessionMcpLiveContext = typeof live === 'boolean' ? { skills: live } : (live ?? { skills: false })
   const skillsOn = ctx.skills && def.skillsMcpEnabled !== false
   const sharedOn = def.sharedMcpEnabled !== false

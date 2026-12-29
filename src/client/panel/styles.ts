@@ -596,6 +596,11 @@ const STYLE = `
 /* The input is transparent, so its own outline would be too: the ring goes on
    the track the user actually sees. */
 .dwa-pill input:focus-visible + .dwa-pill-track { outline: 2px solid var(--ntr-accent); outline-offset: 2px; }
+/* Locked capability (Doubao cannot receive MCP servers): the switch stays visible as OFF but cannot be clicked, and an inline note beside the row's name says why. */
+.dwa-pill.is-disabled { cursor: not-allowed; }
+.dwa-pill.is-disabled input { cursor: not-allowed; }
+.dwa-pill.is-disabled .dwa-pill-track { opacity: 0.45; }
+.dwa-lock-note { margin-left: 8px; color: var(--ntr-muted); font-size: var(--ntr-font-xs); font-weight: 400; }
 /* The per-agent model switches: the option on the left, its explanation on the
  * right. A two-column grid rather than a flex row — a flex row let every copy
  * shrink into a narrow ribbon hugging its own label, so the two rows had no

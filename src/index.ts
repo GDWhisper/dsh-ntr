@@ -574,6 +574,16 @@ export function apply(ctx: Context, config?: unknown): void {
     settings: () => manager.advisorSettings(),
     defaultPreset: () => manager.defaultPresetId(),
     bindingStore: advisorBindingStore,
+    sessionCommand: session => {
+      const dshSessionId = typeof session.id === 'string' && session.id !== '' ? session.id : undefined
+      if (dshSessionId === undefined) return undefined
+      const agentId = manager.chatAgentFor(dshSessionId)
+        ?? manager.chatChoice(dshSessionId)?.agentId
+        ?? manager.lockedAgentFor(dshSessionId)
+        ?? manager.defaultAgent()
+        ?? manager.autoDefaultAgent().agentId
+      return agentId === undefined ? undefined : manager.defOf(agentId)?.command
+    },
     onSessionSwitchChanged: () => { advisorToolRegistration?.sync() },
     onSessionKindChanged: () => { advisorToolRegistration?.sync() },
     getLlm: () => {

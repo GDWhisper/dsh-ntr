@@ -11,6 +11,7 @@ import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ensureAcpStyle } from '../acp-ui.tsx'
 import type { AcpStore, UiState } from '../store.ts'
 import type { AcpAdvisorModelOption, AcpAdvisorModelRef, AcpAdvisorPatch, AcpAdvisorTestResult } from '../../protocol.ts'
+import { DOUBAO_CAPABILITY_COPY } from '../../protocol.ts'
 import {
   ADVISOR_CHANNELS,
   ADVISOR_DEFAULT_STATES,
@@ -333,6 +334,13 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
                 ))}
               </div>
             </div>
+            {advisor.mode === 'tool' && (
+              <div className="dwa-preference-row">
+                <span className="dwa-hint" role="note">
+                  {acp.label(DOUBAO_CAPABILITY_COPY.advisorToolMode.zh, DOUBAO_CAPABILITY_COPY.advisorToolMode.en)}
+                </span>
+              </div>
+            )}
             {advisor.mode === 'proactive' && (
               <>
                 <div className="dwa-preference-row">

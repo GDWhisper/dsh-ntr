@@ -36,6 +36,14 @@ export const DEFAULT_KNOWN_PRESETS: DetectedAgentInfo[] = [
     defaultArgs: ['--acp'],
   },
   {
+    id: 'doubao',
+    name: 'Doubao CLI',
+    description: 'Doubao CLI — run as `doubao acp serve` over stdio (MCP servers are disabled for compatibility)',
+    detected: false,
+    defaultCommand: 'doubao',
+    defaultArgs: ['acp', 'serve'],
+  },
+  {
     id: 'claude',
     name: 'Claude Code',
     description: 'Claude Agent SDK adapter — run as `npx -y @agentclientprotocol/claude-agent-acp` over stdio',

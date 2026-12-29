@@ -36,12 +36,15 @@ import type {
   AcpAdvisorTrigger,
 } from '../protocol.ts'
 import {
+  DOUBAO_CAPABILITY_COPY,
+  DOUBAO_CAPABILITY_ERROR_CODE,
   advisorAvailable,
   advisorChannelConfigured,
   advisorPresetAllowed,
   advisorSessionSettings,
   advisorToolActive,
   advisorToolAvailable,
+  isDoubaoProgramCommand,
 } from '../protocol.ts'
 import {
   AcpError,
@@ -59,9 +62,9 @@ import { AdvisorActivityStore, type AdvisorActivityInput } from './advisor-activ
 import { AdvisorConsultSurface } from './advisor-consult.ts'
 import {
   advisorNoticeEvent,
-  advisorReviewingActiveEvent,
   advisorSessionUpdatedEvent,
 } from './advisor-events.ts'
+import { AdvisorReviewingRelay } from './advisor-reviewing.ts'
 import { describeAdvisorError, toolCallAfterLastRelay } from './advisor-session-facts.ts'
 import { AdvisorNtrController } from './advisor-ntr-controller.ts'
 import { AdvisorReviewRunner, type AdvisorReviewOptions } from './advisor-review-runner.ts'
@@ -118,6 +121,7 @@ export class AcpAdvisorService {
   private readonly controllers = new Set<AbortController>()
   private readonly controllerOwners = new Map<AbortController, AdvisorSessionLike>()
   private readonly activityStore = new AdvisorActivityStore()
+  private reviewing: AdvisorReviewingRelay
   private readonly ntrController: AdvisorNtrController
   private readonly rpc: AdvisorRpcSurface
   private readonly consultSurface: AdvisorConsultSurface
@@ -126,7 +130,6 @@ export class AcpAdvisorService {
   private readonly nativeRunner = new AcpAdvisorNativeRunner()
   private readonly acpRunner: AcpAdvisorAcpRunner
   private nextReviewId = 1
-  private reviewingActive = false
   private attached = false
   private lastMode: AcpAdvisorMode | undefined
   private settingsContextKey: string | undefined
@@ -134,6 +137,7 @@ export class AcpAdvisorService {
 
   constructor(private readonly host: AcpAdvisorHost) {
     this.acpRunner = new AcpAdvisorAcpRunner(this.host.bindingStore)
+    this.reviewing = new AdvisorReviewingRelay(this.host.hub, () => this.now())
     this.sessionCache = new AdvisorSessionCache({
       read: this.host.record?.read,
       ...(this.host.defaultPreset === undefined ? {} : { defaultPreset: this.host.defaultPreset }),
@@ -164,6 +168,7 @@ export class AcpAdvisorService {
       sessionKind: session => this.sessionCache.kindOf(session),
       sessionPreset: session => this.sessionCache.presetOf(session),
       sessionRecord: session => this.sessionCache.record(session),
+      sessionCommand: session => this.sessionCommand(session),
       activitySnapshot: session => this.activityStore.snapshot(session as object),
       activeReviews: () => this.activeReviews,
       nativeRunner: this.nativeRunner,
@@ -320,10 +325,7 @@ export class AcpAdvisorService {
     }
     this.controllers.clear()
     this.activeReviews.clear()
-    if (this.reviewingActive) {
-      this.reviewingActive = false
-      try { this.host.hub.broadcast({ type: 'advisor/reviewing', active: false }) } catch { /* ignore */ }
-    }
+    this.reviewing.reset()
   }
 
   // ---- RPC helpers -------------------------------------------------------
@@ -375,6 +377,16 @@ export class AcpAdvisorService {
     this.revokeSessionWork(undefined, dshSessionId)
   }
 
+  /** Launch command of the ACP agent serving this conversation, when known. */
+  private sessionCommand(session: AdvisorSessionLike): string | undefined {
+    try { return this.host.sessionCommand?.(session) } catch { return undefined }
+  }
+
+  /** Doubao never gets the on-demand advisor MCP tool: any non-empty MCP list fails its session/new. */
+  private onDemandLocked(session: AdvisorSessionLike, mode: AcpAdvisorSettings['mode']): boolean {
+    return mode === 'tool' && this.sessionCache.kindOf(session) === 'ntr' && isDoubaoProgramCommand(this.sessionCommand(session))
+  }
+
   /** Whether the on-demand tool may be used for this live root conversation. */
   async toolEligible(session: AdvisorSessionLike, kind?: 'native' | 'ntr'): Promise<boolean> {
     const settings = this.host.settings()
@@ -382,6 +394,7 @@ export class AcpAdvisorService {
     const sessionKind = this.sessionCache.kindOf(session)
     if (sessionKind === 'none') return false
     if (kind !== undefined && sessionKind !== kind) return false
+    if (this.onDemandLocked(session, settings.mode)) return false
     return await this.reviewEnabled(session, settings)
   }
 
@@ -399,6 +412,7 @@ export class AcpAdvisorService {
     return session !== undefined && this.sessionCache.kindOf(session) === 'ntr'
       && advisorToolAvailable(settings)
       && advisorPresetAllowed(this.sessionCache.presetOf(session), settings.visiblePresets)
+      && !this.onDemandLocked(session, settings.mode)
   }
 
   sessionToolActive(dshSessionId: string): boolean {
@@ -407,6 +421,7 @@ export class AcpAdvisorService {
     const settings = this.settingsForSession(session)
     return advisorToolActive(settings)
       && advisorPresetAllowed(this.sessionCache.presetOf(session), settings.visiblePresets)
+      && !this.onDemandLocked(session, settings.mode)
   }
 
   async sessionState(dshSessionId: string): Promise<AcpAdvisorSessionState | undefined> {
@@ -442,14 +457,14 @@ export class AcpAdvisorService {
 
   private beginActiveReview(entry: AdvisorActiveReviewEntry): void {
     this.activeReviews.set(entry.reviewId, entry)
-    this.broadcastReviewing()
+    this.reviewing.sync(this.activeReviews.values())
     this.notifySessionUpdated(entry.sessionId)
   }
 
   private endActiveReview(reviewId: string, sessionId?: string): void {
     const entry = this.activeReviews.get(reviewId)
     this.activeReviews.delete(reviewId)
-    this.broadcastReviewing(sessionId ?? entry?.sessionId)
+    this.reviewing.sync(this.activeReviews.values(), sessionId ?? entry?.sessionId)
     if (entry !== undefined) this.notifySessionUpdated(entry.sessionId ?? sessionId)
   }
 
@@ -486,6 +501,9 @@ export class AcpAdvisorService {
   ): Promise<AcpAdvisorSessionState | undefined> {
     const previous = await this.sessionCache.record(session)
     const settings = this.host.settings()
+    if (enabled === true && this.onDemandLocked(session, settings.mode)) {
+      throw new AcpError(DOUBAO_CAPABILITY_ERROR_CODE, DOUBAO_CAPABILITY_COPY.advisorOnDemand.en)
+    }
     const nextRoute = route === undefined ? previous.route : (route === null ? undefined : route)
     const previousEffectiveRoute = advisorEffectiveRoute(advisorSessionSettings(settings, previous.route))
     const nextEffectiveRoute = advisorEffectiveRoute(advisorSessionSettings(settings, nextRoute))
@@ -563,6 +581,7 @@ export class AcpAdvisorService {
     const effective = advisorSessionSettings(global, config.route, config.reasoningEffort)
     return advisorAvailable(global)
       && advisorPresetAllowed(this.sessionCache.presetOf(session), global.visiblePresets)
+      && !this.onDemandLocked(session, global.mode)
       && (config.enabled ?? global.nativeDefaultEnabled) === true
       && advisorChannelConfigured(effective)
   }
@@ -979,7 +998,7 @@ export class AcpAdvisorService {
     if (session !== undefined) this.ntrController.clearPendingForSession(session, 'session closed')
     if (sessionId !== undefined) this.ntrController.clearPendingForSessionId(sessionId, 'session closed')
     if (removed) {
-      this.broadcastReviewing(sessionId)
+      this.reviewing.sync(this.activeReviews.values(), sessionId)
       this.notifySessionUpdated(sessionId)
     }
   }
@@ -994,6 +1013,7 @@ export class AcpAdvisorService {
     const settings = advisorSessionSettings(base, config.route, config.reasoningEffort)
     const enabled = advisorAvailable(base)
       && advisorPresetAllowed(this.sessionCache.presetOf(session), base.visiblePresets)
+      && !this.onDemandLocked(session, base.mode)
       && (config.enabled ?? base.nativeDefaultEnabled) === true
       && advisorChannelConfigured(settings)
     return { settings, config, enabled }
@@ -1102,27 +1122,6 @@ export class AcpAdvisorService {
 
   private async review(opts: AdvisorReviewOptions): Promise<ReviewResult> {
     return this.reviewRunner.run(opts)
-  }
-
-  private broadcastReviewing(endedSessionId?: string): void {
-    if (this.activeReviews.size === 0) {
-      if (!this.reviewingActive) return
-      this.reviewingActive = false
-      try {
-        this.host.hub.broadcast({
-          type: 'advisor/reviewing',
-          active: false,
-          ...(endedSessionId === undefined ? {} : { dshSessionId: endedSessionId }),
-        })
-      } catch { /* ignore */ }
-      return
-    }
-    let earliest: AdvisorActiveReviewEntry | undefined
-    for (const entry of this.activeReviews.values()) {
-      if (earliest === undefined || entry.startedAt < earliest.startedAt) earliest = entry
-    }
-    this.reviewingActive = true
-    try { this.host.hub.broadcast(advisorReviewingActiveEvent(earliest, this.now())) } catch { /* ignore */ }
   }
 
   private emitLog(log: AcpAdvisorCallLog, quiet: boolean): void {

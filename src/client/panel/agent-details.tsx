@@ -4,7 +4,7 @@
  */
 import { formatCommandLine, splitCommandLine } from '../acp-ui.tsx'
 import type { AcpStore } from '../store.ts'
-import { isAntigravityCommand, type ActiveTurnView, type DetectedAgentInfo } from '../../protocol.ts'
+import { DOUBAO_CAPABILITY_COPY, isAntigravityCommand, isDoubaoProgramCommand, type ActiveTurnView, type DetectedAgentInfo } from '../../protocol.ts'
 import { AgentDefaultMode } from './agent-default-mode.tsx'
 import { AgentIconField } from './agent-icon-field.tsx'
 import type { AgentForm } from './form.ts'
@@ -98,6 +98,9 @@ export function AgentDetails({
   // Showing it is what turns "the first box swallowed my arguments" into a
   // visible, fixable state instead of a spawn error.
   const parsedCommand = splitCommandLine(form.commandLine)
+  // Doubao CLI's MCP helper fails `session/new` on ANY non-empty MCP list, so
+  // the private list is not editable for it (the host always sends `[]`).
+  const doubaoMcpLocked = isDoubaoProgramCommand(parsedCommand.command)
   // Only preset agents have a tested default command; custom agents populate
   // `detected.defaultCommand` from their own last-saved config, so offering to
   // "restore default" there would revert to a potentially broken saved command.
@@ -348,22 +351,29 @@ export function AgentDetails({
           className="dwa-input dwa-input-mono"
           style={{ minHeight: 96, resize: 'vertical' }}
           aria-label={acp.label('MCP 服务器（JSON）', 'MCP Servers (JSON)')}
-          value={form.mcpText}
+          value={doubaoMcpLocked ? '' : form.mcpText}
+          disabled={doubaoMcpLocked}
           onChange={e => patch({ mcpText: e.target.value })}
           spellCheck={false}
-          placeholder={'[\n  { "name": "example", "transport": "stdio", "command": "/abs/path/to/server", "args": ["--mcp"] }\n]'}
+          placeholder={doubaoMcpLocked ? '' : '[\n  { "name": "example", "transport": "stdio", "command": "/abs/path/to/server", "args": ["--mcp"] }\n]'}
         />
-        {mcpInvalid && (
+        {mcpInvalid && !doubaoMcpLocked && (
           <span className="dwa-error">
             {acp.label('必须是一个 JSON 数组；每个条目写明 name 与 transport。', 'Must be a JSON array; every entry needs a name and a transport.')}
           </span>
         )}
-        <span className="dwa-hint">
-          {acp.label(
-            '额外追加给智能体的 MCP 服务器，不影响其已有配置。',
-            'Additional MCP servers for the agent; its own configuration is unchanged.',
-          )}
-        </span>
+        {doubaoMcpLocked ? (
+          <span className="dwa-hint" role="note">
+            {acp.label(DOUBAO_CAPABILITY_COPY.privateMcp.zh, DOUBAO_CAPABILITY_COPY.privateMcp.en)}
+          </span>
+        ) : (
+          <span className="dwa-hint">
+            {acp.label(
+              '额外追加给智能体的 MCP 服务器，不影响其已有配置。',
+              'Additional MCP servers for the agent; its own configuration is unchanged.',
+            )}
+          </span>
+        )}
       </div>
       </div>
 

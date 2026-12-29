@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { configuredProgramKey, type AcpAgentDef } from '../protocol.ts'
+import { isDoubaoProgramCommand } from '../protocol/doubao-capability.ts'
 
 /**
  * Version of this installed package, read from the shipped `package.json` —
@@ -104,8 +105,14 @@ export function shouldIsolateScope(
 ): boolean {
   if (isSingleSessionProtocolAgent(def)) return true
   if (scope.kind === 'child' || scope.kind === 'assistant') return true
-  if (def.allowChatDelegate === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
-  if (options?.advisorTool === true && (scope.kind === 'chat' || scope.kind === 'probe')) return true
+  // Doubao never receives `dsh-acp-subagents` (chat delegation or advisor
+  // interop), so those flags must not force it onto per-conversation processes
+  // for sessions that would never get the tool anyway. Non-interop scopes on
+  // Doubao (chat with allowChatDelegate cleared, `{ kind: 'agent' }` advisor
+  // sessions) still fold onto the shared agent slot as usual.
+  const interopFree = isDoubaoProgramCommand(def.command)
+  if (def.allowChatDelegate === true && !interopFree && (scope.kind === 'chat' || scope.kind === 'probe')) return true
+  if (options?.advisorTool === true && !interopFree && (scope.kind === 'chat' || scope.kind === 'probe')) return true
   return false
 }
 
@@ -125,6 +132,7 @@ export function bridgeKey(
   options?: { advisorTool?: boolean },
 ): string {
   const agentId = def.id
+  // Keep key and `effectiveScope` (`shouldIsolateScope`) derived from ONE call.
   if (!shouldIsolateScope(def, scope, options)) return agentId
   switch (scope.kind) {
     case 'agent': return `${agentId}\u0000agent`

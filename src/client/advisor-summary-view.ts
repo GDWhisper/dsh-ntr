@@ -35,7 +35,11 @@ export function advisorControlState(
   const effective = live === undefined ? undefined : advisorSessionSettings(live, state.sessionRoute, state.sessionEffort)
   const configured = effective !== undefined ? advisorChannelConfigured(effective) : state.configured
   const masterEnabled = advisorSessionVisible(state, live)
-  const enabled = advisorSessionEnabled(state, live)
+  // The host reports `onDemandLocked` for Doubao conversations (on-demand review
+  // would inject an advisor MCP tool Doubao cannot accept): the switch is
+  // locked off regardless of the recorded per-session value.
+  const locked = state.onDemandLocked === true
+  const enabled = !locked && advisorSessionEnabled(state, live)
   return {
     configured,
     masterEnabled,

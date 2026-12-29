@@ -30,6 +30,7 @@ import {
   type AssistantSettings,
 } from '../protocol/assistant.ts'
 import { parseCatalogOptions, isChildSessionUpdate, type DelegateLiveOptions } from '../impl.ts'
+import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from '../protocol/doubao-capability.ts'
 import { prepareAssistantPromptBlocks } from './assistant-attachments.ts'
 import { chunkTextOf } from './turn-facts.ts'
 import {
@@ -84,6 +85,7 @@ export type AssistantServiceErrorCode =
   | 'cancelled'
   | 'unconfigured'
   | 'agent_unavailable'
+  | 'agent_unsupported'
   | 'model_unavailable'
   | 'effort_unavailable'
   | 'image_unsupported'
@@ -747,6 +749,9 @@ export class AssistantService {
       if (def === undefined) {
         return { ok: false, error: 'agent_unavailable', message: `Configured assistant agent "${overrideAgent}" is not available` }
       }
+      if (isDoubaoCommand(def)) {
+        return { ok: false, error: 'agent_unsupported', message: `Assistant agent "${overrideAgent}" is a Doubao CLI agent: ${DOUBAO_CAPABILITY_COPY.assistantOverride.en}` }
+      }
       const model = settings.overrideModel ?? null
       const effort = settings.overrideEffort ?? null
       return {
@@ -768,6 +773,9 @@ export class AssistantService {
     const def = this.deps.port.defOf(fallback)
     if (def === undefined) {
       return { ok: false, error: 'agent_unavailable', message: `Default agent "${fallback}" is not available` }
+    }
+    if (isDoubaoCommand(def)) {
+      return { ok: false, error: 'agent_unsupported', message: `Default agent "${fallback}" is a Doubao CLI agent: ${DOUBAO_CAPABILITY_COPY.assistantOverride.en}` }
     }
     return {
       ok: true,

@@ -357,6 +357,20 @@ export const AGENT_PRESETS: AgentPreset[] = [
     install: { kind: 'npm', package: '@tencent-ai/codebuddy-code' },
   },
   {
+    id: 'doubao',
+    name: 'Doubao CLI',
+    homepage: 'https://www.doubao.com/',
+    description: 'Doubao CLI — run as `doubao acp serve` over stdio (MCP servers are disabled for compatibility)',
+    executables: ['doubao'],
+    defaultCommand: 'doubao',
+    defaultArgs: ['acp', 'serve'],
+    // Official npm package (`@bytedance/doubao-cli`, bin `doubao`); its
+    // postinstall downloads the native runtime non-interactively on first
+    // install. `DOUBAO_CLI_INSTALL_OPERATION` is left unset so install.cjs
+    // runs `operation: 'install'`.
+    install: { kind: 'npm', package: '@bytedance/doubao-cli' },
+  },
+  {
     id: 'claude',
     name: 'Claude Code',
     homepage: 'https://github.com/agentclientprotocol/claude-agent-acp',
