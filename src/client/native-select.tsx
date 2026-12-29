@@ -279,6 +279,7 @@ export function NativeMenuOption(props: {
   label: ReactNode
   icon?: ReactNode
   detail?: string
+  trailing?: ReactNode
   active?: boolean
   checkbox?: boolean
   disabled?: boolean
@@ -311,6 +312,7 @@ export function NativeMenuOption(props: {
         <span className="ntr-nselect-option-label">{props.label}</span>
         {props.detail !== undefined && <span className="ntr-nselect-option-detail">{props.detail}</span>}
       </span>
+      {props.trailing !== undefined && <span className="ntr-nselect-option-trailing">{props.trailing}</span>}
       <span className="ntr-nselect-check" aria-hidden>
         {props.active === true && <HostIcon icon={IconCheckOutlineRegular} />}
       </span>

@@ -7,6 +7,7 @@ import { PendingRequestLedger, permissionReplayFrames, permissionRequestFrame } 
 import {
   configChoiceText,
   configOptionLabel,
+  formatModelChoiceLabel,
   permissionOptionLabel,
   programKeyForAgent,
 } from '../src/client/agent-label-text.ts'
@@ -16,7 +17,7 @@ import { PermissionMirrorCard } from '../src/client/panel/permission-mirror.tsx'
 import { pendingPermissionFrom } from '../src/client/store/permission.ts'
 import { pendingPatchFromResync } from '../src/client/store/stream-client.ts'
 import { thoughtChip, thoughtSection } from '../src/client/thought-card.ts'
-import { effortValue, menuFor, selectorView } from '../src/client/session-controls.tsx'
+import { describeRoute, effortValue, menuFor, selectorView } from '../src/client/session-controls.tsx'
 import type { AcpStore, PendingPermission, UiState } from '../src/client/store.ts'
 import type { AcpAgentDef, AgentCatalogResult, AgentView } from '../src/protocol.ts'
 
@@ -364,6 +365,117 @@ describe('agent-label-text', () => {
     expect(advanced.sections[1]).toMatchObject({
       id: 'config:multitask',
       items: [{ id: 'true', label: '多任务', active: false, checkbox: true }],
+    })
+  })
+
+  it('hides system and extracts trailing multiplier only for qoder-agent-acp model labels', () => {
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'Auto · system · 0.3×')).toEqual({
+      label: 'Auto',
+      trailing: '0.3×',
+      inline: 'Auto · 0.3×',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'Ultimate · system · 2×')).toEqual({
+      label: 'Ultimate',
+      trailing: '2×',
+      inline: 'Ultimate · 2×',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'MyModel · custom · 0×')).toEqual({
+      label: 'MyModel · custom',
+      trailing: '0×',
+      inline: 'MyModel · custom · 0×',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'Auto · system')).toEqual({
+      label: 'Auto',
+      inline: 'Auto',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'Auto · 0.3×')).toEqual({
+      label: 'Auto',
+      trailing: '0.3×',
+      inline: 'Auto · 0.3×',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'system · 0.3×')).toEqual({
+      label: 'system',
+      trailing: '0.3×',
+      inline: 'system · 0.3×',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'Plain')).toEqual({
+      label: 'Plain',
+      inline: 'Plain',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'Foo · Bar · system · 0.3×')).toEqual({
+      label: 'Foo · Bar',
+      trailing: '0.3×',
+      inline: 'Foo · Bar · 0.3×',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', '   · system · 0.3×')).toEqual({
+      label: '   · system · 0.3×',
+      inline: '   · system · 0.3×',
+    })
+    expect(formatModelChoiceLabel('qoder-agent-acp', 'Auto · 0.3x')).toEqual({
+      label: 'Auto · 0.3x',
+      inline: 'Auto · 0.3x',
+    })
+    expect(formatModelChoiceLabel('codebuddy', 'Auto · system · 0.3×')).toEqual({
+      label: 'Auto · system · 0.3×',
+      inline: 'Auto · system · 0.3×',
+    })
+    expect(formatModelChoiceLabel(undefined, 'Auto · system · 0.3×')).toEqual({
+      label: 'Auto · system · 0.3×',
+      inline: 'Auto · system · 0.3×',
+    })
+
+    const agents: AgentView[] = [{
+      id: 'qoder',
+      title: 'Qoder',
+      command: 'C:\\bin\\qoder-agent-acp.cmd',
+      args: [],
+      allowedCwdRoots: [],
+      state: 'ready',
+      liveSessions: [],
+    }]
+    const catalog: AgentCatalogResult = {
+      agentId: 'qoder',
+      title: 'Qoder',
+      base: { id: 'qoder', name: 'Qoder' },
+      variants: [
+        { id: 'qoder@auto', name: 'Auto · system · 0.3×' },
+        { id: 'qoder@ultimate', name: 'Ultimate · system · 2×' },
+      ],
+      currentModel: { value: 'auto', name: 'Auto · system · 0.3×' },
+    }
+    const route = describeRoute(agents, undefined, 'qoder', catalog)
+    expect(route.modelLabel).toBe('Auto · 0.3×')
+
+    const modelMenu = menuFor('model', {
+      acp: zh as unknown as AcpStore,
+      agents,
+      route,
+      catalog,
+    })
+    expect(modelMenu.sections[0]?.items.slice(0, 2)).toEqual([
+      { id: 'qoder@auto', label: 'Auto', trailing: '0.3×', active: true },
+      { id: 'qoder@ultimate', label: 'Ultimate', trailing: '2×', active: false },
+    ])
+
+    const staleRoute = describeRoute(
+      agents,
+      undefined,
+      'qoder',
+      { ...catalog, variants: [] },
+      'qoder',
+      { agentId: 'qoder', modelId: 'qoder@auto' },
+    )
+    const staleMenu = menuFor('model', {
+      acp: zh as unknown as AcpStore,
+      agents,
+      route: staleRoute,
+      catalog: { ...catalog, variants: [] },
+    })
+    expect(staleMenu.sections[0]?.items[0]).toMatchObject({
+      id: 'qoder@auto',
+      label: 'Auto · 当前',
+      trailing: '0.3×',
+      active: true,
     })
   })
 })

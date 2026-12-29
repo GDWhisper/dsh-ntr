@@ -75,7 +75,7 @@ import type {
 } from './acp-ui.tsx'
 import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView, DetectedAgentInfo } from '../protocol.ts'
 import { displayedChoice, effectiveDefault, reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
-import { configChoiceText, configOptionLabel, programKeyForAgent } from './agent-label-text.ts'
+import { configChoiceText, configOptionLabel, formatModelChoiceLabel, programKeyForAgent } from './agent-label-text.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
 import { AgyUsageCard } from './agy-usage-card.tsx'
 import { AgentIcon } from './agent-icon.tsx'
@@ -346,13 +346,17 @@ export function describeRoute(
   // is already the chip to its right, so "CodeBuddy Code" beside "ACP · CodeBuddy
   // Code" said nothing about which model was running. A bare `agentId` route
   // means "the agent's own choice", which the catalog resolves to `currentModel`.
-  const modelLabel = modelId === undefined
+  const rawModelLabel = modelId === undefined
     ? agentModel?.name
     : parsed.choice === undefined
       // Bare route: name the model it resolves to. `base.name` already spells out
       // `<agent> · <model>`, so prefer the model half when we have it.
       ? agentModel?.name ?? catalog?.base.name ?? agentTitle
       : variant?.name ?? currentName ?? parsed.choice
+  const program = programKeyForAgent(agents, agentId)
+  const modelLabel = rawModelLabel === undefined
+    ? undefined
+    : formatModelChoiceLabel(program, rawModelLabel).inline
   return {
     agentId,
     agentTitle,
@@ -993,13 +997,16 @@ function modelSection(context: MenuContext): AcpMenuSection | undefined {
   // What the agent offers, as model VALUES. `exposedModels` is a filter over what
   // is OFFERED, not over what works, so a model in force outside this set still
   // gets a row — otherwise the picker would imply the conversation runs another.
+  const program = programKeyForAgent(context.agents, route.agentId)
   const offered = new Map<string, AcpMenuItem>()
   for (const variant of catalog.variants) {
     const value = splitAcpModelId(variant.id).choice
     if (value === undefined) continue
+    const display = formatModelChoiceLabel(program, variant.name)
     offered.set(value, {
       id: variant.id,
-      label: variant.name,
+      label: display.label,
+      ...(display.trailing === undefined ? {} : { trailing: display.trailing }),
       ...(variant.description === undefined ? {} : { detail: variant.description }),
       active: value === inForce,
     })
@@ -1018,9 +1025,14 @@ function modelSection(context: MenuContext): AcpMenuSection | undefined {
     // checkbox sent people looking for a box they had already ticked (audit
     // finding F25). A dropped model is NOT silently replaced: the host refuses
     // the send (`model_unavailable`), so the detail must not promise a fallback.
+    const baseDisplay = formatModelChoiceLabel(
+      program,
+      inForce === current?.value ? current?.name ?? inForce : route.modelLabel ?? inForce,
+    )
     rows.push({
       id: buildAcpModelId(route.agentId, inForce),
-      label: `${inForce === current?.value ? current?.name ?? inForce : route.modelLabel ?? inForce} · ${acp.label('当前', 'current')}`,
+      label: `${baseDisplay.label} · ${acp.label('当前', 'current')}`,
+      ...(baseDisplay.trailing === undefined ? {} : { trailing: baseDisplay.trailing }),
       detail: acp.label(
         '不在此列表列出的模型里：可能在「设置 → NTR」里取消了勾选，也可能已从 agent 的目录掉出；若 agent 已不再提供，发送会被拒绝，请改选或用「刷新目录」重新读取。',
         "Not among the models listed here: it may be unchecked in Settings → NTR, or it may have dropped out of the agent's catalog. If the agent no longer offers it, sending is refused — pick another model or use Refresh list to re-read the directory.",

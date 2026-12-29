@@ -93,14 +93,15 @@ export interface AcpMenuProps {
 function matches(item: AcpMenuItem, needle: string): boolean {
   return item.label.toLowerCase().includes(needle)
     || (item.detail ?? '').toLowerCase().includes(needle)
+    || (item.trailing ?? '').toLowerCase().includes(needle)
     || item.id.toLowerCase().includes(needle)
 }
 
 /**
  * Keep the rows a query matches: every `pinned` row survives untouched and
  * takes no part in matching or counting; the other rows must match `label`,
- * `detail` or `id`. Sections left with nothing are dropped, and a blank query
- * returns the sections unchanged.
+ * `detail`, `trailing` or `id`. Sections left with nothing are dropped, and a
+ * blank query returns the sections unchanged.
  */
 export function filterMenuSections(
   sections: readonly AcpMenuSection[],
@@ -326,6 +327,7 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
                       label={item.label}
                       icon={item.icon}
                       detail={item.detail}
+                      trailing={item.trailing}
                       active={item.active}
                       checkbox={item.checkbox}
                       disabled={item.disabled === true}

@@ -5,7 +5,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AcpStore } from '../store.ts'
 import type { DetectedAgentInfo } from '../../protocol.ts'
-import { effectiveExposedModels } from '../../protocol.ts'
+import { configuredProgramKey, effectiveExposedModels } from '../../protocol.ts'
+import { formatModelChoiceLabel } from '../agent-label-text.ts'
 import { useUi } from './shared.ts'
 
 /** How long a chip edit is coalesced before the lightweight exposure RPC fires. */
@@ -120,6 +121,8 @@ export function ModelCatalogBlock({
   const probeError = ui.probeErrors[agentId]
   const result = ui.modelCatalogs[agentId]
   const modelChoices = result?.catalog.model?.choices ?? []
+  const command = detected.currentConfig?.command ?? ui.agents.find(agent => agent.id === agentId)?.command
+  const program = command === undefined ? undefined : configuredProgramKey(command)
   /** Result of the last click on 「检测可用模型」 (what the refresh changed). */
   const [detectNote, setDetectNote] = useState<string | undefined>(undefined)
   // The list folds so a long catalog can be parked. It stays mounted
@@ -578,6 +581,10 @@ export function ModelCatalogBlock({
           <div className="dwa-model-list">
             {visibleChoices.map(choice => {
               const checked = selected.has(choice.value)
+              const display = formatModelChoiceLabel(program, choice.name)
+              const hasDescription = choice.description !== undefined
+                && choice.description.trim() !== ''
+                && choice.description !== choice.group
               // group 前缀仅来自 agent 返回的 SessionConfigSelectGroup（见 impl.ts
               // pushCatalogChoice）；供应商可见性兜底靠原样展示 value，严禁从
               // value 路径截取供应商段做标签（约束 8）。
@@ -601,7 +608,7 @@ export function ModelCatalogBlock({
                   <span className="dwa-model-row-mark" aria-hidden>{checked ? '✓' : '+'}</span>
                   <span className="dwa-model-row-name">
                     {choice.group !== undefined && <span style={{ opacity: 0.7 }}>{choice.group} · </span>}
-                    {choice.name}
+                    {hasDescription ? display.inline : display.label}
                   </span>
                   {choice.value !== choice.name && (
                     <span className="dwa-model-row-value">
@@ -613,8 +620,11 @@ export function ModelCatalogBlock({
                       cannot be scanned. Grouped choices reuse the group label
                       as their fallback description — that one is already
                       printed before the name. */}
-                  {choice.description !== undefined && choice.description !== choice.group && (
+                  {hasDescription && (
                     <span className="dwa-model-row-desc">{choice.description}</span>
+                  )}
+                  {!hasDescription && display.trailing !== undefined && (
+                    <span className="dwa-model-row-desc">{display.trailing}</span>
                   )}
                 </button>
               )

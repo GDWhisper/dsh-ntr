@@ -278,6 +278,15 @@ export const NATIVE_SELECT_STYLE = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ntr-nselect-option-trailing {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  color: var(--dsw-alias-label-caption, #9ca3af);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .ntr-nselect-check {
   display: grid;
   place-items: center;

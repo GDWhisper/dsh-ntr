@@ -298,3 +298,31 @@ export function configChoiceText(
     ...(description === undefined || description === '' ? {} : { description }),
   }
 }
+
+const QODER_MULTIPLIER_RE = /^\d+(?:\.\d+)?×$/
+
+/**
+ * Display-time split for model names emitted by `qoder-agent-acp`
+ * (`<displayName> · <source> · <priceFactor>×`): hides the `system` source
+ * marker and pulls the trailing multiplier out so list rows can align it right.
+ * Non-`qoder-agent-acp` programs and non-matching strings pass through verbatim.
+ */
+export function formatModelChoiceLabel(
+  program: string | undefined,
+  rawName: string,
+): { label: string; trailing?: string; inline: string } {
+  if (program !== 'qoder-agent-acp') return { label: rawName, inline: rawName }
+  const parts = rawName.split(' · ')
+  if (parts.length < 2) return { label: rawName, inline: rawName }
+  let trailing: string | undefined
+  if (QODER_MULTIPLIER_RE.test(parts[parts.length - 1]!)) {
+    trailing = parts.pop()
+  }
+  if (parts.length >= 2 && parts[parts.length - 1] === 'system') {
+    parts.pop()
+  }
+  const label = parts.join(' · ')
+  if (label.trim() === '') return { label: rawName, inline: rawName }
+  const inline = trailing === undefined ? label : `${label} · ${trailing}`
+  return trailing === undefined ? { label, inline } : { label, trailing, inline }
+}

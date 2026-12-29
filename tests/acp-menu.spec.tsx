@@ -101,6 +101,17 @@ describe('filterMenuSections', () => {
     const filtered = filterMenuSections(list, 'model 1')
     expect(filtered[0]?.items.map(item => item.id)).toEqual(['m-1', 'refresh'])
   })
+
+  it('matches trailing metadata such as price multipliers while keeping pinned rows', () => {
+    const pinned: AcpMenuItem = { id: 'refresh', label: 'Refresh list', pinned: true }
+    const list = [section('s', [
+      { id: 'auto', label: 'Auto', trailing: '0.3×' },
+      { id: 'efficient', label: 'Efficient', trailing: '0.1×' },
+      pinned,
+    ])]
+    expect(filterMenuSections(list, '0.1').flatMap(entry => entry.items.map(item => item.id))).toEqual(['efficient', 'refresh'])
+    expect(filterMenuSections(list, '0.3×').flatMap(entry => entry.items.map(item => item.id))).toEqual(['auto', 'refresh'])
+  })
 })
 
 describe('AcpMenu search', () => {
@@ -360,5 +371,24 @@ describe('AcpMenu root pane', () => {
     expect(screen.queryByRole('searchbox')).toBeNull()
     fireEvent.click(screen.getAllByRole('menuitem')[0] as HTMLElement)
     expect(screen.queryByRole('searchbox')).toBeNull()
+  })
+
+  it('renders trailing metadata in its own right-side slot before the checkmark', () => {
+    renderMenu([section('s', [
+      { id: 'auto', label: 'Auto', trailing: '0.3×', active: true },
+      { id: 'ultimate', label: 'Ultimate', trailing: '2×', active: false },
+      { id: 'plain', label: 'Plain', active: false },
+    ])])
+    const autoRow = screen.getByRole('menuitemradio', { name: /Auto/ })
+    expect(autoRow.querySelector('.ntr-nselect-option-label')?.textContent).toBe('Auto')
+    expect(autoRow.querySelector('.ntr-nselect-option-trailing')?.textContent).toBe('0.3×')
+    const children = Array.from(autoRow.children)
+    const trailingIdx = children.findIndex(el => el.classList.contains('ntr-nselect-option-trailing'))
+    const checkIdx = children.findIndex(el => el.classList.contains('ntr-nselect-check'))
+    expect(trailingIdx).toBeGreaterThan(-1)
+    expect(checkIdx).toBe(trailingIdx + 1)
+
+    const plainRow = screen.getByRole('menuitemradio', { name: 'Plain' })
+    expect(plainRow.querySelector('.ntr-nselect-option-trailing')).toBeNull()
   })
 })

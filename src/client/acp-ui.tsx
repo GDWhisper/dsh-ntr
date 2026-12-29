@@ -663,6 +663,8 @@ export interface AcpMenuItem {
   /** Optional leading mark (an agent brand or a permission glyph). */
   icon?: ReactNode
   detail?: string
+  /** Optional right-aligned metadata rendered before the check column (e.g. price multiplier). */
+  trailing?: string
   /**
    * Hover explanation when the visible {@link detail} cannot say enough on its
    * own (a disabled row has no click to explain itself). Falls back to detail.
