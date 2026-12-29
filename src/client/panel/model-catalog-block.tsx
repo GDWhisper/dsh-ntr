@@ -226,6 +226,7 @@ export function ModelCatalogBlock({
     ? modelChoices
     : modelChoices.filter(choice =>
       choice.name.toLowerCase().includes(query) || choice.value.toLowerCase().includes(query))
+  const isFiltered = query !== ''
 
   // Unset means DEFAULT-OPEN: every model the agent publishes is offered. An
   // explicit array — including `[]` — is the user's narrowing. The same rule
@@ -249,6 +250,7 @@ export function ModelCatalogBlock({
   const unverifiedChoices = catalogKnown ? [] : basis
   const droppedChoices = catalogKnown ? basis.filter(value => !catalogValues.has(value)) : []
   const selectedInCatalog = basis.length - droppedChoices.length - unverifiedChoices.length
+  const visibleSelected = visibleChoices.filter(choice => selected.has(choice.value)).length
 
   const apply = (next: string[]): void => {
     // Selecting every published model IS the unset default: collapse it so a
@@ -525,6 +527,19 @@ export function ModelCatalogBlock({
           <div className="dwa-model-pane-head">
             <span>{acp.label('全部模型', 'All models')}</span>
             {result !== undefined && <span className="dwa-badge">{modelChoices.length}</span>}
+            {result !== undefined && modelChoices.length > 0 && (
+              <span className="dwa-hint" style={{ fontWeight: 400 }}>
+                {isFiltered
+                  ? acp.label(
+                    `已筛选 ${String(visibleChoices.length)} · 已勾选 ${String(visibleSelected)}`,
+                    `Filtered ${String(visibleChoices.length)} · Checked ${String(visibleSelected)}`,
+                  )
+                  : acp.label(
+                    `已勾选 ${String(selectedInCatalog)}`,
+                    `Checked ${String(selectedInCatalog)}`,
+                  )}
+              </span>
+            )}
             {/* Bulk actions sit on the list they act on. 「全部取消」 used to
                 live in the 已选模型 pane's head; that pane is gone, and clear
                 belongs beside its opposite, not in the toolbar. */}

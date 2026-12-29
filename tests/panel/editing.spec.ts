@@ -691,4 +691,27 @@ describe('AcpSettingsSection editing', () => {
     // The stale value survived the round trip and is still named on screen.
     expect(screen.getByText(/已下架但仍选中 1 个/)).toBeDefined()
   })
+
+  it('shows checked count in the model list header and filtered/checked counts while searching', async () => {
+    await mountPanel({
+      agents: [{
+        id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'],
+        cwd: '/workspace/ntr-demo', allowedCwdRoots: ['/workspace/ntr-demo'],
+        exposedModels: ['deepseek-v3'],
+      }],
+    })
+    await click(byRole('button', '管理 CodeBuddy'))
+    await detail('模型')
+    const head = () => document.querySelector('.dwa-model-pane-head') as HTMLElement
+
+    await waitFor(() => expect(head().textContent).toContain('已勾选 1'))
+    expect(head().textContent).not.toContain('已筛选')
+
+    const search = screen.getByLabelText('搜索模型')
+    fireEvent.change(search, { target: { value: 'claude' } })
+    expect(head().textContent).toContain('已筛选 1 · 已勾选 0')
+
+    fireEvent.change(search, { target: { value: 'deepseek' } })
+    expect(head().textContent).toContain('已筛选 1 · 已勾选 1')
+  })
 })
