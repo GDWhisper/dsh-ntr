@@ -5,6 +5,9 @@
 // session ids.
 import { createInterface } from 'node:readline'
 
+const v2Only = process.argv.includes('--v2-only')
+let v1Compat = false
+
 const send = message => { process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n') }
 const notify = (method, params) => send({ method, params })
 const respond = (id, result) => send({ id, result })
@@ -304,6 +307,22 @@ async function runPrompt(session, text) {
       state: { state: 'idle', stopReason: 'end_turn' },
     })
   }
+  if (text.includes('TERMINAL')) {
+    const callId = 'bash-call'
+    emitRoot(root, {
+      sessionUpdate: 'tool_call_update', toolCallId: callId, name: 'Bash', kind: 'execute',
+      title: 'Bash: echo hi', rawInput: { command: 'echo hi' }, content: [{ type: 'terminal', terminalId: 'term-9' }],
+      status: 'in_progress',
+    })
+    emitRoot(root, {
+      sessionUpdate: 'terminal_update', terminalId: 'term-9', command: 'echo hi',
+      output: { data: Buffer.from('hi from terminal\n').toString('base64') }, exitStatus: { exitCode: 0 },
+    })
+    emitRoot(root, {
+      sessionUpdate: 'tool_call_update', toolCallId: callId, status: 'completed',
+      content: [{ type: 'terminal', terminalId: 'term-9' }], rawOutput: [{ type: 'text', text: 'hi from terminal\n' }],
+    })
+  }
   if (text.includes('PLAN')) {
     emitRoot(root, { sessionUpdate: 'plan_update', plan: { type: 'items', planId: 'plan-1', entries: [{ content: 'first step', priority: 'high', status: 'pending' }] } })
   }
@@ -322,8 +341,29 @@ rl.on('line', line => {
   try { message = JSON.parse(line) } catch { return }
   if (message.method && message.id !== undefined) {
     const { id, method, params } = message
+    if (v1Compat && method !== 'initialize') {
+      // qoder-agent-acp's v1 compatibility shim: handshake only; sessions live on ACP v2.
+      respondError(id, -32601, `mock-agent-v2 serves sessions over ACP v2 only; unsupported v1 method: ${method}`)
+      return
+    }
     switch (method) {
       case 'initialize': {
+        if (params?.protocolVersion === 1) {
+          if (v2Only) {
+            respondError(id, -32600, 'unsupported ACP protocol version 1; this endpoint supports ACP protocol version 2')
+            return
+          }
+          v1Compat = true
+          respond(id, {
+            protocolVersion: 1,
+            agentInfo: { name: 'mock-v2', title: 'Mock ACP v2', version: '1.0.0' },
+            authMethods: params?.clientCapabilities?.auth?.terminal
+              ? [{ type: 'terminal', id: 'mock-login', name: 'Sign in to Mock', args: ['login'] }]
+              : [],
+          })
+          return
+        }
+        v1Compat = false
         const terminal = params?.capabilities?.auth?.terminal !== undefined
         respond(id, {
           protocolVersion: 2,

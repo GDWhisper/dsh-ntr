@@ -11,6 +11,7 @@ import {
   acpV2ContentText,
   acpV2IdleOutcome,
   acpV2LaunchInfoOf,
+  isAcpV2OnlyFailure,
   isAcpV2ProjectedUpdate,
   isChildSessionUpdate,
   modesFromConfigOptions,
@@ -173,6 +174,11 @@ describe('normalizeAcpV2Update', () => {
     })
     const chunk = normalizeAcpV2Update({ sessionUpdate: 'terminal_output_chunk', terminalId: 'call-bash', data: Buffer.from('more').toString('base64') })
     expect(chunk).toMatchObject({ kind: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'call-bash', rawOutput: 'more' } })
+    const mapped = normalizeAcpV2Update(
+      { sessionUpdate: 'terminal_output_chunk', terminalId: 'term-9', data: Buffer.from('mapped').toString('base64') },
+      id => (id === 'term-9' ? 'bash-tool-1' : undefined),
+    )
+    expect(mapped).toMatchObject({ kind: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'bash-tool-1', rawOutput: 'mapped' } })
     expect(normalizeAcpV2Update({ sessionUpdate: 'terminal_update' })).toMatchObject({ kind: 'drop' })
     const contentChunk = normalizeAcpV2Update({ sessionUpdate: 'tool_call_content_chunk', toolCallId: 'call-1', content: { type: 'content', content: { type: 'text', text: 'x' } } })
     expect(contentChunk).toMatchObject({ kind: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'call-1' } })
@@ -266,6 +272,28 @@ describe('normalizeAcpV2PermissionRequest', () => {
       sessionId: 's',
       toolCall: { toolCallId: 'acp-v2:s', kind: 'other' },
     })
+  })
+})
+
+describe('isAcpV2OnlyFailure', () => {
+  it('recognizes v2-only rejections from the v1 handshake/session phases', () => {
+    expect(isAcpV2OnlyFailure(
+      { code: -32601, message: 'qoder-agent-acp serves sessions over ACP v2 only; unsupported v1 method: session/new' },
+      'session-new',
+    )).toBe(true)
+    expect(isAcpV2OnlyFailure(
+      { code: -32600, message: 'unsupported ACP protocol version 1; this endpoint supports ACP protocol version 2' },
+      'initialize',
+    )).toBe(true)
+    expect(isAcpV2OnlyFailure({ code: -32601, message: 'Method not found' }, 'session-new')).toBe(true)
+    expect(isAcpV2OnlyFailure({ code: -32601, message: 'Method not found' }, 'session-load')).toBe(true)
+    expect(isAcpV2OnlyFailure({ error: { code: -32601, message: 'serves sessions over ACP v2 only' } }, 'session-new')).toBe(true)
+    expect(isAcpV2OnlyFailure({ code: -32603, message: 'Qoder requires authentication' }, 'session-new')).toBe(false)
+    expect(isAcpV2OnlyFailure(new Error('Method not found'), 'session-new')).toBe(false)
+    // Inner probe/admin calls only upgrade on explicit v2 wording, never bare -32601.
+    expect(isAcpV2OnlyFailure({ code: -32601, message: 'Method not found' }, 'probe')).toBe(false)
+    expect(isAcpV2OnlyFailure({ code: -32601, message: 'Method not found' }, 'admin')).toBe(false)
+    expect(isAcpV2OnlyFailure({ code: -32601, message: 'ACP v2 only' }, 'probe')).toBe(true)
   })
 })
 

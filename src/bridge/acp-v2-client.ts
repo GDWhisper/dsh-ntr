@@ -99,6 +99,7 @@ export function createAcpV2Connection(host: AcpClientHost, stream: AcpStream): C
   const childToLaunch = new Map<string, string>()
   const childStreamedText = new Map<string, string>()
   const childBuffers = new Map<string, ChildBuffered[]>()
+  const terminalToTool = new Map<string, string>()
   const modeConfigIds = new Map<string, string>()
   const incomingAborts = new Map<unknown, AbortController>()
   const pendingPrompts = new Map<string, PendingPrompt>()
@@ -181,8 +182,10 @@ export function createAcpV2Connection(host: AcpClientHost, stream: AcpStream): C
   function forgetRoot(rootId: string): void {
     rootSessions.delete(rootId)
     modeConfigIds.delete(rootId)
+    forgetTerminals(rootId)
     for (const [child, root] of childToRoot) {
       if (root !== rootId) continue
+      forgetTerminals(child)
       childToRoot.delete(child)
       childToLaunch.delete(child)
       childBuffers.delete(child)
@@ -197,6 +200,29 @@ export function createAcpV2Connection(host: AcpClientHost, stream: AcpStream): C
   }
 
   /** Remember which config id carries the `mode` axis for this root session. */
+  function terminalKey(sessionId: string, terminalId: string): string {
+    return `${sessionId}\0${terminalId}`
+  }
+
+  /** Learn terminal → owning tool call from `tool_call(_update).content` terminal refs. */
+  function rememberToolTerminals(sessionId: string, update: Rec): void {
+    const callId = nonEmptyString(update.toolCallId)
+    if (callId === undefined || update.content === undefined) return
+    const items = Array.isArray(update.content) ? update.content : [update.content]
+    for (const item of items) {
+      if (!isRecord(item) || item.type !== 'terminal') continue
+      const terminalId = nonEmptyString(item.terminalId)
+      if (terminalId !== undefined) terminalToTool.set(terminalKey(sessionId, terminalId), callId)
+    }
+  }
+
+  function forgetTerminals(sessionId: string): void {
+    const prefix = `${sessionId}\0`
+    for (const key of terminalToTool.keys()) {
+      if (key.startsWith(prefix)) terminalToTool.delete(key)
+    }
+  }
+
   function rememberModeConfig(rootId: string, configOptions: unknown): void {
     if (!Array.isArray(configOptions)) return
     for (const item of configOptions) {
@@ -328,7 +354,8 @@ export function createAcpV2Connection(host: AcpClientHost, stream: AcpStream): C
     const sessionId = nonEmptyString(params.sessionId)
     const rawUpdate = params.update
     if (sessionId === undefined || !isRecord(rawUpdate)) return
-    const normalized = normalizeAcpV2Update(rawUpdate)
+    rememberToolTerminals(sessionId, rawUpdate)
+    const normalized = normalizeAcpV2Update(rawUpdate, terminalId => terminalToTool.get(terminalKey(sessionId, terminalId)))
     const rootId = childToRoot.get(sessionId)
     if (rootId !== undefined) {
       // Child-session traffic: never reaches the parent transcript as itself.

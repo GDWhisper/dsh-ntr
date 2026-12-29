@@ -4,7 +4,7 @@ import { Readable, Writable } from 'node:stream'
 import {
   methods, ndJsonStream,
   type ClientConnection, type ContentBlock, type InitializeResponse, type McpServer,
-  type PermissionOption, type RequestPermissionResponse, type SessionNotification, type SessionUpdate,
+  type SessionNotification, type SessionUpdate,
 } from '@agentclientprotocol/sdk'
 import {
   AcpError, ElicitationLedger, PermissionLedger, childEnv,
@@ -12,7 +12,7 @@ import {
   normalizePromptUsage,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
-import type { AcpTurnUsage, EventHub } from '../impl.ts'
+import type { AcpProtocolPhase, AcpTurnUsage, EventHub } from '../impl.ts'
 import {
   effectiveWriteTextFileEnabled,
   type AcpAgentDef, type AcpReleaseCause, type AgentView, type NativeSessionListPage,
@@ -39,7 +39,6 @@ import {
   clearAmbientState,
   codebuddyMetaOf,
   isRetiredAmbientId,
-  permissionToolName,
   reviveAmbientId,
   silenceWindowsOf,
 } from './turn-facts.ts'
@@ -50,10 +49,10 @@ import {
   buildAcpClient,
   buildAgentView,
   buildInitializeParams,
-  buildNewLiveSession,
   buildRestoredHiddenSession,
   raceStartupTimeout,
   resetSessionForResume,
+  openAcpSession,
   runForkSession,
   runProbeConfigOptions,
   type ProbeConfigOptionsRequest,
@@ -69,6 +68,8 @@ import { IdleReleaseService } from './idle-release.ts'
 import { claimTurnSlot } from './turn-slot.ts'
 import { authMethodViewsOf } from './auth-facts.ts'
 import { PermissionHandler } from './permission-handler.ts'
+import { claimAcpV2Agent, isAcpV2Agent, isDeclaredAcpV2Agent, markAcpV2Agent, unmarkAcpV2Agent } from './acp-v2-identity.ts'
+import { runWithAcpV2Retry, runWithAcpV2SpawnNegotiation } from './acp-protocol-negotiation.ts'
 import {
   KILL_ESCALATION_DELAY_MS,
   SESSION_ADMIN_TIMEOUT_MS,
@@ -76,7 +77,6 @@ import {
   SHUTDOWN_BUDGET_MS,
   STALE_START_KILL_BUDGET_MS,
   STDERR_TAIL_LINES,
-  TEST_EXIT_GRACE_MS,
 } from './agent-bridge-limits.ts'
 export { SHUTDOWN_BUDGET_MS, TEST_EXIT_GRACE_MS } from './agent-bridge-limits.ts'
 
@@ -410,7 +410,7 @@ export class AgentBridge {
     const slot = beginTurnSlot(session)
     if (session.plan !== undefined && session.plan.every(e => e.status === 'completed')) {
       session.plan = undefined
-      this.publishMeta(session)
+      this.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
     }
     this.touch()
     return () => {
@@ -458,10 +458,6 @@ export class AgentBridge {
     return this.idle.hasOtherActiveWork(session)
   }
 
-  /** Nothing depends on this child's identity right now (see `IdleReleaseService.isQuiet`). */
-  private isQuiet(): boolean {
-    return this.idle.isQuiet()
-  }
 
   /** Nothing is left here that a later turn could resume (see `IdleReleaseService.isDiscardable`). */
   isDiscardable(): boolean {
@@ -507,7 +503,7 @@ export class AgentBridge {
   ensureReady(spawnCwd?: string): Promise<void> {
     if (spawnCwd !== undefined) {
       this.wantedSpawnCwd = spawnCwd
-      if (this.state === 'ready' && this.conn !== undefined && this.spawnCwd !== spawnCwd && this.isQuiet()) {
+      if (this.state === 'ready' && this.conn !== undefined && this.spawnCwd !== spawnCwd && this.idle.isQuiet()) {
         const reason = `agent "${this.def.id}" restarts in ${spawnCwd} (the workspace of the session using it)`
         this.hub.broadcast({ type: 'agent/notice', agentId: this.def.id, level: 'info', text: `acp: ${reason}` })
         this.releaseAll(reason, 'workspace')
@@ -518,7 +514,7 @@ export class AgentBridge {
     const epoch = this.teardownEpoch
     this.state = 'starting'
     this.publishStatus()
-    const started = this.spawnAndConnect(epoch)
+    const started = this.spawnAndNegotiate(epoch)
       .then(() => {
         // A teardown landed while the handshake was in flight: it owns the
         // bridge now, and `spawnAndConnect` has already disposed whatever it
@@ -560,6 +556,43 @@ export class AgentBridge {
       })
     this.starting = started
     return started
+  }
+
+  /** Drop the current connection/process so the next start can use another ACP version. */
+  private resetConnectionForProtocolSwitch(): void {
+    this.conn?.close()
+    this.conn = undefined
+    this.killChild()
+    this.initResult = undefined
+    this.state = 'stopped'
+    this.clearIdleTimer()
+  }
+
+  /** Wiring callbacks for the ACP v2 negotiation helpers. */
+  private protocolCtx(spawnCwd?: string) {
+    return {
+      owner: this,
+      isV2: () => isAcpV2Agent(this.def),
+      declaredV2: () => isDeclaredAcpV2Agent(this.def),
+      mark: () => { markAcpV2Agent(this.def, this) },
+      claim: () => { claimAcpV2Agent(this.def, this) },
+      unmark: () => unmarkAcpV2Agent(this.def, this),
+      canSwitch: () => this.sessions.size === 0,
+      reset: () => this.resetConnectionForProtocolSwitch(),
+      restart: () => this.ensureReady(spawnCwd),
+    }
+  }
+
+  private spawnAndNegotiate(epoch: number): Promise<void> {
+    return runWithAcpV2SpawnNegotiation({
+      ...this.protocolCtx(),
+      setStarting: () => { this.state = 'starting' },
+      initProtocolVersion: () => this.initResult?.protocolVersion,
+    }, epoch, () => this.spawnAndConnect(epoch))
+  }
+
+  private withAcpV2Retry<T>(work: () => Promise<T>, spawnCwd?: string, phase?: AcpProtocolPhase): Promise<T> {
+    return runWithAcpV2Retry({ ...this.protocolCtx(spawnCwd), phase }, work)
   }
 
   /**
@@ -827,6 +860,8 @@ export class AgentBridge {
     await waitForChildExit(child, budgetMs)
   }
 
+  private applyDerived(session: LiveSession, update: SessionUpdate): void { applyDerivedSessionUpdate(session, this.def?.id, update, this.onCatalog, this.onCommands) }
+
   private noteStderr(line: string): void {
     if (line === '') return
     // Stderr is what a misbehaving agent says about itself: keep the whole line
@@ -869,7 +904,18 @@ export class AgentBridge {
     // killed the child here would strand this promise on a dead connection.
     this.pendingCreates += 1
     try {
-      return await this.openSession(cwd, extraRoots, sessionMeta)
+      return await this.withAcpV2Retry(() => openAcpSession({
+        def: this.def,
+        scope: this.scope,
+        conn: () => this.conn,
+        initResult: this.initResult,
+        interopMcp: this.interopMcp,
+        transcriptMax: this.transcriptMax,
+        withStartupTimeout: (request, what) => this.withStartupTimeout(request, what),
+        mcpServersForSession: interop => this.mcpServersForSession(interop),
+        onCatalog: this.onCatalog,
+        registerLiveSession: session => { this.registerLiveSession(session) },
+      }, cwd, extraRoots, sessionMeta), spawnCwd)
     } finally {
       this.pendingCreates -= 1
       this.touch()
@@ -894,46 +940,6 @@ export class AgentBridge {
     this.touch()
   }
 
-  /** The body of {@link createSession}; the caller keeps `pendingCreates` for it. */
-  private async openSession(
-    cwd: string | undefined,
-    extraRoots: readonly string[],
-    sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean; hidden?: boolean; alignSpawnCwd?: boolean },
-  ): Promise<LiveSession> {
-    const conn = this.conn
-    if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
-    const resolved = resolveSessionCwd(this.def, cwd, p => realpathSync(p), extraRoots)
-    const { target: interopTarget, issuedTokenHash } = await prepareRootInteropMcp(
-      this.def, this.scope, this.initResult, this.interopMcp, sessionMeta?.dshSessionId, sessionMeta?.delegatedChild,
-    )
-    try {
-      const result = await this.withStartupTimeout(
-        conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: this.mcpServersForSession(interopTarget) }),
-        'session/new',
-      )
-      // An empty `configOptions` answer is a non-answer — see `usableConfigOptions`.
-      if (this.onCatalog !== undefined && usableConfigOptions(result.configOptions)) {
-        this.onCatalog(this.def.id, result.configOptions)
-      }
-      const session = buildNewLiveSession({
-        agentId: this.def.id,
-        acpSessionId: result.sessionId,
-        cwd: resolved,
-        transcriptMax: this.transcriptMax,
-        modes: result.modes,
-        configOptions: result.configOptions,
-        dshSessionId: sessionMeta?.dshSessionId,
-        delegatedChild: sessionMeta?.delegatedChild,
-        hidden: sessionMeta?.hidden,
-        alignSpawnCwd: sessionMeta?.alignSpawnCwd,
-      })
-      this.registerLiveSession(session)
-      return session
-    } catch (error) {
-      if (issuedTokenHash !== undefined) this.interopMcp?.revokeTokenHash(issuedTokenHash)
-      throw error
-    }
-  }
 
   /**
    * Spawn a throwaway ACP session purely to read its `configOptions` (the
@@ -951,14 +957,14 @@ export class AgentBridge {
     // probe itself is the only thing keeping it from being idle-released.
     this.pendingProbes += 1
     try {
-      return await runProbeConfigOptions({
+      return await this.withAcpV2Retry(() => runProbeConfigOptions({
         def: this.def,
         conn: () => this.conn,
         ensureReady: () => this.ensureReady(),
         withStartupTimeout: (request, what) => this.withStartupTimeout(request, what),
         mcpServersForSession: () => this.mcpServersForSession(),
         probeConfigUpdates: this.probeCatalogUpdates,
-      }, model, options)
+      }, model, options), undefined, 'probe')
     } finally {
       this.pendingProbes -= 1
       this.touch()
@@ -977,7 +983,7 @@ export class AgentBridge {
   private async runSessionAdmin<T>(work: () => Promise<T>): Promise<T> {
     this.pendingProbes += 1
     try {
-      return await work()
+      return await this.withAcpV2Retry(work, undefined, 'admin')
     } finally {
       this.pendingProbes -= 1
       this.touch()
@@ -1253,11 +1259,13 @@ export class AgentBridge {
       // `initResult` either, and reporting that as `resume_unsupported` would
       // blame the agent for a capability it may well have. "The bridge is not
       // up" is the honest answer.
-      const conn = this.conn
-      if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
+      if (this.conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
       // The capability comes from the FRESH initialize: after a crash the
-      // bridge restarts the process, so check the (new) initResult here.
-      if (this.initResult?.agentCapabilities?.loadSession !== true) {
+      // bridge restarts the process, so check the (new) initResult here. A v1
+      // compatibility shim (ACP v2-only agents) omits agentCapabilities
+      // entirely; let the load attempt speak so a v2-only rejection can drive
+      // protocol auto-negotiation below.
+      if (this.initResult?.agentCapabilities !== undefined && this.initResult.agentCapabilities.loadSession !== true) {
         throw new AcpError('resume_unsupported', `acp: agent "${this.def.id}" does not advertise the loadSession capability; start a new session`)
       }
       // Trust what creation trusted (own cwd / DSH workspace), not just the
@@ -1278,10 +1286,14 @@ export class AgentBridge {
       )
       issuedTokenHash = prepared.issuedTokenHash
       session.loadingHistory = true
-      const result = await this.withStartupTimeout(
-        conn.agent.request(methods.agent.session.load, { sessionId: session.acpSessionId, cwd: resolved, mcpServers: this.mcpServersForSession(prepared.target) }),
-        'session/load',
-      ).finally(() => { session.loadingHistory = false })
+      const result = await this.withAcpV2Retry(async () => {
+        const live = this.conn
+        if (live === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
+        return await this.withStartupTimeout(
+          live.agent.request(methods.agent.session.load, { sessionId: session.acpSessionId, cwd: resolved, mcpServers: this.mcpServersForSession(prepared.target) }),
+          'session/load',
+        )
+      }, processCwd, 'session-load').finally(() => { session.loadingHistory = false })
       // A teardown or a newer attempt may have taken over while the load was in
       // flight: registering now would strand the record on a swept bridge.
       if (this.teardownEpoch !== epoch || session.resumeAttempt !== attempt) {
@@ -1469,7 +1481,7 @@ export class AgentBridge {
     // Well-behaved agents push `current_mode_update`, but the spec does not
     // require it — apply locally so the browser selector never goes stale.
     if (session.modes !== undefined) session.modes = { ...session.modes, currentModeId: modeId }
-    this.publishMeta(session)
+    this.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
   }
 
   async setConfigOption(session: LiveSession, configId: string, value: string | boolean): Promise<void> {
@@ -1495,12 +1507,9 @@ export class AgentBridge {
       adoptSessionConfigOptions(session, result.configOptions)
       this.onCatalog?.(this.def.id, result.configOptions, true)
     }
-    this.publishMeta(session)
-  }
-
-  private publishMeta(session: LiveSession): void {
     this.hub.broadcast({ type: 'session/meta', sessionId: session.sessionId, session: snapshot(session) })
   }
+
 
   async closeSession(session: LiveSession, reason: 'closed' | 'agent-stopped' | 'agent-died'): Promise<void> {
     if (lifecycleOf(session) === 'closed') return
@@ -1577,6 +1586,7 @@ export class AgentBridge {
     this.released.clear()
     this.conn?.close()
     this.conn = undefined
+    await Promise.allSettled([...this.resuming.values()])
     this.killChild()
     this.state = 'stopped'
     this.initResult = undefined
@@ -1824,7 +1834,4 @@ export class AgentBridge {
     this.hub.broadcast({ type: 'session/update', sessionId: session.sessionId, seq, update: params.update })
   }
 
-  private applyDerived(session: LiveSession, update: SessionUpdate): void {
-    applyDerivedSessionUpdate(session, this.def?.id, update, this.onCatalog, this.onCommands)
-  }
 }

@@ -100,6 +100,7 @@ export {
 // ---- ACP v2 wire normalization ----
 
 export type {
+  AcpProtocolPhase,
   AcpV2IdleResolution,
   AcpV2InitializeSummary,
   AcpV2LaunchInfo,
@@ -111,6 +112,7 @@ export {
   acpV2ContentText,
   acpV2IdleOutcome,
   acpV2LaunchInfoOf,
+  isAcpV2OnlyFailure,
   normalizeAcpV2Initialize,
   normalizeAcpV2PermissionRequest,
   normalizeAcpV2SessionResult,

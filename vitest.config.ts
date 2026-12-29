@@ -22,6 +22,7 @@ const ALIAS = {
  */
 const IN_PROCESS_BRIDGE_SPECS = [
   'tests/bridge/acp-child-watchdog.spec.ts',
+  'tests/bridge/acp-protocol-negotiation.spec.ts',
   'tests/bridge/advisor-ntr-filter.spec.ts',
   'tests/bridge/agy-session-db.spec.ts',
   'tests/bridge/auth-codebuddy.spec.ts',

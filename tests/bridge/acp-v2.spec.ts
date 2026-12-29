@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { AcpLlmAdapter, BridgeManager } from '../../src/bridge.ts'
 import { EventHub, dispatchRpc } from '../../src/impl.ts'
+import { isAcpV2Agent, markAcpV2Agent, resetAcpProtocolHints } from '../../src/bridge/acp-v2-identity.ts'
 import type { AcpEvent, StreamChunk, SubagentRecord } from '../../src/protocol.ts'
 import { hostLoopTurn, until } from './harness.ts'
 
@@ -23,11 +24,28 @@ const def = {
   cwd: workDir,
   allowedCwdRoots: [workDir],
 }
-const manager = new BridgeManager([def], hub, 500, storage)
+const autoDef = {
+  ...def,
+  id: 'auto-v2',
+  title: 'Auto ACP v2',
+}
+const autoInitDef = {
+  ...def,
+  id: 'auto-v2-only',
+  title: 'Auto ACP v2 (init reject)',
+  args: [MOCK_V2, '--v2-only'],
+}
+const autoProbeDef = {
+  ...def,
+  id: 'auto-v2-probe',
+  title: 'Auto ACP v2 (probe)',
+}
+const manager = new BridgeManager([def, autoDef, autoInitDef, autoProbeDef], hub, 500, storage)
 const adapter = new AcpLlmAdapter(manager)
 
 afterAll(async () => {
   await manager.shutdownAll()
+  resetAcpProtocolHints()
   rmSync(workDir, { recursive: true, force: true })
 })
 
@@ -285,4 +303,86 @@ describe('ACP v2 agent (qoder-acp preset)', () => {
     const detail = manager.subagentsDetail(dshSessionId, 'acp:launch-late')
     expect(JSON.stringify(detail.entries)).toContain('LATE-CHILD-REPLY')
   }, 30_000)
+
+
+  it('maps terminal updates to the tool call learned from its terminal content reference', async () => {
+    const dshSessionId = 'dsh-v2-terminal'
+    const since = events.length
+    const { chunks } = await runTurn(dshSessionId, 'TERMINAL please')
+    expect(textOf(chunks)).toContain('V2:TERMINAL please')
+    const updates = events.slice(since)
+      .filter((event): event is Extract<AcpEvent, { type: 'session/update' }> => event.type === 'session/update')
+      .map(event => event.update as Record<string, unknown>)
+    expect(updates.some(update => update.sessionUpdate === 'tool_call_update'
+      && update.toolCallId === 'bash-call'
+      && update.rawOutput === 'hi from terminal\n')).toBe(true)
+    expect(updates.some(update => update.toolCallId === 'term-9')).toBe(false)
+  }, 30_000)
+
+  it('auto-negotiates ACP v2 for an untagged custom agent when v1 sessions are rejected', async () => {
+    const dshSessionId = 'dsh-auto-v2'
+    const first = await hostLoopTurn(adapter, {
+      provider: 'acp', model: 'auto-v2', sessionId: dshSessionId,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'AUTO please' }] }],
+    }, 8)
+    expect(textOf(first.chunks)).toContain('V2:AUTO please')
+    expect(isAcpV2Agent({ id: 'auto-v2' })).toBe(true)
+    // The negotiated protocol hint makes the next session start on v2 directly.
+    const second = await hostLoopTurn(adapter, {
+      provider: 'acp', model: 'auto-v2', sessionId: 'dsh-auto-v2-second',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'SECOND please' }] }],
+    }, 8)
+    expect(textOf(second.chunks)).toContain('V2:SECOND please')
+  }, 30_000)
+
+  it('auto-negotiates ACP v2 when the v1 initialize is rejected as an unsupported protocol version', async () => {
+    const { chunks } = await hostLoopTurn(adapter, {
+      provider: 'acp', model: 'auto-v2-only', sessionId: 'dsh-auto-v2-init',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'INITV2 please' }] }],
+    }, 8)
+    expect(textOf(chunks)).toContain('V2:INITV2 please')
+    expect(isAcpV2Agent({ id: 'auto-v2-only' })).toBe(true)
+  }, 30_000)
+
+
+  it('re-negotiates ACP v2 when resuming after the runtime hint was lost', async () => {
+    const dshSessionId = 'dsh-auto-v2-resume'
+    const first = await hostLoopTurn(adapter, {
+      provider: 'acp', model: 'auto-v2', sessionId: dshSessionId,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'FIRST please' }] }],
+    }, 8)
+    expect(textOf(first.chunks)).toContain('V2:FIRST please')
+    resetAcpProtocolHints()
+    const since = events.length
+    manager.releaseChatSession(dshSessionId)
+    await until(() => events.slice(since).some(event => event.type === 'session/released'))
+    const second = await hostLoopTurn(adapter, {
+      provider: 'acp', model: 'auto-v2', sessionId: dshSessionId,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'RESUMED please' }] }],
+    }, 8)
+    expect(textOf(second.chunks)).toContain('V2:RESUMED please')
+    expect(isAcpV2Agent({ id: 'auto-v2' })).toBe(true)
+    // The v1 load attempt retried internally on v2: no false resume-failed park/release log.
+    expect(events.slice(since).some(event => event.type === 'session/released' && event.cause === 'resume-failed')).toBe(false)
+  }, 30_000)
+
+
+  it('auto-negotiates ACP v2 during a model catalog probe for an untagged agent', async () => {
+    resetAcpProtocolHints()
+    const result = await manager.probeAgentModels('auto-v2-probe')
+    expect(result.agentId).toBe('auto-v2-probe')
+    expect(isAcpV2Agent({ id: 'auto-v2-probe' })).toBe(true)
+  }, 30_000)
+
+  it('caches negotiated v2 hints by agent id and invalidates them when the launch command changes', () => {
+    resetAcpProtocolHints()
+    const custom = { id: 'hint-check', command: 'adapter-one', args: ['--acp'] }
+    expect(isAcpV2Agent(custom)).toBe(false)
+    expect(isAcpV2Agent({ id: 'hint-check' })).toBe(false)
+    markAcpV2Agent(custom)
+    expect(isAcpV2Agent(custom)).toBe(true)
+    expect(isAcpV2Agent({ id: 'hint-check' })).toBe(true)
+    expect(isAcpV2Agent({ ...custom, command: 'adapter-two' })).toBe(false)
+    resetAcpProtocolHints()
+  })
 })

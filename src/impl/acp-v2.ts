@@ -276,20 +276,21 @@ function decodeTerminalOutput(data: unknown): string {
  * registry then sees live output and the transcript keeps the frame. Terminal
  * exit metadata rides along in \`_meta\` (ignored by the v1 tool-card folder).
  */
-function normalizeAcpV2Terminal(update: Rec): Rec | undefined {
+function normalizeAcpV2Terminal(update: Rec, mappedToolCallId?: string): Rec | undefined {
   const terminalId = nonEmptyString(update.terminalId)
+  const toolCallId = mappedToolCallId ?? terminalId
   const output = isRecord(update.output) ? decodeTerminalOutput(update.output.data) : ''
   const chunk = decodeTerminalOutput(update.data)
   const text = output !== '' ? output : chunk
   const command = nonEmptyString(update.command)
-  if (terminalId === undefined) return undefined
+  if (toolCallId === undefined) return undefined
   const exitMeta = isRecord(update.exitStatus) ? { _meta: { 'dsh-ntr/terminal-exit': update.exitStatus } } : {}
   if (text === '' && command === undefined) {
-    return { sessionUpdate: 'tool_call_update', toolCallId: terminalId, ...exitMeta }
+    return { sessionUpdate: 'tool_call_update', toolCallId, ...exitMeta }
   }
   return {
     sessionUpdate: 'tool_call_update',
-    toolCallId: terminalId,
+    toolCallId,
     ...(command === undefined ? {} : { rawInput: { command } }),
     ...(text === '' ? {} : {
       content: [{ type: 'content', content: { type: 'text', text } }],
@@ -333,7 +334,10 @@ function normalizeAcpV2Plan(update: Rec): Rec | undefined {
  * control frames, notices and drops are returned as tagged kinds; everything
  * that has a v1 equivalent comes back as `{ kind: 'update' }`.
  */
-export function normalizeAcpV2Update(raw: unknown): AcpV2NormalizedUpdate {
+export function normalizeAcpV2Update(
+  raw: unknown,
+  terminalToolId?: (terminalId: string) => string | undefined,
+): AcpV2NormalizedUpdate {
   if (!isRecord(raw)) return { kind: 'drop', why: 'not-an-object' }
   const kind = nonEmptyString(raw.sessionUpdate)
   if (kind === undefined) return { kind: 'update', update: raw }
@@ -392,7 +396,11 @@ export function normalizeAcpV2Update(raw: unknown): AcpV2NormalizedUpdate {
       return { kind: 'drop', why: 'prompt-suggestions' }
     case 'terminal_update':
     case 'terminal_output_chunk': {
-      const terminal = normalizeAcpV2Terminal(raw)
+      const terminalId = nonEmptyString(raw.terminalId)
+      const terminal = normalizeAcpV2Terminal(
+        raw,
+        terminalId === undefined ? undefined : terminalToolId?.(terminalId),
+      )
       return terminal === undefined ? { kind: 'drop', why: 'terminal-without-id' } : { kind: 'update', update: terminal }
     }
     case 'tool_call_content_chunk': {
@@ -562,4 +570,46 @@ export function acpV2IdleOutcome(state: Rec): AcpV2IdleResolution {
     stopReason: stopReasonRaw ?? 'end_turn',
     ...(usage === undefined ? {} : { usage }),
   }
+}
+
+/** Which v1 operation produced a rejection when checking for an ACP v2-only agent. */
+export type AcpProtocolPhase = 'initialize' | 'session-new' | 'session-load' | 'probe' | 'admin'
+
+function errorCodeText(error: unknown, depth = 0, seen = new Set<unknown>()): { code?: number; text: string } {
+  if (depth > 4 || error === null || error === undefined) return { text: '' }
+  if (typeof error === 'string') return { text: error }
+  if (typeof error !== 'object') return { text: String(error) }
+  if (seen.has(error)) return { text: '' }
+  seen.add(error)
+  const rec = error as Rec
+  const parts: string[] = []
+  let code: number | undefined
+  if (typeof rec.message === 'string') parts.push(rec.message)
+  if (typeof rec.code === 'number') code = rec.code
+  for (const key of ['data', 'error', 'cause'] as const) {
+    if (rec[key] === undefined) continue
+    const nested = errorCodeText(rec[key], depth + 1, seen)
+    if (nested.text !== '') parts.push(nested.text)
+    code ??= nested.code
+  }
+  return { code, text: parts.join(' ') }
+}
+
+/**
+ * Whether a v1-side rejection says this agent serves ACP v2 only, so the
+ * bridge may retry the same start/operation over the ACP v2 facade.
+ *
+ * Recognized evidence: an explicit v2/protocol-version message (the v2 SDK
+ * protocol router rejects a v1 initialize with `unsupported ACP protocol
+ * version 1; ... supports ACP protocol version 2`, and qoder-agent-acp's v1
+ * compatibility shim rejects session methods with "ACP v2 only"), or JSON-RPC
+ * Method Not Found on the actual negotiation methods (initialize, session/new,
+ * session/load). Inner probe/admin calls only qualify on explicit v2 wording so
+ * an ordinary v1 agent's unsupported set_config_option/session/list can never
+ * trigger a destructive protocol switch.
+ */
+export function isAcpV2OnlyFailure(error: unknown, phase: AcpProtocolPhase): boolean {
+  const { code, text } = errorCodeText(error)
+  if (/\bACP[ -]?v2\b|protocol version 2|unsupported .*protocol version|v2[- ]only/i.test(text)) return true
+  return code === -32601 && (phase === 'initialize' || phase === 'session-new' || phase === 'session-load')
 }

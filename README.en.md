@@ -173,7 +173,7 @@ To upgrade: `git pull` → `npm run build` → restart `dsh web` (`add ./` insta
   </tr>
 </table>
 
-> **Qoder native subagents**: the agent picker also offers a **Qoder (ACP v2)** preset backed by the community ACP v2 adapter [`qoder-agent-acp`](https://github.com/dream2333/qoder-agent-acp) (install it with `npm install -g qoder-agent-acp` and keep `qodercli` signed in). It reports Qoder's native subagents as separate ACP v2 child sessions, so their steps stay out of the main chat and appear in the subagent panel with full detail. The original **Qoder** (`qodercli --acp`) preset is unchanged.
+> **Qoder native subagents**: the agent picker also offers a **Qoder (ACP v2)** preset backed by the community ACP v2 adapter [`qoder-agent-acp`](https://github.com/dream2333/qoder-agent-acp) (install it with `npm install -g qoder-agent-acp` and keep `qodercli` signed in). It reports Qoder's native subagents as separate ACP v2 child sessions, so their steps stay out of the main chat and appear in the subagent panel with full detail. The original **Qoder** (`qodercli --acp`) preset is unchanged. Any other ACP v2-only agent can also be added as a custom agent directly: NTR starts on v1, detects when the agent supports v2 only, and reconnects with ACP v2 automatically — no extra setting is required.
 
 ---
 

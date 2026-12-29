@@ -30,6 +30,8 @@ import { freshSessionFacts, markLive } from './session-lifecycle.ts'
 import { handleBridgeElicitationRequest } from './elicitation-bridge.ts'
 import { handleBridgeFsRead, handleBridgeFsWrite, SESSION_CLOSE_TIMEOUT_MS } from './agent-bridge-limits.ts'
 import type { ProbeConfigUpdateHub } from './probe-catalog-wait.ts'
+import { prepareRootInteropMcp, type InteropMcpLiveTarget } from './mcp.ts'
+import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { isAcpV2Agent } from './acp-v2-identity.ts'
 import { buildAcpV2App } from './acp-v2-client.ts'
 
@@ -269,6 +271,62 @@ export function buildRestoredHiddenSession(params: {
     hasHistory: true,
     hidden: true,
     alignSpawnCwd: true,
+  }
+}
+
+
+/** One `session/new` creation through the connection's current protocol. */
+export interface SessionOpenHost {
+  readonly def: AcpAgentDef
+  readonly scope: BridgeScope
+  readonly conn: () => ClientConnection | undefined
+  readonly initResult: InitializeResponse | undefined
+  readonly interopMcp?: InteropMcpBridgeSeam
+  readonly transcriptMax: number
+  readonly withStartupTimeout: <T>(request: Promise<T>, what: string) => Promise<T>
+  readonly mcpServersForSession: (interop?: InteropMcpLiveTarget) => McpServer[]
+  readonly onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean) => void
+  readonly registerLiveSession: (session: LiveSession) => void
+}
+
+export async function openAcpSession(
+  host: SessionOpenHost,
+  cwd: string | undefined,
+  extraRoots: readonly string[],
+  sessionMeta?: { dshSessionId?: string; delegatedChild?: boolean; hidden?: boolean; alignSpawnCwd?: boolean },
+): Promise<LiveSession> {
+  const conn = host.conn()
+  if (conn === undefined) throw new AcpError('agent_unreachable', 'acp: connection is not open')
+  const resolved = resolveSessionCwd(host.def, cwd, p => realpathSync(p), extraRoots)
+  const { target: interopTarget, issuedTokenHash } = await prepareRootInteropMcp(
+    host.def, host.scope, host.initResult, host.interopMcp, sessionMeta?.dshSessionId, sessionMeta?.delegatedChild,
+  )
+  try {
+    const result = await host.withStartupTimeout(
+      conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: host.mcpServersForSession(interopTarget) }),
+      'session/new',
+    )
+    // An empty `configOptions` answer is a non-answer — see `usableConfigOptions`.
+    if (host.onCatalog !== undefined && usableConfigOptions(result.configOptions)) {
+      host.onCatalog(host.def.id, result.configOptions)
+    }
+    const session = buildNewLiveSession({
+      agentId: host.def.id,
+      acpSessionId: result.sessionId,
+      cwd: resolved,
+      transcriptMax: host.transcriptMax,
+      modes: result.modes,
+      configOptions: result.configOptions,
+      dshSessionId: sessionMeta?.dshSessionId,
+      delegatedChild: sessionMeta?.delegatedChild,
+      hidden: sessionMeta?.hidden,
+      alignSpawnCwd: sessionMeta?.alignSpawnCwd,
+    })
+    host.registerLiveSession(session)
+    return session
+  } catch (error) {
+    if (issuedTokenHash !== undefined) host.interopMcp?.revokeTokenHash(issuedTokenHash)
+    throw error
   }
 }
 

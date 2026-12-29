@@ -312,7 +312,6 @@ export function createAcpV2SubagentAdapter(ctx: SubagentAdapterContext): Subagen
     child.lastActivityAt = now
     state.childToTool.set(recipient, messageId)
     const launch = state.launches.get(messageId)
-    const dispatches = factDispatchesOf(session, ACP_V2_ADAPTER_ID, true)!
     const dispatch = ensureDispatch(session, state, messageId, now, launch, child)
     dispatch.lastActivityAt = now
     dispatch.subagentType ??= launch?.type
