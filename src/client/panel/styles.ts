@@ -69,9 +69,21 @@ const STYLE = `
 .dwa-root button, .dwa-root input, .dwa-root select, .dwa-root textarea { font-family: inherit; }
 .dwa-root input, .dwa-root textarea { min-width: 0; }
 .dwa-tabs { display: flex; gap: 24px; flex-wrap: wrap; border-bottom: var(--ntr-line); margin-bottom: 24px; }
-.dwa-tabs > button { font: inherit; color: var(--ntr-muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 0 0 12px; min-height: 40px; white-space: nowrap; cursor: pointer; }
+.dwa-tabs > button { display: inline-flex; align-items: center; font: inherit; color: var(--ntr-muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 0 0 12px; min-height: 40px; white-space: nowrap; cursor: pointer; }
 .dwa-tabs > button:hover { color: var(--dsw-alias-label-primary, #111827); }
-.dwa-tabs > button[aria-pressed="true"] { color: var(--dsw-alias-label-primary, #111827); border-bottom-color: currentColor; font-weight: 550; }
+.dwa-tabs > button[aria-pressed="true"] { color: var(--dsw-alias-label-primary, #111827); border-bottom-color: currentColor; font-weight: 500; }
+.dwa-tabs-nav { position: relative; flex-wrap: nowrap; }
+.dwa-tabs-nav > .dwa-tabs-more-trigger { margin-left: auto; }
+.dwa-tabs-more-trigger { gap: 4px; flex: none; }
+.dwa-tabs-more-trigger > .dwa-log-dot { margin-left: 2px; }
+.dwa-tabs > button.dwa-tabs-more-trigger.is-active { color: var(--dsw-alias-label-primary, #111827); border-bottom-color: currentColor; font-weight: 500; }
+@media (hover: hover) {
+  .dwa-tabs > button.dwa-tabs-more-trigger:hover { color: var(--dsw-alias-label-primary, #111827); }
+}
+.dwa-tabs-more-chevron { display: inline-flex; align-items: center; justify-content: center; flex: none; transition: transform 120ms ease; }
+.dwa-tabs-more-chevron.is-open { transform: rotate(180deg); }
+.dwa-tabs-measure { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: inherit; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; white-space: nowrap; }
+.dwa-tabs-measure > .dwa-tab-item { display: inline-flex; align-items: center; flex: none; font: inherit; font-weight: 500; white-space: nowrap; }
 .dwa-detail-tabs { margin: 4px 0 20px; gap: 20px; }
 .dwa-detail-tabs > button { font-size: var(--ntr-font-sm); }
 /* The login readout's spinner: the right end of the tab row, on the labels'
@@ -954,6 +966,7 @@ const STYLE = `
      (with the card's own ground behind it) instead of scrolling out of view. */
   .dwa-tabs > .dwa-tab-status { position: sticky; right: 0; padding-left: 12px; background: var(--dsw-alias-bg-layer-1, #fff); }
   .dwa-tabs::-webkit-scrollbar { display: none; }
+  .dwa-tabs.dwa-tabs-nav { overflow: visible; }
   .dwa-health-status > span:last-child:not(:nth-child(2)) { padding-left: 0; border-left: 0; }
   .dwa-log-row { flex-wrap: wrap; }
   .dwa-mcp-host-row { flex-wrap: wrap; }

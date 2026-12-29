@@ -42,6 +42,8 @@ import { SharedMcpPreference } from './shared-mcp-preference.tsx'
 import { SubagentCard } from './panel/subagent-card.tsx'
 import { HeroBackdropSettings } from './panel/hero-backdrop-settings.tsx'
 import { TitlePrefixSettings } from './panel/title-prefix-settings.tsx'
+import { SettingsTabs } from './panel/settings-tabs.tsx'
+import type { SettingsTabItem } from './panel/settings-tabs.tsx'
 
 interface WithStore { acp: AcpStore; initialPage?: AcpSettingsPage; openSession?: (sessionId: string) => void }
 
@@ -125,6 +127,23 @@ export function AcpSettingsSection(props: WithStore) {
   const versionOpensUpdate = update !== undefined
     && update.status !== 'unsupported'
     && update.status !== 'not-installed'
+  const tabItems: SettingsTabItem[] = [
+    { id: 'agents', label: acp.label('智能体', 'Agents') },
+    ...(ui.sharedMcp !== undefined ? [{ id: 'mcp' as const, label: 'MCP' }] : []),
+    { id: 'skills', label: acp.label('技能', 'Skills') },
+    ...(ui.approvalDeadlines !== undefined ? [{ id: 'approvals' as const, label: acp.label('审批时限', 'Approval deadlines') }] : []),
+    ...(ui.idleRelease !== undefined ? [{ id: 'processes' as const, label: acp.label('进程管理', 'Processes') }] : []),
+    ...(ui.delegate !== undefined ? [{ id: 'subagents' as const, label: acp.label('子智能体', 'Subagents') }] : []),
+    ...(ui.advisor !== undefined ? [{ id: 'advisor' as const, label: acp.label('顾问', 'Advisor') }] : []),
+    ...((ui.assistant !== undefined || page === 'assistant') ? [{ id: 'assistant' as const, label: acp.label('NTR 助理', 'NTR Assistant') }] : []),
+    { id: 'sessions', label: acp.label('会话管理', 'Session management') },
+    { id: 'appearance', label: acp.label('对话外观', 'Appearance') },
+    { id: 'logs', label: acp.label('日志', 'Logs'), dot: ui.logUnread > 0 },
+  ]
+  const selectPage = (next: AcpSettingsPage): void => {
+    if (next === 'sessions') setSessionsEntered(true)
+    setPage(next)
+  }
 
   return (
     <div className="dwa-root">
@@ -188,22 +207,7 @@ export function AcpSettingsSection(props: WithStore) {
           <button type="button" className="dwa-btn" onClick={() => setPage('diagnostics')}>{acp.label('查看诊断', 'View diagnostics')}</button>
         </div>
       )}
-      <nav className="dwa-tabs" aria-label={acp.label('NTR 设置分类', 'NTR settings categories')}>
-        <button type="button" aria-pressed={page === 'agents'} onClick={() => setPage('agents')}>{acp.label('智能体', 'Agents')}</button>
-        {ui.sharedMcp !== undefined && <button type="button" aria-pressed={page === 'mcp'} onClick={() => setPage('mcp')}>MCP</button>}
-        <button type="button" aria-pressed={page === 'skills'} onClick={() => setPage('skills')}>{acp.label('技能', 'Skills')}</button>
-        {ui.approvalDeadlines !== undefined && <button type="button" aria-pressed={page === 'approvals'} onClick={() => setPage('approvals')}>{acp.label('审批时限', 'Approval deadlines')}</button>}
-        {ui.idleRelease !== undefined && <button type="button" aria-pressed={page === 'processes'} onClick={() => setPage('processes')}>{acp.label('进程管理', 'Processes')}</button>}
-        {ui.delegate !== undefined && <button type="button" aria-pressed={page === 'subagents'} onClick={() => setPage('subagents')}>{acp.label('子智能体', 'Subagents')}</button>}
-        {ui.advisor !== undefined && <button type="button" aria-pressed={page === 'advisor'} onClick={() => setPage('advisor')}>{acp.label('顾问', 'Advisor')}</button>}
-        {(ui.assistant !== undefined || page === 'assistant') && <button type="button" aria-pressed={page === 'assistant'} onClick={() => setPage('assistant')}>{acp.label('NTR 助理', 'NTR Assistant')}</button>}
-        <button type="button" aria-pressed={page === 'sessions'} onClick={() => { setSessionsEntered(true); setPage('sessions') }}>{acp.label('会话管理', 'Session management')}</button>
-        <button type="button" aria-pressed={page === 'appearance'} onClick={() => setPage('appearance')}>{acp.label('对话外观', 'Appearance')}</button>
-        <button type="button" aria-pressed={page === 'logs'} onClick={() => setPage('logs')}>
-          {acp.label('日志', 'Logs')}
-          {ui.logUnread > 0 && <span className="dwa-log-dot" aria-hidden="true" />}
-        </button>
-      </nav>
+      <SettingsTabs acp={acp} items={tabItems} activePage={page} onSelect={selectPage} />
       {page === 'diagnostics' && (
         <section className="dwa-section">
           <h3 className="dwa-section-title">{acp.label('连接诊断', 'Connection diagnostics')}</h3>

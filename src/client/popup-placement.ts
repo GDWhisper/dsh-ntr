@@ -41,12 +41,17 @@ export interface PopupViewport {
  */
 export type PopupAlign = 'start' | 'end'
 
+/** Vertical side preference relative to the trigger (`above` is the default). */
+export type PopupSide = 'above' | 'below'
+
 /** Options of {@link placePopup}. */
 export interface PopupPlacementOptions {
   /** Distance between trigger and popup, in px. */
   gap?: number
   /** Edge the popup follows; `end` (the default) is right-to-right. */
   align?: PopupAlign
+  /** Vertical side to prefer before flipping; `above` matches composer pickers. */
+  side?: PopupSide
 }
 
 /**
@@ -76,7 +81,10 @@ export function placePopup(
     Math.max(vx + gap, vx + viewport.width - menu.width - gap),
   )
   const above = trigger.top - menu.height - gap
-  let y = above >= vy + gap ? above : trigger.bottom + gap
+  const below = trigger.bottom + gap
+  let y = options.side === 'below'
+    ? (below + menu.height <= vy + viewport.height - gap ? below : (above >= vy + gap ? above : below))
+    : (above >= vy + gap ? above : below)
   if (y + menu.height > vy + viewport.height - gap) {
     y = Math.max(vy + gap, vy + viewport.height - menu.height - gap)
   }

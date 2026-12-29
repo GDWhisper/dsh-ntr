@@ -26,6 +26,7 @@ import {
   useAnchoredPopup,
 } from './native-select.tsx'
 import { placePopup } from './popup-placement.ts'
+import type { PopupSide } from './popup-placement.ts'
 
 /** Row count above which a single-pane picker grows its search box. */
 export const MENU_SEARCH_THRESHOLD = 30
@@ -74,6 +75,8 @@ export interface AcpMenuProps {
   model?: AcpMenuModel
   /** The control that opened the popup; the card docks to it. */
   anchor?: HTMLElement | null
+  /** Vertical placement preference relative to `anchor`; defaults to `above`. */
+  side?: PopupSide
   /** Force the search box on regardless of row count. */
   searchable?: boolean
   /** Root cell click: the caller switches the pane. */
@@ -141,7 +144,7 @@ export function AcpMenu(props: AcpMenuProps): ReactNode {
   // The cell Escape / Shift+Tab left when it backed out of a drilled pane, so
   // the root focus pass can hand the keyboard back to it.
   const backTo = useRef<AcpMenuKind | null>(null)
-  const { menuRef, position } = useAnchoredPopup(true, props.anchor ?? undefined)
+  const { menuRef, position } = useAnchoredPopup(true, props.anchor ?? undefined, 'end', props.side)
   useEffect(() => {
     openMenus += 1
     return () => { openMenus -= 1 }

@@ -24,6 +24,9 @@ export function stubPopupGeometry(): void {
     width, height, top, left: 0, right: width, bottom: top + height, x: 0, y: top, toJSON: () => ({}),
   }) as DOMRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('dwa-tabs-nav') || this.hasAttribute('data-tab-measure') || this.hasAttribute('data-tab-measure-more')) {
+      return box(0, 0, 0)
+    }
     return this.classList.contains('ntr-nselect-menu') ? box(240, 320, 200) : box(120, 28, 300)
   })
 }

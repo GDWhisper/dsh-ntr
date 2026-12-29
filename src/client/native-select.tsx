@@ -34,7 +34,7 @@ import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { placePopup } from './popup-placement.ts'
-import type { PopupAlign } from './popup-placement.ts'
+import type { PopupAlign, PopupSide } from './popup-placement.ts'
 
 type IconComponent = ComponentType<{ className?: string; size?: number }> | undefined
 
@@ -158,6 +158,7 @@ export function useAnchoredPopup(
   open: boolean,
   anchor: HTMLElement | undefined,
   align: PopupAlign = 'end',
+  side: PopupSide = 'above',
 ): AnchoredPopup {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [position, setPosition] = useState<{ left: number; top: number }>()
@@ -171,11 +172,11 @@ export function useAnchoredPopup(
     const next = placePopup(trigger, { width: rect.width, height: rect.height }, {
       width: window.innerWidth,
       height: window.innerHeight,
-    }, { align })
+    }, { align, side })
     setPosition(current => current !== undefined && current.left === next.x && current.top === next.y
       ? current
       : { left: next.x, top: next.y })
-  }, [align, anchor])
+  }, [align, anchor, side])
 
   useLayoutEffect(() => {
     if (!open) {
