@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgyUsageCard, usageBucketTone, usageBucketValue } from '../src/client/agy-usage-card.tsx'
+import {
+  AgyUsageCard,
+  usageBucketName,
+  usageBucketTone,
+  usageBucketValue,
+  usageGroupDesc,
+  usageGroupName,
+} from '../src/client/agy-usage-card.tsx'
 import type { AcpStore } from '../src/client/store.ts'
 import type { AgentUsageResult } from '../src/protocol.ts'
 
@@ -46,7 +53,9 @@ describe('AgyUsageCard', () => {
 
   it('renders quota buckets, reset times and the explicit refresh gesture', () => {
     const { loadAgentUsage } = mount({ agentUsage: { agy: result }, loadingAgentUsage: {} })
-    expect(screen.getByText('Gemini Models')).toBeTruthy()
+    expect(screen.getByText('Gemini 模型')).toBeTruthy()
+    expect(screen.getByText('每周额度剩余')).toBeTruthy()
+    expect(screen.getByText('5 小时额度剩余')).toBeTruthy()
     expect(screen.getByText('97%')).toBeTruthy()
     expect(screen.getByText('5%')).toBeTruthy()
     expect(screen.getAllByText(/重置于/)).toHaveLength(2)
@@ -89,7 +98,38 @@ describe('AgyUsageCard', () => {
     const anchor = document.createElement('button')
     document.body.appendChild(anchor)
     render(<AgyUsageCard acp={fakeStore({ agentUsage: { 'qoder-cn-acp': qoder }, loadingAgentUsage: {} }, vi.fn(async () => {}))} agentId="qoder-cn-acp" agentTitle="Qoder CN (ACP v2)" anchor={anchor} onClose={vi.fn()} />)
-    expect(screen.getByText('This session')).toBeTruthy()
+    expect(screen.getByText('当前会话')).toBeTruthy()
+    expect(screen.getByText('积分')).toBeTruthy()
     expect(screen.getByText('已用 0')).toBeTruthy()
+  })
+
+  it('localizes known Qoder and Antigravity quota labels in zh and keeps en / unknown verbatim', () => {
+    const en = (_zh: string, enText: string) => enText
+
+    expect(usageGroupName('Plan quota', label)).toBe('套餐额度')
+    expect(usageGroupName('Add-on quota', label)).toBe('加量包额度')
+    expect(usageGroupName('Organization package', label)).toBe('组织资源包')
+    expect(usageGroupName('This session', label)).toBe('当前会话')
+    expect(usageGroupName('Gemini Models', label)).toBe('Gemini 模型')
+    expect(usageGroupName('Credits', label)).toBe('积分')
+    expect(usageGroupName('Plan quota', en)).toBe('Plan quota')
+    expect(usageGroupName('Custom Pool', label)).toBe('Custom Pool')
+    expect(usageGroupName('__proto__', label)).toBe('__proto__')
+
+    expect(usageGroupDesc('Exhausted', label)).toBe('已耗尽')
+    expect(usageGroupDesc('Shared quota', label)).toBe('共享额度')
+    expect(usageGroupDesc('Models within this group: Gemini Helium, Gemini Hydrogen', label)).toBe('本组模型：Gemini Helium, Gemini Hydrogen')
+    expect(usageGroupDesc('Models within this group: Gemini Helium, Gemini Hydrogen', en)).toBe('Models within this group: Gemini Helium, Gemini Hydrogen')
+    expect(usageGroupDesc('Other note', label)).toBe('Other note')
+
+    expect(usageBucketName('Weekly Limit Remaining', label)).toBe('每周额度剩余')
+    expect(usageBucketName('Five Hour Limit Remaining', label)).toBe('5 小时额度剩余')
+    expect(usageBucketName('AI Credits', label)).toBe('AI 积分')
+    expect(usageBucketName('credits', label)).toBe('积分')
+    expect(usageBucketName('1,842 / 2,000 credits', label)).toBe('1,842 / 2,000 积分')
+    expect(usageBucketName('1,842 / 2,000 credits', en)).toBe('1,842 / 2,000 credits')
+    expect(usageBucketName('12.5 credits', label)).toBe('12.5 积分')
+    expect(usageBucketName('Bonus credits', label)).toBe('Bonus credits')
+    expect(usageBucketName('quota', label)).toBe('额度')
   })
 })

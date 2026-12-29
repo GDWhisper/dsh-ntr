@@ -1,4 +1,4 @@
-/** Official agy account-quota card opened from the locked composer tag. */
+/** Official agy / ACP v2 account-quota card opened from the locked composer tag. */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -42,6 +42,61 @@ function ensureStyle(): void {
 .ntr-acp-usage-refresh:disabled { opacity: 0.45; cursor: default; }
 `
   document.head.appendChild(style)
+}
+
+type Phrase = { zh: string; en: string }
+
+const GROUP_NAME_LABELS: Record<string, Phrase> = {
+  'Plan quota': { zh: '套餐额度', en: 'Plan quota' },
+  'Add-on quota': { zh: '加量包额度', en: 'Add-on quota' },
+  'Organization package': { zh: '组织资源包', en: 'Organization package' },
+  'This session': { zh: '当前会话', en: 'This session' },
+  'Gemini Models': { zh: 'Gemini 模型', en: 'Gemini Models' },
+  Credits: { zh: '积分', en: 'Credits' },
+}
+
+const GROUP_DESC_LABELS: Record<string, Phrase> = {
+  Exhausted: { zh: '已耗尽', en: 'Exhausted' },
+  'Shared quota': { zh: '共享额度', en: 'Shared quota' },
+}
+
+const BUCKET_NAME_LABELS: Record<string, Phrase> = {
+  'Weekly Limit Remaining': { zh: '每周额度剩余', en: 'Weekly Limit Remaining' },
+  'Five Hour Limit Remaining': { zh: '5 小时额度剩余', en: 'Five Hour Limit Remaining' },
+  'AI Credits': { zh: 'AI 积分', en: 'AI Credits' },
+  credits: { zh: '积分', en: 'credits' },
+  quota: { zh: '额度', en: 'quota' },
+}
+
+const MODELS_IN_GROUP_RE = /^Models within this group:\s*(.+)$/
+const CREDITS_AMOUNT_RE = /^(\d[\d,.\u00a0\u202f]*(?:\s*\/\s*\d[\d,.\u00a0\u202f]*)?)\s+credits$/
+
+function ownPhrase(table: Record<string, Phrase>, key: string): Phrase | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
+/** Display-time localization for known Qoder / Antigravity quota group titles. */
+export function usageGroupName(raw: string, label: (zh: string, en: string) => string): string {
+  const phrase = ownPhrase(GROUP_NAME_LABELS, raw)
+  return phrase === undefined ? raw : label(phrase.zh, phrase.en)
+}
+
+/** Display-time localization for known Qoder / Antigravity quota group notes. */
+export function usageGroupDesc(raw: string, label: (zh: string, en: string) => string): string {
+  const phrase = ownPhrase(GROUP_DESC_LABELS, raw)
+  if (phrase !== undefined) return label(phrase.zh, phrase.en)
+  const models = MODELS_IN_GROUP_RE.exec(raw)
+  if (models !== null) return label(`本组模型：${models[1]}`, raw)
+  return raw
+}
+
+/** Display-time localization for known Qoder / Antigravity quota bucket labels. */
+export function usageBucketName(raw: string, label: (zh: string, en: string) => string): string {
+  const phrase = ownPhrase(BUCKET_NAME_LABELS, raw)
+  if (phrase !== undefined) return label(phrase.zh, phrase.en)
+  const credits = CREDITS_AMOUNT_RE.exec(raw)
+  if (credits !== null) return label(`${credits[1]} 积分`, raw)
+  return raw
 }
 
 export function usageBucketTone(bucket: AgentUsageBucket): '' | 'is-warn' | 'is-danger' {
@@ -165,14 +220,14 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
         )}
         {result !== undefined && result.groups.length > 0 && result.groups.map((group, gIndex) => (
           <div className="ntr-acp-usage-group" key={`${group.name}-${String(gIndex)}`}>
-            <div className="ntr-acp-usage-group-name">{group.name}</div>
-            {group.description !== undefined && <div className="ntr-acp-usage-group-desc">{group.description}</div>}
+            <div className="ntr-acp-usage-group-name">{usageGroupName(group.name, acp.label)}</div>
+            {group.description !== undefined && <div className="ntr-acp-usage-group-desc">{usageGroupDesc(group.description, acp.label)}</div>}
             {group.buckets.map(bucket => {
               const reset = usageResetText(bucket.resetTime, acp.label)
               return (
                 <div className={`ntr-acp-usage-bucket ${usageBucketTone(bucket)}`} key={bucket.id}>
                   <div className="ntr-acp-usage-row">
-                    <span className="ntr-acp-usage-name">{bucket.name}</span>
+                    <span className="ntr-acp-usage-name">{usageBucketName(bucket.name, acp.label)}</span>
                     <span className="ntr-acp-usage-value">{usageBucketValue(bucket, acp.label)}</span>
                   </div>
                   {bucket.remainingFraction !== undefined && bucket.disabled !== true && (
