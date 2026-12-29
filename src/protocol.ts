@@ -132,7 +132,6 @@ export type {
   AgentIdPayload,
   AgentInstallPlan,
   AgentInstallResult,
-  AgentInstallStepPlan,
   AgentSaveMode,
   AgentSavePayload,
   AgentSaveResult,

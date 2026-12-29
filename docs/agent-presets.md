@@ -13,6 +13,14 @@ checkable: the command it shows is the one below, for the platform that has it.
   response checked (a `200` that is an HTML page is not an installer — Cursor's
   `install.ps1` is exactly that trap). A vendor that documents only one platform
   (goose) shows `—` on the other; we never substitute a command.
+- **多步** rows run several verified commands in order — currently only pi,
+  whose own CLI ships no ACP endpoint: the agent body first, then its `pi-acp`
+  adapter. Each step is one of the two kinds above; if any step has no command
+  for the platform, the whole row shows `—`. pi's body step is the exact npm
+  line from pi's official quickstart (`npm install -g --ignore-scripts
+  @earendil-works/pi-coding-agent`, where the docs also state a normal npm
+  install needs no dependency lifecycle scripts); the adapter is `pi-acp` from
+  the npm registry (repository `svkozak/pi-acp`, bin `pi-acp`).
 - **—** means no verified command exists. The preset still works if the CLI is
   already installed; it just has no install button.
 
@@ -21,7 +29,7 @@ which compares every cell (including both platforms) against the resolver.
 
 | Agent | id | 官网 | 安装（macOS / Linux） | 安装（Windows） | 依据 |
 |---|---|---|---|---|---|
-| Pi Coding Agent | `pi` | https://pi.dev | — | — | `pi-acp` 只是适配器，需先有 `pi` 本体 |
+| Pi Coding Agent | `pi` | https://pi.dev | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`<br>`npm install -g pi-acp` | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`<br>`npm install -g pi-acp` | 官网 quickstart 的 npm 安装行 + ACP 适配器 `pi-acp`（`pi` 本体不自带 ACP） |
 | Oh My Pi | `omp` | https://github.com/can1357/oh-my-pi | `npm install -g @oh-my-pi/cli` | `npm install -g @oh-my-pi/cli` | npm 包 `bin` = `omp` |
 | CodeBuddy Code | `codebuddy` | https://copilot.tencent.com/ | `npm install -g @tencent-ai/codebuddy-code` | `npm install -g @tencent-ai/codebuddy-code` | Registry `codebuddy-code`（npx） |
 | Claude Code | `claude` | https://github.com/agentclientprotocol/claude-agent-acp | — | — | Registry `claude-acp`（npx），无需安装 |

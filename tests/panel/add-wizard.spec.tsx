@@ -107,6 +107,32 @@ describe('add agent wizard', () => {
     expect(payloads(fixture, 'agent/auth-methods')).toEqual([])
   })
 
+  it('shows every command of a multi-step install and confirms the whole plan as one string', async () => {
+    const PI_BODY = 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent'
+    const PI_ADAPTER = 'npm install -g pi-acp'
+    const PI_INSTALL = `${PI_BODY}\n${PI_ADAPTER}`
+    const fixture = await mountPanel({
+      agents: [],
+      detectedOverrides: {
+        pi: {
+          detected: false,
+          install: {
+            kind: 'steps',
+            command: PI_INSTALL,
+          },
+        },
+      },
+    })
+    await openAdd()
+    await pick(/Pi Coding Agent/)
+    expect(screen.getByText('按顺序运行下面的命令')).toBeDefined()
+    expect(screen.getByText('将在你的电脑上依次运行这些命令：')).toBeDefined()
+    const pre = screen.getAllByText((_, element) => element?.tagName === 'PRE' && element.textContent === PI_INSTALL)
+    expect(pre.length).toBeGreaterThan(0)
+    await click(byRole('button', '安装并添加'))
+    await waitFor(() => expect(payloads(fixture, 'agent/install')).toEqual([{ agentId: 'pi', command: PI_INSTALL }]))
+  })
+
   it('freezes the fields and the way back while the chain runs', async () => {
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })

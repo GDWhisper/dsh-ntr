@@ -609,13 +609,18 @@ export function AddWizard({ acp, available, onDone }: AddWizardProps) {
               {status === 'missing' && !chainPassed && (
                 <>
                   <ul className="dwa-wiz-facts">
-                    <li>{view.live.install?.kind === 'npm'
-                      ? acp.label('通过 npm 全局安装这个智能体的命令行程序', 'Installs this agent’s command-line program globally through npm')
-                      : acp.label('运行厂商的官方安装脚本，下载并安装它的命令行程序', 'Runs the vendor’s official install script to download and install its command-line program')}</li>
+                    <li>{view.live.install?.kind === 'steps'
+                      ? acp.label('按顺序运行下面的命令', 'Runs the commands below in order')
+                      : view.live.install?.kind === 'npm'
+                        ? acp.label('通过 npm 全局安装这个智能体的命令行程序', 'Installs this agent’s command-line program globally through npm')
+                        : acp.label('运行厂商的官方安装脚本，下载并安装它的命令行程序', 'Runs the vendor’s official install script to download and install its command-line program')}</li>
                     <li>{acp.label('需要联网，可能要一两分钟', 'Needs network access; may take a minute or two')}</li>
                     <li>{acp.label('只在这台电脑上安装程序，不会改动 DSH 的其它设置', 'Installs a program on this machine only; no other DSH setting changes')}</li>
                   </ul>
-                  <div className="dwa-hint">{acp.label('将在你的电脑上运行这条命令：', 'This command will run on your machine:')}</div>
+                  <div className="dwa-hint">{acp.label(
+                    view.live.install?.kind === 'steps' ? '将在你的电脑上依次运行这些命令：' : '将在你的电脑上运行这条命令：',
+                    view.live.install?.kind === 'steps' ? 'These commands will run on your machine:' : 'This command will run on your machine:',
+                  )}</div>
                   <CommandBlock acp={acp} command={installCommand} copied={copied} onCopy={() => { void copy(installCommand) }} />
                 </>
               )}

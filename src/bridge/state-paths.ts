@@ -250,15 +250,24 @@ export function ensureDefaultWorkspace(home: string = homedir()): string {
  * one. Every recipe is shown to the user verbatim before it runs; nothing here
  * executes silently.
  */
-export type AgentInstallRecipe =
+export type AgentInstallStep =
   /** `npm install -g <package>`; the package exposes the preset's executable. */
-  | { kind: 'npm'; package: string }
+  | { kind: 'npm'; package: string; ignoreScripts?: boolean }
   /**
    * The vendor's own installer script. `windows` is optional because a few
    * vendors only document a POSIX one (goose: bash or MSYS2); on a platform
    * with no command there is no button, never a substitute.
    */
   | { kind: 'script'; posix: string; windows?: string }
+
+export type AgentInstallRecipe =
+  | AgentInstallStep
+  /**
+   * Several commands run in order — for an agent whose own CLI ships no ACP
+   * endpoint (pi): first the agent body, then its ACP adapter. If any step has
+   * no command for the platform, the whole recipe offers nothing.
+   */
+  | { kind: 'steps'; steps: readonly AgentInstallStep[] }
 
 export interface AgentPreset {
   id: string
@@ -302,9 +311,22 @@ export const AGENT_PRESETS: AgentPreset[] = [
     name: 'Pi Coding Agent',
     homepage: 'https://pi.dev',
     description: 'Automata / Pi Coding Agent with native ACP bridge support',
-    executables: ['pi-acp', 'pi'],
+    // pi itself speaks no ACP: the preset runs the `pi-acp` adapter, so the
+    // adapter (not the bare `pi` CLI) is what "detected" has to mean.
+    executables: ['pi-acp'],
     defaultCommand: 'pi-acp',
     defaultArgs: [],
+    install: {
+      kind: 'steps',
+      steps: [
+        // pi's official quickstart npm install line (--ignore-scripts is the
+        // vendor's own documented flag), then the ACP adapter. Both land in
+        // the npm global bin already on PATH, so the running host sees them
+        // without a restart.
+        { kind: 'npm', package: '@earendil-works/pi-coding-agent', ignoreScripts: true },
+        { kind: 'npm', package: 'pi-acp' },
+      ],
+    },
   },
   {
     id: 'omp',

@@ -5,7 +5,7 @@ import { accessSync, constants, existsSync, realpathSync } from 'node:fs'
 
 import { AcpError, quoteCommandToken } from '../impl.ts'
 import type { AcpAgentDef, AgentInstallPlan, DetectedAgentInfo } from '../protocol.ts'
-import { AGENT_PRESETS, type AgentInstallRecipe, type AgentPreset } from './state-paths.ts'
+import { AGENT_PRESETS, type AgentInstallRecipe, type AgentInstallStep, type AgentPreset } from './state-paths.ts'
 
 function executableLaunchPath(candidate: string): string {
   if (process.platform === 'win32') return realpathSync(candidate)
@@ -339,11 +339,18 @@ export function waitForChildExit(child: ChildProcess, budgetMs: number): Promise
  * which is exactly why `validateAgentDef` restricts `npmPackage` to a
  * charset with no shell metacharacters.
  */
-export function npmInstallGlobal(pkg: string, onLog: (line: string) => void = () => {}): Promise<void> {
+/** argv for one global npm install; exported so tests pin the flag wiring. */
+export function npmInstallArgs(pkg: string, ignoreScripts = false): string[] {
+  return ['install', '-g', '--no-fund', '--no-audit', ...(ignoreScripts ? ['--ignore-scripts'] : []), pkg]
+}
+
+export function npmInstallGlobal(pkg: string, onLog: (line: string) => void = () => {}, ignoreScripts = false): Promise<void> {
   return new Promise((resolveInstall, rejectInstall) => {
     let settled = false
-    onLog(`[dsh-ntr] "${pkg}" not found on PATH — running: npm install -g ${pkg}`)
-    const child = spawn('npm', ['install', '-g', '--no-fund', '--no-audit', pkg], {
+    const flags = ignoreScripts ? ' --ignore-scripts' : ''
+    const commandLine = `npm install -g${flags} ${pkg}`
+    onLog(`[dsh-ntr] "${pkg}" not found on PATH — running: ${commandLine}`)
+    const child = spawn('npm', npmInstallArgs(pkg, ignoreScripts), {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
       // Never flash a console window in the desktop host, and own the process
@@ -366,20 +373,20 @@ export function npmInstallGlobal(pkg: string, onLog: (line: string) => void = ()
     child.stderr?.on('data', collect)
     const timer = setTimeout(() => {
       killInstaller(child)
-      settle(new AcpError('agent_unreachable', `acp: npm install -g ${pkg} timed out after ${NPM_INSTALL_TIMEOUT_MS}ms; output: ${output.slice(-5).join(' | ')}`))
+      settle(new AcpError('agent_unreachable', `acp: ${commandLine} timed out after ${NPM_INSTALL_TIMEOUT_MS}ms; output: ${output.slice(-5).join(' | ')}`))
     }, NPM_INSTALL_TIMEOUT_MS)
     timer.unref?.()
     child.on('error', error => {
-      settle(new AcpError('agent_unreachable', `acp: npm install -g ${pkg} failed to run: ${error.message}`))
+      settle(new AcpError('agent_unreachable', `acp: ${commandLine} failed to run: ${error.message}`))
     })
     child.on('exit', (code, signal) => {
       if (code === 0) {
-        onLog(`[dsh-ntr] npm install -g ${pkg} finished`)
+        onLog(`[dsh-ntr] ${commandLine} finished`)
         settle(undefined)
         return
       }
       for (const line of output.slice(-5)) onLog(line)
-      settle(new AcpError('agent_unreachable', `acp: npm install -g ${pkg} exited code=${String(code)} signal=${String(signal)}; output: ${output.slice(-5).join(' | ')}`))
+      settle(new AcpError('agent_unreachable', `acp: ${commandLine} exited code=${String(code)} signal=${String(signal)}; output: ${output.slice(-5).join(' | ')}`))
     })
 
     function settle(error: AcpError | undefined): void {
@@ -431,9 +438,39 @@ export async function ensureAgentExecutable(
 /** Budget for one vendor install script (it downloads a release archive). */
 const SCRIPT_INSTALL_TIMEOUT_MS = 300_000
 
-export interface ResolvedInstallPlan extends AgentInstallPlan {
+export interface ResolvedInstallStep {
+  kind: 'npm' | 'script'
+  command: string
   /** The npm package to hand to `npmInstallGlobal`; absent for scripts. */
   package?: string
+  ignoreScripts?: boolean
+}
+
+export interface ResolvedInstallPlan {
+  kind: AgentInstallPlan['kind']
+  /** Display/confirmation text: the command, or every step's command joined by '\n'. */
+  command: string
+  steps: ResolvedInstallStep[]
+}
+
+function resolveInstallStep(
+  step: AgentInstallStep,
+  platform: NodeJS.Platform,
+): ResolvedInstallStep | undefined {
+  if (step.kind === 'npm') {
+    const flags = step.ignoreScripts === true ? ' --ignore-scripts' : ''
+    return {
+      kind: 'npm',
+      command: `npm install -g${flags} ${step.package}`,
+      package: step.package,
+      ...(step.ignoreScripts === true ? { ignoreScripts: true } : {}),
+    }
+  }
+  // A vendor that documents only one platform (goose) offers no button on the
+  // other; inventing a command there would install nothing we verified.
+  const command = platform === 'win32' ? step.windows : step.posix
+  if (command === undefined || command.trim() === '') return undefined
+  return { kind: 'script', command }
 }
 
 /**
@@ -448,14 +485,20 @@ export function resolveInstallPlan(
   platform: NodeJS.Platform = process.platform,
 ): ResolvedInstallPlan | undefined {
   if (recipe === undefined) return undefined
-  if (recipe.kind === 'npm') {
-    return { kind: 'npm', command: `npm install -g ${recipe.package}`, package: recipe.package }
+  if (recipe.kind === 'steps') {
+    const steps: ResolvedInstallStep[] = []
+    for (const raw of recipe.steps) {
+      const step = resolveInstallStep(raw, platform)
+      if (step === undefined) return undefined
+      steps.push(step)
+    }
+    if (steps.length === 0) return undefined
+    if (steps.length === 1) return { kind: steps[0]!.kind, command: steps[0]!.command, steps }
+    return { kind: 'steps', command: steps.map(step => step.command).join('\n'), steps }
   }
-  // A vendor that documents only one platform (goose) offers no button on the
-  // other; inventing a command there would install nothing we verified.
-  const command = platform === 'win32' ? recipe.windows : recipe.posix
-  if (command === undefined || command.trim() === '') return undefined
-  return { kind: 'script', command }
+  const step = resolveInstallStep(recipe, platform)
+  if (step === undefined) return undefined
+  return { kind: step.kind, command: step.command, steps: [step] }
 }
 
 /** The preset row behind an agent id (a custom agent has none). */
@@ -475,44 +518,37 @@ export function installPlanForAgent(
 ): ResolvedInstallPlan | undefined {
   const explicit = def?.npmPackage?.trim()
   if (explicit !== undefined && explicit !== '') {
-    return { kind: 'npm', command: `npm install -g ${explicit}`, package: explicit }
+    return resolveInstallPlan({ kind: 'npm', package: explicit }, platform)
   }
   return resolveInstallPlan(presetOf(agentId)?.install, platform)
 }
 
-/**
- * Run one install plan.
- *
- * `npm` reuses {@link npmInstallGlobal} — the same bounded, logged global
- * install the first-spawn fallback already uses — while a vendor script runs
- * through the platform shell. Both stream output into `onLog`, and both are
- * invoked ONLY after the user confirmed `plan.command` verbatim (nothing here
- * executes silently).
- */
-export function runAgentInstall(
-  plan: ResolvedInstallPlan,
-  onLog: (line: string) => void = () => {},
-  timeoutMs: number = SCRIPT_INSTALL_TIMEOUT_MS,
+/** Runs one resolved step; injectable so multi-step ordering is testable. */
+export type InstallStepRunner = (
+  step: ResolvedInstallStep,
+  onLog: (line: string) => void,
+  timeoutMs: number,
+) => Promise<void>
+
+/** Run one vendor install script through the platform shell. */
+function runInstallScript(
+  command: string,
+  onLog: (line: string) => void,
+  timeoutMs: number,
 ): Promise<void> {
-  if (plan.kind === 'npm') {
-    if (plan.package === undefined) {
-      return Promise.reject(new AcpError('bad_payload', 'acp: npm install plan without a package'))
-    }
-    return npmInstallGlobal(plan.package, onLog)
-  }
   return new Promise<void>((resolveInstall, rejectInstall) => {
     let settled = false
     const output: string[] = []
-    onLog(`[dsh-ntr] running: ${plan.command}`)
+    onLog(`[dsh-ntr] running: ${command}`)
     // The recipe is ours, never user input: no interpolation happens here, and
     // the whole line is one shell program string on purpose (the vendors ship
     // `curl … | sh` / `irm … | iex`).
     const child = process.platform === 'win32'
-      ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', plan.command], {
+      ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       })
-      : spawn('/bin/sh', ['-c', plan.command], { stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      : spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     const collect = (chunk: unknown) => {
       for (const raw of String(chunk).split('\n')) {
         const line = raw.trim()
@@ -553,8 +589,55 @@ export function runAgentInstall(
   })
 }
 
+function runInstallStep(
+  step: ResolvedInstallStep,
+  onLog: (line: string) => void,
+  timeoutMs: number,
+): Promise<void> {
+  if (step.kind === 'npm') {
+    if (step.package === undefined) {
+      return Promise.reject(new AcpError('bad_payload', 'acp: npm install plan without a package'))
+    }
+    return npmInstallGlobal(step.package, onLog, step.ignoreScripts === true)
+  }
+  return runInstallScript(step.command, onLog, timeoutMs)
+}
+
+/**
+ * Run one install plan.
+ *
+ * `npm` reuses {@link npmInstallGlobal} — the same bounded, logged global
+ * install the first-spawn fallback already uses — while a vendor script runs
+ * through the platform shell. Multi-step plans run their steps in order and
+ * stop at the first failure. Every command streams output into `onLog`, and
+ * all of them are invoked ONLY after the user confirmed `plan.command`
+ * verbatim (nothing here executes silently).
+ */
+export async function runInstallSteps(
+  steps: readonly ResolvedInstallStep[],
+  runStep: InstallStepRunner,
+  onLog: (line: string) => void,
+  timeoutMs: number,
+): Promise<void> {
+  for (const [index, step] of steps.entries()) {
+    if (steps.length > 1) {
+      onLog(`[dsh-ntr] install step ${String(index + 1)}/${String(steps.length)}: ${step.command}`)
+    }
+    await runStep(step, onLog, timeoutMs)
+  }
+}
+
+export async function runAgentInstall(
+  plan: ResolvedInstallPlan,
+  onLog: (line: string) => void = () => {},
+  timeoutMs: number = SCRIPT_INSTALL_TIMEOUT_MS,
+  runStep: InstallStepRunner = runInstallStep,
+): Promise<void> {
+  await runInstallSteps(plan.steps, runStep, onLog, timeoutMs)
+}
+
 export function detectHostAgents(configuredDefs: readonly AcpAgentDef[]): DetectedAgentInfo[] {
-  /** The wire carries only the decided command; the package stays host-side. */
+  /** The wire carries only the decided command line; packages stay host-side. */
   function installFieldFor(plan: ResolvedInstallPlan | undefined): { install?: AgentInstallPlan } {
     return plan === undefined ? {} : { install: { kind: plan.kind, command: plan.command } }
   }

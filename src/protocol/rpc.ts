@@ -71,10 +71,13 @@ export interface DetectedAgentInfo {
 /**
  * One install a host is willing to run: the npm package or the vendor script,
  * plus the EXACT command line that will execute. `command` is what the settings
- * row shows before anything runs (nothing executes silently).
+ * row shows before anything runs (nothing executes silently). `kind: 'steps'`
+ * runs several commands in order (e.g. the agent body plus its ACP adapter);
+ * `command` then joins their command lines with `\n` so the whole plan can be
+ * shown and confirmed as one string.
  */
 export interface AgentInstallPlan {
-  kind: 'npm' | 'script'
+  kind: 'npm' | 'script' | 'steps'
   command: string
 }
 
