@@ -6,6 +6,7 @@
 import { useState } from 'react'
 import type { AcpStore, PendingPermission, UiState } from '../store.ts'
 import type { Translate } from '../acp-view.tsx'
+import { useAskForm } from '../ask-drafts.ts'
 import { ElicitationAskCard } from '../elicitation-dock.tsx'
 import { useDeadlineClock } from '../pending-dock.tsx'
 import { permissionOptionLabel } from '../agent-label-text.ts'
@@ -323,8 +324,11 @@ export function PermissionMirrorCard(props: { acp: AcpStore; ui: UiState }) {
 function MirrorQuestionForm(props: { acp: AcpStore; permission: PendingPermission }) {
   const { acp, permission } = props
   const questions = permission.questions ?? []
-  const [drafts, setDrafts] = useState<QuestionDrafts>({})
-  const [step, setStep] = useState(0)
+  const { draft: drafts, step, setDraft: setDrafts, setStep } = useAskForm<QuestionDrafts>(
+    acp,
+    permission.requestId,
+    () => ({}),
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const paged = questions.length > 1
@@ -344,8 +348,7 @@ function MirrorQuestionForm(props: { acp: AcpStore; permission: PendingPermissio
   }
   const choose = (index: number, label: string, multi: boolean): void => {
     if (busy) return
-    const updated = { ...drafts, [index]: pickDraftLabel(draftOf(drafts, index), label, multi) }
-    setDrafts(updated)
+    const updated = setDrafts(previous => ({ ...previous, [index]: pickDraftLabel(draftOf(previous, index), label, multi) }))
     if (!questionNeedsExplicitSubmit(questions, updated)) {
       send(questionAnswersOf(questions, updated))
       return

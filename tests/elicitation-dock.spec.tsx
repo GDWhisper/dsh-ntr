@@ -572,4 +572,82 @@ describe('ElicitationDock', () => {
     expect(screen.getByLabelText('a first')).toHaveProperty('value', 'draft kept')
     expect(screen.getByText('Card two')).toBeTruthy()
   })
+
+  it('keeps form drafts and page position per conversation across session switches', () => {
+    const makeAsk = (requestId: string, dshSessionId: string, tag: string): PendingElicitation => ({
+      requestId,
+      sessionId: `acp-${dshSessionId}`,
+      dshSessionId,
+      message: `Choose for ${tag}`,
+      fields: [
+        {
+          name: 'color',
+          kind: 'single-select',
+          title: `${tag} Color`,
+          required: true,
+          options: [{ value: 'red', label: 'Red' }, { value: 'blue', label: 'Blue' }],
+          defaultValue: 'blue',
+        },
+        { name: 'note', kind: 'string', title: `${tag} Note`, required: true },
+      ],
+    })
+    const a1 = makeAsk('req-e-1', 'chat-1', 'One')
+    const b1 = makeAsk('req-e-2', 'chat-2', 'Two')
+    let snapshot = { elicitations: [a1, b1] } as unknown as UiState
+    const listeners = new Set<() => void>()
+    const respond = vi.fn(async () => undefined)
+    const acp = {
+      getSnapshot: () => snapshot as { elicitations: PendingElicitation[] },
+      subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } },
+      label: (_zh: string, en: string) => en,
+      respondElicitation: respond,
+    } as unknown as AcpStore
+    const notify = (): void => { for (const fn of [...listeners]) fn() }
+
+    const view = render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Red' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.change(screen.getByLabelText(/^One Note/), { target: { value: 'keep my draft' } })
+
+    // Switch to chat 2: fresh page and schema defaults (blue), NOT chat 1's red/text.
+    view.rerender(createElement(ElicitationDock, { acp, sessionId: 'chat-2' }))
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Blue' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.change(screen.getByLabelText(/^Two Note/), { target: { value: 'second draft' } })
+
+    // Host session slots unmount/remount on a chat switch: simulate full remount back to chat 1.
+    view.unmount()
+    const back = render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    expect((screen.getByLabelText(/^One Note/) as HTMLInputElement).value).toBe('keep my draft')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('radio', { name: 'Red' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    expect(respond).toHaveBeenCalledWith('req-e-1', {
+      action: 'accept',
+      content: { color: 'red', note: 'keep my draft' },
+    })
+
+    // Chat 2's own answers survived in its own cache entry.
+    back.rerender(createElement(ElicitationDock, { acp, sessionId: 'chat-2' }))
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    expect((screen.getByLabelText(/^Two Note/) as HTMLInputElement).value).toBe('second draft')
+
+    // Once chat 1's ask resolves (removed from ui.elicitations) and its card
+    // unmounts, re-opening the same request id must start from schema defaults.
+    act(() => {
+      snapshot = { ...snapshot, elicitations: snapshot.elicitations.filter(item => item.requestId !== 'req-e-1') } as unknown as UiState
+      notify()
+    })
+    back.rerender(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    expect(back.container.firstChild).toBeNull()
+    back.unmount()
+    snapshot = { ...snapshot, elicitations: [...snapshot.elicitations, a1] } as unknown as UiState
+    render(createElement(ElicitationDock, { acp, sessionId: 'chat-1' }))
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Blue' }).getAttribute('aria-checked')).toBe('true')
+  })
 })

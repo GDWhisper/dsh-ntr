@@ -11,6 +11,7 @@
 import { useId, useState } from 'react'
 import type { ElicitationFieldView, ElicitationOption, ElicitationOutcome } from '../protocol.ts'
 import { ensureAcpStyle, useUi } from './acp-ui.tsx'
+import { useAskForm } from './ask-drafts.ts'
 import { DeadlineBadge, PendingDockShell, useDeadlineClock } from './pending-dock.tsx'
 import {
   buildElicitationContent,
@@ -177,8 +178,14 @@ export function ElicitationAskCard(props: {
   const { acp, elicitation, now, onCollapse, collapseControlsId } = props
   const ownNow = useDeadlineClock(now === undefined && elicitation.deadlineAt !== undefined)
   const effectiveNow = now ?? ownNow
-  const [draft, setDraft] = useState<ElicitationDraft>(() => initialElicitationDraft(elicitation.fields))
-  const [step, setStep] = useState(0)
+  // Draft and page live in the store-scoped cache (`ask-drafts.ts`), not in
+  // component state: switching chats remounts the whole dock, and the answers
+  // already typed must still be there when the user comes back.
+  const { draft, step, setDraft, setStep } = useAskForm<ElicitationDraft>(
+    acp,
+    elicitation.requestId,
+    () => initialElicitationDraft(elicitation.fields),
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const pages = groupElicitationFields(elicitation.fields)

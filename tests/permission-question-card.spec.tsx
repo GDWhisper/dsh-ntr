@@ -242,6 +242,101 @@ describe('PermissionDock routes a structured question to the form card', () => {
     // The fold gesture belongs to the structured question card, not the dock.
     expect(screen.getByRole('button', { name: 'Collapse' })).toBeTruthy()
   })
+
+  it('keeps each conversation question draft and page across session switches, and drops it once resolved', async () => {
+    const first = ask({
+      requestId: 'req-chat-1',
+      dshSessionId: 'chat-1',
+      questions: [
+        { question: 'First chat Q1?', options: [{ label: 'A1' }, { label: 'B1' }] },
+        { question: 'First chat Q2?', multiSelect: true, options: [{ label: 'C1' }, { label: 'D1' }] },
+      ],
+    })
+    const second = ask({
+      requestId: 'req-chat-2',
+      dshSessionId: 'chat-2',
+      questions: [
+        { question: 'Second chat Q1?', options: [{ label: 'A2' }, { label: 'B2' }] },
+        { question: 'Second chat Q2?', options: [{ label: 'C2' }, { label: 'D2' }] },
+      ],
+    })
+    const third = ask({
+      requestId: 'req-other',
+      dshSessionId: 'chat-other',
+      questions: [{ question: 'Other chat?', options: [{ label: 'X' }] }],
+    })
+    let snapshot = { permissions: [first, second, third] } as unknown as UiState
+    const listeners = new Set<() => void>()
+    const acp = {
+      getSnapshot: () => snapshot as { permissions: PendingPermission[] },
+      subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } },
+      label: (_zh: string, en: string) => en,
+      respondPermission: vi.fn(async () => undefined),
+    } as unknown as AcpStore
+    const notify = (): void => { for (const fn of [...listeners]) fn() }
+
+    const view = render(createElement(PermissionDock, { acp, sessionId: 'chat-1' }))
+    // Chat 1: pick A1 (auto-advances), then pick C1 on page 2 and type custom text.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'A1' })) })
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'C1' })) })
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText('Type your own answer…'), { target: { value: 'chat one note' } })
+    })
+
+    // Switch to chat 2: chat 2 starts on its own question 1 with no picks of chat 1.
+    view.rerender(createElement(PermissionDock, { acp, sessionId: 'chat-2' }))
+    expect(screen.queryByText('First chat Q2?')).toBeNull()
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+    expect((screen.getByPlaceholderText('Type your own answer…') as HTMLInputElement).value).toBe('')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'A2' })) })
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+
+    // Host session slots remount on session generation change: simulate a full
+    // unmount/remount, not just a prop update, coming back to chat 1.
+    view.unmount()
+    render(createElement(PermissionDock, { acp, sessionId: 'chat-1' }))
+    expect(screen.getByText('First chat Q2?')).toBeTruthy()
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+    expect((screen.getByPlaceholderText('Type your own answer…') as HTMLInputElement).value).toBe('chat one note')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous' })) })
+    expect(screen.getByRole('button', { name: 'A1' }).className).toContain('is-picked')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Submit' })) })
+    expect(acp.respondPermission).toHaveBeenCalledWith('req-chat-1', undefined, { q_0: 'A1', q_1: ['C1', { custom: 'chat one note' }] })
+
+    // Chat 2 kept its own draft untouched.
+    cleanup()
+    render(createElement(PermissionDock, { acp, sessionId: 'chat-2' }))
+    expect(screen.getByText('Second chat Q2?')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous' })) })
+    expect(screen.getByRole('button', { name: 'A2' }).className).toContain('is-picked')
+
+    // Unviewed sessions keep their drafts while unrelated store frames arrive.
+    await act(async () => {
+      snapshot = { ...snapshot, permissions: [...snapshot.permissions, ask({ requestId: 'req-extra', dshSessionId: 'chat-3', questions: first.questions })] } as unknown as UiState
+      notify()
+    })
+    cleanup()
+    render(createElement(PermissionDock, { acp, sessionId: 'chat-2' }))
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+
+    // Resolving chat 1's ask removes it from the pending set; once its card
+    // unmounts, its cached draft must not leak into a future card.
+    cleanup()
+    const chat1View = render(createElement(PermissionDock, { acp, sessionId: 'chat-1' }))
+    expect(screen.getByText('First chat Q2?')).toBeTruthy()
+    await act(async () => {
+      snapshot = { ...snapshot, permissions: snapshot.permissions.filter(p => p.requestId !== 'req-chat-1') } as unknown as UiState
+      notify()
+    })
+    expect(chat1View.container.firstChild).toBeNull()
+    cleanup()
+    snapshot = { ...snapshot, permissions: [...snapshot.permissions, { ...first }] } as unknown as UiState
+    render(createElement(PermissionDock, { acp, sessionId: 'chat-1' }))
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'A1' }).className).not.toContain('is-picked')
+  })
 })
 
 describe('questionNeedsSubmit / questionAnswersOf', () => {

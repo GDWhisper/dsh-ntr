@@ -27,6 +27,7 @@
 
 import { useId, useState } from 'react'
 import type { PermissionAnswerCustom, PermissionAnswersInput } from '../protocol.ts'
+import { useAskForm } from './ask-drafts.ts'
 import { DeadlineBadge } from './pending-dock.tsx'
 import type { AcpStore, PendingPermission } from './store.ts'
 import { questionExpiryLabel } from './permission-dock.tsx'
@@ -128,8 +129,14 @@ export function questionAnswersOf(
 
 export function PermissionQuestionCard({ acp, permission, now }: PermissionQuestionCardProps) {
   const questions = permission.questions ?? []
-  const [drafts, setDrafts] = useState<QuestionDrafts>({})
-  const [step, setStep] = useState(0)
+  // Draft and page live in the store-scoped cache (`ask-drafts.ts`): the dock
+  // remounts when the staged conversation changes, and coming back to a waiting
+  // question must not reset the options already picked or the text already typed.
+  const { draft: drafts, step, setDraft: setDrafts, setStep } = useAskForm<QuestionDrafts>(
+    acp,
+    permission.requestId,
+    () => ({}),
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   // Same gesture as the elicitation form card (`ElicitationAskCard`): the toggle
@@ -166,8 +173,9 @@ export function PermissionQuestionCard({ acp, permission, now }: PermissionQuest
   }
   const choose = (index: number, label: string, multi: boolean): void => {
     if (busy) return
-    const updated = { ...drafts, [index]: pickDraftLabel(draftOf(drafts, index), label, multi) }
-    setDrafts(updated)
+    // Compute from the latest cached draft (shared with the settings mirror /
+    // inbox when the same request is shown there too), not this render's copy.
+    const updated = setDrafts(previous => ({ ...previous, [index]: pickDraftLabel(draftOf(previous, index), label, multi) }))
     // Answer-on-click only when this ask has nothing left to decide.
     if (!questionNeedsExplicitSubmit(questions, updated)) {
       submit(questionAnswersOf(questions, updated))
