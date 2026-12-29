@@ -111,6 +111,16 @@ export interface StoredAssistantNativeHistory {
   lastTurnAt?: number
   /** Latest upstream-reported input token count (when provided by the LLM runtime). */
   lastInputTokens?: number
+  /** Cached model context window (positive integer tokens), scoped by `contextWindowModelKey`. */
+  contextWindow?: number
+  /** `provider\0model` key identifying which model `contextWindow` belongs to. */
+  contextWindowModelKey?: string
+}
+
+export function normalizeContextWindow(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const floored = Math.floor(value)
+  return floored >= 1 ? floored : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -511,6 +521,13 @@ export class AssistantNativeHistoryStore {
       && parsed.lastInputTokens > 0
         ? Math.round(parsed.lastInputTokens)
         : undefined
+    const normalizedWindow = normalizeContextWindow(parsed.contextWindow)
+    const validContextWindow =
+      normalizedWindow !== undefined
+      && typeof parsed.contextWindowModelKey === 'string'
+      && parsed.contextWindowModelKey !== ''
+        ? normalizedWindow
+        : undefined
     return {
       llmMessages: pruned,
       uiMessages: uiMessages.slice(-ASSISTANT_MESSAGES_MAX),
@@ -519,12 +536,21 @@ export class AssistantNativeHistoryStore {
       ...(shadowSummary === undefined ? {} : { shadowSummary }),
       ...(typeof parsed.lastTurnAt === 'number' && Number.isFinite(parsed.lastTurnAt) && parsed.lastTurnAt >= 0 ? { lastTurnAt: parsed.lastTurnAt } : {}),
       ...(validLastInputTokens === undefined ? {} : { lastInputTokens: validLastInputTokens }),
+      ...(validContextWindow === undefined ? {} : {
+        contextWindow: validContextWindow,
+        contextWindowModelKey: parsed.contextWindowModelKey as string,
+      }),
     }
   }
 
   save(history: StoredAssistantNativeHistory): { ok: true } | AssistantPersistError {
     const llmMessages = pruneNativeLlmMessages(history.llmMessages)
     const uiMessages = history.uiMessages.slice(-ASSISTANT_MESSAGES_MAX)
+    const normalizedWindow = normalizeContextWindow(history.contextWindow)
+    const hasContextWindow =
+      normalizedWindow !== undefined
+      && typeof history.contextWindowModelKey === 'string'
+      && history.contextWindowModelKey !== ''
     return writeJsonAtomic(this.filePath, {
       version: NATIVE_HISTORY_SCHEMA_VERSION,
       llmMessages,
@@ -534,6 +560,10 @@ export class AssistantNativeHistoryStore {
       ...(history.shadowSummary === undefined ? {} : { shadowSummary: history.shadowSummary }),
       ...(history.lastTurnAt === undefined ? {} : { lastTurnAt: history.lastTurnAt }),
       ...(history.lastInputTokens === undefined ? {} : { lastInputTokens: history.lastInputTokens }),
+      ...(hasContextWindow ? {
+        contextWindow: normalizedWindow,
+        contextWindowModelKey: history.contextWindowModelKey,
+      } : {}),
     })
   }
 

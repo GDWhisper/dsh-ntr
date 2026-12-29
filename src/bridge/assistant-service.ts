@@ -391,6 +391,8 @@ export class AssistantService {
       if (!cleared.ok) {
         this.lastError = { fingerprint: undefined, message: cleared.message }
       }
+    } else if (nextChannel === 'native') {
+      this.deps.native?.refreshContextWindow({ retryOnPreviousError: true })
     }
     const view = this.getBindingView()
     this.emitBindingChange(view)

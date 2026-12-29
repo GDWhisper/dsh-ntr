@@ -31,6 +31,7 @@ import {
 import {
   estimateNativeHistoryTokens,
   nativeHeadDigest,
+  normalizeContextWindow,
   pruneNativeLlmMessages,
   splitTurnsForCompaction,
   type AssistantNativeHistoryStore,
@@ -80,6 +81,9 @@ export class AssistantNativePort {
   private lastInputTokens: number | undefined
   private cachedContextWindow: number | undefined
   private cachedModelKey: string | undefined
+  private contextWindowProbeKey: string | undefined
+  private contextWindowProbeFailedKey: string | undefined
+  private contextWindowProbeController: AbortController | undefined
   private historyRevision = 0
   private lastCompactedAtRevision: number | undefined
   private loaded = false
@@ -109,6 +113,13 @@ export class AssistantNativePort {
     this.lastTurnAt = loaded.lastTurnAt
     this.lastInputTokens = loaded.lastInputTokens
     this.cachedModelKey = modelKeyOf(this.deps.getSettings())
+    if (
+      loaded.contextWindow !== undefined
+      && loaded.contextWindowModelKey !== undefined
+      && loaded.contextWindowModelKey === this.cachedModelKey
+    ) {
+      this.cachedContextWindow = loaded.contextWindow
+    }
   }
 
   /** Detect `settings.nativeModel` changes and invalidate stale model-scoped cache metrics. */
@@ -116,11 +127,78 @@ export class AssistantNativePort {
     const key = modelKeyOf(settings)
     if (this.cachedModelKey !== undefined && this.cachedModelKey !== key) {
       this.cachedContextWindow = undefined
+      this.contextWindowProbeKey = undefined
+      this.contextWindowProbeFailedKey = undefined
+      this.contextWindowProbeController?.abort()
+      this.contextWindowProbeController = undefined
       this.lastInputTokens = undefined
       this.shadowSummary = undefined
       this.lastCompactedAtRevision = undefined
     }
     this.cachedModelKey = key
+  }
+
+  /**
+   * Proactively read `context.contextWindow` from the host LLM runtime for the
+   * active native model, persisting it so restarts show the real budget right away.
+   * Deduplicated per model key so snapshot polling never storms `resolveModelInfo`;
+   * callers on explicit settings changes pass `retryOnPreviousError` to retry after
+   * a transient startup failure. Silently skipped when not on the native channel or
+   * when `resolveModelInfo` is unavailable.
+   */
+  refreshContextWindow(opts?: { retryOnPreviousError?: boolean }): void {
+    if (this.disposed || this.deps.getLlm === undefined) return
+    this.ensureLoaded()
+    const settings = this.deps.getSettings()
+    this.syncModelKey(settings)
+    if (settings.channel !== 'native') return
+    const model = settings.nativeModel
+    if (model === undefined) return
+    const key = modelKeyOf(settings)
+    const canRetryFailure =
+      opts?.retryOnPreviousError === true
+      && this.contextWindowProbeFailedKey === key
+      && this.cachedContextWindow === undefined
+      && this.contextWindowProbeController === undefined
+    if (this.contextWindowProbeKey === key && !canRetryFailure) return
+    const llm = this.deps.getLlm()
+    if (llm === undefined || typeof llm.resolveModelInfo !== 'function') return
+
+    this.contextWindowProbeController?.abort()
+    const controller = new AbortController()
+    this.contextWindowProbeKey = key
+    this.contextWindowProbeFailedKey = undefined
+    this.contextWindowProbeController = controller
+
+    void (async () => {
+      try {
+        const info = await llm.resolveModelInfo!(model.provider, model.model, controller.signal)
+        const latest = this.deps.getSettings()
+        if (
+          this.disposed
+          || this.contextWindowProbeController !== controller
+          || controller.signal.aborted
+          || latest.channel !== 'native'
+          || modelKeyOf(latest) !== key
+        ) {
+          return
+        }
+        const nextWindow = normalizeContextWindow(info?.context?.contextWindow)
+        if (nextWindow === undefined || nextWindow === this.cachedContextWindow) return
+        this.cachedContextWindow = nextWindow
+        this.persist({ silentError: true })
+        this.deps.onBindingChange()
+      } catch {
+        // Keep any previously cached window; avoid polluting binding error state from a metadata probe.
+        if (this.contextWindowProbeController === controller && !controller.signal.aborted) {
+          this.contextWindowProbeFailedKey = key
+        }
+      } finally {
+        if (this.contextWindowProbeController === controller) {
+          this.contextWindowProbeController = undefined
+        }
+      }
+    })()
   }
 
   private keepBudgetFor(settings: AssistantSettings, currentTokens: number): number {
@@ -148,6 +226,7 @@ export class AssistantNativePort {
     this.ensureLoaded()
     const settings = this.deps.getSettings()
     this.syncModelKey(settings)
+    this.refreshContextWindow()
     const ctxSettings = resolveAssistantContextSettings(settings.context)
     const budget = computeAssistantContextBudget({
       contextWindow: this.cachedContextWindow,
@@ -643,14 +722,26 @@ export class AssistantNativePort {
         this.llmMessages.push(...result.messagesToAppend)
         this.historyRevision++
         if (pendingMemoryHash !== undefined) this.injectedMemoryHash = pendingMemoryHash
-        const primaryMatched =
-          settings.nativeModel !== undefined
-          && result.provider === settings.nativeModel.provider
-          && result.model === settings.nativeModel.model
-        if (primaryMatched && result.contextWindow !== undefined) {
-          this.cachedContextWindow = result.contextWindow
+        const currentSettings = this.deps.getSettings()
+        this.syncModelKey(currentSettings)
+        const currentKey = modelKeyOf(currentSettings)
+        const startedKey = modelKeyOf(settings)
+        const resultKey = `${result.provider}\u0000${result.model}`
+        if (currentSettings.nativeModel !== undefined && resultKey === currentKey) {
+          const nextWindow = normalizeContextWindow(result.contextWindow)
+          if (nextWindow !== undefined) {
+            if (this.contextWindowProbeController !== undefined && this.contextWindowProbeKey === currentKey) {
+              this.contextWindowProbeController.abort()
+              this.contextWindowProbeController = undefined
+            }
+            this.cachedContextWindow = nextWindow
+            this.contextWindowProbeKey = currentKey
+            this.contextWindowProbeFailedKey = undefined
+          }
         }
-        if (result.inputTokens !== undefined) this.lastInputTokens = result.inputTokens
+        if (result.inputTokens !== undefined && currentKey === startedKey) {
+          this.lastInputTokens = result.inputTokens
+        }
         this.lastTurnAt = this.now()
         if (target !== undefined) {
           target.status = 'done'
@@ -706,6 +797,8 @@ export class AssistantNativePort {
   dispose(): void {
     this.disposed = true
     this.cancel()
+    this.contextWindowProbeController?.abort()
+    this.contextWindowProbeController = undefined
     this.abortController = undefined
     this.compactController = undefined
   }
@@ -724,8 +817,14 @@ export class AssistantNativePort {
     this.clearShadowTimer()
     this.compactController?.abort()
     this.compactController = undefined
+    this.contextWindowProbeController?.abort()
+    this.contextWindowProbeController = undefined
+    this.contextWindowProbeKey = undefined
+    this.contextWindowProbeFailedKey = undefined
     if (opts?.abortInFlight === true) {
       this.abortController?.abort()
+      // Leaving native channel clears model-scoped cache too (A2 cleanup contract).
+      this.cachedContextWindow = undefined
     }
     this.abortController = undefined
     this.activeMsgId = undefined
@@ -737,7 +836,6 @@ export class AssistantNativePort {
     this.shadowSummary = undefined
     this.lastTurnAt = undefined
     this.lastInputTokens = undefined
-    this.cachedContextWindow = undefined
     this.deps.onMessagesChange()
     this.deps.onBindingChange()
     return { ok: true }
@@ -750,7 +848,7 @@ export class AssistantNativePort {
     }
   }
 
-  private persist(): boolean {
+  private persist(opts?: { silentError?: boolean }): boolean {
     const next = pruneNativeLlmMessages(this.llmMessages)
     if (next.length < this.llmMessages.length) {
       this.llmMessages = next
@@ -759,6 +857,7 @@ export class AssistantNativePort {
       this.lastInputTokens = undefined
       this.historyRevision++
     }
+    const hasContextWindow = this.cachedContextWindow !== undefined && this.cachedModelKey !== undefined && this.cachedModelKey !== ''
     const saved = this.deps.historyStore.save({
       llmMessages: this.llmMessages,
       uiMessages: this.uiMessages,
@@ -767,9 +866,13 @@ export class AssistantNativePort {
       ...(this.shadowSummary === undefined ? {} : { shadowSummary: this.shadowSummary }),
       ...(this.lastTurnAt === undefined ? {} : { lastTurnAt: this.lastTurnAt }),
       ...(this.lastInputTokens === undefined ? {} : { lastInputTokens: this.lastInputTokens }),
+      ...(hasContextWindow ? {
+        contextWindow: this.cachedContextWindow,
+        contextWindowModelKey: this.cachedModelKey,
+      } : {}),
     })
     if (!saved.ok) {
-      this.lastError = saved.message
+      if (opts?.silentError !== true) this.lastError = saved.message
       return false
     }
     return true

@@ -470,4 +470,332 @@ describe('P2 review regression fixes', () => {
       expect(res.inputTokens).toBe(9_500)
     }
   })
+
+  it('persists and restores contextWindow scoped by model key across restarts, ignoring stale/malformed entries', () => {
+    const file = join(dir, 'ctx-window.json')
+    const store = new AssistantNativeHistoryStore(file)
+    expect(store.save({
+      llmMessages: [],
+      uiMessages: [],
+      contextWindow: 1_000_000,
+      contextWindowModelKey: 'magpie\u0000model-a',
+    }).ok).toBe(true)
+
+    const loaded = store.load()
+    expect(loaded.contextWindow).toBe(1_000_000)
+    expect(loaded.contextWindowModelKey).toBe('magpie\u0000model-a')
+
+    // Missing model key or non-positive window must be dropped safely.
+    const badFile = join(dir, 'ctx-window-bad.json')
+    writeFileSync(badFile, JSON.stringify({
+      version: 2,
+      llmMessages: [],
+      uiMessages: [],
+      contextWindow: 128_000,
+    }), 'utf-8')
+    const badLoaded = new AssistantNativeHistoryStore(badFile).load()
+    expect(badLoaded.contextWindow).toBeUndefined()
+    expect(badLoaded.contextWindowModelKey).toBeUndefined()
+
+    // Mismatched model key must not leak model-a's window onto model-b.
+    const portOther = new AssistantNativePort({
+      runner: { run: async () => ({ ok: false as const, error: 'cancelled' as const, message: 'unused' }) } as unknown as AssistantNativeRunner,
+      historyStore: store,
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: 'model-b' },
+      }),
+      onBindingChange: () => {},
+      onMessagesChange: () => {},
+    })
+    expect(portOther.getContextStatus().contextWindow).toBe(ASSISTANT_CONTEXT_DEFAULT_WINDOW)
+
+    // Matching model key restores immediately without waiting for a turn.
+    const portSame = new AssistantNativePort({
+      runner: { run: async () => ({ ok: false as const, error: 'cancelled' as const, message: 'unused' }) } as unknown as AssistantNativeRunner,
+      historyStore: store,
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: 'model-a' },
+      }),
+      onBindingChange: () => {},
+      onMessagesChange: () => {},
+    })
+    expect(portSame.getContextStatus().contextWindow).toBe(1_000_000)
+  })
+
+  it('proactively probes contextWindow once per model key, retries after late llm mount, and persists updates', async () => {
+    const file = join(dir, 'ctx-probe.json')
+    const store = new AssistantNativeHistoryStore(file)
+    let llm: AssistantLlmLike | undefined
+    const resolveModelInfo = vi.fn(async (_p: string, _m: string) => ({ context: { contextWindow: 1_000_000 } }))
+    const onBindingChange = vi.fn()
+    const port = new AssistantNativePort({
+      runner: { run: async () => ({ ok: false as const, error: 'cancelled' as const, message: 'unused' }) } as unknown as AssistantNativeRunner,
+      historyStore: store,
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: 'model-1m' },
+      }),
+      getLlm: () => llm,
+      onBindingChange,
+      onMessagesChange: () => {},
+    })
+
+    // Before host llm service mounts, fall back gracefully without latching probeKey.
+    expect(port.getContextStatus().contextWindow).toBe(ASSISTANT_CONTEXT_DEFAULT_WINDOW)
+    llm = {
+      stream: async function* () {},
+      resolveModelInfo,
+    }
+    port.getContextStatus()
+    port.getContextStatus()
+    await vi.waitFor(() => expect(port.getContextStatus().contextWindow).toBe(1_000_000))
+    expect(resolveModelInfo).toHaveBeenCalledTimes(1)
+    expect(onBindingChange).toHaveBeenCalledTimes(1)
+    expect(store.load().contextWindow).toBe(1_000_000)
+    expect(store.load().contextWindowModelKey).toBe('magpie\u0000model-1m')
+
+    // Resetting history keeps the active model's known contextWindow in memory.
+    expect(port.reset().ok).toBe(true)
+    expect(port.getContextStatus().contextWindow).toBe(1_000_000)
+  })
+
+  it('drops stale in-flight contextWindow probes on model switch and dispose, and keeps binding healthy on probe error', async () => {
+    const file = join(dir, 'ctx-race.json')
+    const store = new AssistantNativeHistoryStore(file)
+    let activeModel = 'model-a'
+    const resolvers = new Map<string, (value: { context?: { contextWindow?: number } }) => void>()
+    const onBindingChange = vi.fn()
+    const port = new AssistantNativePort({
+      runner: { run: async () => ({ ok: false as const, error: 'cancelled' as const, message: 'unused' }) } as unknown as AssistantNativeRunner,
+      historyStore: store,
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: activeModel },
+      }),
+      getLlm: () => ({
+        stream: async function* () {},
+        resolveModelInfo: async (_p, m) => new Promise(resolve => {
+          resolvers.set(m, resolve)
+        }),
+      }),
+      onBindingChange,
+      onMessagesChange: () => {},
+    })
+
+    port.refreshContextWindow()
+    expect(resolvers.has('model-a')).toBe(true)
+    activeModel = 'model-b'
+    port.refreshContextWindow()
+    expect(resolvers.has('model-b')).toBe(true)
+
+    // model-a resolves late with 1M -> must be ignored for model-b.
+    resolvers.get('model-a')!({ context: { contextWindow: 1_000_000 } })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(port.getContextStatus().contextWindow).toBe(ASSISTANT_CONTEXT_DEFAULT_WINDOW)
+
+    resolvers.get('model-b')!({ context: { contextWindow: 200_000 } })
+    await vi.waitFor(() => expect(port.getContextStatus().contextWindow).toBe(200_000))
+    expect(store.load().contextWindowModelKey).toBe('magpie\u0000model-b')
+
+    // Dispose cancels any subsequent late probe writes.
+    activeModel = 'model-c'
+    port.refreshContextWindow()
+    const changesBeforeDispose = onBindingChange.mock.calls.length
+    port.dispose()
+    resolvers.get('model-c')!({ context: { contextWindow: 500_000 } })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(onBindingChange.mock.calls.length).toBe(changesBeforeDispose)
+    expect(store.load().contextWindow).toBe(200_000)
+
+    // Probe error does not turn binding state into error, does not storm on polling,
+    // and can be retried explicitly on settings sync.
+    let shouldFail = true
+    const errResolve = vi.fn(async () => {
+      if (shouldFail) throw new Error('network down')
+      return { context: { contextWindow: 256_000 } }
+    })
+    const errPort = new AssistantNativePort({
+      runner: { run: async () => ({ ok: false as const, error: 'cancelled' as const, message: 'unused' }) } as unknown as AssistantNativeRunner,
+      historyStore: new AssistantNativeHistoryStore(join(dir, 'ctx-err.json')),
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: 'flaky' },
+      }),
+      getLlm: () => ({
+        stream: async function* () {},
+        resolveModelInfo: errResolve,
+      }),
+      onBindingChange: () => {},
+      onMessagesChange: () => {},
+    })
+    errPort.refreshContextWindow()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(errPort.getBindingView().state).toBe('ready')
+    expect(errPort.getContextStatus().contextWindow).toBe(ASSISTANT_CONTEXT_DEFAULT_WINDOW)
+    errPort.getContextStatus()
+    expect(errResolve).toHaveBeenCalledTimes(1)
+
+    shouldFail = false
+    errPort.refreshContextWindow({ retryOnPreviousError: true })
+    await vi.waitFor(() => expect(errPort.getContextStatus().contextWindow).toBe(256_000))
+    expect(errResolve).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores old turn contextWindow on mid-turn model switch, rejects fractional windows, and aborts probes on reset', async () => {
+    // 1. Fractional window (0.5) must never floor to 0 and pass validation.
+    const fracFile = join(dir, 'ctx-frac.json')
+    const fracStore = new AssistantNativeHistoryStore(fracFile)
+    expect(fracStore.save({
+      llmMessages: [],
+      uiMessages: [],
+      contextWindow: 0.5,
+      contextWindowModelKey: 'magpie\u0000model-x',
+    }).ok).toBe(true)
+    expect(fracStore.load().contextWindow).toBeUndefined()
+    expect(fracStore.load().contextWindowModelKey).toBeUndefined()
+
+    // 2. Mid-turn model switch must not let model-a's response overwrite model-b's cache.
+    const switchFile = join(dir, 'ctx-switch.json')
+    const switchStore = new AssistantNativeHistoryStore(switchFile)
+    let currentModel = 'model-a'
+    let resolveTurn!: () => void
+    const switchPort = new AssistantNativePort({
+      runner: {
+        run: async () => {
+          await new Promise<void>(r => { resolveTurn = r })
+          return {
+            ok: true as const,
+            provider: 'magpie',
+            model: 'model-a',
+            text: 'ok',
+            messagesToAppend: [
+              { role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] },
+              { role: 'assistant' as const, provider: 'magpie', model: 'model-a', content: [{ type: 'text' as const, text: 'ok' }] },
+            ],
+            attachmentViews: [],
+            displayText: 'hi',
+            contextWindow: 1_000_000,
+          }
+        },
+      } as unknown as AssistantNativeRunner,
+      historyStore: switchStore,
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: currentModel },
+      }),
+      onBindingChange: () => {},
+      onMessagesChange: () => {},
+    })
+    switchPort.startPrompt('hi')
+    currentModel = 'model-b'
+    expect(switchPort.getContextStatus().contextWindow).toBe(ASSISTANT_CONTEXT_DEFAULT_WINDOW)
+    resolveTurn()
+    await vi.waitFor(() => expect(switchPort.isBusy()).toBe(false))
+    expect(switchPort.getContextStatus().contextWindow).toBe(ASSISTANT_CONTEXT_DEFAULT_WINDOW)
+    expect(switchStore.load().contextWindow).toBeUndefined()
+
+    // 3. Channel leave (reset with abortInFlight) aborts in-flight probe and never rewrites cleared file.
+    const leaveFile = join(dir, 'ctx-leave.json')
+    const leaveStore = new AssistantNativeHistoryStore(leaveFile)
+    leaveStore.save({ llmMessages: [], uiMessages: [], contextWindow: 128_000, contextWindowModelKey: 'magpie\u0000model-a' })
+    let channel: 'native' | 'acp' = 'native'
+    let resolveProbe!: (value: { context?: { contextWindow?: number } }) => void
+    const leaveNotify = vi.fn()
+    const leavePort = new AssistantNativePort({
+      runner: { run: async () => ({ ok: false as const, error: 'cancelled' as const, message: 'unused' }) } as unknown as AssistantNativeRunner,
+      historyStore: leaveStore,
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel,
+        nativeModel: { provider: 'magpie', model: 'model-a' },
+      }),
+      getLlm: () => ({
+        stream: async function* () {},
+        resolveModelInfo: async () => new Promise(resolve => { resolveProbe = resolve }),
+      }),
+      onBindingChange: leaveNotify,
+      onMessagesChange: () => {},
+    })
+    leavePort.refreshContextWindow()
+    channel = 'acp'
+    expect(leavePort.reset({ abortInFlight: true }).ok).toBe(true)
+    const callsAfterReset = leaveNotify.mock.calls.length
+    resolveProbe({ context: { contextWindow: 1_000_000 } })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(leaveNotify.mock.calls.length).toBe(callsAfterReset)
+    expect(leaveStore.load().contextWindow).toBeUndefined()
+
+    // 4. Switching back to native re-probes cleanly.
+    channel = 'native'
+    leavePort.refreshContextWindow()
+    resolveProbe({ context: { contextWindow: 512_000 } })
+    await vi.waitFor(() => expect(leavePort.getContextStatus().contextWindow).toBe(512_000))
+    expect(leaveStore.load().contextWindow).toBe(512_000)
+
+    // 5. Same probed value as disk cache triggers no extra save or broadcast.
+    const saveSpy = vi.spyOn(leaveStore, 'save')
+    const sameNotify = vi.fn()
+    const samePort = new AssistantNativePort({
+      runner: { run: async () => ({ ok: false as const, error: 'cancelled' as const, message: 'unused' }) } as unknown as AssistantNativeRunner,
+      historyStore: leaveStore,
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: 'model-a' },
+      }),
+      getLlm: () => ({
+        stream: async function* () {},
+        resolveModelInfo: async () => ({ context: { contextWindow: 512_000 } }),
+      }),
+      onBindingChange: sameNotify,
+      onMessagesChange: () => {},
+    })
+    samePort.refreshContextWindow()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(sameNotify).not.toHaveBeenCalled()
+
+    // 6. Silent persist error during metadata probe does not flip binding to error.
+    saveSpy.mockReturnValue({ ok: false, error: 'persist_failed', message: 'read-only' })
+    const roPort = new AssistantNativePort({
+      runner: { run: async () => ({ ok: false as const, error: 'cancelled' as const, message: 'unused' }) } as unknown as AssistantNativeRunner,
+      historyStore: leaveStore,
+      getSettings: () => ({
+        sidebarPanelEnabled: true,
+        floatingOrbEnabled: false,
+        channel: 'native',
+        nativeModel: { provider: 'magpie', model: 'model-ro' },
+      }),
+      getLlm: () => ({
+        stream: async function* () {},
+        resolveModelInfo: async () => ({ context: { contextWindow: 200_000 } }),
+      }),
+      onBindingChange: () => {},
+      onMessagesChange: () => {},
+    })
+    roPort.refreshContextWindow()
+    await vi.waitFor(() => expect(roPort.getContextStatus().contextWindow).toBe(200_000))
+    expect(roPort.getBindingView().state).toBe('ready')
+  })
 })

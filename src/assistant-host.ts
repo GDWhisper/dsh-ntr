@@ -213,7 +213,9 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     historyStore: nativeHistoryStore,
     getSettings: () => stateStore.getSettings(),
     getMemoryContext: readMemoryContext,
-    getLlm: () => ctx.get('llm') as AssistantLlmLike | undefined,
+    getLlm: () => typeof ctx.get === 'function'
+      ? ctx.get('llm') as AssistantLlmLike | undefined
+      : undefined,
     onTurnComplete: () => { memoryExtractor.noteTurnCompleted() },
     onBindingChange: () => { scheduleBroadcast() },
     onMessagesChange: () => { scheduleStreamBroadcast() },
@@ -229,6 +231,9 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     onTurnComplete: () => { memoryExtractor.noteTurnCompleted() },
     onBindingChange: () => { scheduleBroadcast() },
   })
+  if (stateStore.getSettings().channel === 'native') {
+    nativePort.refreshContextWindow()
+  }
 
   const memoryExtractor = new AssistantMemoryExtractor({
     memoryStore,
