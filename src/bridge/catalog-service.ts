@@ -27,12 +27,14 @@ import type {
   AcpCatalogOption,
   AgentCatalogResult,
   AgentProbeModelsResult,
+  AgentProbeThoughtSummary,
   LlmModelReasoningInfo,
   LlmReasoningEffortInfo,
   LlmResolvedModelInfo,
   SessionView,
 } from '../protocol.ts'
 import { effectiveExposedModels } from '../protocol.ts'
+import type { ProbeConfigOptionsRequest, ProbeThoughtObservation, ProbeThoughtSweepResult } from './bridge-session-ops.ts'
 import { isAntigravityAgent } from './agy-transcript.ts'
 import { isSingleSessionProtocolAgent } from './identity.ts'
 import { legacyFallback, pluginStateDir, stateDirExplicit } from './state-paths.ts'
@@ -71,7 +73,7 @@ const CATALOG_SCHEMA = 3
 
 /** The one bridge method a probe needs; `AgentBridge` satisfies it structurally. */
 export interface CatalogProbeBridge {
-  probeConfigOptions(model?: string): Promise<unknown>
+  probeConfigOptions(model?: string, options?: ProbeConfigOptionsRequest): Promise<unknown>
 }
 
 /**
@@ -270,7 +272,11 @@ export class ModelCatalogService {
    * {@link CATALOG_SCHEMA} staleness mark — whatever an older parser missed, the
    * current `parseCatalogOptions` has now seen this agent's real answer.
    */
-  absorbCatalog(agentId: string, configOptions: unknown): { catalog: AcpAgentCatalog; updatedAt: number } {
+  absorbCatalog(
+    agentId: string,
+    configOptions: unknown,
+    thoughtObservations?: readonly ProbeThoughtObservation[],
+  ): { catalog: AcpAgentCatalog; updatedAt: number } {
     // A probe or session observation can outlive the agent it belongs to. The
     // delete already dropped this id's catalog, so writing it back here would
     // resurrect a ghost entry in `model-catalog.json` across a host restart.
@@ -303,7 +309,10 @@ export class ModelCatalogService {
     // it the OBSERVED parse, not the degraded merge: the merged catalog still
     // names the kept model, which would record it as "observed without a
     // thought axis" and blank the levels we already know.
-    const observed = this.rememberModelThought(catalog, existing?.catalog, parsed)
+    const observed = this.mergeThoughtObservations(
+      this.rememberModelThought(catalog, existing?.catalog, parsed),
+      thoughtObservations,
+    )
     // Auto-discovery compares this observation against the catalog known
     // BEFORE it. The first observation is only a baseline — nothing is "new"
     // yet, and calling every choice of a 500-model catalog "new" would flood
@@ -614,6 +623,27 @@ export class ModelCatalogService {
     return run
   }
 
+  /**
+   * Fold a batch of per-model `thought_level` observations from a catalog probe
+   * sweep into `thoughtByModel` without touching agent-level slots.
+   */
+  private mergeThoughtObservations(
+    base: AcpAgentCatalog,
+    observations: readonly ProbeThoughtObservation[] | undefined,
+  ): AcpAgentCatalog {
+    if (observations === undefined || observations.length === 0) return base
+    const nextThoughtByModel: Record<string, AcpCatalogOption | null> = { ...base.thoughtByModel }
+    let anyAccepted = false
+    for (const observation of observations) {
+      if (!usableConfigOptions(observation.configOptions)) continue
+      const parsed = parseCatalogOptions(observation.configOptions)
+      if (parsed.model?.currentValue !== observation.model) continue
+      nextThoughtByModel[observation.model] = parsed.thought ?? null
+      anyAccepted = true
+    }
+    return anyAccepted ? { ...base, thoughtByModel: nextThoughtByModel } : base
+  }
+
   private async runProbeAgentModels(agentId: string, model?: string): Promise<AgentProbeModelsResult> {
     // Never spawn for an id the registry no longer owns. `absorbCatalog` also
     // guards the write, because a delete can land while this probe is awaited.
@@ -622,7 +652,37 @@ export class ModelCatalogService {
     }
     const bridge = this.host.bridgeForProbe(agentId)
     try {
-      const configOptions = await bridge.probeConfigOptions(model)
+      let sweepResult: ProbeThoughtSweepResult | undefined
+      const options: ProbeConfigOptionsRequest | undefined = model !== undefined
+        ? undefined
+        : {
+          selectSweepModels: configOptions => {
+            const currentDef = this.host.defOf(agentId)
+            if (currentDef === undefined || this.host.isAgentDeleted(agentId)) return []
+            const parsed = parseCatalogOptions(configOptions)
+            const allValues = (parsed.model?.choices ?? []).map(choice => choice.value)
+            if (allValues.length === 0) return []
+            const exposed = new Set(effectiveExposedModels(currentDef.exposedModels, allValues))
+            // Include models this probe is about to auto-expose so they receive
+            // thought levels in the same pass instead of waiting for a second probe.
+            const before = this.catalogs.get(agentId)?.catalog
+            if (
+              currentDef.autoDiscoverModels !== false
+              && currentDef.exposedModels !== undefined
+              && before?.model !== undefined
+              && parsed.model !== undefined
+              && before.model.configId === parsed.model.configId
+            ) {
+              const known = new Set(before.model.choices.map(choice => choice.value))
+              for (const value of allValues) {
+                if (!known.has(value)) exposed.add(value)
+              }
+            }
+            return allValues.filter(value => exposed.has(value))
+          },
+          onThoughtSweep: result => { sweepResult = result },
+        }
+      const configOptions = await bridge.probeConfigOptions(model, options)
       // A model-targeted probe is ONE MODEL's shape: the answer names the model
       // it was switched to, so `thoughtByModel` records it, while the
       // agent-level `currentModel` keeps what a real session reported (a probe
@@ -637,10 +697,23 @@ export class ModelCatalogService {
         const learned = this.catalogs.get(agentId)
         return { agentId, catalog: learned?.catalog ?? {}, updatedAt: learned?.updatedAt ?? Date.now() }
       }
-      const entry = this.absorbCatalog(agentId, configOptions)
+      const entry = this.absorbCatalog(agentId, configOptions, sweepResult?.observations)
       // A fresh probe answers in the CURRENT schema by construction.
       this.catalogStale.delete(agentId)
-      return { agentId, catalog: entry.catalog, updatedAt: entry.updatedAt }
+      const thoughtProbe: AgentProbeThoughtSummary | undefined = sweepResult === undefined
+        ? undefined
+        : {
+          total: sweepResult.total,
+          probed: sweepResult.probed,
+          skipped: sweepResult.skipped,
+          ...(sweepResult.truncated ? { truncated: true } : {}),
+        }
+      return {
+        agentId,
+        catalog: entry.catalog,
+        updatedAt: entry.updatedAt,
+        ...(thoughtProbe !== undefined ? { thoughtProbe } : {}),
+      }
     } finally {
       // A probe child exists ONLY for this call: it must not linger (and must
       // never be a chat session's process — the `probe` scope guarantees that

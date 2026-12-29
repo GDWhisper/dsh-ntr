@@ -26,10 +26,16 @@ describe('agent/probe-models with a target model', () => {
     try {
       const full = await dispatchRpc(gm, 'agent/probe-models', { agentId: 'mock' })
       expect(full.ok).toBe(true)
-      // The full probe observed the agent's own model only.
+      // The full probe sweeps every visible model in the same throwaway session
+      // while leaving the agent's own currentModel anchor untouched.
       expect(gm.agentCatalog('mock').reasoningByModel?.['mock-model-a']?.efforts.map(level => level.id))
         .toEqual(['off', 'high'])
-      expect(gm.agentCatalog('mock').reasoningByModel?.['mock-model-b']).toBeUndefined()
+      expect(gm.agentCatalog('mock').reasoningByModel?.['mock-model-b']?.efforts.map(level => level.id))
+        .toEqual(['off', 'high'])
+      expect(gm.agentCatalog('mock').currentModel?.value).toBe('mock-model-a')
+      if (full.ok) {
+        expect((full.value as { thoughtProbe?: unknown }).thoughtProbe).toEqual({ total: 2, probed: 2, skipped: 0 })
+      }
 
       const answer = await dispatchRpc(gm, 'agent/probe-models', { agentId: 'mock', model: 'mock-model-b' })
       expect(answer.ok).toBe(true)
@@ -74,6 +80,40 @@ describe('agent/probe-models with a target model', () => {
     }
   }, 30_000)
 
+  it('only sweeps exposed models when the user narrowed the list, leaving others unobserved', async () => {
+    // Pass a fresh def copy: `set-exposed-models` mutates the registered def in place.
+    const gm = new BridgeManager([{ ...def }], hub, 500, `${tmpdir()}/acp-thought-narrowed-${Date.now()}.json`)
+    try {
+      const narrowed = await dispatchRpc(gm, 'agent/set-exposed-models', { agentId: 'mock', exposedModels: ['mock-model-a'] })
+      expect(narrowed.ok).toBe(true)
+      const full = await dispatchRpc(gm, 'agent/probe-models', { agentId: 'mock' })
+      expect(full.ok).toBe(true)
+      if (full.ok) {
+        expect((full.value as { thoughtProbe?: unknown }).thoughtProbe).toEqual({ total: 1, probed: 1, skipped: 0 })
+      }
+      expect(gm.agentCatalog('mock').reasoningByModel?.['mock-model-a']?.efforts.map(level => level.id)).toEqual(['off', 'high'])
+      expect(gm.agentCatalog('mock').reasoningByModel?.['mock-model-b']).toBeUndefined()
+    } finally {
+      await gm.shutdownAll()
+    }
+  }, 30_000)
+
+  it('refreshes existing per-model thought levels and keeps agent-level thought anchored on the initial model', async () => {
+    const tieredDef = { ...def, env: { ...def.env, MOCK_MODEL_THOUGHT_SETS: '1' } }
+    const gm = new BridgeManager([tieredDef], hub, 500, `${tmpdir()}/acp-thought-sets-${Date.now()}.json`)
+    try {
+      const full = await gm.probeAgentModels('mock')
+      expect(full.thoughtProbe).toEqual({ total: 2, probed: 2, skipped: 0 })
+      const seat = gm.agentCatalog('mock')
+      expect(seat.currentModel?.value).toBe('mock-model-a')
+      expect(seat.reasoning?.efforts.map(level => level.id)).toEqual(['high'])
+      expect(seat.reasoningByModel?.['mock-model-a']?.efforts.map(level => level.id)).toEqual(['high'])
+      expect(seat.reasoningByModel?.['mock-model-b']?.efforts.map(level => level.id)).toEqual(['off', 'high', 'max'])
+    } finally {
+      await gm.shutdownAll()
+    }
+  }, 30_000)
+
   it('validates the payload and the agent with the existing error codes', async () => {
     const gm = managerFor('validation')
     try {
@@ -95,8 +135,10 @@ describe('switching to an unobserved model', () => {
     hub.subscribe(event => {
       if (event.type === 'agent/notice') events.push({ level: event.level, text: event.text })
     })
-    const gm = managerFor('notice')
+    const gm = new BridgeManager([{ ...def }], hub, 500, `${tmpdir()}/acp-thought-notice-${Date.now()}.json`)
     try {
+      // Narrow to model-a so model-b stays unobserved after the full probe.
+      gm.setExposedModels('mock', ['mock-model-a'])
       await gm.probeAgentModels('mock')
       gm.bindChatAgent('dsh-unobserved', 'mock')
       await gm.setChatSessionEffort('dsh-unobserved', 'high', 'mock')

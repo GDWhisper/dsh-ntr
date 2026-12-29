@@ -65,11 +65,25 @@ export interface AcpAgentCatalog {
   thoughtByModel?: Record<string, AcpCatalogOption | null>
 }
 
+/** Summary of the per-model `thought_level` sweep performed during a full catalog probe. */
+export interface AgentProbeThoughtSummary {
+  /** Number of target models selected for the sweep (visible models when narrowed, else all). */
+  total: number
+  /** Number of target models that returned a usable observation (including "no thought slot"). */
+  probed: number
+  /** Number of target models skipped due to error, timeout, missing model echo, or budget limit. */
+  skipped: number
+  /** True when the sweep stopped early due to the time budget, repeated timeouts, or disconnect. */
+  truncated?: boolean
+}
+
 /** Result of `agent/probe-models`: the freshly probed (or cached) catalog. */
 export interface AgentProbeModelsResult {
   agentId: string
   catalog: AcpAgentCatalog
   updatedAt: number
+  /** Present on a full probe that swept per-model `thought_level` options (never persisted). */
+  thoughtProbe?: AgentProbeThoughtSummary
 }
 
 /** One of the agent's extra select options, shaped for the composer's advanced menu. */

@@ -13,7 +13,7 @@ import {
   type PermissionOption, type RequestPermissionResponse, type SessionNotification,
 } from '@agentclientprotocol/sdk'
 import {
-  AcpError, Transcript, modesDuplicateThought, parseCatalogOptions, randomUUID,
+  AcpError, Transcript, hasUnambiguousModelSelector, modesDuplicateThought, parseCatalogOptions, randomUUID,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
 import type { ElicitationLedger, EventHub } from '../impl.ts'
@@ -34,6 +34,34 @@ import type { ProbeConfigUpdateHub } from './probe-catalog-wait.ts'
 export type AcpSessionModes = {
   currentModeId: string
   availableModes: ReadonlyArray<{ id: string; name: string; description?: string | null }>
+}
+
+export const PROBE_THOUGHT_PER_MODEL_TIMEOUT_MS = 3_000
+export const PROBE_THOUGHT_TOTAL_BUDGET_MS = 15_000
+export const PROBE_THOUGHT_MAX_CONSECUTIVE_TIMEOUTS = 2
+
+export interface ProbeThoughtObservation {
+  model: string
+  configOptions: unknown[]
+}
+
+export interface ProbeThoughtSweepResult {
+  observations: ProbeThoughtObservation[]
+  total: number
+  probed: number
+  skipped: number
+  truncated: boolean
+}
+
+export interface ProbeConfigOptionsRequest {
+  /** Pick which model ids to sweep for per-model `thought_level` options inside the same probe session. */
+  selectSweepModels?: (configOptions: unknown[]) => readonly string[]
+  /** Per-model `session/set_config_option` timeout in ms. */
+  perModelTimeoutMs?: number
+  /** Total time budget in ms for the entire thought-level sweep. */
+  totalBudgetMs?: number
+  /** Called once when the sweep finishes (or stops early). */
+  onThoughtSweep?: (result: ProbeThoughtSweepResult) => void
 }
 
 export interface ProbeConfigOptionsHost {
@@ -234,12 +262,130 @@ export function buildRestoredHiddenSession(params: {
   }
 }
 
+function raceNonDestructiveTimeout<T>(request: Promise<T>, timeoutMs: number): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<{ timedOut: true }>(resolve => {
+    timer = setTimeout(() => { resolve({ timedOut: true }) }, timeoutMs)
+    timer.unref?.()
+  })
+  return Promise.race([
+    request.then(value => ({ timedOut: false as const, value })),
+    timeout,
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer)
+    void request.catch(() => { /* ignored after timeout */ })
+  })
+}
+
+/**
+ * Switch a throwaway probe session through `targets` to collect each model's
+ * `thought_level` shape within a bounded per-model and total time budget.
+ * Never kills the connection on timeout or error: unprobed models are counted
+ * as skipped so the model catalog itself still succeeds.
+ */
+async function sweepModelThoughtOptions(
+  host: ProbeConfigOptionsHost,
+  conn: ClientConnection,
+  sessionId: string,
+  initialConfigOptions: unknown[],
+  request: ProbeConfigOptionsRequest,
+): Promise<ProbeThoughtSweepResult | undefined> {
+  if (request.selectSweepModels === undefined) return undefined
+  if (!usableConfigOptions(initialConfigOptions)) return undefined
+  if (!hasUnambiguousModelSelector(initialConfigOptions)) return undefined
+  const selector = parseCatalogOptions(initialConfigOptions).model
+  if (selector === undefined) return undefined
+  const rawTargets = request.selectSweepModels(initialConfigOptions)
+  const targets: string[] = []
+  const seen = new Set<string>()
+  for (const model of rawTargets) {
+    if (typeof model !== 'string' || model === '' || seen.has(model)) continue
+    seen.add(model)
+    targets.push(model)
+  }
+  if (targets.length === 0) return undefined
+
+  const totalBudgetMs = Math.max(0, request.totalBudgetMs ?? PROBE_THOUGHT_TOTAL_BUDGET_MS)
+  const perModelTimeoutMs = Math.max(1, request.perModelTimeoutMs ?? PROBE_THOUGHT_PER_MODEL_TIMEOUT_MS)
+  const startedAt = Date.now()
+  const observations: ProbeThoughtObservation[] = []
+  let probed = 0
+  let skipped = 0
+  let truncated = false
+  let consecutiveTimeouts = 0
+
+  for (let i = 0; i < targets.length; i += 1) {
+    const target = targets[i]!
+    // The session's initial model is already captured in `initialConfigOptions`.
+    if (target === selector.currentValue) {
+      probed += 1
+      continue
+    }
+    if (host.conn() !== conn) {
+      truncated = true
+      skipped += targets.length - i
+      break
+    }
+    const remainingMs = totalBudgetMs - (Date.now() - startedAt)
+    if (remainingMs <= 0) {
+      truncated = true
+      skipped += targets.length - i
+      break
+    }
+    try {
+      const raced = await raceNonDestructiveTimeout(
+        conn.agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: selector.configId,
+          value: target,
+        }) as Promise<{ configOptions?: unknown }>,
+        Math.min(perModelTimeoutMs, remainingMs),
+      )
+      if (raced.timedOut) {
+        consecutiveTimeouts += 1
+        skipped += 1
+        if (consecutiveTimeouts >= PROBE_THOUGHT_MAX_CONSECUTIVE_TIMEOUTS) {
+          truncated = true
+          skipped += targets.length - i - 1
+          break
+        }
+        continue
+      }
+      consecutiveTimeouts = 0
+      const nextOptions = raced.value?.configOptions
+      if (!usableConfigOptions(nextOptions)) {
+        skipped += 1
+        continue
+      }
+      if (parseCatalogOptions(nextOptions).model?.currentValue !== target) {
+        skipped += 1
+        continue
+      }
+      observations.push({ model: target, configOptions: nextOptions })
+      probed += 1
+    } catch {
+      consecutiveTimeouts = 0
+      skipped += 1
+      if (host.conn() !== conn) {
+        truncated = true
+        skipped += targets.length - i - 1
+        break
+      }
+    }
+  }
+  return { observations, total: targets.length, probed, skipped, truncated }
+}
+
 /**
  * Core body of `AgentBridge.probeConfigOptions`. The caller owns
  * `pendingProbes` tracking and `touch()` around this call so `session/close`
  * finishes before the idle counter drops.
  */
-export async function runProbeConfigOptions(host: ProbeConfigOptionsHost, model?: string): Promise<unknown[]> {
+export async function runProbeConfigOptions(
+  host: ProbeConfigOptionsHost,
+  model?: string,
+  options?: ProbeConfigOptionsRequest,
+): Promise<unknown[]> {
   let probeSession: string | undefined
   try {
     await host.ensureReady()
@@ -281,7 +427,12 @@ export async function runProbeConfigOptions(host: ProbeConfigOptionsHost, model?
       configOptions = await updates.waitForUpdate(probeSession, initial, revisionMark, {}, abort.signal)
     }
     if (host.conn() !== conn) throw new AcpError('agent_unreachable', 'acp: connection closed during model catalog probe')
-    return Array.isArray(configOptions) ? configOptions : []
+    const initialOptions = Array.isArray(configOptions) ? configOptions : []
+    if (model === undefined && options?.selectSweepModels !== undefined) {
+      const sweep = await sweepModelThoughtOptions(host, conn, probeSession, initialOptions, options)
+      if (sweep !== undefined) options.onThoughtSweep?.(sweep)
+    }
+    return initialOptions
   } finally {
     if (probeSession !== undefined) {
       const closing = host.conn()?.agent.request(methods.agent.session.close, { sessionId: probeSession }).catch(() => { /* optional capability */ })

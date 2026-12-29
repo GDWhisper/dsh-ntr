@@ -631,7 +631,9 @@ describe('probe catalog update routing — real mock child process', () => {
       const modelValues = catalog.variants.map(variant => variant.id)
       expect(modelValues).toContain('codebuddy-late@mock-model-late')
       expect(catalog.currentModel?.value).toBe('mock-model-a')
-      expect(gm.catalogFor('codebuddy-late')?.thoughtByModel?.['mock-model-b']).toBeUndefined()
+      // The full probe swept mock-model-b explicitly inside the same session,
+      // while the late update's currentValue never re-anchored mock-model-a.
+      expect(gm.catalogFor('codebuddy-late')?.thoughtByModel?.['mock-model-b']?.configId).toBe('thought')
     } finally {
       await gm.shutdownAll()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -676,7 +678,9 @@ describe('probe catalog update routing — real mock child process', () => {
       const catalog = gm.agentCatalog('codebuddy-late')
       expect(catalog.variants.map(variant => variant.id)).toContain('codebuddy-late@mock-model-late')
       expect(catalog.currentModel?.value).toBe('mock-model-a')
-      expect(gm.catalogFor('codebuddy-late')?.thoughtByModel?.['mock-model-b']).toBeUndefined()
+      // The full probe swept mock-model-b explicitly inside the same session,
+      // while the late update's currentValue never re-anchored mock-model-a.
+      expect(gm.catalogFor('codebuddy-late')?.thoughtByModel?.['mock-model-b']?.configId).toBe('thought')
     } finally {
       await gm.shutdownAll()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

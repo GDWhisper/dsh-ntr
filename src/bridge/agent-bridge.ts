@@ -56,6 +56,7 @@ import {
   resetSessionForResume,
   runForkSession,
   runProbeConfigOptions,
+  type ProbeConfigOptionsRequest,
   validateForkTarget,
 } from './bridge-session-ops.ts'
 import { raceSessionAdminTimeout, runDeleteAgentSession, runListAgentSessions } from './session-admin-ops.ts'
@@ -943,7 +944,7 @@ export class AgentBridge {
    * the agent PROCESS's dynamic MCP scope, so an empty list would evict the
    * MCP servers of live sessions on the same connection.
    */
-  async probeConfigOptions(model?: string): Promise<unknown[]> {
+  async probeConfigOptions(model?: string, options?: ProbeConfigOptionsRequest): Promise<unknown[]> {
     // A probe is the reason an agent process can be resident with NOTHING else
     // going on: it opens a session it deliberately never registers, so the
     // probe itself is the only thing keeping it from being idle-released.
@@ -956,7 +957,7 @@ export class AgentBridge {
         withStartupTimeout: (request, what) => this.withStartupTimeout(request, what),
         mcpServersForSession: () => this.mcpServersForSession(),
         probeConfigUpdates: this.probeCatalogUpdates,
-      }, model)
+      }, model, options)
     } finally {
       this.pendingProbes -= 1
       this.touch()

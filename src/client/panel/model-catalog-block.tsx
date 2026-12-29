@@ -299,16 +299,35 @@ export function ModelCatalogBlock({
     await acp.probeModels(agentId)
     const state = acp.getSnapshot()
     if (state.probeErrors[agentId] !== undefined) return
-    const after = state.modelCatalogs[agentId]?.catalog.model?.choices ?? []
+    const afterResult = state.modelCatalogs[agentId]
+    const after = afterResult?.catalog.model?.choices ?? []
     const afterValues = new Set(after.map(choice => choice.value))
     const added = after.filter(choice => !before.has(choice.value)).length
     const removed = [...before].filter(value => !afterValues.has(value)).length
-    setDetectNote(added === 0 && removed === 0
+    const modelNote = added === 0 && removed === 0
       ? acp.label('目录无变化', 'Catalog unchanged')
       : acp.label(
         `新增 ${String(added)} · 移除 ${String(removed)}`,
         `${String(added)} added · ${String(removed)} removed`,
-      ))
+      )
+    const thoughtProbe = afterResult?.thoughtProbe
+    const thoughtNote = thoughtProbe === undefined || thoughtProbe.total === 0
+      ? undefined
+      : thoughtProbe.truncated
+        ? acp.label(
+          `思考等级已同步 ${String(thoughtProbe.probed)}/${String(thoughtProbe.total)}（部分未完成）`,
+          `thought levels synced ${String(thoughtProbe.probed)}/${String(thoughtProbe.total)} (partial)`,
+        )
+        : thoughtProbe.skipped > 0
+          ? acp.label(
+            `思考等级已同步 ${String(thoughtProbe.probed)}/${String(thoughtProbe.total)}（跳过 ${String(thoughtProbe.skipped)}）`,
+            `thought levels synced ${String(thoughtProbe.probed)}/${String(thoughtProbe.total)} (${String(thoughtProbe.skipped)} skipped)`,
+          )
+          : acp.label(
+            `思考等级已同步 ${String(thoughtProbe.probed)}/${String(thoughtProbe.total)}`,
+            `thought levels synced ${String(thoughtProbe.probed)}/${String(thoughtProbe.total)}`,
+          )
+    setDetectNote(thoughtNote === undefined ? modelNote : `${modelNote} · ${thoughtNote}`)
   }
 
   const selectionBadge = exposed === undefined && modelChoices.length === 0

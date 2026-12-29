@@ -118,7 +118,7 @@
 
 - **只读内存，绝不 spawn、绝不顺手起探测**。`agentCatalog` 是渲染路径，composer 每次 store 变更都调它。这里只要有一丝自发起探测的余地，「打开页面」就等于「启动 N 个 agent」，picker 会把那些进程如实报成「已连接」。`bootstrapCatalogs()` 现在是空实现（保留只为不改宿主入口的调用点）。
 - 探测只允许四种**有手势**的来源：
-  1. `agent/probe-models`（设置页按钮，或会话模型菜单末尾的「刷新目录」行——一次点击一个 agent；**打开菜单本身仍是纯缓存读**）；
+  1. `agent/probe-models`（设置页按钮，或会话模型菜单末尾的「刷新目录」行——一次点击一个 agent；**打开菜单本身仍是纯缓存读**；全量探测在同一临时会话里顺手经 `session/set_config_option` 补扫目标模型的 `thought_level`（已收窄 `exposedModels` 时只扫可见模型，缺省扫全部），带单模型超时（3s）、连续超时中止（2 次）与总预算（15s），跳过失败/超时/未回显目标模型的应答而不拖垮模型列表、也不改写 agent 级 `currentModel` 与 `thought` 槽位；结果以一次写盘和一次 `catalog/updated` 合并落入 `thoughtByModel`，并在返回体携带非持久化的 `thoughtProbe` 摘要 `{ total, probed, skipped, truncated? }` 供设置页提示）；
   2. 某 agent **自己的** `session/new` / `session/load`（用户正在跟它说话，进程本来就在）；
   3. 旧 schema 的磁盘缓存——**不重探**，而是被 ② 顺带修好（`absorbCatalog` 清 `catalogStale`）；
   4. 思考卡片的「获取」按钮——`agent/probe-models` 带可选 `model`，只探**那一个模型**的 `configOptions`：探测会话经 `session/set_config_option` 切到它，答案按 `absorbCatalogShape` 记进 `thoughtByModel`，**不**改 agent 级 `currentModel`；模型不在 agent 目录里回 `unknown_model`，payload 非字符串回 `bad_payload`。

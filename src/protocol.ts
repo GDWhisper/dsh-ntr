@@ -132,6 +132,7 @@ export type {
   AgentIdPayload,
   AgentInstallPlan,
   AgentInstallResult,
+  AgentInstallStepPlan,
   AgentSaveMode,
   AgentSavePayload,
   AgentSaveResult,
@@ -350,6 +351,7 @@ export type {
   AgentCatalogExtraOption,
   AgentCatalogResult,
   AgentProbeModelsResult,
+  AgentProbeThoughtSummary,
 } from './protocol/catalog.ts'
 
 export { effectiveExposedModels } from './protocol/catalog.ts'
