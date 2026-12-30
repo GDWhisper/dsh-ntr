@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { AgentUsageBucket, DoubaoQuotaAuthStatus } from '../protocol.ts'
+import type { AgentUsageBucket, AgentUsageDetail, DoubaoQuotaAuthStatus } from '../protocol.ts'
 import { placeMenu } from './acp-menu.tsx'
 import { useUi } from './acp-ui.tsx'
 import type { AcpStore } from './store.ts'
@@ -46,6 +46,7 @@ function ensureStyle(): void {
 .ntr-acp-usage-details-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; border: none; background: none; padding: 2px 0; color: var(--dsw-alias-label-secondary, #6b7280); cursor: pointer; font: inherit; font-size: 11px; }
 .ntr-acp-usage-details-toggle:hover { color: inherit; }
 .ntr-acp-usage-details-caret { margin-left: 6px; }
+.ntr-acp-usage-details-caption { margin-bottom: 4px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; }
 .ntr-acp-usage-detail-list { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
 .ntr-acp-usage-detail-row { padding: 4px 0; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
 .ntr-acp-usage-detail-row:first-child { border-top: none; padding-top: 0; }
@@ -231,6 +232,21 @@ export function usageExpiryText(expiresAt: string | undefined, label: (zh: strin
   return earliest
     ? label(`最早到期 ${stamp}`, `Earliest expiry ${stamp}`)
     : label(`到期 ${stamp}`, `Expires ${stamp}`)
+}
+
+/** One per-grant row (name, value, expiry), reused by the preview and the expanded list. */
+export function usageDetailRow(entry: AgentUsageDetail, label: (zh: string, en: string) => string): ReactNode {
+  const expiry = usageExpiryText(entry.expiresAt, label)
+  const valueText = usageBucketValue(entry, label)
+  return (
+    <div className="ntr-acp-usage-detail-row" key={entry.id}>
+      <div className="ntr-acp-usage-detail-head">
+        <span className="ntr-acp-usage-detail-name">{entry.name}</span>
+        <span className="ntr-acp-usage-value" title={valueText}>{usageBucketValueNode(entry, label)}</span>
+      </div>
+      {expiry !== undefined && <div className="ntr-acp-usage-detail-expiry">{expiry}</div>}
+    </div>
+  )
 }
 
 export interface AgyUsageCardProps {
@@ -518,6 +534,12 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
         ))}
         {details.length > 0 && (
           <div className="ntr-acp-usage-details">
+            {!detailsOpen && details[0] !== undefined && (
+              <>
+                <div className="ntr-acp-usage-details-caption">{acp.label('最近到期', 'Expires soonest')}</div>
+                {usageDetailRow(details[0], acp.label)}
+              </>
+            )}
             <button
               type="button"
               className="ntr-acp-usage-details-toggle"
@@ -529,23 +551,12 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
             </button>
             {detailsOpen && (
               <div className="ntr-acp-usage-detail-list">
-                {details.map(entry => {
-                  const expiry = usageExpiryText(entry.expiresAt, acp.label)
-                  const valueText = usageBucketValue(entry, acp.label)
-                  return (
-                    <div className="ntr-acp-usage-detail-row" key={entry.id}>
-                      <div className="ntr-acp-usage-detail-head">
-                        <span className="ntr-acp-usage-detail-name">{entry.name}</span>
-                        <span className="ntr-acp-usage-value" title={valueText}>{usageBucketValueNode(entry, acp.label)}</span>
-                      </div>
-                      {expiry !== undefined && <div className="ntr-acp-usage-detail-expiry">{expiry}</div>}
-                    </div>
-                  )
-                })}
+                {details.map(entry => usageDetailRow(entry, acp.label))}
               </div>
             )}
           </div>
         )}
+
         {result?.status === 'ok' && result.message !== undefined && result.message !== '' && (
           <div className="ntr-acp-usage-note">{result.message}</div>
         )}

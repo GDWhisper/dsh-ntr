@@ -226,6 +226,7 @@ describe('normalizeDoubaoQuota', () => {
   it('lists individual grant rows soonest-expiring first and caps the list', () => {
     const snapshot = normalizeDoubaoQuota({
       incentive_quota_entitlements: [
+        { display: { title: '已用完' }, end_time: 1798000000000, total_amount: '200', used_amount: '200' },
         { display: { title: '每日签到赠送' }, end_time: 1799337960533, total_amount: '200', used_amount: '0', total_used_percent: 0 },
         { display: { title: '活动赠送额度' }, end_time: 1798646325413, total_amount: '400', used_amount: '10', total_used_percent: 2 },
         { display: { title: '无数字' }, end_time: 1798000000000 },

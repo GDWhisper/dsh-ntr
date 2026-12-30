@@ -249,6 +249,8 @@ function detailEntriesOf(overview: Record<string, unknown>): AgentUsageDetail[] 
       }
       if (remainingFraction === undefined && used === undefined && limit === undefined) continue
       const remainingAmount = limit !== undefined && used !== undefined ? Math.max(0, limit - used) : undefined
+      // Exhausted grants carry no remaining quota and would otherwise lead the soonest-expiring list.
+      if (remainingAmount !== undefined ? remainingAmount <= 0 : remainingFraction !== undefined && remainingFraction <= 0) continue
       const expiresAt = isoFromEpoch(entry.end_time) ?? isoFromEpoch(entry.subscription_end_time)
       entries.push({
         id: `doubao-detail-${String(seq++)}`,
