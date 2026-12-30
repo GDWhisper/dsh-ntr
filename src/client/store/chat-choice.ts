@@ -6,10 +6,12 @@
  * One contract shapes the cluster: `AcpConversationChoice` is the plugin's
  * record for one conversation (persisted host-side in `agents.json`), the click
  * writes it optimistically so the chips move at once, and the host records the
- * intent through its own `session/chat-*` routes. `writeChoice` is the SINGLE
- * writer — every write only ADDS to the record (plus the mirror onto the live
- * chat row), so a read that started before the click can never lose a pick it
- * did not know about.
+ * intent through its own `session/chat-*` routes. `writeChoice` handles field
+ * updates (resetting to a clean base across agents, keeping only
+ * `pendingHandoff`), `bindChatAgent` clears the previous agent's derived picks
+ * on switch, and monotonic write fences (`noteBoundWrite` / `noteChoiceWrite`)
+ * stop an earlier in-flight `session/chat-list` answer from reverting a newer
+ * pick.
  *
  * The service never imports the facade: `call` / `mutate` / the snapshot and
  * `flashError` arrive through {@link ChatChoiceHost}, so the broadcast and merge
@@ -30,6 +32,10 @@ export interface ChatChoiceHost {
   state(): UiState
   /** Surface an action failure in the page notice line. */
   flashError(error: unknown): void
+  /** Fence older in-flight `session/chat-list` answers from reverting `chatBoundAgent`. */
+  noteBoundWrite(dshSessionId: string): void
+  /** Fence older in-flight `session/chat-list` answers from reverting or resurrecting `chatChoice`. */
+  noteChoiceWrite(dshSessionId: string): void
 }
 
 /**
@@ -61,7 +67,29 @@ export class ChatChoiceService {
       // picked agent — but the live-session list (`chatSessions`) cannot show
       // that until the turn materializes its session. Recording here is what
       // makes the chip and the picker's checkmark move on the click itself.
-      this.host.mutate({ chatBoundAgent: { ...this.host.state().chatBoundAgent, [dshSessionId]: agentId } })
+      // Fence older `session/chat-list` reads, and when switching to a
+      // different agent clear the previous agent's derived picks (keeping
+      // `pendingHandoff`, matching the host's `patchChatChoice`).
+      const state = this.host.state()
+      const current = state.chatChoice[dshSessionId]
+      this.host.noteBoundWrite(dshSessionId)
+      if (current === undefined || current.agentId !== agentId) {
+        this.host.noteChoiceWrite(dshSessionId)
+      }
+      if (current !== undefined && current.agentId !== agentId) {
+        const chatChoice = { ...state.chatChoice }
+        if (current.pendingHandoff === undefined) {
+          delete chatChoice[dshSessionId]
+        } else {
+          chatChoice[dshSessionId] = { agentId, pendingHandoff: current.pendingHandoff }
+        }
+        this.host.mutate({
+          chatBoundAgent: { ...state.chatBoundAgent, [dshSessionId]: agentId },
+          chatChoice,
+        })
+      } else {
+        this.host.mutate({ chatBoundAgent: { ...state.chatBoundAgent, [dshSessionId]: agentId } })
+      }
     } catch (error) {
       this.host.flashError(error)
       throw error
@@ -177,7 +205,18 @@ export class ChatChoiceService {
     // for the next `session/chat-list`.
     const owner = agentId ?? current?.agentId ?? state.chatBoundAgent[dshSessionId] ?? effectiveDefault(state)
     if (owner === undefined) return
-    const next = update({ ...current, agentId: owner })
+    // Switching agents starts from a clean record so the previous agent's
+    // model/effort/mode/extraConfigs cannot bleed onto the new owner; only
+    // `pendingHandoff` belongs to the conversation itself (matching host
+    // `patchChatChoice`).
+    const base: AcpConversationChoice = current !== undefined && current.agentId === owner
+      ? { ...current, agentId: owner }
+      : {
+          agentId: owner,
+          ...(current?.pendingHandoff === undefined ? {} : { pendingHandoff: current.pendingHandoff }),
+        }
+    const next = update(base)
+    this.host.noteChoiceWrite(dshSessionId)
     this.host.mutate({ chatChoice: { ...state.chatChoice, [dshSessionId]: { ...next, agentId: owner } } })
   }
 }

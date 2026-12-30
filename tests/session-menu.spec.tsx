@@ -304,3 +304,44 @@ describe('the NTR selector no longer owns the advisor switch', () => {
     expect(rootCells()['顾问']).toBeUndefined()
   })
 })
+
+describe('the popup forces a fresh chat-list read after switching agent', () => {
+  it('passes force: true to loadChatSessions when picking an agent', async () => {
+    const second: AgentView = { ...AGY, id: 'pi', title: 'Pi' }
+    const calls: Array<{ sessionId: string; options?: { settleVerdict?: boolean; force?: boolean } }> = []
+    const store = new AcpStore(async (_channel: unknown, endpoint: string) => {
+      if (endpoint === 'agents/list') return { ok: true, value: { agents: [AGY, second] } }
+      if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+      if (endpoint === 'default/agent') return { ok: true, value: {} }
+      if (endpoint === 'default/agent-auto') return { ok: true, value: { auto: AUTO } }
+      if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+      if (endpoint === 'agent/catalog') return { ok: true, value: CATALOG }
+      if (endpoint === 'session/chat-list') return { ok: true, value: { sessions: [], acpMode: true } }
+      if (endpoint === 'session/chat-bind') return { ok: true, value: {} }
+      return { ok: true, value: {} }
+    }, zh => zh)
+    await seed(store)
+    const origLoad = store.loadChatSessions.bind(store)
+    store.loadChatSessions = ((id: string, options?: { settleVerdict?: boolean; force?: boolean }) => {
+      calls.push({ sessionId: id, options })
+      return origLoad(id, options)
+    }) as typeof store.loadChatSessions
+    const session = makeSessionHook({ running: false, pendingSubmissions: [], blank: true })
+    const { container } = render(
+      <>
+        <AcpSessionControls acp={store} sessionId="s1" useSession={session.useSession} />
+        <AcpSessionMenu acp={store} sessionId="s1" useSession={session.useSession} />
+      </>,
+    )
+    const anchor = container.querySelector('[data-ntr-selector="model"]') as HTMLElement
+    act(() => { openAcpMenu('s1', 'root', anchor) })
+    drill('智能体')
+    const piRow = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
+      .find(el => el.textContent?.includes('Pi')) as HTMLElement
+    await act(async () => {
+      fireEvent.click(piRow)
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(calls).toContainEqual({ sessionId: 's1', options: { force: true } })
+  })
+})

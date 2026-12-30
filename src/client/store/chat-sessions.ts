@@ -100,6 +100,18 @@ export class ChatSessionsService {
   private subagentRecordSeq = 0
   private readonly subagentRecordFrames: Array<{ seq: number; dshSessionId: string; record: SubagentRecord }> = []
 
+  /**
+   * Monotonic write order for optimistic `chatBoundAgent` / `chatChoice`
+   * updates (per conversation). A `session/chat-list` read captures both
+   * counters before asking the host; if the user switched agent, model, effort,
+   * mode or extra config (or a `chat/agent-locked` frame settled the binding)
+   * while that read was in flight, the older answer must not overwrite the
+   * newer local value.
+   */
+  private routeWriteSeq = 0
+  private readonly boundWriteSeq = new Map<string, number>()
+  private readonly choiceWriteSeq = new Map<string, number>()
+
   constructor(private readonly host: ChatSessionsHost) {}
 
   // ---- The chat-list read ----
@@ -149,6 +161,8 @@ export class ChatSessionsService {
     // newer than whatever state the host will answer with.
     const subagentRecordFramesAtRead = this.subagentRecordSeq
     const chatRowFramesAtRead = this.chatRowFrameSeq
+    const boundSeqAtRead = this.boundWriteSeq.get(dshSessionId) ?? 0
+    const choiceSeqAtRead = this.choiceWriteSeq.get(dshSessionId) ?? 0
     try {
       const { sessions: listed = [], acpMode, boundAgentId, lockedAgentId, choice } = await this.host.call<{ sessions: ChatSessionView[]; acpMode?: boolean; boundAgentId?: string; lockedAgentId?: string; choice?: AcpConversationChoice }>('session/chat-list', { dshSessionId, refresh: true })
       // The host answer can still describe the released row it had when this
@@ -212,6 +226,10 @@ export class ChatSessionsService {
         this.subagentRecordFrames,
         subagentRecordFramesAtRead,
       )
+      const lockedOwner = chatLockedAgent[dshSessionId]
+      const acceptChoice = choice !== undefined
+        && (this.choiceWriteSeq.get(dshSessionId) ?? 0) === choiceSeqAtRead
+        && (lockedOwner === undefined || choice.agentId === lockedOwner)
       this.host.mutate({
         chatSessions: sessions,
         chatSessionsFor: dshSessionId,
@@ -222,16 +240,19 @@ export class ChatSessionsService {
         // The host's binding (intent + live-session fallback) outranks the
         // optimistic entry this store wrote on the click; a host without the
         // field (older half) simply leaves the optimistic value standing.
-        ...(boundAgentId === undefined
+        // A read that started before a newer local write (or lock frame) must
+        // not roll the binding back to the previous agent.
+        ...(boundAgentId === undefined || (this.boundWriteSeq.get(dshSessionId) ?? 0) !== boundSeqAtRead
           ? {}
           : { chatBoundAgent: { ...state.chatBoundAgent, [dshSessionId]: boundAgentId } }),
         // The persisted pick (model + thought level) — the host's record,
-        // present before any ACP session exists. Merged over the optimistic
-        // entry so a value a click just wrote is not erased by a read that
-        // started before the click landed.
-        ...(choice === undefined
-          ? {}
-          : { chatChoice: { ...state.chatChoice, [dshSessionId]: choice } }),
+        // present before any ACP session exists. A read that started before a
+        // newer optimistic write (or cross-agent clear), or that names a
+        // foreign agent after the conversation locked, must not erase or roll
+        // back the pick.
+        ...(acceptChoice
+          ? { chatChoice: { ...state.chatChoice, [dshSessionId]: choice } }
+          : {}),
         // The seat gate's fallback fact source: absent on an older host half,
         // which then simply never takes the seat over (the allowed failure).
         // A frame-settled verdict outranks any read, whenever it lands: the
@@ -316,7 +337,9 @@ export class ChatSessionsService {
     } catch (error) {
       this.host.flashError(error)
     }
-    await this.loadChatSessions(dshSessionId)
+    // `force`: drop any `session/chat-list` read that began before the mode
+    // switch settled so the refresh reads the post-write host state.
+    await this.loadChatSessions(dshSessionId, { force: true })
   }
 
   /**
@@ -580,9 +603,22 @@ export class ChatSessionsService {
     return { chatPendingLock: next }
   }
 
+  /** Advance the binding write fence so older `session/chat-list` answers cannot revert it. */
+  noteBoundWrite(dshSessionId: string): void {
+    this.routeWriteSeq += 1
+    this.boundWriteSeq.set(dshSessionId, this.routeWriteSeq)
+  }
+
+  /** Advance the choice write fence so older `session/chat-list` answers cannot revert or resurrect it. */
+  noteChoiceWrite(dshSessionId: string): void {
+    this.routeWriteSeq += 1
+    this.choiceWriteSeq.set(dshSessionId, this.routeWriteSeq)
+  }
+
   /** The host locked a conversation at the start of its first ACP turn: the rollback marker is spent. */
   noteAgentLocked(dshSessionId: string): void {
     this.unlocked.delete(dshSessionId)
+    this.noteBoundWrite(dshSessionId)
   }
 
   /** The host rolled a provisional lock back: a read that predates this must not revive it. */

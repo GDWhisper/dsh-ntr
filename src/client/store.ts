@@ -189,7 +189,7 @@ export class AcpStore {
       invalidateSeatCatalog: agentId => this.catalogService.invalidateSeatCatalog(agentId),
       resetAgentSessions: agentId => this.nativeSessions.reset(agentId),
     }, this.saveBannersService)
-    this.chatChoiceService = new ChatChoiceService({ call, mutate, state, flashError })
+    this.chatChoiceService = new ChatChoiceService({ call, mutate, state, flashError, noteBoundWrite: id => this.chatSessionsService.noteBoundWrite(id), noteChoiceWrite: id => this.chatSessionsService.noteChoiceWrite(id) })
     this.chatSessionsService = new ChatSessionsService({
       call,
       mutate,

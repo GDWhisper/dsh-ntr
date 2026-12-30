@@ -310,4 +310,229 @@ describe('the conversation↔agent binding (no DSH model route)', () => {
     expect(calls).toContainEqual({ endpoint: 'default/agent-set', payload: {} })
     expect(store.getSnapshot().defaultAgent).toBeUndefined()
   })
+
+  it('prevents an in-flight stale session/chat-list from reverting a newer agent switch or choice', async () => {
+    let holdFirst: (() => void) | undefined
+    const firstList = new Promise<void>(resolve => { holdFirst = resolve })
+    let listCalls = 0
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        listCalls += 1
+        if (listCalls === 1) {
+          await firstList
+          return {
+            ok: true,
+            value: {
+              sessions: [],
+              acpMode: true,
+              boundAgentId: 'agent-a',
+              choice: { agentId: 'agent-a', modelId: 'agent-a@m1', effort: 'high' },
+            },
+          }
+        }
+        return {
+          ok: true,
+          value: {
+            sessions: [],
+            acpMode: true,
+            boundAgentId: 'agent-b',
+            choice: { agentId: 'agent-b' },
+          },
+        }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+
+    // Starts while chatChoice['chat-race'] is still undefined.
+    const staleRead = store.loadChatSessions('chat-race')
+    await store.bindChatAgent('chat-race', 'agent-b')
+    expect(store.getSnapshot().chatBoundAgent['chat-race']).toBe('agent-b')
+    expect(store.getSnapshot().chatChoice['chat-race']).toBeUndefined()
+
+    holdFirst!()
+    await staleRead
+
+    // The stale pre-switch answer must not write back either agent-a's binding or its choice.
+    expect(store.getSnapshot().chatBoundAgent['chat-race']).toBe('agent-b')
+    expect(store.getSnapshot().chatChoice['chat-race']).toBeUndefined()
+
+    // A subsequent model pick is also protected against reads started after the bind.
+    let releaseSecond: (() => void) | undefined
+    const secondList = new Promise<void>(resolve => { releaseSecond = resolve })
+    const modelStore = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        await secondList
+        return {
+          ok: true,
+          value: { sessions: [], acpMode: true, boundAgentId: 'agent-b', choice: { agentId: 'agent-b' } },
+        }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+    const staleModelRead = modelStore.loadChatSessions('chat-model')
+    await modelStore.setChatSessionModel('chat-model', 'agent-b@m2', 'agent-b')
+    releaseSecond!()
+    await staleModelRead
+    expect(modelStore.getSnapshot().chatChoice['chat-model']).toEqual({ agentId: 'agent-b', modelId: 'agent-b@m2' })
+
+    // A later read that started after the writes still lands normally.
+    await store.loadChatSessions('chat-race', { force: true })
+    expect(store.getSnapshot().chatBoundAgent['chat-race']).toBe('agent-b')
+    expect(store.getSnapshot().chatChoice['chat-race']).toEqual({ agentId: 'agent-b' })
+  })
+
+  it('clears the previous agent choice on switch while preserving pendingHandoff and ignoring stale resurrection', async () => {
+    let releaseStale: (() => void) | undefined
+    const staleGate = new Promise<void>(resolve => { releaseStale = resolve })
+    let listCalls = 0
+    const handoff = { reason: 'history' as const, fromAgentId: 'agent-a' }
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        listCalls += 1
+        if (listCalls === 1) {
+          return {
+            ok: true,
+            value: {
+              sessions: [],
+              acpMode: true,
+              boundAgentId: 'agent-a',
+              choice: {
+                agentId: 'agent-a',
+                modelId: 'agent-a@m1',
+                effort: 'high',
+                mode: 'strict',
+                extraConfigs: { temp: 'low' },
+                pendingHandoff: handoff,
+              },
+            },
+          }
+        }
+        await staleGate
+        return {
+          ok: true,
+          value: {
+            sessions: [],
+            acpMode: true,
+            boundAgentId: 'agent-a',
+            choice: {
+              agentId: 'agent-a',
+              modelId: 'agent-a@m1',
+              effort: 'high',
+              mode: 'strict',
+              extraConfigs: { temp: 'low' },
+              pendingHandoff: handoff,
+            },
+          },
+        }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+
+    await store.loadChatSessions('chat-switch')
+    const stale = store.loadChatSessions('chat-switch')
+
+    // Re-picking the same agent leaves its picks intact.
+    await store.bindChatAgent('chat-switch', 'agent-a')
+    expect(store.getSnapshot().chatChoice['chat-switch']).toMatchObject({
+      agentId: 'agent-a',
+      modelId: 'agent-a@m1',
+      effort: 'high',
+      mode: 'strict',
+      extraConfigs: { temp: 'low' },
+      pendingHandoff: handoff,
+    })
+
+    // Switching to agent-b clears agent-a's derived fields but keeps pendingHandoff.
+    await store.bindChatAgent('chat-switch', 'agent-b')
+    expect(store.getSnapshot().chatBoundAgent['chat-switch']).toBe('agent-b')
+    expect(store.getSnapshot().chatChoice['chat-switch']).toEqual({ agentId: 'agent-b', pendingHandoff: handoff })
+
+    // A stale read from before the switch must not resurrect agent-a.
+    releaseStale!()
+    await stale
+    expect(store.getSnapshot().chatBoundAgent['chat-switch']).toBe('agent-b')
+    expect(store.getSnapshot().chatChoice['chat-switch']).toEqual({ agentId: 'agent-b', pendingHandoff: handoff })
+
+    // Direct cross-agent model write also starts from a clean record (keeping pendingHandoff).
+    await store.setChatSessionModel('chat-switch', 'agent-b@m1', 'agent-b')
+    await store.setChatSessionEffort('chat-switch', 'low', 'agent-b')
+    await store.setChatSessionConfig('chat-switch', 'temp', 'high', 'agent-b')
+    await store.setChatSessionModel('chat-switch', 'agent-c@m9', 'agent-c')
+    expect(store.getSnapshot().chatChoice['chat-switch']).toEqual({
+      agentId: 'agent-c',
+      modelId: 'agent-c@m9',
+      pendingHandoff: handoff,
+    })
+
+    // Without pendingHandoff, switching deletes the previous agent's choice entry completely.
+    const cleanStore = new AcpStore(async () => ({ ok: true, value: {} }), zh => zh)
+    await cleanStore.setChatSessionModel('chat-clean', 'agent-a@m1', 'agent-a')
+    expect(cleanStore.getSnapshot().chatChoice['chat-clean']).toEqual({ agentId: 'agent-a', modelId: 'agent-a@m1' })
+    await cleanStore.bindChatAgent('chat-clean', 'agent-b')
+    expect(cleanStore.getSnapshot().chatBoundAgent['chat-clean']).toBe('agent-b')
+    expect(cleanStore.getSnapshot().chatChoice['chat-clean']).toBeUndefined()
+  })
+
+  it('fences chatBoundAgent and foreign choice against a stale read on chat/agent-locked and forces reload after mode set', async () => {
+    let releaseStale: (() => void) | undefined
+    const staleGate = new Promise<void>(resolve => { releaseStale = resolve })
+    let listCalls = 0
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        listCalls += 1
+        if (listCalls === 1) {
+          await staleGate
+          return {
+            ok: true,
+            value: { sessions: [], acpMode: true, boundAgentId: 'agent-a', choice: { agentId: 'agent-a', mode: 'ask' } },
+          }
+        }
+        return {
+          ok: true,
+          value: { sessions: [], acpMode: true, boundAgentId: 'agent-b', choice: { agentId: 'agent-b', mode: 'auto' } },
+        }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+
+    const stale = store.loadChatSessions('chat-lock')
+    const apply = (event: unknown): Promise<void> =>
+      (store as unknown as { applyEvent(event: unknown): Promise<void> }).applyEvent(event as never)
+    await apply({ type: 'chat/agent-locked', dshSessionId: 'chat-lock', agentId: 'agent-b' })
+    releaseStale!()
+    await stale
+
+    expect(store.getSnapshot().chatLockedAgent['chat-lock']).toBe('agent-b')
+    expect(store.getSnapshot().chatBoundAgent['chat-lock']).toBe('agent-b')
+    expect(store.getSnapshot().chatChoice['chat-lock']).toBeUndefined()
+
+    // Mode switch forces a fresh chat-list instead of reusing an in-flight stale read.
+    let releaseModeStale: (() => void) | undefined
+    const modeStaleGate = new Promise<void>(resolve => { releaseModeStale = resolve })
+    let secondStarted: (() => void) | undefined
+    const secondReadStarted = new Promise<void>(resolve => { secondStarted = resolve })
+    let modeListCalls = 0
+    const modeStore = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        modeListCalls += 1
+        if (modeListCalls === 1) {
+          await modeStaleGate
+          return { ok: true, value: { sessions: [], acpMode: true, boundAgentId: 'agent-a', choice: { agentId: 'agent-a', mode: 'ask' } } }
+        }
+        secondStarted!()
+        return { ok: true, value: { sessions: [], acpMode: true, boundAgentId: 'agent-b', choice: { agentId: 'agent-b', mode: 'auto' } } }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+
+    const preModeRead = modeStore.loadChatSessions('chat-mode')
+    const modeSwitch = modeStore.setChatSessionMode('chat-mode', 'auto', 'agent-b')
+    await secondReadStarted
+    releaseModeStale!()
+    await Promise.all([preModeRead, modeSwitch])
+
+    expect(modeListCalls).toBe(2)
+    expect(modeStore.getSnapshot().chatBoundAgent['chat-mode']).toBe('agent-b')
+    expect(modeStore.getSnapshot().chatChoice['chat-mode']).toEqual({ agentId: 'agent-b', mode: 'auto' })
+  })
 })

@@ -163,7 +163,9 @@ export function AcpSessionMenu(props: AcpClusterProps) {
       } else {
         return
       }
-      await acp.loadChatSessions(sessionId)
+      // `force`: drop any `session/chat-list` read that began before the pick
+      // settled so it cannot hand back the pre-switch binding/choice.
+      await acp.loadChatSessions(sessionId, { force: true })
       closeAcpMenu()
     } catch (error) {
       setAcpMenuError(error instanceof Error ? error.message : String(error))
