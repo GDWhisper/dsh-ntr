@@ -65,7 +65,7 @@ npm version 0.1.6 --no-git-tag-version
 
 ### 3. Release 提交
 
-正文写这一版**面向用户**的改动（与 release note 同一套话）：
+正文写本版本**面向用户**的改动（与 release note 同一套话）：
 
 ```sh
 git add package.json package-lock.json CHANGELOG.md README.md README.en.md
@@ -118,7 +118,14 @@ EOF
 
 ## Release note 规则（面向用户）
 
-- 标题只写 `vX.Y.Z`，**不加主题后缀**；正文先中文版，**第一行必须是一句概括本版主线的总结**（说清这一版集中解决了什么），**严禁**把下面的条目改写成一行、用分号或逗号串起来复述；`---` 分隔后接同结构的英文版。
+- 标题只写 `vX.Y.Z`，**不加主题后缀**；正文先中文版，**第一行必须是一句概括本版本主线的总结**（说明本版本聚焦解决的问题或新增的核心能力），**严禁**把下面的条目改写成一行、用分号或逗号串起来复述；`---` 分隔后接同结构的英文版。
+- **语气与措辞（克制的产品发布风格）**：中英文均须保持专业、克制、清晰的书面表达，**严禁**口语化或营销腔。
+  - **中文**：总结句以「本版本」或核心主题直接起句，避免「这一版」「这一波」「本次带来」等口语；条目采用统一的陈述或动宾句式（如「新增」「支持」「优化」「统一」「修复」），避免「顺带」「修好了」「补上」「搞定」「还能」「不再只报一句」等随意表达，也不使用「重磅」「全面升级」「极大提升」等空泛修饰词。
+  - **英文**：总结句统一使用 `This release ...`（避免与 `This patch` 随意混用），条目首字母大写、措辞简洁正式，同一版本内保持句式与时态一致；避免口语化短语（如 `show up`、`now ships`、`smoothly`、`no longer just`、`a bare`）。
+  - **正反例参考**：
+    - 总结句：避免 `这一版集中扩展了设置页的会话管理能力，并顺带改善附件转发与委派配置的选择体验。` → 推荐 `本版本扩展了设置页的会话管理能力，并优化附件转发与委派配置体验。`
+    - 英文总结：避免 `This patch focuses on expanding session management in settings, alongside smoother attachment forwarding and delegation configuration.` → 推荐 `This release expands session management in settings and improves attachment forwarding and delegation configuration.`
+    - 条目：避免 `修好了……不再只报一句鉴权失败。` / `删除时还能选择连带删除……` → 推荐 `修复……提示过简的问题，明确建议释放对应会话进程后重试。` / `支持在删除时一并删除……`
 - 正文必须保留「中文版 → 单独一行 `---` → 英文版」结构：插件更新卡按这条线选语言展示，缺分隔线时整段原样显示。
 - 清单来自 `git log vPREV..HEAD`（见上方「从提交区间生成记录」）；**严禁**只按本次功能范围或凭记忆写，区间内每一笔用户可见改动都必须有条目。
 - 只写用户能感知到的净改动；**不写根因、不写内部符号 / 文件名 / 实现机制**，也**不写「之前……现在……」的旧行为对照**——一句话讲清改成什么样就够，解释越多越读不出重点。
@@ -127,20 +134,20 @@ EOF
 - 分区只留用得上的：中文 `## 新增` / `## 改进` / `## 修复`，英文对应 `## Added` / `## Improved` / `## Fixed`。
 - **贡献者栏目（有则写，无则不展示）**：统计 `vPREV..HEAD` 区间内除维护者（`GDWhisper`）与 bot（如 `[bot]` / `dependabot`）外的外部贡献者（覆盖区间内所有合入提交，不限于用户可见改动）。有外部贡献者时，放在各语言半区的变更分区之后、`**Full Changelog**` 之前：Release note 用 `## 贡献者` / `## Contributors`，`CHANGELOG.md` 节内按同级降一级用 `### 贡献者` / `### Contributors`（避开 `##` 切片边界）；按区间内首次提交的时间顺序排列，仅列主页链接 `- [@username](https://github.com/username)`（首次在本仓贡献可附 `（首次贡献）` / `(first contribution)`）。无外部贡献者时，不展示该栏目。
 - 两版末尾各一行 `**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/vPREV...vX.Y.Z`。
-- **只记确定性的净改动，折叠迭代噪音**：写这一版留下的最终行为；同一功能在区间内的多次提交必须合并为一条净改动，严禁逐笔记录排错与微调；被推翻、回退或只在开发过程中存在过的中间形态不写。`CHANGELOG.md` 与 release note 使用同一套话。
+- **只记确定性的净改动，折叠迭代噪音**：写本版本留下的最终行为；同一功能在区间内的多次提交必须合并为一条净改动，严禁逐笔记录排错与微调；被推翻、回退或只在开发过程中存在过的中间形态不写。`CHANGELOG.md` 与 release note 使用同一套话。
 - `CHANGELOG.md` 每节标题用 `## [X.Y.Z] - YYYY-MM-DD`，节内同样中英双版（首句总结 + `### 新增` … / `---` / 英文首句 + `### Added` …），新版本加在最上方；**节首那句必须与 release note 的首句逐字一致**，两处话术不许分叉。
 - 骨架（分区、贡献者、compare 链接两版各一份；「贡献者 / Contributors」仅在有外部贡献者时保留，无则省略）：
 
 ```markdown
-<一句概括本版主线的中文总结：说清这一版集中解决了什么，不复述下方条目>
+<一句概括本版本主线的中文总结：以「本版本」或主题起句，使用克制书面语，不复述下方条目>
 
 ## 新增
 
-- **catalog**：后台派出的 agent 进入子智能体清单，条目只读。([459bc73](https://github.com/GDWhisper/dsh-ntr/commit/459bc73))
+- **catalog**：后台派出的 agent 纳入子智能体清单，并以只读条目展示。([459bc73](https://github.com/GDWhisper/dsh-ntr/commit/459bc73))
 
 ## 修复
 
-- **acp**：关闭 DSH 后会话可恢复，退出不再拖长。([f4abd8e](https://github.com/GDWhisper/dsh-ntr/commit/f4abd8e))
+- **acp**：关闭 DSH 后会话保持可恢复，退出流程不再延迟。([f4abd8e](https://github.com/GDWhisper/dsh-ntr/commit/f4abd8e))
 
 ## 贡献者
 
@@ -150,15 +157,15 @@ EOF
 
 ---
 
-<English summary of the release theme in one sentence; do not restate the items below>
+<One-sentence English release summary using "This release ..."; do not restate the items below>
 
 ## Added
 
-- **catalog**: detached workers show up in the subagent catalog as read-only entries. ([459bc73](https://github.com/GDWhisper/dsh-ntr/commit/459bc73))
+- **catalog**: Detached workers appear in the subagent catalog as read-only entries. ([459bc73](https://github.com/GDWhisper/dsh-ntr/commit/459bc73))
 
 ## Fixed
 
-- **acp**: conversations stay recoverable after the host exits, and shutdown is prompt. ([f4abd8e](https://github.com/GDWhisper/dsh-ntr/commit/f4abd8e))
+- **acp**: Conversations remain recoverable after host exit, with prompt shutdown. ([f4abd8e](https://github.com/GDWhisper/dsh-ntr/commit/f4abd8e))
 
 ## Contributors
 
