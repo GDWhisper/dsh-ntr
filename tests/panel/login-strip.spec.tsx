@@ -73,7 +73,7 @@ describe('the login panel carries the settings stylesheet with it', () => {
     const style = [...document.head.querySelectorAll('style')]
       .map(node => node.textContent ?? '')
       .find(text => text.includes('.dwa-login-strip-strip')) ?? ''
-    expect(style).toContain('.dwa-root, .dwa-login-strip, .ntr-auth-banner {')
+    expect(style).toContain('.dwa-root, .dwa-login-strip, .ntr-auth-banner, .dwa-feedback-layer {')
     // The panel is its own surface: it must not inherit the banner's error ink.
     expect(style).toContain('.dwa-login-strip { color: var(--dsw-alias-label-primary')
     // STYLE is a template literal, so a stray backtick or a `${` splits it

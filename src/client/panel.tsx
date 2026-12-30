@@ -20,11 +20,12 @@
  * re-exported at the bottom so no import site had to move.
  */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { LOG_MAX_ENTRIES } from './store.ts'
 import type { AcpStore } from './store.ts'
 import type { DetectedAgentInfo } from '../protocol.ts'
+import { pluginRepoUrl } from '../protocol.ts'
 import { openAcpSettingsDialog } from './acp-ui.tsx'
 import type { AcpSettingsPage } from './acp-ui.tsx'
 import { AddWizard } from './panel/add-wizard.tsx'
@@ -34,6 +35,7 @@ import { ApprovalDeadlinesCard } from './panel/approval-deadlines-card.tsx'
 import { AgentRow } from './panel/agent-row.tsx'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
 import { DiagnosticsCard } from './panel/diagnostics-card.tsx'
+import { FeedbackDialog } from './panel/feedback-dialog.tsx'
 import { IdleReleaseCard } from './panel/idle-release-card.tsx'
 import { NativeSessionsPage } from './panel/native-sessions-page.tsx'
 import { PermissionMirrorCard } from './panel/permission-mirror.tsx'
@@ -100,6 +102,8 @@ export function AcpSettingsSection(props: WithStore) {
   const [sessionsEntered, setSessionsEntered] = useState(props.initialPage === 'sessions')
   const [addOpen, setAddOpen] = useState(props.initialPage === 'add')
   const [updateOpen, setUpdateOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const feedbackButtonRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (props.initialPage !== undefined) {
       setPage(props.initialPage)
@@ -153,6 +157,12 @@ export function AcpSettingsSection(props: WithStore) {
     setAddOpen(true)
     setPage('add')
   }
+  // Every close path (Escape, Cancel, ✕, mask, successful submit) hands focus
+  // back to the trigger that opened the dialog.
+  const closeFeedback = useCallback((): void => {
+    setFeedbackOpen(false)
+    feedbackButtonRef.current?.focus()
+  }, [])
   const presetProblem = ui.preset !== undefined && (!ui.preset.installed || ui.preset.problem !== undefined)
   const update = ui.pluginUpdate
   // A source install cannot be replaced by this browser; the version badge
@@ -277,46 +287,10 @@ export function AcpSettingsSection(props: WithStore) {
       {presetProblem && (
         <div className="dwa-card dwa-card-warn dwa-notice" role="status">
           <span>{acp.label('NTR 模式需要检查，当前可能无法开始对话。', 'NTR mode needs attention; new conversations may be unavailable.')}</span>
-          <button type="button" className="dwa-btn" onClick={() => setPage('diagnostics')}>{acp.label('查看诊断', 'View diagnostics')}</button>
+          <button type="button" className="dwa-btn" onClick={() => setPage('logs')}>{acp.label('查看诊断', 'View diagnostics')}</button>
         </div>
       )}
       <SettingsTabs acp={acp} items={tabItems} activePage={page} onSelect={selectPage} />
-      {page === 'diagnostics' && (
-        <section className="dwa-section">
-          <h3 className="dwa-section-title">{acp.label('连接诊断', 'Connection diagnostics')}</h3>
-          <div className="dwa-preferences">
-            <div className="dwa-preference-row"><span>{acp.label('宿主事件流', 'Host event stream')}</span><span className="dwa-hint">{streamText(ui.stream, acp)}</span></div>
-          </div>
-          <div className="dwa-row-actions">
-            <button type="button" className="dwa-btn" onClick={() => { void acp.resync(); void acp.detectAgents() }} disabled={ui.detecting}>
-              {ui.detecting ? acp.label('检测中...', 'Detecting...') : acp.label('重新检测与刷新', 'Re-detect & Refresh')}
-            </button>
-            {ui.detectSummary !== undefined && <span className="dwa-hint" role="status">{ui.detectSummary}</span>}
-          </div>
-        </section>
-      )}
-      {page === 'diagnostics' && ui.preset !== undefined && (
-        <div className="dwa-card dwa-mode-banner">
-          <div className="dwa-mode-title">
-            {acp.label('NTR 模式', 'NTR mode')}
-            <span className="dwa-badge">{ui.preset.id}</span>
-          </div>
-          <span className={`dwa-badge ${ui.preset.installed ? 'dwa-badge-success' : 'dwa-badge-warn'}`}>
-            {ui.preset.installed ? acp.label('已就绪', 'Ready') : acp.label('需检查', 'Needs attention')}
-          </span>
-          <div className="dwa-mode-copy">
-            {ui.preset.installed
-              ? acp.label('已加入宿主模式列表，新建会话时选择「NTR 模式」即可使用。', 'Added to the harness roster. Pick “NTR mode” when creating a session.')
-              : acp.label('宿主模式列表中没有可用的「NTR 模式」，请检查预设声明。', 'The harness roster has no usable “NTR mode”. Check the preset declaration.')}
-            <code className="dwa-mode-source dwa-mono">{ui.preset.source}</code>
-          </div>
-          {ui.preset.problem !== undefined && (
-            <div className="dwa-hint" style={{ gridColumn: '1 / -1', color: 'var(--ntr-warn)' }}>
-              {acp.label(`宿主报告：${ui.preset.problem}`, `Harness reported: ${ui.preset.problem}`)}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* The master switch of the built-in read-only MCP every agent may be
           offered, with the per-agent opt-outs listed under it. Its own page on
@@ -526,14 +500,63 @@ export function AcpSettingsSection(props: WithStore) {
         </section>
       )}
       {page === 'logs' && <DiagnosticsCard acp={acp} />}
-      <footer className="dwa-health">
-        <div className="dwa-health-status">
-          <span className="dwa-dot" style={{ background: ui.stream === 'live' ? 'var(--ntr-success)' : ui.stream === 'down' ? 'var(--ntr-danger)' : 'var(--ntr-muted)' }} />
-          <span>{streamText(ui.stream, acp)}</span>
-          {ui.preset !== undefined && <span>{ui.preset.installed && !presetProblem ? acp.label('NTR 模式已就绪', 'NTR mode ready') : acp.label('NTR 模式需检查', 'NTR mode needs attention')}</span>}
+      {page === 'logs' && (
+        <section className="dwa-section">
+          <h3 className="dwa-section-title">{acp.label('连接诊断', 'Connection diagnostics')}</h3>
+          <div className="dwa-preferences">
+            <div className="dwa-preference-row"><span>{acp.label('宿主事件流', 'Host event stream')}</span><span className="dwa-hint">{streamText(ui.stream, acp)}</span></div>
+          </div>
+          <div className="dwa-row-actions">
+            <button type="button" className="dwa-btn" onClick={() => { void acp.resync(); void acp.detectAgents() }} disabled={ui.detecting}>
+              {ui.detecting ? acp.label('检测中...', 'Detecting...') : acp.label('重新检测与刷新', 'Re-detect & Refresh')}
+            </button>
+            {ui.detectSummary !== undefined && <span className="dwa-hint" role="status">{ui.detectSummary}</span>}
+          </div>
+        </section>
+      )}
+      {page === 'logs' && ui.preset !== undefined && (
+        <div className="dwa-card dwa-mode-banner">
+          <div className="dwa-mode-title">
+            {acp.label('NTR 模式', 'NTR mode')}
+            <span className="dwa-badge">{ui.preset.id}</span>
+          </div>
+          <span className={`dwa-badge ${ui.preset.installed ? 'dwa-badge-success' : 'dwa-badge-warn'}`}>
+            {ui.preset.installed ? acp.label('已就绪', 'Ready') : acp.label('需检查', 'Needs attention')}
+          </span>
+          <div className="dwa-mode-copy">
+            {ui.preset.installed
+              ? acp.label('已加入宿主模式列表，新建会话时选择「NTR 模式」即可使用。', 'Added to the harness roster. Pick “NTR mode” when creating a session.')
+              : acp.label('宿主模式列表中没有可用的「NTR 模式」，请检查预设声明。', 'The harness roster has no usable “NTR mode”. Check the preset declaration.')}
+            <code className="dwa-mode-source dwa-mono">{ui.preset.source}</code>
+          </div>
+          {ui.preset.problem !== undefined && (
+            <div className="dwa-hint" style={{ gridColumn: '1 / -1', color: 'var(--ntr-warn)' }}>
+              {acp.label(`宿主报告：${ui.preset.problem}`, `Harness reported: ${ui.preset.problem}`)}
+            </div>
+          )}
         </div>
-        {page !== 'diagnostics' && <button type="button" className="dwa-btn dwa-btn-quiet" onClick={() => setPage('diagnostics')}>{acp.label('查看诊断', 'View diagnostics')}</button>}
+      )}
+      <footer className="dwa-health">
+        <a
+          className="dwa-btn dwa-btn-quiet dwa-footer-link"
+          href={pluginRepoUrl()}
+          target="_blank"
+          rel="noreferrer noopener"
+          title={acp.label('打开 GitHub 仓库', 'Open the GitHub repository')}
+        >
+          GitHub
+        </a>
+        <button ref={feedbackButtonRef} type="button" className="dwa-btn dwa-btn-quiet" onClick={() => setFeedbackOpen(true)}>
+          {acp.label('问题反馈', 'Feedback')}
+        </button>
       </footer>
+      {feedbackOpen && (
+        <FeedbackDialog
+          acp={acp}
+          pluginVersion={ui.pluginVersion}
+          onClose={closeFeedback}
+        />
+      )}
     </div>
   )
 }

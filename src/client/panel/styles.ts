@@ -26,13 +26,14 @@ const SPINNER_TICKS = (() => {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
 })()
 const STYLE = `
-/* The design variables are declared for THREE roots: the settings page, and
-   the two surfaces the shared login panel is mounted into OUTSIDE it (the
-   conversation card's own strip, and the card's banner). Without this the
-   panel's buttons, hints and command block rendered unstyled in the dock —
-   and once the settings page had been opened, every --ntr-* fell back to
-   nothing while the text inherited the banner's error ink. */
-.dwa-root, .dwa-login-strip, .ntr-auth-banner {
+/* The design variables are declared for every root the sheet reaches beyond
+   the settings page: the two surfaces the shared login panel is mounted into
+   OUTSIDE it (the conversation card's own strip, and the card's banner) and
+   the body-level portal of the feedback dialog. Without this the panel's
+   buttons, hints and command block rendered unstyled in the dock — and once
+   the settings page had been opened, every --ntr-* fell back to nothing
+   while the text inherited the banner's error ink. */
+.dwa-root, .dwa-login-strip, .ntr-auth-banner, .dwa-feedback-layer {
   --ntr-gap-1: 4px; --ntr-gap-2: 8px; --ntr-gap-3: 12px; --ntr-gap-4: 16px;
   --ntr-radius: 12px; --ntr-radius-sm: 8px;
   --ntr-font: 13px; --ntr-font-sm: 12px; --ntr-font-xs: 11px;
@@ -51,7 +52,7 @@ const STYLE = `
   --ntr-success: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 72%, var(--dsw-alias-label-primary, #111827));
   --ntr-accent: var(--dsw-alias-button-primary-fill, #2563eb);
 }
-.dwa-root, .dwa-root .dwa-login-strip {
+.dwa-root, .dwa-root .dwa-login-strip, .dwa-feedback-layer {
   /* Match the host settings pages' 14 / 13 / 12 type scale while keeping the
      conversation-dock auth banner and login card at their compact sizes. */
   --ntr-font: 14px; --ntr-font-sm: 13px; --ntr-font-xs: 12px;
@@ -66,8 +67,9 @@ const STYLE = `
    different surface and must not inherit that. */
 .dwa-login-strip { color: var(--dsw-alias-label-primary, #111827); }
 .dwa-root [hidden] { display: none !important; }
-.dwa-root button, .dwa-root input, .dwa-root select, .dwa-root textarea { font-family: inherit; }
-.dwa-root input, .dwa-root textarea { min-width: 0; }
+.dwa-root button, .dwa-root input, .dwa-root select, .dwa-root textarea,
+.dwa-feedback-layer button, .dwa-feedback-layer input, .dwa-feedback-layer select, .dwa-feedback-layer textarea { font-family: inherit; }
+.dwa-root input, .dwa-root textarea, .dwa-feedback-layer input, .dwa-feedback-layer textarea { min-width: 0; }
 .dwa-tabs { display: flex; gap: 24px; flex-wrap: wrap; border-bottom: var(--ntr-line); margin-bottom: 24px; }
 .dwa-tabs > button { display: inline-flex; align-items: center; font: inherit; color: var(--ntr-muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 0 0 12px; min-height: 40px; white-space: nowrap; cursor: pointer; }
 .dwa-tabs > button:hover { color: var(--dsw-alias-label-primary, #111827); }
@@ -122,10 +124,32 @@ const STYLE = `
 .dwa-empty h3 { font-size: 16px; font-weight: 550; color: var(--dsw-alias-label-primary, #111827); margin: 0 0 8px; }
 .dwa-empty .dwa-btn { margin-top: 20px; }
 .dwa-health { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 24px; color: var(--ntr-muted); font-size: var(--ntr-font-sm); flex-wrap: wrap; }
-.dwa-health-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.dwa-health-status > span:last-child:not(:nth-child(2)) { padding-left: 12px; border-left: var(--ntr-line); }
+.dwa-footer-link { text-decoration: none; }
+/* 「问题反馈」dialog: portaled to document.body (above the settings dialog), so
+   it carries the --ntr-* token scope on the layer instead of inheriting it
+   from .dwa-root. */
+.dwa-feedback-layer { position: fixed; inset: 0; z-index: 1100; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.dwa-feedback-mask { position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.4)); }
+.dwa-feedback-dialog { position: relative; display: flex; flex-direction: column; gap: 12px; width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: hidden; box-sizing: border-box; padding: 18px 22px 22px; border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #111827); box-shadow: var(--dsw-elevation-prominent, 0 24px 60px rgba(0, 0, 0, 0.25)); font-size: var(--ntr-font); line-height: 1.5; }
+.dwa-feedback-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.dwa-feedback-title { margin: 0; font-size: 16px; font-weight: 600; }
+.dwa-feedback-close.dwa-btn { min-height: 30px; width: 30px; padding: 0; }
+.dwa-feedback-dialog > .dwa-hint { margin: 0; flex: none; }
+.dwa-feedback-form { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; }
+.dwa-feedback-body { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; overflow: auto; padding-right: 2px; }
+.dwa-feedback-form .dwa-form-row { margin-bottom: 0; }
+.dwa-feedback-form > .dwa-form-actions { flex: none; margin-top: 0; }
+.dwa-feedback-textarea { min-height: 76px; resize: vertical; }
+.dwa-feedback-opened { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--ntr-font-xs); color: var(--ntr-muted); }
+.dwa-feedback-opened a { color: var(--ntr-accent); }
+@media (max-width: 520px) {
+  .dwa-feedback-layer { padding: 8px; }
+  .dwa-feedback-dialog { max-height: calc(100vh - 16px); padding: 14px 16px 18px; }
+  .dwa-feedback-form .dwa-form-row { flex-direction: column; }
+}
 .dwa-back { margin-bottom: 16px; }
 .dwa-root button:focus-visible, .dwa-root input:focus-visible, .dwa-root select:focus-visible, .dwa-root textarea:focus-visible, .dwa-root summary:focus-visible,
+.dwa-feedback-layer button:focus-visible, .dwa-feedback-layer input:focus-visible, .dwa-feedback-layer select:focus-visible, .dwa-feedback-layer textarea:focus-visible,
 .dwa-login-strip button:focus-visible {
   outline: 2px solid var(--ntr-accent); outline-offset: 2px;
 }
@@ -991,7 +1015,6 @@ const STYLE = `
   .dwa-tabs > .dwa-tab-status { position: sticky; right: 0; padding-left: 12px; background: var(--dsw-alias-bg-layer-1, #fff); }
   .dwa-tabs::-webkit-scrollbar { display: none; }
   .dwa-tabs.dwa-tabs-nav { overflow: visible; }
-  .dwa-health-status > span:last-child:not(:nth-child(2)) { padding-left: 0; border-left: 0; }
   .dwa-log-row { flex-wrap: wrap; }
   .dwa-mcp-host-row { flex-wrap: wrap; }
   .dwa-model-pane-head { flex-wrap: wrap; }

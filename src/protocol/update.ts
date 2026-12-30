@@ -10,6 +10,11 @@
 /** 本插件发布所在的 GitHub 仓库（发布说明只从这里读） */
 export const PLUGIN_REPO = 'GDWhisper/dsh-ntr'
 
+/** 仓库首页；设置页页脚的「GitHub」入口 */
+export function pluginRepoUrl(): string {
+  return `https://github.com/${PLUGIN_REPO}`
+}
+
 /** 某个版本的 GitHub 发布页；GitHub 不答时也能拼出来 */
 export function pluginReleaseUrl(version: string): string {
   return `https://github.com/${PLUGIN_REPO}/releases/tag/v${version}`

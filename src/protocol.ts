@@ -203,7 +203,7 @@ export type {
   PluginUpdateStatus,
 } from './protocol/update.ts'
 
-export { PLUGIN_REPO, pluginReleaseUrl } from './protocol/update.ts'
+export { PLUGIN_REPO, pluginReleaseUrl, pluginRepoUrl } from './protocol/update.ts'
 
 export type {
   AcpDelegateActivationOutput,

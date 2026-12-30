@@ -347,12 +347,12 @@ describe('AcpSettingsSection navigation', () => {
     expect(byRole('button', 'Always Allow')).toBeDefined()
   })
 
-  it('keeps normal preset provenance behind View diagnostics', async () => {
+  it('keeps normal preset provenance on the Logs tab', async () => {
     await mountPanel()
     const source = 'dsh-ntr/presets/acp/acp.patch.yml'
     expect(screen.queryByText(source)).toBeNull()
     expect(screen.queryByText('NTR 模式需要检查，当前可能无法开始对话。')).toBeNull()
-    await click(byRole('button', '查看诊断'))
+    await category('日志')
     expect(byRole('heading', '连接诊断')).toBeDefined()
     expect(isInaccessible(screen.getByText(source))).toBe(false)
     await category('对话外观')
@@ -362,7 +362,7 @@ describe('AcpSettingsSection navigation', () => {
     expect(provenance === null || isInaccessible(provenance)).toBe(true)
   })
 
-  it('shows an unusable preset warning globally, not just inside diagnostics', async () => {
+  it('shows an unusable preset warning globally and sends View diagnostics to Logs', async () => {
     await mountPanel({ preset: { id: 'acp', source: 'broken/acp.patch.yml', installed: false, problem: 'preset composition failed' } })
     for (const name of ['智能体', '审批时限', '对话外观']) {
       await category(name)
@@ -371,6 +371,7 @@ describe('AcpSettingsSection navigation', () => {
       expect(screen.queryByText('broken/acp.patch.yml')).toBeNull()
     }
     await click(byRole('button', '查看诊断', screen.getByRole('status')))
+    expect(byRole('heading', '连接诊断')).toBeDefined()
     expect(screen.getByText('宿主报告：preset composition failed')).toBeDefined()
   })
 
@@ -423,7 +424,7 @@ describe('AcpSettingsSection navigation', () => {
     // Opening directly from conversation clears fromHost even if previously expanded.
     await click(byRole('button', '在宽窗口中打开'))
     expect(acpSettingsDialogFromHost()).toBe(true)
-    await act(async () => { openAcpSettingsDialog('diagnostics') })
+    await act(async () => { openAcpSettingsDialog('logs') })
     expect(acpSettingsDialogFromHost()).toBe(false)
     const standaloneDialog = byRole('dialog', 'NTR 设置')
     expect(byRole('heading', '连接诊断', standaloneDialog)).toBeDefined()

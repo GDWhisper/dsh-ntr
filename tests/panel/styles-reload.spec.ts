@@ -104,8 +104,8 @@ describe('panel stylesheet hot-reload hygiene', () => {
 
     expect(css).toMatch(/\.dwa-root\s*\{[^}]*padding:\s*8px\s+0;/)
     expect(css).not.toMatch(/@media\s*\(max-width:\s*640px\)\s*\{\s*\.dwa-root\s*\{[^}]*padding:/)
-    expect(css).toMatch(/\.dwa-root,\s*\.dwa-login-strip,\s*\.ntr-auth-banner\s*\{[^}]*--ntr-font:\s*13px;[^}]*--ntr-font-sm:\s*12px;[^}]*--ntr-font-xs:\s*11px;/)
-    expect(css).toMatch(/\.dwa-root,\s*\.dwa-root\s+\.dwa-login-strip\s*\{[^}]*--ntr-font:\s*14px;[^}]*--ntr-font-sm:\s*13px;[^}]*--ntr-font-xs:\s*12px;/)
+    expect(css).toMatch(/\.dwa-root,\s*\.dwa-login-strip,\s*\.ntr-auth-banner,\s*\.dwa-feedback-layer\s*\{[^}]*--ntr-font:\s*13px;[^}]*--ntr-font-sm:\s*12px;[^}]*--ntr-font-xs:\s*11px;/)
+    expect(css).toMatch(/\.dwa-root,\s*\.dwa-root\s+\.dwa-login-strip,\s*\.dwa-feedback-layer\s*\{[^}]*--ntr-font:\s*14px;[^}]*--ntr-font-sm:\s*13px;[^}]*--ntr-font-xs:\s*12px;/)
     expect(css).toMatch(/\.dwa-page-title\s*\{[^}]*font-size:\s*18px;[^}]*line-height:\s*28px;/)
     expect(css).toMatch(/\.dwa-page-actions\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*gap:\s*8px;[^}]*margin-left:\s*auto;/)
     expect(css).toMatch(/\.dwa-btn\s*\{[^}]*min-height:\s*34px;/)

@@ -509,7 +509,7 @@ export function useAcpMenu(): MenuState | null {
 // ---- The NTR settings dialog ----
 
 /** Top-level page of the settings surface; a conversation entry can deep-link one. */
-export type AcpSettingsPage = 'agents' | 'mcp' | 'skills' | 'add' | 'approvals' | 'processes' | 'subagents' | 'advisor' | 'assistant' | 'sessions' | 'appearance' | 'logs' | 'diagnostics'
+export type AcpSettingsPage = 'agents' | 'mcp' | 'skills' | 'add' | 'approvals' | 'processes' | 'subagents' | 'advisor' | 'assistant' | 'sessions' | 'appearance' | 'logs'
 
 /**
  * Open state of the frame-wide NTR settings dialog (`settings-dialog.tsx`).
