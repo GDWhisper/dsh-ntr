@@ -129,7 +129,7 @@ EOF
 - 正文必须保留「中文版 → 单独一行 `---` → 英文版」结构：插件更新卡按这条线选语言展示，缺分隔线时整段原样显示。
 - 清单来自 `git log vPREV..HEAD`（见上方「从提交区间生成记录」）；**严禁**只按本次功能范围或凭记忆写，区间内每一笔用户可见改动都必须有条目。
 - 只写用户能感知到的净改动；**不写根因、不写内部符号 / 文件名 / 实现机制**，也**不写「之前……现在……」的旧行为对照**——一句话讲清改成什么样就够，解释越多越读不出重点。
-- 一条一行，格式 `- **scope**：净改动。([abc1234](https://github.com/GDWhisper/dsh-ntr/commit/abc1234))`；`scope` 用引入它的 commit 的 conventional scope，有 issue 就再挂 issue 链接。同一 commit 对应多条条目时可以重复挂同一个链接。
+- 一条一行，格式 `- 净改动。([abc1234](https://github.com/GDWhisper/dsh-ntr/commit/abc1234))`；**不加** `**panel**：`、`**acp**：`、`**bridge**：` 等 commit scope 前缀，直接用面向用户的陈述句起句，有 issue 就再挂 issue 链接。同一 commit 对应多条条目时可以重复挂同一个链接。
 - 同一分区按提交时间顺序排列，旧的在前。
 - 分区只留用得上的：中文 `## 新增` / `## 改进` / `## 修复`，英文对应 `## Added` / `## Improved` / `## Fixed`。
 - **贡献者栏目（有则写，无则不展示）**：统计 `vPREV..HEAD` 区间内除维护者（`GDWhisper`）与 bot（如 `[bot]` / `dependabot`）外的外部贡献者（覆盖区间内所有合入提交，不限于用户可见改动）。有外部贡献者时，放在各语言半区的变更分区之后、`**Full Changelog**` 之前：Release note 用 `## 贡献者` / `## Contributors`，`CHANGELOG.md` 节内按同级降一级用 `### 贡献者` / `### Contributors`（避开 `##` 切片边界）；按区间内首次提交的时间顺序排列，仅列主页链接 `- [@username](https://github.com/username)`（首次在本仓贡献可附 `（首次贡献）` / `(first contribution)`）。无外部贡献者时，不展示该栏目。
@@ -143,11 +143,11 @@ EOF
 
 ## 新增
 
-- **catalog**：后台派出的 agent 纳入子智能体清单，并以只读条目展示。([459bc73](https://github.com/GDWhisper/dsh-ntr/commit/459bc73))
+- 后台派出的 agent 纳入子智能体清单，并以只读条目展示。([459bc73](https://github.com/GDWhisper/dsh-ntr/commit/459bc73))
 
 ## 修复
 
-- **acp**：关闭 DSH 后会话保持可恢复，退出流程不再延迟。([f4abd8e](https://github.com/GDWhisper/dsh-ntr/commit/f4abd8e))
+- 关闭 DSH 后会话保持可恢复，退出流程不再延迟。([f4abd8e](https://github.com/GDWhisper/dsh-ntr/commit/f4abd8e))
 
 ## 贡献者
 
@@ -161,11 +161,11 @@ EOF
 
 ## Added
 
-- **catalog**: Detached workers appear in the subagent catalog as read-only entries. ([459bc73](https://github.com/GDWhisper/dsh-ntr/commit/459bc73))
+- Detached workers appear in the subagent catalog as read-only entries. ([459bc73](https://github.com/GDWhisper/dsh-ntr/commit/459bc73))
 
 ## Fixed
 
-- **acp**: Conversations remain recoverable after host exit, with prompt shutdown. ([f4abd8e](https://github.com/GDWhisper/dsh-ntr/commit/f4abd8e))
+- Conversations remain recoverable after host exit, with prompt shutdown. ([f4abd8e](https://github.com/GDWhisper/dsh-ntr/commit/f4abd8e))
 
 ## Contributors
 
