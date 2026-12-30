@@ -42,6 +42,7 @@ import type { AcpStore, Block } from './store.ts'
 import type { SubagentDetailEntry } from '../protocol.ts'
 import { AgyStepStream } from './subagent-detail-agy.tsx'
 import { OpenCodeStepStream } from './subagent-detail-opencode.tsx'
+import { PiStepStream } from './subagent-detail-pi.tsx'
 
 /** One dispatch-owned frame's input, as the detail header shows it. */
 export interface SubagentDispatchDetail {
@@ -315,9 +316,14 @@ export function SubagentDetailDialog({ acp }: SubagentDetailDialogProps) {
     () => sortedEntries.filter(entry => entry.source === 'opencode-db'),
     [sortedEntries],
   )
+  const piEntries = useMemo(
+    () => sortedEntries.filter(entry => entry.source === 'pi-transcript'),
+    [sortedEntries],
+  )
   const isOpenCode = record?.childConversationId?.startsWith('ses_') === true || opencodeEntries.length > 0
-  const isAgy = !isOpenCode && (record?.childConversationId !== undefined || agyEntries.length > 0)
-  const isStepStream = isAgy || isOpenCode
+  const isPi = !isOpenCode && (record?.childConversationId?.startsWith('pi:') === true || piEntries.length > 0)
+  const isAgy = !isOpenCode && !isPi && (record?.childConversationId !== undefined || agyEntries.length > 0)
+  const isStepStream = isAgy || isOpenCode || isPi
   const blocks = useMemo(() => subagentDetailBlocks(sortedEntries, childId), [sortedEntries, childId])
   // Both are tick-independent: the open dialog re-renders every second, and
   // the scan plus the pretty-printed input would otherwise rerun per tick.
@@ -348,7 +354,7 @@ export function SubagentDetailDialog({ acp }: SubagentDetailDialogProps) {
       pinned.current = true
     }
     if (pinned.current) node.scrollTop = node.scrollHeight
-  }, [key, blocks, rawView, agyEntries, opencodeEntries])
+  }, [key, blocks, rawView, agyEntries, opencodeEntries, piEntries])
 
   // An open reads the bounded history (`subagents/detail`). The store owns
   // the answered bit (`loaded`): reopening a CodeBuddy worker whose read
@@ -575,6 +581,19 @@ export function SubagentDetailDialog({ acp }: SubagentDetailDialogProps) {
                     </div>
                   )
                   : <OpenCodeStepStream entries={opencodeEntries} t={t} />)
+                : isPi
+                  ? (piEntries.length === 0
+                    ? (
+                      <div className="ntr-acp-subagent-detail-note">
+                        {waiting
+                          ? t('正在读取明细…', 'loading detail…')
+                          : t(
+                            '这个 Pi 子智能体还没有记录到步骤；它可能刚开始工作。',
+                            'This Pi subagent has no recorded steps yet; it may have just started.',
+                          )}
+                      </div>
+                    )
+                    : <PiStepStream entries={piEntries} t={t} />)
                 : isAgy
                   ? (agyEntries.length === 0
                     ? (

@@ -1,15 +1,16 @@
 # 子代理适配：per-agent 事实源与共享接缝
 
 **何时读**：给新 agent 接子代理事实源时；或要判断 per-agent 专属代码还能进哪些共享文件。
-**状态**：N=4（CodeBuddy / agy / OpenCode / ACP v2）已触发抽取五动词接口（`src/bridge/subagent-adapter.ts` · `SubagentFactAdapter`），5 处接缝已按表收敛。
+**状态**：N=5（CodeBuddy / agy / OpenCode / Pi / ACP v2）已触发抽取五动词接口（`src/bridge/subagent-adapter.ts` · `SubagentFactAdapter`），5 处接缝已按表收敛。
 
-## 1. 四种事实源，一份面板契约
+## 1. 五种事实源，一份面板契约
 
 面板契约共享：`SubagentRecord` 六态（`childId = acp:<toolCallId>`）、catalog external 行、明细条目、`agents.json` 的 `subagents` 键。事实源按 agent 分：
 
 - **CodeBuddy**：wire `_meta`（`codebuddy.ai/toolName` / `isBackground` / `parentToolCallId`）驱动识别 / hold / 收口——**回合耦合**（约束 23 的 dispatches / ambient 家族：`turn-stream.ts` 的门面 + `background-hold.ts` / `ambient-wait.ts` 的状态机）。
 - **agy**：wire 无任何生命周期帧（1.5.5 的创建结果帧甚至不带 content），私有 brain transcript 是事实源——**纯观察**（detached，永不 hold 回合）。`conversationId` 由父 transcript 的 GENERIC 创建步恢复（`parseAgyCreation`，时间窗认领：以创建步的 `Completed At` 对照 dispatch `startedAt`，缺失或不可读时才回落 `created_at`——`created_at` / `Created At` 是 agy 开始建子会话的时刻，串行批量可早十余秒）；完成认 `sender=<childId>` 报告，失败认 `sender=system` 的 `encountered an error` 报告（`agySystemFailureText`）→ `failed` + 一条 error notice；late-output watch 无答案时把失败投递成对话 wake（`deliverLateFailure`，不挂回声守卫）。同一 child 被 agy 原生 `send_message` 再唤醒时（只认该调用的 `tool_call` 开场帧；rawInput `Message` + `Recipient` = `childConversationId`，`agySendMessageRecipient`），`AgySubagentTracker` 把已终态的行清 `terminal` / `endedAt` / `error` 回 `running` 并记 `reactivatedAt`（`SubagentRecord` 同字段：客户端 `isSubagentDowngrade` 只认更新的 `reactivatedAt` 才放行回退；counts 继续累加）；每行有界的 `reactivationCallIds`（随记录落盘；重建时回填 Set）+ `knownToolCalls` 挡住重放。内存里没有该行时（宿主重启 / 行被淘汰）用 `recordForChild` 从持久记录经 `agyDispatchFromRecord` 重建。新 watch 对该行 `baseline()` 子 tail，并用 `reportFloorStepIndex` 忽略父 transcript 里上一次的完成报告；`agyReportTimestampMs` 早于 `reactivatedAt`（1s 整秒容差）的迟到旧报告也不收口。下一次新报告 / DONE 兜底才再次收口；`send_message` 不是新派发，不新建行。
 - **OpenCode**：wire 的 `subagent` 工具在启动子会话后立即返回 `"working in the background (sessionID: ses_...)"` 并随后在流里带出 `ses_<id>:<callId>` 工具帧；父回合完成后子代理仍可在后台跑，真实生命周期与步骤存储在本地只读 SQLite 库 `~/.local/share/opencode/opencode.db`（`session_v2` / `session_message` / `session_part`）——**纯观察**（detached，永不 hold 回合）。同步 `task` 工具无 `ses_` 时直接按 wire `completed`/`failed` 收口；后台 `subagent` 缺 `sessionID` 时由 `OpenCodeSubagentPollService` 按 `parent_id` + 时间窗从 `session_v2` 认领。
+- **Pi（`pi-acp` + `pi-subagents`）**：`pi-acp` 不识别 subagent，把 `subagent` / `subagent_resume` / `subagent_wait` 当普通工具转发（无 `_meta`）。`PiSubagentTracker`（`src/bridge/pi-subagents.ts`）识别异步启动返回（`Async: <agent> [<runId>]`）、同步运行终态、`subagent_resume` 唤醒（复用 / 从持久记录重建 `pi:<fromRunId>` 并以 `reactivationCallIds` 防重放）及 `subagent_wait` 终态兜底；`PiSubagentPollService`（`src/bridge/pi-subagent-poll.ts`）只读轮询 `%TEMP%/pi-subagents-user-*/async-subagent-runs/<runId>/status.json` 与 `process-terminal.json` 更新计数、活动与终态，并复用共享两档静默窗口保活/过期；`readPiChildDetail`（`src/bridge/pi-subagent-detail.ts`）按 4 MiB 最新端有界读取 `run-0/session.jsonl`（标 `source: 'pi-transcript'` + `refreshable: true`，由 `PiStepStream` 渲染）；`PiLateOutputService`（`src/bridge/pi-late-output.ts`）在回合收口后只读尾随父会话 `.jsonl` 的 `custom_message`（`customType: 'subagent-notify'`，跳过 `subagent-notify-pending` 并按 `id` 去重），以 `echoGuard: false` 补发唤醒。**纯观察**，不 hold 回合、不杀进程。
 - **ACP v2 / qoder-agent-acp**（`qoder-acp` / `qoder-cn-acp` 预置）：原生子代理走标准 ACP v2 协议——父会话收到 `subagent_update`（子会话 id / title / state）与 `session_message`（委派与镜像回复），子会话的 `session/update` 以独立 `sessionId` 到达。ACP v2 facade（`src/bridge/acp-v2-client.ts`）把父会话控制帧交给事实接缝，把子会话的 `agent_message_chunk` / `agent_thought_chunk` / `tool_call` / `tool_call_update` 按 `dsh-ntr/parentToolCallId` + `dsh-ntr/childSessionId` 标记投影进父会话 transcript（主聊天 `isChildSessionUpdate` 排除、NTR 视图可读、子代理明细直接复用 transcript 读取）；`src/bridge/acp-v2-subagents.ts` 的适配器据这些事件维护 `SubagentRecord`（`childId = acp:<launch toolCallId>`；不写 `childConversationId`，否则会被浏览器当成 agy 步骤流），并在子会话已流式输出的文本不以镜像回复结尾时，把 root 的回复镜像 `session_message` 投影成一条带同 marker 的 `agent_message_chunk` 明细帧（中间进度文本不抑制最终回复）。后台子代理的 launch 完成 ack（`status: 'completed'` 且无 content）不立即收口，等子会话自己的 `state_update` / `subagent_update` 终态；**纯观察**，不 hold 回合，但非终态 dispatch 仍经 `activeWork` 参与空闲释放计数。
 
 两者与观测家族不对称：统一接口**不得**把 CodeBuddy 的回合语义拖进观察型适配器。行为契约见 [protocol.md §6.3 / §6.4](./protocol.md)、落盘见 [state.md §1](./state.md)、明细 UI 见 [ui.md §4.3](./ui.md)。
@@ -18,7 +19,7 @@
 
 ## 2. 现行纪律（保持）
 
-- **专属逻辑进专属模块**：`agy-subagents.ts` · `AgySubagentTracker` / `createAgySubagentAdapter`、`agy-subagent-poll.ts` · `AgySubagentPollService`、`agy-subagent-detail.ts` · `readAgyChildDetail`、`subagent-detail-agy.tsx` · `AgyStepStream`、`agy-transcript.ts`；`opencode-subagents.ts` · `OpenCodeSubagentTracker` / `createOpenCodeSubagentAdapter`、`opencode-subagent-poll.ts` · `OpenCodeSubagentPollService`、`opencode-db.ts` · `readOpenCodeChildDetail` / `readOpenCodeChildSnapshot`、`subagent-detail-opencode.tsx` · `OpenCodeStepStream`；`acp-v2-subagents.ts` · `createAcpV2SubagentAdapter`（v2 子代理记录；明细复用父 transcript，无单独 detail 适配器）。
+- **专属逻辑进专属模块**：`agy-subagents.ts` · `AgySubagentTracker` / `createAgySubagentAdapter`、`agy-subagent-poll.ts` · `AgySubagentPollService`、`agy-subagent-detail.ts` · `readAgyChildDetail`、`subagent-detail-agy.tsx` · `AgyStepStream`、`agy-transcript.ts`；`opencode-subagents.ts` · `OpenCodeSubagentTracker` / `createOpenCodeSubagentAdapter`、`opencode-subagent-poll.ts` · `OpenCodeSubagentPollService`、`opencode-db.ts` · `readOpenCodeChildDetail` / `readOpenCodeChildSnapshot`、`subagent-detail-opencode.tsx` · `OpenCodeStepStream`；`pi-subagents-files.ts` / `pi-subagents.ts` · `PiSubagentTracker` / `createPiSubagentAdapter` / `pi-subagent-poll.ts` · `PiSubagentPollService` / `pi-subagent-detail.ts` · `readPiChildDetail` / `pi-late-output.ts` · `PiLateOutputService` / `subagent-detail-pi.tsx` · `PiStepStream`；`acp-v2-subagents.ts` · `createAcpV2SubagentAdapter`（v2 子代理记录；明细复用父 transcript，无单独 detail 适配器）。
 - **闭包 / deps 注入组合**：适配器模块绝不反向 import manager；共享代码只经 `SubagentAdapterContext` / `SubagentFactAdapter` 到达适配器。
 - **三层门**：`SubagentService.trackFactDispatch` 按 `adapter.matchesAgent(def)` 路由帧；`LiveSession.subagentFacts` 与 `LiveSession.stopFactPolls` 按 `adapter.id` 键控懒创建；浏览器明细门禁认 `SubagentDetailEntry.source` 与 `SubagentDetailResult.refreshable`。CodeBuddy 路径在 `codebuddyMetaOf` 为 undefined 时逐字不变。
 
@@ -28,11 +29,11 @@
 |---|---|---|
 | 1 | `live-session.ts` · `LiveSession.subagentFacts` / `stopFactPolls` | 单一 `Map<adapterId, Map<toolCallId, BackgroundDispatch>>` 与 `Map<adapterId, () => void>` |
 | 2 | `turn-facts.ts` · `hasPendingBackgroundWork` / `clearAmbientState` | 遍历 `session.subagentFacts?.values()`（复用 `dispatchWithinWindows`）与 `session.stopFactPolls` |
-| 3 | `subagent-service.ts` · `registerAdapter` / `trackFactDispatch` / `subagentsDetail` / `terminalizeSessionDispatches` / `disarmFactPolls` | 统一遍历 `SubagentFactAdapter[]`（`recognize` / `observe` / `detail` / `terminalize` / `prune` / `disarm`）；`SubagentService` 构造器注册 agy + opencode + ACP v2 |
+| 3 | `subagent-service.ts` · `registerAdapter` / `trackFactDispatch` / `subagentsDetail` / `terminalizeSessionDispatches` / `disarmFactPolls` | 统一遍历 `SubagentFactAdapter[]`（`recognize` / `observe` / `detail` / `terminalize` / `prune` / `disarm`）；`SubagentService` 构造器注册 agy + opencode + pi + ACP v2 |
 | 4 | `shape.ts` · `subagentDispatchLabel` / `clipSubagentLabel` | 各适配器通过 `label` 动词自持识别与命名；`shape.ts` 仅留 CodeBuddy 路径与共用截断工具 |
-| 5 | 浏览器：`protocol-subagent.ts` · `SubagentDetailResult.refreshable`、`store/subagent-detail.ts` · `loadSubagentDetail`、`subagent-detail.tsx` · `SubagentDetailDialog` | 通用 `refreshable`（+ `source` / `childConversationId`）控制重拉；步骤视图按 `source` 分流（`AgyStepStream` / `OpenCodeStepStream`） |
+| 5 | 浏览器：`protocol-subagent.ts` · `SubagentDetailResult.refreshable`、`store/subagent-detail.ts` · `loadSubagentDetail`、`subagent-detail.tsx` · `SubagentDetailDialog` | 通用 `refreshable`（+ `source` / `childConversationId`）控制重拉；步骤视图按 `source` 分流（`AgyStepStream` / `OpenCodeStepStream` / `PiStepStream`） |
 
-记录往返接缝（`dispatch-shape.ts` · `dispatchRecord`、`src/subagent-records.ts` · `normalizeSubagentRecord`）携带可选字段 `childConversationId`（agy 与 OpenCode 共用）：新字段必须可选、不搞迁移（约束 28）。拆除终态走共享的 `terminalizeSessionDispatches` + `terminalizeFactDispatches`，新适配器必须被它覆盖——绝不永久 running。
+记录往返接缝（`dispatch-shape.ts` · `dispatchRecord`、`src/subagent-records.ts` · `normalizeSubagentRecord`）携带可选字段 `childConversationId`（agy / OpenCode / Pi 共用）：新字段必须可选、不搞迁移（约束 28）。拆除终态走共享的 `terminalizeSessionDispatches` + `terminalizeFactDispatches`，新适配器必须被它覆盖——绝不永久 running。
 
 ## 4. 抽取结果（五动词接口）
 

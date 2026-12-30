@@ -429,7 +429,11 @@ export function createAgySubagentAdapter(options: AgySubagentAdapterOptions): Su
     activeWork: (session, silenceMs, openToolCeilingMs, now, withinWindows) =>
       hasPendingFactDispatches(session, AGY_ADAPTER_ID, silenceMs, openToolCeilingMs, now, withinWindows),
     detail: (sessions, record) => {
-      if (record?.childConversationId === undefined || record.childConversationId.startsWith('ses_')) return undefined
+      if (
+        record?.childConversationId === undefined
+        || record.childConversationId.startsWith('ses_')
+        || record.childConversationId.startsWith('pi:')
+      ) return undefined
       let storeRoot: string | undefined
       for (const session of sessions) {
         storeRoot = options.poll?.storeRoot(session)

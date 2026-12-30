@@ -41,9 +41,11 @@ import { subagentDispatchDeclaresIdentity, subagentDispatchLabel } from './shape
 import { dispatchRecord, dispatchStatus, pruneSessionDispatches, refreshSubagentDispatchLabel } from './dispatch-shape.ts'
 import { createAgySubagentAdapter } from './agy-subagents.ts'
 import { createOpenCodeSubagentAdapter } from './opencode-subagents.ts'
+import { createPiSubagentAdapter } from './pi-subagents.ts'
 import { createAcpV2SubagentAdapter } from './acp-v2-subagents.ts'
 import { AGY_ADAPTER_ID, type AgySubagentPollWiring } from './agy-subagent-poll.ts'
 import type { OpenCodeSubagentPollWiring } from './opencode-subagent-poll.ts'
+import type { PiSubagentPollWiring } from './pi-subagent-poll.ts'
 import type { SubagentAdapterContext, SubagentFactAdapter } from './subagent-adapter.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
 import { describeError } from './errors.ts'
@@ -72,9 +74,14 @@ export interface SubagentHost {
 export function createSubagentPollWirings(deps: {
   storeRootOf(session: LiveSession): string | undefined
   dbPathOf(session: LiveSession): string | undefined
+  piAgentDirOf?(session: LiveSession): string | undefined
   tuning(): Required<import('./types.ts').BridgeTuning>
   silenceWindows(): { silenceMs: number; openToolCeilingMs: number }
-}): { agyPoll: AgySubagentPollWiring & { isAgent?: (def: AcpAgentDef) => boolean }; openCodePoll: OpenCodeSubagentPollWiring } {
+}): {
+  agyPoll: AgySubagentPollWiring & { isAgent?: (def: AcpAgentDef) => boolean }
+  openCodePoll: OpenCodeSubagentPollWiring
+  piPoll?: PiSubagentPollWiring
+} {
   return {
     agyPoll: {
       storeRoot: deps.storeRootOf,
@@ -86,6 +93,13 @@ export function createSubagentPollWirings(deps: {
       tuning: deps.tuning,
       silenceWindows: deps.silenceWindows,
     },
+    ...(deps.piAgentDirOf === undefined ? {} : {
+      piPoll: {
+        agentDir: deps.piAgentDirOf,
+        tuning: deps.tuning,
+        silenceWindows: deps.silenceWindows,
+      },
+    }),
   }
 }
 
@@ -109,6 +123,7 @@ export class SubagentService {
     private readonly host: SubagentHost,
     agyPoll?: AgySubagentPollWiring & { isAgent?: (def: AcpAgentDef) => boolean },
     openCodePoll?: OpenCodeSubagentPollWiring,
+    piPoll?: PiSubagentPollWiring,
   ) {
     this.adapterCtx = {
       noteRecords: (records, options) => { this.noteSubagentRecords(records, options) },
@@ -130,6 +145,10 @@ export class SubagentService {
     }))
     this.registerAdapter(ctx => createOpenCodeSubagentAdapter({
       ...(openCodePoll === undefined ? {} : { poll: openCodePoll }),
+      ctx,
+    }))
+    this.registerAdapter(ctx => createPiSubagentAdapter({
+      ...(piPoll === undefined ? {} : { poll: piPoll }),
       ctx,
     }))
     this.registerAdapter(ctx => createAcpV2SubagentAdapter(ctx))

@@ -109,9 +109,10 @@ export interface SubagentDetailEntry {
    * rather than an ACP `session/update` frame:
    * - `'agy-transcript'`: Antigravity child brain transcript step / notice
    * - `'opencode-db'`: OpenCode local DB child message / part step / notice
+   * - `'pi-transcript'`: Pi child `run-0/session.jsonl` step / notice
    * CodeBuddy entries never carry the marker and render unchanged.
    */
-  source?: 'agy-transcript' | 'opencode-db'
+  source?: 'agy-transcript' | 'opencode-db' | 'pi-transcript'
 }
 
 /** `subagents/detail`: raw transcript entries for one worker (bounded per worker). */

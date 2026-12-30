@@ -303,6 +303,11 @@ export function isOpenCodeCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): b
   return configuredProgramKey(def.command) === 'opencode' && (def.args ?? []).includes('acp')
 }
 
+/** Whether a command+args tuple launches Pi's ACP bridge (`pi-acp`). */
+export function isPiCommand(def: Pick<AcpAgentDef, 'command' | 'args'>): boolean {
+  return configuredProgramKey(def.command) === 'pi-acp'
+}
+
 /**
  * Whether a command+args tuple launches CodeBuddy's ACP server
  * (`codebuddy --acp`).

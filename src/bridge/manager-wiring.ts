@@ -29,6 +29,8 @@ import type { LiveSession } from './turn-stream.ts'
 import { resolveAgyStoreContext } from './agy-failure.ts'
 import { AgyLateOutputService } from './agy-late-output.ts'
 import { OpenCodeLateOutputService } from './opencode-late-output.ts'
+import { PiLateOutputService } from './pi-late-output.ts'
+import { piAgentDir } from './pi-subagents-files.ts'
 import { agyStoreRoot, isAntigravityAgent } from './agy-transcript.ts'
 import { ArchiveReleaseService } from './archive-release-service.ts'
 import { AgentBridge } from './agent-bridge.ts'
@@ -104,6 +106,7 @@ export interface ManagerServices {
   subagents: SubagentService
   lateOutput: AgyLateOutputService
   openCodeLateOutput: OpenCodeLateOutputService
+  piLateOutput: PiLateOutputService
   settings: SettingsService
   choices: ChatChoiceService
   autoDefault: AutoDefaultService
@@ -149,6 +152,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
   let subagents!: SubagentService
   let lateOutput!: AgyLateOutputService
   let openCodeLateOutput!: OpenCodeLateOutputService
+  let piLateOutput!: PiLateOutputService
   let autoDefault!: AutoDefaultService
   let boot!: SessionBootService
 
@@ -343,6 +347,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
   const polls = createSubagentPollWirings({
     storeRootOf: session => storePathOfSession(session, agyStoreRootOf),
     dbPathOf: session => storePathOfSession(session, def => openCodeDbPath(def)),
+    piAgentDirOf: session => storePathOfSession(session, def => piAgentDir(def)),
     tuning: () => tuning,
     silenceWindows: () => silenceWindowsOf(tuning),
   })
@@ -357,8 +362,9 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     sessions: () => registry.sessions(),
     persistAgents: () => persistence.persistAgents(),
     ambientTuning: () => watchdog.ambientTuning,
-    isExternalLateOutputWatching: session => lateOutput.isWatching(session) || openCodeLateOutput.isWatching(session),
-  }, polls.agyPoll, polls.openCodePoll)
+    isExternalLateOutputWatching: session =>
+      lateOutput.isWatching(session) || openCodeLateOutput.isWatching(session) || piLateOutput.isWatching(session),
+  }, polls.agyPoll, polls.openCodePoll, polls.piPoll)
   // The late-output watch reads Antigravity's private transcript. Every
   // manager capability arrives as a closure; the probe pair is the test
   // seam, defaults read the launch command line.
@@ -381,6 +387,18 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
       deliver: (session, text, failure) => failure === true
         ? subagents.deliverLateFailure(session, text, { sourceLabel: "the agent's late output (read from opencode.db)" })
         : subagents.deliverLateReport(session, text, undefined, { echoGuard: false, sourceLabel: "the agent's late output (read from opencode.db)" }),
+    },
+  })
+  piLateOutput = new PiLateOutputService({
+    agentDir: def => piAgentDir(def),
+    tuning: () => tuning,
+    silenceWindows: () => silenceWindowsOf(tuning),
+    host: {
+      defOf: agentId => defOf(agentId),
+      isBusy: session => session.running || hasPromptSlot(session),
+      deliver: (session, text, failure) => failure === true
+        ? subagents.deliverLateFailure(session, text, { sourceLabel: "the agent's late output (read from pi session)" })
+        : subagents.deliverLateReport(session, text, undefined, { echoGuard: false, sourceLabel: "the agent's late output (read from pi session)" }),
     },
   })
   // The settings / tuning cluster (see `SettingsService`) needs the live
@@ -631,6 +649,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     subagents,
     lateOutput,
     openCodeLateOutput,
+    piLateOutput,
     settings,
     choices,
     autoDefault,

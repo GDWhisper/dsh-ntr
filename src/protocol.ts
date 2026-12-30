@@ -40,6 +40,7 @@ export {
   isAntigravityCommand,
   isCodeBuddyCommand,
   isOpenCodeCommand,
+  isPiCommand,
 } from './protocol/agent-def.ts'
 
 export type {
