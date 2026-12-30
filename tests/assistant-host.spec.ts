@@ -166,7 +166,10 @@ describe('assistant host integration', () => {
       pendingPermissionViews: () => pendingPermissions,
       pendingElicitationViews: () => pendingElicitations,
       lockedAgentFor: (sid: string) => (sid === 'dsh-acp-1' ? 'a1' : undefined),
+      agentViews: () => [{ id: 'a1', title: 'Agent One' }],
+      delegateSettings: () => ({ globalDefaultAgent: 'a1', toolAvailable: true, restrictAvailable: true }),
       bindChatAgent: vi.fn(),
+      patchChatChoice: vi.fn(),
     } as unknown as BridgeManager
 
     const host = createAssistantHost({
@@ -393,7 +396,10 @@ describe('assistant host integration', () => {
       pendingPermissionViews: () => [],
       pendingElicitationViews: () => [],
       lockedAgentFor: () => undefined,
+      agentViews: () => [{ id: 'a1', title: 'Agent One' }],
+      delegateSettings: () => ({ globalDefaultAgent: 'a1', toolAvailable: true, restrictAvailable: true }),
       bindChatAgent: vi.fn(),
+      patchChatChoice: vi.fn(),
     } as unknown as BridgeManager
 
     const host = createAssistantHost({

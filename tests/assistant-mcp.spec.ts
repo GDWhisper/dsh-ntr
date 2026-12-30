@@ -181,6 +181,7 @@ describe('assistant scope isolation & loopback MCP', () => {
       expect(listed.status).toBe(200)
       expect(listed.json.result?.tools?.map(t => t.name)).toEqual([
         'assistant_list_workspaces',
+        'assistant_list_dispatch_targets',
         'assistant_list_sessions',
         'assistant_read_session_summary',
         'assistant_dispatch_task',

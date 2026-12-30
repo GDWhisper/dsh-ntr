@@ -32,7 +32,11 @@ import {
 } from './bridge/assistant-native.ts'
 import { AssistantNativePort } from './bridge/assistant-native-port.ts'
 import { createAssistantMcpRuntime, type AssistantMcpSessionObservationLike } from './bridge/assistant-mcp.ts'
-import { executeAssistantTool, type AssistantToolDeps } from './bridge/assistant-tools.ts'
+import { buildAssistantToolSchemas, executeAssistantTool, type AssistantToolDeps } from './bridge/assistant-tools.ts'
+import {
+  buildAssistantDispatchRoster,
+  resolveAssistantAcpDispatchTarget,
+} from './impl/assistant-dispatch.ts'
 import { AssistantSendApprovalLedger } from './bridge/assistant-send-approval.ts'
 import { AssistantTaskTracker, type HostSessionControllerLike } from './bridge/assistant-tasks.ts'
 import type { EventHub } from './impl.ts'
@@ -194,9 +198,20 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     closeSession: sessionId => manager.closeSession(sessionId),
   }
 
+  const readDispatchRoster = () => buildAssistantDispatchRoster(
+    manager.agentViews(),
+    stateStore.getSettings(),
+    manager.delegateSettings(),
+  )
+
   const nativeRunner = new AssistantNativeRunner({
     getLlm: () => ctx.get('llm') as AssistantLlmLike | undefined,
     getAttachments: () => ctx.get('attachments') as AssistantAttachmentsStoreLike | undefined,
+    getTools: () => buildAssistantToolSchemas(readDispatchRoster()).map(tool => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+    })),
     executeTool: (name, args, signal) => executeAssistantTool(toolDeps, name, args, signal),
   })
 
@@ -336,16 +351,20 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     getSessionController: () => ctx.get('sessionController') as HostSessionControllerLike | undefined,
     listWorkspaces: readWorkspaces,
     getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
-    getDefaultAgentId: () => {
-      const settings = stateStore.getSettings()
-      return settings.overrideAgentId ?? port.resolvedDefaultAgent()
-    },
+    getDefaultAgentId: () => manager.defaultAgent(),
     getDefaultDispatchChannel: () => stateStore.getSettings().defaultDispatchChannel ?? 'acp',
     getDefaultDispatchPreset: () => stateStore.getSettings().defaultDispatchPreset,
     getDefaultDispatchNativeModel: () => stateStore.getSettings().defaultDispatchNativeModel,
     getDefaultDispatchNativeEffort: () => stateStore.getSettings().defaultDispatchNativeEffort,
     hasAgent: agentId => manager.defOf(agentId) !== undefined,
+    resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
+      views: manager.agentViews(),
+      settings: stateStore.getSettings(),
+      delegateSettings: manager.delegateSettings(),
+      ...req,
+    }),
     bindChatAgent: (dshSessionId, agentId) => manager.bindChatAgent(dshSessionId, agentId),
+    patchChatChoice: (dshSessionId, patch) => manager.patchChatChoice(dshSessionId, patch),
     selectNativeModel: async (dshSessionId, model, effort) => {
       const agents = ctx.get('agents') as {
         get?(id: string): { model?: { select?(selection: { provider: string; model: string; reasoningEffort?: string }): void } } | undefined
@@ -601,6 +620,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const toolDeps: AssistantToolDeps = {
     listWorkspaces: readWorkspaces,
     getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
+    getDispatchRoster: readDispatchRoster,
     getSnapshot: buildSnapshot,
     isSessionHidden: sessionId => assistant.hidesSession(sessionId) || extractionHiddenIds.has(sessionId) || isHiddenByOthers(sessionId),
     observeSession: async sessionId => {

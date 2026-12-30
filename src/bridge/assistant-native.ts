@@ -82,6 +82,8 @@ export interface AssistantAttachmentsStoreLike {
 export interface AssistantNativeRunnerDeps {
   getLlm: () => AssistantLlmLike | undefined
   getAttachments?: () => AssistantAttachmentsStoreLike | undefined
+  /** Optional dynamic tool schema builder (falls back to `NATIVE_TOOL_SCHEMAS`). */
+  getTools?: () => AssistantLlmToolSchema[]
   executeTool: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<AssistantToolExecResult>
 }
 
@@ -464,11 +466,20 @@ function parseToolArgs(raw: string): { ok: true; args: Record<string, unknown> }
 }
 
 export class AssistantNativeRunner {
+  private lastTools: AssistantLlmToolSchema[] | undefined
+
   constructor(private readonly deps: AssistantNativeRunnerDeps) {}
+
+  /** Return the exact tool list used for the most recent turn (or live tools before any turn runs). */
+  currentTools(): AssistantLlmToolSchema[] {
+    return this.lastTools ?? this.deps.getTools?.() ?? NATIVE_TOOL_SCHEMAS
+  }
 
   async run(args: AssistantNativeRunArgs): Promise<AssistantNativeRunResult> {
     const { settings, history, text, attachments = [], signal, onTextDelta } = args
     if (signal.aborted) return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled' }
+    const activeTools = this.deps.getTools?.() ?? NATIVE_TOOL_SCHEMAS
+    this.lastTools = activeTools
 
     const llm = this.deps.getLlm()
     if (llm === undefined || typeof llm.stream !== 'function') {
@@ -554,7 +565,7 @@ export class AssistantNativeRunner {
             model: candidate.model,
             system: ASSISTANT_SYSTEM_PROMPT,
             messages: requestMessages,
-            tools: NATIVE_TOOL_SCHEMAS,
+            tools: activeTools,
             ...(effort === undefined ? {} : { reasoningEffort: effort }),
             signal,
             purpose: 'assistant',

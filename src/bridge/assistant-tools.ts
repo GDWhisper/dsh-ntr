@@ -1,5 +1,5 @@
 /**
- * Shared tool schemas and executor for the personal assistant's 6 tools.
+ * Shared tool schemas and executor for the personal assistant's tools.
  *
  * Used by both:
  * - `src/bridge/assistant-mcp.ts` (loopback HTTP MCP server for `{ kind: 'assistant' }` ACP processes)
@@ -10,8 +10,10 @@ import type {
   AssistantSnapshot,
   AssistantWorkspaceOption,
 } from '../protocol/assistant.ts'
+import type { AssistantDispatchTargetsPayload } from '../protocol/assistant-dispatch.ts'
 import { truncateAssistantDetail, validateAssistantDispatchRequest } from '../protocol/assistant.ts'
 import { validateAssistantSendRequest } from '../protocol/assistant-send.ts'
+import type { AssistantDispatchRosterState } from '../impl/assistant-dispatch.ts'
 import {
   normalizeExcerptLimits,
   renderSessionExcerpt,
@@ -30,6 +32,8 @@ export interface AssistantToolSessionObservationLike {
 export interface AssistantToolDeps {
   listWorkspaces: () => readonly AssistantWorkspaceOption[]
   getDefaultWorkspaceId: () => string | undefined
+  /** Return the live ACP dispatch roster (mode, default target, enabled targets, schema text). */
+  getDispatchRoster?: () => AssistantDispatchRosterState
   getSnapshot: () => Promise<AssistantSnapshot>
   isSessionHidden?: (sessionId: string) => boolean
   observeSession?: (sessionId: string) => Promise<AssistantToolSessionObservationLike | undefined>
@@ -57,6 +61,7 @@ export const ASSISTANT_INSTRUCTIONS = [
   'You help monitor workspaces and sessions, answer questions concisely, mark notifications read, continue existing task sessions, and dispatch new project-scoped tasks into real top-level ACP or native DSH conversations.',
   'You have no direct filesystem or shell access. When the user wants code edited, files read, or commands executed inside a project, delegate via `assistant_send_to_session` or `assistant_dispatch_task` instead of claiming you inspected or modified files.',
   'Follow-up rule: when the user asks for a follow-up on an existing task session (for example committing changes, fixing a follow-up issue, running tests, or clarifying results from a recently finished task), prefer `assistant_send_to_session` with that sessionId instead of spawning a new session. Use `assistant_dispatch_task` only for new, independent tasks.',
+  'Dispatch roster rule: before dispatching a new ACP task, pick an enabled `agentId` from the `assistant_dispatch_task` schema or call `assistant_list_dispatch_targets` for the latest allowlist (useful if settings changed during a long-lived session). Never invent unlisted agent ids; if the roster is empty or a requested agent is disabled, tell the user clearly.',
   'Approval gate: never send a message to a session you did not originally dispatch without user consent. Calling `assistant_send_to_session` on such a session pauses for explicit user approval on the host; if the user denies or the approval times out/cancels, stop and report that clearly instead of bypassing the gate or opening a duplicate task session without asking.',
   'Memory rule: durable cross-session notes live in global memory (`user_profile.md`) and per-workspace project memory (`project_memory.md`). When the user asks to remember, update, or forget a preference/fact, use `assistant_memory_read` and `assistant_memory_write` (full merged Markdown) or `assistant_memory_delete`. Before dispatching or answering project-specific questions, check the Project Memory Index and read the relevant `workspaceId` via `assistant_memory_read`; when dispatching a task to a project, include any relevant memory excerpts in `task` because project sessions do not read assistant memory automatically. Never store passwords, API keys, or tokens.',
   'Use the provided tools directly whenever live workspace or session state is needed. Reply in the user\'s language.',
@@ -84,6 +89,11 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   {
     name: 'assistant_list_workspaces',
     description: 'List registered DSH project workspaces and the configured default dispatch workspace.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'assistant_list_dispatch_targets',
+    description: 'List the currently enabled ACP agents allowed for `assistant_dispatch_task`, including roster mode (`follow-delegate` or `custom`), default target, identity tags, capability descriptions, and per-agent default model/effort/mode.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -124,10 +134,14 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
         task: { type: 'string' },
         workspaceId: { type: 'string' },
         channel: { type: 'string', enum: ['acp', 'native'] },
-        agentId: { type: 'string' },
-        agentPreset: { type: 'string' },
+        agentId: { type: 'string', description: 'Target ACP agent id (only valid when channel is "acp").' },
+        acpModel: { type: 'string', description: 'Optional ACP model override (only valid when channel is "acp"; omit to use the roster default or agent process default).' },
+        acpEffort: { type: 'string', description: 'Optional ACP reasoning effort override (only valid when channel is "acp"; omit to use the roster default or agent process default).' },
+        acpMode: { type: 'string', description: 'Optional ACP mode override (only valid when channel is "acp"; omit to use the roster default or agent process default).' },
+        agentPreset: { type: 'string', description: 'DSH agent preset id (only valid when channel is "native").' },
         model: {
           type: 'object',
+          description: 'Native DSH model reference (only valid when channel is "native").',
           properties: {
             provider: { type: 'string' },
             model: { type: 'string' },
@@ -135,7 +149,7 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
           required: ['provider', 'model'],
           additionalProperties: false,
         },
-        effort: { type: 'string' },
+        effort: { type: 'string', description: 'Native reasoning effort override (only valid when channel is "native").' },
         title: { type: 'string' },
       },
       required: ['task'],
@@ -216,6 +230,36 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
 ]
 
+/** Build tool schemas with the live ACP dispatch roster embedded in `assistant_dispatch_task.agentId`. */
+export function buildAssistantToolSchemas(
+  roster: Pick<AssistantDispatchRosterState, 'rosterText' | 'defaultAgentId'> | undefined,
+): AssistantToolSchema[] {
+  if (roster === undefined) return [...ASSISTANT_TOOL_SCHEMAS]
+  const defaultNote = roster.defaultAgentId === undefined
+    ? ''
+    : `; defaults to "${roster.defaultAgentId}"`
+  const baseLine = roster.rosterText === ''
+    ? `Target ACP agent id (only valid when channel is "acp"${defaultNote}). No enabled dispatch target is currently available; call \`assistant_list_dispatch_targets\` or check settings.`
+    : `Target ACP agent id (only valid when channel is "acp"${defaultNote}).\n${roster.rosterText}`
+  return ASSISTANT_TOOL_SCHEMAS.map(tool => {
+    if (tool.name !== 'assistant_dispatch_task') return tool
+    const schema = tool.inputSchema as { properties: Record<string, Record<string, unknown>> }
+    return {
+      ...tool,
+      inputSchema: {
+        ...schema,
+        properties: {
+          ...schema.properties,
+          agentId: {
+            ...schema.properties.agentId,
+            description: baseLine,
+          },
+        },
+      },
+    }
+  })
+}
+
 /** Execute one assistant tool call using the shared validated host surface. */
 export async function executeAssistantTool(
   deps: AssistantToolDeps,
@@ -229,6 +273,14 @@ export async function executeAssistantTool(
         defaultDispatchWorkspaceId: deps.getDefaultWorkspaceId() ?? null,
         workspaces: deps.listWorkspaces(),
       })
+    }
+
+    case 'assistant_list_dispatch_targets': {
+      const payload: AssistantDispatchTargetsPayload = deps.getDispatchRoster?.().payload ?? {
+        mode: 'follow-delegate',
+        targets: [],
+      }
+      return jsonText(payload)
     }
 
     case 'assistant_list_sessions': {

@@ -19,6 +19,7 @@ import {
   NATIVE_TOOL_SCHEMAS,
   toNativeRequestMessages,
   type AssistantLlmLike,
+  type AssistantLlmToolSchema,
 } from './assistant-native.ts'
 import type { StoredNativeLlmMessage } from './assistant-native-store.ts'
 
@@ -98,6 +99,8 @@ export async function summarizeNativeTurns(input: {
   signal: AbortSignal
   /** Reuse the active conversation's exact `(system, tools, messages)` prefix for Prompt Cache hits. */
   preferWarmPrefix?: boolean
+  /** Exact dynamic tools list matching the active conversation (defaults to `NATIVE_TOOL_SCHEMAS`). */
+  tools?: AssistantLlmToolSchema[]
   /** Max chars of rendered turns fed to the cold summarizer. */
   maxInputChars?: number
 }): Promise<string> {
@@ -112,7 +115,7 @@ export async function summarizeNativeTurns(input: {
 
   if (input.preferWarmPrefix === true) {
     system = ASSISTANT_SYSTEM_PROMPT
-    tools = NATIVE_TOOL_SCHEMAS
+    tools = input.tools ?? NATIVE_TOOL_SCHEMAS
     messages = [
       ...toNativeRequestMessages(input.turns, input.model, input.previousSummary),
       { role: 'user', content: [{ type: 'text', text: SHADOW_SUMMARY_INSTRUCTION }] },

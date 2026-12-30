@@ -396,6 +396,9 @@ export class AssistantNativePort {
     const capturedEpoch = this.resetEpoch
     const capturedRevision = this.historyRevision
     this.deps.onBindingChange()
+    const currentTools = typeof this.deps.runner.currentTools === 'function'
+      ? this.deps.runner.currentTools()
+      : undefined
     try {
       const summary = await summarizeNativeTurns({
         getLlm: this.deps.getLlm,
@@ -405,6 +408,7 @@ export class AssistantNativePort {
         turns: split.head,
         signal: controller.signal,
         preferWarmPrefix: opts?.preferWarmActive === true,
+        ...(opts?.preferWarmActive === true && currentTools !== undefined ? { tools: currentTools } : {}),
       })
       if (this.disposed || this.resetEpoch !== capturedEpoch || controller.signal.aborted) {
         return { ok: false, error: 'cancelled', message: 'Context compaction was cancelled' }
@@ -502,6 +506,9 @@ export class AssistantNativePort {
     const capturedRevision = this.historyRevision
     const capturedCount = split.head.length
     const headDigest = nativeHeadDigest(split.head)
+    const currentTools = typeof this.deps.runner.currentTools === 'function'
+      ? this.deps.runner.currentTools()
+      : undefined
     try {
       const summary = await summarizeNativeTurns({
         getLlm: this.deps.getLlm,
@@ -511,6 +518,7 @@ export class AssistantNativePort {
         turns: split.head,
         signal: controller.signal,
         preferWarmPrefix: true,
+        ...(currentTools === undefined ? {} : { tools: currentTools }),
       })
       if (this.disposed || this.resetEpoch !== capturedEpoch || controller.signal.aborted) return
       if (this.historyRevision !== capturedRevision || capturedCount >= this.llmMessages.length) return

@@ -11,6 +11,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   ASSISTANT_INSTRUCTIONS,
   ASSISTANT_TOOL_SCHEMAS,
+  buildAssistantToolSchemas,
   executeAssistantTool,
   type AssistantToolDeps,
   type AssistantToolSessionObservationLike,
@@ -87,7 +88,15 @@ export function createAssistantMcpRuntime(deps: AssistantMcpDeps): AssistantMcpR
     serverInfo: { name: DSH_ASSISTANT_MCP_NAME, version: PLUGIN_VERSION || '0.0.0' },
     instructions: ASSISTANT_INSTRUCTIONS,
     authenticateToken,
-    listTools: () => ASSISTANT_MCP_TOOLS,
+    listTools: () => (
+      deps.getDispatchRoster === undefined
+        ? ASSISTANT_MCP_TOOLS
+        : buildAssistantToolSchemas(deps.getDispatchRoster()).map(tool => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          }))
+    ),
     callTool: async (_rawToken, params, signal): Promise<InteropMcpToolResult> => {
       const result = await executeAssistantTool(deps, params.name, params.arguments, signal)
       return {

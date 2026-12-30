@@ -23,6 +23,13 @@ import {
   type AssistantContextSettingsPatch,
   type AssistantContextStatusView,
 } from './assistant-context.ts'
+import {
+  applyAssistantDispatchSettingsPatch,
+  normalizeAssistantDispatchSettings,
+  validateAssistantDispatchSettingsPatch,
+  type AssistantDispatchSettings,
+  type AssistantDispatchSettingsPatch,
+} from './assistant-dispatch.ts'
 import type { PendingElicitationView } from './elicitation.ts'
 import type { PermissionAskKind, PermissionOptionView, PermissionQuestionView } from './events.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
@@ -105,6 +112,8 @@ export interface AssistantSettings {
   defaultDispatchNativeModel?: AssistantModelRef
   /** Optional reasoning effort selected for newly dispatched native tasks. */
   defaultDispatchNativeEffort?: string
+  /** Optional ACP dispatch roster preferences (defaults to following `acp_delegate`). */
+  dispatch?: AssistantDispatchSettings
   /** Optional durable long-term memory preferences (defaults apply when omitted). */
   memory?: AssistantMemorySettings
   /** Optional context compaction, shadow summary, and cold-wake cost preferences. */
@@ -128,6 +137,7 @@ export type AssistantSettingsPatch = {
   defaultDispatchPreset?: string | null
   defaultDispatchNativeModel?: AssistantModelRef | null
   defaultDispatchNativeEffort?: string | null
+  dispatch?: AssistantDispatchSettingsPatch | null
   memory?: AssistantMemorySettingsPatch | null
   context?: AssistantContextSettingsPatch | null
 }
@@ -296,6 +306,12 @@ export interface AssistantDispatchRequest {
   workspaceId?: string
   channel?: AssistantChannel
   agentId?: string
+  /** Optional ACP model override (only valid when channel is `"acp"`). */
+  acpModel?: string
+  /** Optional ACP reasoning effort override (only valid when channel is `"acp"`). */
+  acpEffort?: string
+  /** Optional ACP mode override (only valid when channel is `"acp"`). */
+  acpMode?: string
   agentPreset?: string
   model?: AssistantModelRef
   effort?: string
@@ -402,11 +418,25 @@ export function validateAssistantDispatchRequest(
     const cleaned = cleanOptionalString(raw.effort)
     if (cleaned !== undefined) req.effort = cleaned
   }
-  if (req.channel === 'acp' && (req.agentPreset !== undefined || req.model !== undefined || req.effort !== undefined)) {
+  for (const key of ['acpModel', 'acpEffort', 'acpMode'] as const) {
+    const value = raw[key]
+    if (value === undefined) continue
+    if (typeof value !== 'string' || value.length > 256) {
+      return { ok: false, message: `${key} must be a string` }
+    }
+    const cleaned = cleanOptionalString(value)
+    if (cleaned !== undefined) req[key] = cleaned
+  }
+  const hasAcpOnly = req.agentId !== undefined || req.acpModel !== undefined || req.acpEffort !== undefined || req.acpMode !== undefined
+  const hasNativeOnly = req.agentPreset !== undefined || req.model !== undefined || req.effort !== undefined
+  if (req.channel === 'acp' && hasNativeOnly) {
     return { ok: false, message: 'agentPreset, model, and effort are only valid when channel is "native"' }
   }
-  if (req.channel === 'native' && req.agentId !== undefined) {
-    return { ok: false, message: 'agentId is only valid when channel is "acp"' }
+  if (req.channel === 'native' && hasAcpOnly) {
+    return { ok: false, message: 'agentId, acpModel, acpEffort, and acpMode are only valid when channel is "acp"' }
+  }
+  if (req.channel === undefined && hasAcpOnly && hasNativeOnly) {
+    return { ok: false, message: 'Cannot mix ACP fields (agentId/acpModel/acpEffort/acpMode) with native fields (agentPreset/model/effort)' }
   }
   if (raw.title !== undefined) {
     if (typeof raw.title !== 'string' || raw.title.length > 200) {
@@ -610,6 +640,10 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (defaultDispatchNativeEffort !== undefined && defaultDispatchNativeModel !== undefined) {
     out.defaultDispatchNativeEffort = defaultDispatchNativeEffort
   }
+  const dispatch = normalizeAssistantDispatchSettings(raw.dispatch)
+  if (dispatch !== undefined) {
+    out.dispatch = dispatch
+  }
   const memory = normalizeAssistantMemorySettings(raw.memory)
   if (memory !== undefined) {
     out.memory = memory
@@ -740,6 +774,15 @@ export function applyAssistantSettingsPatch(
     patch.defaultDispatchNativeModel,
     patch.defaultDispatchNativeEffort,
   )
+  if (patch.dispatch !== undefined) {
+    if (patch.dispatch === null) {
+      delete next.dispatch
+    } else {
+      const mergedDispatch = applyAssistantDispatchSettingsPatch(next.dispatch, patch.dispatch)
+      if (mergedDispatch === undefined) delete next.dispatch
+      else next.dispatch = mergedDispatch
+    }
+  }
   if (patch.memory !== undefined) {
     if (patch.memory === null) {
       delete next.memory
@@ -864,6 +907,13 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     }
     return 'logoStyle must be "animated", "minimal", or null'
   }
+  const checkDispatch = (): string | undefined => {
+    if (raw.dispatch === undefined) return undefined
+    const parsed = validateAssistantDispatchSettingsPatch(raw.dispatch)
+    if (!parsed.ok) return parsed.message
+    patch.dispatch = parsed.patch
+    return undefined
+  }
   const checkMemory = (): string | undefined => {
     if (raw.memory === undefined) return undefined
     const parsed = validateAssistantMemorySettingsPatch(raw.memory)
@@ -895,6 +945,7 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     ?? checkOptStr('defaultDispatchPreset')
     ?? checkModelRef('defaultDispatchNativeModel')
     ?? checkOptStr('defaultDispatchNativeEffort')
+    ?? checkDispatch()
     ?? checkMemory()
     ?? checkContext()
   if (err !== undefined) return { ok: false, message: err }

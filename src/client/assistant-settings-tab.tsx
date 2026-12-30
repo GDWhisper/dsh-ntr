@@ -3,6 +3,7 @@
  */
 import { useEffect, useId, useState } from 'react'
 import { AssistantContextSettings } from './assistant-context-settings.tsx'
+import { AssistantDispatchSettings } from './assistant-dispatch-settings.tsx'
 import { AssistantLogo } from './assistant-logo.tsx'
 import { AssistantMemorySettings } from './assistant-memory-settings.tsx'
 import { AssistantNativeFallbackFields, AssistantNativeModelFields } from './assistant-native-fields.tsx'
@@ -616,6 +617,14 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           </select>
         </div>
       </div>
+
+      <AssistantDispatchSettings
+        acp={acp}
+        ui={ui}
+        settings={settings}
+        saving={saving}
+        patch={patch}
+      />
 
       <AssistantContextSettings
         acp={acp}

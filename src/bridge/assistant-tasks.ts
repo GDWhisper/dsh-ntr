@@ -24,6 +24,8 @@ import {
   type AssistantTaskView,
   type AssistantWorkspaceOption,
 } from '../protocol/assistant.ts'
+import { buildAdapterModelId } from '../impl/catalog.ts'
+import type { AcpConversationChoice } from '../protocol.ts'
 import { pluginStateDir } from './state-paths.ts'
 
 interface StoredAssistantTasksFile {
@@ -85,7 +87,18 @@ export interface AssistantTaskTrackerDeps {
   getDefaultDispatchNativeModel?: () => AssistantModelRef | undefined
   getDefaultDispatchNativeEffort?: () => string | undefined
   hasAgent: (agentId: string) => boolean
+  /** Optional strict ACP dispatch allowlist + per-axis default resolver. */
+  resolveAcpDispatchTarget?: (req: {
+    agentId?: string
+    acpModel?: string
+    acpEffort?: string
+    acpMode?: string
+  }) =>
+    | { ok: true; agentId: string; model?: string; effort?: string; mode?: string }
+    | { ok: false; error: 'agent_unavailable'; message: string }
   bindChatAgent: (dshSessionId: string, agentId: string) => void
+  /** Persist initial ACP choice axes (`agentId`, `modelId`, `effort`, `mode`) before the first prompt. */
+  patchChatChoice?: (dshSessionId: string, patch: Partial<AcpConversationChoice>) => void
   /** Apply native provider/model/effort selection to a newly created native session. */
   selectNativeModel?: (dshSessionId: string, model: AssistantModelRef, effort?: string) => Promise<void> | void
   /** Best-effort cleanup for a blank DSH session if setup fails before the task row is registered. */
@@ -393,11 +406,20 @@ export class AssistantTaskTracker {
         message: `Workspace "${workspaceId}" is not registered on this host`,
       }
     }
+    const hasAcpHint =
+      req.agentId !== undefined
+      || req.acpModel !== undefined
+      || req.acpEffort !== undefined
+      || req.acpMode !== undefined
+    const hasNativeHint =
+      req.agentPreset !== undefined
+      || req.model !== undefined
+      || req.effort !== undefined
     const channel: AssistantChannel =
       req.channel
-      ?? (req.agentId !== undefined
+      ?? (hasAcpHint
         ? 'acp'
-        : req.agentPreset !== undefined || req.model !== undefined
+        : hasNativeHint
           ? 'native'
           : (this.deps.getDefaultDispatchChannel?.() ?? 'acp'))
 
@@ -405,6 +427,9 @@ export class AssistantTaskTracker {
     let targetPreset = 'acp'
     let nativeModel: AssistantModelRef | undefined
     let nativeEffort: string | undefined
+    let acpModel: string | undefined
+    let acpEffort: string | undefined
+    let acpMode: string | undefined
 
     if (channel === 'native') {
       const requestedPreset = req.agentPreset ?? this.deps.getDefaultDispatchPreset?.() ?? 'standard'
@@ -421,6 +446,18 @@ export class AssistantTaskTracker {
         return { ok: false, error: 'model_unavailable', message: 'Specify a native model when setting reasoning effort for native dispatch' }
       }
       agentId = nativeModel !== undefined ? `${nativeModel.provider}/${nativeModel.model}` : targetPreset
+    } else if (this.deps.resolveAcpDispatchTarget !== undefined) {
+      const resolved = this.deps.resolveAcpDispatchTarget({
+        ...(req.agentId === undefined ? {} : { agentId: req.agentId }),
+        ...(req.acpModel === undefined ? {} : { acpModel: req.acpModel }),
+        ...(req.acpEffort === undefined ? {} : { acpEffort: req.acpEffort }),
+        ...(req.acpMode === undefined ? {} : { acpMode: req.acpMode }),
+      })
+      if (!resolved.ok) return resolved
+      agentId = resolved.agentId
+      acpModel = resolved.model
+      acpEffort = resolved.effort
+      acpMode = resolved.mode
     } else {
       const resolvedAgent = req.agentId ?? this.deps.getDefaultAgentId()
       if (resolvedAgent === undefined || !this.deps.hasAgent(resolvedAgent)) {
@@ -483,6 +520,17 @@ export class AssistantTaskTracker {
         }
       } else {
         this.deps.bindChatAgent(createdSessionId, agentId)
+        if (
+          this.deps.patchChatChoice !== undefined
+          && (acpModel !== undefined || acpEffort !== undefined || acpMode !== undefined)
+        ) {
+          this.deps.patchChatChoice(createdSessionId, {
+            agentId,
+            ...(acpModel === undefined ? {} : { modelId: buildAdapterModelId(agentId, acpModel) }),
+            ...(acpEffort === undefined ? {} : { effort: acpEffort }),
+            ...(acpMode === undefined ? {} : { mode: acpMode }),
+          })
+        }
       }
 
       const nowMs = this.now()
