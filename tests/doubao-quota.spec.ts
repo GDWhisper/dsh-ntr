@@ -42,8 +42,25 @@ interface QuotaFetchOptions {
   summary?: unknown
   overview?: unknown
   cards?: unknown
+  checkin?: unknown
   expire?: boolean
   failSummaryTimes?: number
+}
+
+const checkinDetail = {
+  campaign_code: 'pc_incentive_task_mvp_v3',
+  tasks: [{
+    campaign_code: 'daily_signin',
+    campaign_group_code: 'pc_incentive_task_mvp_v3',
+    task_status: 2,
+    daily_checkin: {
+      checked_in_today: false,
+      continuous_days: 41,
+      last_checkin_date: '2026-12-29',
+      reward: { reward_amount: 200 },
+      reward_status: 3,
+    },
+  }],
 }
 
 function quotaFetch(options: QuotaFetchOptions = {}): { fetcher: typeof fetch; paths: string[]; cookies: string[] } {
@@ -60,7 +77,7 @@ function quotaFetch(options: QuotaFetchOptions = {}): { fetcher: typeof fetch; p
         : jsonResponse({ code: 0, data: { user_id_str: '123', is_visitor_account: false } })
     }
     if (url.pathname === '/alice/user/launch') {
-      return jsonResponse({ code: 0, data: { assistant_bot_id: '1', country: 'CN', config: { web_id: '42', ttwid: 'tw' } } })
+      return jsonResponse({ code: 0, data: { assistant_bot_id: '1', country: 'CN', config: { web_id: '42', ttwid: 'tw' }, ug_campaign_info: { campaign_group_code: '' } } })
     }
     if (url.pathname === '/alice/commerce/sale/subscription/quota/summary/') {
       if (summaryFailures < (options.failSummaryTimes ?? 0)) {
@@ -74,6 +91,9 @@ function quotaFetch(options: QuotaFetchOptions = {}): { fetcher: typeof fetch; p
     }
     if (url.pathname === '/alice/commerce/marketing/card/list/') {
       return jsonResponse({ code: 0, data: options.cards ?? { cards: [] } })
+    }
+    if (url.pathname === '/alice/ug/campaign/v3/detail/') {
+      return jsonResponse({ code: 0, data: options.checkin ?? checkinDetail })
     }
     return jsonResponse({ code: 404, data: { message: 'unexpected path' } }, 404)
   }) as typeof fetch
@@ -107,6 +127,7 @@ describe('readDoubaoWebQuota', () => {
       '/alice/commerce/sale/subscription/quota/summary/',
       '/alice/commerce/sale/subscription/overview/',
       '/alice/commerce/marketing/card/list/',
+      '/alice/ug/campaign/v3/detail/',
     ])
     expect(cookies.every(cookie => cookie.includes('sessionid=s'))).toBe(true)
   })
@@ -272,6 +293,144 @@ describe('DoubaoQuotaService', () => {
     expect(result.message).toContain('额外额度包')
     expect(result.detailUrl).toBe('https://www.doubao.com/member/quota-balance-detail?x=1')
     expect(result.details?.map(entry => entry.name)).toEqual(['活动赠送额度'])
+  })
+
+  it('includes today\'s check-in summary in the quota read', async () => {
+    const dir = tempDir()
+    const { fetcher } = quotaFetch({
+      overview: {}, checkin: {
+        campaign_code: 'pc_incentive_task_mvp_v3',
+        tasks: [{
+          campaign_code: 'daily_signin',
+          campaign_group_code: 'pc_incentive_task_mvp_v3',
+          task_status: 3,
+          daily_checkin: { checked_in_today: true, continuous_days: 42, last_checkin_date: '2026-12-30', reward: { reward_amount: 200 }, reward_status: 3 },
+        }],
+      },
+    })
+    const service = serviceWith(dir, fetcher)
+    expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
+    const { result } = await service.read('doubao')
+    expect(result.status).toBe('ok')
+    expect(result.checkin).toEqual({ state: 'checked', rewardAmount: 200, streak: 42, lastDate: '2026-12-30' })
+  })
+
+  it('omits the check-in field without failing the quota read when the detail endpoint breaks', async () => {
+    const dir = tempDir()
+    const base = quotaFetch()
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const href = String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+      if (href.includes('/alice/ug/campaign/v3/detail/')) return jsonResponse({ code: 500, data: { message: 'boom' } }, 500)
+      return base.fetcher(input, init)
+    }) as typeof fetch
+    const service = serviceWith(dir, fetcher)
+    expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
+    const { result } = await service.read('doubao')
+    expect(result.status).toBe('ok')
+    expect(result.checkin).toBeUndefined()
+    expect(result.groups).toHaveLength(1)
+  })
+
+  it('refuses to check in without a bound web cookie', async () => {
+    const dir = tempDir()
+    const runner = vi.fn()
+    const service = new DoubaoQuotaService({ cookiePath: join(dir, DOUBAO_WEBCOOKIE_FILE), fetcher: quotaFetch().fetcher, checkinRunner: runner })
+    const result = await service.checkin()
+    expect(result.state).toBe('failed')
+    expect(result.message).toContain('网页授权')
+    expect(runner).not.toHaveBeenCalled()
+  })
+
+  it('answers already when today is checked in, without opening a browser', async () => {
+    const dir = tempDir()
+    const runner = vi.fn()
+    const { fetcher } = quotaFetch({
+      checkin: {
+        campaign_code: 'pc_incentive_task_mvp_v3',
+        tasks: [{
+          campaign_code: 'daily_signin',
+          campaign_group_code: 'pc_incentive_task_mvp_v3',
+          task_status: 3,
+          daily_checkin: { checked_in_today: true, continuous_days: 42, reward: { reward_amount: 200 }, reward_status: 3 },
+        }],
+      },
+    })
+    const service = new DoubaoQuotaService({ cookiePath: join(dir, DOUBAO_WEBCOOKIE_FILE), fetcher, checkinRunner: runner })
+    expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
+    expect(await service.checkin()).toEqual({ state: 'already', rewardAmount: 200, message: '今天已经签到过了。' })
+    expect(runner).not.toHaveBeenCalled()
+  })
+
+  it('reports inactive accounts as ineligible without opening a browser', async () => {
+    const dir = tempDir()
+    const runner = vi.fn()
+    const { fetcher } = quotaFetch({ checkin: { campaign_code: 'pc_incentive_task_mvp_v3', tasks: [] } })
+    const service = new DoubaoQuotaService({ cookiePath: join(dir, DOUBAO_WEBCOOKIE_FILE), fetcher, checkinRunner: runner })
+    expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
+    const result = await service.checkin()
+    expect(result.state).toBe('ineligible')
+    expect(runner).not.toHaveBeenCalled()
+  })
+
+  it('treats reward failure as a stop even when the account reads as claimable', async () => {
+    const dir = tempDir()
+    const runner = vi.fn()
+    const { fetcher } = quotaFetch({
+      checkin: {
+        campaign_code: 'pc_incentive_task_mvp_v3',
+        tasks: [{
+          campaign_code: 'daily_signin',
+          campaign_group_code: 'pc_incentive_task_mvp_v3',
+          task_status: 2,
+          daily_checkin: { checked_in_today: false, reward: { reward_amount: 200 }, reward_status: 4 },
+        }],
+      },
+    })
+    const service = new DoubaoQuotaService({ cookiePath: join(dir, DOUBAO_WEBCOOKIE_FILE), fetcher, checkinRunner: runner })
+    expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
+    const result = await service.checkin()
+    expect(result.state).toBe('failed')
+    expect(result.message).toContain('奖励发放异常')
+    expect(runner).not.toHaveBeenCalled()
+  })
+
+  it('aborts an in-flight browser check-in on dispose and refuses new ones', async () => {
+    const dir = tempDir()
+    let seenSignal: AbortSignal | undefined
+    const runner = vi.fn((_input: unknown, deps?: { signal?: AbortSignal }) => {
+      seenSignal = deps?.signal
+      return new Promise<{ state: 'failed'; message: string }>(resolve => {
+        deps?.signal?.addEventListener('abort', () => { resolve({ state: 'failed', message: '签到已取消' }) }, { once: true })
+      })
+    })
+    const { fetcher } = quotaFetch()
+    const service = new DoubaoQuotaService({ cookiePath: join(dir, DOUBAO_WEBCOOKIE_FILE), fetcher, checkinRunner: runner as never })
+    expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
+    const pending = service.checkin()
+    await vi.waitFor(() => { expect(runner).toHaveBeenCalledTimes(1) })
+    expect(seenSignal?.aborted).toBe(false)
+    service.dispose()
+    expect(seenSignal?.aborted).toBe(true)
+    await expect(pending).resolves.toEqual({ state: 'failed', message: '签到已取消' })
+    expect(await service.checkin()).toEqual({ state: 'failed', message: '插件已停止，无法签到。' })
+  })
+
+  it('runs one browser check-in for concurrent clicks only when the account is claimable', async () => {
+    const dir = tempDir()
+    let release: ((value: { state: 'claimed'; rewardAmount: number; message: string }) => void) | undefined
+    const runner = vi.fn(() => new Promise<{ state: 'claimed'; rewardAmount: number; message: string }>(resolve => { release = resolve }))
+    const { fetcher } = quotaFetch()
+    const service = new DoubaoQuotaService({ cookiePath: join(dir, DOUBAO_WEBCOOKIE_FILE), fetcher, checkinRunner: runner })
+    expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
+    const first = service.checkin()
+    const second = service.checkin()
+    await vi.waitFor(() => { expect(runner).toHaveBeenCalledTimes(1) })
+    expect(runner.mock.calls[0]?.[0]).toMatchObject({ expectedUserId: '123', group: 'pc_incentive_task_mvp_v3' })
+    expect(String(runner.mock.calls[0]?.[0]?.cookie ?? '')).toContain('sessionid')
+    release?.({ state: 'claimed', rewardAmount: 200, message: '签到成功。' })
+    expect(await first).toEqual({ state: 'claimed', rewardAmount: 200, message: '签到成功。' })
+    expect(await second).toEqual({ state: 'claimed', rewardAmount: 200, message: '签到成功。' })
+    expect(runner).toHaveBeenCalledTimes(1)
   })
 })
 

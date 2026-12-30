@@ -11,8 +11,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import type { AgentUsageResult, DoubaoQuotaAuthStatus, DoubaoQuotaAuthSurface } from '../protocol.ts'
-import { readDoubaoWebQuota, type DoubaoQuotaReadResult } from './doubao-quota-client.ts'
+import type { AgentUsageResult, DoubaoCheckinActionResult, DoubaoQuotaAuthStatus, DoubaoQuotaAuthSurface } from '../protocol.ts'
+import { readDoubaoCheckinStatus, readDoubaoWebQuota, type DoubaoQuotaReadResult } from './doubao-quota-client.ts'
+import { runDoubaoCheckinInBrowser, type DoubaoCheckinBrowserDeps, type DoubaoCheckinBrowserInput } from './doubao-checkin-browser.ts'
 import { DoubaoWebAuthFlow, type DoubaoWebAuthDeps } from './doubao-web-auth.ts'
 import { pluginStateDir } from './state-paths.ts'
 
@@ -28,16 +29,27 @@ export interface DoubaoQuotaServiceDeps {
   fetcher?: typeof fetch
   /** Test seams forwarded to the browser authorization flow. */
   auth?: Partial<Pick<DoubaoWebAuthDeps, 'browserPath' | 'spawner' | 'socketFactory' | 'stateDir' | 'platform' | 'env' | 'exists' | 'pollMs' | 'timeoutMs' | 'cdpTimeoutMs' | 'now'>>
+  /** Test seams for the browser check-in runner. */
+  checkin?: Partial<DoubaoCheckinBrowserDeps>
+  /** Injected runner override (tests); defaults to `runDoubaoCheckinInBrowser`. */
+  checkinRunner?: (input: DoubaoCheckinBrowserInput, deps?: DoubaoCheckinBrowserDeps) => Promise<DoubaoCheckinActionResult>
 }
 
 export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
   private readonly cookiePath: string
   private readonly fetcher: typeof fetch
   private readonly auth: DoubaoWebAuthFlow
+  private readonly checkinDeps: Partial<DoubaoCheckinBrowserDeps> | undefined
+  private readonly checkinRunner: (input: DoubaoCheckinBrowserInput, deps?: DoubaoCheckinBrowserDeps) => Promise<DoubaoCheckinActionResult>
+  private inflightCheckin?: Promise<DoubaoCheckinActionResult>
+  private checkinAbort?: AbortController
+  private disposed = false
 
   constructor(deps: DoubaoQuotaServiceDeps = {}) {
     this.cookiePath = deps.cookiePath ?? join(pluginStateDir(), DOUBAO_WEBCOOKIE_FILE)
     this.fetcher = deps.fetcher ?? fetch
+    this.checkinDeps = deps.checkin
+    this.checkinRunner = deps.checkinRunner ?? runDoubaoCheckinInBrowser
     this.auth = new DoubaoWebAuthFlow({
       commit: cookieHeader => this.commitCookie(cookieHeader),
       stateDir: () => dirname(this.cookiePath),
@@ -79,6 +91,7 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
         ...(outcome.note === undefined ? {} : { message: outcome.note }),
         ...(outcome.detailUrl === undefined ? {} : { detailUrl: outcome.detailUrl }),
         ...(outcome.details === undefined ? {} : { details: outcome.details }),
+        ...(outcome.checkin === undefined ? {} : { checkin: outcome.checkin }),
       },
       cacheable: true,
     }
@@ -88,7 +101,66 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
   status(): DoubaoQuotaAuthStatus { return this.auth.status() }
   cancel(): DoubaoQuotaAuthStatus { return this.auth.cancel() }
   paste(cookie: string): Promise<DoubaoQuotaAuthStatus> { return this.auth.submitCookie(cookie) }
-  dispose(): void { this.auth.dispose() }
+
+  /**
+   * One explicit user-gesture check-in. Re-verifies via the read-only API that
+   * the account is `claimable` before opening any browser, runs single-flight,
+   * and delegates the actual click to the guarded browser runner.
+   */
+  checkin(): Promise<DoubaoCheckinActionResult> {
+    if (this.disposed) return Promise.resolve({ state: 'failed', message: '插件已停止，无法签到。' })
+    this.inflightCheckin ??= this.runCheckin().finally(() => { this.inflightCheckin = undefined })
+    return this.inflightCheckin
+  }
+
+  private async runCheckin(): Promise<DoubaoCheckinActionResult> {
+    const cookie = this.loadCookie()
+    if (cookie === undefined) return { state: 'failed', message: '请先完成豆包网页授权，再进行签到。' }
+    const abort = new AbortController()
+    this.checkinAbort = abort
+    try {
+      const pre = await readDoubaoCheckinStatus(cookie, { fetcher: this.fetcher, signal: abort.signal })
+      if (pre.error !== undefined || pre.info === undefined) {
+        return { state: 'failed', message: `${pre.error ?? '暂时读不到签到状态'}（未执行签到）` }
+      }
+      if (pre.info.rewardFailed === true) {
+        return { state: 'failed', message: '豆包记录签到奖励发放异常，请在官方页面查看。' }
+      }
+      if (pre.info.state === 'checked') {
+        return {
+          state: 'already',
+          ...(pre.info.rewardAmount === undefined ? {} : { rewardAmount: pre.info.rewardAmount }),
+          message: '今天已经签到过了。',
+        }
+      }
+      if (pre.info.state !== 'claimable') {
+        return {
+          state: 'ineligible',
+          message: pre.info.state === 'inactive'
+            ? '当前账号没有投放每日签到活动。'
+            : '今日签到暂不可领取（按账号投放或未满足条件），未执行签到。',
+        }
+      }
+      const browserDeps: DoubaoCheckinBrowserDeps = {
+        stateDir: () => dirname(this.cookiePath),
+        ...this.checkinDeps,
+        signal: abort.signal,
+      }
+      try {
+        return await this.checkinRunner({ cookie, expectedUserId: pre.uid, group: pre.group }, browserDeps)
+      } catch (error) {
+        return { state: 'failed', message: String(error instanceof Error ? error.message : error).slice(0, 240) || '签到失败。' }
+      }
+    } finally {
+      if (this.checkinAbort === abort) this.checkinAbort = undefined
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.checkinAbort?.abort()
+    this.auth.dispose()
+  }
 
   private async readCookie(cookie: string): Promise<DoubaoQuotaReadResult> {
     try {

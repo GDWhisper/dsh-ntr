@@ -413,6 +413,22 @@ export {
   normalizeDoubaoQuota,
 } from './impl/doubao-quota.ts'
 export type { DoubaoQuotaSnapshot, DoubaoWebCookie } from './impl/doubao-quota.ts'
+export {
+  DOUBAO_CHECKIN_CLAIM_PATH,
+  DOUBAO_CHECKIN_DETAIL_PATH,
+  DOUBAO_CHECKIN_GROUP,
+  DOUBAO_CHECKIN_PAGE_URL,
+  DOUBAO_CHECKIN_TASK,
+  DOUBAO_CHECKIN_UA_MARKER,
+  doubaoCampaignGroup,
+  doubaoCheckinButtonExpression,
+  doubaoCheckinErrorCode,
+  doubaoCheckinIdentityExpression,
+  isDoubaoCampaignMissingError,
+  parseDoubaoCheckinClaim,
+  parseDoubaoCheckinDetail,
+} from './impl/doubao-checkin.ts'
+export type { DoubaoDailyTaskSummary } from './impl/doubao-checkin.ts'
 
 // ---- Native session local fallbacks (pure half) ----
 

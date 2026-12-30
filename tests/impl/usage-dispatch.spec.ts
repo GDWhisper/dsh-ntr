@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { dispatchRpc } from '../../src/impl.ts'
-import type { AgentUsageResult, DoubaoQuotaAuthStatus } from '../../src/protocol.ts'
+import type { AgentUsageResult, DoubaoCheckinActionResult, DoubaoQuotaAuthStatus } from '../../src/protocol.ts'
 import { fakeManager } from './harness.ts'
 
 const result: AgentUsageResult = {
@@ -77,5 +77,36 @@ describe('doubao/quota-auth dispatch', () => {
   it('reports unsupported on an older host half', async () => {
     await expect(dispatchRpc(fakeManager(), 'doubao/quota-auth-start', {})).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
     await expect(dispatchRpc(fakeManager(), 'doubao/quota-auth-status', {})).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+  })
+})
+
+describe('doubao/checkin dispatch', () => {
+  it('routes to the surface checkin gesture and returns its result', async () => {
+    let calls = 0
+    const surface = {
+      start: async (): Promise<DoubaoQuotaAuthStatus> => ({ state: 'idle' }),
+      status: (): DoubaoQuotaAuthStatus => ({ state: 'idle' }),
+      cancel: (): DoubaoQuotaAuthStatus => ({ state: 'idle' }),
+      paste: async (): Promise<DoubaoQuotaAuthStatus> => ({ state: 'idle' }),
+      checkin: async (): Promise<DoubaoCheckinActionResult> => {
+        calls += 1
+        return { state: 'claimed', rewardAmount: 200, message: '签到成功。' }
+      },
+    }
+    const manager = { ...fakeManager(), doubaoQuotaAuth: surface }
+    await expect(dispatchRpc(manager, 'doubao/checkin', {})).resolves.toEqual({ ok: true, value: { state: 'claimed', rewardAmount: 200, message: '签到成功。' } })
+    expect(calls).toBe(1)
+  })
+
+  it('reports unsupported when the host half has no checkin method', async () => {
+    const surface = {
+      start: async (): Promise<DoubaoQuotaAuthStatus> => ({ state: 'idle' }),
+      status: (): DoubaoQuotaAuthStatus => ({ state: 'idle' }),
+      cancel: (): DoubaoQuotaAuthStatus => ({ state: 'idle' }),
+      paste: async (): Promise<DoubaoQuotaAuthStatus> => ({ state: 'idle' }),
+    }
+    const manager = { ...fakeManager(), doubaoQuotaAuth: surface }
+    await expect(dispatchRpc(manager, 'doubao/checkin', {})).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    await expect(dispatchRpc(fakeManager(), 'doubao/checkin', {})).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
   })
 })

@@ -5,7 +5,7 @@
  * the card polls `status` while the flow is pending.
  */
 
-import type { DoubaoQuotaAuthStatus } from '../../protocol.ts'
+import type { DoubaoCheckinActionResult, DoubaoQuotaAuthStatus } from '../../protocol.ts'
 
 export interface DoubaoQuotaAuthHost {
   call<T>(endpoint: string, payload?: unknown): Promise<T>
@@ -28,5 +28,9 @@ export class DoubaoQuotaAuthClient {
 
   paste(cookie: string): Promise<DoubaoQuotaAuthStatus> {
     return this.host.call<DoubaoQuotaAuthStatus>('doubao/quota-auth-paste', { cookie })
+  }
+
+  checkin(): Promise<DoubaoCheckinActionResult> {
+    return this.host.call<DoubaoCheckinActionResult>('doubao/checkin', {})
   }
 }

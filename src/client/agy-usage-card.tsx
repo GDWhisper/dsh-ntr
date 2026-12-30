@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { AgentUsageBucket, AgentUsageDetail, DoubaoQuotaAuthStatus } from '../protocol.ts'
+import type { AgentUsageBucket, AgentUsageDetail, DoubaoCheckinInfo, DoubaoQuotaAuthStatus } from '../protocol.ts'
 import { placeMenu } from './acp-menu.tsx'
 import { useUi } from './acp-ui.tsx'
 import type { AcpStore } from './store.ts'
@@ -11,6 +11,8 @@ import type { DoubaoQuotaAuthClient } from './store/doubao-quota.ts'
 
 /** Poll cadence while the host waits for the browser sign-in to finish. */
 export const DOUBAO_AUTH_POLL_MS = 1_000
+/** Official Doubao activity page; the claim itself is limited to the PC client / this page. */
+const DOUBAO_CHECKIN_PAGE_URL = 'https://www.doubao.com/pc/agent-explore?enter_method=fixed_entry'
 
 let styleMounted = false
 
@@ -53,6 +55,8 @@ function ensureStyle(): void {
 .ntr-acp-usage-detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .ntr-acp-usage-detail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ntr-acp-usage-detail-expiry { margin-top: 2px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; }
+.ntr-acp-usage-checkin { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
+.ntr-acp-usage-checkin-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; }
 .ntr-acp-usage-foot { display: flex; align-items: center; gap: 8px; padding: 7px 10px 8px 12px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
 .ntr-acp-usage-updated { flex: 1; min-width: 0; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; }
 .ntr-acp-usage-refresh { flex: none; font: inherit; font-size: 11px; padding: 3px 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
@@ -249,6 +253,31 @@ export function usageDetailRow(entry: AgentUsageDetail, label: (zh: string, en: 
   )
 }
 
+/** Short check-in state word shown beside the 每日签到 row. */
+export function usageCheckinState(checkin: DoubaoCheckinInfo, label: (zh: string, en: string) => string): string {
+  if (checkin.rewardFailed === true) return label('奖励异常', 'Reward failed')
+  if (checkin.state === 'checked') return label('已签到', 'Checked in')
+  if (checkin.state === 'claimable') return label('今日未签', 'Not yet')
+  if (checkin.state === 'inactive') return label('未开放', 'Inactive')
+  return label('暂不可领', 'Unavailable')
+}
+
+/** Sub-line with streak / reward / reason details for the check-in row. */
+export function usageCheckinSummary(checkin: DoubaoCheckinInfo, label: (zh: string, en: string) => string): string {
+  const parts: string[] = []
+  if (checkin.streak !== undefined) parts.push(label(`连续 ${String(checkin.streak)} 天`, `${String(checkin.streak)}-day streak`))
+  if (checkin.rewardAmount !== undefined && checkin.rewardFailed !== true) {
+    parts.push(label(`+${String(checkin.rewardAmount)} 额度`, `+${String(checkin.rewardAmount)} credits`))
+  }
+  if (checkin.rewardFailed === true) {
+    parts.push(label('签到奖励发放异常，请到官方页查看', 'Reward failed; check the official page'))
+  } else if (checkin.state === 'unavailable') {
+    parts.push(label('按账号投放或未满足领取条件', 'Not offered or not eligible'))
+  }
+  if (checkin.state === 'inactive') parts.push(label('当前账号未投放每日签到活动', 'No daily check-in for this account'))
+  return parts.join(' · ')
+}
+
 export interface AgyUsageCardProps {
   acp: AcpStore
   agentId: string
@@ -271,6 +300,8 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
   const [authBusy, setAuthBusy] = useState(false)
   const [pasteOpen, setPasteOpen] = useState(false)
   const [pasteValue, setPasteValue] = useState('')
+  const [checkinBusy, setCheckinBusy] = useState(false)
+  const [checkinMsg, setCheckinMsg] = useState<string>()
 
   useEffect(() => { void acp.loadAgentUsage(agentId) }, [acp, agentId])
 
@@ -342,6 +373,26 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
     const client = acp.doubaoQuota as DoubaoQuotaAuthClient | undefined
     if (client === undefined) return
     try { setWebAuth(await client.cancel()) } catch { setWebAuth({ state: 'idle' }) }
+  }
+
+  const submitCheckin = async (): Promise<void> => {
+    const client = acp.doubaoQuota as DoubaoQuotaAuthClient | undefined
+    if (client === undefined || typeof client.checkin !== 'function' || checkinBusy) return
+    setCheckinBusy(true)
+    setCheckinMsg(undefined)
+    try {
+      const next = await client.checkin()
+      setCheckinMsg(next.message ?? (next.state === 'claimed'
+        ? acp.label(`签到成功${next.rewardAmount === undefined ? '' : `，+${String(next.rewardAmount)} 额度`}`, `Checked in${next.rewardAmount === undefined ? '' : `, +${String(next.rewardAmount)} credits`}`)
+        : next.state === 'already'
+          ? acp.label('今天已经签到过了。', 'Already checked in today.')
+          : acp.label('未执行签到，请到官方页查看。', 'Not checked in; see the official page.')))
+    } catch (error) {
+      setCheckinMsg(error instanceof Error ? error.message : String(error))
+    } finally {
+      setCheckinBusy(false)
+      void acp.loadAgentUsage(agentId, true)
+    }
   }
 
   const submitPaste = async (): Promise<void> => {
@@ -557,6 +608,29 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
           </div>
         )}
 
+        {result?.status === 'ok' && result.checkin !== undefined && (() => {
+          const checkin = result.checkin
+          const summary = usageCheckinSummary(checkin, acp.label)
+          return (
+            <div className="ntr-acp-usage-checkin">
+              <div className="ntr-acp-usage-row">
+                <span className="ntr-acp-usage-name">{acp.label('每日签到', 'Daily check-in')}</span>
+                {checkin.state === 'claimable' && checkin.rewardFailed !== true ? (
+                  <button type="button" className="ntr-acp-usage-refresh" disabled={checkinBusy} onClick={() => { void submitCheckin() }}>
+                    {checkinBusy ? acp.label('签到中…', 'Checking in…') : acp.label('立即签到', 'Check in')}
+                  </button>
+                ) : (
+                  <span className="ntr-acp-usage-value">{usageCheckinState(checkin, acp.label)}</span>
+                )}
+              </div>
+              <div className="ntr-acp-usage-checkin-foot">
+                <span>{summary === '' ? acp.label('按账号投放', 'Offered per account') : summary}</span>
+                <a className="ntr-acp-usage-link" href={DOUBAO_CHECKIN_PAGE_URL} target="_blank" rel="noreferrer noopener">{acp.label('官方页', 'Official page')}</a>
+              </div>
+              {checkinMsg !== undefined && checkinMsg !== '' && <div className="ntr-acp-usage-note">{checkinMsg}</div>}
+            </div>
+          )
+        })()}
         {result?.status === 'ok' && result.message !== undefined && result.message !== '' && (
           <div className="ntr-acp-usage-note">{result.message}</div>
         )}

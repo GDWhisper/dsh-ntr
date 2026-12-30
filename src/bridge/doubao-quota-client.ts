@@ -12,18 +12,25 @@
  */
 
 import {
+  DOUBAO_CHECKIN_DETAIL_PATH,
+  DOUBAO_CHECKIN_GROUP,
   DOUBAO_QUOTA_BASE,
   DOUBAO_QUOTA_USER_AGENT,
   DOUBAO_WEB_DESKTOP_PARAMS,
+  doubaoCampaignGroup,
   doubaoCookiesFromHeader,
   hasDoubaoLoginCookie,
+  isDoubaoCampaignMissingError,
   normalizeDoubaoQuota,
+  parseDoubaoCheckinDetail,
   type DoubaoWebCookie,
 } from '../impl.ts'
-import type { AgentUsageDetail, AgentUsageGroup } from '../protocol.ts'
+import type { AgentUsageDetail, AgentUsageGroup, DoubaoCheckinInfo } from '../protocol.ts'
 
 export interface DoubaoQuotaReadResult {
   groups: AgentUsageGroup[]
+  /** Doubao daily check-in summary, when the read-only detail call succeeded. */
+  checkin?: DoubaoCheckinInfo
   /** Advisory note for an ok read (e.g. unverified extra entitlement packages). */
   note?: string
   /** Safe https link to the Doubao website quota-detail page, when the server sent one. */
@@ -154,6 +161,8 @@ class DoubaoWebQuotaSession {
   private readonly fetcher: typeof fetch
   private readonly clientInfo: { webId?: string; deviceId?: string; teaUuid?: string; ttwid?: string } = {}
   private country = ''
+  private campaignGroup = ''
+  private userId = ''
   private readyAt = 0
   private pending?: Promise<void>
 
@@ -181,6 +190,8 @@ class DoubaoWebQuotaSession {
     }
     const launch = await this.json('/alice/user/launch', {})
     const launchConfig = record(launch.config) ?? {}
+    this.campaignGroup = doubaoCampaignGroup(launch) ?? ''
+    this.userId = uid
     const launchWebId = String(launchConfig.web_id ?? launch.web_id ?? '')
     const launchTtwid = String(launchConfig.ttwid ?? launch.ttwid ?? '')
     if (/^[1-9]\d*$/.test(launchWebId)) {
@@ -297,6 +308,56 @@ class DoubaoWebQuotaSession {
     if (data === undefined) throw new DoubaoQuotaError('豆包响应缺少 data 字段。', 502)
     return data
   }
+
+  /** Read-only check-in status. Never writes; throws on transport/session errors. */
+  async readCheckin(signal?: AbortSignal): Promise<{ info?: DoubaoCheckinInfo; group: string; uid: string }> {
+    await this.ready(signal)
+    const group = this.campaignGroup !== '' ? this.campaignGroup : DOUBAO_CHECKIN_GROUP
+    try {
+      const data = await this.json(DOUBAO_CHECKIN_DETAIL_PATH, { campaign_group_code: group }, signal)
+      const parsed = parseDoubaoCheckinDetail(data)
+      if (parsed === undefined) return { group, uid: this.userId }
+      return { ...(parsed.task === undefined ? { info: { state: 'inactive' as const } } : { info: parsed.task.info }), group: parsed.group, uid: this.userId }
+    } catch (error) {
+      if (isDoubaoCampaignMissingError(error)) return { group, uid: this.userId, info: { state: 'inactive' } }
+      throw error
+    }
+  }
+}
+
+export interface DoubaoCheckinStatusReadResult {
+  info?: DoubaoCheckinInfo
+  group: string
+  /** Authenticated account id, used to confirm the throwaway browser is on the same account. */
+  uid: string
+  error?: string
+  signIn?: 'expired'
+}
+
+/**
+ * Read today's Doubao check-in status over the web session. Purely read-only:
+ * never touches any campaign write endpoint.
+ */
+export async function readDoubaoCheckinStatus(
+  cookieHeaderOrCookies: string | readonly DoubaoWebCookie[],
+  options: DoubaoQuotaReadOptions = {},
+): Promise<DoubaoCheckinStatusReadResult> {
+  const cookies: DoubaoWebCookie[] = typeof cookieHeaderOrCookies === 'string'
+    ? doubaoCookiesFromHeader(cookieHeaderOrCookies)
+    : [...cookieHeaderOrCookies]
+  if (!hasDoubaoLoginCookie(cookies)) {
+    return { group: DOUBAO_CHECKIN_GROUP, uid: '', error: '网页 Cookie 里没有 sessionid，请重新授权。' }
+  }
+  const session = new DoubaoWebQuotaSession(cookies, { fetcher: options.fetcher })
+  try {
+    const { info, group, uid } = await session.readCheckin(options.signal)
+    return { ...(info === undefined ? {} : { info }), group, uid }
+  } catch (error) {
+    const signIn = signInOf(error)
+    if (signIn.signIn !== undefined) return { group: DOUBAO_CHECKIN_GROUP, uid: '', error: '豆包网页登录已失效，请重新授权。', signIn: 'expired' }
+    const raw = messageOf(error)
+    return { group: DOUBAO_CHECKIN_GROUP, uid: '', error: `签到状态读取失败：${raw || '网络异常'}` }
+  }
 }
 
 /**
@@ -340,12 +401,17 @@ export async function readDoubaoWebQuota(
     if (summary === undefined) return { error: '额度汇总暂时取不到，稍后会自动重试。', groups: [] }
     const overview = await settle('/alice/commerce/sale/subscription/overview/', { product_line: 'membership' })
     const cards = await settle('/alice/commerce/marketing/card/list/', { status_in: [1, 2, 3, 4], with_limit_status: true })
+    const checkin = await session.readCheckin(options.signal).then(
+      result => result.info,
+      () => undefined,
+    )
     const snapshot = normalizeDoubaoQuota(overview ?? {}, summary, cards)
     return {
       groups: snapshot.groups,
       ...(snapshot.note === undefined ? {} : { note: snapshot.note }),
       ...(snapshot.detailUrl === undefined ? {} : { detailUrl: snapshot.detailUrl }),
       ...(snapshot.details === undefined ? {} : { details: snapshot.details }),
+      ...(checkin === undefined ? {} : { checkin }),
     }
   } catch (error) {
     if (isAbortError(error)) return { error: '额度读取已取消', groups: [] }

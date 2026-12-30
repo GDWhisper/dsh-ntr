@@ -1282,6 +1282,11 @@ export async function dispatchRpc(
         if (endpoint === 'doubao/quota-auth-cancel') return ok(surface.cancel())
         return ok(await surface.paste(str(body, 'cookie', 8192)))
       }
+      case 'doubao/checkin': {
+        const surface = manager.doubaoQuotaAuth
+        if (surface?.checkin === undefined) return fail('unsupported', 'acp: doubao/checkin is not available')
+        return ok(await surface.checkin())
+      }
       default:
         return fail('unknown_endpoint', `acp: unknown endpoint ${endpoint}`)
     }

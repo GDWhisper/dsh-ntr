@@ -96,6 +96,8 @@ export interface AgentUsageResult {
    * expiry times), sorted soonest-expiring first by the host.
    */
   details?: AgentUsageDetail[]
+  /** Doubao daily check-in state read alongside the quota; absent when not read or not Doubao. */
+  checkin?: DoubaoCheckinInfo
   /** True when the agent is not running yet (transient; must not start the client's 5m throttle). */
   notReady?: boolean
   /**
@@ -127,6 +129,34 @@ export interface DoubaoQuotaAuthSurface {
   status(): DoubaoQuotaAuthStatus
   cancel(): DoubaoQuotaAuthStatus
   paste(cookie: string): Promise<DoubaoQuotaAuthStatus>
+  /** Explicit single-shot safe check-in via an owned throwaway browser. */
+  checkin?(): Promise<DoubaoCheckinActionResult>
+}
+
+/**
+ * Doubao daily check-in summary. `claimable` is the only state that may offer
+ * an automatic claim; every other state is read-only.
+ */
+export type DoubaoCheckinState = 'checked' | 'claimable' | 'unavailable' | 'inactive'
+
+export interface DoubaoCheckinInfo {
+  state: DoubaoCheckinState
+  /** Today's reward (credits), when reported. */
+  rewardAmount?: number
+  /** Consecutive check-in days, when reported. */
+  streak?: number
+  /** Last check-in date reported by Doubao, when present. */
+  lastDate?: string
+  /** Doubao recorded the check-in but failed to grant the reward. */
+  rewardFailed?: boolean
+}
+
+export type DoubaoCheckinActionState = 'claimed' | 'already' | 'ineligible' | 'failed'
+
+export interface DoubaoCheckinActionResult {
+  state: DoubaoCheckinActionState
+  rewardAmount?: number
+  message?: string
 }
 
 export interface AgentUsagePayload {

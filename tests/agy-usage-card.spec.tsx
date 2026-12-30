@@ -7,11 +7,13 @@ import {
   usageBucketName,
   usageBucketTone,
   usageBucketValue,
+  usageCheckinState,
+  usageCheckinSummary,
   usageGroupDesc,
   usageGroupName,
 } from '../src/client/agy-usage-card.tsx'
 import type { AcpStore } from '../src/client/store.ts'
-import type { AgentUsageResult, DoubaoQuotaAuthStatus } from '../src/protocol.ts'
+import type { AgentUsageResult, DoubaoCheckinActionResult, DoubaoQuotaAuthStatus } from '../src/protocol.ts'
 
 afterEach(cleanup)
 
@@ -367,6 +369,7 @@ describe('AgyUsageCard doubao web authorization', () => {
     status?: () => Promise<DoubaoQuotaAuthStatus>
     cancel?: () => Promise<DoubaoQuotaAuthStatus>
     paste?: (cookie: string) => Promise<DoubaoQuotaAuthStatus>
+    checkin?: () => Promise<DoubaoCheckinActionResult>
   } = {}) {
     const loadAgentUsage = vi.fn(async () => {})
     const snapshot = {
@@ -383,6 +386,7 @@ describe('AgyUsageCard doubao web authorization', () => {
         status: options.status ?? vi.fn(async () => ({ state: 'idle' as const })),
         cancel: options.cancel ?? vi.fn(async () => ({ state: 'idle' as const })),
         paste: options.paste ?? vi.fn(async () => ({ state: 'idle' as const })),
+        ...(options.checkin === undefined ? {} : { checkin: options.checkin }),
       },
     } as unknown as AcpStore
     return { store, loadAgentUsage }
@@ -393,6 +397,103 @@ describe('AgyUsageCard doubao web authorization', () => {
     document.body.appendChild(anchor)
     render(<AgyUsageCard acp={store} agentId="doubao" agentTitle="豆包 CLI（ACP）" anchor={anchor} onClose={vi.fn()} />)
   }
+
+  it('shows today\'s checked-in streak and the official activity link', () => {
+    const checked: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'ok',
+      fetchedAt: 1,
+      groups: [],
+      checkin: { state: 'checked', rewardAmount: 200, streak: 42, lastDate: '2026-12-30' },
+    }
+    const { store } = doubaoStore({ result: checked })
+    mountDoubao(store)
+    expect(screen.getByText('每日签到')).toBeTruthy()
+    expect(screen.getByText('已签到')).toBeTruthy()
+    expect(screen.getByText(/连续 42 天/)).toBeTruthy()
+    expect(screen.getByText(/\+200 额度/)).toBeTruthy()
+    const link = screen.getByRole('link', { name: '官方页' })
+    expect(link.getAttribute('href')).toBe('https://www.doubao.com/pc/agent-explore?enter_method=fixed_entry')
+    expect(screen.queryByRole('button', { name: '立即签到' })).toBeNull()
+  })
+
+  it('offers 立即签到 only when claimable and refreshes usage after clicking', async () => {
+    const claimable: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'ok',
+      fetchedAt: 1,
+      groups: [],
+      checkin: { state: 'claimable', rewardAmount: 200 },
+    }
+    const checkin = vi.fn(async (): Promise<DoubaoCheckinActionResult> => ({ state: 'claimed', rewardAmount: 200, message: '签到成功，+200 额度' }))
+    const { store, loadAgentUsage } = doubaoStore({ result: claimable, checkin })
+    mountDoubao(store)
+    const button = screen.getByRole('button', { name: '立即签到' })
+    fireEvent.click(button)
+    await vi.waitFor(() => { expect(screen.getByText('签到成功，+200 额度')).toBeTruthy() })
+    expect(checkin).toHaveBeenCalledTimes(1)
+    expect(loadAgentUsage).toHaveBeenCalledWith('doubao', true)
+  })
+
+  it('surfaces check-in failure text without pretending it succeeded', async () => {
+    const claimable: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'ok',
+      fetchedAt: 1,
+      groups: [],
+      checkin: { state: 'claimable', rewardAmount: 200 },
+    }
+    const checkin = vi.fn(async (): Promise<DoubaoCheckinActionResult> => ({ state: 'failed', message: '独立浏览器签到未完成。（尚未提交领取请求）' }))
+    const { store } = doubaoStore({ result: claimable, checkin })
+    mountDoubao(store)
+    fireEvent.click(screen.getByRole('button', { name: '立即签到' }))
+    await vi.waitFor(() => { expect(screen.getByText(/尚未提交领取请求/)).toBeTruthy() })
+  })
+
+  it('shows reward failure warning in the checked state and never offers 立即签到 for it', () => {
+    const failedChecked: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'ok',
+      fetchedAt: 1,
+      groups: [],
+      checkin: { state: 'checked', rewardAmount: 200, streak: 42, rewardFailed: true },
+    }
+    const { store } = doubaoStore({ result: failedChecked })
+    mountDoubao(store)
+    expect(screen.getByText('奖励异常')).toBeTruthy()
+    expect(screen.getByText(/签到奖励发放异常/)).toBeTruthy()
+    expect(screen.queryByText(/\+200 额度/)).toBeNull()
+    expect(screen.queryByRole('button', { name: '立即签到' })).toBeNull()
+  })
+
+  it('hides the 立即签到 button when a claimable account reports reward failure', () => {
+    const failedClaimable: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'ok',
+      fetchedAt: 1,
+      groups: [],
+      checkin: { state: 'claimable', rewardAmount: 200, rewardFailed: true },
+    }
+    const { store } = doubaoStore({ result: failedClaimable })
+    mountDoubao(store)
+    expect(screen.getByText('奖励异常')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '立即签到' })).toBeNull()
+  })
+
+  it('localizes check-in states and reasons', () => {
+    const en = (_zh: string, text: string): string => text
+    expect(usageCheckinState({ state: 'checked' }, label)).toBe('已签到')
+    expect(usageCheckinState({ state: 'claimable' }, label)).toBe('今日未签')
+    expect(usageCheckinState({ state: 'unavailable' }, label)).toBe('暂不可领')
+    expect(usageCheckinState({ state: 'inactive' }, label)).toBe('未开放')
+    expect(usageCheckinState({ state: 'checked', rewardFailed: true }, label)).toBe('奖励异常')
+    expect(usageCheckinState({ state: 'checked' }, en)).toBe('Checked in')
+    expect(usageCheckinSummary({ state: 'checked', streak: 42, rewardAmount: 200 }, label)).toBe('连续 42 天 · +200 额度')
+    expect(usageCheckinSummary({ state: 'checked', rewardAmount: 200, rewardFailed: true }, label)).toBe('签到奖励发放异常，请到官方页查看')
+    expect(usageCheckinSummary({ state: 'unavailable', rewardFailed: true }, label)).toContain('签到奖励发放异常')
+    expect(usageCheckinSummary({ state: 'inactive' }, label)).toContain('未投放每日签到活动')
+    expect(usageCheckinSummary({ state: 'checked', streak: 42, rewardAmount: 200 }, en)).toBe('42-day streak · +200 credits')
+  })
 
   it('explains the missing official quota API and offers web authorization', async () => {
     const { store } = doubaoStore()
