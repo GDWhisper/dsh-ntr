@@ -213,6 +213,31 @@ describe('AgyUsageCard', () => {
     expect(usageBucketValue(doubao.groups[0]!.buckets[0]!, (_zh, enText) => enText)).toBe('10 / 7,200 used')
   })
 
+  it('renders an ok-result advisory note and a safe detail link', () => {
+    const noted: AgentUsageResult = {
+      ...result,
+      agentId: 'doubao',
+      message: '账号含额外额度包，其字段尚未验证；这里只显示已识别的额度窗口。',
+      detailUrl: 'https://www.doubao.com/member/quota-balance-detail?x=1',
+    }
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    render(<AgyUsageCard acp={fakeStore({ agentUsage: { doubao: noted }, loadingAgentUsage: {} })} agentId="doubao" agentTitle="Doubao CLI" anchor={anchor} onClose={vi.fn()} />)
+    expect(screen.getByText(/额外额度包/)).toBeTruthy()
+    const link = screen.getByRole('link', { name: '额度明细' })
+    expect(link.getAttribute('href')).toBe('https://www.doubao.com/member/quota-balance-detail?x=1')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toContain('noreferrer')
+  })
+
+  it('drops a non-https detail URL instead of rendering a link', () => {
+    const unsafe: AgentUsageResult = { ...result, agentId: 'doubao', detailUrl: 'javascript:alert(1)' }
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    render(<AgyUsageCard acp={fakeStore({ agentUsage: { doubao: unsafe }, loadingAgentUsage: {} })} agentId="doubao" agentTitle="Doubao CLI" anchor={anchor} onClose={vi.fn()} />)
+    expect(screen.queryByRole('link', { name: '额度明细' })).toBeNull()
+  })
+
   it('localizes known Qoder and Antigravity quota labels in zh and keeps en / unknown verbatim', () => {
     const en = (_zh: string, enText: string) => enText
 

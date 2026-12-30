@@ -24,6 +24,10 @@ import type { AgentUsageGroup } from '../protocol.ts'
 
 export interface DoubaoQuotaReadResult {
   groups: AgentUsageGroup[]
+  /** Advisory note for an ok read (e.g. unverified extra entitlement packages). */
+  note?: string
+  /** Safe https link to the Doubao website quota-detail page, when the server sent one. */
+  detailUrl?: string
   /** Credential-free failure explanation (already user-readable). */
   error?: string
   /** The web session is no longer valid; the user must authorize again. */
@@ -334,7 +338,12 @@ export async function readDoubaoWebQuota(
     if (summary === undefined) return { error: '额度汇总暂时取不到，稍后会自动重试。', groups: [] }
     const overview = await settle('/alice/commerce/sale/subscription/overview/', { product_line: 'membership' })
     const cards = await settle('/alice/commerce/marketing/card/list/', { status_in: [1, 2, 3, 4], with_limit_status: true })
-    return { groups: normalizeDoubaoQuota(overview ?? {}, summary, cards) }
+    const snapshot = normalizeDoubaoQuota(overview ?? {}, summary, cards)
+    return {
+      groups: snapshot.groups,
+      ...(snapshot.note === undefined ? {} : { note: snapshot.note }),
+      ...(snapshot.detailUrl === undefined ? {} : { detailUrl: snapshot.detailUrl }),
+    }
   } catch (error) {
     if (isAbortError(error)) return { error: '额度读取已取消', groups: [] }
     return { error: describeError(error), groups: [], ...signInOf(error) }

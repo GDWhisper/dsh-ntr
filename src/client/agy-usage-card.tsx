@@ -41,6 +41,7 @@ function ensureStyle(): void {
 .ntr-acp-usage-reset { margin-top: 3px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; }
 .ntr-acp-usage-empty, .ntr-acp-usage-error { padding: 14px 4px; color: var(--dsw-alias-label-secondary, #6b7280); line-height: 1.5; }
 .ntr-acp-usage-error { color: var(--dsw-alias-state-error-primary, #b91c1c); }
+.ntr-acp-usage-note { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; line-height: 1.5; }
 .ntr-acp-usage-foot { display: flex; align-items: center; gap: 8px; padding: 7px 10px 8px 12px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
 .ntr-acp-usage-updated { flex: 1; min-width: 0; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; }
 .ntr-acp-usage-refresh { flex: none; font: inherit; font-size: 11px; padding: 3px 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
@@ -373,6 +374,16 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
   const updated = result?.fetchedAt === undefined
     ? undefined
     : acp.label(`更新于 ${new Date(result.fetchedAt).toLocaleTimeString()}`, `Updated ${new Date(result.fetchedAt).toLocaleTimeString()}`)
+  const detailHref = ((): string | undefined => {
+    const raw = result?.detailUrl
+    if (raw === undefined) return undefined
+    try {
+      const url = new URL(raw)
+      return url.protocol === 'https:' ? url.href : undefined
+    } catch {
+      return undefined
+    }
+  })()
 
   return createPortal(
     <div
@@ -474,9 +485,15 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
             })}
           </div>
         ))}
+        {result?.status === 'ok' && result.message !== undefined && result.message !== '' && (
+          <div className="ntr-acp-usage-note">{result.message}</div>
+        )}
       </div>
       <div className="ntr-acp-usage-foot">
         <span className="ntr-acp-usage-updated">{updated ?? (loading ? acp.label('正在刷新…', 'Refreshing…') : '—')}</span>
+        {detailHref !== undefined && (
+          <a className="ntr-acp-usage-link" href={detailHref} target="_blank" rel="noreferrer noopener">{acp.label('额度明细', 'Quota details')}</a>
+        )}
         <button type="button" className="ntr-acp-usage-refresh" disabled={loading} onClick={() => { void acp.loadAgentUsage(agentId, true) }}>
           {loading ? acp.label('刷新中…', 'Refreshing…') : acp.label('刷新', 'Refresh')}
         </button>

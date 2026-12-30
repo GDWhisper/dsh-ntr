@@ -59,8 +59,16 @@ export interface AgentUsageResult {
   /** Epoch ms of the completed host read; absent before the first attempt. */
   fetchedAt?: number
   groups: AgentUsageGroup[]
-  /** Human-readable, credential-free failure/unsupported explanation. */
+  /**
+   * Human-readable, credential-free failure/unsupported explanation, or an
+   * advisory note attached to an ok result (e.g. unverified extra packages).
+   */
   message?: string
+  /**
+   * Safe https link to the agent's own quota-detail page, when its quota source
+   * provides one. The card renders it as an external link; absent otherwise.
+   */
+  detailUrl?: string
   /** True when the agent is not running yet (transient; must not start the client's 5m throttle). */
   notReady?: boolean
   /**

@@ -68,7 +68,7 @@ describe('normalizeDoubaoQuota', () => {
   }
 
   it('maps sections, remaining shares and reset times into usage groups', () => {
-    const groups = normalizeDoubaoQuota(overview, summary)
+    const { groups } = normalizeDoubaoQuota(overview, summary)
     expect(groups).toEqual([
       {
         name: '订阅额度',
@@ -131,7 +131,7 @@ describe('normalizeDoubaoQuota', () => {
         ],
       },
     }
-    const groups = normalizeDoubaoQuota(overview, summary, cards)
+    const { groups } = normalizeDoubaoQuota(overview, summary, cards)
     const gift = groups.find(group => group.name === '活动赠送')
     expect(gift?.buckets.slice(2)).toEqual([
       {
@@ -158,18 +158,18 @@ describe('normalizeDoubaoQuota', () => {
   })
 
   it('creates a gift group for cards when no incentive section exists, and returns [] for an empty account', () => {
-    const groups = normalizeDoubaoQuota({}, {}, { cards: [{ card_key: 'K', track_params: { card_balance: 2 } }] })
+    const { groups } = normalizeDoubaoQuota({}, {}, { cards: [{ card_key: 'K', track_params: { card_balance: 2 } }] })
     expect(groups).toEqual([{
       name: '活动赠送',
       buckets: [{ id: 'doubao-card-0', name: '活动赠送 · K', window: 'card', remainingAmount: 2 }],
     }])
-    expect(normalizeDoubaoQuota({}, {}, { cards: [{ card_key: 'K', track_params: { card_balance: 0 } }] })).toEqual([])
-    expect(normalizeDoubaoQuota({}, {})).toEqual([])
-    expect(normalizeDoubaoQuota(undefined, undefined)).toEqual([])
+    expect(normalizeDoubaoQuota({}, {}, { cards: [{ card_key: 'K', track_params: { card_balance: 0 } }] })).toEqual({ groups: [] })
+    expect(normalizeDoubaoQuota({}, {})).toEqual({ groups: [] })
+    expect(normalizeDoubaoQuota(undefined, undefined)).toEqual({ groups: [] })
   })
 
   it('falls back to used_percent when the server omits counts', () => {
-    const groups = normalizeDoubaoQuota({}, {
+    const { groups } = normalizeDoubaoQuota({}, {
       window_limit_section: {
         window_limit_groups: [{ feature_group_name: '模型', window_limits: [{ used_percent: 150, total_amount: 0 }] }],
       },
@@ -177,6 +177,50 @@ describe('normalizeDoubaoQuota', () => {
     expect(groups[0]?.buckets[0]).toMatchObject({ name: '模型', remainingFraction: 0 })
     expect(groups[0]?.buckets[0]?.usedAmount).toBeUndefined()
     expect(groups[0]?.buckets[0]?.remainingAmount).toBeUndefined()
+  })
+
+  it('falls back to quota_blance_usage when no window group or card exists', () => {
+    const { groups } = normalizeDoubaoQuota({}, {
+      quota_blance_usage: [
+        { category: 3, title: '赠送', total_amount: '7,200', used_amount: '10', used_percent: 0 },
+        { category: 1, title: '订阅', used_percent: 25 },
+        { category: 9 },
+      ],
+    })
+    expect(groups).toEqual([{
+      name: '额度',
+      buckets: [
+        {
+          id: 'doubao-balance-0',
+          name: '赠送',
+          window: 'balance',
+          remainingFraction: 7190 / 7200,
+          remainingAmount: 7190,
+          usedAmount: 10,
+          limitAmount: 7200,
+        },
+        {
+          id: 'doubao-balance-1',
+          name: '订阅',
+          window: 'balance',
+          remainingFraction: 0.75,
+        },
+      ],
+    }])
+  })
+
+  it('notes unverified extra packages and keeps only a safe Doubao detail URL', () => {
+    const noted = normalizeDoubaoQuota({}, { package_entitlement_groups: [{ id: 'x' }] })
+    expect(noted.note).toContain('额外额度包')
+    expect(normalizeDoubaoQuota({}, { quota_package_entitlement_groups: [{}] }).note).toContain('额外额度包')
+    expect(normalizeDoubaoQuota({ enterprise_package_entitlement_groups: [{}] }, {}).note).toContain('额外额度包')
+    expect(normalizeDoubaoQuota({}, { package_entitlement_groups: [] }).note).toBeUndefined()
+
+    const safe = normalizeDoubaoQuota({}, { quota_detail_url: 'https://www.doubao.com/member/quota-balance-detail?x=1' })
+    expect(safe.detailUrl).toBe('https://www.doubao.com/member/quota-balance-detail?x=1')
+    expect(normalizeDoubaoQuota({}, { quota_detail_url: 'http://www.doubao.com/member' }).detailUrl).toBeUndefined()
+    expect(normalizeDoubaoQuota({}, { quota_detail_url: 'https://evil.test/detail' }).detailUrl).toBeUndefined()
+    expect(normalizeDoubaoQuota({}, { quota_detail_url: 'javascript:alert(1)' }).detailUrl).toBeUndefined()
   })
 })
 

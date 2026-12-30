@@ -71,7 +71,14 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
       return { result: { agentId, status: 'error', groups: [], message: outcome.error }, cacheable: true }
     }
     return {
-      result: { agentId, status: 'ok', fetchedAt: Date.now(), groups: outcome.groups },
+      result: {
+        agentId,
+        status: 'ok',
+        fetchedAt: Date.now(),
+        groups: outcome.groups,
+        ...(outcome.note === undefined ? {} : { message: outcome.note }),
+        ...(outcome.detailUrl === undefined ? {} : { detailUrl: outcome.detailUrl }),
+      },
       cacheable: true,
     }
   }

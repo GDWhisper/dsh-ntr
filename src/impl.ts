@@ -412,7 +412,7 @@ export {
   isDoubaoDomain,
   normalizeDoubaoQuota,
 } from './impl/doubao-quota.ts'
-export type { DoubaoWebCookie } from './impl/doubao-quota.ts'
+export type { DoubaoQuotaSnapshot, DoubaoWebCookie } from './impl/doubao-quota.ts'
 
 // ---- Native session local fallbacks (pure half) ----
 

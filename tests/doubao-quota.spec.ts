@@ -231,6 +231,23 @@ describe('DoubaoQuotaService', () => {
     expect((await service.read('doubao')).result.webAuth).toBe('doubao')
     expect(service.status()).toEqual({ state: 'idle' })
   })
+
+  it('passes the extra-package note and safe detail URL through to the usage result', async () => {
+    const dir = tempDir()
+    const { fetcher } = quotaFetch({
+      summary: {
+        ...summary,
+        package_entitlement_groups: [{ id: 'pkg' }],
+        quota_detail_url: 'https://www.doubao.com/member/quota-balance-detail?x=1',
+      },
+    })
+    const service = serviceWith(dir, fetcher)
+    expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
+    const { result } = await service.read('doubao')
+    expect(result.status).toBe('ok')
+    expect(result.message).toContain('额外额度包')
+    expect(result.detailUrl).toBe('https://www.doubao.com/member/quota-balance-detail?x=1')
+  })
 })
 
 class FakeChild extends EventEmitter {

@@ -155,12 +155,79 @@ function cardBucketsOf(cards: unknown): AgentUsageBucket[] {
   return buckets
 }
 
+function countsBucket(raw: Record<string, unknown>, id: string, name: string, window: string): AgentUsageBucket | undefined {
+  const used = num(raw.used_amount)
+  const limit = num(raw.total_amount)
+  const usedPercent = num(raw.used_percent)
+  let remainingFraction: number | undefined
+  if (limit !== undefined && limit > 0 && used !== undefined) {
+    remainingFraction = Math.min(1, Math.max(0, (limit - used) / limit))
+  } else if (usedPercent !== undefined) {
+    remainingFraction = Math.min(1, Math.max(0, (100 - usedPercent) / 100))
+  }
+  const remainingAmount = limit !== undefined && used !== undefined ? Math.max(0, limit - used) : undefined
+  if (remainingFraction === undefined && remainingAmount === undefined && used === undefined) return undefined
+  return {
+    id,
+    name,
+    window,
+    ...(remainingFraction === undefined ? {} : { remainingFraction }),
+    ...(remainingAmount === undefined ? {} : { remainingAmount }),
+    ...(used === undefined ? {} : { usedAmount: used }),
+    ...(limit === undefined || used === undefined ? {} : { limitAmount: limit }),
+  }
+}
+
+/** `quota_blance_usage` (per-category totals) is the fallback when no window group exists. */
+function balanceFallbackBuckets(summary: Record<string, unknown>): AgentUsageBucket[] {
+  const raw = summary.quota_blance_usage
+  if (!Array.isArray(raw)) return []
+  const buckets: AgentUsageBucket[] = []
+  for (const [index, entry] of raw.entries()) {
+    const row = record(entry)
+    if (row === undefined) continue
+    const title = text(row.title) ?? '额度'
+    const bucket = countsBucket(row, `doubao-balance-${String(index)}`, title, 'balance')
+    if (bucket !== undefined) buckets.push(bucket)
+  }
+  return buckets
+}
+
+const EXTRA_PACKAGE_KEYS = ['package_entitlement_groups', 'quota_package_entitlement_groups', 'enterprise_package_entitlement_groups'] as const
+
+function hasExtraPackages(...roots: Record<string, unknown>[]): boolean {
+  return roots.some(root => EXTRA_PACKAGE_KEYS.some(key => {
+    const value = root[key]
+    return Array.isArray(value) && value.length > 0
+  }))
+}
+
+function safeDetailUrl(value: unknown): string | undefined {
+  const raw = text(value)
+  if (raw === undefined) return undefined
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== 'https:' || !isDoubaoDomain(url.hostname)) return undefined
+    return url.href
+  } catch {
+    return undefined
+  }
+}
+
+export interface DoubaoQuotaSnapshot {
+  groups: AgentUsageGroup[]
+  /** Advisory note when the account carries entitlement packages we cannot parse yet. */
+  note?: string
+  /** The Doubao website quota-detail page, when the server returned a safe https URL. */
+  detailUrl?: string
+}
+
 /**
  * Translate the three Doubao web responses (subscription quota summary,
  * subscription overview, marketing cards) into the plugin's usage groups.
  * Identity fields (account name, ids) are never read or returned.
  */
-export function normalizeDoubaoQuota(overview: unknown, summary: unknown, cards?: unknown): AgentUsageGroup[] {
+export function normalizeDoubaoQuota(overview: unknown, summary: unknown, cards?: unknown): DoubaoQuotaSnapshot {
   const summaryRecord = record(summary) ?? {}
   const overviewRecord = record(overview) ?? {}
   const plan = planLabel(overviewRecord, summaryRecord)
@@ -178,30 +245,17 @@ export function normalizeDoubaoQuota(overview: unknown, summary: unknown, cards?
       for (const [windowIndex, rawWindow] of limits.entries()) {
         const window = record(rawWindow)
         if (window === undefined) continue
-        const used = num(window.used_amount)
-        const limit = num(window.total_amount)
-        const usedPercent = num(window.used_percent)
-        let remainingFraction: number | undefined
-        if (limit !== undefined && limit > 0 && used !== undefined) {
-          remainingFraction = Math.min(1, Math.max(0, (limit - used) / limit))
-        } else if (usedPercent !== undefined) {
-          remainingFraction = Math.min(1, Math.max(0, (100 - usedPercent) / 100))
-        }
-        const remainingAmount = limit !== undefined && used !== undefined
-          ? Math.max(0, limit - used)
-          : undefined
         const windowType = text(window.window_type)
+        const bucket = countsBucket(
+          window,
+          `doubao-${section.id}-${String(groupIndex)}-${String(windowIndex)}`,
+          `${featureName}${limits.length > 1 ? ` · 窗口${windowType ?? String(windowIndex + 1)}` : ''}`,
+          windowType ?? section.id,
+        )
+        if (bucket === undefined) continue
         const reset = isoFromEpoch(window.end_time)
-        buckets.push({
-          id: `doubao-${section.id}-${String(groupIndex)}-${String(windowIndex)}`,
-          name: `${featureName}${limits.length > 1 ? ` · 窗口${windowType ?? String(windowIndex + 1)}` : ''}`,
-          window: windowType ?? section.id,
-          ...(remainingFraction === undefined ? {} : { remainingFraction }),
-          ...(remainingAmount === undefined ? {} : { remainingAmount }),
-          ...(used === undefined ? {} : { usedAmount: used }),
-          ...(limit === undefined || used === undefined ? {} : { limitAmount: limit }),
-          ...(reset === undefined ? {} : { resetTime: reset }),
-        })
+        if (reset !== undefined) bucket.resetTime = reset
+        buckets.push(bucket)
       }
     }
     if (buckets.length === 0) continue
@@ -217,7 +271,19 @@ export function normalizeDoubaoQuota(overview: unknown, summary: unknown, cards?
     if (gift !== undefined) gift.buckets.push(...cardBuckets)
     else groups.push({ name: '活动赠送', buckets: cardBuckets })
   }
-  return groups
+  if (groups.length === 0) {
+    const fallback = balanceFallbackBuckets(summaryRecord)
+    if (fallback.length > 0) groups.push({ name: '额度', buckets: fallback })
+  }
+  const note = hasExtraPackages(summaryRecord, overviewRecord)
+    ? '账号含额外额度包，其字段尚未验证；这里只显示已识别的额度窗口。'
+    : undefined
+  const detailUrl = safeDetailUrl(summaryRecord.quota_detail_url) ?? safeDetailUrl(overviewRecord.quota_detail_url)
+  return {
+    groups,
+    ...(note === undefined ? {} : { note }),
+    ...(detailUrl === undefined ? {} : { detailUrl }),
+  }
 }
 
 /** Chromium-family browsers the web authorization can drive, in preference order. */
