@@ -544,7 +544,7 @@ export function AcpSettingsSection(props: WithStore) {
           rel="noreferrer noopener"
           title={acp.label('打开 GitHub 仓库', 'Open the GitHub repository')}
         >
-          GitHub
+          {acp.label('GitHub · 点个star', 'GitHub · Star it')}
         </a>
         <button ref={feedbackButtonRef} type="button" className="dwa-btn dwa-btn-quiet" onClick={() => setFeedbackOpen(true)}>
           {acp.label('问题反馈', 'Feedback')}

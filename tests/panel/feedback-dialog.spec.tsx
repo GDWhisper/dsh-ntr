@@ -35,7 +35,7 @@ describe('settings footer and feedback dialog', () => {
     expect(footer.textContent).not.toContain('NTR 模式已就绪')
     expect(queryByRole('button', '查看诊断')).toBeNull()
 
-    const github = byRole<HTMLAnchorElement>('link', 'GitHub', footer)
+    const github = byRole<HTMLAnchorElement>('link', 'GitHub · 点个star', footer)
     expect(github.getAttribute('href')).toBe('https://github.com/GDWhisper/dsh-ntr')
     expect(github.getAttribute('target')).toBe('_blank')
     expect(github.getAttribute('rel')).toContain('noreferrer')
