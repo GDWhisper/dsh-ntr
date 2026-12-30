@@ -137,9 +137,11 @@ function cardBucketsOf(cards: unknown): AgentUsageBucket[] {
     if (card === undefined) continue
     const track = record(card.track_params) ?? {}
     const remain = num(track.card_balance)
+    if (remain === undefined || remain <= 0) continue
     const end = isoFromDate(card.expire_time)
     const label = text(card.source_display_text) ?? '活动赠送'
-    const key = text(card.card_key) ?? '额度卡'
+    const rawKey = text(card.card_key) ?? '额度卡'
+    const key = rawKey === 'quota_reset_card' ? '额度重置卡' : rawKey
     const unavailable = card.usable_on_current_device === false
     buckets.push({
       id: `doubao-card-${String(index)}`,
@@ -197,6 +199,7 @@ export function normalizeDoubaoQuota(overview: unknown, summary: unknown, cards?
           ...(remainingFraction === undefined ? {} : { remainingFraction }),
           ...(remainingAmount === undefined ? {} : { remainingAmount }),
           ...(used === undefined ? {} : { usedAmount: used }),
+          ...(limit === undefined || used === undefined ? {} : { limitAmount: limit }),
           ...(reset === undefined ? {} : { resetTime: reset }),
         })
       }

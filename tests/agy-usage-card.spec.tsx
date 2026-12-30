@@ -166,6 +166,53 @@ describe('AgyUsageCard', () => {
     expect(values[2]?.querySelector('.ntr-acp-usage-value-suffix')?.textContent).toBe(' used')
   })
 
+  it('renders concrete used / limit counts instead of a rounded percentage', () => {
+    const doubao: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'ok',
+      fetchedAt: 1,
+      groups: [{
+        name: '活动赠送',
+        buckets: [{
+          id: 'doubao-gift-0-0',
+          name: '活动赠送额度',
+          window: '3',
+          remainingFraction: 0.9986,
+          remainingAmount: 7190,
+          usedAmount: 10,
+          limitAmount: 7200,
+          resetTime: '2026-12-30T15:58:45.413Z',
+        }],
+      }],
+    }
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    render(<AgyUsageCard acp={fakeStore({ agentUsage: { doubao }, loadingAgentUsage: {} }, vi.fn(async () => {}))} agentId="doubao" agentTitle="Doubao CLI" anchor={anchor} onClose={vi.fn()} />)
+    const value = document.querySelector('.ntr-acp-usage-value')
+    expect(value?.textContent).toBe('已用 10 / 上限 7,200')
+    expect(value?.getAttribute('title')).toBe('已用 10 / 上限 7,200')
+    expect(value?.querySelector('.ntr-acp-usage-value-prefix')?.textContent).toBe('已用 ')
+    expect(value?.querySelector('.ntr-acp-usage-value-frac')).toBeNull()
+    expect(document.querySelector('.ntr-acp-usage-fill')).toBeTruthy()
+
+    const en = { ...doubao, agentId: 'doubao-en' }
+    const enSnapshot = { agentUsage: { 'doubao-en': en }, loadingAgentUsage: {} }
+    const enStore = {
+      subscribe: () => () => {},
+      getSnapshot: () => enSnapshot,
+      loadAgentUsage: vi.fn(async () => {}),
+      label: (_zh: string, enText: string) => enText,
+    } as unknown as AcpStore
+    const enAnchor = document.createElement('button')
+    document.body.appendChild(enAnchor)
+    render(<AgyUsageCard acp={enStore} agentId="doubao-en" agentTitle="Doubao CLI" anchor={enAnchor} onClose={vi.fn()} />)
+    const values = Array.from(document.querySelectorAll<HTMLElement>('.ntr-acp-usage-value'))
+    expect(values[1]?.textContent).toBe('10 / 7,200 used')
+    expect(values[1]?.querySelector('.ntr-acp-usage-value-suffix')?.textContent).toBe(' used')
+    expect(usageBucketValue(doubao.groups[0]!.buckets[0]!, label)).toBe('已用 10 / 上限 7,200')
+    expect(usageBucketValue(doubao.groups[0]!.buckets[0]!, (_zh, enText) => enText)).toBe('10 / 7,200 used')
+  })
+
   it('localizes known Qoder and Antigravity quota labels in zh and keeps en / unknown verbatim', () => {
     const en = (_zh: string, enText: string) => enText
 

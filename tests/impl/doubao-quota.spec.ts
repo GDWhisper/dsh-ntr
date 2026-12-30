@@ -80,6 +80,7 @@ describe('normalizeDoubaoQuota', () => {
           remainingFraction: 0.8,
           remainingAmount: 80,
           usedAmount: 20,
+          limitAmount: 100,
           resetTime: '2026-01-01T00:00:00.000Z',
         }],
       },
@@ -115,11 +116,18 @@ describe('normalizeDoubaoQuota', () => {
             expire_time: '2026-02-01T00:00:00Z',
           },
           {
+            source_display_text: '活动赠送',
+            card_key: 'quota_reset_card',
+            track_params: { card_balance: 2 },
+          },
+          {
             source_display_text: '桌面专属',
             card_key: 'DESKTOP',
             track_params: { card_balance: 1 },
             usable_on_current_device: false,
           },
+          // A zero-balance reset card carries no quota number to show.
+          { source_display_text: '活动赠送', card_key: 'quota_reset_card', track_params: { card_balance: 0 } },
         ],
       },
     }
@@ -135,6 +143,12 @@ describe('normalizeDoubaoQuota', () => {
       },
       {
         id: 'doubao-card-1',
+        name: '活动赠送 · 额度重置卡',
+        window: 'card',
+        remainingAmount: 2,
+      },
+      {
+        id: 'doubao-card-2',
         name: '桌面专属 · DESKTOP',
         window: 'card',
         remainingAmount: 1,
@@ -149,6 +163,7 @@ describe('normalizeDoubaoQuota', () => {
       name: '活动赠送',
       buckets: [{ id: 'doubao-card-0', name: '活动赠送 · K', window: 'card', remainingAmount: 2 }],
     }])
+    expect(normalizeDoubaoQuota({}, {}, { cards: [{ card_key: 'K', track_params: { card_balance: 0 } }] })).toEqual([])
     expect(normalizeDoubaoQuota({}, {})).toEqual([])
     expect(normalizeDoubaoQuota(undefined, undefined)).toEqual([])
   })

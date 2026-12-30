@@ -97,6 +97,7 @@ describe('readDoubaoWebQuota', () => {
         remainingFraction: 0.8,
         remainingAmount: 80,
         usedAmount: 20,
+        limitAmount: 100,
         resetTime: '2026-01-01T00:00:00.000Z',
       }],
     }])

@@ -144,6 +144,20 @@ function formattedNumberNode(value: number): ReactNode {
 
 export function usageBucketValueNode(bucket: AgentUsageBucket, label: (zh: string, en: string) => string): ReactNode {
   if (bucket.disabled === true) return label('已禁用', 'Disabled')
+  if (bucket.usedAmount !== undefined && bucket.limitAmount !== undefined) {
+    const prefix = label('已用 ', '')
+    const separator = label(' / 上限 ', ' / ')
+    const suffix = label('', ' used')
+    return (
+      <>
+        {prefix !== '' && <span className="ntr-acp-usage-value-prefix">{prefix}</span>}
+        {formattedNumberNode(bucket.usedAmount)}
+        <span className="ntr-acp-usage-value-prefix">{separator}</span>
+        {formattedNumberNode(bucket.limitAmount)}
+        {suffix !== '' && <span className="ntr-acp-usage-value-suffix">{suffix}</span>}
+      </>
+    )
+  }
   if (bucket.remainingFraction !== undefined) {
     const pct = `${String(Math.round(bucket.remainingFraction * 100))}%`
     const prefix = label('剩余 ', '')
@@ -173,6 +187,12 @@ export function usageBucketValueNode(bucket: AgentUsageBucket, label: (zh: strin
 
 export function usageBucketValue(bucket: AgentUsageBucket, label: (zh: string, en: string) => string): string {
   if (bucket.disabled === true) return label('已禁用', 'Disabled')
+  if (bucket.usedAmount !== undefined && bucket.limitAmount !== undefined) {
+    return label(
+      `已用 ${bucket.usedAmount.toLocaleString()} / 上限 ${bucket.limitAmount.toLocaleString()}`,
+      `${bucket.usedAmount.toLocaleString()} / ${bucket.limitAmount.toLocaleString()} used`,
+    )
+  }
   if (bucket.remainingFraction !== undefined) {
     const pct = `${String(Math.round(bucket.remainingFraction * 100))}%`
     return label(`剩余 ${pct}`, `${pct} left`)

@@ -22,6 +22,12 @@ export interface AgentUsageBucket {
   remainingAmount?: number
   /** Used amount when only consumption (no limit/remaining) is reported. */
   usedAmount?: number
+  /**
+   * The bucket's total limit, when the agent reports absolute counts. Paired
+   * with `usedAmount`, the card shows the concrete `已用 X / 上限 Y` numbers
+   * instead of hiding them behind a rounded percentage.
+   */
+  limitAmount?: number
   /** UTC reset timestamp; absent for disabled or not-yet-known buckets. */
   resetTime?: string
   /** The agent explicitly disabled/unavailabled this bucket for the account. */
