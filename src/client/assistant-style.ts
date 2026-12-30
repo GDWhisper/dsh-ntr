@@ -455,6 +455,20 @@ const ASSISTANT_CSS = `
   color: var(--dsw-alias-state-error-primary, #c93b37);
 }
 
+.ntr-asst-msg-activity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  color: var(--dsw-alias-label-secondary, #5c6370);
+}
+
+.ntr-asst-msg-activity.is-inline {
+  display: inline-flex;
+  margin-top: 0;
+}
+
 /* Inline read-only task receipt cards (reassurance) */
 .ntr-asst-hero-receipts {
   display: flex;

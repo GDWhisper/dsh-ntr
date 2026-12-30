@@ -132,4 +132,85 @@ describe('AssistantSlice', () => {
     await p3
     expect(call).toHaveBeenCalledWith('assistant/prompt', { text: '', attachments: [att] })
   })
+
+  it('shows optimistic waking bubbles immediately for a released ACP assistant, shields against stale snapshots, and rolls back on error', async () => {
+    let resolveStaleSnap!: (val: unknown) => void
+    let resolveOkSnap!: (val: unknown) => void
+    let rejectPrompt!: (err: Error) => void
+    let resolvePrompt!: (val: unknown) => void
+    let snapCount = 0
+    let promptCount = 0
+    const call = vi.fn((endpoint: string) => {
+      if (endpoint === 'assistant/snapshot') {
+        snapCount++
+        if (snapCount === 1) {
+          return Promise.resolve(makeSnapshot({ binding: { state: 'released', agentId: 'a1' }, messages: [] }))
+        }
+        if (snapCount === 2) {
+          return new Promise(resolve => { resolveStaleSnap = resolve })
+        }
+        if (snapCount === 3) {
+          return Promise.resolve(makeSnapshot({ binding: { state: 'released', agentId: 'a1' }, messages: [] }))
+        }
+        return new Promise(resolve => { resolveOkSnap = resolve })
+      }
+      if (endpoint === 'assistant/prompt') {
+        promptCount++
+        if (promptCount === 1) return new Promise((_, reject) => { rejectPrompt = reject })
+        return new Promise(resolve => { resolvePrompt = resolve })
+      }
+      return Promise.resolve({})
+    })
+    const { slice, getState } = makeHarness(call)
+    await slice.refresh()
+    expect(getState().assistant?.binding.state).toBe('released')
+
+    // Start a slow pre-send snapshot, then send a prompt while released.
+    const staleRefresh = slice.refresh()
+    const failedPrompt = slice.sendPrompt('first try')
+    expect(getState().assistant?.binding.state).toBe('waking')
+    expect(getState().assistant?.messages).toEqual([
+      expect.objectContaining({ role: 'user', text: 'first try', status: 'done' }),
+      expect.objectContaining({ role: 'assistant', text: '', status: 'streaming', activity: 'waking' }),
+    ])
+
+    // The pre-send snapshot arriving late must NOT wipe the optimistic bubbles or waking badge.
+    resolveStaleSnap(makeSnapshot({ binding: { state: 'released', agentId: 'a1' }, messages: [] }))
+    await staleRefresh
+    expect(getState().assistant?.binding.state).toBe('waking')
+    expect(getState().assistant?.messages).toHaveLength(2)
+
+    // Failing the prompt rolls back optimistic bubbles and restores released state.
+    rejectPrompt(new Error('wake failed'))
+    expect(await failedPrompt).toEqual({ ok: false, message: 'wake failed' })
+    expect(getState().assistant?.binding.state).toBe('released')
+    expect(getState().assistant?.messages).toEqual([])
+
+    // Successful prompt stays visible until authoritative assistant/messages arrives.
+    const okPrompt = slice.sendPrompt('wake up')
+    expect(getState().assistant?.binding.state).toBe('waking')
+    expect(getState().assistant?.messages).toHaveLength(2)
+    resolvePrompt({ sessionId: 's1', turnId: 't1' })
+    expect(await okPrompt).toEqual({ ok: true })
+    expect(getState().assistant?.messages).toHaveLength(2)
+    expect(getState().assistant?.messages?.[1]).toMatchObject({ status: 'streaming', activity: 'waking' })
+
+    // Authoritative assistant/messages replaces optimistic bubbles cleanly.
+    slice.foldEvent({
+      type: 'assistant/messages',
+      binding: { state: 'ready', agentId: 'a1' },
+      messages: [
+        { id: 'u-1', role: 'user', text: 'wake up', createdAt: 1, status: 'done' },
+        { id: 'a-1', role: 'assistant', text: '', createdAt: 1, status: 'streaming', activity: 'tool', activityLabel: 'Bash' },
+      ],
+    })
+    expect(getState().assistant?.binding.state).toBe('ready')
+    expect(getState().assistant?.messages?.[1]).toMatchObject({ activity: 'tool', activityLabel: 'Bash' })
+
+    // A snapshot started before that assistant/messages event must not roll back tool activity.
+    resolveOkSnap(makeSnapshot({ binding: { state: 'released', agentId: 'a1' }, messages: [] }))
+    await Promise.resolve()
+    expect(getState().assistant?.binding.state).toBe('ready')
+    expect(getState().assistant?.messages?.[1]).toMatchObject({ activity: 'tool', activityLabel: 'Bash' })
+  })
 })

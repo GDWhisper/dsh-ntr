@@ -146,7 +146,7 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
 
 /** Public view of the assistant's own session binding (ACP or native). */
 export interface AssistantBindingView {
-  state: 'ready' | 'released' | 'unconfigured' | 'error'
+  state: 'ready' | 'waking' | 'released' | 'unconfigured' | 'error'
   channel?: AssistantChannel
   provider?: string
   agentId?: string
@@ -237,6 +237,9 @@ export interface AssistantAttachmentInput extends AssistantAttachmentView {
   data: string
 }
 
+/** Transient progress indicator carried on a streaming assistant message. */
+export type AssistantActivityKind = 'waking' | 'thinking' | 'tool'
+
 /** One chat turn entry in the assistant's own hidden conversation view. */
 export interface AssistantChatMessage {
   id: string
@@ -245,6 +248,10 @@ export interface AssistantChatMessage {
   createdAt: number
   status?: 'streaming' | 'done' | 'error' | 'cancelled'
   attachments?: AssistantAttachmentView[]
+  /** Transient live phase while `status === 'streaming'` (never persisted). */
+  activity?: AssistantActivityKind
+  /** Optional short label for the active tool call (never persisted). */
+  activityLabel?: string
 }
 
 /** Pending permission ask raised by the assistant's own hidden ACP session. */

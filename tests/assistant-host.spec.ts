@@ -248,11 +248,13 @@ describe('assistant host integration', () => {
       count: 0,
     })
 
-    // Multiple events coalesce: stream chunks go over assistant/messages, structural over assistant/changed.
+    // Multiple events coalesce: structural over assistant/changed; turn/end flushes assistant/messages immediately.
     const streamSeen: string[] = []
     hub.subscribe(ev => { if (ev.type === 'assistant/messages') streamSeen.push(ev.type) })
     vi.advanceTimersByTime(60)
     expect(seenEvents).toEqual(['assistant/changed'])
+    expect(streamSeen).toEqual([])
+    hub.broadcast({ type: 'session/reset', sessionId: 'asst-1' } as never)
     expect(streamSeen).toEqual(['assistant/messages'])
 
     // Elicitation request and resolved events each trigger coalesced assistant/changed broadcasts.
@@ -518,6 +520,103 @@ describe('assistant host integration', () => {
     try {
       const snap = await host.rpcSurface.snapshot()
       expect(snap.workspaces).toEqual([{ id: 'ws-a', title: 'Repo A', path: '/repo/a' }])
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('flushes assistant/messages immediately on send, session/reset, and turn/end without waiting for snapshot coalescing', async () => {
+    let releaseResume!: () => void
+    const hub = new EventHub()
+    const streamFrames: Array<{ binding: string; messages: Array<{ role: string; text: string; status?: string; activity?: string }> }> = []
+    hub.subscribe(event => {
+      if (event.type === 'assistant/messages') {
+        streamFrames.push({
+          binding: event.binding.state,
+          messages: event.messages.map(m => ({
+            role: m.role,
+            text: m.text,
+            ...(m.status === undefined ? {} : { status: m.status }),
+            ...(m.activity === undefined ? {} : { activity: m.activity }),
+          })),
+        })
+      }
+    })
+    const ctx = {
+      get: () => undefined,
+      on: () => () => {},
+    } as unknown as Context
+    const manager = {
+      defOf: (id: string) => (id === 'a1' ? { id, command: 'a1-cli' } : undefined),
+      defaultAgent: () => 'a1',
+      autoDefaultAgent: () => ({ agentId: 'a1', source: 'first' }),
+      startSession: vi.fn(async (_agentId: string, cwd: string) => ({ sessionId: 'asst-1', cwd })),
+      ensureSessionLive: vi.fn(async () => {
+        await new Promise<void>(resolve => { releaseResume = resolve })
+      }),
+      acpSessionIdOf: () => 'wire-asst-1',
+      sessionOptions: () => ({}),
+      setConfigOption: vi.fn(async () => {}),
+      prompt: vi.fn(async () => ({ turnId: 'turn-1' })),
+      cancel: vi.fn(async () => {}),
+      closeSession: vi.fn(async () => {}),
+      sessions: () => [],
+      pendingPermissionViews: () => [],
+      pendingElicitationViews: () => [],
+      lockedAgentFor: () => undefined,
+      agentViews: () => [{ id: 'a1', title: 'Agent One' }],
+      delegateSettings: () => ({ globalDefaultAgent: 'a1', toolAvailable: true, restrictAvailable: true }),
+      bindChatAgent: vi.fn(),
+      patchChatChoice: vi.fn(),
+    } as unknown as BridgeManager
+
+    const host = createAssistantHost({ ctx, hub, manager, isHiddenByOthers: () => false, coalesceMs: 500 })
+    try {
+      // First turn creates binding; release parks it back to released.
+      expect(await host.rpcSurface.prompt('seed')).toMatchObject({ ok: true })
+      hub.broadcast({ type: 'turn/end', sessionId: 'asst-1', turnId: 'turn-1', stopReason: 'end_turn' } as never)
+      hub.broadcast({
+        type: 'session/released',
+        sessionId: 'asst-1',
+        reason: 'idle',
+        session: { sessionId: 'asst-1', agentId: 'a1', acpSessionId: 'wire-asst-1', cwd: '/tmp', running: false, closed: false, released: true, seq: 1 },
+      } as never)
+      streamFrames.length = 0
+
+      // Sending on a released assistant immediately emits assistant/messages with waking state before timers fire.
+      const wakePromise = host.rpcSurface.prompt('hello again')
+      expect(streamFrames.length).toBeGreaterThanOrEqual(1)
+      expect(streamFrames[0]).toMatchObject({
+        binding: 'waking',
+        messages: [
+          expect.objectContaining({ role: 'user', text: 'seed' }),
+          expect.objectContaining({ role: 'assistant', status: 'done' }),
+          expect.objectContaining({ role: 'user', text: 'hello again' }),
+          expect.objectContaining({ role: 'assistant', status: 'streaming', activity: 'waking' }),
+        ],
+      })
+
+      // session/reset during resume also flushes immediately.
+      await vi.waitFor(() => { expect(releaseResume).toBeTypeOf('function') })
+      streamFrames.length = 0
+      hub.broadcast({ type: 'session/reset', sessionId: 'asst-1' } as never)
+      expect(streamFrames).toHaveLength(1)
+      expect(streamFrames[0]?.binding).toBe('waking')
+
+      releaseResume()
+      expect(await wakePromise).toMatchObject({ ok: true })
+      expect(streamFrames.at(-1)).toMatchObject({
+        binding: 'ready',
+        messages: expect.arrayContaining([
+          expect.objectContaining({ role: 'assistant', status: 'streaming', activity: 'thinking' }),
+        ]),
+      })
+
+      // turn/end immediately broadcasts the finalized bubble without waiting for debounce.
+      streamFrames.length = 0
+      hub.broadcast({ type: 'turn/end', sessionId: 'asst-1', turnId: 'turn-1', stopReason: 'end_turn' } as never)
+      expect(streamFrames).toHaveLength(1)
+      expect(streamFrames[0]?.messages.at(-1)).toMatchObject({ role: 'assistant', status: 'done' })
     } finally {
       host.dispose()
     }

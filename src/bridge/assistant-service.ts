@@ -24,6 +24,7 @@ import {
   ASSISTANT_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGES_MAX,
   normalizeAssistantSettings,
+  type AssistantActivityKind,
   type AssistantAttachmentInput,
   type AssistantBindingView,
   type AssistantChatMessage,
@@ -32,7 +33,7 @@ import {
 import { parseCatalogOptions, isChildSessionUpdate, type DelegateLiveOptions } from '../impl.ts'
 import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from '../protocol/doubao-capability.ts'
 import { prepareAssistantPromptBlocks } from './assistant-attachments.ts'
-import { chunkTextOf } from './turn-facts.ts'
+import { chunkTextOf, codebuddyMetaOf } from './turn-facts.ts'
 import {
   assistantWorkspaceDir,
   type AssistantBindingStore,
@@ -116,6 +117,8 @@ export interface AssistantServiceDeps {
   workspaceDir?: () => string
   /** Optional listener invoked whenever `getBindingView()` changes. */
   onBindingChange?: (view: AssistantBindingView) => void
+  /** Optional listener invoked when visible ACP messages/activity change. `immediate` flushes without coalescing. */
+  onMessagesChange?: (immediate?: boolean) => void
   /** Optional clock hook for deterministic tests. */
   now?: () => number
 }
@@ -179,6 +182,7 @@ export class AssistantService {
   private injectedMemoryHash: string | undefined
   private injectedSessionId: string | undefined
   private activeAssistantMsgId: string | undefined
+  private pendingProvisional: { prepEpoch: number; userMsgId: string; assistantMsgId: string } | undefined
   private lastChannel: 'acp' | 'native'
 
   constructor(private readonly deps: AssistantServiceDeps) {
@@ -208,7 +212,7 @@ export class AssistantService {
 
   private persistAcpHistory(): void {
     this.deps.acpHistoryStore?.save({
-      messages: this.messages,
+      messages: this.messages.map(stripTransientActivity),
       ...(this.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: this.injectedMemoryHash }),
       ...(this.injectedSessionId === undefined ? {} : { injectedSessionId: this.injectedSessionId }),
     })
@@ -297,22 +301,68 @@ export class AssistantService {
     return removed.ok
   }
 
-  /** Append streamed assistant text chunks belonging to the active turn. */
+  /** Append streamed assistant text chunks or update transient progress hints for the active turn. */
   noteUpdate(sessionId: string, update: unknown): boolean {
     if (!this.activeTurn || this.activeTurnSessionId !== sessionId || this.activeAssistantMsgId === undefined) {
       return false
     }
     if (update === null || typeof update !== 'object' || isChildSessionUpdate(update)) return false
-    const row = update as { sessionUpdate?: unknown; content?: unknown }
-    if (row.sessionUpdate !== 'agent_message_chunk') return false
-    const chunk = chunkTextOf(row.content)
-    if (chunk === '') return false
+    const row = update as {
+      sessionUpdate?: unknown
+      content?: unknown
+      title?: unknown
+      name?: unknown
+      status?: unknown
+    }
     const target = this.messages.find(msg => msg.id === this.activeAssistantMsgId)
     if (target === undefined) return false
-    if (target.text.length >= ASSISTANT_MESSAGE_MAX_CHARS) return false
-    const remaining = ASSISTANT_MESSAGE_MAX_CHARS - target.text.length
-    target.text += chunk.length <= remaining ? chunk : `${chunk.slice(0, Math.max(0, remaining - 1))}…`
-    return true
+    if (row.sessionUpdate === 'agent_message_chunk') {
+      const chunk = chunkTextOf(row.content)
+      if (chunk === '') return false
+      if (target.text.length >= ASSISTANT_MESSAGE_MAX_CHARS) {
+        if (target.activity === undefined && target.activityLabel === undefined) return false
+        delete target.activity
+        delete target.activityLabel
+        return true
+      }
+      const remaining = ASSISTANT_MESSAGE_MAX_CHARS - target.text.length
+      target.text += chunk.length <= remaining ? chunk : `${chunk.slice(0, Math.max(0, remaining - 1))}…`
+      delete target.activity
+      delete target.activityLabel
+      return true
+    }
+    if (row.sessionUpdate === 'agent_thought_chunk' || row.sessionUpdate === 'plan') {
+      if (target.text !== '' || target.activity === 'tool') return false
+      return this.setMessageActivity(target, 'thinking')
+    }
+    if (row.sessionUpdate === 'tool_call' || row.sessionUpdate === 'tool_call_update') {
+      const isTerminal =
+        row.status === 'completed' || row.status === 'failed' || row.status === 'cancelled' || row.status === 'error'
+      if (isTerminal) {
+        if (target.text !== '') {
+          if (target.activity === undefined && target.activityLabel === undefined) return false
+          delete target.activity
+          delete target.activityLabel
+          return true
+        }
+        return this.setMessageActivity(target, 'thinking')
+      }
+      const rawTitle = typeof row.title === 'string' && row.title.trim() !== ''
+        ? row.title.trim()
+        : typeof row.name === 'string' && row.name.trim() !== ''
+          ? row.name.trim()
+          : codebuddyMetaOf(row)?.toolName
+      const label = rawTitle === undefined
+        ? undefined
+        : rawTitle.length > 60
+          ? `${rawTitle.slice(0, 59)}…`
+          : rawTitle
+      if (row.sessionUpdate === 'tool_call_update' && label === undefined && target.activity === 'tool') {
+        return false
+      }
+      return this.setMessageActivity(target, 'tool', label)
+    }
+    return false
   }
 
   /** Pure read-only status summary (never spawns a subprocess). */
@@ -362,8 +412,13 @@ export class AssistantService {
       }
     }
     if (binding !== undefined && binding.fingerprint === route.route.fingerprint) {
+      const state = this.liveSessionId === binding.sessionId
+        ? 'ready'
+        : this.preparing
+          ? 'waking'
+          : 'released'
       return {
-        state: this.liveSessionId === binding.sessionId ? 'ready' : 'released',
+        state,
         agentId: binding.agentId,
         ...(binding.model === null ? {} : { model: binding.model }),
         effort: binding.effort,
@@ -372,7 +427,7 @@ export class AssistantService {
       }
     }
     return {
-      state: 'ready',
+      state: this.preparing ? 'waking' : 'ready',
       agentId: route.route.agentId,
       ...(route.route.model === null ? {} : { model: route.route.model }),
       effort: route.route.effort,
@@ -416,6 +471,7 @@ export class AssistantService {
     }
     this.clearActiveTurn()
     this.persistAcpHistory()
+    this.emitMessagesChange(true)
     this.emitBindingChange(this.getBindingView())
     if (completedCleanly) this.deps.onTurnComplete?.()
   }
@@ -426,11 +482,14 @@ export class AssistantService {
     if (sessionId !== ownedId) return
     this.lifecycleEpoch++
     if (this.liveSessionId === sessionId) this.liveSessionId = undefined
+    let messagesChanged = false
     if (this.activeTurnSessionId === sessionId) {
       this.finalizeActiveMessage('cancelled')
       this.clearActiveTurn()
       this.persistAcpHistory()
+      messagesChanged = true
     }
+    if (messagesChanged) this.emitMessagesChange(true)
     this.emitBindingChange(this.getBindingView())
   }
 
@@ -445,10 +504,12 @@ export class AssistantService {
     if (this.liveSessionId !== sessionId && persisted?.sessionId !== sessionId) return
     this.lifecycleEpoch++
     if (this.liveSessionId === sessionId) this.liveSessionId = undefined
+    let messagesChanged = false
     if (this.activeTurnSessionId === sessionId) {
       this.finalizeActiveMessage('cancelled')
       this.clearActiveTurn()
       this.persistAcpHistory()
+      messagesChanged = true
     }
     if (this.injectedSessionId === sessionId) {
       this.injectedSessionId = undefined
@@ -465,6 +526,7 @@ export class AssistantService {
     } else {
       this.hiddenIds.delete(sessionId)
     }
+    if (messagesChanged) this.emitMessagesChange(true)
     this.emitBindingChange(this.getBindingView())
   }
 
@@ -526,38 +588,108 @@ export class AssistantService {
       return { ok: false, error: 'turn_in_flight', message: 'An assistant turn is already running' }
     }
 
+    const resolved = this.resolveRoute()
+    if (!resolved.ok) {
+      this.lastError = resolved.error === 'unconfigured' ? undefined : { fingerprint: undefined, message: resolved.message }
+      this.emitBindingChange(this.getBindingView())
+      return resolved
+    }
+    const route = resolved.route
+    const activeFp = route.fingerprint
+    const existing = this.deps.bindingStore.get()
+    const willRotate = existing !== undefined && existing.fingerprint !== activeFp
+    const needsWake = existing === undefined || willRotate || this.liveSessionId !== existing.sessionId
+    const attachmentViews = hasAttachments
+      ? attachments.map(att => ({
+          kind: att.kind,
+          name: att.name,
+          ...(att.mimeType === undefined ? {} : { mimeType: att.mimeType }),
+          bytes: att.bytes,
+        }))
+      : undefined
+
     const prepEpoch = ++this.prepareEpoch
     const startLifecycle = this.lifecycleEpoch
+    if (this.lastError?.fingerprint === activeFp) this.lastError = undefined
     this.preparing = true
-    let activeFp: string | undefined
+    let userMsgId: string | undefined
+    let assistantMsgId: string | undefined
+    const appendProvisional = (activity: AssistantActivityKind): void => {
+      const msgSeq = ++this.messageSeq
+      const createdAt = this.now()
+      userMsgId = `u-${String(createdAt)}-${String(msgSeq)}`
+      assistantMsgId = `a-${String(createdAt)}-${String(msgSeq)}`
+      this.appendMessage({
+        id: userMsgId,
+        role: 'user',
+        text,
+        createdAt,
+        status: 'done',
+        ...(attachmentViews !== undefined && attachmentViews.length > 0 ? { attachments: attachmentViews } : {}),
+      })
+      this.appendMessage({
+        id: assistantMsgId,
+        role: 'assistant',
+        text: '',
+        createdAt,
+        status: 'streaming',
+        activity,
+      })
+      this.activeAssistantMsgId = assistantMsgId
+      this.pendingProvisional = { prepEpoch, userMsgId, assistantMsgId }
+    }
+    const finishPreparing = (): void => {
+      if (this.pendingProvisional?.prepEpoch === prepEpoch) this.pendingProvisional = undefined
+      if (this.prepareEpoch === prepEpoch) this.preparing = false
+    }
+    if (!willRotate) {
+      appendProvisional(needsWake ? 'waking' : 'thinking')
+      // Flush both the provisional bubbles and `binding.state === 'waking'` before any async work.
+      this.emitMessagesChange(true)
+    }
+    this.emitBindingChange(this.getBindingView())
+
+    let prepared: ReturnType<typeof prepareAssistantPromptBlocks> | undefined
     try {
       await this.reapOrphans()
       if (this.prepareEpoch !== prepEpoch) {
+        finishPreparing()
+        this.rollbackProvisional(userMsgId, assistantMsgId)
+        this.emitBindingChange(this.getBindingView())
         return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
       }
-      const resolved = this.resolveRoute()
-      if (!resolved.ok) {
-        this.lastError = resolved.error === 'unconfigured' ? undefined : { fingerprint: undefined, message: resolved.message }
-        this.emitBindingChange(this.getBindingView())
-        return resolved
-      }
-      const route = resolved.route
-      activeFp = route.fingerprint
-      const ensured = await this.ensureSession(route, startLifecycle, prepEpoch)
+      const ensured = await this.ensureSession(route, startLifecycle, prepEpoch, () => {
+        if (this.prepareEpoch === prepEpoch && this.lifecycleEpoch === startLifecycle) {
+          appendProvisional('waking')
+          this.emitMessagesChange(true)
+        }
+      })
       if (this.prepareEpoch !== prepEpoch || this.lifecycleEpoch !== startLifecycle) {
+        finishPreparing()
+        this.rollbackProvisional(userMsgId, assistantMsgId)
+        this.emitMessagesChange(true)
+        this.emitBindingChange(this.getBindingView())
         return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
       }
       if (!ensured.ok) {
+        finishPreparing()
         this.lastError = { fingerprint: activeFp, message: ensured.message }
+        this.rollbackProvisional(userMsgId, assistantMsgId)
         this.emitBindingChange(this.getBindingView())
         return ensured
       }
       const applied = await this.applyExplicitOverrides(ensured.sessionId, route)
       if (this.prepareEpoch !== prepEpoch || this.lifecycleEpoch !== startLifecycle) {
+        finishPreparing()
+        this.rollbackProvisional(userMsgId, assistantMsgId)
+        this.emitMessagesChange(true)
+        this.emitBindingChange(this.getBindingView())
         return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled before dispatch' }
       }
       if (!applied.ok) {
+        finishPreparing()
         this.lastError = { fingerprint: activeFp, message: applied.message }
+        this.rollbackProvisional(userMsgId, assistantMsgId)
         this.emitBindingChange(this.getBindingView())
         return applied
       }
@@ -575,39 +707,36 @@ export class AssistantService {
       const promptTextForModel = memoryPrefix !== undefined
         ? (text === '' ? memoryPrefix : `${memoryPrefix}\n\n${text}`)
         : text
-      const prepared = hasAttachments
+      prepared = hasAttachments
         ? prepareAssistantPromptBlocks(promptTextForModel, attachments, ensured.cwd, this.now())
         : undefined
       const promptPayload: string | ContentBlock[] = prepared !== undefined ? prepared.blocks : promptTextForModel
+      if (userMsgId === undefined || assistantMsgId === undefined) {
+        appendProvisional('thinking')
+      } else {
+        const provisionalAssistant = this.messages.find(msg => msg.id === assistantMsgId)
+        if (provisionalAssistant !== undefined) {
+          this.setMessageActivity(provisionalAssistant, 'thinking')
+        }
+      }
+      this.pendingProvisional = undefined
       this.activeTurn = true
       this.activeTurnSessionId = ensured.sessionId
       this.activeTurnId = undefined
-      const msgSeq = ++this.messageSeq
-      const createdAt = this.now()
-      const userMsgId = `u-${String(createdAt)}-${String(msgSeq)}`
-      const assistantMsgId = `a-${String(createdAt)}-${String(msgSeq)}`
-      this.appendMessage({
-        id: userMsgId,
-        role: 'user',
-        text,
-        createdAt,
-        status: 'done',
-        ...(prepared !== undefined && prepared.views.length > 0 ? { attachments: prepared.views } : {}),
-      })
-      this.appendMessage({ id: assistantMsgId, role: 'assistant', text: '', createdAt, status: 'streaming' })
-      this.activeAssistantMsgId = assistantMsgId
+      // Transition from waking -> ready/thinking right as the prompt enters the bridge.
+      this.emitMessagesChange(true)
+      this.emitBindingChange(this.getBindingView())
       let answered: { turnId: string }
       try {
         answered = await this.deps.port.prompt(ensured.sessionId, promptPayload)
       } catch (err) {
-        if (this.activeTurnSessionId === ensured.sessionId) {
+        const ownsTurn = this.lifecycleEpoch === startLifecycle
+          && this.activeTurnSessionId === ensured.sessionId
+          && this.activeAssistantMsgId === assistantMsgId
+        if (ownsTurn) {
           this.clearActiveTurn()
         }
-        // Roll back the provisional bubbles and uploaded files so a preflight
-        // rejection (e.g. image_unsupported) never leaves duplicate ghosts on retry.
-        this.messages = this.messages.filter(m => m.id !== userMsgId && m.id !== assistantMsgId)
-        if (this.activeAssistantMsgId === assistantMsgId) this.activeAssistantMsgId = undefined
-        prepared?.cleanup()
+        finishPreparing()
         const code = (err as { code?: unknown } | null)?.code
         const message = errorMessage(err)
         const errorCode: AssistantServiceErrorCode =
@@ -616,12 +745,21 @@ export class AssistantService {
             : code === 'turn_in_flight'
               ? 'turn_in_flight'
               : 'provider_error'
-        this.lastError = { fingerprint: activeFp, message }
+        if (this.lifecycleEpoch === startLifecycle) {
+          this.lastError = { fingerprint: activeFp, message }
+        }
+        // Roll back the provisional bubbles and uploaded files so a preflight
+        // rejection (e.g. image_unsupported) never leaves duplicate ghosts on retry.
+        this.rollbackProvisional(userMsgId, assistantMsgId, prepared)
+        prepared = undefined
         this.emitBindingChange(this.getBindingView())
         return { ok: false, error: errorCode, message }
       }
       // Only fill turnId if turn/end did not already arrive during the await.
       if (this.lifecycleEpoch !== startLifecycle) {
+        finishPreparing()
+        this.emitMessagesChange(true)
+        this.emitBindingChange(this.getBindingView())
         return { ok: false, error: 'cancelled', message: 'Assistant session changed during prompt dispatch' }
       }
       if (this.activeTurn && this.activeTurnSessionId === ensured.sessionId) {
@@ -633,15 +771,20 @@ export class AssistantService {
       }
       this.persistAcpHistory()
       if (this.lastError?.fingerprint === activeFp) this.lastError = undefined
+      finishPreparing()
       this.emitBindingChange(this.getBindingView())
       return { ok: true, sessionId: ensured.sessionId, turnId: answered.turnId }
     } catch (err) {
+      finishPreparing()
       const message = errorMessage(err)
-      this.lastError = { fingerprint: activeFp, message }
+      if (this.lifecycleEpoch === startLifecycle) {
+        this.lastError = { fingerprint: activeFp, message }
+      }
+      this.rollbackProvisional(userMsgId, assistantMsgId, prepared)
       this.emitBindingChange(this.getBindingView())
       return { ok: false, error: 'provider_error', message }
     } finally {
-      if (this.prepareEpoch === prepEpoch) this.preparing = false
+      finishPreparing()
     }
   }
 
@@ -654,6 +797,12 @@ export class AssistantService {
     if (this.preparing) {
       this.prepareEpoch++
       this.preparing = false
+      if (this.pendingProvisional !== undefined) {
+        const pending = this.pendingProvisional
+        this.pendingProvisional = undefined
+        this.rollbackProvisional(pending.userMsgId, pending.assistantMsgId)
+      }
+      this.emitBindingChange(this.getBindingView())
     }
     const sessionId = this.activeTurnSessionId ?? this.liveSessionId ?? this.deps.bindingStore.get()?.sessionId
     if (sessionId === undefined) return { ok: true }
@@ -708,6 +857,7 @@ export class AssistantService {
       this.injectedSessionId = undefined
       this.activeAssistantMsgId = undefined
       if (targetId !== undefined) this.hiddenIds.delete(targetId)
+      this.emitMessagesChange(true)
       this.emitBindingChange(this.getBindingView())
       return { ok: true }
     } finally {
@@ -727,11 +877,39 @@ export class AssistantService {
     const target = this.messages.find(msg => msg.id === this.activeAssistantMsgId)
     if (target !== undefined) {
       target.status = status
+      delete target.activity
+      delete target.activityLabel
       if (fallbackError !== undefined && fallbackError !== '' && target.text === '') {
         target.text = fallbackError
       }
     }
     this.activeAssistantMsgId = undefined
+  }
+
+  private setMessageActivity(target: AssistantChatMessage, activity: AssistantActivityKind, label?: string): boolean {
+    if (target.activity === activity && target.activityLabel === label) return false
+    target.activity = activity
+    if (label === undefined) delete target.activityLabel
+    else target.activityLabel = label
+    return true
+  }
+
+  private rollbackProvisional(
+    userMsgId: string | undefined,
+    assistantMsgId: string | undefined,
+    prepared?: { cleanup(): void },
+  ): void {
+    if (userMsgId !== undefined || assistantMsgId !== undefined) {
+      const before = this.messages.length
+      this.messages = this.messages.filter(m => m.id !== userMsgId && m.id !== assistantMsgId)
+      if (assistantMsgId !== undefined && this.activeAssistantMsgId === assistantMsgId) {
+        this.activeAssistantMsgId = undefined
+      }
+      if (this.messages.length !== before) {
+        this.emitMessagesChange(true)
+      }
+    }
+    prepared?.cleanup()
   }
 
   private clearActiveTurn(): void {
@@ -794,6 +972,7 @@ export class AssistantService {
     route: ResolvedRoute,
     startLifecycle: number,
     prepEpoch: number,
+    onRotated?: () => void,
   ): Promise<{ ok: true; sessionId: string; cwd: string } | { ok: false; error: AssistantServiceErrorCode; message: string }> {
     const existing = this.deps.bindingStore.get()
     if (existing !== undefined && existing.fingerprint === route.fingerprint) {
@@ -818,6 +997,9 @@ export class AssistantService {
     if (existing !== undefined) {
       const closed = await this.tryClose(existing.sessionId)
       if (!closed.ok) return closed
+      if (this.prepareEpoch !== prepEpoch || this.lifecycleEpoch !== startLifecycle) {
+        return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled while rotating' }
+      }
       this.liveSessionId = undefined
       const removed = this.deps.bindingStore.delete()
       if (!removed.ok) {
@@ -827,6 +1009,7 @@ export class AssistantService {
       // Drop stale replies from the retired session/agent so the new conversation starts clean.
       this.messages = []
       this.activeAssistantMsgId = undefined
+      onRotated?.()
     }
 
     mkdirSync(route.cwd, { recursive: true })
@@ -927,4 +1110,16 @@ export class AssistantService {
       this.deps.onBindingChange?.(view)
     } catch { /* observer errors must not break assistant operations */ }
   }
+
+  private emitMessagesChange(immediate?: boolean): void {
+    try {
+      this.deps.onMessagesChange?.(immediate)
+    } catch { /* observer errors must not break assistant operations */ }
+  }
+}
+
+function stripTransientActivity(msg: AssistantChatMessage): AssistantChatMessage {
+  if (msg.activity === undefined && msg.activityLabel === undefined) return msg
+  const { activity: _activity, activityLabel: _activityLabel, ...rest } = msg
+  return rest
 }

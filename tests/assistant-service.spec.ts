@@ -414,4 +414,177 @@ describe('AssistantService', () => {
     const attDir = join(wsDir, '.attachments')
     if (existsSync(attDir)) expect(readdirSync(attDir)).toHaveLength(0)
   })
+
+  it('publishes waking provisional bubbles immediately when resuming a released session, tracks non-text activity, and rolls back on cancel', async () => {
+    let resolveResume!: () => void
+    const onMessagesChange = vi.fn()
+    const onBindingChange = vi.fn()
+    const { port } = createFakePort({
+      ensureLive: vi.fn(async () => {
+        await new Promise<void>(resolve => { resolveResume = resolve })
+      }),
+    })
+    const initial = new AssistantService({
+      port,
+      bindingStore: store,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      now: () => 1000,
+    })
+    expect(await initial.sendPrompt('seed')).toMatchObject({ ok: true, sessionId: 'host-1' })
+    initial.noteTurnEnd('host-1', 'turn-1')
+
+    const restarted = new AssistantService({
+      port,
+      bindingStore: store,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      onMessagesChange,
+      onBindingChange,
+      now: () => 2000,
+    })
+    expect(restarted.getBindingView().state).toBe('released')
+
+    const sending = restarted.sendPrompt('wake me up')
+    // Even before ensureLive finishes, user bubble + waking placeholder + waking state are live.
+    expect(restarted.getBindingView().state).toBe('waking')
+    expect(onMessagesChange).toHaveBeenCalledWith(true)
+    expect(restarted.getMessages()).toEqual([
+      expect.objectContaining({ role: 'user', text: 'wake me up', status: 'done' }),
+      expect.objectContaining({ role: 'assistant', text: '', status: 'streaming', activity: 'waking' }),
+    ])
+
+    // While ensureLive is in flight, replayed history updates must not touch the provisional bubble.
+    await vi.waitFor(() => { expect(resolveResume).toBeTypeOf('function') })
+    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'stale history' } })).toBe(false)
+
+    resolveResume()
+    expect(await sending).toMatchObject({ ok: true, sessionId: 'host-1', turnId: 'turn-1' })
+    expect(restarted.getBindingView().state).toBe('ready')
+    expect(restarted.getMessages()[1]).toMatchObject({ status: 'streaming', activity: 'thinking' })
+
+    // Non-text progress updates surface tool call labels and return to thinking on completion.
+    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hm' } })).toBe(false)
+    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'tool_call', title: 'Read config' })).toBe(true)
+    expect(restarted.getMessages()[1]).toMatchObject({ activity: 'tool', activityLabel: 'Read config' })
+    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'tool_call_update', status: 'completed' })).toBe(true)
+    expect(restarted.getMessages()[1]).toMatchObject({ activity: 'thinking' })
+    expect(restarted.getMessages()[1]?.activityLabel).toBeUndefined()
+
+    // Tool activity while prose has started shows tool hint, then clears when prose resumes or turn ends.
+    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working' } })).toBe(true)
+    expect(restarted.getMessages()[1]?.activity).toBeUndefined()
+    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'tool_call', _meta: { 'codebuddy.ai/toolName': 'Bash' } })).toBe(true)
+    expect(restarted.getMessages()[1]).toMatchObject({ text: 'Working', activity: 'tool', activityLabel: 'Bash' })
+    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'tool_call_update', status: 'completed' })).toBe(true)
+    expect(restarted.getMessages()[1]?.activity).toBeUndefined()
+
+    restarted.noteTurnEnd('host-1', 'turn-1')
+    expect(restarted.getMessages()[1]).toMatchObject({ text: 'Working', status: 'done' })
+    expect(restarted.getMessages()[1]?.activity).toBeUndefined()
+
+    // Cancelling while waking rolls back provisional bubbles immediately without waiting for ensureLive.
+    restarted.noteReleased('host-1')
+    let releaseCancelledResume!: () => void
+    port.ensureLive = vi.fn(async () => {
+      await new Promise<void>(resolve => { releaseCancelledResume = resolve })
+    })
+    const cancelledSend = restarted.sendPrompt('never mind')
+    await vi.waitFor(() => { expect(releaseCancelledResume).toBeTypeOf('function') })
+    expect(restarted.getMessages()).toHaveLength(4)
+    expect(restarted.getBindingView().state).toBe('waking')
+    expect(await restarted.cancel()).toEqual({ ok: true })
+    expect(restarted.getMessages()).toHaveLength(2)
+    expect(restarted.getBindingView().state).toBe('released')
+    releaseCancelledResume()
+    expect(await cancelledSend).toMatchObject({ ok: false, error: 'cancelled' })
+    expect(restarted.getMessages()).toHaveLength(2)
+  })
+
+  it('clears waking state before error/lifecycle rollbacks, aborts rotation cleanly on cancel, preserves tool labels on bare updates, and strips transient activity from history', async () => {
+    const savedHistories: Array<{ messages: Array<{ activity?: string; activityLabel?: string; status?: string }> }> = []
+    const acpHistoryStore = {
+      load: () => ({ messages: [] }),
+      save: (h: { messages: Array<{ activity?: string; activityLabel?: string; status?: string }> }) => {
+        savedHistories.push(h)
+        return { ok: true as const }
+      },
+      clear: () => ({ ok: true as const }),
+    }
+    const { port } = createFakePort()
+    const svc = new AssistantService({
+      port,
+      bindingStore: store,
+      getSettings: () => settings,
+      acpHistoryStore: acpHistoryStore as never,
+      workspaceDir: () => wsDir,
+      now: () => 3000,
+    })
+
+    // Seed an active session and check bare tool_call_update + interleaved thought + history strip.
+    expect(await svc.sendPrompt('seed')).toMatchObject({ ok: true, sessionId: 'host-1' })
+    expect(svc.noteUpdate('host-1', { sessionUpdate: 'tool_call', title: 'Read config' })).toBe(true)
+    expect(svc.noteUpdate('host-1', { sessionUpdate: 'tool_call_update', status: 'in_progress' })).toBe(false)
+    expect(svc.noteUpdate('host-1', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } })).toBe(false)
+    expect(svc.getMessages()[1]).toMatchObject({ activity: 'tool', activityLabel: 'Read config' })
+    expect(svc.noteUpdate('host-1', { sessionUpdate: 'tool_call', status: 'completed', title: 'Done' })).toBe(true)
+    expect(svc.getMessages()[1]).toMatchObject({ activity: 'thinking' })
+    expect(svc.getMessages()[1]?.activityLabel).toBeUndefined()
+    // Ensure persisted snapshots never contain transient activity fields.
+    expect(savedHistories.length).toBeGreaterThan(0)
+    for (const snap of savedHistories) {
+      for (const msg of snap.messages) {
+        expect(msg.activity).toBeUndefined()
+        expect(msg.activityLabel).toBeUndefined()
+      }
+    }
+    svc.noteTurnEnd('host-1', 'turn-1')
+
+    // 1) Error during ensureLive must emit binding.state === 'error' (never 'waking') on immediate onMessagesChange.
+    svc.noteReleased('host-1')
+    const observedStatesOnMsg: string[] = []
+    const restarted = new AssistantService({
+      port,
+      bindingStore: store,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      onMessagesChange: immediate => {
+        if (immediate) observedStatesOnMsg.push(restarted.getBindingView().state)
+      },
+      now: () => 4000,
+    })
+    port.ensureLive = vi.fn(async () => { throw new Error('resume failed') })
+    expect(await restarted.sendPrompt('boom')).toMatchObject({ ok: false, error: 'provider_error' })
+    expect(observedStatesOnMsg).toEqual(['waking', 'error'])
+    expect(restarted.getBindingView().state).toBe('error')
+
+    // 2) Lifecycle bump (noteReleased) while ensureLive is pending must end in 'released', never stuck 'waking'.
+    let releaseStaleWake!: () => void
+    observedStatesOnMsg.length = 0
+    port.ensureLive = vi.fn(async () => {
+      await new Promise<void>(resolve => { releaseStaleWake = resolve })
+    })
+    const staleWake = restarted.sendPrompt('stale')
+    await vi.waitFor(() => { expect(releaseStaleWake).toBeTypeOf('function') })
+    restarted.noteReleased('host-1')
+    releaseStaleWake()
+    expect(await staleWake).toMatchObject({ ok: false, error: 'cancelled' })
+    expect(restarted.getBindingView().state).toBe('released')
+    expect(observedStatesOnMsg.at(-1)).toBe('released')
+
+    // 3) Cancelling during tryClose() on route rotation keeps old binding/messages and skips startSession.
+    settings = { ...settings, overrideAgentId: 'a2' }
+    let releaseClose!: () => void
+    const startSpy = vi.spyOn(port, 'startSession')
+    port.closeSession = vi.fn(async () => {
+      await new Promise<void>(resolve => { releaseClose = resolve })
+    })
+    const rotating = restarted.sendPrompt('rotate cancelled')
+    await vi.waitFor(() => { expect(releaseClose).toBeTypeOf('function') })
+    expect(await restarted.cancel()).toEqual({ ok: true })
+    releaseClose()
+    expect(await rotating).toMatchObject({ ok: false, error: 'cancelled' })
+    expect(store.get()?.sessionId).toBe('host-1')
+    expect(startSpy).not.toHaveBeenCalled()
+  })
 })

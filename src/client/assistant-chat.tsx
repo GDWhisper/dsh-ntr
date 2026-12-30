@@ -93,6 +93,24 @@ function StopIcon() {
   )
 }
 
+function formatAssistantActivity(
+  acp: AcpStore,
+  activity: NonNullable<AssistantSnapshot['messages']>[number]['activity'],
+  activityLabel?: string,
+): string {
+  switch (activity) {
+    case 'waking':
+      return acp.label('正在唤醒助理…', 'Waking up assistant…')
+    case 'tool':
+      return activityLabel !== undefined && activityLabel !== ''
+        ? acp.label(`正在调用 ${activityLabel}…`, `Calling ${activityLabel}…`)
+        : acp.label('正在调用工具…', 'Calling tool…')
+    case 'thinking':
+    default:
+      return acp.label('正在思考…', 'Thinking…')
+  }
+}
+
 function hasFileTransfer(data: DataTransfer | null | undefined): boolean {
   if (data === null || data === undefined) return false
   return Array.from(data.types ?? []).includes('Files')
@@ -127,6 +145,7 @@ export function AssistantChat({
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const dragDepthRef = useRef(0)
   const attachmentsRef = useRef<AssistantDraftAttachment[]>([])
+  const pendingRevokeRef = useRef<AssistantDraftAttachment[]>([])
   const readingCountRef = useRef(0)
   const readQueueRef = useRef<Promise<void>>(Promise.resolve())
   const mountedRef = useRef(true)
@@ -144,7 +163,9 @@ export function AssistantChat({
     && contextStatus.coldWakePending
     && contextStatus.coldWakePolicy === 'ask'
     && coldWakeDismissedAt !== contextStatus.lastTurnAt
-  const lastMsgTextLen = messages.length > 0 ? messages[messages.length - 1].text.length : 0
+  const lastMsg = messages.length > 0 ? messages[messages.length - 1] : undefined
+  const lastMsgTextLen = lastMsg?.text.length ?? 0
+  const lastMsgActivityKey = `${lastMsg?.activity ?? ''}:${lastMsg?.activityLabel ?? ''}`
   const attentionCount = summarizeAssistantActivity(ui, snapshot).attentionCount
   const canSend = !busy && !compacting && !readingFiles && (draft.trim() !== '' || attachments.length > 0)
 
@@ -160,12 +181,16 @@ export function AssistantChat({
     return () => {
       mountedRef.current = false
       revokeDraftAttachmentPreviews(attachmentsRef.current)
+      if (pendingRevokeRef.current.length > 0) {
+        revokeDraftAttachmentPreviews(pendingRevokeRef.current)
+        pendingRevokeRef.current = []
+      }
     }
   }, [])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [messages.length, lastMsgTextLen, tasks.length, attentionCount])
+  }, [messages.length, lastMsgTextLen, lastMsgActivityKey, tasks.length, attentionCount])
 
   useEffect(() => {
     if (!autoFocusInput) return
@@ -273,6 +298,16 @@ export function AssistantChat({
     }
     setSubmitError(undefined)
     setCompactNotice(undefined)
+    const sentIds = new Set(draftItems.map(item => item.localId))
+    if (clearIfMatches) {
+      setDraft(current => (current.trim() === trimmed ? '' : current))
+      if (draftItems.length > 0) {
+        pendingRevokeRef.current = [...pendingRevokeRef.current, ...draftItems]
+        const remaining = attachmentsRef.current.filter(item => !sentIds.has(item.localId))
+        attachmentsRef.current = remaining
+        setAttachments(remaining)
+      }
+    }
     const payloadAttachments: AssistantAttachmentInput[] = draftItems.map(item => ({
       kind: item.kind,
       name: item.name,
@@ -291,19 +326,25 @@ export function AssistantChat({
         : await acp.assistant.sendPrompt(trimmed)
     if (!mountedRef.current) return false
     if (result.ok) {
-      if (clearIfMatches) {
-        setDraft(current => (current.trim() === trimmed ? '' : current))
-        if (draftItems.length > 0) {
-          const sentIds = new Set(draftItems.map(item => item.localId))
-          const current = attachmentsRef.current
-          const sent = current.filter(item => sentIds.has(item.localId))
-          const remaining = current.filter(item => !sentIds.has(item.localId))
-          attachmentsRef.current = remaining
-          setAttachments(remaining)
-          revokeDraftAttachmentPreviews(sent)
-        }
+      if (clearIfMatches && draftItems.length > 0) {
+        const toRevoke = pendingRevokeRef.current.filter(item => sentIds.has(item.localId))
+        pendingRevokeRef.current = pendingRevokeRef.current.filter(item => !sentIds.has(item.localId))
+        revokeDraftAttachmentPreviews(toRevoke)
       }
       return true
+    }
+    if (clearIfMatches) {
+      setDraft(current => (current === '' ? text : current))
+      if (draftItems.length > 0) {
+        const restored = pendingRevokeRef.current.filter(item => sentIds.has(item.localId))
+        pendingRevokeRef.current = pendingRevokeRef.current.filter(item => !sentIds.has(item.localId))
+        if (restored.length > 0) {
+          const existingIds = new Set(attachmentsRef.current.map(item => item.localId))
+          const merged = [...restored.filter(item => !existingIds.has(item.localId)), ...attachmentsRef.current]
+          attachmentsRef.current = merged
+          setAttachments(merged)
+        }
+      }
     }
     setSubmitError(result.message)
     return false
@@ -464,13 +505,24 @@ export function AssistantChat({
                       <AssistantLogo style={logoStyle} />
                     </span>
                     <div className={`ntr-asst-msg-assistant${msg.status === 'error' ? ' is-error' : ''}`}>
-                      {msg.text !== ''
-                        ? msg.text
-                        : msg.status === 'streaming'
-                          ? acp.label('正在思考…', 'Thinking…')
-                          : msg.status === 'cancelled'
-                            ? acp.label('已取消', 'Cancelled')
-                            : ''}
+                      {msg.text !== '' ? (
+                        <>
+                          {msg.text}
+                          {msg.status === 'streaming' && msg.activity === 'tool' && (
+                            <div className="ntr-asst-msg-activity" role="status">
+                              <span className="ntr-asst-dot is-running" aria-hidden="true" />
+                              <span>{formatAssistantActivity(acp, msg.activity, msg.activityLabel)}</span>
+                            </div>
+                          )}
+                        </>
+                      ) : msg.status === 'streaming' ? (
+                        <span className="ntr-asst-msg-activity is-inline" role="status">
+                          <span className="ntr-asst-dot is-running" aria-hidden="true" />
+                          <span>{formatAssistantActivity(acp, msg.activity, msg.activityLabel)}</span>
+                        </span>
+                      ) : msg.status === 'cancelled' ? (
+                        acp.label('已取消', 'Cancelled')
+                      ) : ''}
                     </div>
                   </div>
                 )

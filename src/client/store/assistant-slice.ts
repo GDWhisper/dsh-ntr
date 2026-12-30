@@ -12,6 +12,8 @@ import type {
 import type { AssistantColdWakeAction } from '../../protocol/assistant-context.ts'
 import type {
   AssistantAttachmentInput,
+  AssistantBindingView,
+  AssistantChatMessage,
   AssistantDispatchRequest,
   AssistantDismissCursor,
   AssistantSettingsPatch,
@@ -33,6 +35,8 @@ export class AssistantSlice {
   private readSeq = 0
   private writeSeq = 0
   private promptInFlight = 0
+  private messageEpoch = 0
+  private optimisticSeq = 0
   private disposed = false
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -49,6 +53,7 @@ export class AssistantSlice {
   /** Fold `assistant/*` SSE frames; returns true when handled by this slice. */
   foldEvent(event: AcpEvent): boolean {
     if (event.type === 'assistant/messages') {
+      this.messageEpoch++
       const current = this.host.state().assistant
       if (current !== undefined) {
         this.host.mutate({
@@ -88,15 +93,24 @@ export class AssistantSlice {
     if (this.disposed) return
     const seq = ++this.readSeq
     const writeAtStart = this.writeSeq
+    const msgEpochAtStart = this.messageEpoch
     try {
       const snapshot = await this.host.call<AssistantSnapshot>('assistant/snapshot')
       if (this.disposed || seq !== this.readSeq) return
       const current = this.host.state().assistant
       // Preserve newer local settings if a settings write started while this snapshot was in flight.
-      const merged =
+      let merged =
         this.writeSeq > writeAtStart && current !== undefined
           ? { ...snapshot, settings: current.settings }
           : snapshot
+      // Preserve newer optimistic/streamed messages and binding if they arrived after this snapshot started.
+      if (this.messageEpoch > msgEpochAtStart && current !== undefined) {
+        merged = {
+          ...merged,
+          messages: current.messages,
+          binding: current.binding,
+        }
+      }
       this.host.mutate({ assistant: merged, assistantSupported: true, assistantError: undefined })
     } catch (error) {
       if (this.disposed || seq !== this.readSeq) return
@@ -148,7 +162,55 @@ export class AssistantSlice {
     coldWakeAction?: AssistantColdWakeAction,
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     this.promptInFlight++
-    this.host.mutate({ assistantBusy: true, assistantError: undefined })
+    const prev = this.host.state().assistant
+    let localIds: { userId: string; assistantId: string; prevBinding: AssistantBindingView; flippedBinding: boolean } | undefined
+    if (prev !== undefined && prev.binding.state !== 'unconfigured') {
+      const isAcpReleased = prev.binding.channel !== 'native' && prev.binding.state === 'released'
+      const localSeq = ++this.optimisticSeq
+      const createdAt = Date.now()
+      const userId = `opt-u-${String(createdAt)}-${String(localSeq)}`
+      const assistantId = `opt-a-${String(createdAt)}-${String(localSeq)}`
+      const attachmentsView = attachments !== undefined && attachments.length > 0
+        ? attachments.map(att => ({
+            kind: att.kind,
+            name: att.name,
+            ...(att.mimeType === undefined ? {} : { mimeType: att.mimeType }),
+            bytes: att.bytes,
+          }))
+        : undefined
+      const userMsg: AssistantChatMessage = {
+        id: userId,
+        role: 'user',
+        text: text.trim(),
+        createdAt,
+        status: 'done',
+        ...(attachmentsView === undefined ? {} : { attachments: attachmentsView }),
+      }
+      const assistantMsg: AssistantChatMessage = {
+        id: assistantId,
+        role: 'assistant',
+        text: '',
+        createdAt,
+        status: 'streaming',
+        activity: isAcpReleased ? 'waking' : 'thinking',
+      }
+      const nextBinding: AssistantBindingView = isAcpReleased
+        ? { ...prev.binding, state: 'waking' }
+        : prev.binding
+      this.messageEpoch++
+      localIds = { userId, assistantId, prevBinding: prev.binding, flippedBinding: isAcpReleased }
+      this.host.mutate({
+        assistantBusy: true,
+        assistantError: undefined,
+        assistant: {
+          ...prev,
+          binding: nextBinding,
+          messages: [...(prev.messages ?? []), userMsg, assistantMsg],
+        },
+      })
+    } else {
+      this.host.mutate({ assistantBusy: true, assistantError: undefined })
+    }
     try {
       const payload: Record<string, unknown> = { text }
       if (attachments !== undefined && attachments.length > 0) payload.attachments = attachments
@@ -159,7 +221,26 @@ export class AssistantSlice {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (!this.disposed) {
-        this.host.mutate({ assistantError: message })
+        const current = this.host.state().assistant
+        if (localIds !== undefined && current !== undefined) {
+          const filtered = (current.messages ?? []).filter(
+            msg => msg.id !== localIds!.userId && msg.id !== localIds!.assistantId,
+          )
+          const nextBinding =
+            localIds.flippedBinding && current.binding.state === 'waking'
+              ? localIds.prevBinding
+              : current.binding
+          this.host.mutate({
+            assistantError: message,
+            assistant: {
+              ...current,
+              binding: nextBinding,
+              messages: filtered,
+            },
+          })
+        } else {
+          this.host.mutate({ assistantError: message })
+        }
         void this.refresh()
       }
       return { ok: false, message }

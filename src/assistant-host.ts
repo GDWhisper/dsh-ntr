@@ -185,6 +185,19 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     }, streamCoalesceMs)
   }
 
+  const flushStreamBroadcast = (): void => {
+    if (disposed) return
+    if (pendingStreamBroadcast !== undefined) {
+      clearTimeout(pendingStreamBroadcast)
+      pendingStreamBroadcast = undefined
+    }
+    hub.broadcast({
+      type: 'assistant/messages',
+      messages: assistant.getMessages(),
+      binding: assistant.getBindingView(),
+    })
+  }
+
   const port: AssistantAcpPort = {
     defOf: agentId => manager.defOf(agentId),
     resolvedDefaultAgent: () => manager.defaultAgent() ?? manager.autoDefaultAgent().agentId,
@@ -246,6 +259,10 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     getMemoryContext: readMemoryContext,
     onTurnComplete: () => { memoryExtractor.noteTurnCompleted() },
     onBindingChange: () => { scheduleBroadcast() },
+    onMessagesChange: immediate => {
+      if (immediate) flushStreamBroadcast()
+      else scheduleStreamBroadcast()
+    },
   })
   if (stateStore.getSettings().channel === 'native') {
     nativePort.refreshContextWindow()
@@ -469,12 +486,24 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         scheduleBroadcast()
         break
       }
+      case 'session/reset': {
+        if (assistant.hidesSession(event.sessionId) && event.sessionId === assistant.getAssistantSessionId()) {
+          flushStreamBroadcast()
+        }
+        break
+      }
+      case 'turn/start': {
+        if (assistant.hidesSession(event.sessionId) && event.sessionId === assistant.getAssistantSessionId()) {
+          flushStreamBroadcast()
+        }
+        scheduleBroadcast()
+        break
+      }
       case 'permission/request':
       case 'permission/resolved':
       case 'permission/expired':
       case 'elicitation/request':
       case 'elicitation/resolved':
-      case 'turn/start':
       case 'agent/status': {
         scheduleBroadcast()
         break

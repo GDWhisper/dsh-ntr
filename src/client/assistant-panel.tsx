@@ -119,6 +119,7 @@ function bindingLabel(acp: AcpStore, binding: AssistantBindingView | undefined):
   if (binding === undefined) return acp.label('连接中', 'Connecting')
   switch (binding.state) {
     case 'ready': return acp.label('已就绪', 'Ready')
+    case 'waking': return acp.label('唤醒中', 'Waking')
     case 'released': return acp.label('待唤醒', 'Hibernated')
     case 'unconfigured': return acp.label('未配置', 'Not configured')
     case 'error': return acp.label('异常', 'Error')
@@ -129,6 +130,7 @@ function bindingDotClass(binding: AssistantBindingView | undefined): string {
   if (binding === undefined) return ''
   if (binding.state === 'error') return 'is-failed'
   if (binding.state === 'unconfigured') return 'is-attention'
+  if (binding.state === 'waking') return 'is-running'
   if (binding.state === 'ready') return 'is-finished'
   return ''
 }
