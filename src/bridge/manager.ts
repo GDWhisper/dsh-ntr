@@ -88,6 +88,7 @@ import {
   settleChatPromptResponse,
   textStopChunks,
 } from './manager-prompt-helpers.ts'
+import { agentAcceptsImagePrompt } from './doubao-image-input.ts'
 
 /** Routes host session ids to their owning bridge. */
 export class BridgeManager {
@@ -1254,7 +1255,7 @@ export class BridgeManager {
     }
 
     const hasImages = (selection.images?.length ?? 0) > 0 || (selection.content?.some(b => b.type === 'image') ?? false)
-    if (hasImages && this.bridgeForSession(session).initResult?.agentCapabilities?.promptCapabilities?.image !== true) {
+    if (hasImages && !agentAcceptsImagePrompt(this.bridgeForSession(session))) {
       if (session.provisionalLock === true) this.registry.rollbackFirstTurn(session)
       yield errorFinishChunk('image_unsupported', `acp: agent "${agentId}" does not support image input`)
       return

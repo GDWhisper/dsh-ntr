@@ -46,7 +46,12 @@ export interface DoubaoCapabilities {
   readonly chatDelegateSupported: false
   /** Root-session injection of `dsh-assistant` MCP tools (personal assistant's tools) is unavailable. */
   readonly assistantMcpSupported: false
-  /** Doubao advertises `promptCapabilities: {}` — images are rejected before `session/prompt`. */
+  /**
+   * Doubao advertises `promptCapabilities: {}` (no native `image` blocks on
+   * `session/prompt`). NTR still accepts image prompts for Doubao by bridging
+   * them into local files read by Doubao's `Read` media tool
+   * (`src/bridge/doubao-image-input.ts`).
+   */
   readonly imagePromptSupported: false
   /** `session/load` is advertised by Doubao — resume after release still works. */
   readonly resumeSupported: true

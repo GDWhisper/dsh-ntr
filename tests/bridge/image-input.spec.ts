@@ -1,11 +1,18 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { afterAll, describe, expect, it } from 'vitest'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { BridgeManager } from '../../src/bridge.ts'
 import { type AcpAgentDef, type StreamChunk } from '../../src/protocol.ts'
 import { dispatchRpc, EventHub } from '../../src/impl.ts'
-import { def, settleTranscript } from './harness.ts'
+import { def, isolateStateDir, MOCK, settleTranscript } from './harness.ts'
+
+function echoTextOf(transcript: unknown): string {
+  return (transcript as { value: { entries: Array<{ update: Record<string, unknown> }> } }).value.entries
+    .filter(e => e.update.sessionUpdate === 'agent_message_chunk')
+    .map(e => String((e.update.content as { text?: string }).text ?? ''))
+    .join('')
+}
 
 describe('image input transmission and capability validation (isolated manager)', () => {
   const imageRoot = mkdtempSync(join(tmpdir(), 'dsh-ntr-image-'))
@@ -414,4 +421,154 @@ describe('image input transmission and capability validation (isolated manager)'
       await gm.shutdownAll()
     }
   }, 45_000)
+
+  it('bridges Doubao images via local path references on chat and /acp prompt faces', async () => {
+    const restoreStateDir = isolateStateDir()
+    const stateDir = process.env.DSH_NTR_STATE_DIR!
+    const shimDir = join(imageRoot, 'doubao-shim')
+    mkdirSync(shimDir, { recursive: true })
+    const shim = join(shimDir, process.platform === 'win32' ? 'doubao.cmd' : 'doubao')
+    writeFileSync(shim, process.platform === 'win32'
+      ? `@echo off\r\n"${process.execPath}" "${MOCK}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${MOCK}" "$@"\n`)
+    chmodSync(shim, 0o755)
+    const promptLog = join(imageRoot, 'doubao-prompts.log')
+    const doubaoDef: AcpAgentDef = {
+      ...def,
+      id: 'doubao-renamed',
+      command: shim,
+      args: [],
+      env: { ...def.env, MOCK_IMAGE: '0', MOCK_PROMPT_LOG: promptLog },
+    }
+    const gm = new BridgeManager([doubaoDef], new EventHub(), 500, join(imageRoot, 'doubao-agents.json'))
+    try {
+      gm.bindChatAgent('dsh-doubao-img', 'doubao-renamed')
+      const pngB64 = Buffer.from('doubao-bridge-image-bytes').toString('base64')
+      const chunks: StreamChunk[] = []
+      for await (const chunk of gm.streamPrompt({
+        model: 'doubao-renamed',
+        sessionId: 'dsh-doubao-img',
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: 'describe the screenshot' },
+            { type: 'image', data: pngB64, mimeType: 'image/png' },
+          ],
+        }],
+      } as never)) {
+        chunks.push(chunk)
+      }
+      const finish = chunks.find(c => c.type === 'finish') as Extract<StreamChunk, { type: 'finish' }> | undefined
+      expect(finish?.reason.kind).toBe('stop')
+
+      const acpSessionId = gm.chatSessions('dsh-doubao-img')[0]?.sessionId
+      expect(acpSessionId).toBeDefined()
+      await settleTranscript(gm, acpSessionId!)
+
+      const s = await gm.startSession('doubao-renamed', undefined)
+      await gm.prompt(s.sessionId, [{ type: 'image', data: pngB64, mimeType: 'image/png' }])
+      await settleTranscript(gm, s.sessionId)
+
+      const logText = readFileSync(promptLog, 'utf8').trim()
+      const lines = logText.split(/\r?\n/)
+      expect(lines.length).toBeGreaterThanOrEqual(2)
+      expect(lines[0]).toContain('describe the screenshot')
+      expect(lines[0]).toContain('[Attached image: ')
+      expect(lines[0]).toContain(']\\nPath: ')
+      expect(lines[1]).toContain('[Attached image: ')
+
+      const cacheDir = join(stateDir, 'doubao-images')
+      const cachedFile = join(cacheDir, readdirSync(cacheDir).find(name => name.endsWith('.png')) ?? '')
+      expect(readFileSync(cachedFile).toString('base64')).toBe(pngB64)
+
+      const transcripts = await Promise.all([acpSessionId!, s.sessionId].map(id => dispatchRpc(gm, 'transcript/get', { sessionId: id })))
+      for (const t of transcripts) {
+        const echoed = echoTextOf(t)
+        expect(echoed).not.toMatch(/images=\d+/)
+      }
+      expect(echoTextOf(transcripts[0])).toContain('[Attached image:')
+      expect(echoTextOf(transcripts[0])).toContain('describe the screenshot')
+    } finally {
+      await gm.shutdownAll()
+      restoreStateDir()
+    }
+  }, 30_000)
+
+  it('does not fire session/prompt when cancelled while a Doubao remote image is materializing', async () => {
+    const restoreStateDir = isolateStateDir()
+    const shimDir = join(imageRoot, 'doubao-cancel-shim')
+    mkdirSync(shimDir, { recursive: true })
+    const shim = join(shimDir, process.platform === 'win32' ? 'doubao.cmd' : 'doubao')
+    writeFileSync(shim, process.platform === 'win32'
+      ? `@echo off
+"${process.execPath}" "${MOCK}" %*
+`
+      : `#!/bin/sh
+exec "${process.execPath}" "${MOCK}" "$@"
+`)
+    chmodSync(shim, 0o755)
+    const promptLog = join(imageRoot, 'doubao-cancel-prompts.log')
+    const doubaoDef: AcpAgentDef = {
+      ...def,
+      id: 'doubao-cancel',
+      command: shim,
+      args: [],
+      env: { ...def.env, MOCK_IMAGE: '0', MOCK_PROMPT_LOG: promptLog },
+    }
+    const gm = new BridgeManager([doubaoDef], new EventHub(), 500, join(imageRoot, 'doubao-cancel-agents.json'))
+    let releaseFetch: (() => void) | undefined
+    let markStarted!: () => void
+    const fetchStarted = new Promise<void>(r => { markStarted = r })
+    const fetchGate = new Promise<void>(r => { releaseFetch = r })
+    vi.stubGlobal('fetch', (async () => {
+      markStarted()
+      await fetchGate
+      return new Response(Buffer.from('fetched-image-bytes'), { status: 200, headers: { 'content-type': 'image/png' } })
+    }) as never)
+    try {
+      const { sessionId } = await gm.startSession('doubao-cancel', undefined)
+      const located = await gm.locateOrResume(sessionId)
+      const turnGen = located.session.turnSeq
+      const pending = located.bridge.runPrompt(
+        located.session,
+        [{ type: 'image', data: '', mimeType: 'image/png', uri: 'https://example.com/slow.png' }],
+        'turn-doubao-cancel',
+        turnGen,
+      )
+      await fetchStarted
+      await located.bridge.cancel(located.session)
+      releaseFetch?.()
+      await expect(pending).resolves.toEqual({ stopReason: 'cancelled' })
+      located.session.turnSeq += 1
+      expect(existsSync(promptLog)).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+      await gm.shutdownAll()
+      restoreStateDir()
+    }
+  }, 30_000)
+
+  it('still rejects image input for an agent merely NAMED doubao when command is not doubao', async () => {
+    const namedDoubaoNoBin: AcpAgentDef = {
+      ...def,
+      id: 'doubao',
+      env: { ...def.env, MOCK_IMAGE: '0' },
+    }
+    const gm = new BridgeManager([namedDoubaoNoBin], new EventHub(), 500, join(imageRoot, 'named-doubao-agents.json'))
+    try {
+      gm.bindChatAgent('dsh-named-doubao', 'doubao')
+      const chunks: StreamChunk[] = []
+      for await (const chunk of gm.streamPrompt({
+        model: 'doubao',
+        sessionId: 'dsh-named-doubao',
+        messages: [{ role: 'user', content: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }] }],
+      } as never)) {
+        chunks.push(chunk)
+      }
+      const finish = chunks.find(c => c.type === 'finish') as Extract<StreamChunk, { type: 'finish' }> | undefined
+      expect(finish?.reason).toMatchObject({ kind: 'error', failure: { code: 'image_unsupported' } })
+    } finally {
+      await gm.shutdownAll()
+    }
+  }, 30_000)
 })

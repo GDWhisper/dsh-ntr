@@ -145,7 +145,16 @@ Measured on Doubao CLI `2.39.1` (Windows; also verified via `BridgeManager` +
   capability and tears down locally, so closing never hangs or fails).
   `initialize` advertises `loadSession: true` and `sessionCapabilities.list`
   (native session list works; `session/delete` is not advertised). Image input
-  is not advertised in `promptCapabilities` (NTR rejects images up front with
-  `image_unsupported`). ACP `initialize.authMethods` is `[]` — sign in from a
-  terminal with `doubao login`; the login panel says this explicitly instead
-  of leaving an empty generic hint.
+  is not advertised in `promptCapabilities` (Doubao CLI 2.39.1 and 2.42.1 both
+  hardcode `promptCapabilities: {}` and reject `image` blocks with `-32602
+  Unsupported prompt content: image`), so NTR bridges images itself via
+  `src/bridge/doubao-image-input.ts`: each `image` block is materialized to a
+  local file under `pluginStateDir()/doubao-images/` and sent as a
+  `[Attached image: <name>]\nPath: <absPath>` text reference, which Doubao's
+  built-in `Read` media tool reads and attaches to the model as multimodal
+  content (verified end-to-end on 2.39.1; non-image file attachments continue
+  to use the plain text path reference). Doubao's native `readToTempUrl` can
+  intermittently return `CREATE_ARTIFACT_FAILED` on a `Read` call; Doubao then
+  retries or inspects the file on its own. ACP `initialize.authMethods` is `[]`
+  — sign in from a terminal with `doubao login`; the login panel says this
+  explicitly instead of leaving an empty generic hint.

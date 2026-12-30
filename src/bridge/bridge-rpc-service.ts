@@ -13,6 +13,7 @@ import { AcpError, randomUUID, resolveSessionCwd } from '../impl.ts'
 import type { AcpDelegatePolicy, AcpStartSessionOpts, ElicitationOutcome, PermissionAnswersInput } from '../protocol.ts'
 import type { BridgeRegistryService } from './bridge-registry-service.ts'
 import { describeError } from './errors.ts'
+import { agentAcceptsImagePrompt } from './doubao-image-input.ts'
 import { isSingleSessionProtocolAgent, type BridgeScope } from './identity.ts'
 import type { SessionRegistryService } from './session-registry-service.ts'
 import { agentRefusalDetail, clearSessionRefusals, snapshot } from './shape.ts'
@@ -152,7 +153,7 @@ export class BridgeRpcService {
     }
 
     const hasImages = blocks.some(b => b.type === 'image')
-    if (hasImages && bridge.initResult?.agentCapabilities?.promptCapabilities?.image !== true) {
+    if (hasImages && !agentAcceptsImagePrompt(bridge)) {
       throw new AcpError('image_unsupported', `acp: agent "${bridge.def.id}" does not support image input`)
     }
 

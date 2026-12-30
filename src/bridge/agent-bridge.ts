@@ -8,7 +8,7 @@ import {
 } from '@agentclientprotocol/sdk'
 import {
   AcpError, ElicitationLedger, PermissionLedger, childEnv,
-  downgradeUnsupportedResourceBlocks, isChildSessionUpdate,
+  isChildSessionUpdate,
   normalizePromptUsage,
   resolveSessionCwd, usableConfigOptions,
 } from '../impl.ts'
@@ -20,6 +20,7 @@ import {
 } from '../protocol.ts'
 import { perSessionLaunchArgs, perSessionLaunchEnv, type BridgeScope } from './identity.ts'
 import { preparePhanthyLaunchEnv } from './phanthy-sidecar.ts'
+import { prepareAgentPromptBlocks } from './doubao-image-input.ts'
 import type { BridgeState, BridgeTuning, SessionWorkspaceResolver, StartAttempt } from './types.ts'
 import { chatWorkspaceRoot, safeSpawnCwd } from './state-paths.ts'
 import { sessionClosedEvent } from './session-events.ts'
@@ -1072,17 +1073,9 @@ export class AgentBridge {
     if (conn === undefined || lifecycleOf(session) !== 'live') throw new AcpError('session_closed', 'acp: session is closed')
     this.touch()
 
-    const rawBlocks: ContentBlock[] = typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt
-    const blocks = downgradeUnsupportedResourceBlocks(rawBlocks, this.initResult?.agentCapabilities?.promptCapabilities?.embeddedContext === true) as ContentBlock[]
-
-    if (blocks.length === 0) {
-      throw new AcpError('empty_prompt', 'acp: prompt cannot be empty')
-    }
-
-    const hasImages = blocks.some(b => b.type === 'image')
-    if (hasImages && this.initResult?.agentCapabilities?.promptCapabilities?.image !== true) {
-      throw new AcpError('image_unsupported', `acp: agent "${this.def.id}" does not support image input`)
-    }
+    const blocks = await prepareAgentPromptBlocks(this, prompt)
+    if (this.conn !== conn || lifecycleOf(session) !== 'live') throw new AcpError('session_closed', 'acp: session is closed')
+    if (session.turnSeq !== turnGen || session.cancelRequestedAtTurn === session.turnSeq) return { stopReason: 'cancelled' }
 
     for (let attempt = 0; ; attempt += 1) {
       const promptSessionId = session.sessionId
