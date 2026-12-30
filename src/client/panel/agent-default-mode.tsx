@@ -15,6 +15,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_MODE_MAX } from '../../protocol.ts'
+import { configChoiceText, programKeyForAgent } from '../agent-label-text.ts'
 import type { AcpStore } from '../store.ts'
 import { useUi } from './shared.ts'
 
@@ -23,11 +24,19 @@ const WARN_FG = 'var(--dsw-alias-state-warn-primary, #b45309)'
 export function AgentDefaultMode(props: { acp: AcpStore; agentId: string }) {
   const { acp, agentId } = props
   const ui = useUi(acp)
+  const program = programKeyForAgent(ui.agents, agentId)
   const catalog = ui.modelCatalogs[agentId]?.catalog
   const catalogUnread = ui.modelCatalogs[agentId] === undefined
   const choices = catalog?.mode?.choices ?? []
   const current = catalog?.mode?.currentValue
   const currentChoice = choices.find(choice => choice.value === current)
+  const currentLabel = current === undefined || current === null || current === ''
+    ? undefined
+    : configChoiceText(acp, program, 'mode', {
+        id: current,
+        name: currentChoice?.name === undefined || currentChoice.name === '' ? current : currentChoice.name,
+        ...(currentChoice?.description === undefined ? {} : { description: currentChoice.description }),
+      }).name
   const value = ui.detectedAgents.find(info => info.id === agentId)?.currentConfig?.defaultMode ?? ''
   const stale = value !== '' && choices.length > 0 && !choices.some(choice => choice.value === value)
   const [draft, setDraft] = useState(value)
@@ -54,10 +63,10 @@ export function AgentDefaultMode(props: { acp: AcpStore; agentId: string }) {
   }
 
   const label = acp.label('默认权限（新对话）', 'Default Permission (new conversations)')
-  const follow = current !== undefined && current !== ''
+  const follow = currentLabel !== undefined
     ? acp.label(
-      `跟随智能体（当前：${currentChoice?.name ?? current}）`,
-      `Follow the agent (now: ${currentChoice?.name ?? current})`,
+      `跟随智能体（当前：${currentLabel}）`,
+      `Follow the agent (now: ${currentLabel})`,
     )
     : acp.label('跟随智能体自身默认', "Follow the agent's own default")
 
@@ -73,9 +82,16 @@ export function AgentDefaultMode(props: { acp: AcpStore; agentId: string }) {
             onChange={event => write(event.target.value)}
           >
             <option value="">{follow}</option>
-            {choices.map(choice => (
-              <option key={choice.value} value={choice.value}>{choice.name === '' ? choice.value : choice.name}</option>
-            ))}
+            {choices.map(choice => {
+              const display = configChoiceText(acp, program, 'mode', {
+                id: choice.value,
+                name: choice.name === '' ? choice.value : choice.name,
+                ...(choice.description === undefined ? {} : { description: choice.description }),
+              })
+              return (
+                <option key={choice.value} value={choice.value} title={display.description}>{display.name}</option>
+              )
+            })}
             {stale && (
               <option value={value} style={{ color: WARN_FG }}>
                 {acp.label(`${value}（已失效）`, `${value} (stale)`)}

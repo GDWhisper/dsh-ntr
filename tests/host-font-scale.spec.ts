@@ -146,7 +146,7 @@ describe('host font-size scale integration', () => {
     // Coarse-pointer input auto-zoom guards still pin 16px on touch screens.
     expect(acpCss).toContain('.ntr-elicit-input { font-size: 16px; }')
     const asstOverlayCss = document.head.querySelector('style[data-dsh-ntr-style="assistant-overlay"]')?.textContent ?? ''
-    expect(asstOverlayCss).toMatch(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.ntr-asst-textarea,\s*\.ntr-asst-select\s*\{\s*font-size:\s*16px;/)
+    expect(asstOverlayCss).toMatch(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.ntr-asst-textarea\s*\{\s*font-size:\s*16px;/)
   })
 
   it('keeps coarse-pointer 16px input guards after the variable-sized base rules in stylesheet order', () => {

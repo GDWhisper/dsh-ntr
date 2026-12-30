@@ -18,6 +18,10 @@ export interface SearchableSelectOption {
   id: string
   label: string
   detail?: string
+  /** Optional right-aligned secondary metadata (e.g. price multiplier). */
+  trailing?: string
+  /** Rendered with `aria-disabled` (still hoverable/focusable); pick is a no-op. */
+  disabled?: boolean
   /**
    * Short fact repeated on the trigger while this option is in force (the
    * agent's model description / credit multiplier). Deliberately separate from
@@ -53,8 +57,12 @@ export function SearchableSelect(props: SearchableSelectProps): ReactNode {
   // The trigger says WHICH value is in force, so it repeats the same
   // description the rows carry — two same-name variants (one free, one paid)
   // are otherwise indistinguishable once the menu is closed.
+  const shownTrailing = selected?.trailing?.trim()
   const shownDetail = selected?.selectedDetail?.trim()
-  const shownText = shownDetail === undefined || shownDetail === '' ? shown : `${shown} · ${shownDetail}`
+  const shownParts = [shown]
+  if (shownTrailing !== undefined && shownTrailing !== '') shownParts.push(shownTrailing)
+  if (shownDetail !== undefined && shownDetail !== '' && shownDetail !== shownTrailing) shownParts.push(shownDetail)
+  const shownText = shownParts.join(' · ')
   // The empty-id row is the "clear / not selected" action: pinned to the
   // footer so it never matches the search or becomes Enter's first pick, and
   // omitted while already empty (the trigger already reads as unselected).
@@ -78,6 +86,8 @@ export function SearchableSelect(props: SearchableSelectProps): ReactNode {
       id: option.id,
       label: option.label,
       ...(option.detail === undefined ? {} : { detail: option.detail }),
+      ...(option.trailing === undefined ? {} : { trailing: option.trailing }),
+      ...(option.disabled === true ? { disabled: true } : {}),
       active: option.id === value,
     })
   }

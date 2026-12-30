@@ -14,6 +14,7 @@ import {
   advisorSessionVisible,
 } from '../protocol.ts'
 import { splitAcpModelId } from './acp-ui.tsx'
+import { formatModelChoiceLabel, programKeyForAgent } from './agent-label-text.ts'
 import type { UiState } from './store.ts'
 
 /** The states the composer trigger and the card's header name. `hidden` is never rendered by the control. */
@@ -64,20 +65,25 @@ export type AdvisorSummarySettings = Pick<
   'channel' | 'model' | 'acp' | 'fallbacks' | 'acpFallbacks'
 >
 
-/** One ACP model choice as every advisor surface shows it: name + the agent's own description. */
+/** One ACP model choice as every ACP picker shows it: formatted name, optional trailing badge, and description. */
 export interface AdvisorAcpChoice {
   model: string
   label: string
+  trailing?: string
   detail?: string
 }
 
 /**
- * The agent's selectable models, deduped by choice and carrying the
+ * The agent's selectable models, deduped by choice, formatted per program
+ * (e.g. `qoder-agent-acp` source/multiplier split), and carrying the
  * `description` the agent published (the credit multiplier above all). One
- * helper for the conversation picker, the settings card and the card summary,
- * so the three cannot drift apart on what a model row says.
+ * helper for the conversation picker, the advisor card, assistant settings,
+ * and card summaries, so they cannot drift apart on what a model row says.
  */
-export function advisorAcpChoices(catalog: AgentCatalogResult | undefined): AdvisorAcpChoice[] {
+export function advisorAcpChoices(
+  catalog: AgentCatalogResult | undefined,
+  program?: string,
+): AdvisorAcpChoice[] {
   const out: AdvisorAcpChoice[] = []
   const seen = new Set<string>()
   for (const variant of catalog?.variants ?? []) {
@@ -85,19 +91,31 @@ export function advisorAcpChoices(catalog: AgentCatalogResult | undefined): Advi
     if (choice === undefined || choice === '' || seen.has(choice)) continue
     seen.add(choice)
     const description = variant.description?.trim()
+    const display = formatModelChoiceLabel(program, variant.name)
+    const hasDescription = description !== undefined && description !== '' && description !== display.trailing
     out.push({
       model: choice,
-      label: variant.name,
-      ...(description === undefined || description === '' ? {} : { detail: description }),
+      label: hasDescription ? display.inline : display.label,
+      ...(!hasDescription && display.trailing !== undefined ? { trailing: display.trailing } : {}),
+      ...(hasDescription ? { detail: description } : {}),
     })
   }
   return out
 }
 
-function variantModelSummary(catalog: AgentCatalogResult | undefined, model: string): string | undefined {
-  const choice = advisorAcpChoices(catalog).find(entry => entry.model === model)
+function variantModelSummary(
+  catalog: AgentCatalogResult | undefined,
+  model: string,
+  program?: string,
+): string | undefined {
+  const choice = advisorAcpChoices(catalog, program).find(entry => entry.model === model)
   if (choice === undefined) return undefined
-  return choice.detail === undefined ? choice.label : `${choice.label} · ${choice.detail}`
+  const parts = [choice.label]
+  if (choice.trailing !== undefined && choice.trailing !== '') parts.push(choice.trailing)
+  if (choice.detail !== undefined && choice.detail !== '' && choice.detail !== choice.trailing) {
+    parts.push(choice.detail)
+  }
+  return parts.join(' · ')
 }
 
 export function advisorChannelSummary(
@@ -112,7 +130,9 @@ export function advisorChannelSummary(
     const agentTitle = agent?.title ?? agentId
     const channel = agentTitle === undefined ? 'ACP' : label(`ACP · ${agentTitle}`, `ACP · ${agentTitle}`)
     const modelName =
-      agentId === undefined || model === undefined ? undefined : variantModelSummary(ui.seatCatalogs[agentId], model)
+      agentId === undefined || model === undefined
+        ? undefined
+        : variantModelSummary(ui.seatCatalogs[agentId], model, programKeyForAgent(ui.agents, agentId))
     return {
       channel,
       ...(model === undefined ? {} : { model: modelName ?? model }),

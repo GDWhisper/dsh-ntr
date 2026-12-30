@@ -56,7 +56,7 @@ const BUILT_IN_PRESET_COPY: Readonly<Partial<Record<string, BuiltInPresetCopy>>>
   },
 }
 
-function resolvePresetDisplay(
+export function resolvePresetDisplay(
   preset: AcpAdvisorPresetOption,
   label: (zh: string, en: string) => string,
 ): { name: string; description?: string } {

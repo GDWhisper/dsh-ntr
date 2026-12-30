@@ -9,11 +9,8 @@ import { createPortal } from 'react-dom'
 import type {
   AcpAdvisorChannel,
   AcpAdvisorMode,
-  AcpAdvisorModelRef,
   AcpAdvisorSessionRoute,
   AcpAdvisorSessionState,
-  AgentCatalogResult,
-  AgentView,
 } from '../protocol.ts'
 import {
   ADVISOR_CHANNELS,
@@ -24,6 +21,8 @@ import {
 } from '../protocol.ts'
 import type { AdvisorSummarySettings } from './advisor-summary-view.ts'
 import { advisorAcpChoices, advisorChannelSummary, advisorControlState } from './advisor-summary-view.ts'
+import { programKeyForAgent } from './agent-label-text.ts'
+import { acpAgentLabel, acpEffortChoices, encodeAcpPair, encodeModelRef, type EffortChoice } from './model-ref-helpers.ts'
 import { openAcpSettingsDialog } from './acp-ui.tsx'
 import {
   handleNativeMenuKey,
@@ -61,24 +60,6 @@ export interface AdvisorPopoverProps {
   onClose(): void
 }
 
-function encodeRef(ref: AcpAdvisorModelRef): string {
-  return JSON.stringify([ref.provider, ref.model])
-}
-
-function encodePair(agentId: string, model: string): string {
-  return JSON.stringify([agentId, model])
-}
-
-function agentLabel(agent: AgentView): string {
-  const title = agent.title ?? agent.id
-  return title === agent.id ? agent.id : `${title} (${agent.id})`
-}
-
-interface EffortChoice {
-  id: string
-  label: string
-}
-
 /** Hold time before a touch long-press opens the thinking-level cascade. */
 const ADVISOR_LONG_PRESS_MS = 480
 /** Mirrors `.ntr-advisor-effort-menu`; the visual viewport can be smaller than 100dvh. */
@@ -88,17 +69,6 @@ const EFFORT_MENU_VIEWPORT_GUTTER = 16
 /** Ordered effort levels the advisor model advertises (native: `ui/advisor-model-info`). */
 function nativeEffortChoices(info: { efforts?: readonly string[] } | undefined): EffortChoice[] {
   return (info?.efforts ?? []).map(id => ({ id, label: id }))
-}
-
-/** Ordered effort levels the ACP agent advertised for the selected model. */
-function acpEffortChoices(catalog: AgentCatalogResult | undefined, model: string | undefined): EffortChoice[] {
-  if (catalog === undefined || model === undefined) return []
-  const reasoning = catalog.reasoningByModel?.[model]
-    ?? (catalog.currentModel?.value === model ? catalog.reasoning : undefined)
-  return (reasoning?.efforts ?? []).map(effort => ({
-    id: effort.id,
-    label: effort.name === '' ? effort.id : effort.name,
-  }))
 }
 
 export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
@@ -154,13 +124,14 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const selectedAgent = agents.find(agent => agent.id === acpAgentId)
   const catalog = acpAgentId === undefined ? undefined : ui.seatCatalogs[acpAgentId]
   const probed = catalog?.probed === true
-  const choices = advisorAcpChoices(catalog)
+  const acpProgram = acpAgentId === undefined ? undefined : programKeyForAgent(agents, acpAgentId)
+  const choices = advisorAcpChoices(catalog, acpProgram)
   const nativeModelInfo = channel === 'native' && model !== undefined
     ? ui.advisorModelInfo?.[advisorModelKey(model)]
     : undefined
   const effortChoices: EffortChoice[] = channel === 'native'
     ? nativeEffortChoices(nativeModelInfo)
-    : acpEffortChoices(catalog, acpModel)
+    : acpEffortChoices(acp, acpProgram, catalog, acpModel)
   const sessionEffort = state.sessionEffort
   const effectiveEffort = sessionEffort ?? live?.reasoningEffort ?? state.reasoningEffort
   const effortLabelOf = (value: string): string => effortChoices.find(choice => choice.id === value)?.label ?? value
@@ -333,15 +304,15 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
     nativeChoices.some(option => option.provider === model.provider && option.model === model.model)
   const nativeStale =
     model !== undefined && !modelInChoices && advisorModelStale(model, ui.advisorModels, ui.advisorModelsComplete)
-  const nativeValue = model === undefined ? '' : encodeRef(model)
+  const nativeValue = model === undefined ? '' : encodeModelRef(model)
   const nativeOptions: SearchableSelectOption[] = nativeChoices.map(option => ({
-    id: encodeRef({ provider: option.provider, model: option.model }),
+    id: encodeModelRef({ provider: option.provider, model: option.model }),
     label: option.name,
     group: option.providerName ?? option.provider,
   }))
   if (model !== undefined && !modelInChoices) {
     nativeOptions.push({
-      id: encodeRef(model),
+      id: encodeModelRef(model),
       label: `${model.provider}/${model.model}${nativeStale ? staleSuffix : ''}`,
       ...(nativeStale ? { detail: staleModelDetail } : {}),
     })
@@ -351,7 +322,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       if (model !== undefined) onSetRoute({ channel: 'native' })
       return
     }
-    const picked = nativeChoices.find(option => encodeRef({ provider: option.provider, model: option.model }) === raw)
+    const picked = nativeChoices.find(option => encodeModelRef({ provider: option.provider, model: option.model }) === raw)
     if (
       picked !== undefined &&
       (sessionRoute === undefined || model === undefined || model.provider !== picked.provider || model.model !== picked.model)
@@ -362,20 +333,21 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
 
   const acpModelInChoices = acpModel !== undefined && choices.some(choice => choice.model === acpModel)
   const acpStale = acpModel !== undefined && !acpModelInChoices && probed
-  const acpValue = acpAgentId === undefined || acpModel === undefined ? '' : encodePair(acpAgentId, acpModel)
+  const acpValue = acpAgentId === undefined || acpModel === undefined ? '' : encodeAcpPair(acpAgentId, acpModel)
   const acpGroup = selectedAgent === undefined ? (acpAgentId ?? '') : (selectedAgent.title ?? selectedAgent.id)
   const acpOptions: SearchableSelectOption[] =
     acpAgentId === undefined
       ? []
       : choices.map(choice => ({
-          id: encodePair(acpAgentId, choice.model),
+          id: encodeAcpPair(acpAgentId, choice.model),
           label: choice.label,
+          ...(choice.trailing === undefined ? {} : { trailing: choice.trailing }),
           ...(choice.detail === undefined ? {} : { detail: choice.detail }),
           group: acpGroup,
         }))
   if (acpAgentId !== undefined && acpModel !== undefined && !acpModelInChoices) {
     acpOptions.push({
-      id: encodePair(acpAgentId, acpModel),
+      id: encodeAcpPair(acpAgentId, acpModel),
       label: `${acpModel}${acpStale ? staleSuffix : ''}`,
       group: acpGroup,
       ...(acpStale ? { detail: staleModelDetail } : {}),
@@ -392,7 +364,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
       if (acpModel !== undefined) onSetRoute({ channel: 'acp', acp: { agentId: acpAgentId } })
       return
     }
-    const picked = choices.find(choice => encodePair(acpAgentId, choice.model) === raw)
+    const picked = choices.find(choice => encodeAcpPair(acpAgentId, choice.model) === raw)
     if (picked !== undefined && (sessionRoute === undefined || picked.model !== acpModel)) {
       onSetRoute({ channel: 'acp', acp: { agentId: acpAgentId, model: picked.model } })
     }
@@ -412,7 +384,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
   const value = channel === 'native' ? nativeValue : acpValue
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const filtered = options.filter(option =>
-    `${option.label} ${option.group ?? ''} ${option.detail ?? ''}`.toLocaleLowerCase().includes(normalizedQuery),
+    `${option.label} ${option.trailing ?? ''} ${option.group ?? ''} ${option.detail ?? ''}`.toLocaleLowerCase().includes(normalizedQuery),
   )
   const groups = Array.from(new Set(filtered.map(option => option.group)))
   const modelLabel =
@@ -792,7 +764,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
               </label>
               <select
                 id={`${panelId}-agent`}
-                className="ntr-advisor-pop-select"
+                className="dwa-select"
                 aria-label={acp.label('本会话 ACP 顾问 agent', "This conversation's ACP advisor agent")}
                 value={acpAgentId ?? ''}
                 onChange={event => {
@@ -802,7 +774,7 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
                 <option value="">{acp.label('未选择', 'Not selected')}</option>
                 {agents.map(agent => (
                   <option key={agent.id} value={agent.id}>
-                    {agentLabel(agent)}
+                    {acpAgentLabel(agent)}
                   </option>
                 ))}
                 {acpAgentId !== undefined && selectedAgent === undefined && (
@@ -846,8 +818,9 @@ export function AdvisorPopover(props: AdvisorPopoverProps): ReactNode {
                     <NativeMenuOption
                       key={option.id}
                       label={option.label}
+                      trailing={option.trailing}
                       detail={option.detail}
-                      title={option.label}
+                      title={option.trailing === undefined || option.trailing === '' ? option.label : `${option.label} · ${option.trailing}`}
                       active={option.id === value}
                       onClick={() => {
                         pickModel(option.id)

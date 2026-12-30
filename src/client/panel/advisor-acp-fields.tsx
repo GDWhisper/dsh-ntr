@@ -10,34 +10,13 @@
  * agent process.
  */
 import { useEffect, useState } from 'react'
-import type { AcpAdvisorAcpRef, AcpAdvisorPatch, AcpAdvisorSettings, AgentCatalogResult, AgentView } from '../../protocol.ts'
+import type { AcpAdvisorAcpRef, AcpAdvisorPatch, AcpAdvisorSettings } from '../../protocol.ts'
 import { ADVISOR_MAX_FALLBACKS } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
 import { advisorAcpChoices } from '../advisor-summary-view.ts'
+import { programKeyForAgent } from '../agent-label-text.ts'
+import { acpAgentLabel, acpEffortChoices, acpPairKey, encodeAcpPair } from '../model-ref-helpers.ts'
 import { SearchableSelect } from './searchable-select.tsx'
-
-function encodePair(agentId: string, model: string): string {
-  return JSON.stringify([agentId, model])
-}
-
-function pairKey(agentId: string, model: string): string {
-  return `${agentId}\u0000${model}`
-}
-
-function agentLabel(agent: AgentView): string {
-  const title = agent.title ?? agent.id
-  return title === agent.id ? agent.id : `${title} (${agent.id})`
-}
-
-function effortIdsOf(catalog: AgentCatalogResult | undefined, model: string | undefined): string[] {
-  if (model === undefined || catalog === undefined) return []
-  const perModel = catalog.reasoningByModel?.[model]?.efforts
-  if (perModel !== undefined) return perModel.map(effort => effort.id)
-  if (catalog.currentModel?.value === model) {
-    return (catalog.reasoning?.efforts ?? []).map(effort => effort.id)
-  }
-  return []
-}
 
 export interface AdvisorAcpFieldsProps {
   acp: AcpStore
@@ -60,7 +39,8 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   }, [acp, agentIds])
 
   const configured = agentId !== undefined && model !== undefined
-  const choices = advisorAcpChoices(catalog)
+  const program = agentId === undefined ? undefined : programKeyForAgent(agents, agentId)
+  const choices = advisorAcpChoices(catalog, program)
   const probed = catalog?.probed === true
   const selectedAgent = agents.find(agent => agent.id === agentId)
   const modelKnown = model !== undefined && choices.some(choice => choice.model === model)
@@ -70,7 +50,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
     '所选 ACP 模型已失效：宿主已不再提供该模型，请重新选择；否则审阅可能失败。',
     'The selected ACP model is stale: the host no longer offers it. Pick another one; reviews may fail otherwise.',
   )
-  const modelOptions = [...choices]
+  const modelOptions: Array<{ model: string; label: string; trailing?: string; detail?: string }> = [...choices]
   if (model !== undefined && !modelKnown) {
     modelOptions.unshift({ model, label: `${model}${modelStale ? staleSuffix : ''}` })
   }
@@ -79,28 +59,32 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
     ...(agentId === undefined
       ? []
       : modelOptions.map(choice => ({
-        id: encodePair(agentId, choice.model),
+        id: encodeAcpPair(agentId, choice.model),
         label: choice.label,
+        ...(choice.trailing === undefined ? {} : { trailing: choice.trailing }),
         ...(choice.detail === undefined ? {} : { detail: choice.detail, selectedDetail: choice.detail }),
         group: selectedAgent === undefined ? agentId : selectedAgent.title ?? selectedAgent.id,
       }))),
   ]
-  const efforts = effortIdsOf(catalog, model)
+  const efforts = acpEffortChoices(acp, program, catalog, model)
   const effortValue = advisor.reasoningEffort ?? ''
-  const effortChoices = effortValue !== '' && !efforts.includes(effortValue) ? [...efforts, effortValue] : [...efforts]
+  const effortChoices = effortValue !== '' && !efforts.some(effort => effort.id === effortValue)
+    ? [...efforts, { id: effortValue, label: effortValue }]
+    : [...efforts]
 
-  const allPairs: Array<{ agentId: string; model: string; label: string; modelLabel: string; group: string; detail?: string }> = []
+  const allPairs: Array<{ agentId: string; model: string; label: string; modelLabel: string; group: string; trailing?: string; detail?: string }> = []
   for (const agent of agents) {
     const agentCatalog = ui.seatCatalogs[agent.id]
     if (agentCatalog?.probed !== true) continue
     const group = agent.title ?? agent.id
-    for (const choice of advisorAcpChoices(agentCatalog)) {
+    for (const choice of advisorAcpChoices(agentCatalog, programKeyForAgent(agents, agent.id))) {
       allPairs.push({
         agentId: agent.id,
         model: choice.model,
         label: `${group} · ${choice.label}`,
         modelLabel: choice.label,
         group,
+        ...(choice.trailing === undefined ? {} : { trailing: choice.trailing }),
         ...(choice.detail === undefined ? {} : { detail: choice.detail }),
       })
     }
@@ -110,18 +94,22 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   const fallbackRowText = (ref: AcpAdvisorAcpRef): string => {
     const found = allPairs.find(pair => pair.agentId === ref.agentId && pair.model === ref.model)
     if (found === undefined) return `${ref.agentId}/${ref.model}`
-    return found.detail === undefined ? found.label : `${found.label} · ${found.detail}`
+    const parts = [found.label]
+    if (found.trailing !== undefined && found.trailing !== '') parts.push(found.trailing)
+    if (found.detail !== undefined && found.detail !== '' && found.detail !== found.trailing) parts.push(found.detail)
+    return parts.join(' · ')
   }
   const usedKeys = new Set<string>([
-    ...(agentId !== undefined && model !== undefined ? [pairKey(agentId, model)] : []),
-    ...advisor.acpFallbacks.map(ref => pairKey(ref.agentId, ref.model)),
+    ...(agentId !== undefined && model !== undefined ? [acpPairKey(agentId, model)] : []),
+    ...advisor.acpFallbacks.map(ref => acpPairKey(ref.agentId, ref.model)),
   ])
-  const addOptions = allPairs.filter(pair => !usedKeys.has(pairKey(pair.agentId, pair.model)))
+  const addOptions = allPairs.filter(pair => !usedKeys.has(acpPairKey(pair.agentId, pair.model)))
   const fallbackSelectOptions = [
     { id: '', label: acp.label('选择要添加的 agent 与模型', 'Pick an agent and model to add') },
     ...addOptions.map(pair => ({
-      id: encodePair(pair.agentId, pair.model),
+      id: encodeAcpPair(pair.agentId, pair.model),
       label: pair.modelLabel,
+      ...(pair.trailing === undefined ? {} : { trailing: pair.trailing }),
       ...(pair.detail === undefined ? {} : { detail: pair.detail, selectedDetail: pair.detail }),
       group: pair.group,
     })),
@@ -151,7 +139,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
   }
   const addFallback = (): void => {
     if (fallbackPick === '') return
-    const picked = addOptions.find(pair => encodePair(pair.agentId, pair.model) === fallbackPick)
+    const picked = addOptions.find(pair => encodeAcpPair(pair.agentId, pair.model) === fallbackPick)
     if (picked === undefined) return
     set({
       acpFallbacks: [
@@ -190,7 +178,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
         >
           <option value="">{acp.label('未选择', 'Not selected')}</option>
           {agents.map(agent => (
-            <option key={agent.id} value={agent.id}>{agentLabel(agent)}</option>
+            <option key={agent.id} value={agent.id}>{acpAgentLabel(agent)}</option>
           ))}
           {agentId !== undefined && selectedAgent === undefined && (
             <option value={agentId}>{agentId}</option>
@@ -231,7 +219,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
               <SearchableSelect
                 acp={acp}
                 label={acp.label('ACP 顾问模型', 'ACP advisor model')}
-                value={model === undefined ? '' : encodePair(agentId, model)}
+                value={model === undefined ? '' : encodeAcpPair(agentId, model)}
                 options={modelSelectOptions}
                 onPick={changeModel}
               />
@@ -267,7 +255,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
         >
           <option value="">{acp.label('跟随模型默认', 'Follow model default')}</option>
           {effortChoices.map(effort => (
-            <option key={effort} value={effort}>{effort}</option>
+            <option key={effort.id} value={effort.id} title={effort.description}>{effort.label}</option>
           ))}
         </select>
       </div>
@@ -281,7 +269,7 @@ export function AdvisorAcpFields(props: AdvisorAcpFieldsProps) {
             <span className="dwa-hint">{acp.label('未设置兜底 ACP 顾问。', 'No fallback ACP advisors.')}</span>
           )}
           {advisor.acpFallbacks.map((ref, index) => (
-            <div key={encodePair(ref.agentId, ref.model)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div key={encodeAcpPair(ref.agentId, ref.model)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{fallbackRowText(ref)}</span>
               <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === 0} aria-label={acp.label('上移', 'Move up')} onClick={() => { moveFallback(index, -1) }}>↑</button>
               <button type="button" className="dwa-btn dwa-btn-quiet" disabled={index === advisor.acpFallbacks.length - 1} aria-label={acp.label('下移', 'Move down')} onClick={() => { moveFallback(index, 1) }}>↓</button>

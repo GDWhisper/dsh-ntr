@@ -148,12 +148,13 @@ function DeadlineModeBlock(props: {
   return (
     <div className="dwa-preference-block">
       <div className="dwa-preference-label">{acp.label('超时处理方式', 'When nobody answers')}</div>
-      <div className="dwa-seg dwa-seg-wide">
+      <div className="dwa-seg dwa-seg-wide" role="group" aria-label={acp.label('超时处理方式', 'When nobody answers')}>
         {DEADLINE_MODES.map(option => (
           <button
             key={option}
             type="button"
             className={mode === option ? 'is-on' : ''}
+            aria-pressed={mode === option}
             onClick={() => void acp.setApprovalTimeoutMode(option)}
           >
             {modeText(option, acp)}
@@ -287,12 +288,13 @@ function QuestionExpiryBlock(props: {
   return (
     <div className="dwa-preference-block">
       <div className="dwa-preference-label">{acp.label('提问到期处理', 'When a question expires')}</div>
-      <div className="dwa-seg dwa-seg-wide">
+      <div className="dwa-seg dwa-seg-wide" role="group" aria-label={acp.label('提问到期处理', 'When a question expires')}>
         {(['cancel', 'first'] as const).map(option => (
           <button
             key={option}
             type="button"
             className={mode === option ? 'is-on' : ''}
+            aria-pressed={mode === option}
             onClick={() => void acp.setQuestionTimeoutMode(option)}
           >
             {option === 'cancel' ? acp.label('到期取消', 'Cancel') : acp.label('自动选第一项', 'Pick first')}

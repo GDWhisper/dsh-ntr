@@ -33,6 +33,7 @@ import type { AcpAgentCatalog, AcpCatalogChoice, AcpCatalogOption, AcpDelegateAg
 import { DELEGATE_DESCRIPTION_MAX } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
 import { PillSwitch } from '../skills-mcp-preference.tsx'
+import { formatModelChoiceLabel, programKeyForAgent } from '../agent-label-text.ts'
 import { AgentAvatar } from './agent-avatar.tsx'
 import { IdentityField } from './delegate-identity.tsx'
 import { SearchableSelect, type SearchableSelectOption } from './searchable-select.tsx'
@@ -215,8 +216,12 @@ export function clipChoiceText(text: string, max: number = CHOICE_LABEL_MAX): st
  * capped at {@link CHOICE_LABEL_MAX} columns so a long description cannot
  * widen the native list (see {@link CHOICE_OPTION_MAX}'s note).
  */
-export function choiceLabel(choice: AcpCatalogChoice): string {
-  const row = choice.description === undefined ? choice.name : `${choice.name} · ${choice.description}`
+export function choiceLabel(choice: AcpCatalogChoice, program?: string): string {
+  const display = formatModelChoiceLabel(program, choice.name)
+  const name = display.inline
+  const desc = choice.description?.trim()
+  const hasDesc = desc !== undefined && desc !== '' && desc !== display.trailing
+  const row = hasDesc ? `${name} · ${desc}` : name
   return clipChoiceText(row)
 }
 
@@ -239,12 +244,13 @@ export function resolvedAxisDefaultLabel(
   catalog: AcpAgentCatalog | undefined,
   axis: 'model' | 'effort' | 'mode',
   modelValue: string | undefined,
+  program?: string,
 ): { text: string; listed: boolean } | undefined {
   const value = processDefaultValue(catalog, axis, modelValue)
   if (value === undefined) return undefined
   const choice = (axisChoices(catalog, axis, modelValue) ?? []).find(candidate => candidate.value === value)
   return choice !== undefined && choice.name !== ''
-    ? { text: choiceLabel(choice), listed: true }
+    ? { text: choiceLabel(choice, axis === 'model' ? program : undefined), listed: true }
     // The marker's columns come out of the same option budget, so the「默认」
     // row cannot become the widest row and widen the popup after all.
     : { text: clipChoiceText(value, UNLISTED_VALUE_MAX), listed: false }
@@ -349,6 +355,7 @@ function AxisSelect(props: {
   acp: AcpStore
   title: string
   axis: 'model' | 'effort' | 'mode'
+  program?: string
   value: string | undefined
   choices: AcpCatalogChoice[] | undefined
   /** Resolved process-own default label; undefined keeps the option plain「默认」. */
@@ -357,7 +364,7 @@ function AxisSelect(props: {
   /** Optional inline controls beside the field label (the model field carries the catalog refresh). */
   header?: ReactNode
 }) {
-  const { acp, title, axis, value, choices, defaultLabel, onChange, header } = props
+  const { acp, title, axis, program, value, choices, defaultLabel, onChange, header } = props
   const selectId = useId()
   const axisName = axis === 'model' ? acp.label('模型', 'Model')
     : axis === 'effort' ? acp.label('思考等级', 'Thought level')
@@ -391,10 +398,14 @@ function AxisSelect(props: {
       }] : []),
       ...(choices ?? []).map(choice => {
         const desc = choice.description?.trim()
+        const rawName = choice.name === '' ? choice.value : choice.name
+        const display = formatModelChoiceLabel(program, rawName)
+        const hasDesc = desc !== undefined && desc !== '' && desc !== display.trailing
         return {
           id: choice.value,
-          label: choice.name === '' ? choice.value : choice.name,
-          ...(desc === undefined || desc === '' ? {} : { detail: desc, selectedDetail: desc }),
+          label: hasDesc ? display.inline : display.label,
+          ...(!hasDesc && display.trailing !== undefined ? { trailing: display.trailing } : {}),
+          ...(hasDesc ? { detail: desc, selectedDetail: desc } : {}),
         }
       }),
     ]
@@ -449,9 +460,10 @@ function AxisSelect(props: {
 
 /** A chosen axis's own NAME, for the summary pills: a pill is a fact, not a
  *  menu row, so it never carries the description's consumption multiplier. */
-function axisValueName(choices: AcpCatalogChoice[] | undefined, value: string): string {
+function axisValueName(choices: AcpCatalogChoice[] | undefined, value: string, program?: string): string {
   const hit = choices?.find(choice => choice.value === value)
-  return hit === undefined || hit.name === '' ? value : hit.name
+  if (hit === undefined || hit.name === '') return value
+  return formatModelChoiceLabel(program, hit.name).label
 }
 
 /**
@@ -483,6 +495,7 @@ function AgentDefaultsRow(props: {
 }) {
   const { acp, ui, delegate, agentId, title, open, onToggle } = props
   const catalog = ui.modelCatalogs[agentId]?.catalog
+  const program = programKeyForAgent(ui.agents, agentId)
   const age = catalogAge(ui.modelCatalogs[agentId]?.updatedAt)
   const entry = delegate.agentDefaults?.[agentId]
   const configuredEntry = delegate.configured?.agentDefaults?.[agentId]
@@ -592,7 +605,7 @@ function AgentDefaultsRow(props: {
     const axisName = axis === 'model' ? acp.label('模型', 'Model')
       : axis === 'effort' ? acp.label('等级', 'Level')
         : acp.label('权限', 'Permission')
-    const baseText = `${axisName} ${axisValueName(choices, value)}`
+    const baseText = `${axisName} ${axisValueName(choices, value, axis === 'model' ? program : undefined)}`
     return stale
       ? [{ axis, baseText, stale: true as const, mark: acp.label(OPTION_COPY.stale.zh, OPTION_COPY.stale.en) }]
       : [{ axis, baseText, stale: false as const }]
@@ -674,9 +687,10 @@ function AgentDefaultsRow(props: {
             acp={acp}
             title={title}
             axis="model"
+            program={program}
             value={entry?.model}
             choices={axisChoices(catalog, 'model', entry?.model)}
-            defaultLabel={resolvedAxisDefaultLabel(catalog, 'model', entry?.model)}
+            defaultLabel={resolvedAxisDefaultLabel(catalog, 'model', entry?.model, program)}
             onChange={value => writeAxis('model', value)}
             header={(
               <>

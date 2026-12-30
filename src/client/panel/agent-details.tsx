@@ -279,7 +279,7 @@ export function AgentDetails({
           </label>
           <select
             id={`write-text-file-${detected.id}`}
-            className="dwa-input"
+            className="dwa-select"
             aria-label={acp.label('客户端写文件能力（fs.writeTextFile）', 'Client File Write Capability (fs.writeTextFile)')}
             value={form.writeTextFileMode}
             onChange={e => patch({ writeTextFileMode: e.target.value as typeof form.writeTextFileMode })}

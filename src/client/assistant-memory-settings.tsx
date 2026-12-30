@@ -21,6 +21,11 @@ import {
   type AssistantMemorySettingsPatch,
 } from '../protocol/assistant-memory.ts'
 import { AssistantNativeModelFields } from './assistant-native-fields.tsx'
+import { advisorAcpChoices } from './advisor-summary-view.ts'
+import { programKeyForAgent } from './agent-label-text.ts'
+import { acpAgentLabel, acpEffortChoices } from './model-ref-helpers.ts'
+import { SearchableSelect, type SearchableSelectOption } from './panel/searchable-select.tsx'
+import { reasoningForModel } from './route-reasoning.ts'
 import type { AcpStore, UiState } from './store.ts'
 
 export interface AssistantMemorySettingsProps {
@@ -289,16 +294,40 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
   }
 
   const agents = ui.agents
+  const acpProgram = extractAcpAgentId === '' ? undefined : programKeyForAgent(agents, extractAcpAgentId)
   const acpCatalog = extractAcpAgentId !== '' ? ui.seatCatalogs[extractAcpAgentId] : undefined
-  const acpPrefix = `${extractAcpAgentId}@`
-  const acpModelChoices = (acpCatalog?.variants ?? []).map(variant => ({
-    value: variant.id.startsWith(acpPrefix) ? variant.id.slice(acpPrefix.length) : variant.id,
-    name: variant.name,
-  }))
-  const acpEffortChoices = mem.extractAcpModel !== undefined
-    ? (acpCatalog?.reasoningByModel?.[mem.extractAcpModel]?.efforts ?? [])
-    : (acpCatalog?.reasoning?.efforts ?? [])
+  const acpProbed = acpCatalog?.probed === true
+  const acpProbing = extractAcpAgentId !== '' && ui.probingModels?.[extractAcpAgentId] === true
+  const acpProbeError = extractAcpAgentId === '' ? undefined : ui.probeErrors?.[extractAcpAgentId]
+  const acpModelChoices = advisorAcpChoices(acpCatalog, acpProgram)
+  const acpEffortOptions = acpEffortChoices(acp, acpProgram, acpCatalog, mem.extractAcpModel)
   const staleAcpAgent = extractAcpAgentId !== '' && !agents.some(agent => agent.id === extractAcpAgentId)
+  const staleAcpModel = acpProbed && mem.extractAcpModel !== undefined && !acpModelChoices.some(choice => choice.model === mem.extractAcpModel)
+  const staleAcpEffort = mem.extractAcpEffort !== undefined && acpEffortOptions.length > 0 && !acpEffortOptions.some(e => e.id === mem.extractAcpEffort)
+  const staleSuffix = acp.label('（已失效）', ' (stale)')
+  const acpModelSelectOptions: SearchableSelectOption[] = [
+    { id: '', label: acp.label('智能体默认模型', 'Agent default') },
+    ...(mem.extractAcpModel !== undefined && !acpModelChoices.some(choice => choice.model === mem.extractAcpModel)
+      ? [{
+          id: mem.extractAcpModel,
+          label: staleAcpModel ? `${mem.extractAcpModel}${staleSuffix}` : mem.extractAcpModel,
+          ...(staleAcpModel
+            ? {
+                detail: acp.label(
+                  '宿主已不再提供该模型，请重新选择。',
+                  'The host no longer offers this model; pick another one.',
+                ),
+              }
+            : {}),
+        }]
+      : []),
+    ...acpModelChoices.map(choice => ({
+      id: choice.model,
+      label: choice.label,
+      ...(choice.trailing === undefined ? {} : { trailing: choice.trailing }),
+      ...(choice.detail === undefined ? {} : { detail: choice.detail, selectedDetail: choice.detail }),
+    })),
+  ]
 
   const defaultNativeEffortFor = (ref: { provider: string; model: string }): string | null => {
     const info = ui.advisorModelInfo?.[advisorModelKey(ref)]
@@ -397,7 +426,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                   {acp.label('每', 'Every')}
                   <input
                     type="number"
-                    className="ntr-asst-select"
+                    className="dwa-input"
                     style={{ width: 64 }}
                     min={ASSISTANT_MEMORY_MIN_EXTRACT_TURNS}
                     max={ASSISTANT_MEMORY_MAX_EXTRACT_TURNS}
@@ -415,7 +444,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                   {acp.label('空闲', 'Idle')}
                   <input
                     type="number"
-                    className="ntr-asst-select"
+                    className="dwa-input"
                     style={{ width: 72 }}
                     min={ASSISTANT_MEMORY_MIN_EXTRACT_IDLE_MS / 1000}
                     max={ASSISTANT_MEMORY_MAX_EXTRACT_IDLE_MS / 1000}
@@ -503,13 +532,16 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                     </div>
                   </div>
                   <select
-                    className="ntr-asst-select"
+                    className="dwa-select"
                     aria-label={acp.label('提炼 ACP 智能体', 'Extraction ACP agent')}
                     disabled={saving}
                     value={extractAcpAgentId}
                     onChange={event => {
                       const nextId = event.target.value
-                      void patchMemory({ extractAcpAgentId: nextId === '' ? null : nextId })
+                      void patchMemory({
+                        extractAcpAgentId: nextId === '' ? null : nextId,
+                        ...(nextId === extractAcpAgentId ? {} : { extractAcpModel: null, extractAcpEffort: null }),
+                      })
                     }}
                   >
                     <option value="">{acp.label('未选择', 'Unset')}</option>
@@ -519,7 +551,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                       </option>
                     )}
                     {agents.map(agent => (
-                      <option key={agent.id} value={agent.id}>{agent.title || agent.id}</option>
+                      <option key={agent.id} value={agent.id}>{acpAgentLabel(agent)}</option>
                     ))}
                   </select>
                 </div>
@@ -532,32 +564,53 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                         <div className="dwa-preference-copy">
                           {acp.label('留空则使用该智能体默认模型', 'Leave blank for the agent default model')}
                         </div>
-                      </div>
-                      <select
-                        className="ntr-asst-select"
-                        aria-label={acp.label('提炼模型', 'Extraction model')}
-                        disabled={saving}
-                        value={mem.extractAcpModel ?? ''}
-                        onChange={event => {
-                          const nextModel = event.target.value
-                          const efforts = nextModel !== ''
-                            ? (acpCatalog?.reasoningByModel?.[nextModel]?.efforts ?? [])
-                            : (acpCatalog?.reasoning?.efforts ?? [])
-                          const hasLow = efforts.some(e => e.id === ASSISTANT_MEMORY_RECOMMENDED_EFFORT)
-                          void patchMemory({
-                            extractAcpModel: nextModel === '' ? null : nextModel,
-                            extractAcpEffort: hasLow ? ASSISTANT_MEMORY_RECOMMENDED_EFFORT : null,
-                          })
-                        }}
-                      >
-                        <option value="">{acp.label('智能体默认模型', 'Agent default')}</option>
-                        {mem.extractAcpModel !== undefined && !acpModelChoices.some(choice => choice.value === mem.extractAcpModel) && (
-                          <option value={mem.extractAcpModel}>{mem.extractAcpModel}</option>
+                        {!acpProbed && !staleAcpAgent && (
+                          <div className="dwa-hint" style={{ marginTop: 4 }}>
+                            {acp.label('尚未缓存该智能体的模型目录，可点击检测获取。', 'No cached model catalog yet; click detect to fetch.')}
+                          </div>
                         )}
-                        {acpModelChoices.map(choice => (
-                          <option key={choice.value} value={choice.value}>{choice.name}</option>
-                        ))}
-                      </select>
+                        {staleAcpModel && (
+                          <div className="dwa-error" role="status" style={{ marginTop: 4 }}>
+                            {acp.label('所选模型已失效：宿主已不再提供该模型，请重新选择。', 'The selected model is stale: the host no longer offers it. Pick another one.')}
+                          </div>
+                        )}
+                        {acpProbeError !== undefined && (
+                          <div className="dwa-error" role="alert" style={{ marginTop: 4 }}>⚠ {acpProbeError}</div>
+                        )}
+                      </div>
+                      <div className="dwa-preference-controls">
+                        <span className="dwa-preference-select-slot">
+                          <SearchableSelect
+                            acp={acp}
+                            label={acp.label('提炼模型', 'Extraction model')}
+                            value={mem.extractAcpModel ?? ''}
+                            options={acpModelSelectOptions}
+                            disabled={saving}
+                            onPick={nextModel => {
+                              const resolved = reasoningForModel(acpCatalog, nextModel === '' ? undefined : nextModel)
+                              const hasLow = (resolved?.efforts ?? []).some(e => e.id === ASSISTANT_MEMORY_RECOMMENDED_EFFORT)
+                              void patchMemory({
+                                extractAcpModel: nextModel === '' ? null : nextModel,
+                                extractAcpEffort: hasLow ? ASSISTANT_MEMORY_RECOMMENDED_EFFORT : null,
+                              })
+                            }}
+                          />
+                        </span>
+                        {!staleAcpAgent && typeof acp.probeModels === 'function' && (
+                          <button
+                            type="button"
+                            className="dwa-btn dwa-btn-secondary"
+                            disabled={acpProbing || saving}
+                            onClick={() => { void acp.probeModels(extractAcpAgentId) }}
+                          >
+                            {acpProbing
+                              ? acp.label('检测中…', 'Probing…')
+                              : acpProbed
+                                ? acp.label('刷新目录', 'Refresh catalog')
+                                : acp.label('检测模型', 'Detect models')}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="dwa-preference-row">
@@ -568,7 +621,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                         </div>
                       </div>
                       <select
-                        className="ntr-asst-select"
+                        className="dwa-select"
                         aria-label={acp.label('提炼思考等级', 'Extraction reasoning effort')}
                         disabled={saving}
                         value={mem.extractAcpEffort ?? ''}
@@ -578,11 +631,13 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                         }}
                       >
                         <option value="">{acp.label('跟随模型默认', 'Follow model default')}</option>
-                        {mem.extractAcpEffort !== undefined && !acpEffortChoices.some(e => e.id === mem.extractAcpEffort) && (
-                          <option value={mem.extractAcpEffort}>{mem.extractAcpEffort}</option>
+                        {mem.extractAcpEffort !== undefined && !acpEffortOptions.some(e => e.id === mem.extractAcpEffort) && (
+                          <option value={mem.extractAcpEffort}>
+                            {staleAcpEffort ? `${mem.extractAcpEffort}${staleSuffix}` : mem.extractAcpEffort}
+                          </option>
                         )}
-                        {acpEffortChoices.map(choice => (
-                          <option key={choice.id} value={choice.id}>{choice.name || choice.id}</option>
+                        {acpEffortOptions.map(choice => (
+                          <option key={choice.id} value={choice.id} title={choice.description}>{choice.label}</option>
                         ))}
                       </select>
                     </div>
@@ -623,7 +678,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
 
           {scope === 'project' && (
             <select
-              className="ntr-asst-select"
+              className="dwa-select"
               aria-label={acp.label('选择工作区记忆', 'Select workspace memory')}
               disabled={editorSaving}
               value={selectedWorkspaceId}

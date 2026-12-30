@@ -7,6 +7,11 @@ import { AssistantLogo } from './assistant-logo.tsx'
 import { AssistantMemorySettings } from './assistant-memory-settings.tsx'
 import { AssistantNativeFallbackFields, AssistantNativeModelFields } from './assistant-native-fields.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
+import { advisorAcpChoices } from './advisor-summary-view.ts'
+import { programKeyForAgent } from './agent-label-text.ts'
+import { acpAgentLabel, acpEffortChoices } from './model-ref-helpers.ts'
+import { resolvePresetDisplay } from './panel/advisor-presets-row.tsx'
+import { SearchableSelect, type SearchableSelectOption } from './panel/searchable-select.tsx'
 import type { AcpStore, UiState } from './store.ts'
 import {
   ASSISTANT_CUSTOM_NAME_MAX_CHARS,
@@ -84,15 +89,13 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
     }
   }
 
+  const overrideProgram = overrideAgentId === '' ? undefined : programKeyForAgent(agents, overrideAgentId)
   const selectedCatalog = overrideAgentId !== '' ? ui.seatCatalogs[overrideAgentId] : undefined
-  const prefix = `${overrideAgentId}@`
-  const modelChoices = (selectedCatalog?.variants ?? []).map(variant => ({
-    value: variant.id.startsWith(prefix) ? variant.id.slice(prefix.length) : variant.id,
-    name: variant.name,
-  }))
-  const effortChoices = settings.overrideModel !== undefined
-    ? (selectedCatalog?.reasoningByModel?.[settings.overrideModel]?.efforts ?? [])
-    : (selectedCatalog?.reasoning?.efforts ?? [])
+  const selectedProbed = selectedCatalog?.probed === true
+  const selectedProbing = overrideAgentId !== '' && ui.probingModels?.[overrideAgentId] === true
+  const selectedProbeError = overrideAgentId === '' ? undefined : ui.probeErrors?.[overrideAgentId]
+  const modelChoices = advisorAcpChoices(selectedCatalog, overrideProgram)
+  const effortChoices = acpEffortChoices(acp, overrideProgram, selectedCatalog, settings.overrideModel)
 
   const staleAgent = overrideAgentId !== '' && !agents.some(agent => agent.id === overrideAgentId)
   // Doubao cannot receive the `dsh-assistant` MCP server the assistant's hidden
@@ -106,11 +109,35 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   const followedAgentId = overrideAgentId === '' ? effectiveDefault(ui) : undefined
   const followedDoubao = followedAgentId !== undefined
     && agents.some(agent => agent.id === followedAgentId && isDoubaoAgent(agent.command))
-  const staleModel = settings.overrideModel !== undefined && modelChoices.length > 0 && !modelChoices.some(m => m.value === settings.overrideModel)
+  const staleSuffix = acp.label('（已失效）', ' (stale)')
+  const staleModel = settings.overrideModel !== undefined && selectedProbed && !modelChoices.some(m => m.model === settings.overrideModel)
   const staleEffort = settings.overrideEffort !== undefined && effortChoices.length > 0 && !effortChoices.some(e => e.id === settings.overrideEffort)
   const staleWorkspace =
     settings.defaultDispatchWorkspaceId !== undefined
     && !workspaces.some(ws => ws.id === settings.defaultDispatchWorkspaceId)
+  const modelSelectOptions: SearchableSelectOption[] = [
+    { id: '', label: acp.label('智能体默认模型', 'Agent default') },
+    ...(settings.overrideModel !== undefined && !modelChoices.some(m => m.model === settings.overrideModel)
+      ? [{
+          id: settings.overrideModel,
+          label: staleModel ? `${settings.overrideModel}${staleSuffix}` : settings.overrideModel,
+          ...(staleModel
+            ? {
+                detail: acp.label(
+                  '宿主已不再提供该模型，请重新选择。',
+                  'The host no longer offers this model; pick another one.',
+                ),
+              }
+            : {}),
+        }]
+      : []),
+    ...modelChoices.map(model => ({
+      id: model.model,
+      label: model.label,
+      ...(model.trailing === undefined ? {} : { trailing: model.trailing }),
+      ...(model.detail === undefined ? {} : { detail: model.detail, selectedDetail: model.detail }),
+    })),
+  ]
 
   return (
     <section className="dwa-section" aria-label={acp.label('NTR 助理设置', 'NTR Assistant settings')}>
@@ -140,7 +167,8 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
             <input
               type="text"
-              className="ntr-asst-select"
+              className="dwa-input"
+              style={{ width: 220, maxWidth: '100%' }}
               aria-label={acp.label('助理名称', 'Display name')}
               aria-describedby={nameHelpId}
               disabled={saving}
@@ -214,10 +242,11 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
               {acp.label('在宿主左上角导航显示「NTR 助理」入口和未读角标', 'Show NTR Assistant and its unread badge in the left sidebar')}
             </div>
           </div>
-          <div className="dwa-seg">
+          <div className="dwa-seg" role="group" aria-label={acp.label('左侧栏入口', 'Sidebar panel entry')}>
             <button
               type="button"
               className={settings.sidebarPanelEnabled ? 'is-on' : ''}
+              aria-pressed={settings.sidebarPanelEnabled}
               disabled={saving}
               onClick={() => { void patch({ sidebarPanelEnabled: true }) }}
             >
@@ -226,6 +255,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
             <button
               type="button"
               className={!settings.sidebarPanelEnabled ? 'is-on' : ''}
+              aria-pressed={!settings.sidebarPanelEnabled}
               disabled={saving}
               onClick={() => { void patch({ sidebarPanelEnabled: false }) }}
             >
@@ -241,10 +271,11 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
               {acp.label('开启后在视口右下角显示可拖拽浮球与快捷对话窗，可随时跟助理沟通并查看后台进展', 'Show a draggable floating orb and quick chat popover across panels')}
             </div>
           </div>
-          <div className="dwa-seg">
+          <div className="dwa-seg" role="group" aria-label={acp.label('悬浮球入口', 'Floating orb')}>
             <button
               type="button"
               className={settings.floatingOrbEnabled ? 'is-on' : ''}
+              aria-pressed={settings.floatingOrbEnabled}
               disabled={saving}
               onClick={() => { void patch({ floatingOrbEnabled: true }) }}
             >
@@ -253,6 +284,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
             <button
               type="button"
               className={!settings.floatingOrbEnabled ? 'is-on' : ''}
+              aria-pressed={!settings.floatingOrbEnabled}
               disabled={saving}
               onClick={() => { void patch({ floatingOrbEnabled: false }) }}
             >
@@ -332,13 +364,16 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                 </div>
               </div>
               <select
-                className="ntr-asst-select"
+                className="dwa-select"
                 aria-label={acp.label('专用智能体', 'Dedicated agent')}
                 disabled={saving}
                 value={overrideAgentId}
                 onChange={event => {
                   const value = event.target.value
-                  void patch({ overrideAgentId: value === '' ? null : value })
+                  void patch({
+                    overrideAgentId: value === '' ? null : value,
+                    ...(value === overrideAgentId ? {} : { overrideModel: null, overrideEffort: null }),
+                  })
                 }}
               >
                 <option value="">{acp.label('跟随默认智能体', 'Follow default agent')}</option>
@@ -351,7 +386,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                   const unsupported = isDoubaoAgent(agent.command)
                   return (
                     <option key={agent.id} value={agent.id} disabled={unsupported && lockDoubaoOptions}>
-                      {agent.title || agent.id}{unsupported ? acp.label('（豆包不支持助理工具）', ' (Doubao: no assistant tools)') : ''}
+                      {acpAgentLabel(agent)}{unsupported ? acp.label('（豆包不支持助理工具）', ' (Doubao: no assistant tools)') : ''}
                     </option>
                   )
                 })}
@@ -370,47 +405,71 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                   <div className="dwa-preference-copy">
                     {acp.label('留空则使用该智能体默认模型；不可用时会明确报错，不会自动替换', 'Leave blank for the agent default; unavailable models error explicitly')}
                   </div>
+                  {!selectedProbed && !staleAgent && (
+                    <div className="dwa-hint" style={{ marginTop: 4 }}>
+                      {acp.label('尚未缓存该智能体的模型目录，可点击检测获取或直接填写模型 ID。', 'No cached model catalog yet; detect models or enter a model id.')}
+                    </div>
+                  )}
+                  {staleModel && (
+                    <div className="dwa-error" role="status" style={{ marginTop: 4 }}>
+                      {modelChoices.length > 0
+                        ? acp.label('所选模型已失效：宿主已不再提供该模型，请重新选择。', 'The selected model is stale: the host no longer offers it. Pick another one.')
+                        : acp.label('所选模型已失效：该智能体当前未公布此模型，可清空或填写其他模型 ID。', 'The selected model is stale: the agent does not currently publish it. Clear it or enter another model id.')}
+                    </div>
+                  )}
+                  {selectedProbeError !== undefined && (
+                    <div className="dwa-error" role="alert" style={{ marginTop: 4 }}>⚠ {selectedProbeError}</div>
+                  )}
                 </div>
-                {modelChoices.length > 0 ? (
-                  <select
-                    className="ntr-asst-select"
-                    aria-label={acp.label('模型覆盖', 'Model override')}
-                    disabled={saving}
-                    value={settings.overrideModel ?? ''}
-                    onChange={event => {
-                      const value = event.target.value
-                      void patch({ overrideModel: value === '' ? null : value })
-                    }}
-                  >
-                    <option value="">{acp.label('智能体默认模型', 'Agent default')}</option>
-                    {staleModel && settings.overrideModel !== undefined && (
-                      <option value={settings.overrideModel}>
-                        {acp.label(`${settings.overrideModel}（不可用）`, `${settings.overrideModel} (unavailable)`)}
-                      </option>
-                    )}
-                    {modelChoices.map(model => (
-                      <option key={model.value} value={model.value}>{model.name || model.value}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    key={overrideAgentId}
-                    type="text"
-                    className="ntr-asst-select"
-                    aria-label={acp.label('模型覆盖', 'Model override')}
-                    disabled={saving}
-                    placeholder={acp.label('默认模型', 'Default model')}
-                    value={modelDraft}
-                    onChange={event => setModelDraft(event.target.value)}
-                    onBlur={commitModelDraft}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                        event.preventDefault()
-                        commitModelDraft()
-                      }
-                    }}
-                  />
-                )}
+                <div className="dwa-preference-controls">
+                  {modelChoices.length > 0 ? (
+                    <span className="dwa-preference-select-slot">
+                      <SearchableSelect
+                        acp={acp}
+                        label={acp.label('模型覆盖', 'Model override')}
+                        value={settings.overrideModel ?? ''}
+                        options={modelSelectOptions}
+                        disabled={saving}
+                        onPick={value => {
+                          void patch({ overrideModel: value === '' ? null : value })
+                        }}
+                      />
+                    </span>
+                  ) : (
+                    <input
+                      key={overrideAgentId}
+                      type="text"
+                      className="dwa-input"
+                      style={{ width: 220, maxWidth: '100%' }}
+                      aria-label={acp.label('模型覆盖', 'Model override')}
+                      disabled={saving}
+                      placeholder={acp.label('默认模型', 'Default model')}
+                      value={modelDraft}
+                      onChange={event => setModelDraft(event.target.value)}
+                      onBlur={commitModelDraft}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                          event.preventDefault()
+                          commitModelDraft()
+                        }
+                      }}
+                    />
+                  )}
+                  {!staleAgent && typeof acp.probeModels === 'function' && (
+                    <button
+                      type="button"
+                      className="dwa-btn dwa-btn-secondary"
+                      disabled={selectedProbing || saving}
+                      onClick={() => { void acp.probeModels(overrideAgentId) }}
+                    >
+                      {selectedProbing
+                        ? acp.label('检测中…', 'Probing…')
+                        : selectedProbed
+                          ? acp.label('刷新目录', 'Refresh catalog')
+                          : acp.label('检测模型', 'Detect models')}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -423,7 +482,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                   </div>
                 </div>
                 <select
-                  className="ntr-asst-select"
+                  className="dwa-select"
                   aria-label={acp.label('推理等级', 'Reasoning effort')}
                   disabled={saving}
                   value={settings.overrideEffort ?? ''}
@@ -435,11 +494,14 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                   <option value="">{acp.label('模型默认等级', 'Model default')}</option>
                   {staleEffort && settings.overrideEffort !== undefined && (
                     <option value={settings.overrideEffort}>
-                      {acp.label(`${settings.overrideEffort}（不可用）`, `${settings.overrideEffort} (unavailable)`)}
+                      {acp.label(`${settings.overrideEffort}（已失效）`, `${settings.overrideEffort} (stale)`)}
                     </option>
                   )}
+                  {!staleEffort && settings.overrideEffort !== undefined && !effortChoices.some(e => e.id === settings.overrideEffort) && (
+                    <option value={settings.overrideEffort}>{settings.overrideEffort}</option>
+                  )}
                   {effortChoices.map(effort => (
-                    <option key={effort.id} value={effort.id}>{effort.name || effort.id}</option>
+                    <option key={effort.id} value={effort.id} title={effort.description}>{effort.label}</option>
                   ))}
                 </select>
               </div>
@@ -486,7 +548,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                 </div>
               </div>
               <select
-                className="ntr-asst-select"
+                className="dwa-select"
                 aria-label={acp.label('默认派活预设', 'Default dispatch preset')}
                 disabled={saving}
                 value={settings.defaultDispatchPreset ?? ''}
@@ -500,9 +562,12 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                   && !nativePresets.some(preset => preset.id === settings.defaultDispatchPreset) && (
                     <option value={settings.defaultDispatchPreset}>{settings.defaultDispatchPreset}</option>
                 )}
-                {nativePresets.map(preset => (
-                  <option key={preset.id} value={preset.id}>{preset.name ?? preset.id}</option>
-                ))}
+                {nativePresets.map(preset => {
+                  const display = resolvePresetDisplay(preset, acp.label)
+                  return (
+                    <option key={preset.id} value={preset.id} title={display.description}>{display.name}</option>
+                  )
+                })}
               </select>
             </div>
             <AssistantNativeModelFields
@@ -530,7 +595,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
             </div>
           </div>
           <select
-            className="ntr-asst-select"
+            className="dwa-select"
             aria-label={acp.label('默认派活工作区', 'Default dispatch workspace')}
             disabled={saving}
             value={settings.defaultDispatchWorkspaceId ?? ''}

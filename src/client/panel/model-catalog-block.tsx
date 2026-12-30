@@ -7,6 +7,7 @@ import type { AcpStore } from '../store.ts'
 import type { DetectedAgentInfo } from '../../protocol.ts'
 import { configuredProgramKey, effectiveExposedModels } from '../../protocol.ts'
 import { formatModelChoiceLabel } from '../agent-label-text.ts'
+import { PillSwitch } from '../skills-mcp-preference.tsx'
 import { useUi } from './shared.ts'
 
 /** How long a chip edit is coalesced before the lightweight exposure RPC fires. */
@@ -404,21 +405,26 @@ export function ModelCatalogBlock({
       <div className="dwa-model-switches">
         <div className="dwa-model-switch">
           <div className="dwa-model-switch-control">
-            <label
-              className="dwa-switch"
+            <PillSwitch
+              checked={autoDiscover}
+              label={acp.label('自动发现新模型', 'Auto-discover new models')}
               title={acp.label(
                 'Agent 新发布的模型会自动加入已选列表。默认「全部可用」时新模型本来就会列出；这条只在已手动收窄后生效。首次检测到的目录只作为基线，不会把整份目录写进配置。',
                 'Models the agent newly publishes are added to the selected list. While the list is left unset (all models), new models are offered anyway; this only matters after you narrow the list. The first observed catalog is only a baseline and is never written into the definition wholesale.',
               )}
+              onChange={checked => void toggleAutoDiscover(checked)}
+            />
+            <span
+              className="dwa-switch"
+              aria-hidden="true"
+              title={acp.label(
+                'Agent 新发布的模型会自动加入已选列表。默认「全部可用」时新模型本来就会列出；这条只在已手动收窄后生效。首次检测到的目录只作为基线，不会把整份目录写进配置。',
+                'Models the agent newly publishes are added to the selected list. While the list is left unset (all models), new models are offered anyway; this only matters after you narrow the list. The first observed catalog is only a baseline and is never written into the definition wholesale.',
+              )}
+              onClick={() => void toggleAutoDiscover(!autoDiscover)}
             >
-              <input
-                type="checkbox"
-                checked={autoDiscover}
-                onChange={e => void toggleAutoDiscover(e.target.checked)}
-                style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
-              />
               {acp.label('自动发现新模型', 'Auto-discover new models')}
-            </label>
+            </span>
           </div>
           <div className="dwa-model-switch-copy">
             <span className="dwa-setting-copy">
@@ -433,21 +439,26 @@ export function ModelCatalogBlock({
             rides `agent/save`, whose payload would restart the child. */}
         <div className="dwa-model-switch">
           <div className="dwa-model-switch-control">
-            <label
-              className="dwa-switch"
+            <PillSwitch
+              checked={nativeVisible}
+              label={acp.label('原生会话模式可见', 'Visible in native conversation modes')}
               title={acp.label(
                 '实验性兼容功能：开启后，原生会话的模型列表会列出本 Agent 勾选的模型（供移动端等外部界面调用），所有对话都能看到并选中。选中不会切入 NTR 模式：没有 ACP / 命令与技能菜单、没有智能体权限切换与 NTR 视图、标准模式超长切模型仍受宿主压缩限制。已锁定到其他 Agent 的对话会拒绝这次选择。',
                 'Experimental compatibility feature: when on, native conversations list this agent\'s selected models (for mobile/external UIs), selectable everywhere. Picking one does NOT switch to NTR mode: no ACP / commands or skills menu, no agent permission switching or NTR view tab, and non-NTR model switches past the compaction threshold still fail. Conversations locked to another agent refuse the pick.',
               )}
+              onChange={checked => void toggleNativeVisible(checked)}
+            />
+            <span
+              className="dwa-switch"
+              aria-hidden="true"
+              title={acp.label(
+                '实验性兼容功能：开启后，原生会话的模型列表会列出本 Agent 勾选的模型（供移动端等外部界面调用），所有对话都能看到并选中。选中不会切入 NTR 模式：没有 ACP / 命令与技能菜单、没有智能体权限切换与 NTR 视图、标准模式超长切模型仍受宿主压缩限制。已锁定到其他 Agent 的对话会拒绝这次选择。',
+                'Experimental compatibility feature: when on, native conversations list this agent\'s selected models (for mobile/external UIs), selectable everywhere. Picking one does NOT switch to NTR mode: no ACP / commands or skills menu, no agent permission switching or NTR view tab, and non-NTR model switches past the compaction threshold still fail. Conversations locked to another agent refuse the pick.',
+              )}
+              onClick={() => void toggleNativeVisible(!nativeVisible)}
             >
-              <input
-                type="checkbox"
-                checked={nativeVisible}
-                onChange={e => void toggleNativeVisible(e.target.checked)}
-                style={{ margin: 0, accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)' }}
-              />
               {acp.label('原生会话模式可见', 'Visible in native conversation modes')}
-            </label>
+            </span>
             <span className="dwa-badge dwa-badge-warn">{acp.label('实验性', 'Experimental')}</span>
           </div>
           <div className="dwa-model-switch-copy">

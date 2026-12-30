@@ -725,6 +725,8 @@ const STYLE = `
 /* Never use flex-basis on .dwa-select: if the row switches to column layout
    at any breakpoint, a horizontal basis turns into a giant vertical height. */
 .dwa-preference-row > .dwa-select { flex: 0 0 auto; width: 220px; min-width: 140px; max-width: 100%; align-self: center; }
+.dwa-preference-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.dwa-preference-select-slot { flex: 0 1 220px; min-width: 140px; max-width: 100%; }
 .dwa-preference-row.is-stack { align-items: stretch; flex-direction: column; gap: 8px; }
 .dwa-preference-row.is-stack > :first-child { flex: none; width: 100%; }
 .dwa-preference-row.is-stack > .dwa-select { width: 100%; align-self: stretch; }
@@ -955,9 +957,13 @@ const STYLE = `
 .dwa-skills-agents { margin-top: 12px; border: var(--ntr-line); border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: var(--ntr-shadow); }
 .dwa-skills-agents .dwa-preference-row { padding: 14px 16px; }
 @container (max-width: 480px) {
-  .dwa-preference-row:has(> .dwa-select) { align-items: stretch; flex-direction: column; gap: 8px; }
-  .dwa-preference-row:has(> .dwa-select) > :first-child { flex: none; width: 100%; }
+  .dwa-preference-row:has(> .dwa-select),
+  .dwa-preference-row:has(> .dwa-preference-controls) { align-items: stretch; flex-direction: column; gap: 8px; }
+  .dwa-preference-row:has(> .dwa-select) > :first-child,
+  .dwa-preference-row:has(> .dwa-preference-controls) > :first-child { flex: none; width: 100%; }
   .dwa-preference-row > .dwa-select { flex: none; width: 100%; min-width: 0; max-width: 100%; align-self: stretch; }
+  .dwa-preference-row > .dwa-preference-controls { justify-content: flex-start; width: 100%; }
+  .dwa-preference-select-slot { flex: 1 1 160px; min-width: 0; }
 }
 @container (max-width: 420px) {
   .dwa-preference-row { align-items: flex-start; flex-direction: column; gap: 10px; }

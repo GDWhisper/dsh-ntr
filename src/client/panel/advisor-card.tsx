@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ensureAcpStyle } from '../acp-ui.tsx'
 import type { AcpStore, UiState } from '../store.ts'
-import type { AcpAdvisorModelOption, AcpAdvisorModelRef, AcpAdvisorPatch, AcpAdvisorTestResult } from '../../protocol.ts'
+import type { AcpAdvisorModelRef, AcpAdvisorPatch, AcpAdvisorTestResult } from '../../protocol.ts'
 import { DOUBAO_CAPABILITY_COPY } from '../../protocol.ts'
 import {
   ADVISOR_CHANNELS,
@@ -37,18 +37,7 @@ import { AdvisorPresetsRow } from './advisor-presets-row.tsx'
 import { SearchableSelect } from './searchable-select.tsx'
 import { PillSwitch } from '../skills-mcp-preference.tsx'
 import { BetaBadge } from '../beta-badge.tsx'
-
-function encodeRef(ref: AcpAdvisorModelRef): string {
-  return JSON.stringify([ref.provider, ref.model])
-}
-
-function optionLabel(option: AcpAdvisorModelOption): string {
-  return `${option.name} (${option.provider}/${option.model})`
-}
-
-function optionGroup(option: AcpAdvisorModelOption): string {
-  return option.providerName ?? option.provider
-}
+import { encodeModelRef, modelOptionGroup, modelOptionLabel } from '../model-ref-helpers.ts'
 
 const STRICT_CASES = [
   ['误读或漏掉用户的要求', 'The agent misreads or drops a requirement from the user'],
@@ -160,7 +149,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
   )
   const labelOf = (ref: AcpAdvisorModelRef): string => {
     const found = models.find(option => option.provider === ref.provider && option.model === ref.model)
-    return found === undefined ? `${ref.provider}/${ref.model}` : optionLabel(found)
+    return found === undefined ? `${ref.provider}/${ref.model}` : modelOptionLabel(found)
   }
   const primaryOptions = [...models]
   if (model !== undefined && !primaryOptions.some(option => option.provider === model.provider && option.model === model.model)) {
@@ -176,16 +165,16 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
     ...primaryOptions.map(option => {
       const stale = advisorModelStale(option, ui.advisorModels, ui.advisorModelsComplete)
       return {
-        id: encodeRef(option),
+        id: encodeModelRef(option),
         label: stale ? `${option.name}${staleSuffix}` : option.name,
-        group: optionGroup(option),
+        group: modelOptionGroup(option),
         ...(stale ? { detail: staleModelDetail } : {}),
       }
     }),
   ]
   const fallbackSelectOptions = [
     { id: '', label: acp.label('选择要添加的模型', 'Pick a model to add') },
-    ...addOptions.map(option => ({ id: encodeRef(option), label: option.name, group: optionGroup(option) })),
+    ...addOptions.map(option => ({ id: encodeModelRef(option), label: option.name, group: modelOptionGroup(option) })),
   ]
   const efforts = modelInfo?.efforts ?? []
   const effortValue = advisor.reasoningEffort ?? ''
@@ -204,14 +193,14 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
   }
   const addFallback = (): void => {
     if (fallbackPick === '') return
-    const picked = addOptions.find(option => encodeRef(option) === fallbackPick)
+    const picked = addOptions.find(option => encodeModelRef(option) === fallbackPick)
     if (picked === undefined) return
     set({ fallbacks: [...advisor.fallbacks.map(ref => ({ ...ref })), { provider: picked.provider, model: picked.model }] })
     setFallbackPick('')
   }
   const pickModel = (raw: string): void => {
     if (raw === '') { set({ model: null }); return }
-    const picked = primaryOptions.find(option => encodeRef(option) === raw)
+    const picked = primaryOptions.find(option => encodeModelRef(option) === raw)
     if (picked !== undefined) set({ model: { provider: picked.provider, model: picked.model } })
   }
 
@@ -327,6 +316,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
                     key={mode}
                     type="button"
                     className={advisor.mode === mode ? 'is-on' : ''}
+                    aria-pressed={advisor.mode === mode}
                     onClick={() => { if (advisor.mode !== mode) set({ mode }) }}
                   >
                     {mode === 'tool' ? acp.label('按需询问', 'On demand') : acp.label('自动审查', 'Automatic review')}
@@ -405,6 +395,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
                         key={mode}
                         type="button"
                         className={advisor.interventionMode === mode ? 'is-on' : ''}
+                        aria-pressed={advisor.interventionMode === mode}
                         onClick={() => { if (advisor.interventionMode !== mode) set({ interventionMode: mode }) }}
                       >
                         {mode === 'strict' ? acp.label('严格', 'Strict') : acp.label('积极', 'Active')}
@@ -455,6 +446,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
                     key={channel}
                     type="button"
                     className={advisor.channel === channel ? 'is-on' : ''}
+                    aria-pressed={advisor.channel === channel}
                     onClick={() => { if (advisor.channel !== channel) set({ channel }) }}
                   >
                     {channel === 'native' ? acp.label('原生模型', 'Native model') : acp.label('ACP agent', 'ACP agent')}
@@ -477,7 +469,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
                   <SearchableSelect
                     acp={acp}
                     label={acp.label('默认顾问模型', 'Default advisor model')}
-                    value={model === undefined ? '' : encodeRef(model)}
+                    value={model === undefined ? '' : encodeModelRef(model)}
                     options={modelSelectOptions}
                     onPick={pickModel}
                   />
@@ -515,7 +507,7 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
                     {advisor.fallbacks.map((ref, index) => {
                       const stale = fallbackStale[index] === true
                       return (
-                        <div key={encodeRef(ref)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div key={encodeModelRef(ref)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={stale ? staleFallbackCopy : undefined}>
                             {labelOf(ref)}
                             {stale && <span className="dwa-error">{staleSuffix}</span>}

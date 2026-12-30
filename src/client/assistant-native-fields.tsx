@@ -16,18 +16,7 @@ import {
 } from '../protocol/assistant.ts'
 import { SearchableSelect } from './panel/searchable-select.tsx'
 import type { AcpStore, UiState } from './store.ts'
-
-function encodeRef(ref: AssistantModelRef): string {
-  return JSON.stringify([ref.provider, ref.model])
-}
-
-function optionGroup(option: AcpAdvisorModelOption): string {
-  return option.providerName ?? option.provider
-}
-
-function optionLabel(option: AcpAdvisorModelOption): string {
-  return `${option.name} (${option.provider}/${option.model})`
-}
+import { encodeModelRef, modelOptionGroup, modelOptionLabel } from './model-ref-helpers.ts'
 
 export function AssistantNativeModelFields(props: {
   acp: AcpStore
@@ -60,9 +49,9 @@ export function AssistantNativeModelFields(props: {
     ...primaryOptions.map(option => {
       const stale = advisorModelStale(option, ui.advisorModels, ui.advisorModelsComplete)
       return {
-        id: encodeRef(option),
+        id: encodeModelRef(option),
         label: stale ? `${option.name}${staleSuffix}` : option.name,
-        group: optionGroup(option),
+        group: modelOptionGroup(option),
         ...(stale
           ? {
               detail: acp.label(
@@ -97,14 +86,14 @@ export function AssistantNativeModelFields(props: {
         <SearchableSelect
           acp={acp}
           label={modelLabel}
-          value={model === undefined ? '' : encodeRef(model)}
+          value={model === undefined ? '' : encodeModelRef(model)}
           options={selectOptions}
           onPick={raw => {
             if (raw === '') {
               onPickModel(null)
               return
             }
-            const picked = primaryOptions.find(option => encodeRef(option) === raw)
+            const picked = primaryOptions.find(option => encodeModelRef(option) === raw)
             if (picked !== undefined) onPickModel({ provider: picked.provider, model: picked.model })
           }}
         />
@@ -116,7 +105,7 @@ export function AssistantNativeModelFields(props: {
           <div className="dwa-preference-copy">{effortCopy}</div>
         </div>
         <select
-          className="ntr-asst-select"
+          className="dwa-select"
           aria-label={effortLabel}
           disabled={saving || model === undefined}
           value={effortValue}
@@ -152,17 +141,17 @@ export function AssistantNativeFallbackFields(props: {
   ])
   const addOptions = models.filter(option => !usedKeys.has(advisorModelKey(option)))
   useEffect(() => {
-    if (fallbackPick !== '' && !addOptions.some(option => encodeRef(option) === fallbackPick)) {
+    if (fallbackPick !== '' && !addOptions.some(option => encodeModelRef(option) === fallbackPick)) {
       setFallbackPick('')
     }
   }, [addOptions, fallbackPick])
   const fallbackSelectOptions = [
     { id: '', label: acp.label('选择要添加的模型', 'Pick a model to add') },
-    ...addOptions.map(option => ({ id: encodeRef(option), label: option.name, group: optionGroup(option) })),
+    ...addOptions.map(option => ({ id: encodeModelRef(option), label: option.name, group: modelOptionGroup(option) })),
   ]
   const labelOf = (ref: AssistantModelRef): string => {
     const found = models.find(option => option.provider === ref.provider && option.model === ref.model)
-    return found === undefined ? `${ref.provider}/${ref.model}` : optionLabel(found)
+    return found === undefined ? `${ref.provider}/${ref.model}` : modelOptionLabel(found)
   }
   const staleSuffix = acp.label('（已失效）', ' (stale)')
 
@@ -184,7 +173,7 @@ export function AssistantNativeFallbackFields(props: {
         {fallbacks.map((ref, index) => {
           const stale = advisorModelStale(ref, ui.advisorModels, ui.advisorModelsComplete)
           return (
-            <div key={encodeRef(ref)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div key={encodeModelRef(ref)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                 {labelOf(ref)}
                 {stale && <span className="dwa-error">{staleSuffix}</span>}
@@ -245,7 +234,7 @@ export function AssistantNativeFallbackFields(props: {
               className="dwa-btn"
               disabled={saving || fallbackPick === ''}
               onClick={() => {
-                const picked = addOptions.find(option => encodeRef(option) === fallbackPick)
+                const picked = addOptions.find(option => encodeModelRef(option) === fallbackPick)
                 if (picked === undefined) return
                 void patch({
                   nativeFallbacks: [...fallbacks.map(item => ({ ...item })), { provider: picked.provider, model: picked.model }],

@@ -59,9 +59,9 @@ describe('advisor settings card — ACP channel', () => {
     // identifiable without reopening the menu.
     expect(within(section).getByRole('button', { name: 'ACP 顾问模型: DeepSeek V3 · x0.29 credits' })).toBeTruthy()
 
-    // Effort comes from the catalog's thought levels when present.
+    // Effort comes from the catalog's thought levels when present, localized for CodeBuddy.
     const effortSelect = within(section).getByRole('combobox', { name: '推理强度' }) as HTMLSelectElement
-    expect(within(effortSelect).getByRole('option', { name: 'high' })).toBeTruthy()
+    expect(within(effortSelect).getByRole('option', { name: '高' })).toBeTruthy()
     await act(async () => { fireEvent.change(effortSelect, { target: { value: 'high' } }) })
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ reasoningEffort: 'high' })
 
@@ -189,9 +189,9 @@ describe('advisor settings card — ACP channel', () => {
     await click(within(section).getByRole('button', { name: /^ACP 顾问模型/ }))
     await click(screen.getByRole('menuitemradio', { name: /No Max/ }))
     await waitFor(() => { expect(effortSelect.value).toBe('') })
-    expect(within(effortSelect).queryByRole('option', { name: 'max' })).toBeNull()
+    expect(within(effortSelect).queryByRole('option', { name: /max/i })).toBeNull()
     expect(within(effortSelect).getAllByRole('option').map(opt => opt.textContent)).toEqual([
-      '跟随模型默认', 'low', 'high',
+      '跟随模型默认', 'Low', 'High',
     ])
   })
 })

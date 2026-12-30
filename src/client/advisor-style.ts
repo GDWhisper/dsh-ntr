@@ -489,23 +489,12 @@ export const ADVISOR_STYLE = `
     border-color: var(--dsw-alias-border-l1, #9ca3af);
   }
 }
-.ntr-advisor-pop-select {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  min-height: 30px;
-  padding: 4px 8px;
-  border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: var(--dsw-alias-bg-layer-1, #ffffff);
-  color: var(--dsw-alias-label-primary, #111827);
-  font: inherit;
-  font-size: 12px;
-  line-height: 18px;
-}
-.ntr-advisor-pop-select:focus-visible {
+.ntr-advisor-pop-field .dwa-select:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #2563eb));
+}
+@media (pointer: coarse) and (max-width: 640px) {
+  .ntr-advisor-pop-field .dwa-select { font-size: 16px; }
 }
 .ntr-advisor-pop-action {
   display: flex;

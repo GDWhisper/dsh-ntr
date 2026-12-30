@@ -269,8 +269,7 @@ const ASSISTANT_CSS = `
 .ntr-asst-row-link:focus-visible,
 .ntr-asst-send-btn:focus-visible,
 .ntr-asst-scope-btn:focus-visible,
-.ntr-asst-orb-meta-btn:focus-visible,
-.ntr-asst-select:focus-visible {
+.ntr-asst-orb-meta-btn:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #3f66e6));
   outline-offset: 1px;
 }
@@ -888,18 +887,6 @@ const ASSISTANT_CSS = `
   color: var(--dsw-alias-label-secondary, #5f6570);
   text-align: center;
   font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
-  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
-}
-
-.ntr-asst-select {
-  min-width: 140px;
-  padding: 6px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.14));
-  background: var(--dsw-alias-bg-layer-1, #fff);
-  color: var(--dsw-alias-label-primary, #1f2329);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  max-width: 100%;
   line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
 }
 

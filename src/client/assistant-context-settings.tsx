@@ -132,7 +132,7 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
             </div>
             <input
               type="number"
-              className="ntr-asst-select"
+              className="dwa-input"
               style={{ width: 120 }}
               aria-label={acp.label('单会话成本软上限', 'Session token soft cap')}
               min={0}
@@ -220,7 +220,7 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
             </div>
             <input
               type="number"
-              className="ntr-asst-select"
+              className="dwa-input"
               style={{ width: 90 }}
               aria-label={acp.label('窗口触发比例 (%)', 'Window trigger ratio (%)')}
               min={Math.round(ASSISTANT_CONTEXT_MIN_TRIGGER_RATIO * 100)}
@@ -294,7 +294,7 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
                 <input
                   type="number"
-                  className="ntr-asst-select"
+                  className="dwa-input"
                   style={{ width: 96 }}
                   aria-label={acp.label('影子摘要最小 token 数', 'Shadow summary minimum tokens')}
                   min={4_000}
@@ -317,7 +317,7 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
                 {acp.label('空闲', 'idle')}
                 <input
                   type="number"
-                  className="ntr-asst-select"
+                  className="dwa-input"
                   style={{ width: 64 }}
                   aria-label={acp.label('影子摘要空闲分钟数', 'Shadow summary idle minutes')}
                   min={1}
@@ -347,7 +347,7 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
             </div>
             <input
               type="number"
-              className="ntr-asst-select"
+              className="dwa-input"
               style={{ width: 80 }}
               aria-label={acp.label('缓存过期判定 (分钟)', 'Cache expiry window (min)')}
               min={1}

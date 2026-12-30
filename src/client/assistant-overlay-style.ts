@@ -391,8 +391,7 @@ const ASSISTANT_OVERLAY_CSS = `
 }
 
 @media (pointer: coarse) {
-  .ntr-asst-textarea,
-  .ntr-asst-select {
+  .ntr-asst-textarea {
     font-size: 16px;
   }
   .ntr-asst-btn,

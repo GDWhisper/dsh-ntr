@@ -427,12 +427,13 @@ export function AcpSettingsSection(props: WithStore) {
                   <div className="dwa-preference-label">{acp.label('模式', 'Mode')}</div>
                   <div className="dwa-preference-copy">{acp.label('呼吸为脉动光，常亮为恒定光。', 'Breathe pulses gently; steady keeps a constant glow.')}</div>
                 </div>
-                <div className="dwa-seg">
+                <div className="dwa-seg" role="group" aria-label={acp.label('模式', 'Mode')}>
                   {(['breath', 'steady'] as const).map(mode => (
                     <button
                       key={mode}
                       type="button"
                       className={ui.tagHalo.mode === mode ? 'is-on' : ''}
+                      aria-pressed={ui.tagHalo.mode === mode}
                       onClick={() => void acp.setTagHalo({ ...ui.tagHalo, mode })}
                     >
                       {mode === 'breath' ? acp.label('呼吸', 'Breathe') : acp.label('常亮', 'Steady')}
@@ -446,12 +447,13 @@ export function AcpSettingsSection(props: WithStore) {
                     <div className="dwa-preference-label">{acp.label('呼吸频率', 'Breathing speed')}</div>
                     <div className="dwa-preference-copy">{acp.label('控制光晕的脉动速度。', 'Controls how quickly the halo pulses.')}</div>
                   </div>
-                  <div className="dwa-seg">
+                  <div className="dwa-seg" role="group" aria-label={acp.label('呼吸频率', 'Breathing speed')}>
                     {(['slow', 'normal', 'fast'] as const).map(speed => (
                       <button
                         key={speed}
                         type="button"
                         className={ui.tagHalo.speed === speed ? 'is-on' : ''}
+                        aria-pressed={ui.tagHalo.speed === speed}
                         onClick={() => void acp.setTagHalo({ ...ui.tagHalo, speed })}
                       >
                         {speed === 'slow' ? acp.label('慢速', 'Slow') : speed === 'normal' ? acp.label('正常', 'Normal') : acp.label('快速', 'Fast')}
