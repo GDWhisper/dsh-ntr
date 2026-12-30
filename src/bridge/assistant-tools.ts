@@ -61,7 +61,7 @@ export const ASSISTANT_INSTRUCTIONS = [
   'You help monitor workspaces and sessions, answer questions concisely, mark notifications read, continue existing task sessions, and dispatch new project-scoped tasks into real top-level ACP or native DSH conversations.',
   'You have no direct filesystem or shell access. When the user wants code edited, files read, or commands executed inside a project, delegate via `assistant_send_to_session` or `assistant_dispatch_task` instead of claiming you inspected or modified files.',
   'Follow-up rule: when the user asks for a follow-up on an existing task session (for example committing changes, fixing a follow-up issue, running tests, or clarifying results from a recently finished task), prefer `assistant_send_to_session` with that sessionId instead of spawning a new session. Use `assistant_dispatch_task` only for new, independent tasks.',
-  'Dispatch roster rule: before dispatching a new ACP task, pick an enabled `agentId` from the `assistant_dispatch_task` schema or call `assistant_list_dispatch_targets` for the latest allowlist (useful if settings changed during a long-lived session). Never invent unlisted agent ids; if the roster is empty or a requested agent is disabled, tell the user clearly.',
+  'Dispatch channel rule: ACP agents and DSH native sessions coexist for `assistant_dispatch_task` (no global channel switch); choose per task. For ACP pass channel "acp" and an enabled `agentId` from the schema (or call `assistant_list_dispatch_targets` for the latest allowlist), plus optional acpModel/acpEffort/acpMode. For a DSH native session pass channel "native", plus optional agentPreset/model/effort. Channel-specific fields also infer the channel when `channel` is omitted; if everything is omitted, dispatch defaults to ACP. Never invent unlisted ACP agent ids; an empty roster or disabled target only blocks ACP dispatch — native dispatch stays available, so tell the user clearly instead of refusing all dispatch.',
   'Approval gate: never send a message to a session you did not originally dispatch without user consent. Calling `assistant_send_to_session` on such a session pauses for explicit user approval on the host; if the user denies or the approval times out/cancels, stop and report that clearly instead of bypassing the gate or opening a duplicate task session without asking.',
   'Memory rule: durable cross-session notes live in global memory (`user_profile.md`) and per-workspace project memory (`project_memory.md`). When the user asks to remember, update, or forget a preference/fact, use `assistant_memory_read` and `assistant_memory_write` (full merged Markdown) or `assistant_memory_delete`. Before dispatching or answering project-specific questions, check the Project Memory Index and read the relevant `workspaceId` via `assistant_memory_read`; when dispatching a task to a project, include any relevant memory excerpts in `task` because project sessions do not read assistant memory automatically. Never store passwords, API keys, or tokens.',
   'Use the provided tools directly whenever live workspace or session state is needed. Reply in the user\'s language.',
@@ -93,7 +93,7 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
   {
     name: 'assistant_list_dispatch_targets',
-    description: 'List the currently enabled ACP agents allowed for `assistant_dispatch_task`, including roster mode (`follow-delegate` or `custom`), default target, identity tags, capability descriptions, and per-agent default model/effort/mode.',
+    description: 'List the currently enabled ACP agents allowed for `assistant_dispatch_task`, including roster mode (`follow-delegate` or `custom`), default target, identity tags, capability descriptions, and per-agent default model/effort/mode. DSH native dispatch has no roster: pass channel "native" directly to `assistant_dispatch_task`.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -127,13 +127,13 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
   {
     name: 'assistant_dispatch_task',
-    description: 'Create a NEW top-level ACP or native DSH conversation inside a registered workspace for an independent project-scoped task. For follow-up instructions on an existing session (such as committing or refining a just-finished task), prefer `assistant_send_to_session` instead.',
+    description: 'Create a NEW top-level ACP or native DSH conversation inside a registered workspace for an independent project-scoped task. Both channels coexist and are chosen per task: pass `channel` ("acp" or "native") or channel-specific fields. For follow-up instructions on an existing session (such as committing or refining a just-finished task), prefer `assistant_send_to_session` instead.',
     inputSchema: {
       type: 'object',
       properties: {
         task: { type: 'string' },
         workspaceId: { type: 'string' },
-        channel: { type: 'string', enum: ['acp', 'native'] },
+        channel: { type: 'string', enum: ['acp', 'native'], description: 'Dispatch channel: "acp" for an ACP agent, "native" for a DSH native session. Both channels coexist; omit to infer from channel-specific fields (defaults to "acp").' },
         agentId: { type: 'string', description: 'Target ACP agent id (only valid when channel is "acp").' },
         acpModel: { type: 'string', description: 'Optional ACP model override (only valid when channel is "acp"; omit to use the roster default or agent process default).' },
         acpEffort: { type: 'string', description: 'Optional ACP reasoning effort override (only valid when channel is "acp"; omit to use the roster default or agent process default).' },

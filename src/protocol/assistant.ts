@@ -69,7 +69,7 @@ export const ASSISTANT_DEFAULT_NAME_EN = 'NTR Assistant'
 export type AssistantLogoStyle = 'animated' | 'minimal'
 export const DEFAULT_ASSISTANT_LOGO_STYLE: AssistantLogoStyle = 'animated'
 
-/** Execution channel shared by the assistant brain and task dispatch defaults. */
+/** Execution channel for the assistant brain and per-task dispatch requests. */
 export type AssistantChannel = 'acp' | 'native'
 
 /** Native DSH model reference (`provider` must never be `'acp'`). */
@@ -104,8 +104,6 @@ export interface AssistantSettings {
   overrideEffort?: string
   /** Optional default target workspace id used when dispatching background tasks. */
   defaultDispatchWorkspaceId?: string
-  /** Default channel used when dispatching project tasks (`'acp'` when omitted). */
-  defaultDispatchChannel?: AssistantChannel
   /** Default DSH agent preset id used when dispatching native tasks (e.g. `'standard'`). */
   defaultDispatchPreset?: string
   /** Optional native model selected for newly dispatched native tasks. */
@@ -133,7 +131,6 @@ export type AssistantSettingsPatch = {
   overrideModel?: string | null
   overrideEffort?: string | null
   defaultDispatchWorkspaceId?: string | null
-  defaultDispatchChannel?: AssistantChannel | null
   defaultDispatchPreset?: string | null
   defaultDispatchNativeModel?: AssistantModelRef | null
   defaultDispatchNativeEffort?: string | null
@@ -625,9 +622,6 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (defaultDispatchWorkspaceId !== undefined) {
     out.defaultDispatchWorkspaceId = defaultDispatchWorkspaceId
   }
-  if (raw.defaultDispatchChannel === 'native') {
-    out.defaultDispatchChannel = 'native'
-  }
   const defaultDispatchPreset = cleanOptionalString(raw.defaultDispatchPreset)
   if (defaultDispatchPreset !== undefined && defaultDispatchPreset !== 'acp') {
     out.defaultDispatchPreset = defaultDispatchPreset
@@ -756,10 +750,6 @@ export function applyAssistantSettingsPatch(
   }
 
   applyOptional('defaultDispatchWorkspaceId', patch.defaultDispatchWorkspaceId)
-  if (patch.defaultDispatchChannel !== undefined) {
-    if (patch.defaultDispatchChannel === 'native') next.defaultDispatchChannel = 'native'
-    else delete next.defaultDispatchChannel
-  }
   if (patch.defaultDispatchPreset !== undefined) {
     if (patch.defaultDispatchPreset === null) delete next.defaultDispatchPreset
     else {
@@ -838,7 +828,7 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     patch[key] = value
     return undefined
   }
-  const checkChannel = (key: 'channel' | 'defaultDispatchChannel'): string | undefined => {
+  const checkChannel = (key: 'channel'): string | undefined => {
     const value = raw[key]
     if (value === undefined) return undefined
     if (value === null || value === 'acp' || value === 'native') {
@@ -941,7 +931,6 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     ?? checkOptStr('overrideModel')
     ?? checkOptStr('overrideEffort')
     ?? checkOptStr('defaultDispatchWorkspaceId')
-    ?? checkChannel('defaultDispatchChannel')
     ?? checkOptStr('defaultDispatchPreset')
     ?? checkModelRef('defaultDispatchNativeModel')
     ?? checkOptStr('defaultDispatchNativeEffort')

@@ -207,9 +207,13 @@ describe('dynamic tool schemas, MCP tools/list, and native runner consistency', 
     const initialSchemas = buildAssistantToolSchemas(readRoster())
     const dispatchTool = initialSchemas.find(t => t.name === 'assistant_dispatch_task')
     const agentIdProp = (dispatchTool?.inputSchema as { properties: { agentId: { description: string } } }).properties.agentId
+    const channelProp = (dispatchTool?.inputSchema as { properties: { channel: { description: string } } }).properties.channel
     expect(agentIdProp.description).toContain('defaults to "cb"')
     expect(agentIdProp.description).toContain('cb (CodeBuddy)')
     expect(agentIdProp.description).not.toContain('codex')
+    expect(dispatchTool?.description).toContain('Both channels coexist')
+    expect(channelProp.description).toContain('Both channels coexist')
+    expect(channelProp.description).toContain('defaults to "acp"')
 
     const listed = await executeAssistantTool(
       {
@@ -360,14 +364,13 @@ describe('AssistantTaskTracker ACP allowlist and choice persistence', () => {
         mode: 'code',
       })
       expect(prompt).toHaveBeenCalledTimes(1)
-      // Omitting channel/agentId while supplying acpModel must infer ACP even when defaultDispatchChannel is native.
-      const nativeDefaultTracker = new AssistantTaskTracker({
+      // Omitting channel/agentId while supplying ACP fields infers the ACP channel.
+      const inferredTracker = new AssistantTaskTracker({
         filePath: join(dir, 'tasks-2.json'),
         getSessionController: () => ({ create, prompt }),
         listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: dir }],
         getDefaultWorkspaceId: () => 'ws-1',
         getDefaultAgentId: () => undefined,
-        getDefaultDispatchChannel: () => 'native',
         hasAgent: id => VIEWS.some(v => v.id === id),
         resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
           views: VIEWS,
@@ -378,7 +381,7 @@ describe('AssistantTaskTracker ACP allowlist and choice persistence', () => {
         bindChatAgent,
         patchChatChoice,
       })
-      const inferredAcp = await nativeDefaultTracker.dispatch({ task: 'inferred acp', acpModel: 'm3' })
+      const inferredAcp = await inferredTracker.dispatch({ task: 'inferred acp', acpModel: 'm3' })
       expect(inferredAcp.ok).toBe(true)
       if (inferredAcp.ok) expect(inferredAcp.task.channel).toBe('acp')
       expect(patchChatChoice).toHaveBeenLastCalledWith('dsh-1', {
@@ -387,6 +390,82 @@ describe('AssistantTaskTracker ACP allowlist and choice persistence', () => {
         effort: 'high',
         mode: 'code',
       })
+
+      // Native fields infer the native channel without any global channel switch.
+      const nativeTracker = new AssistantTaskTracker({
+        filePath: join(dir, 'tasks-3.json'),
+        getSessionController: () => ({ create, prompt }),
+        listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: dir }],
+        getDefaultWorkspaceId: () => 'ws-1',
+        getDefaultAgentId: () => undefined,
+        hasAgent: id => VIEWS.some(v => v.id === id),
+        resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
+          views: VIEWS,
+          settings: {},
+          delegateSettings: DELEGATE,
+          ...req,
+        }),
+        bindChatAgent,
+        patchChatChoice,
+      })
+      const inferredNative = await nativeTracker.dispatch({
+        task: 'inferred native',
+        agentPreset: 'ptc',
+        model: { provider: 'openai', model: 'gpt-5' },
+      })
+      expect(inferredNative.ok).toBe(true)
+      if (inferredNative.ok) {
+        expect(inferredNative.task.channel).toBe('native')
+        expect(inferredNative.task.agentPreset).toBe('ptc')
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('infers the channel from any ACP or native field and defaults bare requests to ACP', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ntr-asst-channel-'))
+    try {
+      let seq = 0
+      const create = vi.fn(async () => ({ sessionId: `dsh-${String(++seq)}`, agentPreset: 'acp' }))
+      const tracker = new AssistantTaskTracker({
+        filePath: join(dir, 'tasks.json'),
+        getSessionController: () => ({ create, prompt: async () => undefined }),
+        listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: dir }],
+        getDefaultWorkspaceId: () => 'ws-1',
+        getDefaultAgentId: () => undefined,
+        hasAgent: id => VIEWS.some(v => v.id === id),
+        resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
+          views: VIEWS,
+          settings: {},
+          delegateSettings: DELEGATE,
+          ...req,
+        }),
+        bindChatAgent: () => {},
+      })
+
+      for (const input of [
+        { task: 'by agent', agentId: 'cb' },
+        { task: 'by model', acpModel: 'm1' },
+        { task: 'by effort', acpEffort: 'low' },
+        { task: 'by mode', acpMode: 'code' },
+        { task: 'bare default' },
+      ]) {
+        const res = await tracker.dispatch(input)
+        expect(res.ok).toBe(true)
+        if (res.ok) expect(res.task.channel).toBe('acp')
+      }
+      for (const input of [
+        { task: 'by preset', agentPreset: 'ptc' },
+        { task: 'by native model', model: { provider: 'openai', model: 'gpt-5' } },
+      ]) {
+        const res = await tracker.dispatch(input)
+        expect(res.ok).toBe(true)
+        if (res.ok) expect(res.task.channel).toBe('native')
+      }
+      const effortOnly = await tracker.dispatch({ task: 'by native effort', effort: 'high' })
+      expect(effortOnly.ok).toBe(false)
+      if (!effortOnly.ok) expect(effortOnly.error).toBe('model_unavailable')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

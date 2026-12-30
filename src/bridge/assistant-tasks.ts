@@ -82,7 +82,6 @@ export interface AssistantTaskTrackerDeps {
   listWorkspaces: () => readonly AssistantWorkspaceOption[]
   getDefaultWorkspaceId: () => string | undefined
   getDefaultAgentId: () => string | undefined
-  getDefaultDispatchChannel?: () => AssistantChannel
   getDefaultDispatchPreset?: () => string | undefined
   getDefaultDispatchNativeModel?: () => AssistantModelRef | undefined
   getDefaultDispatchNativeEffort?: () => string | undefined
@@ -421,7 +420,7 @@ export class AssistantTaskTracker {
         ? 'acp'
         : hasNativeHint
           ? 'native'
-          : (this.deps.getDefaultDispatchChannel?.() ?? 'acp'))
+          : 'acp')
 
     let agentId: string
     let targetPreset = 'acp'

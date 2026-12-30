@@ -39,7 +39,6 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   const nameHelpId = useId()
   const logoStyle = assistantLogoStyle(settings)
   const channel = settings.channel === 'native' ? 'native' : 'acp'
-  const dispatchChannel = settings.defaultDispatchChannel === 'native' ? 'native' : 'acp'
   const overrideAgentId = settings.overrideAgentId ?? ''
   const nativePresets = (ui.advisorPresets ?? []).filter(preset => preset.id !== 'acp')
   const [nameDraft, setNameDraft] = useState(settings.customName ?? '')
@@ -512,81 +511,69 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
 
         <div className="dwa-preference-row">
           <div>
-            <div className="dwa-preference-label">{acp.label('默认派活通道', 'Default dispatch channel')}</div>
+            <div className="dwa-preference-label">{acp.label('派活通道', 'Dispatch channels')}</div>
             <div className="dwa-preference-copy">
-              {acp.label('助理派发项目任务时默认创建 ACP 会话或 DSH 原生会话', 'Default session type created when dispatching project tasks')}
+              {acp.label(
+                'ACP 智能体与 DSH 原生会话同时可用；助理按任务选择通道，未指定时默认 ACP',
+                'ACP agents and DSH native sessions are both available; the assistant picks per task and defaults to ACP when omitted',
+              )}
             </div>
-          </div>
-          <div className="dwa-seg" role="group" aria-label={acp.label('默认派活通道', 'Default dispatch channel')}>
-            <button
-              type="button"
-              className={dispatchChannel === 'acp' ? 'is-on' : ''}
-              aria-pressed={dispatchChannel === 'acp'}
-              disabled={saving}
-              onClick={() => { if (dispatchChannel !== 'acp') void patch({ defaultDispatchChannel: 'acp' }) }}
-            >
-              {acp.label('ACP 智能体', 'ACP agent')}
-            </button>
-            <button
-              type="button"
-              className={dispatchChannel === 'native' ? 'is-on' : ''}
-              aria-pressed={dispatchChannel === 'native'}
-              disabled={saving}
-              onClick={() => { if (dispatchChannel !== 'native') void patch({ defaultDispatchChannel: 'native' }) }}
-            >
-              {acp.label('DSH 原生会话', 'DSH native session')}
-            </button>
           </div>
         </div>
 
-        {dispatchChannel === 'native' && (
-          <>
-            <div className="dwa-preference-row">
-              <div>
-                <div className="dwa-preference-label">{acp.label('默认派活预设', 'Default dispatch preset')}</div>
-                <div className="dwa-preference-copy">
-                  {acp.label('创建原生任务会话时使用的 DSH 模式预设（默认 standard）', 'DSH agent preset used for dispatched native task sessions (defaults to standard)')}
-                </div>
-              </div>
-              <select
-                className="dwa-select"
-                aria-label={acp.label('默认派活预设', 'Default dispatch preset')}
-                disabled={saving}
-                value={settings.defaultDispatchPreset ?? ''}
-                onChange={event => {
-                  const value = event.target.value
-                  void patch({ defaultDispatchPreset: value === '' ? null : value })
-                }}
-              >
-                <option value="">{acp.label('默认 (standard)', 'Default (standard)')}</option>
-                {settings.defaultDispatchPreset !== undefined
-                  && !nativePresets.some(preset => preset.id === settings.defaultDispatchPreset) && (
-                    <option value={settings.defaultDispatchPreset}>{settings.defaultDispatchPreset}</option>
-                )}
-                {nativePresets.map(preset => {
-                  const display = resolvePresetDisplay(preset, acp.label)
-                  return (
-                    <option key={preset.id} value={preset.id} title={display.description}>{display.name}</option>
-                  )
-                })}
-              </select>
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('DSH 原生会话派活默认值', 'DSH native dispatch defaults')}</div>
+            <div className="dwa-preference-copy">
+              {acp.label('仅在派活到 DSH 原生会话时生效；ACP 派活使用下方派活清单', 'Used only when dispatching to a DSH native session; ACP dispatch uses the roster below')}
             </div>
-            <AssistantNativeModelFields
-              acp={acp}
-              ui={ui}
-              model={settings.defaultDispatchNativeModel}
-              effort={settings.defaultDispatchNativeEffort}
-              saving={saving}
-              modelLabel={acp.label('默认派活原生模型', 'Default dispatch native model')}
-              modelCopy={acp.label('留空则跟随宿主默认模型', 'Leave blank to use the host default model')}
-              effortLabel={acp.label('默认派活推理等级', 'Default dispatch reasoning effort')}
-              effortCopy={acp.label('留空则跟随所选模型默认等级', 'Leave blank to use the model default effort')}
-              emptyLabel={acp.label('跟随宿主默认', 'Host default')}
-              onPickModel={next => { void patch({ defaultDispatchNativeModel: next }) }}
-              onPickEffort={next => { void patch({ defaultDispatchNativeEffort: next }) }}
-            />
-          </>
-        )}
+          </div>
+        </div>
+
+        <div className="dwa-preference-row">
+          <div>
+            <div className="dwa-preference-label">{acp.label('默认派活预设', 'Default dispatch preset')}</div>
+            <div className="dwa-preference-copy">
+              {acp.label('创建原生任务会话时使用的 DSH 模式预设（默认 standard）', 'DSH agent preset used for dispatched native task sessions (defaults to standard)')}
+            </div>
+          </div>
+          <select
+            className="dwa-select"
+            aria-label={acp.label('默认派活预设', 'Default dispatch preset')}
+            disabled={saving}
+            value={settings.defaultDispatchPreset ?? ''}
+            onChange={event => {
+              const value = event.target.value
+              void patch({ defaultDispatchPreset: value === '' ? null : value })
+            }}
+          >
+            <option value="">{acp.label('默认 (standard)', 'Default (standard)')}</option>
+            {settings.defaultDispatchPreset !== undefined
+              && !nativePresets.some(preset => preset.id === settings.defaultDispatchPreset) && (
+                <option value={settings.defaultDispatchPreset}>{settings.defaultDispatchPreset}</option>
+            )}
+            {nativePresets.map(preset => {
+              const display = resolvePresetDisplay(preset, acp.label)
+              return (
+                <option key={preset.id} value={preset.id} title={display.description}>{display.name}</option>
+              )
+            })}
+          </select>
+        </div>
+        <AssistantNativeModelFields
+          acp={acp}
+          ui={ui}
+          model={settings.defaultDispatchNativeModel}
+          effort={settings.defaultDispatchNativeEffort}
+          saving={saving}
+          modelLabel={acp.label('默认派活原生模型', 'Default dispatch native model')}
+          modelCopy={acp.label('留空则跟随宿主默认模型', 'Leave blank to use the host default model')}
+          effortLabel={acp.label('默认派活推理等级', 'Default dispatch reasoning effort')}
+          effortCopy={acp.label('留空则跟随所选模型默认等级', 'Leave blank to use the model default effort')}
+          emptyLabel={acp.label('跟随宿主默认', 'Host default')}
+          onPickModel={next => { void patch({ defaultDispatchNativeModel: next }) }}
+          onPickEffort={next => { void patch({ defaultDispatchNativeEffort: next }) }}
+        />
 
         <div className="dwa-preference-row">
           <div>

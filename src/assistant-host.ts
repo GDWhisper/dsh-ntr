@@ -352,7 +352,6 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     listWorkspaces: readWorkspaces,
     getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
     getDefaultAgentId: () => manager.defaultAgent(),
-    getDefaultDispatchChannel: () => stateStore.getSettings().defaultDispatchChannel ?? 'acp',
     getDefaultDispatchPreset: () => stateStore.getSettings().defaultDispatchPreset,
     getDefaultDispatchNativeModel: () => stateStore.getSettings().defaultDispatchNativeModel,
     getDefaultDispatchNativeEffort: () => stateStore.getSettings().defaultDispatchNativeEffort,

@@ -66,7 +66,6 @@ describe('assistant native protocol validation', () => {
       nativeModel: { provider: 'openai', model: 'gpt-5' },
       nativeEffort: 'high',
       nativeFallbacks: [{ provider: 'anthropic', model: 'claude-sonnet' }],
-      defaultDispatchChannel: 'native',
       defaultDispatchPreset: 'standard',
       defaultDispatchNativeModel: { provider: 'openai', model: 'gpt-5-mini' },
       defaultDispatchNativeEffort: 'low',
@@ -78,7 +77,6 @@ describe('assistant native protocol validation', () => {
     expect(next.nativeModel).toEqual({ provider: 'openai', model: 'gpt-5' })
     expect(next.nativeEffort).toBe('high')
     expect(next.nativeFallbacks).toEqual([{ provider: 'anthropic', model: 'claude-sonnet' }])
-    expect(next.defaultDispatchChannel).toBe('native')
     expect(next.defaultDispatchPreset).toBe('standard')
     expect(next.defaultDispatchNativeModel).toEqual({ provider: 'openai', model: 'gpt-5-mini' })
     expect(next.defaultDispatchNativeEffort).toBe('low')
@@ -92,6 +90,18 @@ describe('assistant native protocol validation', () => {
     expect(validateAssistantSettingsPatch({ nativeFallbacks: [{ provider: 'acp', model: 'foo' }] }).ok).toBe(false)
     expect(validateAssistantSettingsPatch({ defaultDispatchPreset: 'acp' }).ok).toBe(false)
     expect(normalizeAssistantSettings({ nativeModel: { provider: 'acp', model: 'foo' } }).nativeModel).toBeUndefined()
+
+    // Retired global default-channel field is ignored rather than breaking older clients.
+    const legacy = validateAssistantSettingsPatch({ defaultDispatchChannel: 'native' })
+    expect(legacy.ok).toBe(true)
+    if (legacy.ok) expect(legacy.patch).toEqual({})
+    const mixedLegacy = validateAssistantSettingsPatch({
+      defaultDispatchChannel: 'native',
+      defaultDispatchPreset: 'ptc',
+    })
+    expect(mixedLegacy.ok).toBe(true)
+    if (mixedLegacy.ok) expect(mixedLegacy.patch).toEqual({ defaultDispatchPreset: 'ptc' })
+    expect('defaultDispatchChannel' in normalizeAssistantSettings({ defaultDispatchChannel: 'native' })).toBe(false)
   })
 
   it('validates native dispatch request fields', () => {
@@ -560,7 +570,6 @@ describe('AssistantTaskTracker native dispatch (A3)', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: '/repo' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => undefined,
-      getDefaultDispatchChannel: () => 'native',
       getDefaultDispatchPreset: () => 'ptc',
       getDefaultDispatchNativeModel: () => ({ provider: 'openai', model: 'gpt-5' }),
       getDefaultDispatchNativeEffort: () => 'high',
@@ -570,7 +579,7 @@ describe('AssistantTaskTracker native dispatch (A3)', () => {
       onTaskSettled: settled,
     })
 
-    const res = await tracker.dispatch({ task: 'Audit deps' })
+    const res = await tracker.dispatch({ task: 'Audit deps', channel: 'native' })
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(createdArgs).toEqual([{ workspaceId: 'ws-1', agentPreset: 'ptc' }])
