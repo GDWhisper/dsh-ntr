@@ -92,7 +92,7 @@ describe('normalizeDoubaoQuota', () => {
             name: '活动赠送 · 窗口daily',
             window: 'daily',
             remainingFraction: 0,
-            resetTime: '2026-01-01T00:00:00.000Z',
+            expiresAt: '2026-01-01T00:00:00.000Z',
           },
           {
             id: 'doubao-gift-0-1',
@@ -139,7 +139,7 @@ describe('normalizeDoubaoQuota', () => {
         name: '新用户体验 · TRIAL',
         window: 'card',
         remainingAmount: 3,
-        resetTime: '2026-02-01T00:00:00.000Z',
+        expiresAt: '2026-02-01T00:00:00.000Z',
       },
       {
         id: 'doubao-card-1',
@@ -221,6 +221,58 @@ describe('normalizeDoubaoQuota', () => {
     expect(normalizeDoubaoQuota({}, { quota_detail_url: 'http://www.doubao.com/member' }).detailUrl).toBeUndefined()
     expect(normalizeDoubaoQuota({}, { quota_detail_url: 'https://evil.test/detail' }).detailUrl).toBeUndefined()
     expect(normalizeDoubaoQuota({}, { quota_detail_url: 'javascript:alert(1)' }).detailUrl).toBeUndefined()
+  })
+
+  it('lists individual grant rows soonest-expiring first and caps the list', () => {
+    const snapshot = normalizeDoubaoQuota({
+      incentive_quota_entitlements: [
+        { display: { title: '每日签到赠送' }, end_time: 1799337960533, total_amount: '200', used_amount: '0', total_used_percent: 0 },
+        { display: { title: '活动赠送额度' }, end_time: 1798646325413, total_amount: '400', used_amount: '10', total_used_percent: 2 },
+        { display: { title: '无数字' }, end_time: 1798000000000 },
+      ],
+      entitlements: [
+        { title: '订阅赠送', end_time: 1800000000000, total_amount: '1,000', used_amount: '250' },
+      ],
+    }, {})
+    expect(snapshot.details).toEqual([
+      {
+        id: 'doubao-detail-1',
+        name: '活动赠送额度',
+        remainingFraction: 0.975,
+        remainingAmount: 390,
+        usedAmount: 10,
+        limitAmount: 400,
+        expiresAt: '2026-12-30T15:58:45.413Z',
+      },
+      {
+        id: 'doubao-detail-0',
+        name: '每日签到赠送',
+        remainingFraction: 1,
+        remainingAmount: 200,
+        usedAmount: 0,
+        limitAmount: 200,
+        expiresAt: '2027-01-07T16:06:00.533Z',
+      },
+      {
+        id: 'doubao-detail-2',
+        name: '订阅赠送',
+        remainingFraction: 0.75,
+        remainingAmount: 750,
+        usedAmount: 250,
+        limitAmount: 1000,
+        expiresAt: '2027-01-15T08:00:00.000Z',
+      },
+    ])
+
+    const many = Array.from({ length: 105 }, (_, i) => ({
+      display: { title: `笔${String(i)}` },
+      end_time: 1800000000000 + (104 - i) * 1000,
+      total_amount: '100',
+      used_amount: '0',
+    }))
+    const capped = normalizeDoubaoQuota({ incentive_quota_entitlements: many }, {})
+    expect(capped.details).toHaveLength(100)
+    expect(capped.details?.[0]?.name).toBe('笔104')
   })
 })
 

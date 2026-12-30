@@ -181,7 +181,7 @@ describe('AgyUsageCard', () => {
           remainingAmount: 7190,
           usedAmount: 10,
           limitAmount: 7200,
-          resetTime: '2026-12-30T15:58:45.413Z',
+          expiresAt: '2026-12-30T15:58:45.413Z',
         }],
       }],
     }
@@ -211,6 +211,85 @@ describe('AgyUsageCard', () => {
     expect(values[1]?.querySelector('.ntr-acp-usage-value-suffix')?.textContent).toBe(' used')
     expect(usageBucketValue(doubao.groups[0]!.buckets[0]!, label)).toBe('已用 10 / 上限 7,200')
     expect(usageBucketValue(doubao.groups[0]!.buckets[0]!, (_zh, enText) => enText)).toBe('10 / 7,200 used')
+  })
+
+  it('labels gift expiry as earliest expiry and folds per-grant rows behind a toggle', () => {
+    const doubao: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'ok',
+      fetchedAt: 1,
+      groups: [{
+        name: '活动赠送',
+        buckets: [{
+          id: 'doubao-gift-0-0',
+          name: '活动赠送额度',
+          window: '3',
+          remainingFraction: 0.9986111111111111,
+          usedAmount: 10,
+          limitAmount: 7200,
+          expiresAt: '2026-12-30T15:58:45.413Z',
+        }],
+      }],
+      details: [
+        {
+          id: 'doubao-detail-1',
+          name: '活动赠送额度',
+          remainingFraction: 0.975,
+          usedAmount: 10,
+          limitAmount: 400,
+          expiresAt: '2026-12-30T15:58:45.413Z',
+        },
+        {
+          id: 'doubao-detail-0',
+          name: '每日签到赠送',
+          remainingFraction: 1,
+          usedAmount: 0,
+          limitAmount: 200,
+          expiresAt: '2027-01-07T16:06:00.533Z',
+        },
+      ],
+    }
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    render(<AgyUsageCard acp={fakeStore({ agentUsage: { doubao }, loadingAgentUsage: {} })} agentId="doubao" agentTitle="Doubao CLI" anchor={anchor} onClose={vi.fn()} />)
+    expect(screen.getByText(/最早到期/)).toBeTruthy()
+    expect(screen.queryByText(/^重置于/)).toBeNull()
+    expect(document.querySelectorAll('.ntr-acp-usage-detail-row')).toHaveLength(0)
+    const toggle = screen.getByRole('button', { name: /逐笔明细（2 笔）/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const rows = document.querySelectorAll('.ntr-acp-usage-detail-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.querySelector('.ntr-acp-usage-detail-name')?.textContent).toBe('活动赠送额度')
+    expect(rows[0]?.querySelector('.ntr-acp-usage-value')?.textContent).toBe('已用 10 / 上限 400')
+    expect(rows[0]?.querySelector('.ntr-acp-usage-detail-expiry')?.textContent).toMatch(/^到期 /)
+    expect(rows[1]?.querySelector('.ntr-acp-usage-detail-name')?.textContent).toBe('每日签到赠送')
+    expect(rows[1]?.querySelector('.ntr-acp-usage-detail-expiry')?.textContent).toMatch(/^到期 /)
+  })
+
+  it('labels a single card bucket with plain expiry instead of earliest expiry', () => {
+    const cardResult: AgentUsageResult = {
+      agentId: 'doubao-card',
+      status: 'ok',
+      fetchedAt: 1,
+      groups: [{
+        name: '活动赠送',
+        buckets: [{
+          id: 'doubao-card-0',
+          name: '新用户体验 · TRIAL',
+          window: 'card',
+          remainingAmount: 3,
+          expiresAt: '2026-02-01T00:00:00.000Z',
+        }],
+      }],
+    }
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    render(<AgyUsageCard acp={fakeStore({ agentUsage: { 'doubao-card': cardResult }, loadingAgentUsage: {} })} agentId="doubao-card" agentTitle="Doubao CLI" anchor={anchor} onClose={vi.fn()} />)
+    const expiry = document.querySelector('.ntr-acp-usage-reset')?.textContent ?? ''
+    expect(expiry).toMatch(/^到期 /)
+    expect(expiry).not.toContain('最早到期')
   })
 
   it('renders an ok-result advisory note and a safe detail link', () => {

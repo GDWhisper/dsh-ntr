@@ -9,7 +9,7 @@
  * Pure helpers only: no Node APIs, no I/O, no credentials.
  */
 
-import type { AgentUsageBucket, AgentUsageGroup } from '../protocol.ts'
+import type { AgentUsageBucket, AgentUsageDetail, AgentUsageGroup } from '../protocol.ts'
 
 export const DOUBAO_QUOTA_BASE = 'https://www.doubao.com'
 export const DOUBAO_WEB_LOGIN_URL = 'https://www.doubao.com/chat/'
@@ -148,7 +148,7 @@ function cardBucketsOf(cards: unknown): AgentUsageBucket[] {
       name: `${label} · ${key}`,
       window: 'card',
       ...(remain === undefined ? {} : { remainingAmount: remain }),
-      ...(end === undefined ? {} : { resetTime: end }),
+      ...(end === undefined ? {} : { expiresAt: end }),
       ...(unavailable ? { disabled: true } : {}),
     })
   }
@@ -220,6 +220,53 @@ export interface DoubaoQuotaSnapshot {
   note?: string
   /** The Doubao website quota-detail page, when the server returned a safe https URL. */
   detailUrl?: string
+  /** Individual credit grants (soonest-expiring first), when the overview lists them. */
+  details?: AgentUsageDetail[]
+}
+
+const DETAIL_CAP = 100
+
+/** One row per credit grant (`incentive_quota_entitlements`, then `entitlements`). */
+function detailEntriesOf(overview: Record<string, unknown>): AgentUsageDetail[] {
+  const entries: AgentUsageDetail[] = []
+  let seq = 0
+  for (const key of ['incentive_quota_entitlements', 'entitlements'] as const) {
+    const list = overview[key]
+    if (!Array.isArray(list)) continue
+    for (const raw of list) {
+      const entry = record(raw)
+      if (entry === undefined) continue
+      const display = record(entry.display)
+      const name = text(display?.title) ?? text(entry.title) ?? '额度'
+      const used = num(entry.used_amount)
+      const limit = num(entry.total_amount)
+      const usedPercent = num(entry.total_used_percent)
+      let remainingFraction: number | undefined
+      if (limit !== undefined && limit > 0 && used !== undefined) {
+        remainingFraction = Math.min(1, Math.max(0, (limit - used) / limit))
+      } else if (usedPercent !== undefined) {
+        remainingFraction = Math.min(1, Math.max(0, (100 - usedPercent) / 100))
+      }
+      if (remainingFraction === undefined && used === undefined && limit === undefined) continue
+      const remainingAmount = limit !== undefined && used !== undefined ? Math.max(0, limit - used) : undefined
+      const expiresAt = isoFromEpoch(entry.end_time) ?? isoFromEpoch(entry.subscription_end_time)
+      entries.push({
+        id: `doubao-detail-${String(seq++)}`,
+        name,
+        ...(remainingFraction === undefined ? {} : { remainingFraction }),
+        ...(remainingAmount === undefined ? {} : { remainingAmount }),
+        ...(used === undefined ? {} : { usedAmount: used }),
+        ...(limit === undefined || used === undefined ? {} : { limitAmount: limit }),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+      })
+    }
+  }
+  entries.sort((a, b) => {
+    const at = a.expiresAt === undefined ? Number.POSITIVE_INFINITY : Date.parse(a.expiresAt)
+    const bt = b.expiresAt === undefined ? Number.POSITIVE_INFINITY : Date.parse(b.expiresAt)
+    return at - bt
+  })
+  return entries.slice(0, DETAIL_CAP)
 }
 
 /**
@@ -253,8 +300,11 @@ export function normalizeDoubaoQuota(overview: unknown, summary: unknown, cards?
           windowType ?? section.id,
         )
         if (bucket === undefined) continue
-        const reset = isoFromEpoch(window.end_time)
-        if (reset !== undefined) bucket.resetTime = reset
+        const end = isoFromEpoch(window.end_time)
+        if (end !== undefined) {
+          if (section.key === 'incentive_quota_section') bucket.expiresAt = end
+          else bucket.resetTime = end
+        }
         buckets.push(bucket)
       }
     }
@@ -279,10 +329,12 @@ export function normalizeDoubaoQuota(overview: unknown, summary: unknown, cards?
     ? '账号含额外额度包，其字段尚未验证；这里只显示已识别的额度窗口。'
     : undefined
   const detailUrl = safeDetailUrl(summaryRecord.quota_detail_url) ?? safeDetailUrl(overviewRecord.quota_detail_url)
+  const details = detailEntriesOf(overviewRecord)
   return {
     groups,
     ...(note === undefined ? {} : { note }),
     ...(detailUrl === undefined ? {} : { detailUrl }),
+    ...(details.length === 0 ? {} : { details }),
   }
 }
 

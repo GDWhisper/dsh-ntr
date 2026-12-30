@@ -126,6 +126,25 @@ describe('readDoubaoWebQuota', () => {
     expect(result.groups).toEqual([])
   })
 
+  it('returns soonest-expiring grant detail rows from the overview', async () => {
+    const { fetcher } = quotaFetch({
+      overview: {
+        incentive_quota_entitlements: [
+          { display: { title: '每日签到赠送' }, end_time: 1799337960533, total_amount: '200', used_amount: '0' },
+          { display: { title: '活动赠送额度' }, end_time: 1798646325413, total_amount: '400', used_amount: '10' },
+        ],
+      },
+    })
+    const result = await readDoubaoWebQuota('sessionid=s', { fetcher, retryDelayMs: 0 })
+    expect(result.details?.map(entry => entry.name)).toEqual(['活动赠送额度', '每日签到赠送'])
+    expect(result.details?.[0]).toMatchObject({
+      remainingAmount: 390,
+      usedAmount: 10,
+      limitAmount: 400,
+      expiresAt: '2026-12-30T15:58:45.413Z',
+    })
+  })
+
   it('retries a failing endpoint once and explains a summary that never arrives', async () => {
     const flaky = quotaFetch({ failSummaryTimes: 1 })
     const recovered = await readDoubaoWebQuota('sessionid=s', { fetcher: flaky.fetcher, retryDelayMs: 0 })
@@ -240,6 +259,11 @@ describe('DoubaoQuotaService', () => {
         package_entitlement_groups: [{ id: 'pkg' }],
         quota_detail_url: 'https://www.doubao.com/member/quota-balance-detail?x=1',
       },
+      overview: {
+        incentive_quota_entitlements: [
+          { display: { title: '活动赠送额度' }, end_time: 1798646325413, total_amount: '400', used_amount: '10' },
+        ],
+      },
     })
     const service = serviceWith(dir, fetcher)
     expect(await service.paste('sessionid=s')).toEqual({ state: 'verified' })
@@ -247,6 +271,7 @@ describe('DoubaoQuotaService', () => {
     expect(result.status).toBe('ok')
     expect(result.message).toContain('额外额度包')
     expect(result.detailUrl).toBe('https://www.doubao.com/member/quota-balance-detail?x=1')
+    expect(result.details?.map(entry => entry.name)).toEqual(['活动赠送额度'])
   })
 })
 

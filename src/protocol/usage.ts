@@ -30,8 +30,30 @@ export interface AgentUsageBucket {
   limitAmount?: number
   /** UTC reset timestamp; absent for disabled or not-yet-known buckets. */
   resetTime?: string
+  /**
+   * UTC expiry timestamp when the quota runs out instead of resetting (for
+   * example Doubao gift credits). For an aggregated window this is the
+   * earliest expiry among its entries.
+   */
+  expiresAt?: string
   /** The agent explicitly disabled/unavailabled this bucket for the account. */
   disabled?: boolean
+}
+
+/**
+ * One credit grant / quota entry in an agent's per-entry detail list. The
+ * card lists these behind a collapsible toggle instead of merging them into a
+ * single bucket.
+ */
+export interface AgentUsageDetail {
+  id: string
+  name: string
+  remainingFraction?: number
+  remainingAmount?: number
+  usedAmount?: number
+  limitAmount?: number
+  /** UTC expiry timestamp of this entry, when the agent reports one. */
+  expiresAt?: string
 }
 
 export interface AgentUsageGroup {
@@ -69,6 +91,11 @@ export interface AgentUsageResult {
    * provides one. The card renders it as an external link; absent otherwise.
    */
   detailUrl?: string
+  /**
+   * Per-entry detail rows (for example Doubao credit grants with individual
+   * expiry times), sorted soonest-expiring first by the host.
+   */
+  details?: AgentUsageDetail[]
   /** True when the agent is not running yet (transient; must not start the client's 5m throttle). */
   notReady?: boolean
   /**

@@ -42,6 +42,16 @@ function ensureStyle(): void {
 .ntr-acp-usage-empty, .ntr-acp-usage-error { padding: 14px 4px; color: var(--dsw-alias-label-secondary, #6b7280); line-height: 1.5; }
 .ntr-acp-usage-error { color: var(--dsw-alias-state-error-primary, #b91c1c); }
 .ntr-acp-usage-note { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; line-height: 1.5; }
+.ntr-acp-usage-details { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
+.ntr-acp-usage-details-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; border: none; background: none; padding: 2px 0; color: var(--dsw-alias-label-secondary, #6b7280); cursor: pointer; font: inherit; font-size: 11px; }
+.ntr-acp-usage-details-toggle:hover { color: inherit; }
+.ntr-acp-usage-details-caret { margin-left: 6px; }
+.ntr-acp-usage-detail-list { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.ntr-acp-usage-detail-row { padding: 4px 0; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
+.ntr-acp-usage-detail-row:first-child { border-top: none; padding-top: 0; }
+.ntr-acp-usage-detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ntr-acp-usage-detail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ntr-acp-usage-detail-expiry { margin-top: 2px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 11px; }
 .ntr-acp-usage-foot { display: flex; align-items: center; gap: 8px; padding: 7px 10px 8px 12px; border-top: 1px solid var(--dsw-alias-border-l3, #e5e7eb); }
 .ntr-acp-usage-updated { flex: 1; min-width: 0; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; }
 .ntr-acp-usage-refresh { flex: none; font: inherit; font-size: 11px; padding: 3px 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
@@ -143,7 +153,9 @@ function formattedNumberNode(value: number): ReactNode {
   )
 }
 
-export function usageBucketValueNode(bucket: AgentUsageBucket, label: (zh: string, en: string) => string): ReactNode {
+type UsageValue = Pick<AgentUsageBucket, 'disabled' | 'remainingFraction' | 'remainingAmount' | 'usedAmount' | 'limitAmount'>
+
+export function usageBucketValueNode(bucket: UsageValue, label: (zh: string, en: string) => string): ReactNode {
   if (bucket.disabled === true) return label('已禁用', 'Disabled')
   if (bucket.usedAmount !== undefined && bucket.limitAmount !== undefined) {
     const prefix = label('已用 ', '')
@@ -186,7 +198,7 @@ export function usageBucketValueNode(bucket: AgentUsageBucket, label: (zh: strin
   return '—'
 }
 
-export function usageBucketValue(bucket: AgentUsageBucket, label: (zh: string, en: string) => string): string {
+export function usageBucketValue(bucket: UsageValue, label: (zh: string, en: string) => string): string {
   if (bucket.disabled === true) return label('已禁用', 'Disabled')
   if (bucket.usedAmount !== undefined && bucket.limitAmount !== undefined) {
     return label(
@@ -210,6 +222,17 @@ export function usageResetText(resetTime: string | undefined, label: (zh: string
   return label(`重置于 ${new Date(at).toLocaleString()}`, `Resets ${new Date(at).toLocaleString()}`)
 }
 
+/** Expiry wording (`earliest` for an aggregated window that ends at its soonest entry). */
+export function usageExpiryText(expiresAt: string | undefined, label: (zh: string, en: string) => string, earliest = false): string | undefined {
+  if (expiresAt === undefined) return undefined
+  const at = Date.parse(expiresAt)
+  if (!Number.isFinite(at)) return undefined
+  const stamp = new Date(at).toLocaleString()
+  return earliest
+    ? label(`最早到期 ${stamp}`, `Earliest expiry ${stamp}`)
+    : label(`到期 ${stamp}`, `Expires ${stamp}`)
+}
+
 export interface AgyUsageCardProps {
   acp: AcpStore
   agentId: string
@@ -222,8 +245,10 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
   ensureStyle()
   const ui = useUi(acp)
   const cardRef = useRef<HTMLDivElement>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [placement, setPlacement] = useState<{ x: number; y: number }>()
   const result = ui.agentUsage[agentId]
+  const details = result?.details ?? []
   const loading = ui.loadingAgentUsage[agentId] === true
   const needsWebAuth = result?.webAuth === 'doubao'
   const [webAuth, setWebAuth] = useState<DoubaoQuotaAuthStatus>()
@@ -339,11 +364,15 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
       setPlacement(next)
     }
     place()
+    const observed = cardRef.current
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place)
+    if (observed !== null && observer !== undefined) observer.observe(observed)
     window.addEventListener('resize', place)
     window.visualViewport?.addEventListener('resize', place)
     window.visualViewport?.addEventListener('scroll', place)
     document.addEventListener('scroll', place, true)
     return () => {
+      observer?.disconnect()
       window.removeEventListener('resize', place)
       window.visualViewport?.removeEventListener('resize', place)
       window.visualViewport?.removeEventListener('scroll', place)
@@ -467,6 +496,7 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
             {group.description !== undefined && <div className="ntr-acp-usage-group-desc">{usageGroupDesc(group.description, acp.label)}</div>}
             {group.buckets.map(bucket => {
               const reset = usageResetText(bucket.resetTime, acp.label)
+              const expires = usageExpiryText(bucket.expiresAt, acp.label, bucket.window !== 'card')
               const valueText = usageBucketValue(bucket, acp.label)
               return (
                 <div className={`ntr-acp-usage-bucket ${usageBucketTone(bucket)}`} key={bucket.id}>
@@ -480,11 +510,42 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
                     </div>
                   )}
                   {reset !== undefined && <div className="ntr-acp-usage-reset">{reset}</div>}
+                  {expires !== undefined && <div className="ntr-acp-usage-reset">{expires}</div>}
                 </div>
               )
             })}
           </div>
         ))}
+        {details.length > 0 && (
+          <div className="ntr-acp-usage-details">
+            <button
+              type="button"
+              className="ntr-acp-usage-details-toggle"
+              aria-expanded={detailsOpen}
+              onClick={() => { setDetailsOpen(open => !open) }}
+            >
+              <span>{acp.label(`逐笔明细（${String(details.length)} 笔）`, `Entries (${String(details.length)})`)}</span>
+              <span className="ntr-acp-usage-details-caret" aria-hidden>{detailsOpen ? '▾' : '▸'}</span>
+            </button>
+            {detailsOpen && (
+              <div className="ntr-acp-usage-detail-list">
+                {details.map(entry => {
+                  const expiry = usageExpiryText(entry.expiresAt, acp.label)
+                  const valueText = usageBucketValue(entry, acp.label)
+                  return (
+                    <div className="ntr-acp-usage-detail-row" key={entry.id}>
+                      <div className="ntr-acp-usage-detail-head">
+                        <span className="ntr-acp-usage-detail-name">{entry.name}</span>
+                        <span className="ntr-acp-usage-value" title={valueText}>{usageBucketValueNode(entry, acp.label)}</span>
+                      </div>
+                      {expiry !== undefined && <div className="ntr-acp-usage-detail-expiry">{expiry}</div>}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
         {result?.status === 'ok' && result.message !== undefined && result.message !== '' && (
           <div className="ntr-acp-usage-note">{result.message}</div>
         )}

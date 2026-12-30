@@ -78,6 +78,7 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
         groups: outcome.groups,
         ...(outcome.note === undefined ? {} : { message: outcome.note }),
         ...(outcome.detailUrl === undefined ? {} : { detailUrl: outcome.detailUrl }),
+        ...(outcome.details === undefined ? {} : { details: outcome.details }),
       },
       cacheable: true,
     }

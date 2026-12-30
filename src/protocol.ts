@@ -405,6 +405,7 @@ export {
 
 export type {
   AgentUsageBucket,
+  AgentUsageDetail,
   AgentUsageGroup,
   AgentUsagePayload,
   AgentUsageResult,

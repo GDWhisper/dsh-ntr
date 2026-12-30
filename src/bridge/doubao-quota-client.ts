@@ -20,7 +20,7 @@ import {
   normalizeDoubaoQuota,
   type DoubaoWebCookie,
 } from '../impl.ts'
-import type { AgentUsageGroup } from '../protocol.ts'
+import type { AgentUsageDetail, AgentUsageGroup } from '../protocol.ts'
 
 export interface DoubaoQuotaReadResult {
   groups: AgentUsageGroup[]
@@ -28,6 +28,8 @@ export interface DoubaoQuotaReadResult {
   note?: string
   /** Safe https link to the Doubao website quota-detail page, when the server sent one. */
   detailUrl?: string
+  /** Per-grant rows with individual expiry times, when the overview lists them. */
+  details?: AgentUsageDetail[]
   /** Credential-free failure explanation (already user-readable). */
   error?: string
   /** The web session is no longer valid; the user must authorize again. */
@@ -343,6 +345,7 @@ export async function readDoubaoWebQuota(
       groups: snapshot.groups,
       ...(snapshot.note === undefined ? {} : { note: snapshot.note }),
       ...(snapshot.detailUrl === undefined ? {} : { detailUrl: snapshot.detailUrl }),
+      ...(snapshot.details === undefined ? {} : { details: snapshot.details }),
     }
   } catch (error) {
     if (isAbortError(error)) return { error: '额度读取已取消', groups: [] }
