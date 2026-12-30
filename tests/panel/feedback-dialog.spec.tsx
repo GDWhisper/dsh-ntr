@@ -137,6 +137,26 @@ describe('settings footer and feedback dialog', () => {
     expect(url.searchParams.get('title')).toBe('[Bug] 崩溃了')
   })
 
+  it('swallows pasted images and points at the GitHub page for uploads', async () => {
+    await mountPanel()
+    await openFeedback()
+    expect(byRole('textbox', '补充信息（可选）')).toBeDefined()
+    const steps = byRole('textbox', '复现步骤')
+    const paste = (items: Array<{ kind: string; type: string }>): Event => {
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', { value: { items } })
+      fireEvent(steps, event)
+      return event
+    }
+    let event!: Event
+    await act(async () => { event = paste([{ kind: 'file', type: 'image/png' }]) })
+    expect(event.defaultPrevented).toBe(true)
+    expect(screen.getByRole('status').textContent).toContain('这里不能粘贴图片')
+
+    await act(async () => { event = paste([{ kind: 'string', type: 'text/plain' }]) })
+    expect(event.defaultPrevented).toBe(false)
+  })
+
   it('closes on Escape, Cancel, the close button, and the mask; composing Escape is ignored', async () => {
     await mountPanel()
     const trigger = byRole<HTMLButtonElement>('button', '问题反馈')

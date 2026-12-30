@@ -14,7 +14,7 @@
  * lost.
  */
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { ClipboardEvent as ReactClipboardEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { AcpStore } from '../store.ts'
 import { pluginRepoUrl } from '../../protocol.ts'
@@ -112,7 +112,15 @@ export function FeedbackDialog(props: {
   const [alternatives, setAlternatives] = useState('')
   const [missing, setMissing] = useState<string[]>([])
   const [openedUrl, setOpenedUrl] = useState<string | undefined>(undefined)
+  const [pasteHint, setPasteHint] = useState(false)
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  const titleRef = useRef<HTMLInputElement | null>(null)
+
+  // Focus the title without letting the browser scroll the scrollable body:
+  // `autoFocus` scrolled the 反馈类型 label out of view when the dialog opened.
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true })
+  }, [])
 
   // Capture phase, and stop the event: an Escape that closes this popup must
   // not close the settings dialog behind it (the host settings shell stays put).
@@ -164,6 +172,25 @@ export function FeedbackDialog(props: {
   }
 
   const invalid = (key: string): boolean => missing.includes(key)
+
+  // A textarea cannot hold an image; prefilled issue URLs cannot carry one
+  // either. Swallow the paste and point at the GitHub page, where the same
+  // textarea uploads pasted/dropped screenshots.
+  const onPaste = (event: ReactClipboardEvent<HTMLFormElement>): void => {
+    const items = event.clipboardData?.items
+    if (items === undefined) return
+    let hasImage = false
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index]
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        hasImage = true
+        break
+      }
+    }
+    if (!hasImage) return
+    event.preventDefault()
+    setPasteHint(true)
+  }
 
   const fields = ((): RequiredField[] => {
     const common: RequiredField[] = [
@@ -259,13 +286,13 @@ export function FeedbackDialog(props: {
             ✕
           </button>
         </div>
-        <p className="dwa-hint">
+        <p className="dwa-hint dwa-feedback-lead">
           {label(
             '填写后会打开 GitHub 上对应的 issue 模板（已预填），勾选确认项并提交即可。',
             'Submitting opens the matching GitHub issue template with these fields prefilled; tick the confirmations and submit there.',
           )}
         </p>
-        <form className="dwa-feedback-form" noValidate onSubmit={submit}>
+        <form className="dwa-feedback-form" noValidate onSubmit={submit} onPaste={onPaste}>
           <div className="dwa-feedback-body">
             <div className="dwa-field">
               <span className="dwa-field-label">{label('反馈类型', 'Feedback type')}</span>
@@ -291,13 +318,13 @@ export function FeedbackDialog(props: {
             <label className="dwa-field">
               <span className="dwa-field-label">{label('标题', 'Title')}</span>
               <input
+                ref={titleRef}
                 className="dwa-input"
                 type="text"
                 value={title}
                 required
                 aria-invalid={invalid('title') || undefined}
                 onChange={inputValue(setTitle)}
-                autoFocus
               />
             </label>
             <label className="dwa-field">
@@ -375,10 +402,11 @@ export function FeedbackDialog(props: {
                   />
                 </label>
                 <label className="dwa-field">
-                  <span className="dwa-field-label">{label('截图或补充信息（可选）', 'Screenshots or additional context (optional)')}</span>
+                  <span className="dwa-field-label">{label('补充信息（可选）', 'Additional context (optional)')}</span>
                   <textarea
                     className="dwa-input dwa-feedback-textarea"
                     value={extra}
+                    placeholder={label('文字补充；截图请在打开的 GitHub 页面粘贴或拖拽上传', 'Text notes; paste or drag screenshots on the GitHub page')}
                     onChange={inputValue(setExtra)}
                   />
                 </label>
@@ -419,20 +447,30 @@ export function FeedbackDialog(props: {
               </>
             )}
           </div>
-          {missing.length > 0 && (
-            <div className="dwa-error" role="alert">
-              {label(`请先填写：${missingNames.join('、')}`, `Please fill in: ${missingNames.join(', ')}`)}
+          <div className="dwa-feedback-foot">
+            {pasteHint && (
+              <div className="dwa-hint" role="status">
+                {label(
+                  '这里不能粘贴图片：提交后请在 GitHub 的 issue 页面里直接粘贴或拖拽上传截图。',
+                  'Images cannot be pasted here: paste or drag screenshots on the GitHub issue page after submitting.',
+                )}
+              </div>
+            )}
+            {missing.length > 0 && (
+              <div className="dwa-error" role="alert">
+                {label(`请先填写：${missingNames.join('、')}`, `Please fill in: ${missingNames.join(', ')}`)}
+              </div>
+            )}
+            {openedUrl !== undefined && (
+              <div className="dwa-feedback-opened" role="status">
+                <span>{label('新标签页没有打开？', 'The new tab did not open?')}</span>
+                <a href={openedUrl} target="_blank" rel="noreferrer noopener">{label('点此前往 GitHub', 'Open GitHub')}</a>
+              </div>
+            )}
+            <div className="dwa-form-actions">
+              <button type="button" className="dwa-btn" onClick={onClose}>{label('取消', 'Cancel')}</button>
+              <button type="submit" className="dwa-btn dwa-btn-primary">{label('提交到 GitHub', 'Submit to GitHub')}</button>
             </div>
-          )}
-          {openedUrl !== undefined && (
-            <div className="dwa-feedback-opened" role="status">
-              <span>{label('新标签页没有打开？', 'The new tab did not open?')}</span>
-              <a href={openedUrl} target="_blank" rel="noreferrer noopener">{label('点此前往 GitHub', 'Open GitHub')}</a>
-            </div>
-          )}
-          <div className="dwa-form-actions">
-            <button type="button" className="dwa-btn" onClick={onClose}>{label('取消', 'Cancel')}</button>
-            <button type="submit" className="dwa-btn dwa-btn-primary">{label('提交到 GitHub', 'Submit to GitHub')}</button>
           </div>
         </form>
       </div>

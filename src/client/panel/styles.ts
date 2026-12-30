@@ -130,22 +130,34 @@ const STYLE = `
    from .dwa-root. */
 .dwa-feedback-layer { position: fixed; inset: 0; z-index: 1100; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 .dwa-feedback-mask { position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.4)); }
-.dwa-feedback-dialog { position: relative; display: flex; flex-direction: column; gap: 12px; width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: hidden; box-sizing: border-box; padding: 18px 22px 22px; border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #111827); box-shadow: var(--dsw-elevation-prominent, 0 24px 60px rgba(0, 0, 0, 0.25)); font-size: var(--ntr-font); line-height: 1.5; }
-.dwa-feedback-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.dwa-feedback-dialog { position: relative; display: flex; flex-direction: column; width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: hidden; box-sizing: border-box; border-radius: var(--ntr-radius); background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #111827); box-shadow: var(--dsw-elevation-prominent, 0 24px 60px rgba(0, 0, 0, 0.25)); font-size: var(--ntr-font); line-height: 1.5; }
+.dwa-feedback-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 18px 22px 0; }
 .dwa-feedback-title { margin: 0; font-size: 16px; font-weight: 600; }
 .dwa-feedback-close.dwa-btn { min-height: 30px; width: 30px; padding: 0; }
-.dwa-feedback-dialog > .dwa-hint { margin: 0; flex: none; }
-.dwa-feedback-form { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; }
-.dwa-feedback-body { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; overflow: auto; padding-right: 2px; }
-.dwa-feedback-form .dwa-form-row { margin-bottom: 0; }
-.dwa-feedback-form > .dwa-form-actions { flex: none; margin-top: 0; }
+.dwa-feedback-lead { margin: 8px 0 0; padding: 0 22px; flex: none; }
+.dwa-feedback-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+/* The scroll container spans the dialog edge to edge: the scrollbar rides the
+   dialog's right rim while symmetric gutters + padding keep the fields on the
+   same center line as the header and the footer. */
+.dwa-feedback-body { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 14px 22px 12px; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2, #d1d5db) transparent; }
+.dwa-feedback-body::-webkit-scrollbar { width: 10px; }
+.dwa-feedback-body::-webkit-scrollbar-track { background: transparent; }
+.dwa-feedback-body::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l2, #d1d5db); border: 3px solid transparent; border-radius: 999px; background-clip: padding-box; }
+.dwa-feedback-body::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l1, #9ca3af); border: 3px solid transparent; background-clip: padding-box; }
+.dwa-feedback-body .dwa-form-row { margin-bottom: 0; }
+.dwa-feedback-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 22px 22px; }
+.dwa-feedback-foot .dwa-form-actions { margin-top: 0; }
 .dwa-feedback-textarea { min-height: 76px; resize: vertical; }
 .dwa-feedback-opened { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--ntr-font-xs); color: var(--ntr-muted); }
 .dwa-feedback-opened a { color: var(--ntr-accent); }
 @media (max-width: 520px) {
   .dwa-feedback-layer { padding: 8px; }
-  .dwa-feedback-dialog { max-height: calc(100vh - 16px); padding: 14px 16px 18px; }
-  .dwa-feedback-form .dwa-form-row { flex-direction: column; }
+  .dwa-feedback-dialog { max-height: calc(100vh - 16px); }
+  .dwa-feedback-head { padding: 14px 16px 0; }
+  .dwa-feedback-lead { padding: 0 16px; }
+  .dwa-feedback-body { padding: 12px 16px 10px; }
+  .dwa-feedback-foot { padding: 10px 16px 18px; }
+  .dwa-feedback-body .dwa-form-row { flex-direction: column; }
 }
 .dwa-back { margin-bottom: 16px; }
 .dwa-root button:focus-visible, .dwa-root input:focus-visible, .dwa-root select:focus-visible, .dwa-root textarea:focus-visible, .dwa-root summary:focus-visible,
