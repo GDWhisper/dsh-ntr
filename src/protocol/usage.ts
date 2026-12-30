@@ -37,6 +37,13 @@ export interface AgentUsageGroup {
 export type AgentUsageStatus = 'ok' | 'unsupported' | 'error'
 
 /**
+ * A quota source that needs a separate web-session authorization before it can
+ * read anything (Doubao exposes no ACP/CLI quota API; its plan quota is read
+ * from the Doubao website with the user's web cookie).
+ */
+export type AgentUsageWebAuth = 'doubao'
+
+/**
  * One `agent/usage` answer. Failures are values rather than transport errors so
  * the card can explain them in place and keep the last good snapshot visible.
  */
@@ -50,6 +57,35 @@ export interface AgentUsageResult {
   message?: string
   /** True when the agent is not running yet (transient; must not start the client's 5m throttle). */
   notReady?: boolean
+  /**
+   * Set when the card must offer the web authorization gesture (missing or
+   * expired web cookie). The card renders the explanation and buttons itself;
+   * `status` distinguishes "never authorized" (`unsupported`) from "expired"
+   * (`error`).
+   */
+  webAuth?: AgentUsageWebAuth
+}
+
+/** Lifecycle of the Doubao web-quota authorization flow. */
+export type DoubaoQuotaAuthState = 'idle' | 'pending' | 'verified' | 'failed' | 'browser-missing'
+
+/** One answer of the Doubao web-quota authorization surface. */
+export interface DoubaoQuotaAuthStatus {
+  state: DoubaoQuotaAuthState
+  /** Credential-free reason for `failed` / `browser-missing`. */
+  message?: string
+}
+
+/**
+ * The four `/acp` gestures behind the Doubao web-quota card. `status` is a
+ * synchronous read of the host-side flow; `start` opens the throwaway browser
+ * profile, `cancel` closes it, `paste` verifies a hand-copied cookie.
+ */
+export interface DoubaoQuotaAuthSurface {
+  start(): Promise<DoubaoQuotaAuthStatus>
+  status(): DoubaoQuotaAuthStatus
+  cancel(): DoubaoQuotaAuthStatus
+  paste(cookie: string): Promise<DoubaoQuotaAuthStatus>
 }
 
 export interface AgentUsagePayload {

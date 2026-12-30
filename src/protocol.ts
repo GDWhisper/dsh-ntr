@@ -409,6 +409,10 @@ export type {
   AgentUsagePayload,
   AgentUsageResult,
   AgentUsageStatus,
+  AgentUsageWebAuth,
+  DoubaoQuotaAuthState,
+  DoubaoQuotaAuthStatus,
+  DoubaoQuotaAuthSurface,
 } from './protocol/usage.ts'
 
 export type {

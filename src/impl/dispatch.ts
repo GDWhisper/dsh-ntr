@@ -13,7 +13,7 @@
 import type {
   AcpAdvisorRpcFace,
   AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
-  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
+  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, DoubaoQuotaAuthSurface, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
   SessionTitlePrefixMode, SessionTitlePrefixSetPayload, ChatForkAdoptResult, ForkHandoffReason,
@@ -236,6 +236,8 @@ export interface AcpManager extends SessionAdminRpcSurface {
   agentCatalog(agentId: string): AgentCatalogResult
   /** Official agy account-quota read; `refresh` bypasses the short host cache. */
   agentUsage?(agentId: string, refresh?: boolean): Promise<AgentUsageResult>
+  /** Doubao web-quota authorization gestures (`doubao/quota-auth-*`); absent on an older host half. */
+  doubaoQuotaAuth?: DoubaoQuotaAuthSurface
   /**
    * The last catalog observed for one agent, or `undefined` when it has never
    * published one. Memory-only (hydrated from disk at boot), never spawns.
@@ -1268,6 +1270,17 @@ export async function dispatchRpc(
           throw new AcpError('bad_payload', 'acp: refresh must be a boolean')
         }
         return ok(await manager.agentUsage(agentId, body.refresh === true))
+      }
+      case 'doubao/quota-auth-start':
+      case 'doubao/quota-auth-status':
+      case 'doubao/quota-auth-cancel':
+      case 'doubao/quota-auth-paste': {
+        const surface = manager.doubaoQuotaAuth
+        if (surface === undefined) return fail('unsupported', 'acp: doubao/quota-auth is not available')
+        if (endpoint === 'doubao/quota-auth-start') return ok(await surface.start())
+        if (endpoint === 'doubao/quota-auth-status') return ok(surface.status())
+        if (endpoint === 'doubao/quota-auth-cancel') return ok(surface.cancel())
+        return ok(await surface.paste(str(body, 'cookie', 8192)))
       }
       default:
         return fail('unknown_endpoint', `acp: unknown endpoint ${endpoint}`)

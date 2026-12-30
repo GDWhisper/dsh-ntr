@@ -15,7 +15,7 @@ import { join } from 'node:path'
 
 import { agyUsageArgs, childEnv, parseAcpV2QuotaPools, parseAgyUsageOutput } from '../impl.ts'
 import type { AcpAgentDef, AgentUsageResult } from '../protocol.ts'
-import { isAntigravityCommand } from '../protocol.ts'
+import { isAntigravityCommand, isDoubaoCommand } from '../protocol.ts'
 import { isAcpV2Agent } from './acp-v2-identity.ts'
 import { findExecutable, killProcessTree, trackAgentChild, windowsShimLaunch } from './process.ts'
 import { pluginStateDir } from './state-paths.ts'
@@ -32,6 +32,11 @@ export interface AgyUsageHost {
   acpV2Quota?: (agentId: string) => Promise<{ status: 'ok'; raw: unknown } | { status: 'not-ready' } | { status: 'unsupported' }>
   /** Broadcast a pushed quota snapshot (`quota/status_update`) to connected browsers. */
   onUsageUpdate?: (result: AgentUsageResult) => void
+  /**
+   * Doubao web-session quota (no CLI/ACP quota API; separate web credential).
+   * Absent in hosts/tests without the web quota service.
+   */
+  doubaoQuota?: { read(agentId: string): Promise<{ result: AgentUsageResult; cacheable: boolean }> }
 }
 
 export interface AgyUsageProcessResult {
@@ -179,13 +184,14 @@ export class AgyUsageService {
     if (def === undefined) return errorResult(agentId, '智能体不存在或已被删除。')
     const agy = isAntigravityCommand(def)
     const v2 = !agy && isAcpV2Agent(def)
-    if (!agy && !v2) return unsupportedResult(agentId, '该智能体不提供账号用量查询。')
+    const doubao = !agy && !v2 && isDoubaoCommand(def)
+    if (!agy && !v2 && !doubao) return unsupportedResult(agentId, '该智能体不提供账号用量查询。')
     const cached = this.cache.get(agentId)
     if (!refresh && cached !== undefined && Date.now() - cached.at < AGY_USAGE_CACHE_MS) return cached.result
     const running = this.inflight.get(agentId)
-    if (running !== undefined) return running
+    if (running !== undefined) return refresh ? running.then(() => this.get(agentId, true)) : running
     const startRev = this.pushRevision.get(agentId) ?? 0
-    const task = (agy ? this.read(def) : this.readAcpV2(def))
+    const task = (agy ? this.read(def) : v2 ? this.readAcpV2(def) : this.readDoubao(def))
       .then(({ result, cacheable }) => {
         if ((this.pushRevision.get(agentId) ?? 0) !== startRev) {
           return this.cache.get(agentId)?.result ?? this.lastGood.get(agentId) ?? result
@@ -201,6 +207,12 @@ export class AgyUsageService {
       .finally(() => { this.inflight.delete(agentId) })
     this.inflight.set(agentId, task)
     return task
+  }
+
+  private async readDoubao(def: AcpAgentDef): Promise<{ result: AgentUsageResult; cacheable: boolean }> {
+    const quota = this.host.doubaoQuota
+    if (quota === undefined) return { result: unsupportedResult(def.id, '当前宿主不支持豆包额度查询。'), cacheable: true }
+    return quota.read(def.id)
   }
 
   private async readAcpV2(def: AcpAgentDef): Promise<{ result: AgentUsageResult; cacheable: boolean }> {

@@ -397,6 +397,23 @@ export { TurnCreditsAccumulator } from './impl/turn-credits.ts'
 
 export { agyUsageArgs, parseAgyUsageOutput } from './impl/agy-usage.ts'
 
+// ---- Doubao web-session account usage (pure half) ----
+
+export {
+  DOUBAO_BROWSER_COMMANDS,
+  DOUBAO_QUOTA_BASE,
+  DOUBAO_QUOTA_USER_AGENT,
+  DOUBAO_WEB_DESKTOP_PARAMS,
+  DOUBAO_WEB_LOGIN_URL,
+  doubaoBrowserCandidates,
+  doubaoCookieHeader,
+  doubaoCookiesFromHeader,
+  hasDoubaoLoginCookie,
+  isDoubaoDomain,
+  normalizeDoubaoQuota,
+} from './impl/doubao-quota.ts'
+export type { DoubaoWebCookie } from './impl/doubao-quota.ts'
+
 // ---- Native session local fallbacks (pure half) ----
 
 export {

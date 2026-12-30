@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { dispatchRpc } from '../../src/impl.ts'
-import type { AgentUsageResult } from '../../src/protocol.ts'
+import type { AgentUsageResult, DoubaoQuotaAuthStatus } from '../../src/protocol.ts'
 import { fakeManager } from './harness.ts'
 
 const result: AgentUsageResult = {
@@ -40,5 +40,42 @@ describe('agent/usage dispatch', () => {
   it('reports unsupported on an older host half', async () => {
     await expect(dispatchRpc(fakeManager(), 'agent/usage', { agentId: 'agy' }))
       .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+  })
+})
+
+describe('doubao/quota-auth dispatch', () => {
+  function withAuth() {
+    const calls: unknown[][] = []
+    const surface = {
+      start: async (): Promise<DoubaoQuotaAuthStatus> => { calls.push(['start']); return { state: 'pending' } },
+      status: (): DoubaoQuotaAuthStatus => { calls.push(['status']); return { state: 'idle' } },
+      cancel: (): DoubaoQuotaAuthStatus => { calls.push(['cancel']); return { state: 'idle' } },
+      paste: async (cookie: string): Promise<DoubaoQuotaAuthStatus> => {
+        calls.push(['paste', cookie])
+        return { state: cookie.includes('sessionid') ? 'verified' : 'failed' }
+      },
+    }
+    return { manager: { ...fakeManager(), doubaoQuotaAuth: surface }, calls }
+  }
+
+  it('routes start, status, cancel and paste', async () => {
+    const { manager, calls } = withAuth()
+    await expect(dispatchRpc(manager, 'doubao/quota-auth-start', {})).resolves.toEqual({ ok: true, value: { state: 'pending' } })
+    await expect(dispatchRpc(manager, 'doubao/quota-auth-status', {})).resolves.toEqual({ ok: true, value: { state: 'idle' } })
+    await expect(dispatchRpc(manager, 'doubao/quota-auth-cancel', {})).resolves.toEqual({ ok: true, value: { state: 'idle' } })
+    await expect(dispatchRpc(manager, 'doubao/quota-auth-paste', { cookie: 'sessionid=s' })).resolves.toEqual({ ok: true, value: { state: 'verified' } })
+    expect(calls).toEqual([['start'], ['status'], ['cancel'], ['paste', 'sessionid=s']])
+  })
+
+  it('validates the pasted cookie payload before calling the surface', async () => {
+    const { manager, calls } = withAuth()
+    await expect(dispatchRpc(manager, 'doubao/quota-auth-paste', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'doubao/quota-auth-paste', { cookie: 42 })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    expect(calls).toEqual([])
+  })
+
+  it('reports unsupported on an older host half', async () => {
+    await expect(dispatchRpc(fakeManager(), 'doubao/quota-auth-start', {})).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    await expect(dispatchRpc(fakeManager(), 'doubao/quota-auth-status', {})).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
   })
 })

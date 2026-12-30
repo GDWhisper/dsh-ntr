@@ -2,7 +2,7 @@
 
 import type { AcpChatInjected } from './acp-ui.tsx'
 import type { AgentView } from '../protocol.ts'
-import { findAgentIconError, isAntigravityCommand } from '../protocol.ts'
+import { findAgentIconError, isAntigravityCommand, isDoubaoCommand } from '../protocol.ts'
 import { resolveAgentBrand } from './agent-icon.tsx'
 
 /**
@@ -25,7 +25,7 @@ export function agentTagVisible(
 }
 
 export function agentTagUsageAvailable(agent: Pick<AgentView, 'command' | 'args' | 'usageAvailable'> | undefined): boolean {
-  return agent !== undefined && (agent.usageAvailable === true || isAntigravityCommand(agent))
+  return agent !== undefined && (agent.usageAvailable === true || isAntigravityCommand(agent) || isDoubaoCommand(agent))
 }
 
 /**

@@ -48,6 +48,7 @@ import { PersistenceService } from './persistence-service.ts'
 import { AutoDefaultService } from './auto-default-service.ts'
 import { SkillsService } from './skills-service.ts'
 import { AgyUsageService } from './agy-usage-service.ts'
+import { DoubaoQuotaService } from './doubao-quota-service.ts'
 import { registerAcpV2QuotaListener } from './acp-v2-quota-hub.ts'
 import { SessionBootService } from './session-boot-service.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
@@ -90,6 +91,8 @@ export interface ManagerWiringInput {
 
 export interface ManagerServices {
   usage: AgyUsageService
+  /** Doubao web-session quota: credential file + browser authorization flow. */
+  doubaoQuota: DoubaoQuotaService
   catalog: ModelCatalogService
   registry: SessionRegistryService
   diagnostics: DiagnosticsFacade
@@ -149,6 +152,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
   let autoDefault!: AutoDefaultService
   let boot!: SessionBootService
 
+  const doubaoQuota = new DoubaoQuotaService()
   const usage = new AgyUsageService({
     defOf: agentId => defsMap.get(agentId),
     acpV2Quota: async agentId => {
@@ -174,6 +178,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     onUsageUpdate: result => {
       hub.broadcast({ type: 'agent/usage', usage: result })
     },
+    doubaoQuota,
   })
   registerAcpV2QuotaListener(hub, (agentId, params) => { usage.notePush(agentId, params) })
   // Move any state left loose in the host's `~/.dsh` root into this plugin's
@@ -614,6 +619,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
 
   return {
     usage,
+    doubaoQuota,
     catalog,
     registry,
     diagnostics,

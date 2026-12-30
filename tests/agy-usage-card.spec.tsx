@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AgyUsageCard,
@@ -11,7 +11,7 @@ import {
   usageGroupName,
 } from '../src/client/agy-usage-card.tsx'
 import type { AcpStore } from '../src/client/store.ts'
-import type { AgentUsageResult } from '../src/protocol.ts'
+import type { AgentUsageResult, DoubaoQuotaAuthStatus } from '../src/protocol.ts'
 
 afterEach(cleanup)
 
@@ -196,5 +196,136 @@ describe('AgyUsageCard', () => {
     expect(usageBucketName('12.5 credits', label)).toBe('12.5 积分')
     expect(usageBucketName('Bonus credits', label)).toBe('Bonus credits')
     expect(usageBucketName('quota', label)).toBe('额度')
+  })
+})
+
+describe('AgyUsageCard doubao web authorization', () => {
+  const webAuthResult: AgentUsageResult = {
+    agentId: 'doubao',
+    status: 'unsupported',
+    groups: [],
+    webAuth: 'doubao',
+  }
+
+  function doubaoStore(options: {
+    result?: AgentUsageResult
+    start?: () => Promise<DoubaoQuotaAuthStatus>
+    status?: () => Promise<DoubaoQuotaAuthStatus>
+    cancel?: () => Promise<DoubaoQuotaAuthStatus>
+    paste?: (cookie: string) => Promise<DoubaoQuotaAuthStatus>
+  } = {}) {
+    const loadAgentUsage = vi.fn(async () => {})
+    const snapshot = {
+      agentUsage: { doubao: options.result ?? webAuthResult },
+      loadingAgentUsage: {},
+    }
+    const store = {
+      subscribe: () => () => {},
+      getSnapshot: () => snapshot,
+      loadAgentUsage,
+      label,
+      doubaoQuota: {
+        start: options.start ?? vi.fn(async () => ({ state: 'idle' as const })),
+        status: options.status ?? vi.fn(async () => ({ state: 'idle' as const })),
+        cancel: options.cancel ?? vi.fn(async () => ({ state: 'idle' as const })),
+        paste: options.paste ?? vi.fn(async () => ({ state: 'idle' as const })),
+      },
+    } as unknown as AcpStore
+    return { store, loadAgentUsage }
+  }
+
+  function mountDoubao(store: AcpStore) {
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    render(<AgyUsageCard acp={store} agentId="doubao" agentTitle="豆包 CLI（ACP）" anchor={anchor} onClose={vi.fn()} />)
+  }
+
+  it('explains the missing official quota API and offers web authorization', async () => {
+    const { store } = doubaoStore()
+    mountDoubao(store)
+    await vi.waitFor(() => { expect(screen.getByText('豆包官方未提供额度接口，可通过网页授权查询。')).toBeTruthy() })
+    expect(screen.getByRole('button', { name: '网页授权' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '粘贴 Cookie' })).toBeTruthy()
+    expect(screen.queryByText(/不支持用量查询/)).toBeNull()
+  })
+
+  it('asks to re-authorize when the saved web session expired', async () => {
+    const expired: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'error',
+      groups: [],
+      webAuth: 'doubao',
+      message: '豆包网页登录已失效，请重新授权。',
+    }
+    const { store } = doubaoStore({ result: expired })
+    mountDoubao(store)
+    await vi.waitFor(() => { expect(screen.getByText('豆包网页授权已失效，请重新授权。')).toBeTruthy() })
+    expect(screen.getByRole('button', { name: '网页授权' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not strand an expired cookie behind a stale verified marker', async () => {
+    const expired: AgentUsageResult = {
+      agentId: 'doubao',
+      status: 'error',
+      groups: [],
+      webAuth: 'doubao',
+      message: '豆包网页登录已失效，请重新授权。',
+    }
+    const status = vi.fn(async (): Promise<DoubaoQuotaAuthStatus> => ({ state: 'verified' }))
+    const { store, loadAgentUsage } = doubaoStore({ result: expired, status })
+    mountDoubao(store)
+    await vi.waitFor(() => { expect(screen.getByRole('button', { name: '网页授权' })).toBeTruthy() })
+    expect(loadAgentUsage).toHaveBeenCalledWith('doubao', true)
+  })
+
+  it('starts the browser flow, polls until verified and refreshes quota', async () => {
+    vi.useFakeTimers()
+    try {
+      const start = vi.fn(async () => ({ state: 'pending' as const }))
+      let statusCalls = 0
+      const status = vi.fn(async (): Promise<DoubaoQuotaAuthStatus> => {
+        statusCalls += 1
+        if (statusCalls === 1) return { state: 'idle' }
+        if (statusCalls === 2) return { state: 'pending' }
+        return { state: 'verified' }
+      })
+      const { store, loadAgentUsage } = doubaoStore({ start, status })
+      mountDoubao(store)
+      await act(async () => { await Promise.resolve() })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '网页授权' })); await Promise.resolve() })
+      expect(start).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('请在浏览器窗口中完成豆包登录，完成后会自动读取额度。')).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(status).toHaveBeenCalledTimes(3)
+      expect(loadAgentUsage).toHaveBeenLastCalledWith('doubao', true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('verifies a pasted cookie, surfaces failures and refreshes on success', async () => {
+    const paste = vi.fn(async (cookie: string): Promise<DoubaoQuotaAuthStatus> => cookie.includes('sessionid')
+      ? { state: 'verified' }
+      : { state: 'failed', message: 'Cookie 里没有 sessionid，请复制完整的豆包网页 Cookie。' })
+    const { store, loadAgentUsage } = doubaoStore({ paste })
+    mountDoubao(store)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '粘贴 Cookie' })); await Promise.resolve() })
+    const input = screen.getByLabelText('豆包网页 Cookie')
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'nope=1' } })
+      fireEvent.click(screen.getByRole('button', { name: '验证并保存' }))
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('alert').textContent).toContain('sessionid')
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'sessionid=s' } })
+      fireEvent.click(screen.getByRole('button', { name: '验证并保存' }))
+      await Promise.resolve()
+    })
+    expect(paste).toHaveBeenLastCalledWith('sessionid=s')
+    expect(loadAgentUsage).toHaveBeenLastCalledWith('doubao', true)
   })
 })

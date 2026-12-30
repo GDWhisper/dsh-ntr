@@ -34,7 +34,7 @@ import { prepareRootInteropMcp, type InteropMcpLiveTarget } from './mcp.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { isAcpV2Agent, isDeclaredAcpV2Agent } from './acp-v2-identity.ts'
 import { emitAcpV2Quota } from './acp-v2-quota-hub.ts'
-import { isAntigravityCommand } from '../protocol.ts'
+import { isAntigravityCommand, isDoubaoCommand } from '../protocol.ts'
 import { buildAcpV2App } from './acp-v2-client.ts'
 
 export type AcpSessionModes = {
@@ -134,7 +134,7 @@ export function buildAgentView(
   idleTimeoutMs: number,
 ): AgentView {
   const hasV2Quota = isAcpV2Agent(def) && (initResult?.agentCapabilities as Record<string, unknown> | undefined)?.quota !== undefined
-  const usageAvailable = isAntigravityCommand(def) || (initResult === undefined ? isDeclaredAcpV2Agent(def) : hasV2Quota)
+  const usageAvailable = isAntigravityCommand(def) || isDoubaoCommand(def) || (initResult === undefined ? isDeclaredAcpV2Agent(def) : hasV2Quota)
   return {
     id: def.id,
     title: def.title ?? def.id,

@@ -1,7 +1,7 @@
 /** Browser half of the official agy account-usage read. */
 
 import type { AgentUsageResult } from '../../protocol.ts'
-import { isAntigravityCommand } from '../../protocol.ts'
+import { isAntigravityCommand, isDoubaoCommand } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
 /**
@@ -43,7 +43,7 @@ export function usagePollAgents(state: Pick<UiState, 'agents' | 'sessions'>): st
     if (session.closed || session.released === true) continue
     if (agents.has(session.agentId)) continue
     const agent = state.agents.find(candidate => candidate.id === session.agentId)
-    if (agent === undefined || (agent.usageAvailable !== true && !isAntigravityCommand(agent))) continue
+    if (agent === undefined || (agent.usageAvailable !== true && !isAntigravityCommand(agent) && !isDoubaoCommand(agent))) continue
     agents.add(session.agentId)
   }
   return [...agents].sort()
@@ -68,6 +68,10 @@ export class UsageService {
   private readonly dropped = new Map<string, number>()
   /** Bumped on each accepted push so an in-flight pull cannot overwrite fresher data. */
   private readonly pushRev = new Map<string, number>()
+  /** Refresh gestures that arrived while a read was in flight; re-run once it settles. */
+  private readonly refreshQueued = new Set<string>()
+  /** Reads that are themselves a refresh (a duplicate refresh gesture coalesces into them). */
+  private readonly inflightRefresh = new Set<string>()
   /** One passive-read timer per warm agent; any read (tick or gesture) re-arms it. */
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The derived live set this service last acted on, so frame floods stay free. */
@@ -86,10 +90,20 @@ export class UsageService {
    * of racing it.
    */
   async loadAgentUsage(agentId: string, refresh = false): Promise<void> {
-    if (this.disposed || this.reads.has(agentId)) return
+    if (this.disposed) return
+    if (this.reads.has(agentId)) {
+      // A gesture that must bypass the throttle cannot be dropped behind an
+      // in-flight read (e.g. authorizing while the mount read is still running):
+      // remember it and re-run once that read settles. Two refreshes still
+      // coalesce — the in-flight one already is the refresh they asked for.
+      if (refresh && !this.inflightRefresh.has(agentId)) this.refreshQueued.add(agentId)
+      return
+    }
     if (!refresh && !this.stale(agentId)) return
     const token = (this.readSeq += 1)
     this.reads.set(agentId, token)
+    if (refresh) this.inflightRefresh.add(agentId)
+    else this.inflightRefresh.delete(agentId)
     const generation = this.dropped.get(agentId) ?? 0
     const startPush = this.pushRev.get(agentId) ?? 0
     let notReady = false
@@ -123,7 +137,11 @@ export class UsageService {
     } finally {
       // Only the read that still owns the slot may free it: a release mid-read
       // hands the agent back to a new conversation, whose read owns a new token.
-      if (this.reads.get(agentId) === token) this.reads.delete(agentId)
+      const owner = this.reads.get(agentId) === token
+      if (owner) {
+        this.reads.delete(agentId)
+        this.inflightRefresh.delete(agentId)
+      }
       if (!this.superseded(agentId, generation)) {
         // A transient `not-ready` answer must not start the 5m throttle or the
         // first live session will stay stuck until the user manually refreshes.
@@ -132,6 +150,10 @@ export class UsageService {
         }
         this.host.mutate({ loadingAgentUsage: { ...this.host.state().loadingAgentUsage, [agentId]: false } })
         if (this.warmed.has(agentId)) this.arm(agentId)
+      }
+      const queued = owner ? this.refreshQueued.delete(agentId) : false
+      if (queued && !this.disposed && !this.superseded(agentId, generation)) {
+        void this.loadAgentUsage(agentId, true)
       }
     }
   }
@@ -184,6 +206,8 @@ export class UsageService {
     this.disposed = true
     for (const agentId of [...this.timers.keys()]) this.dropTimer(agentId)
     this.warmed.clear()
+    this.refreshQueued.clear()
+    this.inflightRefresh.clear()
     this.liveKey = ''
   }
 
@@ -191,6 +215,8 @@ export class UsageService {
   private forget(agentId: string): void {
     this.dropTimer(agentId)
     this.attemptedAt.delete(agentId)
+    this.refreshQueued.delete(agentId)
+    this.inflightRefresh.delete(agentId)
     this.dropped.set(agentId, (this.dropped.get(agentId) ?? 0) + 1)
     // A conversation that comes back (resume, or a new one) must be able to read
     // at once instead of waiting out the read its predecessor left in flight.

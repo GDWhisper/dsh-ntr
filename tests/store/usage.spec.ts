@@ -234,6 +234,29 @@ describe('UsageService cadence', () => {
 })
 
 describe('AcpStore agy usage', () => {
+  it('re-runs a refresh gesture that arrives while a read is in flight', async () => {
+    vi.useFakeTimers()
+    const resolvers: Array<(value: AgentUsageResult) => void> = []
+    const { host, calls, state } = makeUsageHost(() => new Promise(resolve => { resolvers.push(resolve) }))
+    const service = new UsageService(host)
+    const first = service.loadAgentUsage('agy')
+    await flush()
+    expect(calls).toHaveLength(1)
+    const refresh = service.loadAgentUsage('agy', true)
+    await refresh
+    await flush()
+    expect(calls).toHaveLength(1)
+    resolvers[0]?.(usageResult('agy'))
+    await first
+    await flush()
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.refresh).toBe(true)
+    resolvers[1]?.(usageResult('agy'))
+    await flush()
+    expect(state.loadingAgentUsage.agy).toBe(false)
+    service.dispose()
+  })
+
   it('loads, dedupes and explicitly refreshes the account snapshot', async () => {
     const payloads: unknown[] = []
     let release: (() => void) | undefined
@@ -305,6 +328,9 @@ describe('AcpStore agy usage', () => {
     }
     const v2Session: SessionView = { ...agySession(), agentId: 'qoder-cn-acp' }
     expect(usagePollAgents({ agents: [v2Agent], sessions: [v2Session] })).toEqual(['qoder-cn-acp'])
+    const doubaoAgent: AgentView = { id: 'doubao', title: 'Doubao', command: 'doubao', args: ['acp', 'serve'], allowedCwdRoots: [], state: 'ready', liveSessions: ['s2'] }
+    const doubaoSession: SessionView = { ...agySession(), agentId: 'doubao', sessionId: 's2' }
+    expect(usagePollAgents({ agents: [doubaoAgent], sessions: [doubaoSession] })).toEqual(['doubao'])
 
     const initial: AgentUsageResult = { ...result, agentId: 'qoder-cn-acp' }
     const pushed: AgentUsageResult = { ...initial, groups: [{ name: 'Plan quota', buckets: [{ id: 'plan-usage', name: '10 / 100 credits', window: 'plan', remainingFraction: 0.9 }] }] }

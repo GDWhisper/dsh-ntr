@@ -3,10 +3,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { AgentUsageBucket } from '../protocol.ts'
+import type { AgentUsageBucket, DoubaoQuotaAuthStatus } from '../protocol.ts'
 import { placeMenu } from './acp-menu.tsx'
 import { useUi } from './acp-ui.tsx'
 import type { AcpStore } from './store.ts'
+import type { DoubaoQuotaAuthClient } from './store/doubao-quota.ts'
+
+/** Poll cadence while the host waits for the browser sign-in to finish. */
+export const DOUBAO_AUTH_POLL_MS = 1_000
 
 let styleMounted = false
 
@@ -42,6 +46,15 @@ function ensureStyle(): void {
 .ntr-acp-usage-refresh { flex: none; font: inherit; font-size: 11px; padding: 3px 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
 .ntr-acp-usage-refresh:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active, #0000000d); }
 .ntr-acp-usage-refresh:disabled { opacity: 0.45; cursor: default; }
+.ntr-acp-usage-webauth { padding: 10px 0 4px; }
+.ntr-acp-usage-webauth-note { line-height: 1.5; }
+.ntr-acp-usage-webauth-status { margin-top: 8px; color: var(--dsw-alias-label-secondary, #6b7280); line-height: 1.5; }
+.ntr-acp-usage-webauth-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.ntr-acp-usage-link { flex: none; border: none; background: none; padding: 3px 2px; font: inherit; font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); cursor: pointer; text-decoration: underline; }
+.ntr-acp-usage-link:hover { color: inherit; }
+.ntr-acp-usage-paste { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.ntr-acp-usage-paste-input { width: 100%; box-sizing: border-box; resize: vertical; min-height: 44px; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 11px; }
+.ntr-acp-usage-paste-input::placeholder { color: var(--dsw-alias-label-secondary, #6b7280); }
 `
   document.head.appendChild(style)
 }
@@ -191,8 +204,105 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
   const [placement, setPlacement] = useState<{ x: number; y: number }>()
   const result = ui.agentUsage[agentId]
   const loading = ui.loadingAgentUsage[agentId] === true
+  const needsWebAuth = result?.webAuth === 'doubao'
+  const [webAuth, setWebAuth] = useState<DoubaoQuotaAuthStatus>()
+  const [authBusy, setAuthBusy] = useState(false)
+  const [pasteOpen, setPasteOpen] = useState(false)
+  const [pasteValue, setPasteValue] = useState('')
 
   useEffect(() => { void acp.loadAgentUsage(agentId) }, [acp, agentId])
+
+  // Opening the card with an unbound / expired web cookie asks the host whether
+  // a flow is already pending (or was already verified) before offering buttons.
+  useEffect(() => {
+    if (!needsWebAuth) return
+    const client = acp.doubaoQuota as DoubaoQuotaAuthClient | undefined
+    if (client === undefined) return
+    let cancelled = false
+    void client.status().then(next => {
+      if (cancelled) return
+      // `verified` is terminal: the credential is on disk, so let the fresh
+      // usage read decide. Keeping the marker would strand an expired cookie
+      // behind a "reading quota" note with no way to re-authorize.
+      if (next.state === 'verified') {
+        setWebAuth({ state: 'idle' })
+        void acp.loadAgentUsage(agentId, true)
+        return
+      }
+      setWebAuth(next)
+    }).catch(() => { /* older host: keep the explanation, no buttons to wire */ })
+    return () => { cancelled = true }
+  }, [acp, agentId, needsWebAuth])
+
+  const authPending = webAuth?.state === 'pending'
+  useEffect(() => {
+    if (!authPending) return
+    const client = acp.doubaoQuota as DoubaoQuotaAuthClient | undefined
+    if (client === undefined) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const poll = async (): Promise<void> => {
+      let next: DoubaoQuotaAuthStatus | undefined
+      try { next = await client.status() } catch { next = undefined }
+      if (cancelled) return
+      if (next !== undefined) {
+        if (next.state === 'verified') {
+          setWebAuth({ state: 'idle' })
+          void acp.loadAgentUsage(agentId, true)
+          return
+        }
+        setWebAuth(next)
+        if (next.state !== 'pending') return
+      }
+      timer = setTimeout(() => { void poll() }, DOUBAO_AUTH_POLL_MS)
+    }
+    timer = setTimeout(() => { void poll() }, DOUBAO_AUTH_POLL_MS)
+    return () => {
+      cancelled = true
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [acp, agentId, authPending])
+
+  const startWebAuth = async (): Promise<void> => {
+    const client = acp.doubaoQuota as DoubaoQuotaAuthClient | undefined
+    if (client === undefined) return
+    setAuthBusy(true)
+    try {
+      setWebAuth(await client.start())
+    } catch (error) {
+      setWebAuth({ state: 'failed', message: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const cancelWebAuth = async (): Promise<void> => {
+    const client = acp.doubaoQuota as DoubaoQuotaAuthClient | undefined
+    if (client === undefined) return
+    try { setWebAuth(await client.cancel()) } catch { setWebAuth({ state: 'idle' }) }
+  }
+
+  const submitPaste = async (): Promise<void> => {
+    const client = acp.doubaoQuota as DoubaoQuotaAuthClient | undefined
+    const cookie = pasteValue.trim()
+    if (client === undefined || cookie === '') return
+    setAuthBusy(true)
+    try {
+      const next = await client.paste(cookie)
+      if (next.state === 'verified') {
+        setWebAuth({ state: 'idle' })
+        setPasteOpen(false)
+        setPasteValue('')
+        void acp.loadAgentUsage(agentId, true)
+      } else {
+        setWebAuth(next)
+      }
+    } catch (error) {
+      setWebAuth({ state: 'failed', message: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setAuthBusy(false)
+    }
+  }
 
   useLayoutEffect(() => {
     const place = (): void => {
@@ -267,11 +377,58 @@ export function AgyUsageCard({ acp, agentId, agentTitle, anchor, onClose }: AgyU
         {result?.status === 'ok' && result.groups.length === 0 && (
           <div className="ntr-acp-usage-empty">{acp.label(`${agentTitle} 没有返回可显示的配额。`, `${agentTitle} returned no displayable quota.`)}</div>
         )}
-        {result?.status === 'error' && (
+        {result?.status === 'error' && result.webAuth !== 'doubao' && (
           <div className="ntr-acp-usage-error" role="alert">{result.message ?? acp.label('用量查询失败。', 'Usage query failed.')}</div>
         )}
-        {result?.status === 'unsupported' && (
+        {result?.status === 'unsupported' && result.webAuth !== 'doubao' && (
           <div className="ntr-acp-usage-empty">{result.message ?? acp.label(`当前 ${agentTitle} 不支持用量查询。`, `This ${agentTitle} build does not support usage queries.`)}</div>
+        )}
+        {needsWebAuth && (
+          <div className="ntr-acp-usage-webauth">
+            <div className="ntr-acp-usage-webauth-note">
+              {result?.status === 'error'
+                ? acp.label('豆包网页授权已失效，请重新授权。', 'Doubao web authorization expired. Authorize again.')
+                : acp.label('豆包官方未提供额度接口，可通过网页授权查询。', 'Doubao exposes no quota API. Authorize on the Doubao website to read your plan usage.')}
+            </div>
+            {webAuth?.state === 'pending' ? (
+              <>
+                <div className="ntr-acp-usage-webauth-status">{acp.label('请在浏览器窗口中完成豆包登录，完成后会自动读取额度。', 'Sign in to Doubao in the browser window; quota loads automatically once done.')}</div>
+                <div className="ntr-acp-usage-webauth-actions">
+                  <button type="button" className="ntr-acp-usage-refresh" onClick={() => { void cancelWebAuth() }}>{acp.label('取消授权', 'Cancel')}</button>
+                </div>
+              </>
+            ) : (
+              <>
+                {(webAuth?.state === 'failed' || webAuth?.state === 'browser-missing') && webAuth.message !== undefined && (
+                  <div className="ntr-acp-usage-error" role="alert">{webAuth.message}</div>
+                )}
+                <div className="ntr-acp-usage-webauth-actions">
+                  <button type="button" className="ntr-acp-usage-refresh" disabled={authBusy} onClick={() => { void startWebAuth() }}>
+                    {authBusy ? acp.label('正在准备…', 'Preparing…') : acp.label('网页授权', 'Authorize on web')}
+                  </button>
+                  <button type="button" className="ntr-acp-usage-link" onClick={() => { setPasteOpen(open => !open) }}>
+                    {pasteOpen ? acp.label('收起粘贴', 'Hide paste') : acp.label('粘贴 Cookie', 'Paste cookie')}
+                  </button>
+                </div>
+                {pasteOpen && (
+                  <div className="ntr-acp-usage-paste">
+                    <textarea
+                      className="ntr-acp-usage-paste-input"
+                      rows={2}
+                      spellCheck={false}
+                      placeholder="sessionid=…"
+                      aria-label={acp.label('豆包网页 Cookie', 'Doubao web cookie')}
+                      value={pasteValue}
+                      onChange={event => { setPasteValue(event.target.value) }}
+                    />
+                    <button type="button" className="ntr-acp-usage-refresh" disabled={authBusy || pasteValue.trim() === ''} onClick={() => { void submitPaste() }}>
+                      {acp.label('验证并保存', 'Verify and save')}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         )}
         {result !== undefined && result.groups.length > 0 && result.groups.map((group, gIndex) => (
           <div className="ntr-acp-usage-group" key={`${group.name}-${String(gIndex)}`}>

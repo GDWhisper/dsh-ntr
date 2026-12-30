@@ -48,6 +48,7 @@ import { SkillsService } from "./store/skills.ts"
 import { NativeSessionsService } from "./store/session-admin.ts"
 import { SubagentDetailService } from "./store/subagent-detail.ts"
 import { UpdateService } from "./store/update.ts"; import { UsageService } from "./store/usage.ts"
+import { DoubaoQuotaAuthClient } from "./store/doubao-quota.ts"
 import { PluginReloadService } from "./store/reload.ts"
 import { AcpStreamClient, hasStaleStreamEpoch, pendingPatchFromResync, type PendingListPayload } from "./store/stream-client.ts"
 import type { AcpApprovalDeadlines, AcpAuthRegion, AcpAutoDefaultAnswer, AcpEvent, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpTagHalo, AgentAuthenticateResult, AgentAuthMethodView, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSavePayload, AgentSaveResult, AgentTestResult, AgentView, ApprovalDeadlinesResult, ChatReleaseStatus, DelegateResult, DelegateSetPayload, DelegateSettingKey, DetectedAgentInfo, ElicitationOutcome, IdleReleaseResult, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, PluginVersionResult, QuestionTimeoutMode, SaveGateFlushResult, SaveGateOutcomeView, SaveGatePendingView, SaveGateStatus, ForkHandoffReason, SessionTitlePrefixMode, SessionTitlePrefixResult, SessionView, AgentSkillEntry, SharedMcpResult, SharedMcpSetPayload, SubagentDetailEntry } from '../protocol.ts'
@@ -107,6 +108,8 @@ export class AcpStore {
   readonly advisor: AdvisorService; readonly assistant: AssistantSlice
   readonly pluginReload: PluginReloadService
   private readonly updateService: UpdateService; private readonly usageService: UsageService
+  /** Doubao web-quota authorization gestures (`doubao/quota-auth-*`). */
+  readonly doubaoQuota: DoubaoQuotaAuthClient
   private readonly catalogService: CatalogService
   private readonly authService: AuthService
   private readonly skillsService: SkillsService
@@ -139,6 +142,7 @@ export class AcpStore {
       // A hidden tab keeps its snapshot but must never start a process on its own.
       visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
     })
+    this.doubaoQuota = new DoubaoQuotaAuthClient({ call })
     this.catalogService = new CatalogService({
       call,
       mutate,

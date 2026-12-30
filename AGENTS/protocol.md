@@ -92,6 +92,11 @@
 
 - **2026-12-16 按需（tool）协议**：原生经宿主工具 `advisor`（`src/bridge/advisor-tool.ts`，零参数，`description` 带 MiniMax 同款的完整咨询说明、`guidance` 段在 `DEPLOYMENT_PERSONA_PREFIX` 顺序位（system prompt 最前区，紧随 harness identity 与 persona prefix）带调用指引；per-agent `tools.restrict({ deny: ['advisor'] })` 由注册器对账，NTR preset deny 同列）；NTR 经内置 `dsh-acp-subagents` 回环 MCP 服务的 `advisor` 工具（零参数，完整指引在工具描述里），`tools/list` 只列当前令牌与实时设置允许的工具，`tools/call` 走同一咨询内核。新的触发 / 阶段 / 投递事实：`AcpAdvisorTrigger` 增 `tool-request`，`AcpAdvisorReviewPhase` 增 `consult`，`AcpAdvisorDeliveryTiming` 增 `tool-result`，`AcpAdvisorDeliveryStatus` 增 `returned`。**咨询结果只作为工具结果返回**：不写 `<advisor-review>` relay、不产生待确认 / 自动续轮；失败、超时、取消、禁用与并发全部折叠成 `advisorToolFailureText` 的中性文案（不设 `isError`、不抛给主模型）。`AcpAdvisorService.consult` / `toolEligible` 不新增 RPC，由原生工具与 NTR MCP 直接调用；`advisorToolActive(settings)`（开关 + 模式 + 通道配置）决定 ACP 连接隔离 / 注入；NTR MCP `tools/list`（`isAdvisorMcpToolVisible`）同时要求有效通道配齐（含会话选模覆盖）与本会话开关开启（`state.enabled === true`）。模式切换中止在飞请求并清待确认建议。
 
+### 账号额度（`agent/usage` · `doubao/quota-auth-*`）
+
+- **`agent/usage`**：三条互不相通的来源——agy（官方 `agy usage --json`）、ACP v2（`quota/status` / `quota/status_update` 推送）、豆包（网页会话接口）。豆包 CLI 既不在 ACP 也不在命令行提供额度，只能读 `~/.dsh/dsh-ntr/doubao-webcookie.json` 里的网页 Cookie；无凭据时回 `status: 'unsupported'` + `webAuth: 'doubao'`，凭据过期回 `status: 'error'` + `webAuth: 'doubao'`（卡片据此显示说明与授权入口，不显示原始 message）。
+- **`doubao/quota-auth-start|status|cancel|paste`**（`DoubaoQuotaAuthSurface`，`src/protocol/usage.ts`）：`start` 用临时 Chromium profile 打开豆包网页并用 `--remote-debugging-port=0`（只监听 127.0.0.1）的 DevTools `Storage.getCookies` 轮询 `.doubao.com` Cookie，拿到 `sessionid` 后经 `readDoubaoWebQuota` 验证（summary / overview / card list 三个网页接口）才写入凭据文件，随后关浏览器并删 profile；`status` 同步读当前流程状态（`idle` / `pending` / `verified` / `failed` / `browser-missing`），`cancel` 关浏览器回 `idle`，`paste` 是没找到浏览器时的粘贴 Cookie 备用路径（同样先验证再写盘）。同一时刻只允许一个流程；宿主 `shutdownAll` 会 `dispose` 并回收。凭据与 Cookie 不进日志、不进事件帧、不回传浏览器。
+
 ## 2. 进程死亡 ≠ 会话销毁
 
 本节的会话生命周期（阶段 5，`src/bridge/session-lifecycle.ts` · `SessionLifecycle`）同样把状态收敛成单一显式判别字段，适用 [state.md · 状态表示纪律](./state.md) 的正向要求与严禁清单。

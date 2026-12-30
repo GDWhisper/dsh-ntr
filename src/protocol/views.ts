@@ -81,8 +81,9 @@ export interface AgentView {
   logout?: AgentLogoutView
   /**
    * Whether this agent supports account-level quota display from the locked
-   * composer tag (`agy usage --json` or ACP v2 `capabilities.quota`). Absent
-   * on older hosts; browsers fall back to `isAntigravityCommand(agent)`.
+   * composer tag (`agy usage --json`, ACP v2 `capabilities.quota`, or Doubao's
+   * web-session quota). Absent on older hosts; browsers fall back to
+   * `isAntigravityCommand(agent)` / `isDoubaoCommand(agent)`.
    */
   usageAvailable?: boolean
 }

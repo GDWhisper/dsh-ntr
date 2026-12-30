@@ -521,6 +521,8 @@ describe('the agent base retires after the first turn, locks the agent, and the 
     expect(agentTagUsageAvailable({ ...agy, command: 'agy.exe' })).toBe(true)
     expect(agentTagUsageAvailable({ ...agy, args: [] })).toBe(false)
     expect(agentTagUsageAvailable({ id: 'qoder-cn-acp', title: 'Qoder CN (ACP v2)', command: 'qoder-agent-acp', args: [], allowedCwdRoots: [], state: 'ready', liveSessions: [], usageAvailable: true })).toBe(true)
+    expect(agentTagUsageAvailable({ id: 'doubao', title: 'Doubao', command: 'doubao', args: ['acp', 'serve'], allowedCwdRoots: [], state: 'ready', liveSessions: [] })).toBe(true)
+    expect(agentTagUsageAvailable({ id: 'doubao', title: 'Doubao', command: 'C:\\bin\\doubao.exe', args: ['acp', 'serve'], allowedCwdRoots: [], state: 'ready', liveSessions: [] })).toBe(true)
     expect(agentTagUsageAvailable(undefined)).toBe(false)
     expect(agentTagChip('Antigravity', acp, true).title).toContain('账号用量')
     expect(agentTagChip('Qoder CN (ACP v2)', acp, true).title).toContain('Qoder CN (ACP v2) 账号用量')
