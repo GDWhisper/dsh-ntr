@@ -111,9 +111,18 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   const staleSuffix = acp.label('（已失效）', ' (stale)')
   const staleModel = settings.overrideModel !== undefined && selectedProbed && !modelChoices.some(m => m.model === settings.overrideModel)
   const staleEffort = settings.overrideEffort !== undefined && effortChoices.length > 0 && !effortChoices.some(e => e.id === settings.overrideEffort)
+  const fallbackWorkspaceSelectValue =
+    settings.defaultDispatchWorkspaceId !== undefined
+      ? settings.defaultDispatchWorkspaceId
+      : settings.dispatchFallbackAskOnly === true
+        ? '__ask__'
+        : ''
   const staleWorkspace =
     settings.defaultDispatchWorkspaceId !== undefined
     && !workspaces.some(ws => ws.id === settings.defaultDispatchWorkspaceId)
+  const customFallbackWorkspaces = workspaces.filter(ws => (
+    ws.isGeneral !== true || ws.id === settings.defaultDispatchWorkspaceId
+  ))
   const modelSelectOptions: SearchableSelectOption[] = [
     { id: '', label: acp.label('智能体默认模型', 'Agent default') },
     ...(settings.overrideModel !== undefined && !modelChoices.some(m => m.model === settings.overrideModel)
@@ -540,29 +549,43 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           <div className="dwa-preferences">
             <div className="dwa-preference-row">
               <div>
-                <div className="dwa-preference-label">{acp.label('默认派发工作区', 'Default dispatch workspace')}</div>
+                <div className="dwa-preference-label">{acp.label('通用 / 兜底工作区', 'General / fallback workspace')}</div>
                 <div className="dwa-preference-copy">
-                  {acp.label('后台派发子任务时的默认目标目录', 'Default target workspace directory for background task dispatch')}
+                  {acp.label(
+                    '仅在任务不属于任何已注册项目（如电脑事务、查资料、一次性杂活）或未指定目标工作区时使用；已识别出项目时仍优先派到对应项目。',
+                    'Used only when a task does not match any registered project (computer chores, lookups, one-off errands) or no target workspace is specified. Matched project tasks still dispatch to their own project.',
+                  )}
                 </div>
               </div>
               <select
                 className="dwa-select"
-                aria-label={acp.label('默认派发工作区', 'Default dispatch workspace')}
+                aria-label={acp.label('通用 / 兜底工作区', 'General / fallback workspace')}
                 disabled={saving}
-                value={settings.defaultDispatchWorkspaceId ?? ''}
+                value={fallbackWorkspaceSelectValue}
                 onChange={event => {
                   const value = event.target.value
-                  void patch({ defaultDispatchWorkspaceId: value === '' ? null : value })
+                  if (value === '') {
+                    void patch({ defaultDispatchWorkspaceId: null, dispatchFallbackAskOnly: null })
+                  } else if (value === '__ask__') {
+                    void patch({ defaultDispatchWorkspaceId: null, dispatchFallbackAskOnly: true })
+                  } else {
+                    void patch({ defaultDispatchWorkspaceId: value, dispatchFallbackAskOnly: null })
+                  }
                 }}
               >
-                <option value="">{acp.label('未指定', 'Unset')}</option>
+                <option value="">{acp.label('内置通用目录（推荐）', 'Built-in general directory (recommended)')}</option>
+                <option value="__ask__">{acp.label('不自动兜底（每次先询问）', 'Do not auto-fallback (ask first)')}</option>
                 {staleWorkspace && settings.defaultDispatchWorkspaceId !== undefined && (
                   <option value={settings.defaultDispatchWorkspaceId}>
                     {acp.label(`${settings.defaultDispatchWorkspaceId}（不可用）`, `${settings.defaultDispatchWorkspaceId} (unavailable)`)}
                   </option>
                 )}
-                {workspaces.map(ws => (
-                  <option key={ws.id} value={ws.id}>{ws.title || ws.path}</option>
+                {customFallbackWorkspaces.map(ws => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.isGeneral === true
+                      ? acp.label(`${ws.title || ws.path}（内置通用目录）`, `${ws.title || ws.path} (built-in general)`)
+                      : (ws.title || ws.path)}
+                  </option>
                 ))}
               </select>
             </div>

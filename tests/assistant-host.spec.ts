@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { createAssistantHost } from '../src/assistant-host.ts'
 import type { BridgeManager } from '../src/bridge.ts'
+import { assistantGeneralWorkspaceDir } from '../src/bridge/assistant-store.ts'
 import { prepareRootInteropMcp } from '../src/bridge/mcp.ts'
 import { EventHub, dispatchRpc } from '../src/impl.ts'
 import type { AssistantSnapshot } from '../src/protocol/assistant.ts'
@@ -617,6 +618,105 @@ describe('assistant host integration', () => {
       hub.broadcast({ type: 'turn/end', sessionId: 'asst-1', turnId: 'turn-1', stopReason: 'end_turn' } as never)
       expect(streamFrames).toHaveLength(1)
       expect(streamFrames[0]?.messages.at(-1)).toMatchObject({ role: 'assistant', status: 'done' })
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('lazily registers the built-in general workspace on fallback dispatch and skips its project memory', async () => {
+    vi.useRealTimers()
+    const hub = new EventHub()
+    const workspaces: Array<{ id: string; path: string; title: string; sessionIds: string[] }> = [
+      { id: 'ws-a', path: '/repo/a', title: 'Repo A', sessionIds: [] },
+    ]
+    const createWs = vi.fn(async (wsPath: string, title?: string) => {
+      const created = { id: 'ws-general', path: wsPath, title: title ?? 'General', sessionIds: [] }
+      workspaces.push(created)
+      return created
+    })
+    const promptFn = vi.fn(async () => ({ accepted: true }))
+    const ctx = {
+      get: (key: string) => {
+        if (key === 'workspaceRegistry') {
+          return {
+            archivedSessionIds: [],
+            list: () => workspaces,
+            create: createWs,
+          }
+        }
+        if (key === 'sessionController') {
+          return {
+            create: vi.fn(async (req: { workspaceId?: string }) => ({ sessionId: `s-${String(req.workspaceId)}` })),
+            prompt: promptFn,
+          }
+        }
+        return undefined
+      },
+      on: () => () => {},
+    } as unknown as Context
+    const manager = {
+      defOf: (id: string) => (id === 'a1' ? { id, command: 'a1-cli' } : undefined),
+      defaultAgent: () => 'a1',
+      autoDefaultAgent: () => ({ agentId: 'a1', source: 'first' }),
+      bindChatAgent: vi.fn(),
+      patchChatChoice: vi.fn(),
+      sessions: () => [],
+      pendingPermissionViews: () => [],
+      pendingElicitationViews: () => [],
+    } as unknown as BridgeManager
+
+    const host = createAssistantHost({ ctx, hub, manager, isHiddenByOthers: () => false })
+    try {
+      const generalDir = assistantGeneralWorkspaceDir()
+      expect(existsSync(generalDir)).toBe(false)
+      expect(createWs).not.toHaveBeenCalled()
+
+      // Calling dispatch via the loopback MCP route lazily creates & registers general workspace.
+      const saved = await host.rpcSurface.updateSettings({
+        dispatch: { defaultRoleId: 'default', roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'a1' } }] },
+      })
+      expect(saved.ok).toBe(true)
+
+      const prepared = await prepareRootInteropMcp(
+        { id: 'a1', allowChatDelegate: false },
+        { kind: 'assistant' },
+        { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } as never,
+        undefined,
+        undefined,
+        false,
+      )
+      expect(prepared.target).toBeDefined()
+      const callTool = async (name: string, args: Record<string, unknown>) => {
+        const res = await fetch(prepared.target!.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${prepared.target!.token}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+        })
+        return res.json() as Promise<{ result?: { isError?: boolean; content?: Array<{ text: string }> } }>
+      }
+
+      const dispatchRes = await callTool('assistant_dispatch_task', { task: 'organize downloads' })
+      expect(dispatchRes.result?.isError).toBeUndefined()
+      expect(createWs).toHaveBeenCalledTimes(1)
+      expect(createWs).toHaveBeenCalledWith(generalDir, 'NTR 通用')
+      expect(existsSync(generalDir)).toBe(true)
+
+      const snap = await host.rpcSurface.snapshot()
+      expect(snap.workspaces?.find(ws => ws.id === 'ws-general')?.isGeneral).toBe(true)
+
+      const memWriteRes = await callTool('assistant_memory_write', {
+        scope: 'project',
+        workspaceId: 'ws-general',
+        content: 'should be blocked',
+      })
+      expect(memWriteRes.result?.isError).toBe(true)
+
+      const rpcMemRes = await host.rpcSurface.memorySave({
+        scope: 'project',
+        workspaceId: '  ws-general  ',
+        content: 'should also be blocked',
+      })
+      expect(rpcMemRes).toMatchObject({ ok: false, error: 'invalid_params' })
     } finally {
       host.dispose()
     }

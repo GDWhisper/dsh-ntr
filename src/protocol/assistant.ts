@@ -61,6 +61,8 @@ export const ASSISTANT_PANEL_ID = 'personal-assistant'
 export const ASSISTANT_BINDINGS_FILE = 'assistant-bindings.json'
 export const ASSISTANT_STATE_FILE = 'assistant-state.json'
 export const ASSISTANT_WORKSPACE_NAME = 'assistant'
+export const ASSISTANT_GENERAL_WORKSPACE_NAME = 'general'
+export const ASSISTANT_GENERAL_WORKSPACE_TITLE = 'NTR 通用'
 export const ASSISTANT_BINDINGS_VERSION = 1
 export const ASSISTANT_STATE_VERSION = 1
 export const ASSISTANT_NATIVE_HISTORY_FILE = 'assistant-native-history.json'
@@ -125,8 +127,10 @@ export interface AssistantSettings {
   overrideModel?: string
   /** Optional explicit reasoning effort override paired with `overrideAgentId`. */
   overrideEffort?: string
-  /** Optional default target workspace id used when dispatching background tasks. */
+  /** Optional custom fallback workspace id used for non-project or unspecified dispatches. */
   defaultDispatchWorkspaceId?: string
+  /** When true (and no custom fallback workspace is set), ask the user instead of falling back to the built-in general workspace. */
+  dispatchFallbackAskOnly?: boolean
   /** Optional role-based project-lead dispatch roster preferences. */
   dispatch?: AssistantDispatchSettings
   /** Optional durable long-term memory preferences (defaults apply when omitted). */
@@ -148,6 +152,7 @@ export type AssistantSettingsPatch = {
   overrideModel?: string | null
   overrideEffort?: string | null
   defaultDispatchWorkspaceId?: string | null
+  dispatchFallbackAskOnly?: boolean | null
   dispatch?: AssistantDispatchSettingsPatch | null
   memory?: AssistantMemorySettingsPatch | null
   context?: AssistantContextSettingsPatch | null
@@ -303,6 +308,8 @@ export interface AssistantWorkspaceOption {
   id: string
   title: string
   path: string
+  /** True when this workspace points at the plugin-managed built-in general fallback directory. */
+  isGeneral?: true
 }
 
 export type AssistantTaskStatus = 'running' | 'finished' | 'failed' | 'aborted'
@@ -670,6 +677,8 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   }
   if (defaultDispatchWorkspaceId !== undefined) {
     out.defaultDispatchWorkspaceId = defaultDispatchWorkspaceId
+  } else if (raw.dispatchFallbackAskOnly === true) {
+    out.dispatchFallbackAskOnly = true
   }
   const dispatch = normalizeAssistantDispatchSettings(raw.dispatch)
   if (dispatch !== undefined) {
@@ -785,6 +794,16 @@ export function applyAssistantSettingsPatch(
   }
 
   applyOptional('defaultDispatchWorkspaceId', patch.defaultDispatchWorkspaceId)
+  if (patch.dispatchFallbackAskOnly !== undefined) {
+    if (patch.dispatchFallbackAskOnly === true) {
+      next.dispatchFallbackAskOnly = true
+      delete next.defaultDispatchWorkspaceId
+    } else {
+      delete next.dispatchFallbackAskOnly
+    }
+  } else if (patch.defaultDispatchWorkspaceId !== undefined && next.defaultDispatchWorkspaceId !== undefined) {
+    delete next.dispatchFallbackAskOnly
+  }
   if (patch.dispatch !== undefined) {
     if (patch.dispatch === null) {
       delete next.dispatch
@@ -934,6 +953,15 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     patch.context = parsed.patch
     return undefined
   }
+  const checkAskOnly = (): string | undefined => {
+    const value = raw.dispatchFallbackAskOnly
+    if (value === undefined) return undefined
+    if (value !== null && typeof value !== 'boolean') {
+      return 'dispatchFallbackAskOnly must be a boolean or null'
+    }
+    patch.dispatchFallbackAskOnly = value
+    return undefined
+  }
   const err =
     checkBool('sidebarPanelEnabled')
     ?? checkBool('floatingOrbEnabled')
@@ -947,6 +975,7 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     ?? checkOptStr('overrideModel')
     ?? checkOptStr('overrideEffort')
     ?? checkOptStr('defaultDispatchWorkspaceId')
+    ?? checkAskOnly()
     ?? checkDispatch()
     ?? checkMemory()
     ?? checkContext()

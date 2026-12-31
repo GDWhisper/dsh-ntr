@@ -89,6 +89,10 @@ export interface AssistantTaskTrackerDeps {
   getSessionController: () => HostSessionControllerLike | undefined
   listWorkspaces: () => readonly AssistantWorkspaceOption[]
   getDefaultWorkspaceId: () => string | undefined
+  /** When true (and no custom fallback workspace is set), refuse auto-fallback and ask the user. */
+  isFallbackAskOnly?: () => boolean
+  /** Lazily ensure/register the built-in general workspace when a non-project task omits `workspaceId`. */
+  resolveFallbackWorkspace?: () => Promise<AssistantWorkspaceOption | undefined>
   getDefaultAgentId: () => string | undefined
   /** Return the assistant's role-based dispatch roster settings. */
   getDispatchSettings?: () => AssistantDispatchSettings | undefined
@@ -387,22 +391,6 @@ export class AssistantTaskTracker {
         message: 'This host does not expose sessionController for creating project sessions',
       }
     }
-    const workspaceId = req.workspaceId ?? this.deps.getDefaultWorkspaceId()
-    if (workspaceId === undefined || workspaceId.trim() === '') {
-      return {
-        ok: false,
-        error: 'workspace_required',
-        message: 'Select a target workspace or configure a default dispatch workspace first',
-      }
-    }
-    const workspace = this.deps.listWorkspaces().find(ws => ws.id === workspaceId)
-    if (workspace === undefined) {
-      return {
-        ok: false,
-        error: 'workspace_not_found',
-        message: `Workspace "${workspaceId}" is not registered on this host`,
-      }
-    }
     const plan = resolveAssistantDispatchPlan({
       req,
       dispatch: this.deps.getDispatchSettings?.(),
@@ -417,13 +405,83 @@ export class AssistantTaskTracker {
       }
     }
 
+    const explicitRaw = req.workspaceId?.trim() || undefined
+    const customDefaultRaw = this.deps.getDefaultWorkspaceId()?.trim() || undefined
+    const explicitOrCustomId = explicitRaw ?? customDefaultRaw
+    let workspace: AssistantWorkspaceOption | undefined
+    const resolveFallback = this.deps.resolveFallbackWorkspace
+    if (explicitOrCustomId !== undefined) {
+      workspace = this.deps.listWorkspaces().find(ws => ws.id === explicitOrCustomId)
+      if (workspace === undefined) {
+        return {
+          ok: false,
+          error: 'workspace_not_found',
+          message: `Workspace "${explicitOrCustomId}" is not registered on this host`,
+        }
+      }
+    } else if (this.deps.isFallbackAskOnly?.() === true) {
+      return {
+        ok: false,
+        error: 'workspace_required',
+        message: 'Fallback workspace auto-creation is disabled (ask first); ask the user which workspace to use',
+      }
+    } else if (resolveFallback === undefined) {
+      return {
+        ok: false,
+        error: 'workspace_required',
+        message: 'Select a target workspace or configure a fallback workspace first',
+      }
+    }
+
+    // Fail fast on static target validation before lazily creating/registering the built-in general workspace.
+    if (workspace === undefined && !plan.attempts.some(attempt => this.validateAttempt(attempt) === undefined)) {
+      let lastError: { error: 'agent_unavailable' | 'model_unavailable'; message: string } | undefined
+      let firstFrom: string | undefined
+      let firstReason: string | undefined
+      for (let i = 0; i < plan.attempts.length; i++) {
+        const attempt = plan.attempts[i]
+        const err = this.validateAttempt(attempt)!
+        if (i < plan.attempts.length - 1) {
+          firstFrom = attempt.label
+          firstReason = err.message
+        }
+        lastError = err
+      }
+      const combined = firstFrom !== undefined && firstReason !== undefined && lastError !== undefined
+        ? `${lastError.message} (primary "${firstFrom}" also failed: ${firstReason})`
+        : (lastError?.message ?? 'No dispatch target available')
+      return { ok: false, error: lastError?.error ?? 'agent_unavailable', message: combined }
+    }
+
     let fallbackFrom: string | undefined
     let fallbackReason: string | undefined
-    // Hold one reserved starting slot across the full primary/backup attempt loop
-    // so a concurrent dispatch cannot steal the slot during rollback.
+    // Hold one reserved starting slot across fallback workspace creation and the
+    // full primary/backup attempt loop so concurrent dispatches cannot steal it.
     this.startingCount++
     const slotState = { held: true }
     try {
+      if (workspace === undefined) {
+        try {
+          workspace = await resolveFallback!()
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          return {
+            ok: false,
+            error: 'workspace_required',
+            message: `Failed to prepare built-in general workspace: ${message}`,
+          }
+        }
+        if (this.disposed) {
+          return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatcher is shut down' }
+        }
+        if (workspace === undefined) {
+          return {
+            ok: false,
+            error: 'workspace_required',
+            message: 'Select a target workspace or configure a fallback workspace first',
+          }
+        }
+      }
       for (let i = 0; i < plan.attempts.length; i++) {
         const attempt = plan.attempts[i]
         const hasBackup = i < plan.attempts.length - 1

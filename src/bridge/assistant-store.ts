@@ -10,13 +10,14 @@
  *   writes are strict and return `{ ok: false, error: 'persist_failed' }` on
  *   write failure instead of silently succeeding.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
   ASSISTANT_BINDINGS_FILE,
   ASSISTANT_BINDINGS_VERSION,
   ASSISTANT_DISMISSALS_MAX,
+  ASSISTANT_GENERAL_WORKSPACE_NAME,
   ASSISTANT_STATE_FILE,
   ASSISTANT_STATE_VERSION,
   ASSISTANT_TERMINALS_MAX,
@@ -204,6 +205,26 @@ function parseDismissals(
 /** Dedicated working directory for the assistant's own hidden ACP session. */
 export function assistantWorkspaceDir(home: string = homedir()): string {
   return join(defaultAgentWorkspace(home), ASSISTANT_WORKSPACE_NAME)
+}
+
+/** Plugin-managed fallback directory for non-project / general tasks dispatched by the assistant. */
+export function assistantGeneralWorkspaceDir(home: string = homedir()): string {
+  return join(defaultAgentWorkspace(home), ASSISTANT_GENERAL_WORKSPACE_NAME)
+}
+
+function canonicalDirForCompare(dir: string): string {
+  const resolved = resolve(dir)
+  let normalized = resolved
+  try {
+    normalized = realpathSync(resolved)
+  } catch { /* compare lexical resolved path when directory does not exist yet */ }
+  const trimmed = normalized.replace(/[\\/]+$/, '')
+  return process.platform === 'win32' ? trimmed.toLowerCase() : trimmed
+}
+
+/** Compare two directory paths across lexical/canonical spelling and Windows casing. */
+export function isSameDirectoryPath(a: string, b: string): boolean {
+  return canonicalDirForCompare(a) === canonicalDirForCompare(b)
 }
 
 /** Single-entry file store for `assistant-bindings.json`. */

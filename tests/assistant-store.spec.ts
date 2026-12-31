@@ -19,7 +19,9 @@ import {
 import {
   AssistantBindingStore,
   AssistantStateStore,
+  assistantGeneralWorkspaceDir,
   assistantWorkspaceDir,
+  isSameDirectoryPath,
   type StoredAssistantBinding,
 } from '../src/bridge/assistant-store.ts'
 
@@ -60,6 +62,30 @@ describe('assistant protocol helpers', () => {
     expect(cleared.overrideModel).toBeUndefined()
     expect(cleared.overrideEffort).toBeUndefined()
     expect(cleared.defaultDispatchWorkspaceId).toBeUndefined()
+
+    // Fallback workspace ask-only flag is mutually exclusive with custom defaultDispatchWorkspaceId.
+    expect(validateAssistantSettingsPatch({ dispatchFallbackAskOnly: 'yes' }).ok).toBe(false)
+    const askParsed = validateAssistantSettingsPatch({ dispatchFallbackAskOnly: true })
+    expect(askParsed.ok).toBe(true)
+    if (!askParsed.ok) return
+    const askOnly = applyAssistantSettingsPatch(updated, askParsed.patch)
+    expect(askOnly.dispatchFallbackAskOnly).toBe(true)
+    expect(askOnly.defaultDispatchWorkspaceId).toBeUndefined()
+    const restoredCustom = applyAssistantSettingsPatch(askOnly, { defaultDispatchWorkspaceId: 'ws-2' })
+    expect(restoredCustom.defaultDispatchWorkspaceId).toBe('ws-2')
+    expect(restoredCustom.dispatchFallbackAskOnly).toBeUndefined()
+    const backToGeneral = applyAssistantSettingsPatch(askOnly, { dispatchFallbackAskOnly: null })
+    expect(backToGeneral.dispatchFallbackAskOnly).toBeUndefined()
+    expect(backToGeneral.defaultDispatchWorkspaceId).toBeUndefined()
+    expect(normalizeAssistantSettings({ defaultDispatchWorkspaceId: 'ws-1', dispatchFallbackAskOnly: true })).toEqual({
+      sidebarPanelEnabled: true,
+      floatingOrbEnabled: false,
+      defaultDispatchWorkspaceId: 'ws-1',
+    })
+    expect(normalizeAssistantSettings({ dispatchFallbackAskOnly: true }).dispatchFallbackAskOnly).toBe(true)
+    expect(assistantGeneralWorkspaceDir('/tmp/home')).toContain('general')
+    expect(assistantGeneralWorkspaceDir('/tmp/home')).not.toBe(assistantWorkspaceDir('/tmp/home'))
+    expect(isSameDirectoryPath(join(tmpdir(), 'general'), `${join(tmpdir(), 'general')}/`)).toBe(true)
   })
 
   it('validates, normalizes, and clears customName while falling back to NTR Assistant', () => {

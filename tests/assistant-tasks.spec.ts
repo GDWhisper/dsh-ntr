@@ -277,4 +277,145 @@ describe('AssistantTaskTracker', () => {
     expect(warnings[0]).toContain('corrupt')
     expect(warnings[1]).toContain('unsupported')
   })
+
+  it('uses resolveFallbackWorkspace lazily when workspaceId is omitted, respects ask-only, and never swaps stale custom workspace', async () => {
+    const controller: HostSessionControllerLike = {
+      create: vi.fn(async req => ({ sessionId: `gen-${String(req.workspaceId)}` })),
+      prompt: vi.fn(async () => ({ accepted: true })),
+    }
+    const resolveFallback = vi.fn(async () => ({
+      id: 'ws-general',
+      title: 'NTR 通用',
+      path: join(dir, 'general'),
+      isGeneral: true as const,
+    }))
+    let askOnly = false
+    let customDefault: string | undefined
+    const tracker = new AssistantTaskTracker({
+      filePath,
+      getSessionController: () => controller,
+      listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
+      getDefaultWorkspaceId: () => customDefault,
+      isFallbackAskOnly: () => askOnly,
+      resolveFallbackWorkspace: resolveFallback,
+      getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
+      hasAgent: () => true,
+      bindChatAgent: () => {},
+    })
+
+    // Invalid role fails before lazily creating/registering the fallback workspace.
+    expect(await tracker.dispatch({ task: 'bad', roleId: 'missing-role' })).toMatchObject({ ok: false, error: 'agent_unavailable' })
+    expect(resolveFallback).not.toHaveBeenCalled()
+
+    // Ask-only refuses auto-fallback.
+    askOnly = true
+    expect(await tracker.dispatch({ task: 'misc lookup' })).toMatchObject({ ok: false, error: 'workspace_required' })
+    expect(resolveFallback).not.toHaveBeenCalled()
+
+    // Stale explicit custom fallback does NOT silently redirect to general.
+    askOnly = false
+    customDefault = 'gone-ws'
+    expect(await tracker.dispatch({ task: 'misc lookup' })).toMatchObject({ ok: false, error: 'workspace_not_found' })
+    expect(resolveFallback).not.toHaveBeenCalled()
+
+    // Unset fallback resolves to built-in general workspace.
+    customDefault = undefined
+    const okRes = await tracker.dispatch({ task: 'check disk usage' })
+    expect(okRes.ok).toBe(true)
+    expect(resolveFallback).toHaveBeenCalledTimes(1)
+    if (okRes.ok) {
+      expect(okRes.task.workspaceId).toBe('ws-general')
+      expect(okRes.task.workspaceTitle).toBe('NTR 通用')
+    }
+  })
+
+  it('returns workspace_required when resolveFallbackWorkspace throws or returns undefined', async () => {
+    const controller: HostSessionControllerLike = {
+      create: vi.fn(async () => ({ sessionId: 'unused' })),
+      prompt: vi.fn(async () => ({ accepted: true })),
+    }
+    const failing = new AssistantTaskTracker({
+      filePath,
+      getSessionController: () => controller,
+      listWorkspaces: () => [],
+      getDefaultWorkspaceId: () => undefined,
+      resolveFallbackWorkspace: async () => { throw new Error('disk full') },
+      getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
+      hasAgent: () => true,
+      bindChatAgent: () => {},
+    })
+    const res = await failing.dispatch({ task: 'lookup' })
+    expect(res).toMatchObject({ ok: false, error: 'workspace_required' })
+    if (!res.ok) expect(res.message).toContain('disk full')
+
+    const missing = new AssistantTaskTracker({
+      filePath,
+      getSessionController: () => controller,
+      listWorkspaces: () => [],
+      getDefaultWorkspaceId: () => undefined,
+      resolveFallbackWorkspace: async () => undefined,
+      getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
+      hasAgent: () => true,
+      bindChatAgent: () => {},
+    })
+    expect(await missing.dispatch({ task: 'lookup' })).toMatchObject({ ok: false, error: 'workspace_required' })
+    expect(missing.activeCount()).toBe(0)
+
+    const resolveFallback = vi.fn(async () => ({
+      id: 'ws-general',
+      title: 'NTR 通用',
+      path: join(dir, 'general'),
+      isGeneral: true as const,
+    }))
+    const staticFail = new AssistantTaskTracker({
+      filePath,
+      getSessionController: () => controller,
+      listWorkspaces: () => [],
+      getDefaultWorkspaceId: () => undefined,
+      resolveFallbackWorkspace: resolveFallback,
+      getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'unavailable-agent' } }],
+      }),
+      hasAgent: () => false,
+      bindChatAgent: () => {},
+    })
+    expect(await staticFail.dispatch({ task: 'lookup' })).toMatchObject({ ok: false, error: 'agent_unavailable' })
+    expect(resolveFallback).not.toHaveBeenCalled()
+
+    let release!: (ws: { id: string; title: string; path: string; isGeneral: true }) => void
+    const slowTracker = new AssistantTaskTracker({
+      filePath,
+      getSessionController: () => controller,
+      listWorkspaces: () => [],
+      getDefaultWorkspaceId: () => undefined,
+      resolveFallbackWorkspace: () => new Promise(resolve => { release = resolve }),
+      getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
+      hasAgent: () => true,
+      bindChatAgent: () => {},
+    })
+    const pending = slowTracker.dispatch({ task: 'slow lookup' })
+    expect(slowTracker.activeCount()).toBe(1)
+    slowTracker.dispose()
+    release({ id: 'ws-general', title: 'NTR 通用', path: join(dir, 'general'), isGeneral: true })
+    expect(await pending).toMatchObject({ ok: false, error: 'dispatch_unavailable' })
+    expect(slowTracker.activeCount()).toBe(0)
+  })
 })

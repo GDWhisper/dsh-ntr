@@ -89,6 +89,7 @@ export interface NativeSessionQueryLike {
 /** Narrow structural view of `ctx.workspaceRegistry`. */
 export interface NativeWorkspaceRegistryLike {
   list?: () => readonly NativeWorkspaceLike[]
+  create?: (path: string, title?: string) => Promise<NativeWorkspaceLike>
   archivedSessionIds?: readonly string[]
   environments?: {
     mainDirectory?(id: string): string | undefined

@@ -5,7 +5,8 @@
  * Lives beside `src/index.ts` so the host entry stays within its size cap
  * while keeping every optional DSH service lookup structural and fail-open.
  */
-import { join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { BridgeManager } from './bridge.ts'
 import { localChildRegistry } from './bridge.ts'
@@ -20,7 +21,13 @@ import {
   type NativeWorkspaceRegistryLike,
 } from './bridge/assistant-aggregator.ts'
 import { AssistantService, type AssistantAcpPort } from './bridge/assistant-service.ts'
-import { AssistantBindingStore, AssistantStateStore, assistantWorkspaceDir } from './bridge/assistant-store.ts'
+import {
+  AssistantBindingStore,
+  AssistantStateStore,
+  assistantGeneralWorkspaceDir,
+  assistantWorkspaceDir,
+  isSameDirectoryPath,
+} from './bridge/assistant-store.ts'
 import { AssistantAcpHistoryStore } from './bridge/assistant-acp-history-store.ts'
 import { AssistantMemoryStore } from './bridge/assistant-memory-store.ts'
 import { AssistantMemoryExtractor } from './bridge/assistant-memory-extractor.ts'
@@ -34,7 +41,12 @@ import {
 } from './bridge/assistant-native.ts'
 import { AssistantNativePort } from './bridge/assistant-native-port.ts'
 import { createAssistantMcpRuntime, type AssistantMcpSessionObservationLike } from './bridge/assistant-mcp.ts'
-import { buildAssistantToolSchemas, executeAssistantTool, type AssistantToolDeps } from './bridge/assistant-tools.ts'
+import {
+  GENERAL_WORKSPACE_MEMORY_ERROR,
+  buildAssistantToolSchemas,
+  executeAssistantTool,
+  type AssistantToolDeps,
+} from './bridge/assistant-tools.ts'
 import { buildAssistantDispatchRoster } from './impl/assistant-dispatch.ts'
 import { AssistantSendApprovalLedger } from './bridge/assistant-send-approval.ts'
 import { AssistantTaskTracker, type HostSessionControllerLike } from './bridge/assistant-tasks.ts'
@@ -42,7 +54,11 @@ import type { EventHub } from './impl.ts'
 import type { AssistantRpcSurface } from './impl/assistant-rpc.ts'
 import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from './protocol.ts'
 import type { SessionView } from './protocol.ts'
-import type { AssistantSnapshot, AssistantWorkspaceOption } from './protocol/assistant.ts'
+import {
+  ASSISTANT_GENERAL_WORKSPACE_TITLE,
+  type AssistantSnapshot,
+  type AssistantWorkspaceOption,
+} from './protocol/assistant.ts'
 
 const BROADCAST_COALESCE_MS = 120
 const STREAM_BROADCAST_COALESCE_MS = 250
@@ -227,8 +243,12 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     const memSettings = resolveAssistantMemorySettings(stateStore.getSettings().memory)
     if (!memSettings.enabled) return undefined
     const titles = new Map<string, string>()
-    for (const ws of readWorkspaces()) titles.set(ws.id, ws.title)
-    const bundle = memoryStore.buildContextBundle(titles, tag)
+    const excludedIds = new Set<string>()
+    for (const ws of readWorkspaces()) {
+      if (ws.isGeneral === true) excludedIds.add(ws.id)
+      else titles.set(ws.id, ws.title)
+    }
+    const bundle = memoryStore.buildContextBundle(titles, tag, excludedIds.size > 0 ? excludedIds : undefined)
     return bundle.text === '' ? undefined : bundle
   }
 
@@ -276,7 +296,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     memoryStore,
     getSettings: () => stateStore.getSettings(),
     getRecentMessages: () => assistant.getMessages(),
-    listWorkspaces: () => readWorkspaces().map(ws => ({ id: ws.id, title: ws.title })),
+    listWorkspaces: () => readWorkspaces().filter(ws => ws.isGeneral !== true).map(ws => ({ id: ws.id, title: ws.title })),
     resolveDefaultAcpAgent: () => port.resolvedDefaultAgent(),
     runNativeText: req => runNativeExtractionText(
       () => ctx.get('llm') as AssistantLlmLike | undefined,
@@ -355,11 +375,14 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const readWorkspaces = (): AssistantWorkspaceOption[] => {
     try {
       const registry = readWorkspaceRegistry()
+      const generalDir = assistantGeneralWorkspaceDir()
       const options: AssistantWorkspaceOption[] = []
       for (const ws of registry?.list?.() ?? []) {
         try {
           const path = workspaceMainDirectory(registry, ws)
-          if (path !== undefined) options.push({ id: ws.id, title: ws.title, path })
+          if (path === undefined) continue
+          const isGeneral = isSameDirectoryPath(path, generalDir)
+          options.push({ id: ws.id, title: ws.title, path, ...(isGeneral ? { isGeneral: true as const } : {}) })
         } catch { /* one broken entry must not clear the workspace options */ }
       }
       return options
@@ -368,10 +391,51 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     }
   }
 
+  const isGeneralWorkspaceId = (workspaceId: string): boolean => (
+    readWorkspaces().some(ws => ws.id === workspaceId && ws.isGeneral === true)
+  )
+
+  const readFallbackMode = (): 'general' | 'custom' | 'ask' => {
+    const settings = stateStore.getSettings()
+    if (settings.defaultDispatchWorkspaceId !== undefined) return 'custom'
+    if (settings.dispatchFallbackAskOnly === true) return 'ask'
+    return 'general'
+  }
+
+  let pendingGeneralWorkspace: Promise<AssistantWorkspaceOption | undefined> | undefined
+
+  const resolveFallbackWorkspace = async (): Promise<AssistantWorkspaceOption | undefined> => {
+    const existing = readWorkspaces().find(ws => ws.isGeneral === true)
+    if (existing !== undefined) return existing
+    if (pendingGeneralWorkspace !== undefined) return pendingGeneralWorkspace
+    const registry = readWorkspaceRegistry()
+    if (typeof registry?.create !== 'function') return undefined
+    const generalDir = resolve(assistantGeneralWorkspaceDir())
+    const job = (async (): Promise<AssistantWorkspaceOption | undefined> => {
+      mkdirSync(generalDir, { recursive: true })
+      const created = await registry.create!(generalDir, ASSISTANT_GENERAL_WORKSPACE_TITLE)
+      const path = workspaceMainDirectory(registry, created) ?? generalDir
+      return {
+        id: created.id,
+        title: created.title,
+        path,
+        isGeneral: true,
+      }
+    })()
+    pendingGeneralWorkspace = job
+    try {
+      return await job
+    } finally {
+      if (pendingGeneralWorkspace === job) pendingGeneralWorkspace = undefined
+    }
+  }
+
   const taskTracker = new AssistantTaskTracker({
     getSessionController: () => ctx.get('sessionController') as HostSessionControllerLike | undefined,
     listWorkspaces: readWorkspaces,
     getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
+    isFallbackAskOnly: () => stateStore.getSettings().dispatchFallbackAskOnly === true,
+    resolveFallbackWorkspace,
     getDefaultAgentId: () => manager.defaultAgent(),
     getDispatchSettings: () => stateStore.getSettings().dispatch,
     hasAgent: agentId => manager.defOf(agentId) !== undefined,
@@ -644,6 +708,8 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const toolDeps: AssistantToolDeps = {
     listWorkspaces: readWorkspaces,
     getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
+    getFallbackMode: readFallbackMode,
+    isGeneralWorkspaceId,
     getDispatchRoster: readDispatchRoster,
     getSnapshot: buildSnapshot,
     isSessionHidden: sessionId => assistant.hidesSession(sessionId) || extractionHiddenIds.has(sessionId) || isHiddenByOthers(sessionId),
@@ -722,7 +788,17 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     decideSendApproval: (approvalId, decision) => sendApprovals.decide(approvalId, decision),
     memoryList: () => memoryStore.list(),
     memoryRead: (scope, workspaceId) => memoryStore.read(scope, workspaceId),
-    memorySave: req => memoryStore.write(req),
+    memorySave: async req => {
+      const workspaceId = req.workspaceId?.trim()
+      if (req.scope === 'project' && workspaceId !== undefined && workspaceId !== '' && isGeneralWorkspaceId(workspaceId)) {
+        return {
+          ok: false,
+          error: 'invalid_params',
+          message: GENERAL_WORKSPACE_MEMORY_ERROR,
+        }
+      }
+      return memoryStore.write(req)
+    },
     memoryDelete: (scope, workspaceId, expectedHash) => memoryStore.delete(scope, workspaceId, expectedHash),
     memoryRestore: (scope, workspaceId, expectedHash) => memoryStore.restoreBackup(scope, workspaceId, expectedHash),
     onChanged: scheduleBroadcast,

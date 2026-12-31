@@ -156,9 +156,28 @@ describe('Personal assistant UI', () => {
     render(<AssistantSettingsTab acp={acp} ui={ui} />)
 
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('默认派发工作区'), { target: { value: 'ws-1' } })
+      fireEvent.change(screen.getByLabelText('通用 / 兜底工作区'), { target: { value: 'ws-1' } })
     })
-    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ defaultDispatchWorkspaceId: 'ws-1' })
+    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({
+      defaultDispatchWorkspaceId: 'ws-1',
+      dispatchFallbackAskOnly: null,
+    })
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('通用 / 兜底工作区'), { target: { value: '__ask__' } })
+    })
+    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({
+      defaultDispatchWorkspaceId: null,
+      dispatchFallbackAskOnly: true,
+    })
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('通用 / 兜底工作区'), { target: { value: '' } })
+    })
+    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({
+      defaultDispatchWorkspaceId: null,
+      dispatchFallbackAskOnly: null,
+    })
 
     const offButtons = screen.getAllByText('关闭')
     await act(async () => {
@@ -918,5 +937,55 @@ describe('Personal assistant UI', () => {
       fireEvent.click(btn512)
     })
     expect(mocks.assistant.updateSettings).toHaveBeenNthCalledWith(2, { context: { softCapTokens: 512_000 } })
+  })
+
+  it('hides duplicate built-in general workspace option when unset and excludes it from project memory list even with legacy entry', async () => {
+    const { acp, ui, mocks } = makeFakeStore(
+      { agents: [] },
+      {
+        workspaces: [
+          { id: 'ws-proj', title: 'Project A', path: '/repo/a' },
+          { id: 'ws-gen', title: 'NTR 通用', path: '/state/workspaces/general', isGeneral: true },
+        ],
+        settings: {
+          sidebarPanelEnabled: true,
+          floatingOrbEnabled: false,
+        },
+      },
+    )
+    mocks.assistant.memoryList = vi.fn(async () => ({
+      projects: [
+        { scope: 'project' as const, workspaceId: 'ws-gen', bytes: 120, updatedAt: 10 },
+        { scope: 'project' as const, workspaceId: 'ws-proj', bytes: 80, updatedAt: 20 },
+      ],
+    }))
+    const { rerender } = render(<AssistantSettingsTab acp={acp} ui={ui} />)
+    await act(async () => { await Promise.resolve() })
+    const fallbackSelect = screen.getByLabelText('通用 / 兜底工作区') as HTMLSelectElement
+    const optionValues = Array.from(fallbackSelect.options).map(opt => opt.value)
+    expect(optionValues).toEqual(['', '__ask__', 'ws-proj'])
+
+    // Explicit legacy selection of the built-in general workspace remains selectable/visible.
+    rerender(
+      <AssistantSettingsTab
+        acp={acp}
+        ui={{
+          ...ui,
+          assistant: {
+            ...ui.assistant!,
+            settings: { ...ui.assistant!.settings, defaultDispatchWorkspaceId: 'ws-gen' },
+          },
+        }}
+      />,
+    )
+    const explicitSelect = screen.getByLabelText('通用 / 兜底工作区') as HTMLSelectElement
+    expect(Array.from(explicitSelect.options).map(opt => opt.value)).toEqual(['', '__ask__', 'ws-proj', 'ws-gen'])
+
+    // Project memory scope excludes built-in general workspace even when a legacy entry exists.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '项目 (project_memory.md)' }))
+    })
+    const memoryWsSelect = screen.getByLabelText('选择工作区记忆') as HTMLSelectElement
+    expect(Array.from(memoryWsSelect.options).map(opt => opt.value)).toEqual(['ws-proj'])
   })
 })

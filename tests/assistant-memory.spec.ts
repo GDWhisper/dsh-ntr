@@ -725,4 +725,14 @@ describe('P1 review regression fixes', () => {
     expect(resetRes.ok).toBe(false)
     if (!resetRes.ok) expect(resetRes.error).toBe('persist_failed')
   })
+
+  it('excludes built-in general workspace ids from buildContextBundle project memory index', async () => {
+    const store = new AssistantMemoryStore(join(dir, 'memory-exclude'))
+    expect((await store.write({ scope: 'project', workspaceId: 'ws-proj', content: 'proj note' })).ok).toBe(true)
+    expect((await store.write({ scope: 'project', workspaceId: 'ws-gen', content: 'legacy general note' })).ok).toBe(true)
+    const titles = new Map([['ws-proj', 'Project A'], ['ws-gen', 'NTR 通用']])
+    const bundle = store.buildContextBundle(titles, 'assistant-memory', new Set(['ws-gen']))
+    expect(bundle.text).toContain('ws-proj')
+    expect(bundle.text).not.toContain('ws-gen')
+  })
 })

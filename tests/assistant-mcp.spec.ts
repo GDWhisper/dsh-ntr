@@ -8,7 +8,7 @@ import {
   setAssistantMcpSeam,
 } from '../src/bridge/mcp.ts'
 import { AgentBridge } from '../src/bridge/agent-bridge.ts'
-import { ASSISTANT_ACP_INSTRUCTIONS, ASSISTANT_INSTRUCTIONS } from '../src/bridge/assistant-tools.ts'
+import { ASSISTANT_ACP_INSTRUCTIONS, ASSISTANT_INSTRUCTIONS, executeAssistantTool } from '../src/bridge/assistant-tools.ts'
 import { createAssistantMcpRuntime } from '../src/bridge/assistant-mcp.ts'
 import type { AssistantSnapshot } from '../src/protocol/assistant.ts'
 
@@ -344,5 +344,44 @@ describe('assistant scope isolation & loopback MCP', () => {
     } finally {
       r2.dispose()
     }
+  })
+
+  it('exposes fallbackMode in assistant_list_workspaces and blocks project memory writes for built-in general workspace', async () => {
+    const write = vi.fn(async () => ({ ok: true as const, document: { scope: 'project' as const, content: '', exists: false, bytes: 0 } }))
+    const deps = {
+      listWorkspaces: () => [
+        { id: 'ws-proj', title: 'App', path: '/repo/app' },
+        { id: 'ws-gen', title: 'NTR 通用', path: '/state/workspaces/general', isGeneral: true as const },
+      ],
+      getDefaultWorkspaceId: () => undefined,
+      getFallbackMode: () => 'general' as const,
+      isGeneralWorkspaceId: (id: string) => id === 'ws-gen',
+      getSnapshot: async () => ({
+        settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false },
+        binding: { state: 'ready' as const },
+        items: [],
+        badge: { attention: 0, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'idle' as const, count: 0 },
+        generatedAt: 0,
+      }),
+      dispatchTask: async () => ({ ok: false as const, error: 'dispatch_unavailable' as const, message: 'nope' }),
+      dismissNotification: () => ({ ok: true as const }),
+      memoryStore: { write } as never,
+      isMemoryEnabled: () => true,
+    }
+    const listRes = await executeAssistantTool(deps, 'assistant_list_workspaces', {})
+    expect(listRes.isError).toBe(false)
+    expect(JSON.parse(listRes.text)).toMatchObject({
+      fallbackMode: 'general',
+      defaultDispatchWorkspaceId: null,
+      builtInGeneralWorkspaceId: 'ws-gen',
+    })
+    const memRes = await executeAssistantTool(deps, 'assistant_memory_write', {
+      scope: 'project',
+      workspaceId: '  ws-gen  ',
+      content: 'random chore note',
+    })
+    expect(memRes.isError).toBe(true)
+    expect(JSON.parse(memRes.text).message).toContain('global')
+    expect(write).not.toHaveBeenCalled()
   })
 })

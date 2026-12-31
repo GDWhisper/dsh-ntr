@@ -482,11 +482,13 @@ export class AssistantMemoryStore {
   buildContextBundle(
     workspaceTitles: ReadonlyMap<string, string>,
     tag: 'assistant-memory' | 'memory-update' = 'assistant-memory',
+    excludeWorkspaceIds?: ReadonlySet<string>,
   ): MemoryContextBundle {
     const meta = this.loadMeta()
     const globalDoc = this.readDocumentSync('global', undefined, meta)
     const projects: Array<{ workspaceId: string; title?: string; bytes: number; hash: string }> = []
     for (const record of Object.values(meta.projects)) {
+      if (excludeWorkspaceIds?.has(record.workspaceId) === true) continue
       const doc = this.readDocumentSync('project', record.workspaceId, meta)
       if (!doc.exists || doc.bytes === 0) continue
       const title = workspaceTitles.get(record.workspaceId)

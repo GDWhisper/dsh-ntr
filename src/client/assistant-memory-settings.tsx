@@ -79,7 +79,9 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
   const loadSeqRef = useRef(0)
   const activeTargetRef = useRef(`${scope}:${selectedWorkspaceId}`)
   activeTargetRef.current = `${scope}:${selectedWorkspaceId}`
-  const workspaceIdsKey = workspaces.map(ws => ws.id).join('\u0000')
+  const generalWorkspaceIds = new Set(workspaces.filter(ws => ws.isGeneral === true).map(ws => ws.id))
+  const memoryWorkspaces = workspaces.filter(ws => ws.isGeneral !== true)
+  const workspaceIdsKey = memoryWorkspaces.map(ws => ws.id).join('\u0000')
 
   const patchMemory = (next: AssistantMemorySettingsPatch): Promise<boolean> => patch({ memory: next })
 
@@ -144,7 +146,9 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
       if (!alive) return
       setSelectedWorkspaceId(prev => {
         if (prev !== '') return prev
-        return workspaces[0]?.id ?? entries[0]?.workspaceId ?? ''
+        return memoryWorkspaces[0]?.id
+          ?? entries.find(entry => entry.workspaceId !== undefined && !generalWorkspaceIds.has(entry.workspaceId))?.workspaceId
+          ?? ''
       })
     })
     return () => { alive = false }
@@ -281,14 +285,14 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
     if (clampedMs !== mem.extractIdleMs) void patchMemory({ extractIdleMs: clampedMs })
   }
 
-  // Merge registered workspaces with any historical project memory records.
-  const workspaceOptions: Array<{ id: string; label: string }> = workspaces.map(ws => ({
+  // Merge registered project workspaces (excluding the built-in general fallback dir) with any historical memory records.
+  const workspaceOptions: Array<{ id: string; label: string }> = memoryWorkspaces.map(ws => ({
     id: ws.id,
     label: ws.title || ws.path || ws.id,
   }))
   const knownIds = new Set(workspaceOptions.map(opt => opt.id))
   for (const entry of projectEntries) {
-    if (entry.workspaceId !== undefined && !knownIds.has(entry.workspaceId)) {
+    if (entry.workspaceId !== undefined && !generalWorkspaceIds.has(entry.workspaceId) && !knownIds.has(entry.workspaceId)) {
       workspaceOptions.push({ id: entry.workspaceId, label: `${entry.workspaceId} (${formatBytes(entry.bytes)})` })
     }
   }

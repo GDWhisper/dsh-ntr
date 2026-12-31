@@ -32,6 +32,10 @@ export interface AssistantToolSessionObservationLike {
 export interface AssistantToolDeps {
   listWorkspaces: () => readonly AssistantWorkspaceOption[]
   getDefaultWorkspaceId: () => string | undefined
+  /** Effective fallback mode when `assistant_dispatch_task` omits `workspaceId`. */
+  getFallbackMode?: () => 'general' | 'custom' | 'ask'
+  /** Return true when `workspaceId` points at the built-in general fallback workspace (no per-project memory). */
+  isGeneralWorkspaceId?: (workspaceId: string) => boolean
   /** Return the live role-based dispatch roster (default role, enabled roles, schema text). */
   getDispatchRoster?: () => AssistantDispatchRosterState
   getSnapshot: () => Promise<AssistantSnapshot>
@@ -55,11 +59,14 @@ export interface AssistantToolDeps {
   onChanged?: () => void
 }
 
+export const GENERAL_WORKSPACE_MEMORY_ERROR = 'The built-in general fallback workspace does not store project memory; use scope "global" for general preferences and cross-task facts.'
+
 const ASSISTANT_SHARED_RULES = [
   'Follow-up rule: when the user asks for a follow-up on an existing task session (for example committing changes, fixing a follow-up issue, running tests, or clarifying results from a recently finished task), prefer `assistant_send_to_session` with that sessionId instead of spawning a new session. Use `assistant_dispatch_task` only for new, independent tasks.',
   'Dispatch role rule: `assistant_dispatch_task` picks a project lead using the assistant\'s role-based roster (NOT `acp_delegate`). Each role defines a `primary` lead and optional `backup` lead; ACP agents and DSH native sessions are equal citizens in both slots. Call `assistant_list_dispatch_targets` for the latest roles, or pass `roleId` from the schema (if omitted together with all target fields, dispatch uses the configured default role). If a role\'s primary is unavailable or fails before task start (even with same-channel overrides), dispatch automatically falls back to its backup using the backup\'s own defaults and reports `fallback` — explain that switch to the user. Explicit targeting (`channel`/`agentId`/`acpModel`/`acpEffort`/`acpMode` for ACP, or `channel`/`agentPreset`/`model`/`effort` for native) without `roleId` is always allowed even when the target is not in any role.',
   'Approval gate: never send a message to a session you did not originally dispatch without user consent. Calling `assistant_send_to_session` on such a session pauses for explicit user approval on the host; if the user denies or the approval times out/cancels, stop and report that clearly instead of bypassing the gate or opening a duplicate task session without asking.',
-  'Memory rule: durable cross-session notes live in global memory (`user_profile.md`) and per-workspace project memory (`project_memory.md`). When the user asks to remember, update, or forget a preference/fact, use `assistant_memory_read` and `assistant_memory_write` (full merged Markdown) or `assistant_memory_delete`. Before dispatching or answering project-specific questions, check the Project Memory Index and read the relevant `workspaceId` via `assistant_memory_read`; when dispatching a task to a project, include any relevant memory excerpts in `task` because project sessions do not read assistant memory automatically. Never store passwords, API keys, or tokens.',
+  'Workspace routing rule: when a task belongs to a specific registered project workspace, pass that project\'s `workspaceId`. When a task does NOT belong to any listed project (for example general computer chores, one-off errands, cross-project work, or looking up information), omit `workspaceId` so dispatch uses the configured fallback / general workspace (`fallbackMode` from `assistant_list_workspaces`: `"general"` routes to the built-in general directory, `"custom"` routes to the user-selected fallback workspace, and `"ask"` means you must ask the user first). If dispatch returns `workspace_required`, stop and ask the user which workspace to use.',
+  'Memory rule: durable cross-session notes live in global memory (`user_profile.md`) and per-workspace project memory (`project_memory.md`). When the user asks to remember, update, or forget a preference/fact, use `assistant_memory_read` and `assistant_memory_write` (full merged Markdown) or `assistant_memory_delete`. Before dispatching or answering project-specific questions, check the Project Memory Index and read the relevant `workspaceId` via `assistant_memory_read`; when dispatching a task to a project, include any relevant memory excerpts in `task` because project sessions do not read assistant memory automatically. Do not store `project_memory.md` under the built-in general fallback workspace — put general user preferences and cross-task facts in `scope: "global"` instead. Never store passwords, API keys, or tokens.',
   'Use the provided tools directly whenever live workspace or session state is needed. Reply in the user\'s language.',
 ] as const
 
@@ -75,7 +82,7 @@ export const ASSISTANT_INSTRUCTIONS = [
 export const ASSISTANT_ACP_INSTRUCTIONS = [
   'You are acting as the user\'s personal NTR Assistant (dispatcher) inside DeepSeek Harness (DSH), NOT as a coding agent working directly inside a repository.',
   'You help monitor workspaces and sessions, answer questions concisely, mark notifications read, continue existing task sessions, and dispatch new project-scoped tasks into real top-level ACP or native DSH conversations.',
-  'Your current working directory is an empty dedicated assistant workspace, NOT a project repository. Do NOT use shell, file-read, search, or edit tools to hunt for repositories, inspect `~/.dsh` or agent project folders, modify code, or run build/test/release commands directly. Instead, call the `dsh-assistant` MCP tools (`assistant_list_workspaces`, `assistant_list_sessions`, `assistant_list_dispatch_targets`, `assistant_read_session_summary`, `assistant_send_to_session`, `assistant_dispatch_task`) to locate the right workspace/session and delegate work. If those `dsh-assistant` tools are unavailable in this runtime, tell the user clearly instead of falling back to local shell commands.',
+  'Your current working directory is an empty dedicated assistant workspace, NOT a project repository. Do NOT use shell, file-read, search, or edit tools to hunt for repositories, inspect `~/.dsh` or agent project folders, modify code, or run build/test/release commands directly. Instead, call the `dsh-assistant` MCP tools (`assistant_list_workspaces`, `assistant_list_sessions`, `assistant_list_dispatch_targets`, `assistant_read_session_summary`, `assistant_send_to_session`, `assistant_dispatch_task`) to locate the right workspace/session and delegate work (for general/non-project tasks such as computer chores or lookups that need tools, call `assistant_dispatch_task` without `workspaceId` so it lands in the fallback/general workspace). If those `dsh-assistant` tools are unavailable in this runtime, tell the user clearly instead of falling back to local shell commands.',
   ...ASSISTANT_SHARED_RULES,
 ].join('\n')
 
@@ -105,7 +112,7 @@ function jsonText(value: unknown, isError = false): AssistantToolExecResult {
 export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   {
     name: 'assistant_list_workspaces',
-    description: 'List registered DSH project workspaces and the configured default dispatch workspace.',
+    description: 'List registered DSH project workspaces and how non-project / unspecified dispatches fall back (`fallbackMode`: `"general"`, `"custom"`, or `"ask"`).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -144,7 +151,7 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
   {
     name: 'assistant_dispatch_task',
-    description: 'Create a NEW top-level ACP or native DSH conversation inside a registered workspace for an independent project-scoped task. Prefer selecting a configured project-lead `roleId` (each role has a primary and optional backup; ACP and native are equal citizens), or pass explicit target fields (`channel` + ACP/native fields) directly when requested. For follow-up instructions on an existing session (such as committing or refining a just-finished task), prefer `assistant_send_to_session` instead.',
+    description: 'Create a NEW top-level ACP or native DSH conversation for an independent task. Pass `workspaceId` when the task belongs to a specific project; omit `workspaceId` for non-project / general tasks so dispatch uses the configured fallback / general workspace (or returns `workspace_required` when set to ask first). Prefer selecting a configured project-lead `roleId` (each role has a primary and optional backup; ACP and native are equal citizens), or pass explicit target fields (`channel` + ACP/native fields) directly when requested. For follow-up instructions on an existing session (such as committing or refining a just-finished task), prefer `assistant_send_to_session` instead.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -287,9 +294,15 @@ export async function executeAssistantTool(
 ): Promise<AssistantToolExecResult> {
   switch (name) {
     case 'assistant_list_workspaces': {
+      const workspaces = deps.listWorkspaces()
+      const defaultDispatchWorkspaceId = deps.getDefaultWorkspaceId() ?? null
+      const fallbackMode = deps.getFallbackMode?.() ?? (defaultDispatchWorkspaceId !== null ? 'custom' : 'general')
+      const generalWs = workspaces.find(ws => ws.isGeneral === true)
       return jsonText({
-        defaultDispatchWorkspaceId: deps.getDefaultWorkspaceId() ?? null,
-        workspaces: deps.listWorkspaces(),
+        fallbackMode,
+        defaultDispatchWorkspaceId,
+        ...(generalWs === undefined ? {} : { builtInGeneralWorkspaceId: generalWs.id }),
+        workspaces,
       })
     }
 
@@ -584,7 +597,13 @@ export async function executeAssistantTool(
       const scope = args.scope === 'global' || args.scope === 'project' ? args.scope : undefined
       if (scope === undefined) return jsonText({ error: 'invalid_params', message: 'scope must be "global" or "project"' }, true)
       if (typeof args.content !== 'string') return jsonText({ error: 'invalid_params', message: 'content must be a string' }, true)
-      const workspaceId = typeof args.workspaceId === 'string' ? args.workspaceId : undefined
+      const workspaceId = typeof args.workspaceId === 'string' ? args.workspaceId.trim() : undefined
+      if (scope === 'project' && workspaceId !== undefined && workspaceId !== '' && deps.isGeneralWorkspaceId?.(workspaceId) === true) {
+        return jsonText({
+          error: 'invalid_params',
+          message: GENERAL_WORKSPACE_MEMORY_ERROR,
+        }, true)
+      }
       const res = await deps.memoryStore.write({ scope, workspaceId, content: args.content })
       if (!res.ok) return jsonText({ error: res.error, message: res.message }, true)
       deps.onMemoryChanged?.()
