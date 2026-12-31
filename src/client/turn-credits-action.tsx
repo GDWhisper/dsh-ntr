@@ -36,14 +36,17 @@ export function AcpTurnCredits(props: AcpChatInjected & { sessionId: string; mes
   }
   if (reading.freeCredits > 0) {
     const figure = formatTurnCredits(reading.freeCredits)
-    parts.push(props.acp.label(`${figure} 免费积分`, `${figure} free credits`))
+    parts.push(props.acp.label(`已省 ${figure} 积分`, `saved ${figure} credits`))
   }
   if (parts.length === 0) return null
+  const title = reading.freeCredits > 0
+    ? props.acp.label('免费模型未扣积分，按原价折算为已省积分', 'Free models are not billed; shown as original-price savings')
+    : props.acp.label('本轮消耗积分', 'Credits used this turn')
   return (
     <span
       className="ntr-turn-credits"
       data-ntr-turn-credits=""
-      title={props.acp.label('本轮消耗积分', 'Credits used this turn')}
+      title={title}
     >
       {parts.join(' · ')}
     </span>
