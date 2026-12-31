@@ -33,6 +33,7 @@ import {
   type AssistantContextStatusView,
 } from '../protocol/assistant-context.ts'
 import type { AssistantLlmLike, AssistantNativeRunner, AssistantNativeRunErrorCode } from './assistant-native.ts'
+import { formatAssistantTaskNoticeBatch } from './assistant-task-notice.ts'
 import {
   estimateSummaryTokens,
   resolveCompactionModel,
@@ -103,6 +104,8 @@ export class AssistantNativePort {
   private compactController: AbortController | undefined
   private shadowTimer: ReturnType<typeof setTimeout> | undefined
   private activeMsgId: string | undefined
+  private readonly pendingTaskNotices: string[] = []
+  private pendingNoticeBatch: string[] | undefined
   private lastError: string | undefined
   private resetEpoch = 0
   private seq = 0
@@ -279,6 +282,19 @@ export class AssistantNativePort {
     const id = `nn-${String(this.now())}-${String(++this.seq)}`
     this.pushUi({ id, role: 'assistant', kind: 'notice', text: trimmed, createdAt: this.now(), status })
     if (!this.persist()) this.deps.onBindingChange()
+    this.pendingTaskNotices.push(trimmed)
+    queueMicrotask(() => { this.flushPendingTaskNotices() })
+  }
+
+  private flushPendingTaskNotices(): void {
+    if (this.disposed || this.abortController !== undefined || this.pendingTaskNotices.length === 0) return
+    const batch = this.pendingTaskNotices.splice(0)
+    this.pendingNoticeBatch = batch
+    const res = this.startPrompt(formatAssistantTaskNoticeBatch(batch), undefined, undefined, 'task-notice')
+    if (!res.ok) {
+      this.pendingNoticeBatch = undefined
+      this.pendingTaskNotices.unshift(...batch)
+    }
   }
 
   getBindingView(): AssistantBindingView {
@@ -579,7 +595,9 @@ export class AssistantNativePort {
     text: string,
     attachments?: readonly AssistantAttachmentInput[],
     coldWakeAction?: AssistantColdWakeAction,
+    delivery?: 'task-notice',
   ): AssistantNativePromptResult {
+    const noticeDelivery = delivery === 'task-notice'
     if (this.disposed) {
       return { ok: false, error: 'cancelled', message: 'Assistant service is disposed' }
     }
@@ -624,27 +642,36 @@ export class AssistantNativePort {
     const userMsgId = `nu-${String(createdAt)}-${String(this.seq)}`
     const assistantMsgId = `na-${String(createdAt)}-${String(this.seq)}`
     this.activeMsgId = assistantMsgId
-    this.pushUi({
-      id: userMsgId,
-      role: 'user',
-      text,
-      createdAt,
-      status: 'done',
-      ...(hasAttachments
-        ? {
-            attachments: attachments.map(att => {
-              const thumbnailUrl = att.kind === 'image' ? this.deps.mediaStore?.saveImage(att) : undefined
-              return {
-                kind: att.kind,
-                name: att.name,
-                ...(att.mimeType === undefined ? {} : { mimeType: att.mimeType }),
-                bytes: att.bytes,
-                ...(thumbnailUrl === undefined ? {} : { thumbnailUrl }),
-              }
-            }),
-          }
-        : {}),
-    })
+    let consumedNotices: string[] | undefined
+    if (!noticeDelivery && this.pendingTaskNotices.length > 0) {
+      consumedNotices = this.pendingTaskNotices.splice(0)
+    }
+    const modelText = noticeDelivery
+      ? text
+      : (consumedNotices === undefined ? text : `${formatAssistantTaskNoticeBatch(consumedNotices)}\n\n${text}`)
+    if (!noticeDelivery) {
+      this.pushUi({
+        id: userMsgId,
+        role: 'user',
+        text,
+        createdAt,
+        status: 'done',
+        ...(hasAttachments
+          ? {
+              attachments: attachments.map(att => {
+                const thumbnailUrl = att.kind === 'image' ? this.deps.mediaStore?.saveImage(att) : undefined
+                return {
+                  kind: att.kind,
+                  name: att.name,
+                  ...(att.mimeType === undefined ? {} : { mimeType: att.mimeType }),
+                  bytes: att.bytes,
+                  ...(thumbnailUrl === undefined ? {} : { thumbnailUrl }),
+                }
+              }),
+            }
+          : {}),
+      })
+    }
     this.pushUi({ id: assistantMsgId, role: 'assistant', text: '', createdAt, status: 'streaming', activity: 'thinking' })
     this.lastError = undefined
     this.deps.onMessagesChange(true)
@@ -734,7 +761,7 @@ export class AssistantNativePort {
         settings,
         history: historySnapshot,
         ...(this.rollingSummary === undefined ? {} : { rollingSummary: this.rollingSummary.text }),
-        text,
+        text: modelText,
         ...(memoryPrefix === undefined ? {} : { memoryPrefix }),
         attachments,
         signal: controller.signal,
@@ -838,9 +865,19 @@ export class AssistantNativePort {
       this.persist()
       this.deps.onMessagesChange(true)
       this.deps.onBindingChange()
-      if (result.ok && !this.disposed) {
-        this.deps.onTurnComplete?.()
-        this.maybeAutoCompactAfterTurn()
+      if (result.ok) {
+        if (noticeDelivery) this.pendingNoticeBatch = undefined
+        if (!this.disposed) {
+          this.deps.onTurnComplete?.()
+          this.maybeAutoCompactAfterTurn()
+          this.flushPendingTaskNotices()
+        }
+      } else {
+        if (consumedNotices !== undefined) this.pendingTaskNotices.unshift(...consumedNotices)
+        if (noticeDelivery && this.pendingNoticeBatch !== undefined) {
+          this.pendingTaskNotices.unshift(...this.pendingNoticeBatch)
+          this.pendingNoticeBatch = undefined
+        }
       }
     }
 
@@ -860,6 +897,11 @@ export class AssistantNativePort {
       this.lastError = message
       this.abortController = undefined
       this.activeMsgId = undefined
+      if (consumedNotices !== undefined) this.pendingTaskNotices.unshift(...consumedNotices)
+      if (noticeDelivery && this.pendingNoticeBatch !== undefined) {
+        this.pendingTaskNotices.unshift(...this.pendingNoticeBatch)
+        this.pendingNoticeBatch = undefined
+      }
       this.persist()
       this.deps.onMessagesChange(true)
       this.deps.onBindingChange()
@@ -908,6 +950,8 @@ export class AssistantNativePort {
     }
     this.abortController = undefined
     this.activeMsgId = undefined
+    this.pendingTaskNotices.length = 0
+    this.pendingNoticeBatch = undefined
     this.lastError = undefined
     this.llmMessages = []
     this.uiMessages = []

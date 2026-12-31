@@ -726,4 +726,36 @@ describe('AssistantService', () => {
     expect(store.get()?.sessionId).toBe('host-1')
     expect(startSpy).not.toHaveBeenCalled()
   })
+
+  it('delivers task notices to the assistant model as a hidden automated turn and queues while busy', async () => {
+    const { port, calls } = createFakePort()
+    const svc = new AssistantService({
+      port,
+      bindingStore: store,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      now: () => 7000,
+    })
+    svc.noteTaskNotice('Project task "Release" finished', 'done')
+    // The quiet UI notice is appended synchronously before the automated turn starts.
+    expect(svc.getMessages().at(-1)).toMatchObject({ role: 'assistant', kind: 'notice', text: 'Project task "Release" finished' })
+    await vi.waitFor(() => { expect(port.prompt).toHaveBeenCalledTimes(1) })
+    const firstPrompt = vi.mocked(port.prompt).mock.calls[0]?.[1]
+    expect(typeof firstPrompt).toBe('string')
+    expect(firstPrompt).toContain('<task-notice>')
+    expect(firstPrompt).toContain('Project task "Release" finished')
+    expect(svc.getMessages().some(msg => msg.role === 'user')).toBe(false)
+    expect(svc.getMessages().filter(msg => msg.status === 'streaming')).toHaveLength(1)
+    expect(svc.getMessages().at(-1)).toMatchObject({ role: 'assistant', status: 'streaming' })
+
+    // A settlement arriving mid-turn stays queued until the active turn ends.
+    svc.noteTaskNotice('Second task finished', 'done')
+    expect(port.prompt).toHaveBeenCalledTimes(1)
+    svc.noteTurnEnd('host-1', 'turn-1')
+    await vi.waitFor(() => { expect(port.prompt).toHaveBeenCalledTimes(2) })
+    const secondPrompt = vi.mocked(port.prompt).mock.calls[1]?.[1]
+    expect(typeof secondPrompt).toBe('string')
+    expect(secondPrompt).toContain('Second task finished')
+    expect(calls.filter(call => call.startsWith('prompt:'))).toHaveLength(2)
+  })
 })

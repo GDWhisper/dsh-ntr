@@ -249,6 +249,46 @@ describe('Personal assistant notifications', () => {
     expect(screen.queryByRole('button', { name: '允许' })).toBeNull()
   })
 
+  it('marks settled assistant task results read automatically when the assistant surface is viewed', async () => {
+    const { acp, mocks } = makeFakeStore({}, {
+      badge: { attention: 0, failedUnread: 0, finishedUnread: 1, running: 0, tone: 'finished', count: 1 },
+      items: [
+        {
+          sessionId: 'dsh-task-done',
+          source: 'acp',
+          kind: 'chat',
+          title: 'Settled task chat',
+          status: 'finished',
+          updatedAt: 4321,
+          unread: true,
+          canDecideInline: false,
+          assistantTracked: true,
+          openable: true,
+          archived: false,
+        },
+        {
+          sessionId: 'ordinary-unread',
+          source: 'acp',
+          kind: 'chat',
+          title: 'Ordinary chat',
+          status: 'finished',
+          updatedAt: 5000,
+          unread: true,
+          canDecideInline: false,
+          openable: true,
+          archived: false,
+        },
+      ],
+    })
+    render(<AssistantPanel acp={acp} onOpenSession={() => {}} />)
+    await vi.waitFor(() => {
+      expect(mocks.assistant.clearResults).toHaveBeenCalledWith([
+        { sessionId: 'dsh-task-done', cursorAt: 4321 },
+      ])
+    })
+    expect(mocks.assistant.clearResults).toHaveBeenCalledTimes(1)
+  })
+
   it('relays a tracked native assistant task ask read-only with a jump link', () => {
     const onOpenSession = vi.fn()
     const { acp } = makeFakeStore({}, {

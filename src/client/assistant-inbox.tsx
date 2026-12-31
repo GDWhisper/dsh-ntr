@@ -19,6 +19,7 @@ import { PermissionQuestionCard } from './permission-question-card.tsx'
 import { pendingPermissionFrom, type PendingPermission } from './store/permission.ts'
 import type { AcpStore, UiState } from './store.ts'
 import type {
+  AssistantDismissCursor,
   AssistantSessionItem,
   AssistantSessionStatus,
   AssistantSnapshot,
@@ -169,6 +170,21 @@ export function collectAssistantRelayAsks(
       + sessionElicitations.length
       + nativeAttention.length,
   }
+}
+
+/** Unread terminal results from assistant-dispatched tasks, ready for bulk dismissal. */
+export function unreadAssistantTaskDismissals(snapshot: AssistantSnapshot | undefined): AssistantDismissCursor[] {
+  if (snapshot === undefined) return []
+  const seen = new Set<string>()
+  const entries: AssistantDismissCursor[] = []
+  for (const item of snapshot.items) {
+    if (item.archived || item.assistantTracked !== true || !item.unread) continue
+    if (item.status !== 'finished' && item.status !== 'failed' && item.status !== 'aborted') continue
+    if (seen.has(item.sessionId)) continue
+    seen.add(item.sessionId)
+    entries.push({ sessionId: item.sessionId, cursorAt: item.updatedAt })
+  }
+  return entries
 }
 
 export function summarizeAssistantActivity(

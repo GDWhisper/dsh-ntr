@@ -17,8 +17,13 @@ import {
   type AssistantDraftAttachment,
 } from './assistant-attachment-utils.ts'
 import { useStickyScroll } from './assistant-chat-hooks.ts'
-import { AssistantRelayAsks, AssistantTaskReceipts, summarizeAssistantActivity } from './assistant-inbox.tsx'
-import { AssistantLogo } from './assistant-logo.tsx'
+import {
+  AssistantRelayAsks,
+  AssistantTaskReceipts,
+  summarizeAssistantActivity,
+  unreadAssistantTaskDismissals,
+} from './assistant-inbox.tsx'
+import { AssistantLogo, usePageHidden } from './assistant-logo.tsx'
 import { AssistantMessageItem } from './assistant-message.tsx'
 import {
   AssistantIcon,
@@ -183,6 +188,23 @@ export function AssistantChat({
   const readQueueRef = useRef<Promise<void>>(Promise.resolve())
   const mountedRef = useRef(true)
   const wasFocusedOnSendRef = useRef(false)
+  const autoReadKeyRef = useRef('')
+  const pageHidden = usePageHidden()
+
+  // Viewing the assistant surface while the page is visible acknowledges
+  // settled task results, clearing the sidebar unread badge without an extra click.
+  useEffect(() => {
+    if (pageHidden || snapshot === undefined) return
+    const entries = unreadAssistantTaskDismissals(snapshot)
+    if (entries.length === 0) {
+      autoReadKeyRef.current = ''
+      return
+    }
+    const key = entries.map(entry => `${entry.sessionId}:${String(entry.cursorAt)}`).join('|')
+    if (autoReadKeyRef.current === key) return
+    autoReadKeyRef.current = key
+    void acp.assistant.clearResults(entries)
+  }, [acp, pageHidden, snapshot])
   const prevBusyRef = useRef(false)
 
   attachmentsRef.current = attachments

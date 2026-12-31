@@ -514,6 +514,48 @@ describe('AssistantService dual-channel routing', () => {
     expect(svc2.getMessages()).toEqual([])
   })
 
+  it('delivers task notices through an automated native turn without a synthetic user bubble', async () => {
+    const dir = makeTempDir()
+    const historyFile = join(dir, 'assistant-native-history.json')
+    let settings: AssistantSettings = {
+      ...DEFAULT_ASSISTANT_SETTINGS,
+      channel: 'native',
+      nativeModel: { provider: 'openai', model: 'gpt-5' },
+    }
+    const seenMessages: unknown[][] = []
+    const llm: AssistantLlmLike = {
+      stream: options => {
+        seenMessages.push(options.messages)
+        return chunksOf([
+          { type: 'text-delta', index: 0, text: 'Task done, report follows' },
+          { type: 'finish', reason: { kind: 'stop' } },
+        ])
+      },
+    }
+    const nativePort = new AssistantNativePort({
+      runner: new AssistantNativeRunner({ getLlm: () => llm, executeTool: async () => ({ text: '{}', isError: false }) }),
+      historyStore: new AssistantNativeHistoryStore(historyFile),
+      getSettings: () => settings,
+      onBindingChange: () => {},
+      onMessagesChange: () => {},
+    })
+    const svc = new AssistantService({
+      port: makeStubAcpPort(),
+      bindingStore: new AssistantBindingStore(join(dir, 'assistant-bindings.json')),
+      getSettings: () => settings,
+      native: nativePort,
+    })
+    svc.noteTaskNotice('Project task "Release" finished', 'done')
+    expect(svc.getMessages().at(-1)).toMatchObject({ kind: 'notice', text: 'Project task "Release" finished' })
+    await vi.waitFor(() => {
+      expect(svc.getMessages().map(m => m.text)).toEqual(['Project task "Release" finished', 'Task done, report follows'])
+    })
+    expect(svc.getMessages().every(msg => msg.role === 'assistant')).toBe(true)
+    const modelInput = JSON.stringify(seenMessages[0] ?? [])
+    expect(modelInput).toContain('<task-notice>')
+    expect(JSON.stringify(seenMessages[0] ?? [])).toContain('Project task \\"Release\\" finished')
+  })
+
   it('preserves in-memory native messages when historyStore.clear fails during reset', () => {
     const dir = makeTempDir()
     const historyStore = new AssistantNativeHistoryStore(join(dir, 'h.json'))

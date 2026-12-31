@@ -24,7 +24,6 @@ import {
   ASSISTANT_ERROR_CODE_MAX_CHARS,
   ASSISTANT_ERROR_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGES_MAX,
-  normalizeAssistantSettings,
   type AssistantActivityKind,
   type AssistantAttachmentInput,
   type AssistantBindingView,
@@ -32,8 +31,7 @@ import {
   type AssistantSettings,
 } from '../protocol/assistant.ts'
 import { capAssistantText, cloneAssistantUiMessage } from '../protocol/assistant-message-parts.ts'
-import { parseCatalogOptions, type DelegateLiveOptions } from '../impl.ts'
-import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from '../protocol/doubao-capability.ts'
+import type { DelegateLiveOptions } from '../impl.ts'
 import { prepareAssistantPromptBlocks } from './assistant-attachments.ts'
 import type { AssistantMediaStore } from './assistant-media-store.ts'
 import {
@@ -48,13 +46,17 @@ import {
 } from './assistant-store.ts'
 import type { AssistantAcpHistoryStore } from './assistant-acp-history-store.ts'
 import { formatAssistantAcpInstructionsEnvelope } from './assistant-tools.ts'
-import type { AssistantNativePort } from './assistant-native-port.ts'
+import { formatAssistantTaskNoticeBatch } from './assistant-task-notice.ts'
+import { AssistantTaskNoticeQueue } from './assistant-task-notice-queue.ts'
 import {
-  estimateAssistantTokens,
-  resolveAssistantContextSettings,
-  type AssistantColdWakeAction,
-  type AssistantContextStatusView,
-} from '../protocol/assistant-context.ts'
+  applyAssistantRouteOverrides,
+  buildAcpBindingView,
+  resolveAssistantRoute,
+  type ResolvedRoute,
+} from './assistant-acp-route.ts'
+import type { AssistantNativePort } from './assistant-native-port.ts'
+import { buildAcpContextStatus } from './assistant-context-status.ts'
+import type { AssistantColdWakeAction, AssistantContextStatusView } from '../protocol/assistant-context.ts'
 
 export interface AssistantSessionRestore {
   sessionId: string
@@ -133,15 +135,6 @@ export interface AssistantServiceDeps {
   now?: () => number
 }
 
-interface ResolvedRoute {
-  agentId: string
-  command?: string
-  model: string | null
-  effort: string | null
-  cwd: string
-  fingerprint: string
-}
-
 interface ScopedError {
   fingerprint: string | undefined
   message: string
@@ -156,16 +149,6 @@ function isUnknownSessionError(err: unknown): boolean {
     return true
   }
   return errorMessage(err).includes('unknown_session')
-}
-
-function buildFingerprint(
-  agentId: string,
-  command: string | undefined,
-  model: string | null,
-  effort: string | null,
-  cwd: string,
-): string {
-  return JSON.stringify([agentId, command ?? null, model, effort, cwd])
 }
 
 /**
@@ -193,7 +176,12 @@ export class AssistantService {
   private injectedSessionId: string | undefined
   private injectedInstructionsSessionId: string | undefined
   private activeAssistantMsgId: string | undefined
-  private pendingProvisional: { prepEpoch: number; userMsgId: string; assistantMsgId: string } | undefined
+  private pendingProvisional: { prepEpoch: number; userMsgId: string | undefined; assistantMsgId: string } | undefined
+  private readonly taskNotices = new AssistantTaskNoticeQueue({
+    isNative: () => this.isNativeChannel(),
+    isBusy: () => this.preparing || this.activeTurn || this.resetting,
+    deliver: text => this.sendPrompt(text, undefined, undefined, 'task-notice'),
+  })
   private lastChannel: 'acp' | 'native'
 
   constructor(private readonly deps: AssistantServiceDeps) {
@@ -271,6 +259,7 @@ export class AssistantService {
       status,
     })
     this.persistAcpHistory()
+    this.taskNotices.enqueue(trimmed)
   }
 
   /** Invalidate persisted binding if native session management deleted the underlying ACP session. */
@@ -341,60 +330,13 @@ export class AssistantService {
       this.lastError !== undefined && this.lastError.fingerprint === activeFp
         ? this.lastError.message
         : undefined
-    if (!route.ok) {
-      if (scopedError !== undefined) {
-        return { state: 'error', message: scopedError }
-      }
-      if (route.error === 'unconfigured') {
-        return { state: 'unconfigured', message: route.message }
-      }
-      return {
-        state: 'error',
-        ...(binding === undefined
-          ? {}
-          : {
-              agentId: binding.agentId,
-              ...(binding.model === null ? {} : { model: binding.model }),
-              effort: binding.effort,
-              cwd: binding.cwd,
-              updatedAt: binding.updatedAt,
-            }),
-        message: route.message,
-      }
-    }
-    if (scopedError !== undefined) {
-      return {
-        state: 'error',
-        agentId: route.route.agentId,
-        ...(route.route.model === null ? {} : { model: route.route.model }),
-        effort: route.route.effort,
-        cwd: route.route.cwd,
-        ...(binding === undefined ? {} : { updatedAt: binding.updatedAt }),
-        message: scopedError,
-      }
-    }
-    if (binding !== undefined && binding.fingerprint === route.route.fingerprint) {
-      const state = this.liveSessionId === binding.sessionId
-        ? 'ready'
-        : this.preparing
-          ? 'waking'
-          : 'released'
-      return {
-        state,
-        agentId: binding.agentId,
-        ...(binding.model === null ? {} : { model: binding.model }),
-        effort: binding.effort,
-        cwd: binding.cwd,
-        updatedAt: binding.updatedAt,
-      }
-    }
-    return {
-      state: this.preparing ? 'waking' : 'ready',
-      agentId: route.route.agentId,
-      ...(route.route.model === null ? {} : { model: route.route.model }),
-      effort: route.route.effort,
-      cwd: route.route.cwd,
-    }
+    return buildAcpBindingView({
+      binding,
+      route,
+      scopedError,
+      live: binding !== undefined && this.liveSessionId === binding.sessionId,
+      preparing: this.preparing,
+    })
   }
 
   /** Notify listeners after settings change without killing unrelated sessions. */
@@ -436,6 +378,7 @@ export class AssistantService {
     this.emitMessagesChange(true)
     this.emitBindingChange(this.getBindingView())
     if (completedCleanly) this.deps.onTurnComplete?.()
+    this.taskNotices.flush()
   }
 
   /** Mark the owned hidden session as parked (keeps binding on disk for resume). */
@@ -506,42 +449,21 @@ export class AssistantService {
     if (this.isNativeChannel() && this.deps.native !== undefined) {
       return this.deps.native.getContextStatus()
     }
-    const ctxSettings = resolveAssistantContextSettings(this.deps.getSettings().context)
-    const lastTurnAt = this.messages.length > 0 ? this.messages[this.messages.length - 1]!.createdAt : undefined
-    const idleMs = lastTurnAt === undefined ? undefined : Math.max(0, this.now() - lastTurnAt)
-    const approxText = this.messages.map(m => m.text).join('\n')
-    const estimatedTokens = estimateAssistantTokens(approxText)
-    const coldWakePending =
-      this.messages.length > 0
-      && estimatedTokens >= ctxSettings.shadowSummaryMinTokens
-      && idleMs !== undefined
-      && idleMs >= ctxSettings.cacheWindowMs
-    return {
-      channel: 'acp',
-      estimatedTokens,
-      contextWindow: 0,
-      availableBudgetTokens: 0,
-      compactionThresholdTokens: ctxSettings.softCapTokens,
-      hasRollingSummary: false,
-      hasShadowSummary: false,
-      compacting: false,
-      ...(lastTurnAt === undefined ? {} : { lastTurnAt }),
-      coldWakePending,
-      ...(idleMs === undefined ? {} : { coldWakeIdleMs: idleMs }),
-      coldWakePolicy: ctxSettings.coldWakePolicy,
-    }
+    return buildAcpContextStatus(this.messages, this.deps.getSettings(), this.now())
   }
 
   async sendPrompt(
     rawText: string,
     attachments?: readonly AssistantAttachmentInput[],
     coldWakeAction?: AssistantColdWakeAction,
+    delivery?: 'task-notice',
   ): Promise<AssistantPromptResult> {
+    const noticeDelivery = delivery === 'task-notice'
     if (this.isNativeChannel()) {
       if (this.deps.native === undefined) {
         return { ok: false, error: 'unconfigured', message: 'Native DSH model channel is not available on this host' }
       }
-      return this.deps.native.startPrompt(rawText.trim(), attachments, coldWakeAction)
+      return this.deps.native.startPrompt(rawText.trim(), attachments, coldWakeAction, delivery)
     }
     const text = rawText.trim()
     const hasAttachments = attachments !== undefined && attachments.length > 0
@@ -569,7 +491,8 @@ export class AssistantService {
     this.preparing = true
     let userMsgId: string | undefined
     let assistantMsgId: string | undefined
-    const appendProvisional = (activity: AssistantActivityKind): void => {
+    let consumedNotices: string[] | undefined
+    const appendProvisional = (activity: AssistantActivityKind, includeUser = true): void => {
       const attachmentViews = hasAttachments
         ? attachments.map(att => {
             const thumbnailUrl = att.kind === 'image' ? this.deps.mediaStore?.saveImage(att) : undefined
@@ -586,14 +509,18 @@ export class AssistantService {
       const createdAt = this.now()
       userMsgId = `u-${String(createdAt)}-${String(msgSeq)}`
       assistantMsgId = `a-${String(createdAt)}-${String(msgSeq)}`
-      this.appendMessage({
-        id: userMsgId,
-        role: 'user',
-        text,
-        createdAt,
-        status: 'done',
-        ...(attachmentViews !== undefined && attachmentViews.length > 0 ? { attachments: attachmentViews } : {}),
-      })
+      if (includeUser) {
+        this.appendMessage({
+          id: userMsgId,
+          role: 'user',
+          text,
+          createdAt,
+          status: 'done',
+          ...(attachmentViews !== undefined && attachmentViews.length > 0 ? { attachments: attachmentViews } : {}),
+        })
+      } else {
+        userMsgId = undefined
+      }
       this.appendMessage({
         id: assistantMsgId,
         role: 'assistant',
@@ -610,7 +537,7 @@ export class AssistantService {
       if (this.prepareEpoch === prepEpoch) this.preparing = false
     }
     if (!willRotate) {
-      appendProvisional(needsWake ? 'waking' : 'thinking')
+      appendProvisional(needsWake ? 'waking' : 'thinking', !noticeDelivery)
       // Flush both the provisional bubbles and `binding.state === 'waking'` before any async work.
       this.emitMessagesChange(true)
     }
@@ -627,7 +554,7 @@ export class AssistantService {
       }
       const ensured = await this.ensureSession(route, startLifecycle, prepEpoch, () => {
         if (this.prepareEpoch === prepEpoch && this.lifecycleEpoch === startLifecycle) {
-          appendProvisional('waking')
+          appendProvisional('waking', !noticeDelivery)
           this.emitMessagesChange(true)
         }
       })
@@ -673,13 +600,17 @@ export class AssistantService {
         memoryPrefix = '<memory-update>\nAll durable assistant memories have been cleared or disabled. Do not rely on earlier injected memory entries.\n</memory-update>'
         pendingMemoryHash = ''
       }
-      const promptTextForModel = [instructionsPrefix, memoryPrefix, text].filter(p => p !== undefined && p !== '').join('\n\n')
+      if (!noticeDelivery) consumedNotices = this.taskNotices.take()
+      const modelText = noticeDelivery
+        ? text
+        : (consumedNotices === undefined ? text : `${formatAssistantTaskNoticeBatch(consumedNotices)}\n\n${text}`)
+      const promptTextForModel = [instructionsPrefix, memoryPrefix, modelText].filter(p => p !== undefined && p !== '').join('\n\n')
       prepared = hasAttachments
         ? prepareAssistantPromptBlocks(promptTextForModel, attachments, ensured.cwd, this.now())
         : undefined
       const promptPayload: string | ContentBlock[] = prepared !== undefined ? prepared.blocks : promptTextForModel
-      if (userMsgId === undefined || assistantMsgId === undefined) {
-        appendProvisional('thinking')
+      if (assistantMsgId === undefined) {
+        appendProvisional('thinking', !noticeDelivery)
       } else {
         const provisionalAssistant = this.messages.find(msg => msg.id === assistantMsgId)
         if (provisionalAssistant !== undefined) {
@@ -715,6 +646,7 @@ export class AssistantService {
         if (this.lifecycleEpoch === startLifecycle) {
           this.lastError = { fingerprint: activeFp, message }
         }
+        this.taskNotices.restoreFront(consumedNotices)
         // Roll back the provisional bubbles and uploaded files so a preflight
         // rejection (e.g. image_unsupported) never leaves duplicate ghosts on retry.
         this.rollbackProvisional(userMsgId, assistantMsgId, prepared)
@@ -748,6 +680,7 @@ export class AssistantService {
       if (this.lifecycleEpoch === startLifecycle) {
         this.lastError = { fingerprint: activeFp, message }
       }
+      this.taskNotices.restoreFront(consumedNotices)
       this.rollbackProvisional(userMsgId, assistantMsgId, prepared)
       this.emitBindingChange(this.getBindingView())
       return { ok: false, error: 'provider_error', message }
@@ -821,6 +754,7 @@ export class AssistantService {
       this.liveSessionId = undefined
       this.lastError = undefined
       this.messages = []
+      this.taskNotices.clear()
       this.injectedMemoryHash = undefined
       this.injectedSessionId = undefined
       this.injectedInstructionsSessionId = undefined
@@ -902,54 +836,8 @@ export class AssistantService {
     this.activeTurnId = undefined
   }
 
-  private resolveRoute(): { ok: true; route: ResolvedRoute } | { ok: false; error: AssistantServiceErrorCode; message: string } {
-    const settings = normalizeAssistantSettings(this.deps.getSettings())
-    const cwd = this.workspaceDir()
-    const overrideAgent = settings.overrideAgentId
-    if (overrideAgent !== undefined) {
-      const def = this.deps.port.defOf(overrideAgent)
-      if (def === undefined) {
-        return { ok: false, error: 'agent_unavailable', message: `Configured assistant agent "${overrideAgent}" is not available` }
-      }
-      if (isDoubaoCommand(def)) {
-        return { ok: false, error: 'agent_unsupported', message: `Assistant agent "${overrideAgent}" is a Doubao CLI agent: ${DOUBAO_CAPABILITY_COPY.assistantOverride.en}` }
-      }
-      const model = settings.overrideModel ?? null
-      const effort = settings.overrideEffort ?? null
-      return {
-        ok: true,
-        route: {
-          agentId: overrideAgent,
-          command: def.command,
-          model,
-          effort,
-          cwd,
-          fingerprint: buildFingerprint(overrideAgent, def.command, model, effort, cwd),
-        },
-      }
-    }
-    const fallback = this.deps.port.resolvedDefaultAgent()
-    if (fallback === undefined) {
-      return { ok: false, error: 'unconfigured', message: 'No ACP agent is configured for the assistant' }
-    }
-    const def = this.deps.port.defOf(fallback)
-    if (def === undefined) {
-      return { ok: false, error: 'agent_unavailable', message: `Default agent "${fallback}" is not available` }
-    }
-    if (isDoubaoCommand(def)) {
-      return { ok: false, error: 'agent_unsupported', message: `Default agent "${fallback}" is a Doubao CLI agent: ${DOUBAO_CAPABILITY_COPY.assistantOverride.en}` }
-    }
-    return {
-      ok: true,
-      route: {
-        agentId: fallback,
-        command: def.command,
-        model: null,
-        effort: null,
-        cwd,
-        fingerprint: buildFingerprint(fallback, def.command, null, null, cwd),
-      },
-    }
+  private resolveRoute(): { ok: true; route: ResolvedRoute } | { ok: false; error: 'unconfigured' | 'agent_unavailable' | 'agent_unsupported'; message: string } {
+    return resolveAssistantRoute(this.deps.port, this.deps.getSettings(), this.workspaceDir())
   }
 
   private async ensureSession(
@@ -992,6 +880,7 @@ export class AssistantService {
       this.hiddenIds.delete(existing.sessionId)
       // Drop stale replies and injection markers from the retired session/agent so the new conversation starts clean.
       this.messages = []
+      this.taskNotices.clear()
       this.activeAssistantMsgId = undefined
       this.injectedMemoryHash = undefined
       this.injectedSessionId = undefined
@@ -1043,35 +932,7 @@ export class AssistantService {
   }
 
   private async applyExplicitOverrides(sessionId: string, route: ResolvedRoute): Promise<AssistantSimpleResult> {
-    if (route.model === null && route.effort === null) return { ok: true }
-
-    if (route.model !== null) {
-      const modelSelector = parseCatalogOptions(this.deps.port.sessionOptions(sessionId)?.configOptions).model
-      if (modelSelector === undefined) {
-        return { ok: false, error: 'model_unavailable', message: `Agent "${route.agentId}" does not publish model selection` }
-      }
-      if (modelSelector.choices.length > 0 && !modelSelector.choices.some(choice => choice.value === route.model)) {
-        return { ok: false, error: 'model_unavailable', message: `Agent "${route.agentId}" does not offer model "${route.model}"` }
-      }
-      if (modelSelector.currentValue !== route.model) {
-        await this.deps.port.setConfigOption(sessionId, modelSelector.configId, route.model)
-      }
-    }
-
-    if (route.effort !== null) {
-      const thoughtSelector = parseCatalogOptions(this.deps.port.sessionOptions(sessionId)?.configOptions).thought
-      if (thoughtSelector === undefined) {
-        return { ok: false, error: 'effort_unavailable', message: `Agent "${route.agentId}" does not publish reasoning effort selection` }
-      }
-      if (thoughtSelector.choices.length > 0 && !thoughtSelector.choices.some(choice => choice.value === route.effort)) {
-        return { ok: false, error: 'effort_unavailable', message: `Reasoning effort "${route.effort}" is not offered for the active model` }
-      }
-      if (thoughtSelector.currentValue !== route.effort) {
-        await this.deps.port.setConfigOption(sessionId, thoughtSelector.configId, route.effort)
-      }
-    }
-
-    return { ok: true }
+    return applyAssistantRouteOverrides(this.deps.port, sessionId, route)
   }
 
   private async reapOrphans(): Promise<void> {
