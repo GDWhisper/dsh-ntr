@@ -47,7 +47,7 @@ describe('foldTurnCredits', () => {
       'chat',
       tails,
     )
-    expect(first?.turnCredits).toEqual({ [turnCreditKey('chat', 10)]: 1.25 })
+    expect(first?.turnCredits).toEqual({ [turnCreditKey('chat', 10)]: { credits: 1.25, freeCredits: 0 } })
     expect(first?.pendingTurnCredits ?? []).toEqual([])
     const second = foldTurnCredits(
       { type: 'turn/credits', sessionId: 'acp', dshSessionId: 'chat', turnId: 't2', credits: 3, at: base - 900 },
@@ -56,8 +56,8 @@ describe('foldTurnCredits', () => {
       tails,
     )
     expect(second?.turnCredits).toEqual({
-      [turnCreditKey('chat', 10)]: 1.25,
-      [turnCreditKey('chat', 20)]: 3,
+      [turnCreditKey('chat', 10)]: { credits: 1.25, freeCredits: 0 },
+      [turnCreditKey('chat', 20)]: { credits: 3, freeCredits: 0 },
     })
   })
 
@@ -74,16 +74,37 @@ describe('foldTurnCredits', () => {
       turnCredits: {},
       pendingTurnCredits: queued?.pendingTurnCredits ?? [],
     }, 'chat', tails)
-    expect(flushed?.turnCredits).toEqual({ [turnCreditKey('chat', 20)]: 2 })
+    expect(flushed?.turnCredits).toEqual({ [turnCreditKey('chat', 20)]: { credits: 2, freeCredits: 0 } })
     expect(flushed?.pendingTurnCredits).toEqual([])
   })
 
   it('does not pair already assigned tails or another conversation\'s credits', () => {
     const state = {
-      turnCredits: { [turnCreditKey('chat', 10)]: 4 },
+      turnCredits: { [turnCreditKey('chat', 10)]: { credits: 4, freeCredits: 0 } },
       pendingTurnCredits: [credit('other', 't9', 99, base - 900)],
     }
     expect(foldTurnCredits(undefined, state, 'chat', tails)).toBeUndefined()
+  })
+})
+
+describe('foldTurnCredits free-model figures', () => {
+  it('pairs a free-only turn and reports both ledgers when a turn has both', () => {
+    const queued = foldTurnCredits(
+      { type: 'turn/credits', sessionId: 'acp', dshSessionId: 'chat', turnId: 't-free', credits: 0, freeCredits: 1.25, at: base - 900 },
+      { turnCredits: {}, pendingTurnCredits: [] },
+      'chat',
+      [],
+    )
+    expect(queued?.pendingTurnCredits).toEqual([{
+      dshSessionId: 'chat', turnId: 't-free', credits: 0, freeCredits: 1.25, at: base - 900,
+    }])
+    const flushed = foldTurnCredits(undefined, {
+      turnCredits: {},
+      pendingTurnCredits: queued?.pendingTurnCredits ?? [],
+    }, 'chat', tails)
+    expect(flushed?.turnCredits).toEqual({
+      [turnCreditKey('chat', 20)]: { credits: 0, freeCredits: 1.25 },
+    })
   })
 })
 

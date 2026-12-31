@@ -98,6 +98,50 @@ const app = agent({ name: 'turn-usage-mock' })
       return { stopReason: 'end_turn' }
     }
 
+    if (text.includes('CODEBUDDY_FREE_CREDITS')) {
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Free credits answer' } })
+      await send({
+        sessionUpdate: 'usage_update',
+        used: 500,
+        size: 100000,
+        cost: { amount: 0.25, currency: '' },
+        _meta: {
+          'codebuddy.ai/requestId': 'r1',
+          'codebuddy.ai/messageId': 'cb_paid',
+          'codebuddy.ai/requestCredits': { r1: 0.25 },
+          usage: { credit: 0.25, original_credit: 2 },
+        },
+      })
+      await send({
+        sessionUpdate: 'usage_update',
+        used: 500,
+        size: 100000,
+        _meta: {
+          'codebuddy.ai/messageId': 'cb_free_1',
+          usage: { credit: 0, original_credit: 0.75, quota: { model: 'm', percent: 15, reset_at: '1', shared_models: [] } },
+        },
+      })
+      await send({
+        sessionUpdate: 'usage_update',
+        used: 500,
+        size: 100000,
+        _meta: {
+          'codebuddy.ai/messageId': 'cb_free_1',
+          usage: { credit: 0, original_credit: 0.75 },
+        },
+      })
+      await send({
+        sessionUpdate: 'usage_update',
+        used: 500,
+        size: 100000,
+        _meta: {
+          'codebuddy.ai/messageId': 'cb_free_2',
+          usage: { credit: 0, original_credit: 0.5 },
+        },
+      })
+      return { stopReason: 'end_turn' }
+    }
+
     if (text.includes('CODEBUDDY_MULTI')) {
       await send({
         sessionUpdate: 'usage_update',

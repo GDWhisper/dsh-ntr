@@ -135,6 +135,24 @@ describe('Bridge turn usage forwarding', () => {
     expect(credits[0]?.credits).toBe(2.5)
   }, 30_000)
 
+  it('broadcasts free-model credits alongside paid credits', async () => {
+    const dshSessionId = 'dsh-usage-codebuddy-free-credits'
+    const credits: Array<Extract<AcpEvent, { type: 'turn/credits' }>> = []
+    const off = hub.subscribe(event => {
+      if (event.type === 'turn/credits') credits.push(event)
+    })
+    await hostLoopTurn(adapter, {
+      provider: 'acp',
+      model: 'usage-mock',
+      sessionId: dshSessionId,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'CODEBUDDY_FREE_CREDITS' }] }],
+    })
+    off()
+    expect(credits).toHaveLength(1)
+    expect(credits[0]?.credits).toBe(0.25)
+    expect(credits[0]?.freeCredits).toBe(1.25)
+  }, 30_000)
+
   it('preserves 4-chars/token output fallback when agent reports no real usage', async () => {
     const { steps } = await hostLoopTurn(adapter, {
       provider: 'acp',

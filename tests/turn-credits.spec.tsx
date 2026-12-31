@@ -34,15 +34,27 @@ describe('AcpTurnCredits', () => {
     const state = createInitialUiState()
     state.acpMode.chat = true
     state.chatSessionsFor = 'chat'
-    state.turnCredits[turnCreditKey('chat', 42)] = 2.35
+    state.turnCredits[turnCreditKey('chat', 42)] = { credits: 2.35, freeCredits: 0 }
     render(<AcpTurnCredits {...face(fakeStore(state), 42)} />)
     expect(screen.getByText('2.35 积分')).toBeTruthy()
+  })
+
+  it('shows free-model credits and shows both ledgers when both are present', () => {
+    const state = createInitialUiState()
+    state.acpMode.chat = true
+    state.chatSessionsFor = 'chat'
+    state.turnCredits[turnCreditKey('chat', 42)] = { credits: 0, freeCredits: 1.25 }
+    const { rerender } = render(<AcpTurnCredits {...face(fakeStore(state), 42)} />)
+    expect(screen.getByText('1.25 免费积分')).toBeTruthy()
+    state.turnCredits[turnCreditKey('chat', 42)] = { credits: 0.64, freeCredits: 1.25 }
+    rerender(<AcpTurnCredits {...face(fakeStore(state), 42)} />)
+    expect(screen.getByText('0.64 积分 · 1.25 免费积分')).toBeTruthy()
   })
 
   it('renders nothing outside confirmed ACP turns or without a reading', () => {
     const state = createInitialUiState()
     state.chatSessionsFor = 'chat'
-    state.turnCredits[turnCreditKey('chat', 42)] = 2
+    state.turnCredits[turnCreditKey('chat', 42)] = { credits: 2, freeCredits: 0 }
     const { container, rerender } = render(<AcpTurnCredits {...face(fakeStore(state), 42)} />)
     expect(container.textContent).toBe('')
     state.acpMode.chat = true

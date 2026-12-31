@@ -300,6 +300,8 @@ export type AcpEvent =
       turnId: string
       /** Credits billed by the agent for this turn, rounded to 2 decimals. */
       credits: number
+      /** Equivalent credits consumed by free models this turn, rounded to 2 decimals. */
+      freeCredits?: number
       /** Epoch ms when the turn closed, for correlating with the host's turn-tail. */
       at: number
     }

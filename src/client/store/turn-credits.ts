@@ -14,10 +14,16 @@
 import type { AcpEvent } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
+export interface TurnCreditsReading {
+  credits: number
+  freeCredits: number
+}
+
 export interface PendingTurnCredit {
   dshSessionId: string
   turnId: string
   credits: number
+  freeCredits?: number
   at: number
 }
 
@@ -109,6 +115,7 @@ export function foldTurnCredits(
       dshSessionId: event.dshSessionId,
       turnId: event.turnId,
       credits: event.credits,
+      ...(event.freeCredits === undefined ? {} : { freeCredits: event.freeCredits }),
       at: event.at,
     }]
   }
@@ -116,7 +123,7 @@ export function foldTurnCredits(
     pending = pending.slice(-PENDING_TURN_CREDITS_MAX)
   }
   const remaining = [...pending]
-  let assigned: Record<string, number> | undefined
+  let assigned: Record<string, TurnCreditsReading> | undefined
   for (const item of pending) {
     if (item.dshSessionId !== dshSessionId) continue
     let bestIndex = -1
@@ -138,7 +145,10 @@ export function foldTurnCredits(
     }
     if (bestIndex === -1) continue
     const tail = tails[bestIndex]
-    assigned = { ...assigned, [turnCreditKey(dshSessionId, tail.seq)]: item.credits }
+    assigned = {
+      ...assigned,
+      [turnCreditKey(dshSessionId, tail.seq)]: { credits: item.credits, freeCredits: item.freeCredits ?? 0 },
+    }
     remaining.splice(remaining.indexOf(item), 1)
   }
   const pendingChanged = remaining.length !== state.pendingTurnCredits.length

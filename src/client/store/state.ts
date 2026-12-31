@@ -14,7 +14,7 @@ import { DEFAULT_KNOWN_PRESETS } from "./presets.ts"
 import type { SaveBanner } from "./save-gate.ts"
 import type { SubagentDetailState } from "./subagent.ts"
 import type { PluginReloadState } from "./reload.ts"
-import type { PendingTurnCredit } from "./turn-credits.ts"
+import type { PendingTurnCredit, TurnCreditsReading } from "./turn-credits.ts"
 
 /** Cap on retained runtime-log lines; older entries fall off the front. */
 export const LOG_MAX_ENTRIES = 200
@@ -259,7 +259,7 @@ export interface UiState {
    * (chat session + host `turn-tail.seq`). Memory-only: a page reload drops
    * figures the bridge no longer replays.
    */
-  turnCredits: Record<string, number>
+  turnCredits: Record<string, TurnCreditsReading>
   /** Unpaired `turn/credits` facts awaiting the host's `turn-tail` node. */
   pendingTurnCredits: PendingTurnCredit[]
   /**

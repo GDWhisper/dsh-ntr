@@ -54,6 +54,45 @@ describe('TurnCreditsAccumulator', () => {
   })
 
   it('reports zero when no credit fact arrived', () => {
-    expect(new TurnCreditsAccumulator().total()).toBe(0)
+    const acc = new TurnCreditsAccumulator()
+    expect(acc.total()).toBe(0)
+    expect(acc.freeTotal()).toBe(0)
+  })
+
+  it('tracks free-model credits from original_credit per message without double counting', () => {
+    const acc = new TurnCreditsAccumulator()
+    const free = (messageId: string, original: number, credit = 0): Record<string, unknown> => ({
+      sessionUpdate: 'usage_update',
+      _meta: {
+        'codebuddy.ai/messageId': messageId,
+        usage: { credit, original_credit: original },
+      },
+    })
+    acc.observe(free('m1', 1.21), 1)
+    acc.observe(free('m1', 0.9), 2)
+    acc.observe(free('m2', 0.48), 3)
+    expect(acc.freeTotal()).toBe(1.69)
+    expect(acc.total()).toBe(0)
+  })
+
+  it('keeps paid credits separate from free credits and ignores free when credits were billed', () => {
+    const acc = new TurnCreditsAccumulator()
+    acc.observe(usage(1.2, 'r1', 1.2), 1)
+    acc.observe({
+      sessionUpdate: 'usage_update',
+      _meta: {
+        'codebuddy.ai/messageId': 'm-free',
+        usage: { credit: 0, original_credit: 0.75 },
+      },
+    }, 2)
+    acc.observe({
+      sessionUpdate: 'usage_update',
+      _meta: {
+        'codebuddy.ai/messageId': 'm-paid',
+        usage: { credit: 0.5, original_credit: 2 },
+      },
+    }, 3)
+    expect(acc.total()).toBe(1.2)
+    expect(acc.freeTotal()).toBe(0.75)
   })
 })

@@ -619,13 +619,15 @@ export class TurnStreamController {
       // The agent's own credit total lands before `turn/end` flips the pill
       // state; only chat-plane turns have a DSH conversation to attach it to.
       const credits = this.creditsLedger.total()
-      if (credits > 0 && this.sawVisibleBlock && this.session.dshSessionId !== undefined) {
+      const freeCredits = this.creditsLedger.freeTotal()
+      if ((credits > 0 || freeCredits > 0) && this.sawVisibleBlock && this.session.dshSessionId !== undefined) {
         this.hub.broadcast({
           type: 'turn/credits',
           sessionId: this.session.sessionId,
           dshSessionId: this.session.dshSessionId,
           turnId: this.turnId,
           credits,
+          ...(freeCredits > 0 ? { freeCredits } : {}),
           at: Date.now(),
         })
       }

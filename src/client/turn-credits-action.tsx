@@ -27,16 +27,25 @@ export function AcpTurnCredits(props: AcpChatInjected & { sessionId: string; mes
   if (props.messageId === undefined || props.messageId === '') return null
   const seq = props.resolveTurnSeq?.(props.sessionId, props.messageId)
   if (seq === undefined) return null
-  const credits = ui.turnCredits[turnCreditKey(props.sessionId, seq)]
-  if (credits === undefined || credits <= 0) return null
-  const figure = formatTurnCredits(credits)
+  const reading = ui.turnCredits[turnCreditKey(props.sessionId, seq)]
+  if (reading === undefined) return null
+  const parts: string[] = []
+  if (reading.credits > 0) {
+    const figure = formatTurnCredits(reading.credits)
+    parts.push(props.acp.label(`${figure} 积分`, `${figure} credits`))
+  }
+  if (reading.freeCredits > 0) {
+    const figure = formatTurnCredits(reading.freeCredits)
+    parts.push(props.acp.label(`${figure} 免费积分`, `${figure} free credits`))
+  }
+  if (parts.length === 0) return null
   return (
     <span
       className="ntr-turn-credits"
       data-ntr-turn-credits=""
       title={props.acp.label('本轮消耗积分', 'Credits used this turn')}
     >
-      {props.acp.label(`${figure} 积分`, `${figure} credits`)}
+      {parts.join(' · ')}
     </span>
   )
 }

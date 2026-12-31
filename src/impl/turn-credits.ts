@@ -10,6 +10,12 @@
  * ids is the agent's own ledger, so replayed or restated frames cannot inflate
  * the turn; `cost` is only a fallback for agents without that meta key.
  *
+ * Free-model turns bill zero credits, so they never publish `cost` /
+ * `requestCredits`. Their equivalent consumption arrives on `_meta.usage` as
+ * `original_credit` (with `credit <= 0`); each message reports its own value,
+ * so it is deduped by `codebuddy.ai/messageId` (falling back to requestId)
+ * and summed across messages as the turn's free-credit ledger.
+ *
  * Pure on purpose (no Node APIs, no SDK runtime values): host-half logic under
  * `src/impl/`, consumed by `TurnStreamController` and covered by `tests/impl/`.
  */
@@ -22,8 +28,13 @@ function positiveFinite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
 export class TurnCreditsAccumulator {
   private readonly byRequest = new Map<string, number>()
+  private readonly freeByMessage = new Map<string, number>()
   private readonly seenSeqs = new Set<number>()
   private costFallback = 0
 
@@ -50,11 +61,27 @@ export class TurnCreditsAccumulator {
       const amount = positiveFinite(cost.amount)
       if (amount !== undefined) this.costFallback += amount
     }
+    const usage = meta !== undefined && isRecord(meta.usage) ? meta.usage : undefined
+    if (usage !== undefined && positiveFinite(usage.credit) === undefined) {
+      const original = positiveFinite(usage.original_credit)
+      if (original !== undefined) {
+        const key = nonEmptyString(meta?.['codebuddy.ai/messageId'])
+          ?? nonEmptyString(meta?.['codebuddy.ai/requestId'])
+          ?? ''
+        this.freeByMessage.set(key, Math.max(this.freeByMessage.get(key) ?? 0, original))
+      }
+    }
   }
 
-  /** The turn's total credits, rounded to 2 decimals; `0` when nothing was reported. */
+  /** The turn's paid credits, rounded to 2 decimals; `0` when nothing was reported. */
   total(): number {
     const raw = [...this.byRequest.values()].reduce((sum, value) => sum + value, 0) + this.costFallback
+    return raw > 0 ? Math.round(raw * 100) / 100 : 0
+  }
+
+  /** The turn's free-model credits, rounded to 2 decimals; `0` when none were reported. */
+  freeTotal(): number {
+    const raw = [...this.freeByMessage.values()].reduce((sum, value) => sum + value, 0)
     return raw > 0 ? Math.round(raw * 100) / 100 : 0
   }
 }
