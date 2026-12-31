@@ -156,9 +156,8 @@ export function AssistantReasoningBlock({
           onToggle={() => setOpen(prev => !prev)}
           className="ntr-asst-part-disclosure"
           rowClassName="ntr-asst-disclosure-row"
-          contentClassName="ntr-asst-part-body"
         >
-          {reasoning}
+          <div className="ntr-asst-part-body">{reasoning}</div>
         </HostDisclosure>
       </div>
     )
@@ -260,10 +259,10 @@ function AssistantToolCard({
           running={tool.status === 'running'}
           expandOnRowClick={hasDetails}
           headerAccessory={(
-            <>
+            <span className="ntr-asst-tool-accessory">
               <span className="ntr-asst-msg-time">{statusText}</span>
               <AssistantStateDot state={toolStateDot(tool.status)} size={8} />
-            </>
+            </span>
           )}
           onToggle={() => { if (hasDetails) setOpen(prev => !prev) }}
           className="ntr-asst-part-disclosure"
