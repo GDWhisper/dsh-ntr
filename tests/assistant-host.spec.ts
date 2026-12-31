@@ -279,7 +279,7 @@ describe('assistant host integration', () => {
 
     // A task dispatched by the assistant lights up the badge until dismissed,
     // and a later manual follow-up turn in that settled chat does not re-trigger it.
-    const dispatched = await host.rpcSurface.dispatch?.({ task: 'run check', workspaceId: 'ws-a' })
+    const dispatched = await host.rpcSurface.dispatch?.({ task: 'run check', workspaceId: 'ws-a', channel: 'acp', agentId: 'a1' })
     expect(dispatched).toMatchObject({ ok: true, task: { sessionId: 'dsh-task-1', status: 'running' } })
     sessions = [
       ...sessions,

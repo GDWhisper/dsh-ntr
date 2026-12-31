@@ -25,7 +25,9 @@ import {
   type AssistantWorkspaceOption,
 } from '../protocol/assistant.ts'
 import { buildAdapterModelId } from '../impl/catalog.ts'
+import { resolveAssistantDispatchPlan, type AssistantDispatchAttempt } from '../impl/assistant-dispatch.ts'
 import type { AcpConversationChoice } from '../protocol.ts'
+import type { AssistantDispatchSettings } from '../protocol/assistant-dispatch.ts'
 import { pluginStateDir } from './state-paths.ts'
 
 interface StoredAssistantTasksFile {
@@ -72,8 +74,14 @@ export type AssistantDispatchErrorCode =
   | 'capacity_exceeded'
   | 'provider_error'
 
+export interface AssistantDispatchFallbackInfo {
+  from: string
+  to: string
+  reason: string
+}
+
 export type AssistantDispatchResult =
-  | { ok: true; task: AssistantTaskView }
+  | { ok: true; task: AssistantTaskView; fallback?: AssistantDispatchFallbackInfo }
   | { ok: false; error: AssistantDispatchErrorCode; message: string }
 
 export interface AssistantTaskTrackerDeps {
@@ -82,19 +90,9 @@ export interface AssistantTaskTrackerDeps {
   listWorkspaces: () => readonly AssistantWorkspaceOption[]
   getDefaultWorkspaceId: () => string | undefined
   getDefaultAgentId: () => string | undefined
-  getDefaultDispatchPreset?: () => string | undefined
-  getDefaultDispatchNativeModel?: () => AssistantModelRef | undefined
-  getDefaultDispatchNativeEffort?: () => string | undefined
+  /** Return the assistant's role-based dispatch roster settings. */
+  getDispatchSettings?: () => AssistantDispatchSettings | undefined
   hasAgent: (agentId: string) => boolean
-  /** Optional strict ACP dispatch allowlist + per-axis default resolver. */
-  resolveAcpDispatchTarget?: (req: {
-    agentId?: string
-    acpModel?: string
-    acpEffort?: string
-    acpMode?: string
-  }) =>
-    | { ok: true; agentId: string; model?: string; effort?: string; mode?: string }
-    | { ok: false; error: 'agent_unavailable'; message: string }
   bindChatAgent: (dshSessionId: string, agentId: string) => void
   /** Persist initial ACP choice axes (`agentId`, `modelId`, `effort`, `mode`) before the first prompt. */
   patchChatChoice?: (dshSessionId: string, patch: Partial<AcpConversationChoice>) => void
@@ -405,71 +403,12 @@ export class AssistantTaskTracker {
         message: `Workspace "${workspaceId}" is not registered on this host`,
       }
     }
-    const hasAcpHint =
-      req.agentId !== undefined
-      || req.acpModel !== undefined
-      || req.acpEffort !== undefined
-      || req.acpMode !== undefined
-    const hasNativeHint =
-      req.agentPreset !== undefined
-      || req.model !== undefined
-      || req.effort !== undefined
-    const channel: AssistantChannel =
-      req.channel
-      ?? (hasAcpHint
-        ? 'acp'
-        : hasNativeHint
-          ? 'native'
-          : 'acp')
-
-    let agentId: string
-    let targetPreset = 'acp'
-    let nativeModel: AssistantModelRef | undefined
-    let nativeEffort: string | undefined
-    let acpModel: string | undefined
-    let acpEffort: string | undefined
-    let acpMode: string | undefined
-
-    if (channel === 'native') {
-      const requestedPreset = req.agentPreset ?? this.deps.getDefaultDispatchPreset?.() ?? 'standard'
-      if (requestedPreset === 'acp') {
-        return { ok: false, error: 'agent_unavailable', message: 'Native dispatch preset must not be "acp"' }
-      }
-      targetPreset = requestedPreset
-      nativeModel = req.model ?? this.deps.getDefaultDispatchNativeModel?.()
-      nativeEffort = req.effort ?? (req.model === undefined ? this.deps.getDefaultDispatchNativeEffort?.() : undefined)
-      if (nativeModel !== undefined && nativeModel.provider === 'acp') {
-        return { ok: false, error: 'model_unavailable', message: 'Native dispatch model must not use provider "acp"' }
-      }
-      if (nativeModel === undefined && nativeEffort !== undefined) {
-        return { ok: false, error: 'model_unavailable', message: 'Specify a native model when setting reasoning effort for native dispatch' }
-      }
-      agentId = nativeModel !== undefined ? `${nativeModel.provider}/${nativeModel.model}` : targetPreset
-    } else if (this.deps.resolveAcpDispatchTarget !== undefined) {
-      const resolved = this.deps.resolveAcpDispatchTarget({
-        ...(req.agentId === undefined ? {} : { agentId: req.agentId }),
-        ...(req.acpModel === undefined ? {} : { acpModel: req.acpModel }),
-        ...(req.acpEffort === undefined ? {} : { acpEffort: req.acpEffort }),
-        ...(req.acpMode === undefined ? {} : { acpMode: req.acpMode }),
-      })
-      if (!resolved.ok) return resolved
-      agentId = resolved.agentId
-      acpModel = resolved.model
-      acpEffort = resolved.effort
-      acpMode = resolved.mode
-    } else {
-      const resolvedAgent = req.agentId ?? this.deps.getDefaultAgentId()
-      if (resolvedAgent === undefined || !this.deps.hasAgent(resolvedAgent)) {
-        return {
-          ok: false,
-          error: 'agent_unavailable',
-          message: resolvedAgent === undefined
-            ? 'No ACP agent is configured for background task dispatch'
-            : `Agent "${resolvedAgent}" is not available`,
-        }
-      }
-      agentId = resolvedAgent
-    }
+    const plan = resolveAssistantDispatchPlan({
+      req,
+      dispatch: this.deps.getDispatchSettings?.(),
+      defaultAcpAgentId: this.deps.getDefaultAgentId(),
+    })
+    if (!plan.ok) return plan
     if (this.activeCount() >= ASSISTANT_MAX_ACTIVE_TASKS) {
       return {
         ok: false,
@@ -478,12 +417,127 @@ export class AssistantTaskTracker {
       }
     }
 
+    let fallbackFrom: string | undefined
+    let fallbackReason: string | undefined
+    // Hold one reserved starting slot across the full primary/backup attempt loop
+    // so a concurrent dispatch cannot steal the slot during rollback.
     this.startingCount++
-    let countedStarting = true
+    const slotState = { held: true }
+    try {
+      for (let i = 0; i < plan.attempts.length; i++) {
+        const attempt = plan.attempts[i]
+        const hasBackup = i < plan.attempts.length - 1
+        const validationError = this.validateAttempt(attempt)
+        if (validationError !== undefined) {
+          if (hasBackup) {
+            fallbackFrom = attempt.label
+            fallbackReason = validationError.message
+            this.onWarning(`Assistant dispatch role "${plan.roleId ?? ''}" primary failed validation (${validationError.message}); falling back to backup`)
+            continue
+          }
+          const combined = fallbackFrom !== undefined && fallbackReason !== undefined
+            ? `${validationError.message} (primary "${fallbackFrom}" also failed: ${fallbackReason})`
+            : validationError.message
+          return { ok: false, error: validationError.error, message: combined }
+        }
+
+        const launched = await this.launchAttempt({
+          controller,
+          workspace,
+          req,
+          roleId: plan.roleId,
+          attempt,
+          canFallback: hasBackup,
+          slotState,
+        })
+        if (launched.ok) {
+          if (attempt.slot === 'backup' && fallbackFrom !== undefined && fallbackReason !== undefined) {
+            return {
+              ok: true,
+              task: launched.task,
+              fallback: {
+                from: fallbackFrom,
+                to: attempt.label,
+                reason: fallbackReason,
+              },
+            }
+          }
+          return { ok: true, task: launched.task }
+        }
+        if (launched.retryable && hasBackup && !this.disposed) {
+          fallbackFrom = attempt.label
+          fallbackReason = launched.message
+          this.onWarning(`Assistant dispatch role "${plan.roleId ?? ''}" primary failed to start (${launched.message}); falling back to backup`)
+          continue
+        }
+        const combined = fallbackFrom !== undefined && fallbackReason !== undefined
+          ? `${launched.message} (primary "${fallbackFrom}" also failed: ${fallbackReason})`
+          : launched.message
+        return { ok: false, error: launched.error, message: combined }
+      }
+      return { ok: false, error: 'agent_unavailable', message: 'No dispatch target available' }
+    } finally {
+      if (slotState.held) {
+        this.startingCount = Math.max(0, this.startingCount - 1)
+        slotState.held = false
+      }
+    }
+  }
+
+  private validateAttempt(
+    attempt: AssistantDispatchAttempt,
+  ): { error: 'agent_unavailable' | 'model_unavailable'; message: string } | undefined {
+    if (attempt.channel === 'native') {
+      const preset = attempt.agentPreset ?? 'standard'
+      if (preset === 'acp') {
+        return { error: 'agent_unavailable', message: 'Native dispatch preset must not be "acp"' }
+      }
+      if (attempt.nativeModel !== undefined && attempt.nativeModel.provider === 'acp') {
+        return { error: 'model_unavailable', message: 'Native dispatch model must not use provider "acp"' }
+      }
+      if (attempt.nativeModel === undefined && attempt.nativeEffort !== undefined) {
+        return { error: 'model_unavailable', message: 'Specify a native model when setting reasoning effort for native dispatch' }
+      }
+      return undefined
+    }
+    if (attempt.agentId === undefined || !this.deps.hasAgent(attempt.agentId)) {
+      return {
+        error: 'agent_unavailable',
+        message: attempt.agentId === undefined
+          ? 'No ACP agent is configured for background task dispatch'
+          : `Agent "${attempt.agentId}" is not available`,
+      }
+    }
+    return undefined
+  }
+
+  private async launchAttempt(input: {
+    controller: HostSessionControllerLike
+    workspace: AssistantWorkspaceOption
+    req: AssistantDispatchRequest
+    roleId?: string
+    attempt: AssistantDispatchAttempt
+    canFallback: boolean
+    slotState: { held: boolean }
+  }): Promise<
+    | { ok: true; task: AssistantTaskView }
+    | { ok: false; error: AssistantDispatchErrorCode; message: string; retryable: boolean }
+  > {
+    const { controller, workspace, req, roleId, attempt, canFallback, slotState } = input
+    const targetPreset = attempt.channel === 'native' ? (attempt.agentPreset ?? 'standard') : 'acp'
+    const agentId = attempt.channel === 'native'
+      ? (attempt.nativeModel !== undefined ? `${attempt.nativeModel.provider}/${attempt.nativeModel.model}` : targetPreset)
+      : attempt.agentId!
+
+    if (!slotState.held) {
+      this.startingCount++
+      slotState.held = true
+    }
     const abortController = new AbortController()
     const tempKey = `pending-${randomUUID()}`
     this.abortControllers.set(tempKey, abortController)
     let createdSessionId: string | undefined
+    let registeredTaskId: string | undefined
     try {
       const created = await controller.create({
         workspaceId: workspace.id,
@@ -492,7 +546,7 @@ export class AssistantTaskTracker {
       createdSessionId = created.sessionId
       if (this.disposed || abortController.signal.aborted) {
         await this.cleanupOrphanSession(createdSessionId)
-        return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown' }
+        return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown', retryable: false }
       }
       const title = req.title?.trim() || defaultTaskTitle(req.task)
       if (typeof controller.rename === 'function') {
@@ -502,18 +556,18 @@ export class AssistantTaskTracker {
       }
       if (this.disposed || abortController.signal.aborted) {
         await this.cleanupOrphanSession(createdSessionId)
-        return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown' }
+        return { ok: false, error: 'dispatch_unavailable', message: 'Assistant task dispatch was cancelled during shutdown', retryable: false }
       }
-      if (channel === 'native') {
-        if (nativeModel !== undefined) {
+      if (attempt.channel === 'native') {
+        if (attempt.nativeModel !== undefined) {
           if (typeof this.deps.selectNativeModel === 'function') {
-            await this.deps.selectNativeModel(createdSessionId, nativeModel, nativeEffort)
+            await this.deps.selectNativeModel(createdSessionId, attempt.nativeModel, attempt.nativeEffort)
           } else if (typeof controller.selectModel === 'function') {
             await controller.selectModel({
               sessionId: createdSessionId,
-              provider: nativeModel.provider,
-              model: nativeModel.model,
-              ...(nativeEffort === undefined ? {} : { reasoningEffort: nativeEffort }),
+              provider: attempt.nativeModel.provider,
+              model: attempt.nativeModel.model,
+              ...(attempt.nativeEffort === undefined ? {} : { reasoningEffort: attempt.nativeEffort }),
             })
           }
         }
@@ -521,13 +575,13 @@ export class AssistantTaskTracker {
         this.deps.bindChatAgent(createdSessionId, agentId)
         if (
           this.deps.patchChatChoice !== undefined
-          && (acpModel !== undefined || acpEffort !== undefined || acpMode !== undefined)
+          && (attempt.acpModel !== undefined || attempt.acpEffort !== undefined || attempt.acpMode !== undefined)
         ) {
           this.deps.patchChatChoice(createdSessionId, {
             agentId,
-            ...(acpModel === undefined ? {} : { modelId: buildAdapterModelId(agentId, acpModel) }),
-            ...(acpEffort === undefined ? {} : { effort: acpEffort }),
-            ...(acpMode === undefined ? {} : { mode: acpMode }),
+            ...(attempt.acpModel === undefined ? {} : { modelId: buildAdapterModelId(agentId, attempt.acpModel) }),
+            ...(attempt.acpEffort === undefined ? {} : { effort: attempt.acpEffort }),
+            ...(attempt.acpMode === undefined ? {} : { mode: attempt.acpMode }),
           })
         }
       }
@@ -540,28 +594,29 @@ export class AssistantTaskTracker {
         workspaceId: workspace.id,
         workspaceTitle: workspace.title || workspace.path,
         cwd: workspace.path,
-        channel,
+        channel: attempt.channel,
+        ...(roleId === undefined ? {} : { roleId }),
         agentId,
-        ...(channel === 'native' ? { agentPreset: targetPreset } : {}),
-        ...(nativeModel === undefined ? {} : { provider: nativeModel.provider, model: nativeModel.model }),
+        ...(attempt.channel === 'native' ? { agentPreset: targetPreset } : {}),
+        ...(attempt.nativeModel === undefined ? {} : { provider: attempt.nativeModel.provider, model: attempt.nativeModel.model }),
         task: req.task,
         origin: 'dispatch',
         status: 'running',
         createdAt: nowMs,
         updatedAt: nowMs,
       }
+      registeredTaskId = task.id
       this.tasks.unshift(task)
       this.sessionToTask.set(createdSessionId, task)
       this.runGen.set(task.id, 1)
-      this.acceptedPromptGen.set(task.id, 1)
       this.abortControllers.delete(tempKey)
       this.abortControllers.set(task.id, abortController)
-      // Transition from startingCount to the running row immediately so the
-      // task is never double-counted against the 8-slot concurrency cap.
+      // Transition the reserved slot to the running task row synchronously so
+      // activeCount() never dips or double-counts across awaits.
       this.startingCount = Math.max(0, this.startingCount - 1)
-      countedStarting = false
-      this.evictOldTasks()
+      slotState.held = false
       this.persist()
+      this.deps.onChanged?.()
 
       await controller.prompt(
         {
@@ -572,22 +627,56 @@ export class AssistantTaskTracker {
         },
         abortController.signal,
       )
+      if ((this.runGen.get(task.id) ?? 0) === 1 && task.status === 'running') {
+        this.acceptedPromptGen.set(task.id, 1)
+      }
+      this.evictOldTasks()
+      this.persist()
       this.deps.onChanged?.()
       return { ok: true, task: { ...task } }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
+      const aborted = this.disposed || abortController.signal.aborted
       if (createdSessionId !== undefined) {
         const existing = this.sessionToTask.get(createdSessionId)
-        if (existing !== undefined && existing.status === 'running') {
-          this.settleTask(existing, 'failed', message)
-        } else if (existing === undefined) {
-          await this.cleanupOrphanSession(createdSessionId)
+        if (existing !== undefined) {
+          if (
+            existing.status === 'running'
+            && canFallback
+            && !aborted
+            && registeredTaskId === existing.id
+            && this.acceptedPromptGen.get(existing.id) === undefined
+            && (this.followUpInFlight.get(existing.id) ?? 0) === 0
+          ) {
+            // Re-acquire the reserved starting slot synchronously before deleting
+            // the provisional row so concurrent dispatches cannot steal it.
+            if (!slotState.held) {
+              this.startingCount++
+              slotState.held = true
+            }
+            const idx = this.tasks.indexOf(existing)
+            if (idx >= 0) this.tasks.splice(idx, 1)
+            this.sessionToTask.delete(createdSessionId)
+            this.abortControllers.delete(existing.id)
+            this.runGen.delete(existing.id)
+            this.acceptedPromptGen.delete(existing.id)
+            this.persist()
+            await this.cleanupOrphanSession(createdSessionId)
+            this.deps.onChanged?.()
+            return { ok: false, error: 'provider_error', message, retryable: true }
+          }
+          if (existing.status === 'running') {
+            this.settleTask(existing, 'failed', message)
+            this.evictOldTasks()
+            this.persist()
+          }
+          return { ok: false, error: 'provider_error', message, retryable: false }
         }
+        await this.cleanupOrphanSession(createdSessionId)
       }
-      return { ok: false, error: 'provider_error', message }
+      return { ok: false, error: 'provider_error', message, retryable: !aborted }
     } finally {
       this.abortControllers.delete(tempKey)
-      if (countedStarting) this.startingCount = Math.max(0, this.startingCount - 1)
     }
   }
 

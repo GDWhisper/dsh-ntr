@@ -127,13 +127,7 @@ export interface AssistantSettings {
   overrideEffort?: string
   /** Optional default target workspace id used when dispatching background tasks. */
   defaultDispatchWorkspaceId?: string
-  /** Default DSH agent preset id used when dispatching native tasks (e.g. `'standard'`). */
-  defaultDispatchPreset?: string
-  /** Optional native model selected for newly dispatched native tasks. */
-  defaultDispatchNativeModel?: AssistantModelRef
-  /** Optional reasoning effort selected for newly dispatched native tasks. */
-  defaultDispatchNativeEffort?: string
-  /** Optional ACP dispatch roster preferences (defaults to following `acp_delegate`). */
+  /** Optional role-based project-lead dispatch roster preferences. */
   dispatch?: AssistantDispatchSettings
   /** Optional durable long-term memory preferences (defaults apply when omitted). */
   memory?: AssistantMemorySettings
@@ -154,9 +148,6 @@ export type AssistantSettingsPatch = {
   overrideModel?: string | null
   overrideEffort?: string | null
   defaultDispatchWorkspaceId?: string | null
-  defaultDispatchPreset?: string | null
-  defaultDispatchNativeModel?: AssistantModelRef | null
-  defaultDispatchNativeEffort?: string | null
   dispatch?: AssistantDispatchSettingsPatch | null
   memory?: AssistantMemorySettingsPatch | null
   context?: AssistantContextSettingsPatch | null
@@ -325,6 +316,8 @@ export interface AssistantTaskView {
   workspaceTitle: string
   cwd: string
   channel?: AssistantChannel
+  /** Optional dispatch role id that produced this task (when dispatched via a role). */
+  roleId?: string
   agentId: string
   agentPreset?: string
   provider?: string
@@ -343,6 +336,8 @@ export interface AssistantTaskView {
 export interface AssistantDispatchRequest {
   task: string
   workspaceId?: string
+  /** Optional project-lead role id from the assistant's dispatch roster. */
+  roleId?: string
   channel?: AssistantChannel
   agentId?: string
   /** Optional ACP model override (only valid when channel is `"acp"`). */
@@ -419,6 +414,18 @@ export function validateAssistantDispatchRequest(
     }
     const cleaned = cleanOptionalString(raw.workspaceId)
     if (cleaned !== undefined) req.workspaceId = cleaned
+  }
+  if (raw.roleId !== undefined) {
+    if (typeof raw.roleId !== 'string' || raw.roleId.length > 64) {
+      return { ok: false, message: 'roleId must be a string' }
+    }
+    const cleaned = cleanOptionalString(raw.roleId)
+    if (cleaned !== undefined) {
+      if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(cleaned)) {
+        return { ok: false, message: 'roleId must be a legal role id' }
+      }
+      req.roleId = cleaned
+    }
   }
   if (raw.channel !== undefined) {
     if (raw.channel !== 'acp' && raw.channel !== 'native') {
@@ -664,18 +671,6 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (defaultDispatchWorkspaceId !== undefined) {
     out.defaultDispatchWorkspaceId = defaultDispatchWorkspaceId
   }
-  const defaultDispatchPreset = cleanOptionalString(raw.defaultDispatchPreset)
-  if (defaultDispatchPreset !== undefined && defaultDispatchPreset !== 'acp') {
-    out.defaultDispatchPreset = defaultDispatchPreset
-  }
-  const defaultDispatchNativeModel = cleanModelRef(raw.defaultDispatchNativeModel)
-  if (defaultDispatchNativeModel !== undefined) {
-    out.defaultDispatchNativeModel = defaultDispatchNativeModel
-  }
-  const defaultDispatchNativeEffort = cleanOptionalString(raw.defaultDispatchNativeEffort)
-  if (defaultDispatchNativeEffort !== undefined && defaultDispatchNativeModel !== undefined) {
-    out.defaultDispatchNativeEffort = defaultDispatchNativeEffort
-  }
   const dispatch = normalizeAssistantDispatchSettings(raw.dispatch)
   if (dispatch !== undefined) {
     out.dispatch = dispatch
@@ -719,9 +714,7 @@ export function applyAssistantSettingsPatch(
       | 'overrideAgentId'
       | 'overrideModel'
       | 'overrideEffort'
-      | 'defaultDispatchWorkspaceId'
-      | 'defaultDispatchPreset'
-      | 'defaultDispatchNativeEffort',
+      | 'defaultDispatchWorkspaceId',
     value: string | null | undefined,
   ): void => {
     if (value === undefined) return
@@ -735,8 +728,8 @@ export function applyAssistantSettingsPatch(
   }
 
   const applyModelRef = (
-    key: 'nativeModel' | 'defaultDispatchNativeModel',
-    effortKey: 'nativeEffort' | 'defaultDispatchNativeEffort',
+    key: 'nativeModel',
+    effortKey: 'nativeEffort',
     value: AssistantModelRef | null | undefined,
     effortPatch: string | null | undefined,
   ): void => {
@@ -792,20 +785,6 @@ export function applyAssistantSettingsPatch(
   }
 
   applyOptional('defaultDispatchWorkspaceId', patch.defaultDispatchWorkspaceId)
-  if (patch.defaultDispatchPreset !== undefined) {
-    if (patch.defaultDispatchPreset === null) delete next.defaultDispatchPreset
-    else {
-      const cleaned = cleanOptionalString(patch.defaultDispatchPreset)
-      if (cleaned === undefined || cleaned === 'acp') delete next.defaultDispatchPreset
-      else next.defaultDispatchPreset = cleaned
-    }
-  }
-  applyModelRef(
-    'defaultDispatchNativeModel',
-    'defaultDispatchNativeEffort',
-    patch.defaultDispatchNativeModel,
-    patch.defaultDispatchNativeEffort,
-  )
   if (patch.dispatch !== undefined) {
     if (patch.dispatch === null) {
       delete next.dispatch
@@ -856,17 +835,12 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
       | 'overrideAgentId'
       | 'overrideModel'
       | 'overrideEffort'
-      | 'defaultDispatchWorkspaceId'
-      | 'defaultDispatchPreset'
-      | 'defaultDispatchNativeEffort',
+      | 'defaultDispatchWorkspaceId',
   ): string | undefined => {
     const value = raw[key]
     if (value === undefined) return undefined
     if (value !== null && typeof value !== 'string') return `${key} must be a string or null`
     if (typeof value === 'string' && value.length > 512) return `${key} is too long`
-    if (key === 'defaultDispatchPreset' && typeof value === 'string' && value.trim() === 'acp') {
-      return 'defaultDispatchPreset must not be "acp"'
-    }
     patch[key] = value
     return undefined
   }
@@ -879,7 +853,7 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     }
     return `${key} must be "acp", "native", or null`
   }
-  const checkModelRef = (key: 'nativeModel' | 'defaultDispatchNativeModel'): string | undefined => {
+  const checkModelRef = (key: 'nativeModel'): string | undefined => {
     const value = raw[key]
     if (value === undefined) return undefined
     if (value === null) {
@@ -973,9 +947,6 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     ?? checkOptStr('overrideModel')
     ?? checkOptStr('overrideEffort')
     ?? checkOptStr('defaultDispatchWorkspaceId')
-    ?? checkOptStr('defaultDispatchPreset')
-    ?? checkModelRef('defaultDispatchNativeModel')
-    ?? checkOptStr('defaultDispatchNativeEffort')
     ?? checkDispatch()
     ?? checkMemory()
     ?? checkContext()

@@ -198,6 +198,10 @@ describe('AssistantTaskTracker.followUp', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'dsh-ntr', path: '/repo/dsh-ntr' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'a1',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'a1' } }],
+      }),
       hasAgent: id => id === 'a1',
       bindChatAgent: () => {},
       onTaskSettled,
@@ -268,6 +272,10 @@ describe('AssistantTaskTracker.followUp', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'dsh-ntr', path: '/repo/dsh-ntr' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'a1',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'a1' } }],
+      }),
       hasAgent: () => true,
       bindChatAgent: () => {},
     })
@@ -294,6 +302,10 @@ describe('AssistantTaskTracker.followUp', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'dsh-ntr', path: '/repo/dsh-ntr' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'a1',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'a1' } }],
+      }),
       hasAgent: () => true,
       bindChatAgent: () => {},
     })

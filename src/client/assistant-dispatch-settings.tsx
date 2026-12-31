@@ -1,32 +1,32 @@
 /**
- * Assistant ACP dispatch roster settings mounted inside `AssistantSettingsTab`.
+ * Personal assistant role-based project-lead roster settings mounted inside
+ * `AssistantSettingsTab`.
  *
- * Lets the user either mirror the existing `acp_delegate` roster
- * (`follow-delegate`, default) or maintain an independent allowlist and
- * per-agent profile map (`custom`). Switching back to `follow-delegate` keeps
- * the saved custom entries intact so toggling between modes is non-destructive.
+ * Each role assigns a `primary` project lead and an optional `backup` lead.
+ * ACP agents and DSH native sessions are equal citizens in both slots. The
+ * roster is fully independent of `acp_delegate`, with a one-shot import button
+ * for convenience.
  */
 import { useEffect, useRef, useState } from 'react'
-import type { AcpDelegateAgentDefaults } from '../protocol.ts'
 import { DELEGATE_DESCRIPTION_MAX } from '../protocol.ts'
 import type { AssistantSettings, AssistantSettingsPatch } from '../protocol/assistant.ts'
-import { assistantDispatchRosterMode } from '../protocol/assistant-dispatch.ts'
-import { buildAssistantDispatchRoster } from '../impl/assistant-dispatch.ts'
-import { programKeyForAgent } from './agent-label-text.ts'
-import { AgentAvatar } from './panel/agent-avatar.tsx'
-import { IdentityField } from './panel/delegate-identity.tsx'
-import { SearchableSelect, type SearchableSelectOption } from './panel/searchable-select.tsx'
 import {
-  axisChoices,
-  choiceLabel,
-  isDelegateAgentEnabled,
-  isStaleValue,
-  resolvedAxisDefaultLabel,
-} from './panel/subagent-defaults.tsx'
+  ASSISTANT_DISPATCH_ROLE_NAME_MAX,
+  ASSISTANT_DISPATCH_ROLES_MAX,
+  isAssistantDispatchRoleEnabled,
+  slugifyAssistantRoleId,
+  type AssistantDispatchAssignee,
+  type AssistantDispatchRole,
+} from '../protocol/assistant-dispatch.ts'
+import { buildRolesFromDelegate } from '../impl/assistant-dispatch.ts'
+import { AssistantTooltip } from './assistant-primitives.tsx'
+import { AssigneeSlotEditor, defaultAcpAssignee } from './assistant-dispatch-assignee.tsx'
+import { resolvePresetDisplay } from './panel/advisor-presets-row.tsx'
 import { PillSwitch } from './skills-mcp-preference.tsx'
 import type { AcpStore, UiState } from './store.ts'
 
 const WARN_FG = 'var(--dsw-alias-state-warn-primary, #b45309)'
+const BADGE_FG = 'var(--dsw-alias-state-business-primary, #2563eb)'
 
 export interface AssistantDispatchSettingsProps {
   acp: AcpStore
@@ -36,25 +36,27 @@ export interface AssistantDispatchSettingsProps {
   patch: (next: AssistantSettingsPatch) => Promise<boolean>
 }
 
-function cleanEntryPatch(entry: AcpDelegateAgentDefaults): AcpDelegateAgentDefaults | null {
-  const out: AcpDelegateAgentDefaults = {}
-  if (entry.enabled === false) out.enabled = false
-  if (entry.model !== undefined && entry.model !== '') out.model = entry.model
-  if (entry.effort !== undefined && entry.effort !== '') out.effort = entry.effort
-  if (entry.mode !== undefined && entry.mode !== '') out.mode = entry.mode
-  const desc = entry.description?.trim()
-  if (desc !== undefined && desc !== '') out.description = desc
-  const identity = entry.identity?.trim()
-  if (identity !== undefined && identity !== '') out.identity = identity
-  return Object.keys(out).length === 0 ? null : out
-}
-
-function formatSummaryDefaults(entry: { model?: string; effort?: string; mode?: string }, acp: AcpStore): string {
-  const parts: string[] = []
-  if (entry.model !== undefined) parts.push(`${acp.label('模型', 'model')} ${entry.model}`)
-  if (entry.effort !== undefined) parts.push(`${acp.label('等级', 'level')} ${entry.effort}`)
-  if (entry.mode !== undefined) parts.push(`${acp.label('模式', 'mode')} ${entry.mode}`)
-  return parts.length === 0 ? acp.label('跟随进程默认', 'Follow process') : parts.join(' · ')
+function summarizeAssignee(
+  assignee: AssistantDispatchAssignee,
+  ui: UiState,
+  acp: AcpStore,
+): string {
+  if (assignee.channel === 'acp') {
+    const agent = ui.agents.find(item => item.id === assignee.agentId)
+    const name = agent === undefined ? `${assignee.agentId}${acp.label('（已删除）', ' (deleted)')}` : agent.title
+    const extras: string[] = []
+    if (assignee.model !== undefined) extras.push(assignee.model)
+    if (assignee.effort !== undefined) extras.push(assignee.effort)
+    if (assignee.mode !== undefined) extras.push(assignee.mode)
+    return extras.length === 0 ? `ACP · ${name}` : `ACP · ${name} (${extras.join(' / ')})`
+  }
+  const preset = assignee.agentPreset ?? 'standard'
+  const presetRow = (ui.advisorPresets ?? []).find(item => item.id === preset)
+  const presetLabel = presetRow === undefined ? preset : resolvePresetDisplay(presetRow, acp.label).name
+  const extras = [presetLabel]
+  if (assignee.model !== undefined) extras.push(assignee.model.model)
+  if (assignee.effort !== undefined) extras.push(assignee.effort)
+  return `${acp.label('原生', 'Native')} · ${extras.join(' / ')}`
 }
 
 export function AssistantDispatchSettings({
@@ -64,345 +66,326 @@ export function AssistantDispatchSettings({
   saving,
   patch,
 }: AssistantDispatchSettingsProps) {
-  const mode = assistantDispatchRosterMode(settings.dispatch)
-  const agents = ui.agents
-  const delegateSettings = ui.delegate
-  const customDefaults = settings.dispatch?.agentDefaults
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const roles = settings.dispatch?.roles ?? []
+  const defaultRoleId = settings.dispatch?.defaultRoleId ?? ''
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const [importNote, setImportNote] = useState<string | undefined>()
   const rootRef = useRef<HTMLDivElement>(null)
   const requestedCatalogsRef = useRef<Set<string>>(new Set())
-
-  const views = agents.map(agent => ({ id: agent.id, title: agent.title }))
-  const activeRoster = buildAssistantDispatchRoster(views, settings, delegateSettings)
+  // Keep latest roles/defaultRoleId refs so rapid blur + click edits in the same
+  // tick compose against each other instead of overwriting with stale props.
+  const latestRolesRef = useRef<AssistantDispatchRole[]>(roles)
+  const latestDefaultRef = useRef<string>(defaultRoleId)
+  const inFlightRef = useRef(0)
 
   useEffect(() => {
-    if (mode !== 'custom' || typeof acp.loadCachedModels !== 'function') return
+    if (inFlightRef.current === 0) {
+      latestRolesRef.current = roles
+      latestDefaultRef.current = defaultRoleId
+    }
+  }, [roles, defaultRoleId])
+
+  const enabledRoles = roles.filter(isAssistantDispatchRoleEnabled)
+  const defaultRole = defaultRoleId === '' ? undefined : roles.find(role => role.id === defaultRoleId)
+  const defaultMissing = defaultRoleId !== '' && defaultRole === undefined
+  const defaultDisabled = defaultRole !== undefined && !isAssistantDispatchRoleEnabled(defaultRole)
+
+  // Omit dependency array so visibility flips (parent removing `[hidden]`) re-check;
+  // `requestedCatalogsRef` prevents duplicate requests per agent.
+  useEffect(() => {
+    if (typeof acp.loadCachedModels !== 'function') return
     if (rootRef.current?.closest('[hidden]') !== null) return
-    for (const agent of agents) {
+    for (const agent of ui.agents) {
       if (ui.modelCatalogs?.[agent.id] !== undefined) continue
       if (requestedCatalogsRef.current.has(agent.id)) continue
       requestedCatalogsRef.current.add(agent.id)
       void acp.loadCachedModels(agent.id)
     }
-  }, [acp, agents, mode, ui.modelCatalogs])
+  })
 
-  const patchEntry = (agentId: string, next: AcpDelegateAgentDefaults | undefined): void => {
-    const cleaned = next === undefined ? null : cleanEntryPatch(next)
-    void patch({ dispatch: { agentDefaults: { [agentId]: cleaned } } })
+  const commitRoles = async (
+    nextRoles: AssistantDispatchRole[],
+    nextDefaultRoleId?: string | null,
+  ): Promise<boolean> => {
+    const prevRoles = latestRolesRef.current
+    const prevDefault = latestDefaultRef.current
+    latestRolesRef.current = nextRoles
+    if (nextDefaultRoleId !== undefined) latestDefaultRef.current = nextDefaultRoleId ?? ''
+    inFlightRef.current++
+    try {
+      const ok = await patch({
+        dispatch: {
+          roles: nextRoles,
+          ...(nextDefaultRoleId === undefined ? {} : { defaultRoleId: nextDefaultRoleId }),
+        },
+      })
+      if (!ok) {
+        latestRolesRef.current = prevRoles
+        latestDefaultRef.current = prevDefault
+      }
+      return ok
+    } finally {
+      inFlightRef.current = Math.max(0, inFlightRef.current - 1)
+    }
   }
 
-  const copyFromDelegate = (): void => {
-    const copied: Record<string, AcpDelegateAgentDefaults | null> = {}
-    for (const staleId of Object.keys(customDefaults ?? {})) {
-      copied[staleId] = null
-    }
-    for (const [id, entry] of Object.entries(delegateSettings?.agentDefaults ?? {})) {
-      const cleaned = cleanEntryPatch(entry)
-      if (cleaned !== null) copied[id] = cleaned
-    }
-    void patch({
-      dispatch: {
-        mode: 'custom',
-        defaultAgent: delegateSettings?.defaultAgent ?? null,
-        agentDefaults: copied,
-      },
+  const updateRole = (roleId: string, updater: (role: AssistantDispatchRole) => AssistantDispatchRole): void => {
+    const currentRoles = latestRolesRef.current
+    if (!currentRoles.some(role => role.id === roleId)) return
+    const nextRoles = currentRoles.map(role => (role.id === roleId ? updater(role) : role))
+    void commitRoles(nextRoles)
+  }
+
+  const removeRole = async (roleId: string): Promise<void> => {
+    const currentRoles = latestRolesRef.current
+    const nextRoles = currentRoles.filter(role => role.id !== roleId)
+    const clearDefault = latestDefaultRef.current === roleId ? null : undefined
+    const ok = await commitRoles(nextRoles, clearDefault)
+    if (!ok) return
+    setExpanded(prev => {
+      const next = new Set(prev)
+      next.delete(roleId)
+      return next
     })
   }
 
-  const customDefaultId = settings.dispatch?.defaultAgent ?? ''
-  const customDefaultMissing = customDefaultId !== '' && !agents.some(agent => agent.id === customDefaultId)
-  const customDefaultDisabled = customDefaultId !== ''
-    && !customDefaultMissing
-    && !isDelegateAgentEnabled(customDefaults, customDefaultId)
-  const globalDefaultId = delegateSettings?.globalDefaultAgent
-  const globalDefaultMissing = customDefaultId === ''
-    && globalDefaultId !== undefined
-    && !agents.some(agent => agent.id === globalDefaultId)
-  const globalDefaultDisabled = customDefaultId === ''
-    && globalDefaultId !== undefined
-    && !globalDefaultMissing
-    && !isDelegateAgentEnabled(customDefaults, globalDefaultId)
-  const enabledCustomAgents = agents.filter(agent => isDelegateAgentEnabled(customDefaults, agent.id))
+  const addRole = async (): Promise<void> => {
+    const currentRoles = latestRolesRef.current
+    if (currentRoles.length >= ASSISTANT_DISPATCH_ROLES_MAX) return
+    const existingIds = new Set(currentRoles.map(role => role.id))
+    const id = slugifyAssistantRoleId('role', existingIds)
+    const primary: AssistantDispatchAssignee = defaultAcpAssignee(ui) ?? { channel: 'native', agentPreset: 'standard' }
+    const role: AssistantDispatchRole = {
+      id,
+      name: acp.label('新角色', 'New role'),
+      primary,
+    }
+    setImportNote(undefined)
+    const ok = await commitRoles([...currentRoles, role])
+    if (!ok) return
+    setExpanded(prev => {
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+  }
+
+  const importFromDelegate = async (): Promise<void> => {
+    const views = ui.agents.map(agent => ({ id: agent.id, title: agent.title }))
+    const { roles: nextRoles, importedCount } = buildRolesFromDelegate(views, ui.delegate, latestRolesRef.current)
+    if (importedCount === 0) {
+      setImportNote(acp.label('无新增可导入智能体', 'Nothing new to import'))
+      return
+    }
+    const ok = await commitRoles(nextRoles)
+    if (!ok) return
+    setImportNote(acp.label(`已导入 ${String(importedCount)} 个角色`, `Imported ${String(importedCount)} role(s)`))
+  }
+
+  const canAddRole = roles.length < ASSISTANT_DISPATCH_ROLES_MAX
 
   return (
     <div ref={rootRef}>
-      <div className="ntr-asst-group-head">
-        <h4 className="dwa-group-label">
-          {acp.label('派发目标清单（ACP）', 'ACP dispatch roster')}
+      <div className="ntr-asst-group-head" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <h4 className="dwa-group-label" style={{ margin: 0 }}>
+          {acp.label('项目负责人角色清单', 'Project-lead role roster')}
         </h4>
-        <p className="ntr-asst-group-copy">
-          {acp.label(
-            '决定助理能看见并派发给哪些 ACP 智能体；清单外或已关闭的智能体会被拦截',
-            'Controls which ACP agents the assistant sees and can dispatch to; unlisted or disabled agents are rejected',
+        <AssistantTooltip
+          side="top"
+          label={acp.label(
+            'ACP 与 DSH 原生同级；优先级：显式指定 > 角色主力（启动失败或不可用时切替补）> 宿主/进程默认。显式点名清单外的可用目标同样放行。本清单与子智能体委派独立，立即生效。',
+            'ACP and DSH native are equal citizens. Precedence: explicit request > role primary (auto-fallback to backup before start) > host/process default. Direct targets outside the roster are allowed. Independent of subagent delegation; applies immediately.',
           )}
-        </p>
+        >
+          <button
+            type="button"
+            className="dwa-info-btn"
+            style={{ marginTop: 0 }}
+            aria-label={acp.label('派发规则说明', 'Dispatch rules')}
+          >
+            i
+          </button>
+        </AssistantTooltip>
       </div>
 
       <div className="dwa-preferences">
         <div className="dwa-preference-row">
-          <div>
-            <div className="dwa-preference-label">{acp.label('清单来源', 'Roster source')}</div>
-            <div className="dwa-preference-copy">
-              {mode === 'custom'
-                ? acp.label('使用助理独立的派发清单（不影响子智能体委派）', 'Uses an assistant-only list without affecting delegation')
-                : acp.label('跟随「子智能体委派配置」实时同步', 'Mirrors the Subagent Delegation roster in real time')}
+          <div className="dwa-preference-label">{acp.label('默认派发角色', 'Default dispatch role')}</div>
+          <select
+            className="dwa-select"
+            aria-label={acp.label('默认派发角色', 'Default dispatch role')}
+            disabled={saving}
+            value={defaultRoleId}
+            onChange={event => {
+              const value = event.target.value
+              latestDefaultRef.current = value
+              void patch({ dispatch: { defaultRoleId: value === '' ? null : value } })
+            }}
+          >
+            <option value="">{acp.label('不设默认（按任务选择）', 'No default')}</option>
+            {defaultMissing && (
+              <option value={defaultRoleId}>
+                {acp.label(`${defaultRoleId}（已删除）`, `${defaultRoleId} (deleted)`)}
+              </option>
+            )}
+            {defaultDisabled && defaultRole !== undefined && (
+              <option value={defaultRoleId}>
+                {acp.label(`${defaultRole.name} (${defaultRoleId})（已关闭）`, `${defaultRole.name} (${defaultRoleId}) (disabled)`)}
+              </option>
+            )}
+            {enabledRoles.map(role => (
+              <option key={role.id} value={role.id}>
+                {role.name} ({role.id})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {(defaultMissing || defaultDisabled) && (
+          <div className="dwa-preference-note">
+            <div className="dwa-preference-copy" style={{ color: WARN_FG, marginTop: 0 }}>
+              {defaultMissing
+                ? acp.label('默认角色已删除', 'Default role was deleted')
+                : acp.label('默认角色已关闭', 'Default role is disabled')}
             </div>
           </div>
-          <div className="dwa-seg" role="group" aria-label={acp.label('派发清单来源', 'Dispatch roster source')}>
+        )}
+
+        <div className="dwa-preference-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div className="dwa-preference-copy" style={{ margin: 0, flex: '1 1 160px' }}>
+            {roles.length === 0
+              ? acp.label('暂无角色', 'No roles')
+              : acp.label(
+                  `${String(roles.length)} 个角色 · ${String(enabledRoles.length)} 启用`,
+                  `${String(roles.length)} role(s) · ${String(enabledRoles.length)} enabled`,
+                )}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <AssistantTooltip
+              side="top"
+              label={acp.label(
+                '一次性拷贝委派名册中的可用 ACP 智能体（跳过已存在的主力），之后互不联动。',
+                'One-shot copy of enabled ACP agents from delegation (skips existing primaries); unlinked afterwards.',
+              )}
+            >
+              <button
+                type="button"
+                className="dwa-btn dwa-btn-secondary"
+                disabled={saving || !canAddRole}
+                onClick={() => { void importFromDelegate() }}
+              >
+                {acp.label('从委派名册导入', 'Import from delegation')}
+              </button>
+            </AssistantTooltip>
             <button
               type="button"
-              className={mode === 'follow-delegate' ? 'is-on' : ''}
-              aria-pressed={mode === 'follow-delegate'}
-              disabled={saving}
-              onClick={() => { if (mode !== 'follow-delegate') void patch({ dispatch: { mode: 'follow-delegate' } }) }}
+              className="dwa-btn dwa-btn-primary"
+              disabled={saving || !canAddRole}
+              onClick={() => { void addRole() }}
             >
-              {acp.label('沿用委派名册', 'Follow delegation')}
-            </button>
-            <button
-              type="button"
-              className={mode === 'custom' ? 'is-on' : ''}
-              aria-pressed={mode === 'custom'}
-              disabled={saving}
-              onClick={() => { if (mode !== 'custom') void patch({ dispatch: { mode: 'custom' } }) }}
-            >
-              {acp.label('独立清单', 'Custom list')}
+              {acp.label('新增角色', 'Add role')}
             </button>
           </div>
         </div>
 
-        {mode === 'follow-delegate' ? (
-          <div className="dwa-preference-row" style={{ alignItems: 'flex-start', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-              <div className="dwa-preference-copy" style={{ margin: 0 }}>
-                {activeRoster.targets.length === 0
-                  ? acp.label('当前委派名册没有可用智能体', 'No enabled agents in the current delegation roster')
-                  : acp.label(
-                      `当前可用 ${String(activeRoster.targets.length)} 个智能体${activeRoster.defaultAgentId === undefined ? '，未设置默认目标' : `，默认：${activeRoster.defaultAgentId}`}`,
-                      `${String(activeRoster.targets.length)} enabled agent(s)${activeRoster.defaultAgentId === undefined ? ', no default target' : `, default: ${activeRoster.defaultAgentId}`}`,
-                    )}
-              </div>
-              <button
-                type="button"
-                className="dwa-btn dwa-btn-secondary"
-                disabled={saving}
-                onClick={copyFromDelegate}
-              >
-                {acp.label('复制为独立清单', 'Copy to custom list')}
-              </button>
-            </div>
-            {activeRoster.targets.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%' }}>
-                {activeRoster.targets.map(target => (
-                  <div
-                    key={target.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontSize: 13,
-                      color: 'var(--dsw-alias-label-secondary, inherit)',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <span style={{ color: 'var(--dsw-alias-label-primary, inherit)' }}>
-                      {target.title === target.id ? target.id : `${target.title} (${target.id})`}
-                    </span>
-                    {target.isDefault && (
-                      <span style={{ fontSize: 12, color: 'var(--dsw-alias-state-business-primary, #2563eb)' }}>
-                        {acp.label('默认', 'default')}
-                      </span>
-                    )}
-                    {target.identity !== undefined && <span>· {target.identity}</span>}
-                    <span>· {formatSummaryDefaults(target, acp)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+        {importNote !== undefined && (
+          <div className="dwa-preference-note">
+            <div className="dwa-preference-copy" style={{ marginTop: 0 }}>{importNote}</div>
           </div>
-        ) : (
-          <>
-            <div className="dwa-preference-row">
-              <div>
-                <div className="dwa-preference-label">{acp.label('默认派发智能体', 'Default dispatch agent')}</div>
-                <div className="dwa-preference-copy">
-                  {acp.label(
-                    '助理未点名 agentId 时优先派发给它；留空则跟随全局默认智能体',
-                    'Used when the assistant omits agentId; blank falls back to the global default',
-                  )}
-                </div>
-              </div>
-              <select
-                className="dwa-select"
-                aria-label={acp.label('默认派发智能体', 'Default dispatch agent')}
-                disabled={saving}
-                value={customDefaultId}
-                onChange={event => {
-                  const value = event.target.value
-                  void patch({ dispatch: { defaultAgent: value === '' ? null : value } })
-                }}
-              >
-                <option value="">
-                  {delegateSettings?.globalDefaultAgent !== undefined
-                    ? acp.label(
-                        `跟随全局默认（${delegateSettings.globalDefaultAgent}）`,
-                        `Global default (${delegateSettings.globalDefaultAgent})`,
-                      )
-                    : acp.label('跟随全局默认（未设置）', 'Global default (unset)')}
-                </option>
-                {customDefaultMissing && (
-                  <option value={customDefaultId}>
-                    {acp.label(`${customDefaultId}（已删除）`, `${customDefaultId} (deleted)`)}
-                  </option>
-                )}
-                {customDefaultDisabled && (
-                  <option value={customDefaultId}>
-                    {acp.label(`${customDefaultId}（已关闭）`, `${customDefaultId} (disabled)`)}
-                  </option>
-                )}
-                {enabledCustomAgents.map(agent => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.title === agent.id ? agent.id : `${agent.title} (${agent.id})`}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {(customDefaultMissing || customDefaultDisabled || globalDefaultMissing || globalDefaultDisabled) && (
-              <div className="dwa-preference-note">
-                <div className="dwa-preference-copy" style={{ color: WARN_FG, marginTop: 0 }}>
-                  {customDefaultMissing
-                    ? acp.label('所选默认智能体已不在名册中，请重新选择或清空。', 'Selected default agent is no longer configured; choose another or clear it.')
-                    : customDefaultDisabled
-                      ? acp.label('所选默认智能体已在独立清单中关闭，派发时不会自动选中它。', 'Selected default agent is disabled in the custom list and will not be picked.')
-                      : globalDefaultMissing
-                        ? acp.label(`全局默认智能体 ${globalDefaultId} 已不在名册中，未指定 agentId 时派发会失败。`, `Global default agent ${globalDefaultId} is no longer configured; dispatch without agentId will fail.`)
-                        : acp.label(`全局默认智能体 ${globalDefaultId} 已在独立清单中关闭，未指定 agentId 时派发会失败。`, `Global default agent ${globalDefaultId} is disabled in the custom list; dispatch without agentId will fail.`)}
-                </div>
-              </div>
-            )}
-
-            {agents.length === 0 ? (
-              <div className="dwa-preference-row">
-                <div className="dwa-preference-copy">
-                  {acp.label('尚未配置任何 ACP 智能体。', 'No ACP agents are configured yet.')}
-                </div>
-              </div>
-            ) : (
-              agents.map(agent => {
-                const entry = customDefaults?.[agent.id]
-                const enabled = isDelegateAgentEnabled(customDefaults, agent.id)
-                const isOpen = expanded[agent.id] === true
-                return (
-                  <AssistantDispatchAgentRow
-                    key={agent.id}
-                    acp={acp}
-                    ui={ui}
-                    agent={agent}
-                    entry={entry}
-                    enabled={enabled}
-                    isDefault={activeRoster.defaultAgentId === agent.id}
-                    expanded={isOpen}
-                    saving={saving}
-                    onToggleExpand={() => {
-                      setExpanded(prev => ({ ...prev, [agent.id]: !isOpen }))
-                    }}
-                    onToggleEnabled={nextEnabled => {
-                      patchEntry(agent.id, { ...(entry ?? {}), enabled: nextEnabled ? undefined : false })
-                    }}
-                    onPatch={nextEntry => patchEntry(agent.id, nextEntry)}
-                  />
-                )
-              })
-            )}
-            <div className="dwa-preference-note">
-              <div className="dwa-preference-copy" style={{ marginTop: 0 }}>
-                {acp.label(
-                  '注：新开对话与原生长连接会话立刻生效；长驻 ACP 助理会话可通过查询工具读取最新清单。',
-                  'Changes apply immediately to new turns and native sessions; long-lived ACP assistant sessions can query the latest list on demand.',
-                )}
-              </div>
-            </div>
-          </>
         )}
+
+        {roles.map(role => {
+          const enabled = isAssistantDispatchRoleEnabled(role)
+          const isOpen = expanded.has(role.id)
+          return (
+            <AssistantDispatchRoleRow
+              key={role.id}
+              acp={acp}
+              ui={ui}
+              role={role}
+              enabled={enabled}
+              isDefault={defaultRoleId === role.id && enabled}
+              expanded={isOpen}
+              saving={saving}
+              onToggleExpand={() => {
+                setExpanded(prev => {
+                  const next = new Set(prev)
+                  if (next.has(role.id)) next.delete(role.id)
+                  else next.add(role.id)
+                  return next
+                })
+              }}
+              onToggleEnabled={nextEnabled => {
+                updateRole(role.id, current => {
+                  const next: AssistantDispatchRole = { ...current }
+                  if (nextEnabled) delete next.enabled
+                  else next.enabled = false
+                  return next
+                })
+              }}
+              onUpdate={updater => {
+                updateRole(role.id, updater)
+              }}
+              onDelete={() => { void removeRole(role.id) }}
+            />
+          )
+        })}
       </div>
     </div>
   )
 }
 
-function AssistantDispatchAgentRow(props: {
+function AssistantDispatchRoleRow(props: {
   acp: AcpStore
   ui: UiState
-  agent: UiState['agents'][number]
-  entry: AcpDelegateAgentDefaults | undefined
+  role: AssistantDispatchRole
   enabled: boolean
   isDefault: boolean
   expanded: boolean
   saving: boolean
   onToggleExpand: () => void
   onToggleEnabled: (enabled: boolean) => void
-  onPatch: (entry: AcpDelegateAgentDefaults | undefined) => void
+  onUpdate: (updater: (current: AssistantDispatchRole) => AssistantDispatchRole) => void
+  onDelete: () => void
 }) {
-  const { acp, ui, agent, entry, enabled, isDefault, expanded, saving, onToggleExpand, onToggleEnabled, onPatch } = props
-  const [descDraft, setDescDraft] = useState(entry?.description ?? '')
-  const [modelDraft, setModelDraft] = useState(entry?.model ?? '')
-  const [effortDraft, setEffortDraft] = useState(entry?.effort ?? '')
-  const [modeDraft, setModeDraft] = useState(entry?.mode ?? '')
+  const { acp, ui, role, enabled, isDefault, expanded, saving, onToggleExpand, onToggleEnabled, onUpdate, onDelete } = props
+  const [nameDraft, setNameDraft] = useState(role.name)
+  const [descDraft, setDescDraft] = useState(role.description ?? '')
 
-  useEffect(() => { setDescDraft(entry?.description ?? '') }, [entry?.description])
-  useEffect(() => { setModelDraft(entry?.model ?? '') }, [entry?.model])
-  useEffect(() => { setEffortDraft(entry?.effort ?? '') }, [entry?.effort])
-  useEffect(() => { setModeDraft(entry?.mode ?? '') }, [entry?.mode])
+  useEffect(() => { setNameDraft(role.name) }, [role.name])
+  useEffect(() => { setDescDraft(role.description ?? '') }, [role.description])
 
-  const program = programKeyForAgent(ui.agents, agent.id)
-  const catalog = ui.modelCatalogs?.[agent.id]?.catalog
-  const probing = ui.probingModels?.[agent.id] === true
-  const probeError = ui.probeErrors?.[agent.id]
+  const commitName = (): void => {
+    const trimmed = nameDraft.trim()
+    if (trimmed === '') {
+      setNameDraft(role.name)
+      return
+    }
+    if (trimmed !== role.name) {
+      onUpdate(current => ({ ...current, name: trimmed }))
+    }
+  }
 
-  const modeChoices = axisChoices(catalog, 'mode', entry?.model)
-  const modelChoices = axisChoices(catalog, 'model', entry?.model)
-  const effortChoices = axisChoices(catalog, 'effort', entry?.model)
+  const commitDesc = (): void => {
+    const trimmed = descDraft.trim()
+    if (trimmed === (role.description ?? '')) return
+    onUpdate(current => {
+      const next: AssistantDispatchRole = { ...current }
+      if (trimmed === '') delete next.description
+      else next.description = trimmed
+      return next
+    })
+  }
 
-  const staleMode = isStaleValue(entry?.mode, modeChoices)
-  const staleModel = isStaleValue(entry?.model, modelChoices)
-  const staleEffort = isStaleValue(entry?.effort, effortChoices)
-
-  const modelOptions: SearchableSelectOption[] = [
-    {
-      id: '',
-      label: (() => {
-        const def = resolvedAxisDefaultLabel(catalog, 'model', entry?.model, program)
-        return def === undefined
-          ? acp.label('跟随进程默认', 'Follow process default')
-          : acp.label(`默认（${def.text}）`, `Default (${def.text})`)
-      })(),
-    },
-    ...(entry?.model !== undefined && !(modelChoices ?? []).some(choice => choice.value === entry.model)
-      ? [{
-          id: entry.model,
-          label: staleModel
-            ? acp.label(`${entry.model}（已失效）`, `${entry.model} (stale)`)
-            : entry.model,
-        }]
-      : []),
-    ...(modelChoices ?? []).map(choice => ({
-      id: choice.value,
-      label: choiceLabel(choice, program),
-    })),
-  ]
-
-  const commitField = (key: 'model' | 'effort' | 'mode', raw: string): void => {
-    const trimmed = raw.trim()
-    const current = entry?.[key]
-    if (trimmed === (current ?? '')) return
-    const next: AcpDelegateAgentDefaults = { ...(entry ?? {}) }
-    if (trimmed === '') delete next[key]
-    else next[key] = trimmed
-    onPatch(next)
+  const summaryParts = [`${acp.label('主力', 'Primary')}: ${summarizeAssignee(role.primary, ui, acp)}`]
+  if (role.backup !== undefined) {
+    summaryParts.push(`${acp.label('替补', 'Backup')}: ${summarizeAssignee(role.backup, ui, acp)}`)
   }
 
   return (
     <div
       className="dwa-preference-row"
-      style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8, opacity: enabled ? 1 : 0.72 }}
+      style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10, opacity: enabled ? 1 : 0.7 }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <button
@@ -423,24 +406,18 @@ function AssistantDispatchAgentRow(props: {
             minWidth: 0,
           }}
         >
-          <AgentAvatar agentId={agent.id} title={agent.title} icon={agent.icon} />
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span className="dwa-preference-label">{agent.title}</span>
-              {agent.title !== agent.id && (
-                <span className="dwa-preference-copy" style={{ margin: 0 }}>{agent.id}</span>
-              )}
+              <span className="dwa-preference-label">{role.name}</span>
+              <span className="dwa-preference-copy" style={{ margin: 0 }}>{role.id}</span>
               {isDefault && (
-                <span style={{ fontSize: 12, color: 'var(--dsw-alias-state-business-primary, #2563eb)' }}>
+                <span style={{ fontSize: 12, color: BADGE_FG }}>
                   {acp.label('默认', 'default')}
                 </span>
               )}
-              {entry?.identity !== undefined && (
-                <span className="dwa-preference-copy" style={{ margin: 0 }}>· {entry.identity}</span>
-              )}
             </div>
             <div className="dwa-preference-copy" style={{ margin: 0 }}>
-              {formatSummaryDefaults(entry ?? {}, acp)}
+              {summaryParts.join(' · ')}
             </div>
           </div>
           <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, inherit)' }}>
@@ -450,198 +427,93 @@ function AssistantDispatchAgentRow(props: {
         <PillSwitch
           checked={enabled}
           disabled={saving}
-          label={acp.label(`允许助理派发给 ${agent.title}`, `Allow assistant dispatch to ${agent.title}`)}
+          label={acp.label(`启用角色 ${role.name}`, `Enable role ${role.name}`)}
           onChange={onToggleEnabled}
         />
       </div>
 
       {expanded && (
-        <div style={{ paddingTop: 4 }}>
-          <IdentityField
-            acp={acp}
-            title={agent.title}
-            identity={entry?.identity}
-            description={descDraft}
-            onIdentity={nextIdentity => {
-              const next: AcpDelegateAgentDefaults = { ...(entry ?? {}) }
-              if (nextIdentity === undefined) delete next.identity
-              else next.identity = nextIdentity
-              onPatch(next)
-            }}
-            onIdentityWithDescription={(nextIdentity, nextDescription) => {
-              setDescDraft(nextDescription)
-              onPatch({ ...(entry ?? {}), identity: nextIdentity, description: nextDescription })
-            }}
-          />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
+            <label className="dwa-field" style={{ flex: '1 1 200px' }}>
+              <span className="dwa-field-label">{acp.label('角色名称', 'Role name')}</span>
+              <input
+                className="dwa-input"
+                aria-label={acp.label(`角色名称 · ${role.id}`, `Role name · ${role.id}`)}
+                maxLength={ASSISTANT_DISPATCH_ROLE_NAME_MAX}
+                disabled={saving}
+                value={nameDraft}
+                onChange={event => setNameDraft(event.target.value)}
+                onBlur={commitName}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault()
+                    commitName()
+                  }
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="dwa-btn dwa-btn-secondary"
+              disabled={saving}
+              onClick={onDelete}
+            >
+              {acp.label('删除角色', 'Delete role')}
+            </button>
+          </div>
 
-          <label className="dwa-field" style={{ marginTop: 12 }}>
-            <span className="dwa-field-label">{acp.label('描述（写给助理看）', 'Description (shown to assistant)')}</span>
+          <label className="dwa-field">
+            <span className="dwa-field-label">{acp.label('职责描述', 'Description')}</span>
             <input
               className="dwa-input"
-              aria-label={acp.label(`派发描述 · ${agent.title}`, `Dispatch description · ${agent.title}`)}
+              aria-label={acp.label(`职责描述 · ${role.id}`, `Role description · ${role.id}`)}
               maxLength={DELEGATE_DESCRIPTION_MAX}
               disabled={saving}
-              placeholder={acp.label('该智能体擅长什么，以及适合派发哪些任务', 'What this agent is good at and when to dispatch to it')}
+              placeholder={acp.label('适合负责的任务类型', 'Best suited for')}
               value={descDraft}
               onChange={event => setDescDraft(event.target.value)}
-              onBlur={() => {
-                const trimmed = descDraft.trim()
-                if (trimmed === (entry?.description ?? '')) return
-                const next: AcpDelegateAgentDefaults = { ...(entry ?? {}) }
-                if (trimmed === '') delete next.description
-                else next.description = trimmed
-                onPatch(next)
+              onBlur={commitDesc}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  commitDesc()
+                }
               }}
             />
           </label>
 
-          <div className="dwa-field" style={{ marginTop: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <span className="dwa-field-label">{acp.label('默认模型', 'Default model')}</span>
-              {typeof acp.probeModels === 'function' && (
-                <button
-                  type="button"
-                  className="dwa-btn dwa-btn-secondary"
-                  disabled={probing || saving}
-                  onClick={() => { void acp.probeModels(agent.id) }}
-                >
-                  {probing
-                    ? acp.label('检测中…', 'Probing…')
-                    : catalog !== undefined
-                      ? acp.label('刷新目录', 'Refresh catalog')
-                      : acp.label('检测模型', 'Detect models')}
-                </button>
-              )}
-            </div>
-            {(modelChoices ?? []).length > 0 ? (
-              <SearchableSelect
-                acp={acp}
-                label={acp.label(`默认模型 · ${agent.title}`, `Default model · ${agent.title}`)}
-                value={entry?.model ?? ''}
-                options={modelOptions}
-                disabled={saving}
-                onPick={value => commitField('model', value)}
-              />
-            ) : (
-              <input
-                className="dwa-input"
-                aria-label={acp.label(`默认模型 · ${agent.title}`, `Default model · ${agent.title}`)}
-                disabled={saving}
-                placeholder={acp.label('跟随进程默认', 'Follow process default')}
-                value={modelDraft}
-                onChange={event => setModelDraft(event.target.value)}
-                onBlur={() => commitField('model', modelDraft)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    commitField('model', modelDraft)
-                  }
-                }}
-              />
-            )}
-            {staleModel && (
-              <span className="dwa-preference-copy" style={{ color: WARN_FG }}>
-                {acp.label('当前默认模型已不在目录中。', 'Selected default model is no longer in the catalog.')}
-              </span>
-            )}
-            {probeError !== undefined && (
-              <div className="dwa-error" role="alert">⚠ {probeError}</div>
-            )}
-          </div>
+          <AssigneeSlotEditor
+            acp={acp}
+            ui={ui}
+            roleId={role.id}
+            slot="primary"
+            title={acp.label('主力', 'Primary')}
+            value={role.primary}
+            saving={saving}
+            onChange={next => {
+              if (next !== undefined) onUpdate(current => ({ ...current, primary: next }))
+            }}
+          />
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginTop: 12 }}>
-            <label className="dwa-field">
-              <span className="dwa-field-label">{acp.label('默认思考等级', 'Default effort')}</span>
-              {(effortChoices ?? []).length > 0 ? (
-                <select
-                  className="dwa-select"
-                  aria-label={acp.label(`默认思考等级 · ${agent.title}`, `Default effort · ${agent.title}`)}
-                  disabled={saving}
-                  value={entry?.effort ?? ''}
-                  onChange={event => commitField('effort', event.target.value)}
-                >
-                  <option value="">{acp.label('跟随进程默认', 'Follow process default')}</option>
-                  {entry?.effort !== undefined && !(effortChoices ?? []).some(c => c.value === entry.effort) && (
-                    <option value={entry.effort}>
-                      {staleEffort
-                        ? acp.label(`${entry.effort}（已失效）`, `${entry.effort} (stale)`)
-                        : entry.effort}
-                    </option>
-                  )}
-                  {(effortChoices ?? []).map(choice => (
-                    <option key={choice.value} value={choice.value}>{choiceLabel(choice)}</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  className="dwa-input"
-                  aria-label={acp.label(`默认思考等级 · ${agent.title}`, `Default effort · ${agent.title}`)}
-                  disabled={saving}
-                  placeholder={acp.label('跟随进程默认', 'Follow process default')}
-                  value={effortDraft}
-                  onChange={event => setEffortDraft(event.target.value)}
-                  onBlur={() => commitField('effort', effortDraft)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                      event.preventDefault()
-                      commitField('effort', effortDraft)
-                    }
-                  }}
-                />
-              )}
-              {staleEffort && (
-                <span className="dwa-preference-copy" style={{ color: WARN_FG }}>
-                  {acp.label('当前思考等级已不在目录中。', 'Selected effort is no longer in the catalog.')}
-                </span>
-              )}
-            </label>
-
-            <label className="dwa-field">
-              <span className="dwa-field-label">{acp.label('默认模式', 'Default mode')}</span>
-              {(modeChoices ?? []).length > 0 ? (
-                <select
-                  className="dwa-select"
-                  aria-label={acp.label(`默认模式 · ${agent.title}`, `Default mode · ${agent.title}`)}
-                  disabled={saving}
-                  value={entry?.mode ?? ''}
-                  onChange={event => commitField('mode', event.target.value)}
-                >
-                  <option value="">{acp.label('跟随进程默认', 'Follow process default')}</option>
-                  {entry?.mode !== undefined && !(modeChoices ?? []).some(c => c.value === entry.mode) && (
-                    <option value={entry.mode}>
-                      {staleMode
-                        ? acp.label(`${entry.mode}（已失效）`, `${entry.mode} (stale)`)
-                        : entry.mode}
-                    </option>
-                  )}
-                  {(modeChoices ?? []).map(choice => (
-                    <option key={choice.value} value={choice.value}>{choiceLabel(choice)}</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  className="dwa-input"
-                  aria-label={acp.label(`默认模式 · ${agent.title}`, `Default mode · ${agent.title}`)}
-                  disabled={saving}
-                  placeholder={acp.label('跟随进程默认', 'Follow process default')}
-                  value={modeDraft}
-                  onChange={event => setModeDraft(event.target.value)}
-                  onBlur={() => commitField('mode', modeDraft)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                      event.preventDefault()
-                      commitField('mode', modeDraft)
-                    }
-                  }}
-                />
-              )}
-              {staleMode && (
-                <span className="dwa-preference-copy" style={{ color: WARN_FG }}>
-                  {acp.label('当前默认模式已不在目录中。', 'Selected mode is no longer in the catalog.')}
-                </span>
-              )}
-            </label>
-          </div>
+          <AssigneeSlotEditor
+            acp={acp}
+            ui={ui}
+            roleId={role.id}
+            slot="backup"
+            title={acp.label('替补', 'Backup')}
+            value={role.backup}
+            saving={saving}
+            allowEmpty
+            onChange={next => {
+              onUpdate(current => {
+                const updated: AssistantDispatchRole = { ...current }
+                if (next === undefined) delete updated.backup
+                else updated.backup = next
+                return updated
+              })
+            }}
+          />
         </div>
       )}
     </div>

@@ -41,6 +41,10 @@ describe('AssistantTaskTracker', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
       hasAgent: id => id === 'pi',
       bindChatAgent: (sid, aid) => { order.push(`bind:${sid}:${aid}`) },
       onTaskSettled,
@@ -83,6 +87,10 @@ describe('AssistantTaskTracker', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
       hasAgent: () => true,
       bindChatAgent: () => {},
     })
@@ -99,6 +107,10 @@ describe('AssistantTaskTracker', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
       getDefaultWorkspaceId: () => undefined,
       getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
       hasAgent: id => id === 'pi',
       bindChatAgent: () => {},
     })
@@ -126,6 +138,10 @@ describe('AssistantTaskTracker', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
       hasAgent: () => true,
       bindChatAgent: () => {},
     })
@@ -142,6 +158,10 @@ describe('AssistantTaskTracker', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
       hasAgent: () => true,
       bindChatAgent: () => {},
     })
@@ -165,6 +185,10 @@ describe('AssistantTaskTracker', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
       hasAgent: () => true,
       bindChatAgent,
       archiveSession: id => { archivedLate.push(id) },
@@ -190,6 +214,10 @@ describe('AssistantTaskTracker', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
       hasAgent: () => true,
       bindChatAgent: () => { throw new Error('bind failed') },
       archiveSession: id => { archived.push(id) },
@@ -208,6 +236,10 @@ describe('AssistantTaskTracker', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'App', path: '/repo/app' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => 'pi',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'default',
+        roles: [{ id: 'default', name: 'Default', primary: { channel: 'acp', agentId: 'pi' } }],
+      }),
       hasAgent: () => true,
       bindChatAgent: () => {},
       archiveSession: id => { archived.push(id) },

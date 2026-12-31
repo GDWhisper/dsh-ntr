@@ -9,7 +9,8 @@ import {
 } from '../src/protocol/assistant.ts'
 import {
   buildAssistantDispatchRoster,
-  resolveAssistantAcpDispatchTarget,
+  buildRolesFromDelegate,
+  resolveAssistantDispatchPlan,
 } from '../src/impl/assistant-dispatch.ts'
 import { buildAssistantToolSchemas, executeAssistantTool } from '../src/bridge/assistant-tools.ts'
 import { createAssistantMcpRuntime } from '../src/bridge/assistant-mcp.ts'
@@ -17,6 +18,7 @@ import { AssistantNativeRunner } from '../src/bridge/assistant-native.ts'
 import { AssistantTaskTracker } from '../src/bridge/assistant-tasks.ts'
 import { buildAdapterModelId } from '../src/impl/catalog.ts'
 import type { AcpDelegateSettings } from '../src/protocol/ui.ts'
+import type { AssistantDispatchRole } from '../src/protocol/assistant-dispatch.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -46,16 +48,38 @@ const DELEGATE: Pick<AcpDelegateSettings, 'defaultAgent' | 'globalDefaultAgent' 
   },
 }
 
-describe('assistant dispatch protocol validation & normalization', () => {
-  it('validates, merges, and clears dispatch roster settings cleanly', () => {
+const ARCH_ROLE: AssistantDispatchRole = {
+  id: 'architect',
+  name: '架构规划',
+  description: '复杂架构与重构设计',
+  primary: { channel: 'native', agentPreset: 'ptc', model: { provider: 'openai', model: 'gpt-5' }, effort: 'high' },
+  backup: { channel: 'acp', agentId: 'codex', model: 'o4-mini', effort: 'medium', mode: 'plan' },
+}
+
+const CODER_ROLE: AssistantDispatchRole = {
+  id: 'coder',
+  name: '全栈开发',
+  description: '日常实现与修 bug',
+  primary: { channel: 'acp', agentId: 'cb', model: 'm1', effort: 'high', mode: 'code' },
+  backup: { channel: 'native', agentPreset: 'standard', model: { provider: 'anthropic', model: 'claude-sonnet' } },
+}
+
+describe('assistant role-based dispatch protocol validation & normalization', () => {
+  it('validates, merges, and clears role-based dispatch roster settings cleanly', () => {
     const parsed = validateAssistantSettingsPatch({
       dispatch: {
-        mode: 'custom',
-        defaultAgent: 'codex',
-        agentDefaults: {
-          cb: { enabled: false, description: '  off  ', identity: '  reviewer  ', model: 'm-fast' },
-          codex: { model: 'o4-mini', effort: 'medium', mode: 'plan' },
-        },
+        defaultRoleId: 'coder',
+        roles: [
+          {
+            ...ARCH_ROLE,
+            name: '  架构规划  ',
+            description: '  复杂架构与重构设计  ',
+          },
+          {
+            ...CODER_ROLE,
+            enabled: false,
+          },
+        ],
       },
     })
     expect(parsed.ok).toBe(true)
@@ -66,62 +90,55 @@ describe('assistant dispatch protocol validation & normalization', () => {
       parsed.patch,
     )
     expect(applied.dispatch).toEqual({
-      mode: 'custom',
-      defaultAgent: 'codex',
-      agentDefaults: {
-        cb: { enabled: false, description: 'off', identity: 'reviewer', model: 'm-fast' },
-        codex: { model: 'o4-mini', effort: 'medium', mode: 'plan' },
-      },
+      defaultRoleId: 'coder',
+      roles: [
+        ARCH_ROLE,
+        { ...CODER_ROLE, enabled: false },
+      ],
     })
 
-    // Switching back to follow-delegate preserves custom entries.
-    const backToFollow = applyAssistantSettingsPatch(applied, { dispatch: { mode: 'follow-delegate' } })
-    expect(backToFollow.dispatch?.mode).toBeUndefined()
-    expect(backToFollow.dispatch?.defaultAgent).toBe('codex')
-    expect(backToFollow.dispatch?.agentDefaults?.codex?.model).toBe('o4-mini')
+    // Clearing defaultRoleId leaves roles intact.
+    const clearedDefault = applyAssistantSettingsPatch(applied, { dispatch: { defaultRoleId: null } })
+    expect(clearedDefault.dispatch?.defaultRoleId).toBeUndefined()
+    expect(clearedDefault.dispatch?.roles).toHaveLength(2)
 
-    // Deleting an entry with null and clearing defaultAgent leaves only remaining overrides.
-    const deleted = applyAssistantSettingsPatch(backToFollow, {
-      dispatch: { defaultAgent: null, agentDefaults: { cb: null } },
-    })
-    expect(deleted.dispatch).toEqual({
-      agentDefaults: {
-        codex: { model: 'o4-mini', effort: 'medium', mode: 'plan' },
-      },
-    })
+    // Clearing roles removes the dispatch key once defaultRoleId is also unset.
+    expect(applyAssistantSettingsPatch(clearedDefault, { dispatch: { roles: [] } }).dispatch).toBeUndefined()
 
-    // Clearing the entire dispatch section removes the key.
-    expect(applyAssistantSettingsPatch(deleted, { dispatch: null }).dispatch).toBeUndefined()
-
-    // Normalization drops illegal keys and normalizes default mode away.
-    expect(normalizeAssistantSettings({
+    // Normalization drops bad role entries and duplicate ids.
+    const normalized = normalizeAssistantSettings({
       dispatch: {
-        mode: 'follow-delegate',
-        defaultAgent: 'BAD ID',
-        agentDefaults: { 'BAD ID': { enabled: false }, cb: { enabled: true } },
+        defaultRoleId: 'BAD ID',
+        roles: [
+          { id: 'BAD', name: 'bad', primary: { channel: 'acp', agentId: 'cb' } },
+          { id: 'ok', name: 'OK', primary: { channel: 'native', agentPreset: 'acp', effort: 'high' } },
+          { id: 'ok', name: 'Dup', primary: { channel: 'acp', agentId: 'cb' } },
+        ],
       },
-    }).dispatch).toBeUndefined()
+    })
+    expect(normalized.dispatch).toEqual({
+      roles: [{ id: 'ok', name: 'OK', primary: { channel: 'native' } }],
+    })
   })
 
-  it('rejects invalid dispatch patch fields and cross-channel dispatch params', () => {
-    expect(validateAssistantSettingsPatch({ dispatch: { mode: 'invalid' } }).ok).toBe(false)
-    expect(validateAssistantSettingsPatch({ dispatch: { defaultAgent: 'Bad Id' } }).ok).toBe(false)
-    expect(validateAssistantSettingsPatch({ dispatch: { agentDefaults: { 'bad!': {} } } }).ok).toBe(false)
-    expect(validateAssistantSettingsPatch({ dispatch: { agentDefaults: { cb: { description: 'x'.repeat(301) } } } }).ok).toBe(false)
-    expect(validateAssistantSettingsPatch({ dispatch: { agentDefaults: { cb: { identity: 'x'.repeat(41) } } } }).ok).toBe(false)
-    expect(validateAssistantSettingsPatch({ dispatch: { agentDefaults: { cb: { model: '   ' } } } }).ok).toBe(false)
-    expect(validateAssistantSettingsPatch({ dispatch: { agentDefaults: { cb: { effort: '   ' } } } }).ok).toBe(false)
-    expect(validateAssistantSettingsPatch({ dispatch: { agentDefaults: { cb: { mode: '   ' } } } }).ok).toBe(false)
+  it('rejects invalid roles, duplicate ids, cross-channel params, and retired fields', () => {
+    expect(validateAssistantSettingsPatch({ dispatch: { defaultRoleId: 'Bad Id' } }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ dispatch: { roles: [{ id: 'r1', name: '', primary: { channel: 'acp', agentId: 'cb' } }] } }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ dispatch: { roles: [{ id: 'r1', name: 'R1', primary: { channel: 'native', agentPreset: 'acp' } }] } }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ dispatch: { roles: [{ id: 'r1', name: 'R1', primary: { channel: 'native', effort: 'high' } }] } }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ dispatch: { roles: [{ id: 'r1', name: 'R1', primary: { channel: 'native', model: { provider: 'acp', model: 'x' } } }] } }).ok).toBe(false)
+    expect(validateAssistantSettingsPatch({ dispatch: { roles: [{ id: 'r1', name: 'R1', primary: { channel: 'acp', agentId: 'cb' } }, { id: 'r1', name: 'Dup', primary: { channel: 'acp', agentId: 'cb' } }] } }).ok).toBe(false)
 
-    const trimmed = validateAssistantSettingsPatch({ dispatch: { agentDefaults: { cb: { model: ' m1 ', effort: ' high ', mode: ' code ' } } } })
-    expect(trimmed.ok).toBe(true)
-    if (trimmed.ok) {
-      expect(trimmed.patch.dispatch?.agentDefaults?.cb).toEqual({ model: 'm1', effort: 'high', mode: 'code' })
-    }
-    expect(normalizeAssistantSettings({
-      dispatch: { agentDefaults: { cb: { model: '   ', effort: '   ', mode: '   ' } } },
-    }).dispatch).toBeUndefined()
+    // Retired standalone native dispatch default keys are ignored on validation/normalization.
+    const legacy = validateAssistantSettingsPatch({
+      defaultDispatchPreset: 'ptc',
+      defaultDispatchNativeModel: { provider: 'openai', model: 'gpt-5' },
+      defaultDispatchNativeEffort: 'low',
+    })
+    expect(legacy.ok).toBe(true)
+    if (legacy.ok) expect(legacy.patch).toEqual({})
 
+    expect(validateAssistantDispatchRequest({ task: 'hi', roleId: 'coder', acpModel: 'm2' }).ok).toBe(true)
     expect(validateAssistantDispatchRequest({ task: 'hi', channel: 'acp', acpModel: 'm1', acpEffort: 'high', acpMode: 'code' }).ok).toBe(true)
     expect(validateAssistantDispatchRequest({ task: 'hi', channel: 'native', acpModel: 'm1' }).ok).toBe(false)
     expect(validateAssistantDispatchRequest({ task: 'hi', acpModel: 'm1', model: { provider: 'p', model: 'm' } }).ok).toBe(false)
@@ -129,91 +146,120 @@ describe('assistant dispatch protocol validation & normalization', () => {
   })
 })
 
-describe('assistant dispatch roster resolution & strict allowlist', () => {
-  it('mirrors delegateSettings in follow-delegate mode and includes doubao', () => {
-    const settings: Pick<AssistantSettings, 'dispatch'> = {}
-    const roster = buildAssistantDispatchRoster(VIEWS, settings, DELEGATE)
-    expect(roster.mode).toBe('follow-delegate')
-    expect(roster.defaultAgentId).toBe('cb')
-    expect(roster.targets.map(t => t.id)).toEqual(['cb', 'doubao'])
-    expect(roster.targets[0]).toMatchObject({ id: 'cb', isDefault: true, model: 'm1', effort: 'high', mode: 'code' })
-    expect(roster.rosterText).toContain('Pick by capability:')
-    expect(roster.rosterText).toContain('- cb (CodeBuddy): identity: general-purpose; Main coder; defaults: model m1, level high, mode code')
-    expect(roster.rosterText).toContain('- doubao (Doubao): identity: explore; Fast lookup; defaults: follow the process itself')
-    expect(roster.rosterText).not.toContain('codex')
+describe('assistant role dispatch planning & one-shot import', () => {
+  it('resolves primary + backup with matching-channel overrides only on primary', () => {
+    const dispatch = { defaultRoleId: 'coder', roles: [ARCH_ROLE, CODER_ROLE] }
 
-    // Disabled target is rejected strictly.
-    const disabled = resolveAssistantAcpDispatchTarget({ views: VIEWS, settings, delegateSettings: DELEGATE, agentId: 'codex' })
-    expect(disabled.ok).toBe(false)
-    if (!disabled.ok) {
-      expect(disabled.error).toBe('agent_unavailable')
-      expect(disabled.message).toContain('assistant_dispatch_task:')
-      expect(disabled.message).toContain('disabled')
-      expect(disabled.message).toContain('cb, doubao')
+    const rolePlan = resolveAssistantDispatchPlan({
+      req: { task: 'fix bug', roleId: 'coder', acpModel: 'm2' },
+      dispatch,
+    })
+    expect(rolePlan.ok).toBe(true)
+    if (rolePlan.ok) {
+      expect(rolePlan.roleId).toBe('coder')
+      expect(rolePlan.attempts).toHaveLength(2)
+      expect(rolePlan.attempts[0]).toMatchObject({
+        slot: 'primary',
+        channel: 'acp',
+        agentId: 'cb',
+        acpModel: 'm2',
+        acpEffort: 'high',
+        acpMode: 'code',
+      })
+      expect(rolePlan.attempts[1]).toMatchObject({
+        slot: 'backup',
+        channel: 'native',
+        agentPreset: 'standard',
+        nativeModel: { provider: 'anthropic', model: 'claude-sonnet' },
+      })
     }
 
-    // Explicit arg wins over roster defaults per axis; omitted falls back to roster default.
-    const explicit = resolveAssistantAcpDispatchTarget({
-      views: VIEWS,
-      settings,
-      delegateSettings: DELEGATE,
-      acpEffort: 'low',
+    // Bare request uses defaultRoleId.
+    const bare = resolveAssistantDispatchPlan({ req: { task: 'default work' }, dispatch })
+    expect(bare.ok).toBe(true)
+    if (bare.ok) expect(bare.roleId).toBe('coder')
+
+    // Cross-channel override against a roleId is rejected explicitly.
+    const mismatch = resolveAssistantDispatchPlan({
+      req: { task: 'mismatch', roleId: 'coder', agentPreset: 'ptc' },
+      dispatch,
     })
-    expect(explicit).toEqual({ ok: true, agentId: 'cb', model: 'm1', effort: 'low', mode: 'code' })
+    expect(mismatch.ok).toBe(false)
+
+    // Missing or disabled role fails clearly.
+    expect(resolveAssistantDispatchPlan({ req: { task: 'x', roleId: 'missing' }, dispatch }).ok).toBe(false)
+    expect(resolveAssistantDispatchPlan({
+      req: { task: 'x', roleId: 'off' },
+      dispatch: { roles: [{ ...CODER_ROLE, id: 'off', enabled: false }] },
+    }).ok).toBe(false)
   })
 
-  it('uses independent custom roster and never falls back to overrideAgentId or roster order', () => {
-    const settings: Pick<AssistantSettings, 'dispatch'> = {
-      dispatch: {
-        mode: 'custom',
-        agentDefaults: {
-          cb: { enabled: false },
-          doubao: { enabled: false },
-          codex: { identity: 'reviewer', description: 'Review diffs', model: 'o4-mini', effort: 'medium', mode: 'plan' },
-        },
+  it('allows equal-citizen direct targeting outside the roster and requires default role for bare dispatch', () => {
+    const dispatch = { roles: [CODER_ROLE] }
+
+    // Unlisted ACP agent passes straight through (no allowlist gate).
+    const directAcp = resolveAssistantDispatchPlan({
+      req: { task: 'audit', channel: 'acp', agentId: 'doubao', acpModel: 'fast' },
+      dispatch,
+    })
+    expect(directAcp).toMatchObject({
+      ok: true,
+      attempts: [{ slot: 'direct', channel: 'acp', agentId: 'doubao', acpModel: 'fast' }],
+    })
+
+    // Unlisted native preset/model passes straight through.
+    const directNative = resolveAssistantDispatchPlan({
+      req: { task: 'design', agentPreset: 'ptc', model: { provider: 'openai', model: 'gpt-5' } },
+      dispatch,
+    })
+    expect(directNative).toMatchObject({
+      ok: true,
+      attempts: [{ slot: 'direct', channel: 'native', agentPreset: 'ptc', nativeModel: { provider: 'openai', model: 'gpt-5' } }],
+    })
+
+    // Bare dispatch without defaultRoleId errors instead of picking roster[0] or ACP by fiat.
+    const bare = resolveAssistantDispatchPlan({ req: { task: 'ambiguous' }, dispatch })
+    expect(bare.ok).toBe(false)
+    if (!bare.ok) expect(bare.error).toBe('agent_unavailable')
+  })
+
+  it('imports enabled delegation agents once and skips duplicates', () => {
+    const first = buildRolesFromDelegate(VIEWS, DELEGATE, [])
+    expect(first.importedCount).toBe(2)
+    expect(first.roles).toEqual([
+      {
+        id: 'cb',
+        name: 'general-purpose',
+        description: 'Main coder',
+        primary: { channel: 'acp', agentId: 'cb', model: 'm1', effort: 'high', mode: 'code' },
       },
-    }
-    const roster = buildAssistantDispatchRoster(VIEWS, settings, {
-      ...DELEGATE,
-      globalDefaultAgent: 'codex',
-    })
-    expect(roster.mode).toBe('custom')
-    expect(roster.defaultAgentId).toBe('codex')
-    expect(roster.targets.map(t => t.id)).toEqual(['codex'])
-
-    // Even if delegateSettings default is cb, custom disables cb and resolves to globalDefault codex.
-    expect(resolveAssistantAcpDispatchTarget({
-      views: VIEWS,
-      settings,
-      delegateSettings: { ...DELEGATE, globalDefaultAgent: 'codex' },
-    })).toEqual({ ok: true, agentId: 'codex', model: 'o4-mini', effort: 'medium', mode: 'plan' })
-
-    // When neither custom default nor global default is enabled, error out instead of picking roster[0].
-    const noDefault = resolveAssistantAcpDispatchTarget({
-      views: VIEWS,
-      settings,
-      delegateSettings: { ...DELEGATE, globalDefaultAgent: undefined },
-    })
-    expect(noDefault.ok).toBe(false)
-    if (!noDefault.ok) expect(noDefault.error).toBe('agent_unavailable')
+      {
+        id: 'doubao',
+        name: 'explore',
+        description: 'Fast lookup',
+        primary: { channel: 'acp', agentId: 'doubao' },
+      },
+    ])
+    const second = buildRolesFromDelegate(VIEWS, DELEGATE, first.roles)
+    expect(second.importedCount).toBe(0)
+    expect(second.roles).toHaveLength(2)
   })
 })
 
 describe('dynamic tool schemas, MCP tools/list, and native runner consistency', () => {
-  it('embeds live roster in assistant_dispatch_task and serves assistant_list_dispatch_targets', async () => {
-    let settings: Pick<AssistantSettings, 'dispatch'> = {}
-    const readRoster = () => buildAssistantDispatchRoster(VIEWS, settings, DELEGATE)
+  it('embeds live roles in assistant_dispatch_task.roleId and serves assistant_list_dispatch_targets', async () => {
+    let settings: Pick<AssistantSettings, 'dispatch'> = {
+      dispatch: { defaultRoleId: 'coder', roles: [ARCH_ROLE, CODER_ROLE] },
+    }
+    const readRoster = () => buildAssistantDispatchRoster(settings)
 
     const initialSchemas = buildAssistantToolSchemas(readRoster())
     const dispatchTool = initialSchemas.find(t => t.name === 'assistant_dispatch_task')
-    const agentIdProp = (dispatchTool?.inputSchema as { properties: { agentId: { description: string } } }).properties.agentId
-    const channelProp = (dispatchTool?.inputSchema as { properties: { channel: { description: string } } }).properties.channel
-    expect(agentIdProp.description).toContain('defaults to "cb"')
-    expect(agentIdProp.description).toContain('cb (CodeBuddy)')
-    expect(agentIdProp.description).not.toContain('codex')
-    expect(dispatchTool?.description).toContain('Both channels coexist')
-    expect(channelProp.description).toContain('Both channels coexist')
-    expect(channelProp.description).toContain('defaults to "acp"')
+    const roleIdProp = (dispatchTool?.inputSchema as { properties: { roleId: { description: string } } }).properties.roleId
+    expect(roleIdProp.description).toContain('defaults to "coder"')
+    expect(roleIdProp.description).toContain('architect (架构规划)')
+    expect(roleIdProp.description).toContain('primary=[native ptc, openai/gpt-5, effort=high]')
+    expect(roleIdProp.description).toContain('backup=[ACP codex, model=o4-mini, effort=medium, mode=plan]')
 
     const listed = await executeAssistantTool(
       {
@@ -229,15 +275,51 @@ describe('dynamic tool schemas, MCP tools/list, and native runner consistency', 
     )
     expect(listed.isError).toBe(false)
     expect(JSON.parse(listed.text)).toMatchObject({
-      mode: 'follow-delegate',
-      defaultAgentId: 'cb',
-      targets: [
-        expect.objectContaining({ id: 'cb', isDefault: true }),
-        expect.objectContaining({ id: 'doubao', isDefault: false }),
+      defaultRoleId: 'coder',
+      roles: [
+        expect.objectContaining({ id: 'architect', isDefault: false }),
+        expect.objectContaining({ id: 'coder', isDefault: true }),
       ],
     })
 
-    // Switching to custom updates MCP listTools dynamically on next request.
+    // Tool execution surfaces fallback metadata when backup kicks in.
+    const fallbackRes = await executeAssistantTool(
+      {
+        listWorkspaces: () => [],
+        getDefaultWorkspaceId: () => undefined,
+        getDispatchRoster: readRoster,
+        getSnapshot: async () => EMPTY_SNAPSHOT,
+        dispatchTask: async () => ({
+          ok: true,
+          task: {
+            id: 't1',
+            sessionId: 's1',
+            title: 'T',
+            workspaceId: 'ws-1',
+            workspaceTitle: 'Repo',
+            cwd: '/repo',
+            channel: 'native',
+            roleId: 'coder',
+            agentId: 'anthropic/claude-sonnet',
+            task: 'do work',
+            status: 'running',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          fallback: { from: 'ACP cb', to: 'native standard', reason: 'quota' },
+        }),
+        dismissNotification: () => ({ ok: true }),
+      },
+      'assistant_dispatch_task',
+      { task: 'do work', roleId: 'coder' },
+    )
+    expect(fallbackRes.isError).toBe(false)
+    expect(JSON.parse(fallbackRes.text)).toMatchObject({
+      ok: true,
+      fallback: { from: 'ACP cb', to: 'native standard', reason: 'quota' },
+    })
+
+    // Live roster change updates MCP listTools dynamically without restarting.
     let issuedToken = ''
     const { setAssistantMcpSeam, prepareRootInteropMcp } = await import('../src/bridge/mcp.ts')
     const runtime = createAssistantMcpRuntime({
@@ -260,24 +342,18 @@ describe('dynamic tool schemas, MCP tools/list, and native runner consistency', 
       issuedToken = prepared.target?.token ?? ''
       const url = prepared.target!.url
       settings = {
-        dispatch: {
-          mode: 'custom',
-          defaultAgent: 'codex',
-          agentDefaults: { cb: { enabled: false }, doubao: { enabled: false } },
-        },
+        dispatch: { defaultRoleId: 'architect', roles: [ARCH_ROLE, { ...CODER_ROLE, enabled: false }] },
       }
       const mcpRes = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${issuedToken}` },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
       })
-      const mcpJson = await mcpRes.json() as { result?: { tools?: Array<{ name: string; inputSchema: { properties: { agentId: { description: string } } } }> } }
+      const mcpJson = await mcpRes.json() as { result?: { tools?: Array<{ name: string; inputSchema: { properties: { roleId: { description: string } } } }> } }
       const mcpDispatch = mcpJson.result?.tools?.find(t => t.name === 'assistant_dispatch_task')
-      expect(mcpDispatch?.inputSchema.properties.agentId.description).toContain('defaults to "codex"')
-      expect(mcpDispatch?.inputSchema.properties.agentId.description).not.toContain('- cb ')
-      expect(mcpJson.result?.tools?.some(t => t.name === 'assistant_list_dispatch_targets')).toBe(true)
+      expect(mcpDispatch?.inputSchema.properties.roleId.description).toContain('defaults to "architect"')
+      expect(mcpDispatch?.inputSchema.properties.roleId.description).not.toContain('- coder ')
 
-      // Exercise dynamic schema via native runner too.
       const capturedTools: unknown[] = []
       const runner = new AssistantNativeRunner({
         getLlm: () => ({
@@ -302,13 +378,9 @@ describe('dynamic tool schemas, MCP tools/list, and native runner consistency', 
       })
       expect(runResult.ok).toBe(true)
       expect(runner.currentTools()).toEqual(capturedTools[0])
-      // Mutating live roster after the turn must not change cached lastTools used by warm summaries.
-      settings = { dispatch: { mode: 'custom', agentDefaults: { codex: { enabled: false }, cb: { enabled: false }, doubao: { enabled: false } } } }
+      // Mutating live roster after the turn must not alter cached lastTools.
+      settings = { dispatch: { roles: [] } }
       expect(runner.currentTools()).toEqual(capturedTools[0])
-      const nativeDispatch = (capturedTools[0] as Array<{ name: string; parameters: { properties: { agentId: { description: string } } } }>)
-        .find(t => t.name === 'assistant_dispatch_task')
-      expect(nativeDispatch?.parameters.properties.agentId.description).toContain('defaults to "codex"')
-      expect(nativeDispatch?.parameters.properties.agentId.description).not.toContain('- cb ')
     } finally {
       setAssistantMcpSeam(undefined)
       runtime.dispose()
@@ -316,14 +388,17 @@ describe('dynamic tool schemas, MCP tools/list, and native runner consistency', 
   })
 })
 
-describe('AssistantTaskTracker ACP allowlist and choice persistence', () => {
-  it('enforces allowlist before creating session and writes buildAdapterModelId via patchChatChoice', async () => {
+describe('AssistantTaskTracker role dispatch and automatic backup fallback', () => {
+  it('persists role choice overrides, allows direct unlisted targets, and falls back from primary to backup cleanly', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ntr-asst-dispatch-'))
     try {
-      const create = vi.fn(async () => ({ sessionId: 'dsh-1', agentPreset: 'acp' }))
+      let seq = 0
+      const archived: string[] = []
+      const create = vi.fn(async () => ({ sessionId: `dsh-${String(++seq)}` }))
       const prompt = vi.fn(async () => undefined)
       const bindChatAgent = vi.fn()
       const patchChatChoice = vi.fn()
+      const selectNativeModel = vi.fn(async () => undefined)
 
       const tracker = new AssistantTaskTracker({
         filePath: join(dir, 'tasks.json'),
@@ -331,141 +406,212 @@ describe('AssistantTaskTracker ACP allowlist and choice persistence', () => {
         listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: dir }],
         getDefaultWorkspaceId: () => 'ws-1',
         getDefaultAgentId: () => undefined,
-        hasAgent: id => VIEWS.some(v => v.id === id),
-        resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
-          views: VIEWS,
-          settings: {},
-          delegateSettings: DELEGATE,
-          ...req,
+        getDispatchSettings: () => ({
+          defaultRoleId: 'coder',
+          roles: [
+            CODER_ROLE,
+            {
+              id: 'missing-primary',
+              name: 'Missing Primary',
+              primary: { channel: 'acp', agentId: 'deleted-agent' },
+              backup: { channel: 'native', agentPreset: 'ptc', model: { provider: 'openai', model: 'gpt-5' } },
+            },
+          ],
         }),
+        hasAgent: id => id === 'cb' || id === 'doubao',
         bindChatAgent,
         patchChatChoice,
+        selectNativeModel,
+        archiveSession: id => { archived.push(id) },
       })
 
-      // Rejected target must NOT create a session.
-      const rejected = await tracker.dispatch({ task: 'do work', channel: 'acp', agentId: 'codex' })
-      expect(rejected.ok).toBe(false)
-      if (!rejected.ok) expect(rejected.error).toBe('agent_unavailable')
-      expect(create).not.toHaveBeenCalled()
+      // Direct unlisted ACP agent is allowed.
+      const direct = await tracker.dispatch({ task: 'quick check', channel: 'acp', agentId: 'doubao' })
+      expect(direct.ok).toBe(true)
+      expect(bindChatAgent).toHaveBeenCalledWith('dsh-1', 'doubao')
 
-      // Allowed target persists modelId/effort/mode before prompt.
-      const accepted = await tracker.dispatch({
-        task: 'do work',
-        channel: 'acp',
-        agentId: 'cb',
-        acpModel: 'm2',
-      })
-      expect(accepted.ok).toBe(true)
-      expect(bindChatAgent).toHaveBeenCalledWith('dsh-1', 'cb')
-      expect(patchChatChoice).toHaveBeenCalledWith('dsh-1', {
+      // Role dispatch persists modelId/effort/mode overrides.
+      const roleRes = await tracker.dispatch({ task: 'feature', roleId: 'coder', acpModel: 'm2' })
+      expect(roleRes.ok).toBe(true)
+      if (roleRes.ok) {
+        expect(roleRes.task.roleId).toBe('coder')
+        expect(roleRes.fallback).toBeUndefined()
+      }
+      expect(patchChatChoice).toHaveBeenCalledWith('dsh-2', {
         agentId: 'cb',
         modelId: buildAdapterModelId('cb', 'm2'),
         effort: 'high',
         mode: 'code',
       })
-      expect(prompt).toHaveBeenCalledTimes(1)
-      // Omitting channel/agentId while supplying ACP fields infers the ACP channel.
-      const inferredTracker = new AssistantTaskTracker({
-        filePath: join(dir, 'tasks-2.json'),
-        getSessionController: () => ({ create, prompt }),
-        listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: dir }],
-        getDefaultWorkspaceId: () => 'ws-1',
-        getDefaultAgentId: () => undefined,
-        hasAgent: id => VIEWS.some(v => v.id === id),
-        resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
-          views: VIEWS,
-          settings: {},
-          delegateSettings: DELEGATE,
-          ...req,
-        }),
-        bindChatAgent,
-        patchChatChoice,
-      })
-      const inferredAcp = await inferredTracker.dispatch({ task: 'inferred acp', acpModel: 'm3' })
-      expect(inferredAcp.ok).toBe(true)
-      if (inferredAcp.ok) expect(inferredAcp.task.channel).toBe('acp')
-      expect(patchChatChoice).toHaveBeenLastCalledWith('dsh-1', {
-        agentId: 'cb',
-        modelId: buildAdapterModelId('cb', 'm3'),
-        effort: 'high',
-        mode: 'code',
-      })
 
-      // Native fields infer the native channel without any global channel switch.
-      const nativeTracker = new AssistantTaskTracker({
-        filePath: join(dir, 'tasks-3.json'),
-        getSessionController: () => ({ create, prompt }),
-        listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: dir }],
-        getDefaultWorkspaceId: () => 'ws-1',
-        getDefaultAgentId: () => undefined,
-        hasAgent: id => VIEWS.some(v => v.id === id),
-        resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
-          views: VIEWS,
-          settings: {},
-          delegateSettings: DELEGATE,
-          ...req,
-        }),
-        bindChatAgent,
-        patchChatChoice,
-      })
-      const inferredNative = await nativeTracker.dispatch({
-        task: 'inferred native',
-        agentPreset: 'ptc',
-        model: { provider: 'openai', model: 'gpt-5' },
-      })
-      expect(inferredNative.ok).toBe(true)
-      if (inferredNative.ok) {
-        expect(inferredNative.task.channel).toBe('native')
-        expect(inferredNative.task.agentPreset).toBe('ptc')
+      // Primary fails pre-dispatch validation -> automatically falls back to native backup.
+      const fallbackValidation = await tracker.dispatch({ task: 'rescue', roleId: 'missing-primary' })
+      expect(fallbackValidation.ok).toBe(true)
+      if (fallbackValidation.ok) {
+        expect(fallbackValidation.task.channel).toBe('native')
+        expect(fallbackValidation.task.roleId).toBe('missing-primary')
+        expect(fallbackValidation.fallback).toMatchObject({
+          from: 'ACP deleted-agent',
+          to: 'native ptc, openai/gpt-5',
+        })
       }
+      expect(selectNativeModel).toHaveBeenCalledWith('dsh-3', { provider: 'openai', model: 'gpt-5' }, undefined)
+
+      // Primary initial prompt throws before turn settles -> rolls back provisional row, archives orphan, falls back to backup.
+      prompt.mockRejectedValueOnce(new Error('quota exceeded'))
+      const fallbackPrompt = await tracker.dispatch({ task: 'retry via backup', roleId: 'coder' })
+      expect(fallbackPrompt.ok).toBe(true)
+      if (fallbackPrompt.ok) {
+        expect(fallbackPrompt.task.channel).toBe('native')
+        expect(fallbackPrompt.task.roleId).toBe('coder')
+        expect(fallbackPrompt.fallback).toMatchObject({
+          from: 'ACP cb, model=m1, effort=high, mode=code',
+          to: 'native standard, anthropic/claude-sonnet',
+          reason: 'quota exceeded',
+        })
+      }
+      expect(archived).toContain('dsh-4')
+      expect(tracker.findBySessionId('dsh-4')).toBeUndefined()
+      expect(tracker.findBySessionId('dsh-5')?.status).toBe('running')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  it('infers the channel from any ACP or native field and defaults bare requests to ACP', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ntr-asst-channel-'))
+  it('does not fall back after a turn already settled during prompt or during shutdown', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ntr-asst-nofallback-'))
     try {
       let seq = 0
-      const create = vi.fn(async () => ({ sessionId: `dsh-${String(++seq)}`, agentPreset: 'acp' }))
-      const tracker = new AssistantTaskTracker({
+      const create = vi.fn(async () => ({ sessionId: `s-${String(++seq)}` }))
+      let tracker!: AssistantTaskTracker
+      tracker = new AssistantTaskTracker({
         filePath: join(dir, 'tasks.json'),
-        getSessionController: () => ({ create, prompt: async () => undefined }),
+        getSessionController: () => ({
+          create,
+          prompt: async req => {
+            tracker.noteTurnEnd(req.sessionId, 'finished', 'ran partial work')
+            throw new Error('post-turn disconnect')
+          },
+        }),
         listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: dir }],
         getDefaultWorkspaceId: () => 'ws-1',
         getDefaultAgentId: () => undefined,
-        hasAgent: id => VIEWS.some(v => v.id === id),
-        resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
-          views: VIEWS,
-          settings: {},
-          delegateSettings: DELEGATE,
-          ...req,
-        }),
+        getDispatchSettings: () => ({ defaultRoleId: 'coder', roles: [CODER_ROLE] }),
+        hasAgent: () => true,
         bindChatAgent: () => {},
       })
 
-      for (const input of [
-        { task: 'by agent', agentId: 'cb' },
-        { task: 'by model', acpModel: 'm1' },
-        { task: 'by effort', acpEffort: 'low' },
-        { task: 'by mode', acpMode: 'code' },
-        { task: 'bare default' },
-      ]) {
-        const res = await tracker.dispatch(input)
-        expect(res.ok).toBe(true)
-        if (res.ok) expect(res.task.channel).toBe('acp')
+      const settled = await tracker.dispatch({ task: 'partial', roleId: 'coder' })
+      expect(settled.ok).toBe(false)
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(tracker.findBySessionId('s-1')?.status).toBe('finished')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves settled history rows on primary rollback, reports both errors when backup fails, and sanitizes delegate imports', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ntr-asst-review-'))
+    try {
+      // Malformed/oversized delegate entries are clamped so the full role patch stays valid.
+      const imported = buildRolesFromDelegate(
+        [{ id: 'cb', title: 'CodeBuddy' }],
+        {
+          agentDefaults: {
+            cb: {
+              identity: '😀'.repeat(80),
+              description: 'x'.repeat(500),
+              model: 'm'.repeat(300),
+              effort: 'high',
+            },
+          },
+        },
+        [],
+      )
+      expect(imported.importedCount).toBe(1)
+      expect(validateAssistantSettingsPatch({ dispatch: { roles: imported.roles } }).ok).toBe(true)
+      expect(imported.roles[0].primary.channel).toBe('acp')
+      if (imported.roles[0].primary.channel === 'acp') {
+        expect(imported.roles[0].primary.model).toBeUndefined()
+        expect(imported.roles[0].primary.effort).toBe('high')
       }
-      for (const input of [
-        { task: 'by preset', agentPreset: 'ptc' },
-        { task: 'by native model', model: { provider: 'openai', model: 'gpt-5' } },
-      ]) {
-        const res = await tracker.dispatch(input)
-        expect(res.ok).toBe(true)
-        if (res.ok) expect(res.task.channel).toBe('native')
+
+      // When both primary and backup fail, return both reasons and do not evict older settled rows.
+      let seq = 0
+      const tracker = new AssistantTaskTracker({
+        filePath: join(dir, 'tasks.json'),
+        getSessionController: () => ({
+          create: async () => ({ sessionId: `b-${String(++seq)}` }),
+          prompt: async req => {
+            if (req.sessionId === 'b-1') throw new Error('primary down')
+            if (req.sessionId === 'b-2') throw new Error('backup down')
+          },
+        }),
+        listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: dir }],
+        getDefaultWorkspaceId: () => 'ws-1',
+        getDefaultAgentId: () => undefined,
+        getDispatchSettings: () => ({ defaultRoleId: 'coder', roles: [CODER_ROLE] }),
+        hasAgent: () => true,
+        bindChatAgent: () => {},
+        archiveSession: () => {},
+      })
+      const bothFail = await tracker.dispatch({ task: 'fail twice', roleId: 'coder' })
+      expect(bothFail.ok).toBe(false)
+      if (!bothFail.ok) {
+        expect(bothFail.message).toContain('backup down')
+        expect(bothFail.message).toContain('primary down')
       }
-      const effortOnly = await tracker.dispatch({ task: 'by native effort', effort: 'high' })
-      expect(effortOnly.ok).toBe(false)
-      if (!effortOnly.ok) expect(effortOnly.error).toBe('model_unavailable')
+      expect(tracker.findBySessionId('b-1')).toBeUndefined()
+      expect(tracker.findBySessionId('b-2')?.status).toBe('failed')
+
+      // Invalid roleId shape fails as invalid_params in request validator.
+      expect(validateAssistantDispatchRequest({ task: 'x', roleId: 'BAD ROLE' }).ok).toBe(false)
+      // Native empty preset/effort rejected symmetrically with ACP.
+      expect(validateAssistantSettingsPatch({
+        dispatch: { roles: [{ id: 'n1', name: 'N1', primary: { channel: 'native', agentPreset: '   ' } }] },
+      }).ok).toBe(false)
+      expect(validateAssistantSettingsPatch({
+        dispatch: { roles: [{ id: 'n2', name: 'N2', primary: { channel: 'native', effort: '   ' } }] },
+      }).ok).toBe(false)
+
+      // Concurrency cap holds across primary rollback + concurrent dispatch.
+      const capDir = mkdtempSync(join(tmpdir(), 'ntr-asst-cap-'))
+      try {
+        let capSeq = 0
+        let releaseFirstPrompt!: (err: Error) => void
+        const capTracker = new AssistantTaskTracker({
+          filePath: join(capDir, 'tasks.json'),
+          getSessionController: () => ({
+            create: async () => ({ sessionId: `c-${String(++capSeq)}` }),
+            prompt: req => req.sessionId === 'c-1'
+              ? new Promise<void>((_, reject) => { releaseFirstPrompt = reject })
+              : Promise.resolve(),
+          }),
+          listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: capDir }],
+          getDefaultWorkspaceId: () => 'ws-1',
+          getDefaultAgentId: () => undefined,
+          getDispatchSettings: () => ({ defaultRoleId: 'coder', roles: [CODER_ROLE] }),
+          hasAgent: () => true,
+          bindChatAgent: () => {},
+          archiveSession: () => {},
+        })
+        const first = capTracker.dispatch({ task: 'slot-1', roleId: 'coder' })
+        await vi.waitFor(() => { expect(releaseFirstPrompt).toBeTypeOf('function') })
+        // Fill remaining 7 slots.
+        for (let i = 0; i < 7; i++) {
+          expect((await capTracker.dispatch({ task: `fill-${String(i)}`, roleId: 'coder' })).ok).toBe(true)
+        }
+        expect(capTracker.activeCount()).toBe(8)
+        // A 9th dispatch is rejected while slot-1 is rolling back to backup.
+        const ninth = await capTracker.dispatch({ task: 'overflow', roleId: 'coder' })
+        expect(ninth).toMatchObject({ ok: false, error: 'capacity_exceeded' })
+        releaseFirstPrompt(new Error('primary transient'))
+        const firstDone = await first
+        expect(firstDone.ok).toBe(true)
+        expect(capTracker.activeCount()).toBe(8)
+      } finally {
+        rmSync(capDir, { recursive: true, force: true })
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

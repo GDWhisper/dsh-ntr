@@ -35,10 +35,7 @@ import {
 import { AssistantNativePort } from './bridge/assistant-native-port.ts'
 import { createAssistantMcpRuntime, type AssistantMcpSessionObservationLike } from './bridge/assistant-mcp.ts'
 import { buildAssistantToolSchemas, executeAssistantTool, type AssistantToolDeps } from './bridge/assistant-tools.ts'
-import {
-  buildAssistantDispatchRoster,
-  resolveAssistantAcpDispatchTarget,
-} from './impl/assistant-dispatch.ts'
+import { buildAssistantDispatchRoster } from './impl/assistant-dispatch.ts'
 import { AssistantSendApprovalLedger } from './bridge/assistant-send-approval.ts'
 import { AssistantTaskTracker, type HostSessionControllerLike } from './bridge/assistant-tasks.ts'
 import type { EventHub } from './impl.ts'
@@ -213,11 +210,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     closeSession: sessionId => manager.closeSession(sessionId),
   }
 
-  const readDispatchRoster = () => buildAssistantDispatchRoster(
-    manager.agentViews(),
-    stateStore.getSettings(),
-    manager.delegateSettings(),
-  )
+  const readDispatchRoster = () => buildAssistantDispatchRoster(stateStore.getSettings())
 
   const nativeRunner = new AssistantNativeRunner({
     getLlm: () => ctx.get('llm') as AssistantLlmLike | undefined,
@@ -380,16 +373,8 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     listWorkspaces: readWorkspaces,
     getDefaultWorkspaceId: () => stateStore.getSettings().defaultDispatchWorkspaceId,
     getDefaultAgentId: () => manager.defaultAgent(),
-    getDefaultDispatchPreset: () => stateStore.getSettings().defaultDispatchPreset,
-    getDefaultDispatchNativeModel: () => stateStore.getSettings().defaultDispatchNativeModel,
-    getDefaultDispatchNativeEffort: () => stateStore.getSettings().defaultDispatchNativeEffort,
+    getDispatchSettings: () => stateStore.getSettings().dispatch,
     hasAgent: agentId => manager.defOf(agentId) !== undefined,
-    resolveAcpDispatchTarget: req => resolveAssistantAcpDispatchTarget({
-      views: manager.agentViews(),
-      settings: stateStore.getSettings(),
-      delegateSettings: manager.delegateSettings(),
-      ...req,
-    }),
     bindChatAgent: (dshSessionId, agentId) => manager.bindChatAgent(dshSessionId, agentId),
     patchChatChoice: (dshSessionId, patch) => manager.patchChatChoice(dshSessionId, patch),
     selectNativeModel: async (dshSessionId, model, effort) => {

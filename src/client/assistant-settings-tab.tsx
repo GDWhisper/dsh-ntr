@@ -11,7 +11,6 @@ import { ensureAssistantStyle } from './assistant-style.ts'
 import { advisorAcpChoices } from './advisor-summary-view.ts'
 import { programKeyForAgent } from './agent-label-text.ts'
 import { acpAgentLabel, acpEffortChoices } from './model-ref-helpers.ts'
-import { resolvePresetDisplay } from './panel/advisor-presets-row.tsx'
 import { SearchableSelect, type SearchableSelectOption } from './panel/searchable-select.tsx'
 import type { AcpStore, UiState } from './store.ts'
 import {
@@ -40,7 +39,6 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   const logoStyle = assistantLogoStyle(settings)
   const channel = settings.channel === 'native' ? 'native' : 'acp'
   const overrideAgentId = settings.overrideAgentId ?? ''
-  const nativePresets = (ui.advisorPresets ?? []).filter(preset => preset.id !== 'acp')
   const [nameDraft, setNameDraft] = useState(settings.customName ?? '')
   const [modelDraft, setModelDraft] = useState(settings.overrideModel ?? '')
 
@@ -534,12 +532,6 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
         <div>
           <div className="ntr-asst-group-head">
             <h4 className="dwa-group-label">{acp.label('任务派发', 'Task dispatch')}</h4>
-            <p className="ntr-asst-group-copy">
-              {acp.label(
-                'ACP 智能体与 DSH 原生会话同时可用；助理按任务选择通道，未指定时默认 ACP',
-                'ACP agents and DSH native sessions are both available; the assistant picks per task and defaults to ACP when omitted',
-              )}
-            </p>
           </div>
           <div className="dwa-preferences">
             <div className="dwa-preference-row">
@@ -570,61 +562,6 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                 ))}
               </select>
             </div>
-          </div>
-        </div>
-
-        <div>
-          <div className="ntr-asst-group-head">
-            <h4 className="dwa-group-label">{acp.label('DSH 原生派发默认值', 'DSH native dispatch defaults')}</h4>
-            <p className="ntr-asst-group-copy">
-              {acp.label('仅在派发至 DSH 原生会话时生效；ACP 智能体使用下方派发清单', 'Used only when dispatching to a DSH native session; ACP dispatch uses the roster below')}
-            </p>
-          </div>
-          <div className="dwa-preferences">
-            <div className="dwa-preference-row">
-              <div>
-                <div className="dwa-preference-label">{acp.label('默认派发预设', 'Default dispatch preset')}</div>
-                <div className="dwa-preference-copy">
-                  {acp.label('创建原生任务会话时使用的 DSH 模式预设（默认 standard）', 'DSH agent preset used for dispatched native task sessions (defaults to standard)')}
-                </div>
-              </div>
-              <select
-                className="dwa-select"
-                aria-label={acp.label('默认派发预设', 'Default dispatch preset')}
-                disabled={saving}
-                value={settings.defaultDispatchPreset ?? ''}
-                onChange={event => {
-                  const value = event.target.value
-                  void patch({ defaultDispatchPreset: value === '' ? null : value })
-                }}
-              >
-                <option value="">{acp.label('默认 (standard)', 'Default (standard)')}</option>
-                {settings.defaultDispatchPreset !== undefined
-                  && !nativePresets.some(preset => preset.id === settings.defaultDispatchPreset) && (
-                    <option value={settings.defaultDispatchPreset}>{settings.defaultDispatchPreset}</option>
-                )}
-                {nativePresets.map(preset => {
-                  const display = resolvePresetDisplay(preset, acp.label)
-                  return (
-                    <option key={preset.id} value={preset.id} title={display.description}>{display.name}</option>
-                  )
-                })}
-              </select>
-            </div>
-            <AssistantNativeModelFields
-              acp={acp}
-              ui={ui}
-              model={settings.defaultDispatchNativeModel}
-              effort={settings.defaultDispatchNativeEffort}
-              saving={saving}
-              modelLabel={acp.label('默认派发原生模型', 'Default dispatch native model')}
-              modelCopy={acp.label('留空则跟随宿主默认模型', 'Leave blank to use the host default model')}
-              effortLabel={acp.label('默认派发推理等级', 'Default dispatch reasoning effort')}
-              effortCopy={acp.label('留空则跟随所选模型默认等级', 'Leave blank to use the model default effort')}
-              emptyLabel={acp.label('跟随宿主默认', 'Host default')}
-              onPickModel={next => { void patch({ defaultDispatchNativeModel: next }) }}
-              onPickEffort={next => { void patch({ defaultDispatchNativeEffort: next }) }}
-            />
           </div>
         </div>
 

@@ -32,7 +32,7 @@ export interface AssistantToolSessionObservationLike {
 export interface AssistantToolDeps {
   listWorkspaces: () => readonly AssistantWorkspaceOption[]
   getDefaultWorkspaceId: () => string | undefined
-  /** Return the live ACP dispatch roster (mode, default target, enabled targets, schema text). */
+  /** Return the live role-based dispatch roster (default role, enabled roles, schema text). */
   getDispatchRoster?: () => AssistantDispatchRosterState
   getSnapshot: () => Promise<AssistantSnapshot>
   isSessionHidden?: (sessionId: string) => boolean
@@ -57,7 +57,7 @@ export interface AssistantToolDeps {
 
 const ASSISTANT_SHARED_RULES = [
   'Follow-up rule: when the user asks for a follow-up on an existing task session (for example committing changes, fixing a follow-up issue, running tests, or clarifying results from a recently finished task), prefer `assistant_send_to_session` with that sessionId instead of spawning a new session. Use `assistant_dispatch_task` only for new, independent tasks.',
-  'Dispatch channel rule: ACP agents and DSH native sessions coexist for `assistant_dispatch_task` (no global channel switch); choose per task. For ACP pass channel "acp" and an enabled `agentId` from the schema (or call `assistant_list_dispatch_targets` for the latest allowlist), plus optional acpModel/acpEffort/acpMode. For a DSH native session pass channel "native", plus optional agentPreset/model/effort. Channel-specific fields also infer the channel when `channel` is omitted; if everything is omitted, dispatch defaults to ACP. Never invent unlisted ACP agent ids; an empty roster or disabled target only blocks ACP dispatch — native dispatch stays available, so tell the user clearly instead of refusing all dispatch.',
+  'Dispatch role rule: `assistant_dispatch_task` picks a project lead using the assistant\'s role-based roster (NOT `acp_delegate`). Each role defines a `primary` lead and optional `backup` lead; ACP agents and DSH native sessions are equal citizens in both slots. Call `assistant_list_dispatch_targets` for the latest roles, or pass `roleId` from the schema (if omitted together with all target fields, dispatch uses the configured default role). If a role\'s primary is unavailable or fails before task start (even with same-channel overrides), dispatch automatically falls back to its backup using the backup\'s own defaults and reports `fallback` — explain that switch to the user. Explicit targeting (`channel`/`agentId`/`acpModel`/`acpEffort`/`acpMode` for ACP, or `channel`/`agentPreset`/`model`/`effort` for native) without `roleId` is always allowed even when the target is not in any role.',
   'Approval gate: never send a message to a session you did not originally dispatch without user consent. Calling `assistant_send_to_session` on such a session pauses for explicit user approval on the host; if the user denies or the approval times out/cancels, stop and report that clearly instead of bypassing the gate or opening a duplicate task session without asking.',
   'Memory rule: durable cross-session notes live in global memory (`user_profile.md`) and per-workspace project memory (`project_memory.md`). When the user asks to remember, update, or forget a preference/fact, use `assistant_memory_read` and `assistant_memory_write` (full merged Markdown) or `assistant_memory_delete`. Before dispatching or answering project-specific questions, check the Project Memory Index and read the relevant `workspaceId` via `assistant_memory_read`; when dispatching a task to a project, include any relevant memory excerpts in `task` because project sessions do not read assistant memory automatically. Never store passwords, API keys, or tokens.',
   'Use the provided tools directly whenever live workspace or session state is needed. Reply in the user\'s language.',
@@ -110,7 +110,7 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
   {
     name: 'assistant_list_dispatch_targets',
-    description: 'List the currently enabled ACP agents allowed for `assistant_dispatch_task`, including roster mode (`follow-delegate` or `custom`), default target, identity tags, capability descriptions, and per-agent default model/effort/mode. DSH native dispatch has no roster: pass channel "native" directly to `assistant_dispatch_task`.',
+    description: 'List the currently enabled project-lead roles for `assistant_dispatch_task`, including `defaultRoleId`, role descriptions, and each role\'s equal-citizen `primary` and optional `backup` assignees (ACP or DSH native). Explicit targeting outside these roles is also allowed when the user asks directly.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -144,18 +144,19 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
   {
     name: 'assistant_dispatch_task',
-    description: 'Create a NEW top-level ACP or native DSH conversation inside a registered workspace for an independent project-scoped task. Both channels coexist and are chosen per task: pass `channel` ("acp" or "native") or channel-specific fields. For follow-up instructions on an existing session (such as committing or refining a just-finished task), prefer `assistant_send_to_session` instead.',
+    description: 'Create a NEW top-level ACP or native DSH conversation inside a registered workspace for an independent project-scoped task. Prefer selecting a configured project-lead `roleId` (each role has a primary and optional backup; ACP and native are equal citizens), or pass explicit target fields (`channel` + ACP/native fields) directly when requested. For follow-up instructions on an existing session (such as committing or refining a just-finished task), prefer `assistant_send_to_session` instead.',
     inputSchema: {
       type: 'object',
       properties: {
         task: { type: 'string' },
         workspaceId: { type: 'string' },
-        channel: { type: 'string', enum: ['acp', 'native'], description: 'Dispatch channel: "acp" for an ACP agent, "native" for a DSH native session. Both channels coexist; omit to infer from channel-specific fields (defaults to "acp").' },
-        agentId: { type: 'string', description: 'Target ACP agent id (only valid when channel is "acp").' },
-        acpModel: { type: 'string', description: 'Optional ACP model override (only valid when channel is "acp"; omit to use the roster default or agent process default).' },
-        acpEffort: { type: 'string', description: 'Optional ACP reasoning effort override (only valid when channel is "acp"; omit to use the roster default or agent process default).' },
-        acpMode: { type: 'string', description: 'Optional ACP mode override (only valid when channel is "acp"; omit to use the roster default or agent process default).' },
-        agentPreset: { type: 'string', description: 'DSH agent preset id (only valid when channel is "native").' },
+        roleId: { type: 'string', description: 'Configured project-lead role id from the dispatch roster. If the role\'s primary is unavailable or fails before starting, dispatch automatically switches to its backup.' },
+        channel: { type: 'string', enum: ['acp', 'native'], description: 'Dispatch channel ("acp" or "native"). Usually determined by `roleId`; pass explicitly to target outside a role or override.' },
+        agentId: { type: 'string', description: 'Target ACP agent id (only valid when channel is "acp"; explicit targeting outside roles is allowed).' },
+        acpModel: { type: 'string', description: 'Optional ACP model override (only valid when channel is "acp"; omit to use the role default or agent process default).' },
+        acpEffort: { type: 'string', description: 'Optional ACP reasoning effort override (only valid when channel is "acp"; omit to use the role default or agent process default).' },
+        acpMode: { type: 'string', description: 'Optional ACP mode override (only valid when channel is "acp"; omit to use the role default or agent process default).' },
+        agentPreset: { type: 'string', description: 'DSH agent preset id (only valid when channel is "native"; defaults to "standard" when omitted).' },
         model: {
           type: 'object',
           description: 'Native DSH model reference (only valid when channel is "native").',
@@ -247,17 +248,17 @@ export const ASSISTANT_TOOL_SCHEMAS: readonly AssistantToolSchema[] = [
   },
 ]
 
-/** Build tool schemas with the live ACP dispatch roster embedded in `assistant_dispatch_task.agentId`. */
+/** Build tool schemas with the live project-lead role roster embedded in `assistant_dispatch_task.roleId`. */
 export function buildAssistantToolSchemas(
-  roster: Pick<AssistantDispatchRosterState, 'rosterText' | 'defaultAgentId'> | undefined,
+  roster: Pick<AssistantDispatchRosterState, 'rosterText' | 'defaultRoleId'> | undefined,
 ): AssistantToolSchema[] {
   if (roster === undefined) return [...ASSISTANT_TOOL_SCHEMAS]
-  const defaultNote = roster.defaultAgentId === undefined
+  const defaultNote = roster.defaultRoleId === undefined
     ? ''
-    : `; defaults to "${roster.defaultAgentId}"`
+    : `; defaults to "${roster.defaultRoleId}"`
   const baseLine = roster.rosterText === ''
-    ? `Target ACP agent id (only valid when channel is "acp"${defaultNote}). No enabled dispatch target is currently available; call \`assistant_list_dispatch_targets\` or check settings.`
-    : `Target ACP agent id (only valid when channel is "acp"${defaultNote}).\n${roster.rosterText}`
+    ? `Configured project-lead role id${defaultNote}. No enabled roles are configured yet; call \`assistant_list_dispatch_targets\` or pass an explicit ACP/native target.`
+    : `Configured project-lead role id${defaultNote}. Automatically falls back to the role backup if primary is unavailable or fails before starting.\n${roster.rosterText}`
   return ASSISTANT_TOOL_SCHEMAS.map(tool => {
     if (tool.name !== 'assistant_dispatch_task') return tool
     const schema = tool.inputSchema as { properties: Record<string, Record<string, unknown>> }
@@ -267,8 +268,8 @@ export function buildAssistantToolSchemas(
         ...schema,
         properties: {
           ...schema.properties,
-          agentId: {
-            ...schema.properties.agentId,
+          roleId: {
+            ...schema.properties.roleId,
             description: baseLine,
           },
         },
@@ -294,8 +295,7 @@ export async function executeAssistantTool(
 
     case 'assistant_list_dispatch_targets': {
       const payload: AssistantDispatchTargetsPayload = deps.getDispatchRoster?.().payload ?? {
-        mode: 'follow-delegate',
-        targets: [],
+        roles: [],
       }
       return jsonText(payload)
     }
@@ -392,7 +392,11 @@ export async function executeAssistantTool(
       if (!parsed.ok) return jsonText({ error: 'invalid_params', message: parsed.message }, true)
       const result = await deps.dispatchTask(parsed.request)
       if (!result.ok) return jsonText({ error: result.error, message: result.message }, true)
-      return jsonText({ ok: true, task: result.task })
+      return jsonText({
+        ok: true,
+        task: result.task,
+        ...(result.fallback === undefined ? {} : { fallback: result.fallback }),
+      })
     }
 
     case 'assistant_send_to_session': {

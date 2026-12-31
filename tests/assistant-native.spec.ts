@@ -66,9 +66,6 @@ describe('assistant native protocol validation', () => {
       nativeModel: { provider: 'openai', model: 'gpt-5' },
       nativeEffort: 'high',
       nativeFallbacks: [{ provider: 'anthropic', model: 'claude-sonnet' }],
-      defaultDispatchPreset: 'standard',
-      defaultDispatchNativeModel: { provider: 'openai', model: 'gpt-5-mini' },
-      defaultDispatchNativeEffort: 'low',
     })
     expect(good.ok).toBe(true)
     if (!good.ok) return
@@ -77,9 +74,6 @@ describe('assistant native protocol validation', () => {
     expect(next.nativeModel).toEqual({ provider: 'openai', model: 'gpt-5' })
     expect(next.nativeEffort).toBe('high')
     expect(next.nativeFallbacks).toEqual([{ provider: 'anthropic', model: 'claude-sonnet' }])
-    expect(next.defaultDispatchPreset).toBe('standard')
-    expect(next.defaultDispatchNativeModel).toEqual({ provider: 'openai', model: 'gpt-5-mini' })
-    expect(next.defaultDispatchNativeEffort).toBe('low')
 
     const switchedModel = applyAssistantSettingsPatch(next, {
       nativeModel: { provider: 'anthropic', model: 'claude-sonnet' },
@@ -88,20 +82,14 @@ describe('assistant native protocol validation', () => {
 
     expect(validateAssistantSettingsPatch({ nativeModel: { provider: 'acp', model: 'foo' } }).ok).toBe(false)
     expect(validateAssistantSettingsPatch({ nativeFallbacks: [{ provider: 'acp', model: 'foo' }] }).ok).toBe(false)
-    expect(validateAssistantSettingsPatch({ defaultDispatchPreset: 'acp' }).ok).toBe(false)
     expect(normalizeAssistantSettings({ nativeModel: { provider: 'acp', model: 'foo' } }).nativeModel).toBeUndefined()
 
-    // Retired global default-channel field is ignored rather than breaking older clients.
-    const legacy = validateAssistantSettingsPatch({ defaultDispatchChannel: 'native' })
+    // Retired global default-channel and standalone native dispatch default fields are ignored cleanly.
+    const legacy = validateAssistantSettingsPatch({ defaultDispatchChannel: 'native', defaultDispatchPreset: 'ptc' })
     expect(legacy.ok).toBe(true)
     if (legacy.ok) expect(legacy.patch).toEqual({})
-    const mixedLegacy = validateAssistantSettingsPatch({
-      defaultDispatchChannel: 'native',
-      defaultDispatchPreset: 'ptc',
-    })
-    expect(mixedLegacy.ok).toBe(true)
-    if (mixedLegacy.ok) expect(mixedLegacy.patch).toEqual({ defaultDispatchPreset: 'ptc' })
     expect('defaultDispatchChannel' in normalizeAssistantSettings({ defaultDispatchChannel: 'native' })).toBe(false)
+    expect('defaultDispatchPreset' in normalizeAssistantSettings({ defaultDispatchPreset: 'ptc' })).toBe(false)
   })
 
   it('validates native dispatch request fields', () => {
@@ -570,16 +558,21 @@ describe('AssistantTaskTracker native dispatch (A3)', () => {
       listWorkspaces: () => [{ id: 'ws-1', title: 'Repo', path: '/repo' }],
       getDefaultWorkspaceId: () => 'ws-1',
       getDefaultAgentId: () => undefined,
-      getDefaultDispatchPreset: () => 'ptc',
-      getDefaultDispatchNativeModel: () => ({ provider: 'openai', model: 'gpt-5' }),
-      getDefaultDispatchNativeEffort: () => 'high',
+      getDispatchSettings: () => ({
+        defaultRoleId: 'auditor',
+        roles: [{
+          id: 'auditor',
+          name: 'Auditor',
+          primary: { channel: 'native', agentPreset: 'ptc', model: { provider: 'openai', model: 'gpt-5' }, effort: 'high' },
+        }],
+      }),
       hasAgent: () => false,
       bindChatAgent,
       selectNativeModel,
       onTaskSettled: settled,
     })
 
-    const res = await tracker.dispatch({ task: 'Audit deps', channel: 'native' })
+    const res = await tracker.dispatch({ task: 'Audit deps', roleId: 'auditor' })
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(createdArgs).toEqual([{ workspaceId: 'ws-1', agentPreset: 'ptc' }])
