@@ -463,8 +463,9 @@ describe('AssistantService', () => {
     expect(restarted.getBindingView().state).toBe('ready')
     expect(restarted.getMessages()[1]).toMatchObject({ status: 'streaming', activity: 'thinking' })
 
-    // Non-text progress updates surface tool call labels and return to thinking on completion.
-    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hm' } })).toBe(false)
+    // Thought chunks capture reasoning text without changing activity when already thinking.
+    expect(restarted.noteUpdate('host-1', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hm' } })).toBe(true)
+    expect(restarted.getMessages()[1]).toMatchObject({ activity: 'thinking', reasoning: 'hm' })
     expect(restarted.noteUpdate('host-1', { sessionUpdate: 'tool_call', title: 'Read config' })).toBe(true)
     expect(restarted.getMessages()[1]).toMatchObject({ activity: 'tool', activityLabel: 'Read config' })
     expect(restarted.noteUpdate('host-1', { sessionUpdate: 'tool_call_update', status: 'completed' })).toBe(true)
@@ -525,8 +526,8 @@ describe('AssistantService', () => {
     expect(await svc.sendPrompt('seed')).toMatchObject({ ok: true, sessionId: 'host-1' })
     expect(svc.noteUpdate('host-1', { sessionUpdate: 'tool_call', title: 'Read config' })).toBe(true)
     expect(svc.noteUpdate('host-1', { sessionUpdate: 'tool_call_update', status: 'in_progress' })).toBe(false)
-    expect(svc.noteUpdate('host-1', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } })).toBe(false)
-    expect(svc.getMessages()[1]).toMatchObject({ activity: 'tool', activityLabel: 'Read config' })
+    expect(svc.noteUpdate('host-1', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } })).toBe(true)
+    expect(svc.getMessages()[1]).toMatchObject({ activity: 'tool', activityLabel: 'Read config', reasoning: 'thinking' })
     expect(svc.noteUpdate('host-1', { sessionUpdate: 'tool_call', status: 'completed', title: 'Done' })).toBe(true)
     expect(svc.getMessages()[1]).toMatchObject({ activity: 'thinking' })
     expect(svc.getMessages()[1]?.activityLabel).toBeUndefined()

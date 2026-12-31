@@ -7,8 +7,13 @@
  *   cancelled/empty markers, copy action, retry button, and relative timestamp.
  */
 import { memo, useEffect, useRef, useState } from 'react'
-import { formatAttachmentBytes } from './assistant-attachment-utils.ts'
 import { AssistantLogo } from './assistant-logo.tsx'
+import {
+  AssistantAttachmentPreviewList,
+  AssistantErrorCard,
+  AssistantReasoningBlock,
+  AssistantToolCallsBlock,
+} from './assistant-message-parts.tsx'
 import {
   AssistantIcon,
   AssistantMarkdown,
@@ -21,25 +26,6 @@ import {
 import { copyTextToClipboard } from './clipboard.ts'
 import type { AcpStore } from './store.ts'
 import type { AssistantChatMessage, AssistantLogoStyle } from '../protocol/assistant.ts'
-
-function ImageIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
-      <circle cx="5.5" cy="6" r="1.1" />
-      <path d="M2.5 11.5 6 8l2.5 2.5 2-2 3 3" />
-    </svg>
-  )
-}
-
-function FileIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 2Z" />
-      <path d="M9.5 2v3.5H13" />
-    </svg>
-  )
-}
 
 function CopyIcon({ copied }: { copied: boolean }) {
   if (copied) {
@@ -173,10 +159,6 @@ export interface AssistantMessageItemProps {
   onRetry?: (prompt: string) => void
 }
 
-function isNoticeMessage(msg: AssistantChatMessage): boolean {
-  return (msg as { kind?: string }).kind === 'notice'
-}
-
 export const AssistantMessageItem = memo(function AssistantMessageItem({
   acp,
   msg,
@@ -197,15 +179,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
       <div className="ntr-asst-msg-user-wrap">
         <AssistantUserBubble className="ntr-asst-msg-user" isError={msg.status === 'error'}>
           {msg.attachments !== undefined && msg.attachments.length > 0 && (
-            <div className="ntr-asst-msg-attachments">
-              {msg.attachments.map((att, idx) => (
-                <span key={`${msg.id}-att-${String(idx)}`} className="ntr-asst-msg-att-chip" title={att.name}>
-                  {att.kind === 'image' ? <ImageIcon /> : <FileIcon />}
-                  <span className="ntr-asst-att-name">{att.name}</span>
-                  <span className="ntr-asst-att-size">{formatAttachmentBytes(att.bytes)}</span>
-                </span>
-              ))}
-            </div>
+            <AssistantAttachmentPreviewList acp={acp} msgId={msg.id} attachments={msg.attachments} />
           )}
           {msg.text !== '' && <div>{msg.text}</div>}
         </AssistantUserBubble>
@@ -221,7 +195,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
     )
   }
 
-  if (isNoticeMessage(msg)) {
+  if (msg.kind === 'notice') {
     return (
       <div className="ntr-asst-notice-row" role="note" aria-label={acp.label('任务进展通知', 'Task update notice')}>
         <span className="ntr-asst-notice-icon" aria-hidden="true">
@@ -242,6 +216,13 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
     )
   }
 
+  const hasReasoning = msg.reasoning !== undefined && msg.reasoning !== ''
+  const hasToolCalls = msg.toolCalls !== undefined && msg.toolCalls.length > 0
+  const hasStructuredError =
+    msg.status === 'error'
+    && msg.errorMessage !== undefined
+    && msg.errorMessage !== ''
+  const pureStructuredError = hasStructuredError && msg.text === msg.errorMessage
   const showRetry = msg.status === 'error' && retryPrompt !== undefined && retryPrompt !== '' && onRetry !== undefined
   const showActions = msg.status !== 'streaming' && (msg.text !== '' || showRetry || relTime !== '' || msg.status === 'cancelled')
 
@@ -251,37 +232,60 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
         <AssistantLogo style={logoStyle} />
       </span>
       <div className="ntr-asst-msg-body-wrap">
-        <div className={`ntr-asst-msg-assistant${msg.status === 'error' ? ' is-error' : ''}`}>
-          {msg.text !== '' ? (
-            <>
-              <AssistantMarkdown
-                text={msg.text}
-                streaming={msg.status === 'streaming'}
-                compact={compact}
-                labels={markdownLabels}
-              />
-              {msg.status === 'streaming' && msg.activity === 'tool' && (
-                <div className="ntr-asst-msg-activity" role="status">
-                  <span className="ntr-asst-dot is-running" aria-hidden="true" />
-                  <AssistantTextShimmer active={true}>
-                    {formatAssistantActivity(acp, msg.activity, msg.activityLabel)}
-                  </AssistantTextShimmer>
-                </div>
-              )}
-            </>
-          ) : msg.status === 'streaming' ? (
-            <span className="ntr-asst-msg-activity is-inline" role="status">
-              <span className="ntr-asst-dot is-running" aria-hidden="true" />
-              <AssistantTextShimmer active={true}>
-                {formatAssistantActivity(acp, msg.activity, msg.activityLabel)}
-              </AssistantTextShimmer>
-            </span>
-          ) : msg.status === 'cancelled' ? (
-            acp.label('已取消', 'Cancelled')
-          ) : (
-            <span className="ntr-asst-msg-empty">{acp.label('（无内容）', '(Empty response)')}</span>
-          )}
-        </div>
+        {hasReasoning && (
+          <AssistantReasoningBlock
+            acp={acp}
+            reasoning={msg.reasoning!}
+            streaming={msg.status === 'streaming' && msg.text === ''}
+          />
+        )}
+        {hasToolCalls && (
+          <AssistantToolCallsBlock
+            acp={acp}
+            toolCalls={msg.toolCalls!}
+            markdownLabels={markdownLabels}
+          />
+        )}
+        {!pureStructuredError && (
+          <div className={`ntr-asst-msg-assistant${msg.status === 'error' ? ' is-error' : ''}`}>
+            {msg.text !== '' ? (
+              <>
+                <AssistantMarkdown
+                  text={msg.text}
+                  streaming={msg.status === 'streaming'}
+                  compact={compact}
+                  labels={markdownLabels}
+                />
+                {msg.status === 'streaming' && msg.activity === 'tool' && (
+                  <div className="ntr-asst-msg-activity" role="status">
+                    <span className="ntr-asst-dot is-running" aria-hidden="true" />
+                    <AssistantTextShimmer active={true}>
+                      {formatAssistantActivity(acp, msg.activity, msg.activityLabel)}
+                    </AssistantTextShimmer>
+                  </div>
+                )}
+              </>
+            ) : msg.status === 'streaming' ? (
+              <span className="ntr-asst-msg-activity is-inline" role="status">
+                <span className="ntr-asst-dot is-running" aria-hidden="true" />
+                <AssistantTextShimmer active={true}>
+                  {formatAssistantActivity(acp, msg.activity, msg.activityLabel)}
+                </AssistantTextShimmer>
+              </span>
+            ) : msg.status === 'cancelled' ? (
+              acp.label('已取消', 'Cancelled')
+            ) : hasToolCalls || hasReasoning || hasStructuredError ? null : (
+              <span className="ntr-asst-msg-empty">{acp.label('（无内容）', '(Empty response)')}</span>
+            )}
+          </div>
+        )}
+        {hasStructuredError && (
+          <AssistantErrorCard
+            acp={acp}
+            {...(msg.errorCode === undefined ? {} : { errorCode: msg.errorCode })}
+            errorMessage={msg.errorMessage!}
+          />
+        )}
 
         {showActions && (
           <div className={`ntr-asst-msg-meta-row${showRetry ? '' : ' is-subtle'}`}>

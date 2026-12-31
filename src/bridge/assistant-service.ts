@@ -21,7 +21,8 @@ import { mkdirSync } from 'node:fs'
 import type { ContentBlock } from '@agentclientprotocol/sdk'
 import type { AcpStartSessionOpts } from '../protocol.ts'
 import {
-  ASSISTANT_MESSAGE_MAX_CHARS,
+  ASSISTANT_ERROR_CODE_MAX_CHARS,
+  ASSISTANT_ERROR_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGES_MAX,
   normalizeAssistantSettings,
   type AssistantActivityKind,
@@ -30,10 +31,16 @@ import {
   type AssistantChatMessage,
   type AssistantSettings,
 } from '../protocol/assistant.ts'
-import { parseCatalogOptions, isChildSessionUpdate, type DelegateLiveOptions } from '../impl.ts'
+import { capAssistantText, cloneAssistantUiMessage } from '../protocol/assistant-message-parts.ts'
+import { parseCatalogOptions, type DelegateLiveOptions } from '../impl.ts'
 import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from '../protocol/doubao-capability.ts'
 import { prepareAssistantPromptBlocks } from './assistant-attachments.ts'
-import { chunkTextOf, codebuddyMetaOf } from './turn-facts.ts'
+import type { AssistantMediaStore } from './assistant-media-store.ts'
+import {
+  applyAcpSessionUpdate,
+  setAssistantMessageActivity,
+  stripTransientAssistantFields,
+} from './assistant-message-fold.ts'
 import {
   assistantWorkspaceDir,
   type AssistantBindingStore,
@@ -109,6 +116,8 @@ export interface AssistantServiceDeps {
   native?: AssistantNativePort
   /** Optional UI bubble history store for the ACP channel. */
   acpHistoryStore?: AssistantAcpHistoryStore
+  /** Optional media store for persisting sent image thumbnails behind an exact route. */
+  mediaStore?: AssistantMediaStore
   /** Returns cache-friendly memory block + hash for first turn or delta update. */
   getMemoryContext?: (tag: 'assistant-memory' | 'memory-update') => { text: string; hash: string } | undefined
   /** Invoked when an ACP assistant turn settles cleanly (drives throttled extraction). */
@@ -212,7 +221,7 @@ export class AssistantService {
 
   private persistAcpHistory(): void {
     this.deps.acpHistoryStore?.save({
-      messages: this.messages.map(stripTransientActivity),
+      messages: this.messages.map(stripTransientAssistantFields),
       ...(this.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: this.injectedMemoryHash }),
       ...(this.injectedSessionId === undefined ? {} : { injectedSessionId: this.injectedSessionId }),
     })
@@ -232,12 +241,12 @@ export class AssistantService {
     return this.liveSessionId ?? this.deps.bindingStore.get()?.sessionId
   }
 
-  /** Recent messages in the assistant's own hidden conversation (shallow-cloned). */
+  /** Recent messages in the assistant's own hidden conversation (cloned). */
   getMessages(): AssistantChatMessage[] {
     if (this.isNativeChannel() && this.deps.native !== undefined) {
       return this.deps.native.getMessages()
     }
-    return this.messages.map(msg => ({ ...msg }))
+    return this.messages.map(cloneAssistantUiMessage)
   }
 
   /** Record a concise completion/failure notice from a dispatched project task. */
@@ -252,6 +261,7 @@ export class AssistantService {
     this.appendMessage({
       id: `n-${String(this.now())}-${String(msgSeq)}`,
       role: 'assistant',
+      kind: 'notice',
       text: trimmed,
       createdAt: this.now(),
       status,
@@ -301,68 +311,14 @@ export class AssistantService {
     return removed.ok
   }
 
-  /** Append streamed assistant text chunks or update transient progress hints for the active turn. */
+  /** Append streamed assistant text, reasoning, tool calls, or activity hints for the active turn. */
   noteUpdate(sessionId: string, update: unknown): boolean {
     if (!this.activeTurn || this.activeTurnSessionId !== sessionId || this.activeAssistantMsgId === undefined) {
       return false
     }
-    if (update === null || typeof update !== 'object' || isChildSessionUpdate(update)) return false
-    const row = update as {
-      sessionUpdate?: unknown
-      content?: unknown
-      title?: unknown
-      name?: unknown
-      status?: unknown
-    }
     const target = this.messages.find(msg => msg.id === this.activeAssistantMsgId)
     if (target === undefined) return false
-    if (row.sessionUpdate === 'agent_message_chunk') {
-      const chunk = chunkTextOf(row.content)
-      if (chunk === '') return false
-      if (target.text.length >= ASSISTANT_MESSAGE_MAX_CHARS) {
-        if (target.activity === undefined && target.activityLabel === undefined) return false
-        delete target.activity
-        delete target.activityLabel
-        return true
-      }
-      const remaining = ASSISTANT_MESSAGE_MAX_CHARS - target.text.length
-      target.text += chunk.length <= remaining ? chunk : `${chunk.slice(0, Math.max(0, remaining - 1))}…`
-      delete target.activity
-      delete target.activityLabel
-      return true
-    }
-    if (row.sessionUpdate === 'agent_thought_chunk' || row.sessionUpdate === 'plan') {
-      if (target.text !== '' || target.activity === 'tool') return false
-      return this.setMessageActivity(target, 'thinking')
-    }
-    if (row.sessionUpdate === 'tool_call' || row.sessionUpdate === 'tool_call_update') {
-      const isTerminal =
-        row.status === 'completed' || row.status === 'failed' || row.status === 'cancelled' || row.status === 'error'
-      if (isTerminal) {
-        if (target.text !== '') {
-          if (target.activity === undefined && target.activityLabel === undefined) return false
-          delete target.activity
-          delete target.activityLabel
-          return true
-        }
-        return this.setMessageActivity(target, 'thinking')
-      }
-      const rawTitle = typeof row.title === 'string' && row.title.trim() !== ''
-        ? row.title.trim()
-        : typeof row.name === 'string' && row.name.trim() !== ''
-          ? row.name.trim()
-          : codebuddyMetaOf(row)?.toolName
-      const label = rawTitle === undefined
-        ? undefined
-        : rawTitle.length > 60
-          ? `${rawTitle.slice(0, 59)}…`
-          : rawTitle
-      if (row.sessionUpdate === 'tool_call_update' && label === undefined && target.activity === 'tool') {
-        return false
-      }
-      return this.setMessageActivity(target, 'tool', label)
-    }
-    return false
+    return applyAcpSessionUpdate(target, update)
   }
 
   /** Pure read-only status summary (never spawns a subprocess). */
@@ -599,15 +555,6 @@ export class AssistantService {
     const existing = this.deps.bindingStore.get()
     const willRotate = existing !== undefined && existing.fingerprint !== activeFp
     const needsWake = existing === undefined || willRotate || this.liveSessionId !== existing.sessionId
-    const attachmentViews = hasAttachments
-      ? attachments.map(att => ({
-          kind: att.kind,
-          name: att.name,
-          ...(att.mimeType === undefined ? {} : { mimeType: att.mimeType }),
-          bytes: att.bytes,
-        }))
-      : undefined
-
     const prepEpoch = ++this.prepareEpoch
     const startLifecycle = this.lifecycleEpoch
     if (this.lastError?.fingerprint === activeFp) this.lastError = undefined
@@ -615,6 +562,18 @@ export class AssistantService {
     let userMsgId: string | undefined
     let assistantMsgId: string | undefined
     const appendProvisional = (activity: AssistantActivityKind): void => {
+      const attachmentViews = hasAttachments
+        ? attachments.map(att => {
+            const thumbnailUrl = att.kind === 'image' ? this.deps.mediaStore?.saveImage(att) : undefined
+            return {
+              kind: att.kind,
+              name: att.name,
+              ...(att.mimeType === undefined ? {} : { mimeType: att.mimeType }),
+              bytes: att.bytes,
+              ...(thumbnailUrl === undefined ? {} : { thumbnailUrl }),
+            }
+          })
+        : undefined
       const msgSeq = ++this.messageSeq
       const createdAt = this.now()
       userMsgId = `u-${String(createdAt)}-${String(msgSeq)}`
@@ -716,7 +675,7 @@ export class AssistantService {
       } else {
         const provisionalAssistant = this.messages.find(msg => msg.id === assistantMsgId)
         if (provisionalAssistant !== undefined) {
-          this.setMessageActivity(provisionalAssistant, 'thinking')
+          setAssistantMessageActivity(provisionalAssistant, 'thinking')
         }
       }
       this.pendingProvisional = undefined
@@ -857,6 +816,7 @@ export class AssistantService {
       this.injectedSessionId = undefined
       this.activeAssistantMsgId = undefined
       if (targetId !== undefined) this.hiddenIds.delete(targetId)
+      this.deps.mediaStore?.clear()
       this.emitMessagesChange(true)
       this.emitBindingChange(this.getBindingView())
       return { ok: true }
@@ -869,29 +829,35 @@ export class AssistantService {
     this.messages.push(message)
     if (this.messages.length > ASSISTANT_MESSAGES_MAX) {
       this.messages.splice(0, this.messages.length - ASSISTANT_MESSAGES_MAX)
+      if (this.deps.mediaStore !== undefined) {
+        const keep = new Set<string>()
+        for (const item of this.messages) {
+          for (const att of item.attachments ?? []) {
+            if (att.thumbnailUrl !== undefined) keep.add(att.thumbnailUrl)
+          }
+        }
+        this.deps.mediaStore.pruneUnreferenced(keep)
+      }
     }
   }
 
-  private finalizeActiveMessage(status: 'done' | 'error' | 'cancelled', fallbackError?: string): void {
+  private finalizeActiveMessage(status: 'done' | 'error' | 'cancelled', fallbackError?: string, errorCode?: string): void {
     if (this.activeAssistantMsgId === undefined) return
     const target = this.messages.find(msg => msg.id === this.activeAssistantMsgId)
     if (target !== undefined) {
       target.status = status
       delete target.activity
       delete target.activityLabel
-      if (fallbackError !== undefined && fallbackError !== '' && target.text === '') {
-        target.text = fallbackError
+      if (status === 'error' && fallbackError !== undefined && fallbackError !== '') {
+        const capped = capAssistantText(fallbackError, ASSISTANT_ERROR_MESSAGE_MAX_CHARS)
+        target.errorMessage = capped
+        target.errorCode = capAssistantText(errorCode ?? 'provider_error', ASSISTANT_ERROR_CODE_MAX_CHARS)
+        if (target.text === '') target.text = capped
+      } else if (fallbackError !== undefined && fallbackError !== '' && target.text === '') {
+        target.text = capAssistantText(fallbackError, ASSISTANT_ERROR_MESSAGE_MAX_CHARS)
       }
     }
     this.activeAssistantMsgId = undefined
-  }
-
-  private setMessageActivity(target: AssistantChatMessage, activity: AssistantActivityKind, label?: string): boolean {
-    if (target.activity === activity && target.activityLabel === label) return false
-    target.activity = activity
-    if (label === undefined) delete target.activityLabel
-    else target.activityLabel = label
-    return true
   }
 
   private rollbackProvisional(
@@ -900,11 +866,19 @@ export class AssistantService {
     prepared?: { cleanup(): void },
   ): void {
     if (userMsgId !== undefined || assistantMsgId !== undefined) {
+      const removedUrls: string[] = []
+      for (const msg of this.messages) {
+        if (msg.id !== userMsgId) continue
+        for (const att of msg.attachments ?? []) {
+          if (att.thumbnailUrl !== undefined) removedUrls.push(att.thumbnailUrl)
+        }
+      }
       const before = this.messages.length
       this.messages = this.messages.filter(m => m.id !== userMsgId && m.id !== assistantMsgId)
       if (assistantMsgId !== undefined && this.activeAssistantMsgId === assistantMsgId) {
         this.activeAssistantMsgId = undefined
       }
+      if (removedUrls.length > 0) this.deps.mediaStore?.deleteUrls(removedUrls)
       if (this.messages.length !== before) {
         this.emitMessagesChange(true)
       }
@@ -1009,6 +983,7 @@ export class AssistantService {
       // Drop stale replies from the retired session/agent so the new conversation starts clean.
       this.messages = []
       this.activeAssistantMsgId = undefined
+      this.deps.mediaStore?.pruneUnreferenced(new Set())
       onRotated?.()
     }
 
@@ -1116,10 +1091,4 @@ export class AssistantService {
       this.deps.onMessagesChange?.(immediate)
     } catch { /* observer errors must not break assistant operations */ }
   }
-}
-
-function stripTransientActivity(msg: AssistantChatMessage): AssistantChatMessage {
-  if (msg.activity === undefined && msg.activityLabel === undefined) return msg
-  const { activity: _activity, activityLabel: _activityLabel, ...rest } = msg
-  return rest
 }

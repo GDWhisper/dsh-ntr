@@ -198,11 +198,13 @@ export function AssistantChat({
     && coldWakeDismissedAt !== contextStatus.lastTurnAt
   const lastMsg = messages.length > 0 ? messages[messages.length - 1] : undefined
   const lastMsgTextLen = lastMsg?.text.length ?? 0
-  const lastMsgActivityKey = `${lastMsg?.id ?? ''}:${lastMsg?.status ?? ''}:${lastMsg?.activity ?? ''}:${lastMsg?.activityLabel ?? ''}`
+  const lastMsgReasoningLen = lastMsg?.reasoning?.length ?? 0
+  const lastMsgToolsKey = (lastMsg?.toolCalls ?? []).map(tc => `${tc.id}:${tc.status}`).join(',')
+  const lastMsgActivityKey = `${lastMsg?.id ?? ''}:${lastMsg?.status ?? ''}:${lastMsg?.activity ?? ''}:${lastMsg?.activityLabel ?? ''}:${lastMsg?.errorMessage ?? ''}`
   const attentionCount = summarizeAssistantActivity(ui, snapshot).attentionCount
   const canSend = !busy && !compacting && !readingFiles && (draft.trim() !== '' || attachments.length > 0)
   const actionDisabled = busy || compacting || readingFiles
-  const scrollDepsKey = `${String(messages.length)}:${String(lastMsgTextLen)}:${lastMsgActivityKey}:${String(tasks.length)}:${String(attentionCount)}`
+  const scrollDepsKey = `${String(messages.length)}:${String(lastMsgTextLen)}:${String(lastMsgReasoningLen)}:${lastMsgToolsKey}:${lastMsgActivityKey}:${String(tasks.length)}:${String(attentionCount)}`
   const { scrollRef, bottomRef, onScroll, showJumpToBottom, scrollToBottom } = useStickyScroll(scrollDepsKey)
   const showSlashCompact =
     isNativeChannel

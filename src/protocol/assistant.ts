@@ -7,6 +7,29 @@
  * no Node APIs, no browser globals, no ACP SDK runtime values.
  */
 
+import type {
+  AssistantChatMessageKind,
+  AssistantToolCallView,
+} from './assistant-message-parts.ts'
+export type {
+  AssistantChatMessageKind,
+  AssistantToolCallStatus,
+  AssistantToolCallView,
+} from './assistant-message-parts.ts'
+export {
+  ASSISTANT_ERROR_CODE_MAX_CHARS,
+  ASSISTANT_ERROR_MESSAGE_MAX_CHARS,
+  ASSISTANT_MEDIA_ID_RE,
+  ASSISTANT_MEDIA_ROUTE_PATH,
+  ASSISTANT_PERSISTED_UI_MAX_CHARS,
+  ASSISTANT_REASONING_MAX_CHARS,
+  ASSISTANT_TOOL_CALLS_MAX,
+  ASSISTANT_TOOL_DIFF_MAX_CHARS,
+  ASSISTANT_TOOL_ERROR_MAX_CHARS,
+  ASSISTANT_TOOL_INPUT_MAX_CHARS,
+  ASSISTANT_TOOL_OUTPUT_MAX_CHARS,
+  ASSISTANT_TOOL_TITLE_MAX_CHARS,
+} from './assistant-message-parts.ts'
 import type { AssistantSendApprovalView } from './assistant-send.ts'
 import {
   applyAssistantMemorySettingsPatch,
@@ -230,6 +253,8 @@ export interface AssistantAttachmentView {
   name: string
   mimeType?: string
   bytes: number
+  /** Optional authenticated relative route for rendering sent image thumbnails. */
+  thumbnailUrl?: string
 }
 
 /** Upload payload sent over `assistant/prompt` RPC (raw base64 without a `data:` prefix). */
@@ -248,6 +273,16 @@ export interface AssistantChatMessage {
   createdAt: number
   status?: 'streaming' | 'done' | 'error' | 'cancelled'
   attachments?: AssistantAttachmentView[]
+  /** Optional message kind (`'notice'` marks automated task completion updates). */
+  kind?: AssistantChatMessageKind
+  /** Optional bounded thinking/reasoning text streamed by the assistant. */
+  reasoning?: string
+  /** Optional bounded structured tool-call timeline for this turn. */
+  toolCalls?: AssistantToolCallView[]
+  /** Optional structured error code when `status === 'error'`. */
+  errorCode?: string
+  /** Optional structured error message (retained even when partial `text` exists). */
+  errorMessage?: string
   /** Transient live phase while `status === 'streaming'` (never persisted). */
   activity?: AssistantActivityKind
   /** Optional short label for the active tool call (never persisted). */

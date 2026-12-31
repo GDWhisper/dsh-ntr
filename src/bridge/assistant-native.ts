@@ -98,6 +98,15 @@ export interface AssistantNativeRunArgs {
   attachments?: readonly AssistantAttachmentInput[]
   signal: AbortSignal
   onTextDelta?: (delta: string) => void
+  onReasoningDelta?: (delta: string) => void
+  onToolEvent?: (event: {
+    id: string
+    name: string
+    status: 'running' | 'completed' | 'failed' | 'cancelled'
+    inputSummary?: string
+    outputSummary?: string
+    error?: string
+  }) => void
 }
 
 export type AssistantNativeRunErrorCode =
@@ -123,6 +132,7 @@ export type AssistantNativeRunResult =
   | {
       ok: false
       error: AssistantNativeRunErrorCode
+      failureCode?: string
       message: string
       partialText?: string
     }
@@ -293,6 +303,7 @@ interface StreamTurnOutcome {
   blocks: NativeContentBlock[]
   visibleText: string
   finishKind: string
+  failureCode?: string
   failureMessage?: string
   inputTokens?: number
   replayState?: unknown
@@ -302,10 +313,12 @@ async function consumeStream(
   stream: AsyncIterable<AssistantLlmChunk>,
   signal: AbortSignal,
   onTextDelta?: (delta: string) => void,
+  onReasoningDelta?: (delta: string) => void,
 ): Promise<StreamTurnOutcome> {
   const partials = new Map<number, PartialBlock>()
   const order: number[] = []
   let finishKind = 'stop'
+  let failureCode: string | undefined
   let failureMessage: string | undefined
   let inputTokens: number | undefined
   let replayState: unknown
@@ -338,8 +351,11 @@ async function consumeStream(
       }
     } else if (chunk.type === 'reasoning-delta' && typeof chunk.index === 'number') {
       const entry = ensure(chunk.index)
-      if (entry.closed === undefined && entry.blockType === undefined) {
+      if (entry.closed === undefined && (entry.blockType === undefined || entry.blockType === 'reasoning')) {
         entry.blockType = 'reasoning'
+        if (typeof chunk.text === 'string' && chunk.text !== '') {
+          onReasoningDelta?.(chunk.text)
+        }
       }
     } else if (chunk.type === 'tool-call-delta' && typeof chunk.index === 'number') {
       const entry = ensure(chunk.index)
@@ -386,6 +402,7 @@ async function consumeStream(
       if (Number.isFinite(totalIn) && totalIn > 0) inputTokens = Math.round(totalIn)
     } else if (chunk.type === 'finish') {
       finishKind = typeof chunk.reason?.kind === 'string' ? chunk.reason.kind : 'error'
+      failureCode = typeof chunk.reason?.failure?.code === 'string' ? chunk.reason.failure.code : undefined
       failureMessage = chunk.reason?.failure?.message
       const usageIn = typeof chunk.usage?.inputTokens === 'number'
         ? chunk.usage.inputTokens + (chunk.usage.cacheReadTokens ?? 0) + (chunk.usage.cacheWriteTokens ?? 0)
@@ -445,6 +462,7 @@ async function consumeStream(
     blocks,
     visibleText,
     finishKind,
+    ...(failureCode === undefined ? {} : { failureCode }),
     ...(failureMessage === undefined ? {} : { failureMessage }),
     ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(alignedReplayState === undefined ? {} : { replayState: alignedReplayState }),
@@ -476,7 +494,7 @@ export class AssistantNativeRunner {
   }
 
   async run(args: AssistantNativeRunArgs): Promise<AssistantNativeRunResult> {
-    const { settings, history, text, attachments = [], signal, onTextDelta } = args
+    const { settings, history, text, attachments = [], signal, onTextDelta, onReasoningDelta, onToolEvent } = args
     if (signal.aborted) return { ok: false, error: 'cancelled', message: 'Assistant prompt was cancelled' }
     const activeTools = this.deps.getTools?.() ?? NATIVE_TOOL_SCHEMAS
     this.lastTools = activeTools
@@ -495,8 +513,10 @@ export class AssistantNativeRunner {
       | { ok: true; message: { role: 'user'; content: Array<NativeTextBlock | NativeImageBlock> }; views: AssistantAttachmentView[]; displayText: string }
       | undefined
     let lastError: AssistantNativeRunErrorCode = 'model_unavailable'
+    let lastFailureCode: string | undefined
     let lastMessage = 'No configured native model succeeded'
     let accumulatedPartial = ''
+    let emittedReasoning = false
 
     for (let index = 0; index < chain.length; index++) {
       if (signal.aborted) {
@@ -579,6 +599,9 @@ export class AssistantNativeRunner {
             }
             accumulatedPartial += delta
             onTextDelta?.(delta)
+          }, delta => {
+            emittedReasoning = true
+            onReasoningDelta?.(delta)
           })
         } catch (err) {
           if (signal.aborted) {
@@ -590,6 +613,7 @@ export class AssistantNativeRunner {
             }
           }
           lastError = 'provider_error'
+          lastFailureCode = undefined
           lastMessage = errorMessage(err)
           candidateFailed = true
           break
@@ -605,6 +629,7 @@ export class AssistantNativeRunner {
         }
         if (outcome.finishKind === 'error') {
           lastError = 'provider_error'
+          lastFailureCode = outcome.failureCode
           lastMessage = outcome.failureMessage ?? `Model call finished with "${outcome.finishKind}"`
           candidateFailed = true
           break
@@ -674,6 +699,12 @@ export class AssistantNativeRunner {
             }
           }
           const parsed = parseToolArgs(call.arguments)
+          onToolEvent?.({
+            id: call.id,
+            name: call.name,
+            status: 'running',
+            ...(call.arguments.trim() === '' ? {} : { inputSummary: call.arguments }),
+          })
           let execResult: AssistantToolExecResult
           if (!parsed.ok) {
             execResult = { text: JSON.stringify({ error: parsed.message }), isError: true }
@@ -684,6 +715,12 @@ export class AssistantNativeRunner {
               execResult = { text: JSON.stringify({ error: errorMessage(err) }), isError: true }
             }
           }
+          onToolEvent?.({
+            id: call.id,
+            name: call.name,
+            status: signal.aborted ? 'cancelled' : execResult.isError ? 'failed' : 'completed',
+            ...(execResult.isError ? { error: execResult.text } : { outputSummary: execResult.text }),
+          })
           messagesToAppend.push({
             role: 'tool',
             toolCallId: call.id,
@@ -694,11 +731,12 @@ export class AssistantNativeRunner {
       }
 
       if (candidateFailed) {
-        // Never silently retry on a fallback after we already streamed text or ran tools.
-        if (moreCandidates && accumulatedPartial === '' && messagesToAppend.length === 1) continue
+        // Never silently retry on a fallback after we already streamed text, reasoning, or ran tools.
+        if (moreCandidates && accumulatedPartial === '' && !emittedReasoning && messagesToAppend.length === 1) continue
         return {
           ok: false,
           error: lastError,
+          ...(lastFailureCode === undefined ? {} : { failureCode: lastFailureCode }),
           message: lastMessage,
           ...(accumulatedPartial === '' ? {} : { partialText: accumulatedPartial }),
         }

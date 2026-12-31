@@ -19,6 +19,10 @@ import {
   type AssistantPersistError,
 } from '../protocol/assistant.ts'
 import {
+  parseAssistantUiMessage,
+  trimAssistantUiMessagesToBudget,
+} from '../protocol/assistant-message-parts.ts'
+import {
   ASSISTANT_CONTEXT_FOLD_TOOL_AFTER_TURNS,
   ASSISTANT_CONTEXT_FOLD_TOOL_MAX_CHARS,
   ASSISTANT_CONTEXT_IMAGE_TOKEN_ESTIMATE,
@@ -352,42 +356,6 @@ function parseLlmMessage(raw: unknown): StoredNativeLlmMessage | undefined {
   return undefined
 }
 
-function parseUiMessage(raw: unknown): AssistantChatMessage | undefined {
-  if (!isRecord(raw)) return undefined
-  if (typeof raw.id !== 'string' || raw.id === '') return undefined
-  if (raw.role !== 'user' && raw.role !== 'assistant') return undefined
-  if (typeof raw.text !== 'string') return undefined
-  if (typeof raw.createdAt !== 'number' || !Number.isFinite(raw.createdAt)) return undefined
-  const status = raw.status === 'streaming' || raw.status === 'done' || raw.status === 'error' || raw.status === 'cancelled'
-    ? raw.status
-    : undefined
-  const attachments = Array.isArray(raw.attachments)
-    ? raw.attachments
-      .filter((item): item is Record<string, unknown> => isRecord(item))
-      .filter(item =>
-        (item.kind === 'image' || item.kind === 'file')
-        && typeof item.name === 'string'
-        && typeof item.bytes === 'number'
-        && Number.isFinite(item.bytes),
-      )
-      .map(item => ({
-        kind: item.kind as 'image' | 'file',
-        name: item.name as string,
-        bytes: item.bytes as number,
-        ...(typeof item.mimeType === 'string' ? { mimeType: item.mimeType } : {}),
-      }))
-    : undefined
-  return {
-    id: raw.id,
-    role: raw.role,
-    text: raw.text,
-    createdAt: raw.createdAt,
-    // A streaming message persisted before restart never finished cleanly.
-    ...(status === undefined ? {} : { status: status === 'streaming' ? 'cancelled' : status }),
-    ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
-  }
-}
-
 /** File-backed store for `assistant-native-history.json`. */
 export class AssistantNativeHistoryStore {
   private lastWarnedReason: string | undefined
@@ -459,8 +427,8 @@ export class AssistantNativeHistoryStore {
     }
     const uiMessages: AssistantChatMessage[] = []
     for (const item of uiRaw) {
-      const valid = parseUiMessage(item)
-      if (valid !== undefined) uiMessages.push(valid)
+      const valid = parseAssistantUiMessage(item)
+      if (valid !== undefined) uiMessages.push(valid as AssistantChatMessage)
     }
     const pruned = pruneNativeLlmMessages(llmMessages)
     const historyModified = droppedAnyMessage || pruned.length < llmMessages.length
@@ -530,7 +498,7 @@ export class AssistantNativeHistoryStore {
         : undefined
     return {
       llmMessages: pruned,
-      uiMessages: uiMessages.slice(-ASSISTANT_MESSAGES_MAX),
+      uiMessages: trimAssistantUiMessagesToBudget(uiMessages, ASSISTANT_MESSAGES_MAX),
       ...(typeof parsed.injectedMemoryHash === 'string' && !historyModified ? { injectedMemoryHash: parsed.injectedMemoryHash } : {}),
       ...(rollingSummary === undefined ? {} : { rollingSummary }),
       ...(shadowSummary === undefined ? {} : { shadowSummary }),
@@ -545,7 +513,7 @@ export class AssistantNativeHistoryStore {
 
   save(history: StoredAssistantNativeHistory): { ok: true } | AssistantPersistError {
     const llmMessages = pruneNativeLlmMessages(history.llmMessages)
-    const uiMessages = history.uiMessages.slice(-ASSISTANT_MESSAGES_MAX)
+    const uiMessages = trimAssistantUiMessagesToBudget(history.uiMessages, ASSISTANT_MESSAGES_MAX)
     const normalizedWindow = normalizeContextWindow(history.contextWindow)
     const hasContextWindow =
       normalizedWindow !== undefined

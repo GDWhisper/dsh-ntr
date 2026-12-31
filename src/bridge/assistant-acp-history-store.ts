@@ -14,6 +14,10 @@ import {
   type AssistantPersistError,
 } from '../protocol/assistant.ts'
 import {
+  parseAssistantUiMessage,
+  trimAssistantUiMessagesToBudget,
+} from '../protocol/assistant-message-parts.ts'
+import {
   ASSISTANT_ACP_HISTORY_FILE,
   ASSISTANT_ACP_HISTORY_VERSION,
 } from '../protocol/assistant-memory.ts'
@@ -47,41 +51,6 @@ function writeJsonAtomic(filePath: string, payload: unknown): { ok: true } | Ass
   } catch (err) {
     try { rmSync(temp, { force: true }) } catch { /* best effort */ }
     return { ok: false, error: 'persist_failed', message: err instanceof Error ? err.message : String(err) }
-  }
-}
-
-function parseUiMessage(raw: unknown): AssistantChatMessage | undefined {
-  if (!isRecord(raw)) return undefined
-  if (typeof raw.id !== 'string' || raw.id === '') return undefined
-  if (raw.role !== 'user' && raw.role !== 'assistant') return undefined
-  if (typeof raw.text !== 'string') return undefined
-  if (typeof raw.createdAt !== 'number' || !Number.isFinite(raw.createdAt)) return undefined
-  const status = raw.status === 'streaming' || raw.status === 'done' || raw.status === 'error' || raw.status === 'cancelled'
-    ? raw.status
-    : undefined
-  const attachments = Array.isArray(raw.attachments)
-    ? raw.attachments
-      .filter((item): item is Record<string, unknown> => isRecord(item))
-      .filter(item =>
-        (item.kind === 'image' || item.kind === 'file')
-        && typeof item.name === 'string'
-        && typeof item.bytes === 'number'
-        && Number.isFinite(item.bytes),
-      )
-      .map(item => ({
-        kind: item.kind as 'image' | 'file',
-        name: item.name as string,
-        bytes: item.bytes as number,
-        ...(typeof item.mimeType === 'string' ? { mimeType: item.mimeType } : {}),
-      }))
-    : undefined
-  return {
-    id: raw.id,
-    role: raw.role,
-    text: raw.text,
-    createdAt: raw.createdAt,
-    ...(status === undefined ? {} : { status: status === 'streaming' ? 'cancelled' : status }),
-    ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
   }
 }
 
@@ -126,11 +95,11 @@ export class AssistantAcpHistoryStore {
     const messagesRaw = Array.isArray(parsed.messages) ? parsed.messages : []
     const messages: AssistantChatMessage[] = []
     for (const item of messagesRaw) {
-      const parsedMsg = parseUiMessage(item)
-      if (parsedMsg !== undefined) messages.push(parsedMsg)
+      const parsedMsg = parseAssistantUiMessage(item)
+      if (parsedMsg !== undefined) messages.push(parsedMsg as AssistantChatMessage)
     }
     return {
-      messages: messages.slice(-ASSISTANT_MESSAGES_MAX),
+      messages: trimAssistantUiMessagesToBudget(messages, ASSISTANT_MESSAGES_MAX),
       ...(typeof parsed.injectedMemoryHash === 'string' ? { injectedMemoryHash: parsed.injectedMemoryHash } : {}),
       ...(typeof parsed.injectedSessionId === 'string' ? { injectedSessionId: parsed.injectedSessionId } : {}),
     }
@@ -139,7 +108,7 @@ export class AssistantAcpHistoryStore {
   save(history: StoredAssistantAcpHistory): { ok: true } | AssistantPersistError {
     return writeJsonAtomic(this.filePath, {
       version: ASSISTANT_ACP_HISTORY_VERSION,
-      messages: history.messages.slice(-ASSISTANT_MESSAGES_MAX),
+      messages: trimAssistantUiMessagesToBudget(history.messages, ASSISTANT_MESSAGES_MAX),
       ...(history.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: history.injectedMemoryHash }),
       ...(history.injectedSessionId === undefined ? {} : { injectedSessionId: history.injectedSessionId }),
     })

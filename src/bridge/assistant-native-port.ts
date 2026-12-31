@@ -9,6 +9,8 @@
  * - Cold-wake status calculation & explicit/automatic summary promotion
  */
 import {
+  ASSISTANT_ERROR_CODE_MAX_CHARS,
+  ASSISTANT_ERROR_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGES_MAX,
   type AssistantAttachmentInput,
@@ -16,6 +18,14 @@ import {
   type AssistantChatMessage,
   type AssistantSettings,
 } from '../protocol/assistant.ts'
+import { capAssistantText, cloneAssistantUiMessage } from '../protocol/assistant-message-parts.ts'
+import type { AssistantMediaStore } from './assistant-media-store.ts'
+import {
+  appendAssistantReasoning,
+  setAssistantMessageActivity,
+  stripTransientAssistantFields,
+  upsertAssistantToolCall,
+} from './assistant-message-fold.ts'
 import {
   computeAssistantContextBudget,
   resolveAssistantContextSettings,
@@ -43,9 +53,10 @@ import {
 export interface AssistantNativePortDeps {
   runner: AssistantNativeRunner
   historyStore: AssistantNativeHistoryStore
+  mediaStore?: AssistantMediaStore
   getSettings: () => AssistantSettings
   onBindingChange: () => void
-  onMessagesChange: () => void
+  onMessagesChange: (immediate?: boolean) => void
   /** Returns cache-friendly memory block + hash for first turn or delta update. */
   getMemoryContext?: (tag: 'assistant-memory' | 'memory-update') => { text: string; hash: string } | undefined
   /** Optional LLM getter enabling rolling compaction and warm-cache shadow summaries. */
@@ -219,7 +230,7 @@ export class AssistantNativePort {
 
   getMessages(): AssistantChatMessage[] {
     this.ensureLoaded()
-    return this.uiMessages.map(msg => ({ ...msg }))
+    return this.uiMessages.map(cloneAssistantUiMessage)
   }
 
   getContextStatus(): AssistantContextStatusView {
@@ -266,7 +277,7 @@ export class AssistantNativePort {
     const trimmed = text.trim()
     if (trimmed === '') return
     const id = `nn-${String(this.now())}-${String(++this.seq)}`
-    this.pushUi({ id, role: 'assistant', text: trimmed, createdAt: this.now(), status })
+    this.pushUi({ id, role: 'assistant', kind: 'notice', text: trimmed, createdAt: this.now(), status })
     if (!this.persist()) this.deps.onBindingChange()
   }
 
@@ -621,18 +632,22 @@ export class AssistantNativePort {
       status: 'done',
       ...(hasAttachments
         ? {
-            attachments: attachments.map(att => ({
-              kind: att.kind,
-              name: att.name,
-              ...(att.mimeType === undefined ? {} : { mimeType: att.mimeType }),
-              bytes: att.bytes,
-            })),
+            attachments: attachments.map(att => {
+              const thumbnailUrl = att.kind === 'image' ? this.deps.mediaStore?.saveImage(att) : undefined
+              return {
+                kind: att.kind,
+                name: att.name,
+                ...(att.mimeType === undefined ? {} : { mimeType: att.mimeType }),
+                bytes: att.bytes,
+                ...(thumbnailUrl === undefined ? {} : { thumbnailUrl }),
+              }
+            }),
           }
         : {}),
     })
-    this.pushUi({ id: assistantMsgId, role: 'assistant', text: '', createdAt, status: 'streaming' })
+    this.pushUi({ id: assistantMsgId, role: 'assistant', text: '', createdAt, status: 'streaming', activity: 'thinking' })
     this.lastError = undefined
-    this.deps.onMessagesChange()
+    this.deps.onMessagesChange(true)
     this.deps.onBindingChange()
 
     const runTurn = async (): Promise<void> => {
@@ -668,14 +683,19 @@ export class AssistantNativePort {
             const message = `Cold-wake compaction failed (stopped before sending full context): ${err instanceof Error ? err.message : String(err)}`
             const target = this.uiMessages.find(msg => msg.id === assistantMsgId)
             if (target !== undefined) {
+              const capped = capAssistantText(message, ASSISTANT_ERROR_MESSAGE_MAX_CHARS)
               target.status = 'error'
-              target.text = message
+              delete target.activity
+              delete target.activityLabel
+              target.errorCode = 'compaction_failed'
+              target.errorMessage = capped
+              target.text = capped
             }
             this.lastError = message
             this.abortController = undefined
             this.activeMsgId = undefined
             this.persist()
-            this.deps.onMessagesChange()
+            this.deps.onMessagesChange(true)
             this.deps.onBindingChange()
             return
           } finally {
@@ -685,12 +705,16 @@ export class AssistantNativePort {
       }
       if (this.disposed || this.abortController !== controller || controller.signal.aborted) {
         const target = this.uiMessages.find(msg => msg.id === assistantMsgId)
-        if (target !== undefined) target.status = 'cancelled'
+        if (target !== undefined) {
+          target.status = 'cancelled'
+          delete target.activity
+          delete target.activityLabel
+        }
         this.abortController = undefined
         this.activeMsgId = undefined
         if (!this.disposed) {
           this.persist()
-          this.deps.onMessagesChange()
+          this.deps.onMessagesChange(true)
           this.deps.onBindingChange()
         }
         return
@@ -721,11 +745,51 @@ export class AssistantNativePort {
           if (target.text.length >= ASSISTANT_MESSAGE_MAX_CHARS) return
           const remaining = ASSISTANT_MESSAGE_MAX_CHARS - target.text.length
           target.text += delta.length <= remaining ? delta : `${delta.slice(0, Math.max(0, remaining - 1))}…`
+          delete target.activity
+          delete target.activityLabel
           this.deps.onMessagesChange()
+        },
+        onReasoningDelta: delta => {
+          if (this.disposed || this.activeMsgId !== assistantMsgId) return
+          const target = this.uiMessages.find(msg => msg.id === assistantMsgId)
+          if (target === undefined) return
+          let changed = appendAssistantReasoning(target, delta)
+          if (target.text === '' && target.activity !== 'tool') {
+            if (setAssistantMessageActivity(target, 'thinking')) changed = true
+          }
+          if (changed) this.deps.onMessagesChange()
+        },
+        onToolEvent: ev => {
+          if (this.disposed || this.activeMsgId !== assistantMsgId) return
+          const target = this.uiMessages.find(msg => msg.id === assistantMsgId)
+          if (target === undefined) return
+          let changed = upsertAssistantToolCall(target, {
+            id: ev.id,
+            title: ev.name,
+            status: ev.status,
+            ...(ev.inputSummary === undefined ? {} : { inputSummary: ev.inputSummary }),
+            ...(ev.outputSummary === undefined ? {} : { outputSummary: ev.outputSummary }),
+            ...(ev.error === undefined ? {} : { error: ev.error }),
+          })
+          if (ev.status === 'running') {
+            const label = ev.name.length > 60 ? `${ev.name.slice(0, 59)}…` : ev.name
+            if (setAssistantMessageActivity(target, 'tool', label)) changed = true
+          } else if (target.text === '') {
+            if (setAssistantMessageActivity(target, 'thinking')) changed = true
+          } else if (target.activity !== undefined || target.activityLabel !== undefined) {
+            delete target.activity
+            delete target.activityLabel
+            changed = true
+          }
+          if (changed) this.deps.onMessagesChange()
         },
       })
       if (this.disposed || this.abortController !== controller) return
       const target = this.uiMessages.find(msg => msg.id === assistantMsgId)
+      if (target !== undefined) {
+        delete target.activity
+        delete target.activityLabel
+      }
       if (result.ok) {
         this.llmMessages.push(...result.messagesToAppend)
         this.historyRevision++
@@ -761,15 +825,18 @@ export class AssistantNativePort {
         this.lastError = undefined
       } else {
         if (target !== undefined) {
+          const capped = capAssistantText(result.message, ASSISTANT_ERROR_MESSAGE_MAX_CHARS)
           target.status = 'error'
-          if (target.text === '') target.text = result.message
+          target.errorCode = capAssistantText(result.failureCode ?? result.error, ASSISTANT_ERROR_CODE_MAX_CHARS)
+          target.errorMessage = capped
+          if (target.text === '') target.text = capped
         }
         this.lastError = result.message
       }
       this.abortController = undefined
       this.activeMsgId = undefined
       this.persist()
-      this.deps.onMessagesChange()
+      this.deps.onMessagesChange(true)
       this.deps.onBindingChange()
       if (result.ok && !this.disposed) {
         this.deps.onTurnComplete?.()
@@ -782,14 +849,19 @@ export class AssistantNativePort {
       const message = err instanceof Error ? err.message : String(err)
       const target = this.uiMessages.find(msg => msg.id === assistantMsgId)
       if (target !== undefined) {
+        const capped = capAssistantText(message, ASSISTANT_ERROR_MESSAGE_MAX_CHARS)
         target.status = 'error'
-        if (target.text === '') target.text = message
+        delete target.activity
+        delete target.activityLabel
+        target.errorCode = 'provider_error'
+        target.errorMessage = capped
+        if (target.text === '') target.text = capped
       }
       this.lastError = message
       this.abortController = undefined
       this.activeMsgId = undefined
       this.persist()
-      this.deps.onMessagesChange()
+      this.deps.onMessagesChange(true)
       this.deps.onBindingChange()
     })
 
@@ -844,7 +916,8 @@ export class AssistantNativePort {
     this.shadowSummary = undefined
     this.lastTurnAt = undefined
     this.lastInputTokens = undefined
-    this.deps.onMessagesChange()
+    this.deps.mediaStore?.clear()
+    this.deps.onMessagesChange(true)
     this.deps.onBindingChange()
     return { ok: true }
   }
@@ -853,6 +926,15 @@ export class AssistantNativePort {
     this.uiMessages.push(msg)
     if (this.uiMessages.length > ASSISTANT_MESSAGES_MAX) {
       this.uiMessages.splice(0, this.uiMessages.length - ASSISTANT_MESSAGES_MAX)
+      if (this.deps.mediaStore !== undefined) {
+        const keep = new Set<string>()
+        for (const item of this.uiMessages) {
+          for (const att of item.attachments ?? []) {
+            if (att.thumbnailUrl !== undefined) keep.add(att.thumbnailUrl)
+          }
+        }
+        this.deps.mediaStore.pruneUnreferenced(keep)
+      }
     }
   }
 
@@ -868,7 +950,7 @@ export class AssistantNativePort {
     const hasContextWindow = this.cachedContextWindow !== undefined && this.cachedModelKey !== undefined && this.cachedModelKey !== ''
     const saved = this.deps.historyStore.save({
       llmMessages: this.llmMessages,
-      uiMessages: this.uiMessages,
+      uiMessages: this.uiMessages.map(stripTransientAssistantFields),
       ...(this.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: this.injectedMemoryHash }),
       ...(this.rollingSummary === undefined ? {} : { rollingSummary: this.rollingSummary }),
       ...(this.shadowSummary === undefined ? {} : { shadowSummary: this.shadowSummary }),

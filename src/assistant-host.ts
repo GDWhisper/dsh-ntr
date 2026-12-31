@@ -5,9 +5,11 @@
  * Lives beside `src/index.ts` so the host entry stays within its size cap
  * while keeping every optional DSH service lookup structural and fail-open.
  */
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { BridgeManager } from './bridge.ts'
 import { localChildRegistry } from './bridge.ts'
+import { AssistantMediaStore, registerAssistantMediaRoute } from './bridge/assistant-media-store.ts'
 import {
   AssistantAggregator,
   workspaceMainDirectory,
@@ -237,9 +239,14 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     return bundle.text === '' ? undefined : bundle
   }
 
+  const acpMediaStore = new AssistantMediaStore(join(assistantWorkspaceDir(), '.thumbnails', 'acp'))
+  const nativeMediaStore = new AssistantMediaStore(join(assistantWorkspaceDir(), '.thumbnails', 'native'))
+  const unregisterMediaRoute = registerAssistantMediaRoute(ctx, [acpMediaStore, nativeMediaStore])
+
   const nativePort = new AssistantNativePort({
     runner: nativeRunner,
     historyStore: nativeHistoryStore,
+    mediaStore: nativeMediaStore,
     getSettings: () => stateStore.getSettings(),
     getMemoryContext: readMemoryContext,
     getLlm: () => typeof ctx.get === 'function'
@@ -247,7 +254,10 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       : undefined,
     onTurnComplete: () => { memoryExtractor.noteTurnCompleted() },
     onBindingChange: () => { scheduleBroadcast() },
-    onMessagesChange: () => { scheduleStreamBroadcast() },
+    onMessagesChange: immediate => {
+      if (immediate) flushStreamBroadcast()
+      else scheduleStreamBroadcast()
+    },
   })
 
   const assistant = new AssistantService({
@@ -256,6 +266,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     getSettings: () => stateStore.getSettings(),
     native: nativePort,
     acpHistoryStore,
+    mediaStore: acpMediaStore,
     getMemoryContext: readMemoryContext,
     onTurnComplete: () => { memoryExtractor.noteTurnCompleted() },
     onBindingChange: () => { scheduleBroadcast() },
@@ -750,6 +761,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         pendingStreamBroadcast = undefined
       }
       unsubHub()
+      unregisterMediaRoute()
       memoryExtractor.dispose()
       sendApprovals.dispose()
       nativePort.dispose()
