@@ -12,7 +12,6 @@ import {
   AssistantAttachmentPreviewList,
   AssistantErrorCard,
   AssistantReasoningBlock,
-  AssistantToolCallsBlock,
 } from './assistant-message-parts.tsx'
 import {
   AssistantIcon,
@@ -217,7 +216,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
   }
 
   const hasReasoning = msg.reasoning !== undefined && msg.reasoning !== ''
-  const hasToolCalls = msg.toolCalls !== undefined && msg.toolCalls.length > 0
   const hasStructuredError =
     msg.status === 'error'
     && msg.errorMessage !== undefined
@@ -237,13 +235,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
             acp={acp}
             reasoning={msg.reasoning!}
             streaming={msg.status === 'streaming' && msg.text === ''}
-          />
-        )}
-        {hasToolCalls && (
-          <AssistantToolCallsBlock
-            acp={acp}
-            toolCalls={msg.toolCalls!}
-            markdownLabels={markdownLabels}
           />
         )}
         {!pureStructuredError && (
@@ -274,7 +265,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
               </span>
             ) : msg.status === 'cancelled' ? (
               acp.label('已取消', 'Cancelled')
-            ) : hasToolCalls || hasReasoning || hasStructuredError ? null : (
+            ) : hasReasoning || hasStructuredError ? null : (
               <span className="ntr-asst-msg-empty">{acp.label('（无内容）', '(Empty response)')}</span>
             )}
           </div>

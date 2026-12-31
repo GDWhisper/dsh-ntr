@@ -9,7 +9,7 @@ afterEach(() => {
 })
 
 describe('Phase 3 assistant structured message parts UI', () => {
-  it('renders collapsible thinking, tool call cards with diff/error, structured error below partial output, and image lightbox', () => {
+  it('renders collapsible thinking, structured error below partial output, and image lightbox without showing tool call cards', () => {
     const { acp } = makeFakeStore({}, {
       messages: [
         {
@@ -67,14 +67,14 @@ describe('Phase 3 assistant structured message parts UI', () => {
     fireEvent.click(thinkToggle)
     expect(screen.getByText('先定位渲染路径，再检查样式')).toBeTruthy()
 
-    // Tool call cards expand to show input, diff, output, and error.
-    fireEvent.click(screen.getByRole('button', { name: /Edit style\.ts/ }))
-    expect(screen.getByText('{"path":"style.ts"}')).toBeTruthy()
-    expect(screen.getByText(/-old/)).toBeTruthy()
-    expect(screen.getByText('updated 1 line')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: /Run tests/ }))
-    expect(screen.getByText('1 test failed')).toBeTruthy()
+    // Tool call cards are hidden from the UI (persistence/folding is covered in assistant-message-parts.spec.ts).
+    expect(screen.queryByLabelText('工具调用记录')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Edit style\.ts/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Run tests/ })).toBeNull()
+    expect(screen.queryByText('{"path":"style.ts"}')).toBeNull()
+    expect(screen.queryByText(/-old/)).toBeNull()
+    expect(screen.queryByText('updated 1 line')).toBeNull()
+    expect(screen.queryByText('1 test failed')).toBeNull()
 
     // Structured error renders below partial output.
     expect(screen.getByText('已经改了一半')).toBeTruthy()
@@ -110,5 +110,31 @@ describe('Phase 3 assistant structured message parts UI', () => {
     render(<AssistantPanel acp={acp} onOpenSession={vi.fn()} />)
     expect(screen.getByText('compaction_failed')).toBeTruthy()
     expect(screen.getAllByText('compaction failed')).toHaveLength(1)
+  })
+
+  it('shows the empty-response placeholder when a completed message only carries hidden tool calls', () => {
+    const { acp } = makeFakeStore({}, {
+      messages: [
+        {
+          id: 'a-tools-only',
+          role: 'assistant',
+          text: '',
+          createdAt: 1000,
+          status: 'done',
+          toolCalls: [
+            {
+              id: 'tc-only',
+              title: 'Bash',
+              kind: 'execute',
+              status: 'completed',
+              outputSummary: 'ok',
+            },
+          ],
+        },
+      ],
+    })
+    render(<AssistantPanel acp={acp} onOpenSession={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: /Bash/ })).toBeNull()
+    expect(screen.getByText('（无内容）')).toBeTruthy()
   })
 })
