@@ -58,6 +58,35 @@ export interface ChatSessionsHost {
   writeChoice(dshSessionId: string, update: (choice: AcpConversationChoice) => AcpConversationChoice, agentId?: string): void
 }
 
+
+/**
+ * Keep the optimistic model/effort mirror when a stale `session/chat-list`
+ * answer arrives after a newer pick write. Only rows of the same agent are
+ * touched; every other field still comes from the answer.
+ */
+function preserveLocalChoiceMirror(
+  rows: ChatSessionView[],
+  dshSessionId: string,
+  local: readonly ChatSessionView[],
+): ChatSessionView[] {
+  if (local.length === 0) return rows
+  const bySession = new Map(local.map(row => [row.sessionId, row]))
+  let changed = false
+  const next = rows.map(row => {
+    const mine = bySession.get(row.sessionId)
+    if (mine === undefined || mine.agentId !== row.agentId) return row
+    if (row.modelId === mine.modelId && row.reasoningEffort === mine.reasoningEffort) return row
+    changed = true
+    const copy = { ...row }
+    if (mine.modelId === undefined) delete copy.modelId
+    else copy.modelId = mine.modelId
+    if (mine.reasoningEffort === undefined) delete copy.reasoningEffort
+    else copy.reasoningEffort = mine.reasoningEffort
+    return copy
+  })
+  return changed ? next : rows
+}
+
 export class ChatSessionsService {
   /** In-flight `session/chat-list` reads, keyed by chat session id. */
   private readonly reads = new Map<string, { dropped: boolean; done: Promise<void> }>()
@@ -171,11 +200,21 @@ export class ChatSessionsService {
       // `session/released` parks it, a close drops it. Without this the late
       // answer overwrites the frame and the released banner survives a turn
       // that is already running on a live process.
-      const sessions = replayChatRowFrames(listed, this.chatRowFrames, chatRowFramesAtRead)
       // A committed `agent-preset/selected` frame may have settled this
       // session's verdict while the read was in flight; the host answer then
       // describes the log as of BEFORE that switch and must not overwrite it.
       if (read.dropped) return
+      const state = this.host.state()
+      const replayed = replayChatRowFrames(listed, this.chatRowFrames, chatRowFramesAtRead)
+      // A model/effort pick written while this read was in flight also updated
+      // the live row optimistically. The answer was snapshotted before that
+      // write, so its rows still name the old model/effort; letting them land
+      // would snap the composer chip back to the previous level until the next
+      // read (the pick itself is fenced below). Keep the locally written row
+      // mirror for the same agent instead.
+      const sessions = (this.choiceWriteSeq.get(dshSessionId) ?? 0) === choiceSeqAtRead
+        ? replayed
+        : preserveLocalChoiceMirror(replayed, dshSessionId, state.chatSessionsFor === dshSessionId ? state.chatSessions : [])
       // The first answer for a conversation only seeds what is already true: a
       // lock reported there belongs to an earlier page. A lock that appears on
       // a LATER answer is the first-turn transition unfolding in front of the
@@ -191,7 +230,6 @@ export class ChatSessionsService {
       const reportedLock = lockedAgentId !== undefined && this.unlocked.has(dshSessionId)
         ? undefined
         : lockedAgentId
-      const state = this.host.state()
       const matchesPending = reportedLock !== undefined && this.pendingLockAgents.get(dshSessionId) === reportedLock
       if (reportedLock === undefined && state.chatPendingLock?.[dshSessionId] === undefined) {
         this.pendingLockAgents.delete(dshSessionId)

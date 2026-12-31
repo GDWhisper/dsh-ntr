@@ -931,4 +931,32 @@ describe('dispatchRpc', () => {
       })
     })
   })
+
+  it('reads sessions and choice after awaiting the ACP-mode verdict', async () => {
+    let releaseVerdict: (() => void) | undefined
+    const gate = new Promise<void>(resolve => { releaseVerdict = resolve })
+    let sessions = [{ agentId: 'codebuddy', sessionId: 's1', modelId: 'codebuddy@m1', reasoningEffort: 'max' }]
+    let choice = { agentId: 'codebuddy', modelId: 'codebuddy@m1', effort: 'max' }
+    const manager = Object.assign(fakeManager(), {
+      chatSessions: () => sessions,
+      chatChoice: () => choice,
+      chatSessionAcpModeAnswer: async () => {
+        await gate
+        return true
+      },
+    })
+    const pending = dispatchRpc(manager, 'session/chat-list', { dshSessionId: 'chat-fresh' })
+    sessions = [{ agentId: 'codebuddy', sessionId: 's1', modelId: 'codebuddy@m1', reasoningEffort: 'high' }]
+    choice = { agentId: 'codebuddy', modelId: 'codebuddy@m1', effort: 'high' }
+    releaseVerdict!()
+    const result = await pending
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        acpMode: true,
+        sessions: [{ reasoningEffort: 'high' }],
+        choice: { effort: 'high' },
+      },
+    })
+  })
 })

@@ -670,6 +670,14 @@ export async function dispatchRpc(
         // DON'T pass `refresh` keep the per-session cache (repeat reads stay
         // cheap); the browser half always sets it (see AcpStore.loadChatSessions).
         if (body.refresh === true) manager.invalidateAcpMode?.(dshSessionId)
+        // Await the slow session-log verdict BEFORE reading the rest of the
+        // answer. Object fields evaluate in order: snapshotting sessions/choice
+        // first let a read taken before a mid-turn model/effort write return
+        // that old row after the write had already landed, reverting the
+        // composer's chip until the next read.
+        const acpMode = manager.chatSessionAcpModeAnswer !== undefined
+          ? await manager.chatSessionAcpModeAnswer(dshSessionId)
+          : manager.chatSessionAcpMode?.(dshSessionId) === true
         const lockedAgentId = manager.lockedAgentFor?.(dshSessionId)
         return ok({
           sessions: manager.chatSessions?.(dshSessionId) ?? [],
@@ -691,9 +699,7 @@ export async function dispatchRpc(
           // session-log read: the seat gate's fallback fact source on hosts
           // whose session rows carry no `agentPreset`. Awaited: a cold read
           // must not be answered with a premature `false`.
-          acpMode: manager.chatSessionAcpModeAnswer !== undefined
-            ? await manager.chatSessionAcpModeAnswer(dshSessionId)
-            : manager.chatSessionAcpMode?.(dshSessionId) === true,
+          acpMode,
         })
       }
       case 'session/chat-transcript': {

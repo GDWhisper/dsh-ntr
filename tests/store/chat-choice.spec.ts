@@ -536,3 +536,37 @@ describe('the conversation↔agent binding (no DSH model route)', () => {
     expect(modeStore.getSnapshot().chatChoice['chat-mode']).toEqual({ agentId: 'agent-b', mode: 'auto' })
   })
 })
+
+describe('stale chat-list row mirror fencing', () => {
+  it('keeps the optimistic effort row when a pre-pick chat-list answer lands late', async () => {
+    let releaseStale: (() => void) | undefined
+    const staleGate = new Promise<void>(resolve => { releaseStale = resolve })
+    let listCalls = 0
+    const row = (effort: string) => ({ agentId: 'codebuddy', sessionId: 's1', modelId: 'codebuddy@m1', reasoningEffort: effort })
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        listCalls += 1
+        if (listCalls === 1) {
+          return { ok: true, value: { sessions: [row('max')], acpMode: true, boundAgentId: 'codebuddy', choice: { agentId: 'codebuddy', modelId: 'codebuddy@m1', effort: 'max' } } }
+        }
+        if (listCalls === 2) {
+          await staleGate
+          return { ok: true, value: { sessions: [row('max')], acpMode: true, boundAgentId: 'codebuddy', choice: { agentId: 'codebuddy', modelId: 'codebuddy@m1', effort: 'max' } } }
+        }
+        return { ok: true, value: { sessions: [row('high')], acpMode: true, boundAgentId: 'codebuddy', choice: { agentId: 'codebuddy', modelId: 'codebuddy@m1', effort: 'high' } } }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+
+    await store.loadChatSessions('chat-mid')
+    const staleRead = store.loadChatSessions('chat-mid', { force: true })
+    await store.setChatSessionEffort('chat-mid', 'high', 'codebuddy')
+    expect(store.getSnapshot().chatSessions[0]?.reasoningEffort).toBe('high')
+    releaseStale!()
+    await staleRead
+    // The late read predates the pick: it must not snap the live row (which
+    // outranks the pick in the chip) back to the previous effort.
+    expect(store.getSnapshot().chatChoice['chat-mid']?.effort).toBe('high')
+    expect(store.getSnapshot().chatSessions[0]?.reasoningEffort).toBe('high')
+  })
+})
