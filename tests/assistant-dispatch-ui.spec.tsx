@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { AssistantDispatchSettings } from '../src/client/assistant-dispatch-settings.tsx'
 import type { AcpStore } from '../src/client/store.ts'
 import type { AssistantSettings, AssistantSettingsPatch } from '../src/protocol/assistant.ts'
@@ -327,5 +327,175 @@ describe('AssistantDispatchSettings', () => {
         }],
       },
     })
+  })
+
+  it('keeps unprobed ACP effort a select, tells the user to fetch, and probes the chosen model', async () => {
+    const patch = vi.fn(async (_next: AssistantSettingsPatch) => true)
+    const probeModels = vi.fn(async () => undefined)
+    const { ui, mocks } = makeFakeStore({
+      agents: [
+        { id: 'cb', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'], allowedCwdRoots: [], state: 'ready', liveSessions: [] },
+      ],
+      modelCatalogs: {
+        cb: {
+          agentId: 'cb',
+          updatedAt: 1,
+          catalog: {
+            model: {
+              configId: 'model', name: 'Model', currentValue: 'm1',
+              choices: [
+                { value: 'm1', name: 'DeepSeek-V4.1-Flash', description: 'x0.11 credits' },
+                { value: 'm2', name: 'Deepseek-V4.1-Flash', description: 'x0.11' },
+              ],
+            },
+            mode: { configId: 'mode', name: 'Mode', currentValue: 'bypass', choices: [{ value: 'bypass', name: 'Bypass Permissions' }] },
+            thoughtByModel: {
+              m1: { configId: 'thought_level', name: 'Thinking', currentValue: 'max', choices: [{ value: 'max', name: 'Max' }] },
+            },
+          },
+        },
+      },
+    })
+    const store = { ...mocks, probeModels } as unknown as AcpStore
+    const settings: AssistantSettings = {
+      sidebarPanelEnabled: true,
+      floatingOrbEnabled: false,
+      dispatch: {
+        roles: [{
+          id: 'r1',
+          name: '开发',
+          primary: { channel: 'acp', agentId: 'cb', model: 'm1', effort: 'max' },
+          backup: { channel: 'acp', agentId: 'cb', model: 'm2' },
+        }],
+      },
+    }
+    const { rerender } = render(
+      <AssistantDispatchSettings acp={store} ui={ui} settings={settings} saving={false} patch={patch} />,
+    )
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /开发/ })) })
+
+    // Primary model was observed with levels: its level is a plain select.
+    const primaryEffort = screen.getByRole('combobox', { name: '主力 · r1 思考等级' }) as HTMLSelectElement
+    expect(primaryEffort.value).toBe('max')
+    expect(Array.from(primaryEffort.options).map(option => option.value)).toEqual(['', 'max'])
+    const primaryField = primaryEffort.closest('.dwa-field') as HTMLElement
+    expect(within(primaryField).queryByRole('button', { name: '获取等级' })).toBeNull()
+
+    // Backup model never observed thought levels: still a select (not a free-text
+    // box) with the default option, plus a local fetch gesture for THAT model.
+    expect(screen.queryByRole('textbox', { name: '替补 · r1 思考等级' })).toBeNull()
+    const backupEffort = screen.getByRole('combobox', { name: '替补 · r1 思考等级' }) as HTMLSelectElement
+    expect(Array.from(backupEffort.options).map(option => option.value)).toEqual([''])
+    const backupField = backupEffort.closest('.dwa-field') as HTMLElement
+    expect(within(backupField).getByText('尚未获取该模型的思考等级。')).toBeTruthy()
+    const fetchButton = within(backupField).getByRole('button', { name: '获取等级' })
+    await act(async () => { fireEvent.click(fetchButton) })
+    expect(probeModels).toHaveBeenCalledWith('cb', 'm2')
+
+    // Once the probe records m2's levels, the select populates and writes a pick
+    // through the same whole-role patch path.
+    rerender(
+      <AssistantDispatchSettings
+        acp={store}
+        ui={{
+          ...ui,
+          modelCatalogs: {
+            cb: {
+              agentId: 'cb',
+              updatedAt: 2,
+              catalog: {
+                ...ui.modelCatalogs.cb.catalog,
+                thoughtByModel: {
+                  m1: { configId: 'thought_level', name: 'Thinking', currentValue: 'max', choices: [{ value: 'max', name: 'Max' }] },
+                  m2: { configId: 'thought_level', name: 'Thinking', currentValue: 'high', choices: [{ value: 'high', name: 'High' }, { value: 'max', name: 'Max' }] },
+                },
+              },
+            },
+          },
+        }}
+        settings={settings}
+        saving={false}
+        patch={patch}
+      />,
+    )
+    const loadedEffort = screen.getByRole('combobox', { name: '替补 · r1 思考等级' }) as HTMLSelectElement
+    expect(Array.from(loadedEffort.options).map(option => option.value)).toEqual(['', 'high', 'max'])
+    expect(within(loadedEffort.closest('.dwa-field') as HTMLElement).queryByRole('button', { name: '获取等级' })).toBeNull()
+    await act(async () => { fireEvent.change(loadedEffort, { target: { value: 'max' } }) })
+    expect(patch).toHaveBeenLastCalledWith({
+      dispatch: {
+        roles: [{
+          id: 'r1',
+          name: '开发',
+          primary: { channel: 'acp', agentId: 'cb', model: 'm1', effort: 'max' },
+          backup: { channel: 'acp', agentId: 'cb', model: 'm2', effort: 'max' },
+        }],
+      },
+    })
+  })
+
+  it('keeps effort a select with a detect hint when the catalog is unread, and flags an observed-empty axis', async () => {
+    const patch = vi.fn(async (_next: AssistantSettingsPatch) => true)
+    const probeModels = vi.fn(async () => undefined)
+    const { ui, mocks } = makeFakeStore({
+      agents: [
+        { id: 'cb', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'], allowedCwdRoots: [], state: 'ready', liveSessions: [] },
+      ],
+    })
+    const store = { ...mocks, probeModels } as unknown as AcpStore
+    const settings: AssistantSettings = {
+      sidebarPanelEnabled: true,
+      floatingOrbEnabled: false,
+      dispatch: {
+        roles: [{
+          id: 'r1',
+          name: '开发',
+          primary: { channel: 'acp', agentId: 'cb', model: 'm1', effort: 'high' },
+        }],
+      },
+    }
+    const { rerender } = render(
+      <AssistantDispatchSettings acp={store} ui={ui} settings={settings} saving={false} patch={patch} />,
+    )
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /开发/ })) })
+    expect(screen.queryByRole('textbox', { name: '主力 · r1 思考等级' })).toBeNull()
+    const select = screen.getByRole('combobox', { name: '主力 · r1 思考等级' }) as HTMLSelectElement
+    // A kept value has no staleness evidence while the catalog is unread.
+    expect(Array.from(select.options).map(option => option.textContent)).toEqual(['跟随进程默认', 'high'])
+    const field = select.closest('.dwa-field') as HTMLElement
+    expect(within(field).getByText('尚未读取模型目录，先点上方「检测模型」获取可选等级。')).toBeTruthy()
+    expect(within(field).queryByRole('button', { name: '获取等级' })).toBeNull()
+    const modelField = screen.getByRole('textbox', { name: '主力 · r1 模型' }).closest('.dwa-field') as HTMLElement
+    await act(async () => { fireEvent.click(within(modelField).getByRole('button', { name: '检测模型' })) })
+    expect(probeModels).toHaveBeenCalledWith('cb')
+
+    // Read catalog, but the selected model was observed WITHOUT a thought axis:
+    // the kept effort is marked stale and no fetch gesture is offered.
+    rerender(
+      <AssistantDispatchSettings
+        acp={store}
+        ui={{
+          ...ui,
+          modelCatalogs: {
+            cb: {
+              agentId: 'cb',
+              updatedAt: 1,
+              catalog: {
+                model: { configId: 'model', name: 'Model', currentValue: 'm1', choices: [{ value: 'm1', name: 'M1' }] },
+                thoughtByModel: { m1: null },
+              },
+            },
+          },
+        }}
+        settings={settings}
+        saving={false}
+        patch={patch}
+      />,
+    )
+    const staleSelect = screen.getByRole('combobox', { name: '主力 · r1 思考等级' }) as HTMLSelectElement
+    expect(Array.from(staleSelect.options).map(option => option.textContent)).toEqual(['跟随进程默认', 'high（已失效）'])
+    const staleField = staleSelect.closest('.dwa-field') as HTMLElement
+    expect(within(staleField).getByText('等级已失效')).toBeTruthy()
+    expect(within(staleField).queryByRole('button', { name: '获取等级' })).toBeNull()
   })
 })

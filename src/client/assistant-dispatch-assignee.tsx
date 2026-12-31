@@ -143,12 +143,10 @@ function AcpAssigneeFields(props: {
 }) {
   const { acp, ui, labelPrefix, value, saving, onChange } = props
   const [modelDraft, setModelDraft] = useState(value.model ?? '')
-  const [effortDraft, setEffortDraft] = useState(value.effort ?? '')
   const [modeDraft, setModeDraft] = useState(value.mode ?? '')
   const [editingModel, setEditingModel] = useState(false)
 
   useEffect(() => { setModelDraft(value.model ?? '') }, [value.model])
-  useEffect(() => { setEffortDraft(value.effort ?? '') }, [value.effort])
   useEffect(() => { setModeDraft(value.mode ?? '') }, [value.mode])
 
   const agentExists = ui.agents.some(agent => agent.id === value.agentId)
@@ -164,6 +162,33 @@ function AcpAssigneeFields(props: {
   const staleModel = isStaleValue(value.model, modelChoices)
   const staleEffort = isStaleValue(value.effort, effortChoices)
   const staleMode = isStaleValue(value.mode, modeChoices)
+  const probeAvailable = agentExists && typeof acp.probeModels === 'function'
+  // The effort levels belong to the effective model (the picked one, or the
+  // catalog's current model when the slot follows the process default). A
+  // stale kept model cannot be probed: the agent would reject `unknown_model`.
+  const effortTarget = value.model !== undefined
+    ? (staleModel ? undefined : value.model)
+    : catalog?.model?.currentValue ?? undefined
+  const effortFetchable = probeAvailable && catalog !== undefined && effortChoices === undefined && effortTarget !== undefined
+
+  let effortHint: string | undefined
+  if (probeAvailable && effortChoices === undefined) {
+    if (probing) {
+      effortHint = catalog === undefined
+        ? acp.label('正在获取模型目录…', 'Fetching model catalog…')
+        : acp.label('正在获取思考等级…', 'Fetching thought levels…')
+    } else if (catalog === undefined) {
+      effortHint = acp.label('尚未读取模型目录，先点上方「检测模型」获取可选等级。', 'No catalog yet — click "Detect models" above to load thought levels.')
+    } else if (staleModel) {
+      effortHint = acp.label('所选模型已失效，请先重新选择模型。', 'The selected model is unavailable; pick another one first.')
+    } else if (effortTarget !== undefined) {
+      effortHint = acp.label('尚未获取该模型的思考等级。', 'Thought levels for this model have not been fetched yet.')
+    } else {
+      effortHint = acp.label('尚未获取可选思考等级，点上方「刷新目录」获取。', 'No thought levels loaded — click "Refresh catalog" above.')
+    }
+  } else if (effortChoices !== undefined && effortChoices.length === 0 && !staleEffort) {
+    effortHint = acp.label('该模型未提供可选思考等级。', 'This model offers no thought levels.')
+  }
 
   const modelOptions: SearchableSelectOption[] = [
     {
@@ -293,51 +318,48 @@ function AcpAssigneeFields(props: {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
-        <label className="dwa-field">
-          <span className="dwa-field-label">{acp.label('思考等级', 'Effort')}</span>
-          {(effortChoices ?? []).length > 0 ? (
-            <select
-              className="dwa-select"
-              aria-label={acp.label(`${labelPrefix} 思考等级`, `${labelPrefix} effort`)}
-              disabled={saving}
-              value={value.effort ?? ''}
-              onChange={event => commitAxis('effort', event.target.value)}
-            >
-              <option value="">{acp.label('跟随进程默认', 'Follow process default')}</option>
-              {value.effort !== undefined && !(effortChoices ?? []).some(choice => choice.value === value.effort) && (
-                <option value={value.effort}>
-                  {staleEffort
-                    ? acp.label(`${value.effort}（已失效）`, `${value.effort} (stale)`)
-                    : value.effort}
-                </option>
-              )}
-              {(effortChoices ?? []).map(choice => (
-                <option key={choice.value} value={choice.value}>{choiceLabel(choice)}</option>
-              ))}
-            </select>
-          ) : (
-            <input
-              className="dwa-input"
-              aria-label={acp.label(`${labelPrefix} 思考等级`, `${labelPrefix} effort`)}
-              disabled={saving}
-              placeholder={acp.label('跟随进程默认', 'Follow process default')}
-              value={effortDraft}
-              onChange={event => setEffortDraft(event.target.value)}
-              onBlur={() => commitAxis('effort', effortDraft)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  commitAxis('effort', effortDraft)
-                }
-              }}
-            />
-          )}
+        <div className="dwa-field">
+          <div className="dwa-field-head">
+            <span className="dwa-field-label">{acp.label('思考等级', 'Effort')}</span>
+            {effortFetchable && effortTarget !== undefined && (
+              <span className="dwa-field-tools">
+                <button
+                  type="button"
+                  className="dwa-btn dwa-btn-secondary"
+                  disabled={probing || saving}
+                  onClick={() => { void acp.probeModels(value.agentId, effortTarget) }}
+                >
+                  {probing ? acp.label('获取中…', 'Fetching…') : acp.label('获取等级', 'Get levels')}
+                </button>
+              </span>
+            )}
+          </div>
+          <select
+            className="dwa-select"
+            aria-label={acp.label(`${labelPrefix} 思考等级`, `${labelPrefix} effort`)}
+            disabled={saving}
+            value={value.effort ?? ''}
+            onChange={event => commitAxis('effort', event.target.value)}
+          >
+            <option value="">{acp.label('跟随进程默认', 'Follow process default')}</option>
+            {value.effort !== undefined && !(effortChoices ?? []).some(choice => choice.value === value.effort) && (
+              <option value={value.effort}>
+                {staleEffort
+                  ? acp.label(`${value.effort}（已失效）`, `${value.effort} (stale)`)
+                  : value.effort}
+              </option>
+            )}
+            {(effortChoices ?? []).map(choice => (
+              <option key={choice.value} value={choice.value}>{choiceLabel(choice)}</option>
+            ))}
+          </select>
+          {effortHint !== undefined && <span className="dwa-hint">{effortHint}</span>}
           {staleEffort && (
             <span className="dwa-preference-copy" style={{ color: WARN_FG }}>
               {acp.label('等级已失效', 'Effort unavailable')}
             </span>
           )}
-        </label>
+        </div>
 
         <label className="dwa-field">
           <span className="dwa-field-label">{acp.label('模式', 'Mode')}</span>
