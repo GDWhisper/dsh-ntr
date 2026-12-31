@@ -132,7 +132,7 @@ describe('AssistantDispatchSettings', () => {
       />,
     )
     expect(loadCachedModels).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('全局默认智能体 codex 已在独立清单中关闭，未指定 agentId 时派活会失败。')).toBeTruthy()
+    expect(screen.getByText('全局默认智能体 codex 已在独立清单中关闭，未指定 agentId 时派发会失败。')).toBeTruthy()
 
     rerender(
       <AssistantDispatchSettings
@@ -145,7 +145,7 @@ describe('AssistantDispatchSettings', () => {
     )
 
     // Toggle Codex back on -> removes enabled:false so entry cleans to null.
-    const codexSwitch = screen.getByRole('checkbox', { name: '允许助理派活给 Codex' })
+    const codexSwitch = screen.getByRole('checkbox', { name: '允许助理派发给 Codex' })
     await act(async () => {
       fireEvent.click(codexSwitch)
     })
@@ -153,7 +153,7 @@ describe('AssistantDispatchSettings', () => {
 
     // Change default dispatch agent.
     await act(async () => {
-      fireEvent.change(screen.getByRole('combobox', { name: '默认派活智能体' }), { target: { value: '' } })
+      fireEvent.change(screen.getByRole('combobox', { name: '默认派发智能体' }), { target: { value: '' } })
     })
     expect(patch).toHaveBeenCalledWith({ dispatch: { defaultAgent: null } })
 
@@ -162,7 +162,7 @@ describe('AssistantDispatchSettings', () => {
       fireEvent.click(screen.getByRole('button', { name: /CodeBuddy/ }))
     })
     expect(screen.getByText('当前默认模型已不在目录中。')).toBeTruthy()
-    const descInput = screen.getByRole('textbox', { name: '派活描述 · CodeBuddy' })
+    const descInput = screen.getByRole('textbox', { name: '派发描述 · CodeBuddy' })
     await act(async () => {
       fireEvent.change(descInput, { target: { value: 'Deep refactoring' } })
       fireEvent.blur(descInput)

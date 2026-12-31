@@ -971,6 +971,66 @@ const ASSISTANT_CSS = `
   outline-offset: 1px;
 }
 
+.ntr-asst-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin-top: 18px;
+}
+
+.ntr-asst-group-head {
+  margin: 0 0 8px 2px;
+}
+
+.ntr-asst-group-head > .dwa-group-label {
+  margin: 0;
+  font-size: var(--ntr-font-xs, 12px);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-secondary, #4b5563);
+}
+
+.ntr-asst-group-copy {
+  margin: 2px 0 0;
+  font-size: var(--ntr-font-xs, 12px);
+  line-height: 1.45;
+  color: var(--dsw-alias-label-tertiary, #737882);
+}
+
+.ntr-asst-settings-details {
+  border-top: var(--ntr-line-quiet, 1px solid var(--dsw-alias-border-l3, #eef0f3));
+}
+
+.ntr-asst-settings-details > summary {
+  cursor: pointer;
+  list-style-position: inside;
+  padding: 12px 16px;
+  font-size: var(--ntr-font-xs, 12px);
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary, #5f6570);
+  user-select: none;
+}
+
+.ntr-asst-settings-details > summary:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #3f66e6));
+  outline-offset: -2px;
+}
+
+.ntr-asst-settings-details:not([open]) > summary:focus-visible {
+  border-radius: 0 0 var(--ntr-radius, 10px) var(--ntr-radius, 10px);
+}
+
+@media (hover: hover) {
+  .ntr-asst-settings-details > summary:hover {
+    background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.03));
+    color: var(--dsw-alias-label-primary, #1f2329);
+  }
+}
+
+.ntr-asst-settings-details[open] > summary {
+  border-bottom: var(--ntr-line-quiet, 1px solid var(--dsw-alias-border-l3, #eef0f3));
+}
+
 `
 
 let mountedNode: HTMLStyleElement | null = null

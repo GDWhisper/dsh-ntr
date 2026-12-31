@@ -96,16 +96,16 @@ describe('Assistant settings shared selector reuse', () => {
     expect(within(effortSelect).getByRole('option', { name: '高' })).toBeTruthy()
 
     // Built-in dispatch preset uses localized display name instead of raw "standard".
-    const presetSelect = screen.getByRole('combobox', { name: '默认派活预设' }) as HTMLSelectElement
+    const presetSelect = screen.getByRole('combobox', { name: '默认派发预设' }) as HTMLSelectElement
     expect(within(presetSelect).getByRole('option', { name: '标准模式' })).toBeTruthy()
 
     // Both dispatch channels are configured at once: no global channel picker, both config blocks visible.
-    expect(screen.queryByRole('group', { name: '默认派活通道' })).toBeNull()
+    expect(screen.queryByRole('group', { name: '默认派发通道' })).toBeNull()
     expect(screen.getByText('ACP 智能体与 DSH 原生会话同时可用；助理按任务选择通道，未指定时默认 ACP')).toBeTruthy()
-    expect(screen.getByText('DSH 原生会话派活默认值')).toBeTruthy()
-    expect(screen.getByText('默认派活原生模型')).toBeTruthy()
-    expect(screen.getByRole('combobox', { name: '默认派活推理等级' })).toBeTruthy()
-    expect(screen.getByText('派活目标清单（ACP）')).toBeTruthy()
+    expect(screen.getByText('DSH 原生派发默认值')).toBeTruthy()
+    expect(screen.getByText('默认派发原生模型')).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: '默认派发推理等级' })).toBeTruthy()
+    expect(screen.getByText('派发目标清单（ACP）')).toBeTruthy()
   })
 
   it('reuses SearchableSelect and reasoningForModel fallback in memory extraction ACP settings', async () => {

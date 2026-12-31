@@ -125,19 +125,17 @@ export function AssistantDispatchSettings({
   const enabledCustomAgents = agents.filter(agent => isDelegateAgentEnabled(customDefaults, agent.id))
 
   return (
-    <div ref={rootRef} style={{ marginTop: 20 }}>
-      <div className="dwa-section-heading" style={{ marginBottom: 8 }}>
-        <div>
-          <h4 className="dwa-section-title" style={{ fontSize: 14 }}>
-            {acp.label('派活目标清单（ACP）', 'ACP dispatch roster')}
-          </h4>
-          <p className="dwa-section-copy">
-            {acp.label(
-              '决定助理能看见并派发给哪些 ACP 智能体；清单外或已关闭的智能体会被拦截',
-              'Controls which ACP agents the assistant sees and can dispatch to; unlisted or disabled agents are rejected',
-            )}
-          </p>
-        </div>
+    <div ref={rootRef}>
+      <div className="ntr-asst-group-head">
+        <h4 className="dwa-group-label">
+          {acp.label('派发目标清单（ACP）', 'ACP dispatch roster')}
+        </h4>
+        <p className="ntr-asst-group-copy">
+          {acp.label(
+            '决定助理能看见并派发给哪些 ACP 智能体；清单外或已关闭的智能体会被拦截',
+            'Controls which ACP agents the assistant sees and can dispatch to; unlisted or disabled agents are rejected',
+          )}
+        </p>
       </div>
 
       <div className="dwa-preferences">
@@ -146,11 +144,11 @@ export function AssistantDispatchSettings({
             <div className="dwa-preference-label">{acp.label('清单来源', 'Roster source')}</div>
             <div className="dwa-preference-copy">
               {mode === 'custom'
-                ? acp.label('使用助理自己的独立派活清单（不影响子智能体委派）', 'Uses an assistant-only list without affecting delegation')
+                ? acp.label('使用助理独立的派发清单（不影响子智能体委派）', 'Uses an assistant-only list without affecting delegation')
                 : acp.label('跟随「子智能体委派配置」实时同步', 'Mirrors the Subagent Delegation roster in real time')}
             </div>
           </div>
-          <div className="dwa-seg" role="group" aria-label={acp.label('派活清单来源', 'Dispatch roster source')}>
+          <div className="dwa-seg" role="group" aria-label={acp.label('派发清单来源', 'Dispatch roster source')}>
             <button
               type="button"
               className={mode === 'follow-delegate' ? 'is-on' : ''}
@@ -225,17 +223,17 @@ export function AssistantDispatchSettings({
           <>
             <div className="dwa-preference-row">
               <div>
-                <div className="dwa-preference-label">{acp.label('默认派活智能体', 'Default dispatch agent')}</div>
+                <div className="dwa-preference-label">{acp.label('默认派发智能体', 'Default dispatch agent')}</div>
                 <div className="dwa-preference-copy">
                   {acp.label(
-                    '助理未点名 agentId 时优先派给它；留空则跟随全局默认智能体',
+                    '助理未点名 agentId 时优先派发给它；留空则跟随全局默认智能体',
                     'Used when the assistant omits agentId; blank falls back to the global default',
                   )}
                 </div>
               </div>
               <select
                 className="dwa-select"
-                aria-label={acp.label('默认派活智能体', 'Default dispatch agent')}
+                aria-label={acp.label('默认派发智能体', 'Default dispatch agent')}
                 disabled={saving}
                 value={customDefaultId}
                 onChange={event => {
@@ -269,14 +267,16 @@ export function AssistantDispatchSettings({
               </select>
             </div>
             {(customDefaultMissing || customDefaultDisabled || globalDefaultMissing || globalDefaultDisabled) && (
-              <div className="dwa-preference-copy" style={{ color: WARN_FG, padding: '0 2px 6px' }}>
-                {customDefaultMissing
-                  ? acp.label('所选默认智能体已不在名册中，请重新选择或清空。', 'Selected default agent is no longer configured; choose another or clear it.')
-                  : customDefaultDisabled
-                    ? acp.label('所选默认智能体已在独立清单中关闭，派活时不会自动选中它。', 'Selected default agent is disabled in the custom list and will not be picked.')
-                    : globalDefaultMissing
-                      ? acp.label(`全局默认智能体 ${globalDefaultId} 已不在名册中，未指定 agentId 时派活会失败。`, `Global default agent ${globalDefaultId} is no longer configured; dispatch without agentId will fail.`)
-                      : acp.label(`全局默认智能体 ${globalDefaultId} 已在独立清单中关闭，未指定 agentId 时派活会失败。`, `Global default agent ${globalDefaultId} is disabled in the custom list; dispatch without agentId will fail.`)}
+              <div className="dwa-preference-note">
+                <div className="dwa-preference-copy" style={{ color: WARN_FG, marginTop: 0 }}>
+                  {customDefaultMissing
+                    ? acp.label('所选默认智能体已不在名册中，请重新选择或清空。', 'Selected default agent is no longer configured; choose another or clear it.')
+                    : customDefaultDisabled
+                      ? acp.label('所选默认智能体已在独立清单中关闭，派发时不会自动选中它。', 'Selected default agent is disabled in the custom list and will not be picked.')
+                      : globalDefaultMissing
+                        ? acp.label(`全局默认智能体 ${globalDefaultId} 已不在名册中，未指定 agentId 时派发会失败。`, `Global default agent ${globalDefaultId} is no longer configured; dispatch without agentId will fail.`)
+                        : acp.label(`全局默认智能体 ${globalDefaultId} 已在独立清单中关闭，未指定 agentId 时派发会失败。`, `Global default agent ${globalDefaultId} is disabled in the custom list; dispatch without agentId will fail.`)}
+                </div>
               </div>
             )}
 
@@ -313,11 +313,13 @@ export function AssistantDispatchSettings({
                 )
               })
             )}
-            <div className="dwa-preference-copy" style={{ paddingTop: 4 }}>
-              {acp.label(
-                '注：新开对话与原生长连接会话立刻生效；长驻 ACP 助理会话可通过查询工具读取最新清单。',
-                'Changes apply immediately to new turns and native sessions; long-lived ACP assistant sessions can query the latest list on demand.',
-              )}
+            <div className="dwa-preference-note">
+              <div className="dwa-preference-copy" style={{ marginTop: 0 }}>
+                {acp.label(
+                  '注：新开对话与原生长连接会话立刻生效；长驻 ACP 助理会话可通过查询工具读取最新清单。',
+                  'Changes apply immediately to new turns and native sessions; long-lived ACP assistant sessions can query the latest list on demand.',
+                )}
+              </div>
             </div>
           </>
         )}
@@ -448,7 +450,7 @@ function AssistantDispatchAgentRow(props: {
         <PillSwitch
           checked={enabled}
           disabled={saving}
-          label={acp.label(`允许助理派活给 ${agent.title}`, `Allow assistant dispatch to ${agent.title}`)}
+          label={acp.label(`允许助理派发给 ${agent.title}`, `Allow assistant dispatch to ${agent.title}`)}
           onChange={onToggleEnabled}
         />
       </div>
@@ -476,10 +478,10 @@ function AssistantDispatchAgentRow(props: {
             <span className="dwa-field-label">{acp.label('描述（写给助理看）', 'Description (shown to assistant)')}</span>
             <input
               className="dwa-input"
-              aria-label={acp.label(`派活描述 · ${agent.title}`, `Dispatch description · ${agent.title}`)}
+              aria-label={acp.label(`派发描述 · ${agent.title}`, `Dispatch description · ${agent.title}`)}
               maxLength={DELEGATE_DESCRIPTION_MAX}
               disabled={saving}
-              placeholder={acp.label('这个智能体擅长什么，什么时候该派给它', 'What this agent is good at and when to dispatch to it')}
+              placeholder={acp.label('该智能体擅长什么，以及适合派发哪些任务', 'What this agent is good at and when to dispatch to it')}
               value={descDraft}
               onChange={event => setDescDraft(event.target.value)}
               onBlur={() => {

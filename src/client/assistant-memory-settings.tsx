@@ -338,19 +338,17 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
   }
 
   return (
-    <div style={{ marginTop: 20 }}>
-      <div className="dwa-section-heading" style={{ marginBottom: 8 }}>
-        <div>
-          <h4 className="dwa-section-title" style={{ fontSize: 14 }}>
-            {acp.label('长期记忆', 'Long-term memory')}
-          </h4>
-          <p className="dwa-section-copy">
-            {acp.label(
-              '两层本地 Markdown（全局 user_profile.md + 按工作区隔离的 project_memory.md），仅 NTR 助理自身读写与注入；敏感凭据会自动拦截。',
-              'Two-layer local Markdown (global user_profile.md + per-workspace project_memory.md), scoped to NTR Assistant only; suspected credentials are blocked.',
-            )}
-          </p>
-        </div>
+    <div>
+      <div className="ntr-asst-group-head">
+        <h4 className="dwa-group-label">
+          {acp.label('长期记忆', 'Long-term memory')}
+        </h4>
+        <p className="ntr-asst-group-copy">
+          {acp.label(
+            '两层本地 Markdown（全局 user_profile.md + 按工作区隔离的 project_memory.md），仅 NTR 助理自身读写与注入；敏感凭据会自动拦截',
+            'Two-layer local Markdown (global user_profile.md + per-workspace project_memory.md), scoped to NTR Assistant only; suspected credentials are blocked',
+          )}
+        </p>
       </div>
 
       <div className="dwa-preferences">
@@ -528,7 +526,7 @@ export function AssistantMemorySettings({ acp, ui, settings, workspaces, saving,
                   <div>
                     <div className="dwa-preference-label">{acp.label('提炼 ACP 智能体', 'Extraction ACP agent')}</div>
                     <div className="dwa-preference-copy">
-                      {acp.label('在独立临时隐藏会话中运行（不注入派活 MCP）', 'Runs in an isolated temporary hidden session without assistant MCP tools')}
+                      {acp.label('在独立临时隐藏会话中运行（不注入助理 MCP）', 'Runs in an isolated temporary hidden session without assistant MCP tools')}
                     </div>
                   </div>
                   <select

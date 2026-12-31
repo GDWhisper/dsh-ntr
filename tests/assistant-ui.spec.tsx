@@ -156,7 +156,7 @@ describe('Personal assistant UI', () => {
     render(<AssistantSettingsTab acp={acp} ui={ui} />)
 
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('默认派活工作区'), { target: { value: 'ws-1' } })
+      fireEvent.change(screen.getByLabelText('默认派发工作区'), { target: { value: 'ws-1' } })
     })
     expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ defaultDispatchWorkspaceId: 'ws-1' })
 

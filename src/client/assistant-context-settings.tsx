@@ -103,19 +103,17 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
   }
 
   return (
-    <div style={{ marginTop: 20 }}>
-      <div className="dwa-section-heading" style={{ marginBottom: 8 }}>
-        <div>
-          <h4 className="dwa-section-title" style={{ fontSize: 14 }}>
-            {acp.label('上下文与成本控制', 'Context & cost control')}
-          </h4>
-          <p className="dwa-section-copy">
-            {acp.label(
-              '按「模型可用窗口比例」与「单会话成本软上限」双水位压缩，并在缓存过期前打备用影子摘要。',
-              'Compacts using min(model window ratio, soft token cap) and prepares warm-cache shadow summaries before expiry.',
-            )}
-          </p>
-        </div>
+    <div>
+      <div className="ntr-asst-group-head">
+        <h4 className="dwa-group-label">
+          {acp.label('上下文与成本控制', 'Context & cost control')}
+        </h4>
+        <p className="ntr-asst-group-copy">
+          {acp.label(
+            '按「模型可用窗口比例」与「单会话成本软上限」双水位压缩，并在缓存过期前准备备用影子摘要',
+            'Compacts using min(model window ratio, soft token cap) and prepares warm-cache shadow summaries before expiry',
+          )}
+        </p>
       </div>
 
       <div className="dwa-preferences">
@@ -199,17 +197,11 @@ export function AssistantContextSettings({ acp, settings, saving, patch }: Assis
           </div>
         </div>
 
-        <details style={{ marginTop: 4 }}>
-          <summary style={{ cursor: 'pointer', fontSize: 12, opacity: 0.8, padding: '6px 0' }}>
+        <details className="ntr-asst-settings-details">
+          <summary>
             {acp.label('高级成本与缓存选项', 'Advanced cost & cache options')}
           </summary>
-          <div
-            style={{
-              marginTop: 4,
-              paddingLeft: 12,
-              borderLeft: '2px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22))',
-            }}
-          >
+          <div>
 
           <div className="dwa-preference-row">
             <div>
