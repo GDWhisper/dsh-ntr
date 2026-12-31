@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_ASSISTANT_SETTINGS, type AssistantSettings } from '../src/protocol/assistant.ts'
 import { AssistantBindingStore } from '../src/bridge/assistant-store.ts'
+import { AssistantAcpHistoryStore } from '../src/bridge/assistant-acp-history-store.ts'
+import { formatAssistantAcpInstructionsEnvelope } from '../src/bridge/assistant-tools.ts'
 import { AssistantService, type AssistantAcpPort } from '../src/bridge/assistant-service.ts'
 
 function createFakePort(overrides: Partial<AssistantAcpPort> = {}) {
@@ -66,9 +68,12 @@ describe('AssistantService', () => {
 
   it('starts one hidden session, hides it from SSE, resumes after restart, and rotates on route change', async () => {
     const { port, calls } = createFakePort()
+    const historyStore = new AssistantAcpHistoryStore(join(dir, 'assistant-acp-history.json'))
+    const envelope = formatAssistantAcpInstructionsEnvelope()
     const svc = new AssistantService({
       port,
       bindingStore: store,
+      acpHistoryStore: historyStore,
       getSettings: () => settings,
       workspaceDir: () => wsDir,
       now: () => 1000,
@@ -78,14 +83,15 @@ describe('AssistantService', () => {
     const r1 = await svc.sendPrompt('hello')
     expect(r1).toEqual({ ok: true, sessionId: 'host-1', turnId: 'turn-1' })
     expect(svc.hidesSession('host-1')).toBe(true)
-    expect(calls).toEqual(['start:a1:true', 'prompt:host-1:hello'])
+    expect(calls).toEqual(['start:a1:true', `prompt:host-1:${envelope}\n\nhello`])
     // Release the turn latch just like the bridge emits turn/end.
     svc.noteTurnEnd('host-1', 'turn-1')
 
-    // Simulate host restart: new service instance loads persisted binding and calls ensureLive.
+    // Simulate host restart: new service instance loads persisted binding and history store and calls ensureLive without re-injecting instructions.
     const restarted = new AssistantService({
       port,
       bindingStore: store,
+      acpHistoryStore: historyStore,
       getSettings: () => settings,
       workspaceDir: () => wsDir,
       now: () => 2000,
@@ -97,7 +103,7 @@ describe('AssistantService', () => {
     expect(calls.slice(2)).toEqual(['resume:host-1', 'prompt:host-1:again'])
     restarted.noteTurnEnd('host-1', 'turn-1')
 
-    // Changing override agent/model/effort rotates the hidden session cleanly.
+    // Changing override agent/model/effort rotates the hidden session cleanly and re-injects instructions for the new session.
     settings = { ...settings, overrideAgentId: 'a2', overrideModel: 'm2', overrideEffort: 'high' }
     const r3 = await restarted.sendPrompt('switch')
     expect(r3).toEqual({ ok: true, sessionId: 'host-2', turnId: 'turn-1' })
@@ -108,8 +114,140 @@ describe('AssistantService', () => {
       'start:a2:true',
       'cfg:host-2:model=m2',
       'cfg:host-2:thought=high',
-      'prompt:host-2:switch',
+      `prompt:host-2:${envelope}\n\nswitch`,
     ])
+  })
+
+  it('keeps instructions pending on prompt failure and clears injectedInstructionsSessionId on reset/close', async () => {
+    const historyStore = new AssistantAcpHistoryStore(join(dir, 'assistant-acp-history.json'))
+    const envelope = formatAssistantAcpInstructionsEnvelope()
+    let failOnce = true
+    const prompt = vi.fn(async (sessionId: string, text: string) => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('transient boom')
+      }
+      void sessionId
+      void text
+      return { turnId: 't-ok' }
+    })
+    const { port } = createFakePort({ prompt })
+    const svc = new AssistantService({
+      port,
+      bindingStore: store,
+      acpHistoryStore: historyStore,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      now: () => 1000,
+    })
+
+    expect(await svc.sendPrompt('first')).toMatchObject({ ok: false })
+    expect(historyStore.load().injectedInstructionsSessionId).toBeUndefined()
+
+    expect(await svc.sendPrompt('retry')).toMatchObject({ ok: true })
+    expect(prompt.mock.calls[1]?.[1]).toBe(`${envelope}\n\nretry`)
+    expect(historyStore.load().injectedInstructionsSessionId).toBe('host-1')
+    svc.noteTurnEnd('host-1', 't-ok')
+
+    // Second turn in the same session omits the envelope.
+    expect(await svc.sendPrompt('second')).toMatchObject({ ok: true })
+    expect(prompt.mock.calls[2]?.[1]).toBe('second')
+    svc.noteTurnEnd('host-1', 't-ok')
+
+    // Closing clears injectedInstructionsSessionId even when memory was never injected.
+    svc.noteClosed('host-1')
+    expect(historyStore.load().injectedInstructionsSessionId).toBeUndefined()
+
+    // Reset also clears it cleanly for a fresh session.
+    expect(await svc.sendPrompt('after-close')).toMatchObject({ ok: true })
+    expect(prompt.mock.calls[3]?.[1]).toBe(`${envelope}\n\nafter-close`)
+    svc.noteTurnEnd('host-2', 't-ok')
+    expect(await svc.reset()).toMatchObject({ ok: true })
+    expect(historyStore.load().injectedInstructionsSessionId).toBeUndefined()
+  })
+
+  it('orders instructions before memory and text, prepends them on attachment-only first turns, and clears on invalidate/failed rotation/stale completion', async () => {
+    const historyStore = new AssistantAcpHistoryStore(join(dir, 'assistant-acp-history.json'))
+    const envelope = formatAssistantAcpInstructionsEnvelope()
+    const memBlock = '<assistant-memory>\nprefer terse answers\n</assistant-memory>'
+
+    // 1. Attachment-only first turn prepends `<assistant-instructions>` before attachment blocks.
+    const attPrompt = vi.fn(async () => ({ turnId: 't-att-1' }))
+    const { port: attPort } = createFakePort({ prompt: attPrompt })
+    const attSvc = new AssistantService({
+      port: attPort,
+      bindingStore: store,
+      acpHistoryStore: historyStore,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      getMemoryContext: () => ({ text: memBlock, hash: 'mem-1' }),
+      now: () => 1000,
+    })
+    const note = Buffer.from('hello file', 'utf-8')
+    expect(await attSvc.sendPrompt('', [
+      { kind: 'file', name: 'note.txt', mimeType: 'text/plain', data: note.toString('base64'), bytes: note.byteLength },
+    ])).toMatchObject({ ok: true })
+    const blocks = (attPrompt.mock.calls[0] as unknown as [string, Array<{ type: string; text?: string }>])[1]
+    expect(blocks[0]).toMatchObject({ type: 'text', text: `${envelope}\n\n${memBlock}` })
+    expect(blocks.some(b => b.type === 'resource')).toBe(true)
+    expect(historyStore.load().injectedInstructionsSessionId).toBe('host-1')
+    attSvc.noteTurnEnd('host-1', 't-att-1')
+
+    // 2. invalidateByAcpSessionId clears injectedInstructionsSessionId even when memory was never injected.
+    const noMemHistory = new AssistantAcpHistoryStore(join(dir, 'no-mem-history.json'))
+    const noMemStore = new AssistantBindingStore(join(dir, 'no-mem-bindings.json'))
+    let resolveStale!: (v: { turnId: string }) => void
+    let useDeferred = false
+    const nmPrompt = vi.fn(async () => (
+      useDeferred
+        ? await new Promise<{ turnId: string }>(resolve => { resolveStale = resolve })
+        : { turnId: 't-nm' }
+    ))
+    let failStart = false
+    const { port: nmPort } = createFakePort({
+      prompt: nmPrompt,
+      closeSession: vi.fn(async () => {
+        throw Object.assign(new Error('unknown_session: gone'), { code: 'unknown_session' })
+      }),
+      startSession: vi.fn(async (agentId: string, cwd: string) => {
+        if (failStart) throw new Error('spawn failed')
+        void agentId
+        return { sessionId: 'host-nm-1', cwd }
+      }),
+    })
+    const nmSvc = new AssistantService({
+      port: nmPort,
+      bindingStore: noMemStore,
+      acpHistoryStore: noMemHistory,
+      getSettings: () => settings,
+      workspaceDir: () => wsDir,
+      now: () => 2000,
+    })
+    expect(await nmSvc.sendPrompt('seed')).toMatchObject({ ok: true })
+    expect(noMemHistory.load().injectedInstructionsSessionId).toBe('host-nm-1')
+    nmSvc.noteTurnEnd('host-nm-1', 't-nm')
+
+    expect(nmSvc.invalidateByAcpSessionId('a1', 'acp-host-nm-1')).toBe(true)
+    expect(noMemHistory.load().injectedInstructionsSessionId).toBeUndefined()
+
+    // 3. Stale prompt resolving after lifecycle change does NOT commit injectedInstructionsSessionId.
+    useDeferred = true
+    const pending = nmSvc.sendPrompt('stale')
+    await vi.waitFor(() => { expect(nmPrompt).toHaveBeenCalledTimes(2) })
+    nmSvc.noteClosed('host-nm-1')
+    resolveStale({ turnId: 't-stale' })
+    expect(await pending).toMatchObject({ ok: false, error: 'cancelled' })
+    expect(noMemHistory.load().injectedInstructionsSessionId).toBeUndefined()
+
+    // 4. Rotation clears injectedInstructionsSessionId right after bindingStore.delete() even if new start fails.
+    useDeferred = false
+    expect(await nmSvc.sendPrompt('reseed')).toMatchObject({ ok: true })
+    expect(noMemHistory.load().injectedInstructionsSessionId).toBe('host-nm-1')
+    nmSvc.noteTurnEnd('host-nm-1', 't-nm')
+    failStart = true
+    settings = { ...settings, overrideAgentId: 'a2' }
+    expect(await nmSvc.sendPrompt('rotate-fail')).toMatchObject({ ok: false })
+    expect(noMemHistory.load().injectedInstructionsSessionId).toBeUndefined()
   })
 
   it('keeps turn latched after prompt returns until noteTurnEnd, ignores unknown_session on close, and clears dead binding on noteClosed', async () => {

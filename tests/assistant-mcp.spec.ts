@@ -3,9 +3,12 @@ import { bridgeKey, shouldIsolateScope } from '../src/bridge/identity.ts'
 import {
   DSH_ASSISTANT_MCP_NAME,
   prepareRootInteropMcp,
+  resolveAssistantSessionMcp,
   sessionMcpServers,
   setAssistantMcpSeam,
 } from '../src/bridge/mcp.ts'
+import { AgentBridge } from '../src/bridge/agent-bridge.ts'
+import { ASSISTANT_ACP_INSTRUCTIONS, ASSISTANT_INSTRUCTIONS } from '../src/bridge/assistant-tools.ts'
 import { createAssistantMcpRuntime } from '../src/bridge/assistant-mcp.ts'
 import type { AssistantSnapshot } from '../src/protocol/assistant.ts'
 
@@ -76,6 +79,49 @@ describe('assistant scope isolation & loopback MCP', () => {
       transport: 'stdio',
       env: expect.objectContaining({ DSH_NTR_INTEROP_URL: 'http://127.0.0.1:9999/mcp', DSH_NTR_INTEROP_TOKEN: 'tok-123' }),
     })
+
+    // Assistant-scope resolver drops private/shared/host/skills and keeps ONLY dsh-assistant (or [] for Doubao/missing interop).
+    const defWithPrivate = {
+      id: 'pi',
+      command: 'pi-acp',
+      skillsMcpEnabled: true,
+      sharedMcpEnabled: true,
+      mcpServers: [{ name: 'priv', transport: 'http' as const, url: 'https://example.com/mcp' }],
+    }
+    expect(resolveAssistantSessionMcp(defWithPrivate, httpPrepared.target)).toEqual([
+      {
+        name: DSH_ASSISTANT_MCP_NAME,
+        transport: 'http',
+        url: 'http://127.0.0.1:9999/mcp',
+        headers: { Authorization: 'Bearer tok-123' },
+      },
+    ])
+    expect(resolveAssistantSessionMcp(defWithPrivate, stdioPrepared.target)).toEqual([
+      expect.objectContaining({
+        name: DSH_ASSISTANT_MCP_NAME,
+        transport: 'stdio',
+        env: expect.objectContaining({ DSH_NTR_INTEROP_URL: 'http://127.0.0.1:9999/mcp', DSH_NTR_INTEROP_TOKEN: 'tok-123' }),
+      }),
+    ])
+    expect(resolveAssistantSessionMcp(defWithPrivate, undefined)).toEqual([])
+    expect(resolveAssistantSessionMcp({ ...defWithPrivate, command: 'doubao' }, httpPrepared.target)).toEqual([])
+
+    // AgentBridge.mcpServersForSession routes { kind: 'assistant' } exclusively through resolveAssistantSessionMcp.
+    const liveCtx = {
+      skills: true,
+      shared: [{ name: 'shared-mcp', transport: 'http' as const, url: 'https://shared.example/mcp' }],
+      host: [{ name: 'host-mcp', transport: 'http' as const, url: 'https://host.example/mcp' }],
+    }
+    const callMcp = (scope: { kind: 'assistant' } | { kind: 'agent' }) => {
+      const bridgeLike = Object.assign(Object.create(AgentBridge.prototype), {
+        def: defWithPrivate,
+        scope,
+        skillsMcpEnabled: () => liveCtx,
+      }) as { mcpServersForSession: (interop?: typeof httpPrepared.target) => Array<{ name: string }> }
+      return bridgeLike.mcpServersForSession(httpPrepared.target).map(s => s.name)
+    }
+    expect(callMcp({ kind: 'assistant' })).toEqual([DSH_ASSISTANT_MCP_NAME])
+    expect(callMcp({ kind: 'agent' })).toEqual(['priv', 'shared-mcp', 'host-mcp', 'dsh-skills', DSH_ASSISTANT_MCP_NAME])
   })
 
   it('serves authenticated loopback JSON-RPC tools, disposes observations, and revokes old tokens', async () => {
@@ -175,7 +221,11 @@ describe('assistant scope isolation & loopback MCP', () => {
 
       const init = await call(tok1, 11, 'initialize', { protocolVersion: '2025-06-18' })
       expect(init.status).toBe(200)
-      expect((init.json.result as { instructions?: string } | undefined)?.instructions).toContain('assistant_send_to_session')
+      const instructions = (init.json.result as { instructions?: string } | undefined)?.instructions
+      expect(instructions).toBe(ASSISTANT_ACP_INSTRUCTIONS)
+      expect(instructions).toContain('assistant_send_to_session')
+      expect(instructions).not.toContain('You have no direct filesystem or shell access.')
+      expect(ASSISTANT_INSTRUCTIONS).toContain('You have no direct filesystem or shell access.')
 
       const listed = await call(tok1, 2, 'tools/list')
       expect(listed.status).toBe(200)

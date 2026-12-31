@@ -4,7 +4,7 @@
  *
  * The peer ACP agent owns model-facing context recovery via `session/load`;
  * this file keeps the visible chat bubbles across host restarts without ever
- * persisting raw attachment base64 or injected `<assistant-memory>` envelopes.
+ * persisting raw attachment base64 or injected `<assistant-instructions>` / `<assistant-memory>` envelopes.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -29,6 +29,8 @@ export interface StoredAssistantAcpHistory {
   injectedMemoryHash?: string
   /** ACP session id corresponding to `injectedMemoryHash` (invalidates on session reset/switch). */
   injectedSessionId?: string
+  /** ACP session id that has already received the `<assistant-instructions>` first-turn envelope. */
+  injectedInstructionsSessionId?: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -102,6 +104,7 @@ export class AssistantAcpHistoryStore {
       messages: trimAssistantUiMessagesToBudget(messages, ASSISTANT_MESSAGES_MAX),
       ...(typeof parsed.injectedMemoryHash === 'string' ? { injectedMemoryHash: parsed.injectedMemoryHash } : {}),
       ...(typeof parsed.injectedSessionId === 'string' ? { injectedSessionId: parsed.injectedSessionId } : {}),
+      ...(typeof parsed.injectedInstructionsSessionId === 'string' ? { injectedInstructionsSessionId: parsed.injectedInstructionsSessionId } : {}),
     }
   }
 
@@ -111,6 +114,7 @@ export class AssistantAcpHistoryStore {
       messages: trimAssistantUiMessagesToBudget(history.messages, ASSISTANT_MESSAGES_MAX),
       ...(history.injectedMemoryHash === undefined ? {} : { injectedMemoryHash: history.injectedMemoryHash }),
       ...(history.injectedSessionId === undefined ? {} : { injectedSessionId: history.injectedSessionId }),
+      ...(history.injectedInstructionsSessionId === undefined ? {} : { injectedInstructionsSessionId: history.injectedInstructionsSessionId }),
     })
   }
 

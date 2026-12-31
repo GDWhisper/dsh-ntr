@@ -62,7 +62,7 @@ import {
 import { raceSessionAdminTimeout, runDeleteAgentSession, runListAgentSessions } from './session-admin-ops.ts'
 import { ProbeConfigUpdateHub } from './probe-catalog-wait.ts'
 import { applyDerivedSessionUpdate, snapshot } from './shape.ts'
-import { mergeSessionMcpContext, prepareRootInteropMcp, resolveSessionMcp, toAcpMcpServers, type InteropMcpLiveTarget, type SessionMcpLiveContext } from './mcp.ts'
+import { mergeSessionMcpContext, prepareRootInteropMcp, resolveAssistantSessionMcp, resolveSessionMcp, toAcpMcpServers, type InteropMcpLiveTarget, type SessionMcpLiveContext } from './mcp.ts'
 import type { InteropMcpBridgeSeam } from './interop-mcp-tokens.ts'
 import { DEFAULT_TUNING } from './tuning.ts'
 import { IdleReleaseService } from './idle-release.ts'
@@ -924,9 +924,9 @@ export class AgentBridge {
     }
   }
 
-  /** Every session-creating request sends this ONE list, read at request time (AGENTS.md rule 32). */
+  /** Every session-creating request sends this ONE list, read at request time (AGENTS.md rule 32; assistant scope keeps only `dsh-assistant`). */
   private mcpServersForSession(interop?: InteropMcpLiveTarget): McpServer[] {
-    return toAcpMcpServers(resolveSessionMcp(this.def, mergeSessionMcpContext(this.skillsMcpEnabled?.(), interop)))
+    return toAcpMcpServers(this.scope.kind === 'assistant' ? resolveAssistantSessionMcp(this.def, interop) : resolveSessionMcp(this.def, mergeSessionMcpContext(this.skillsMcpEnabled?.(), interop)))
   }
 
   private registerLiveSession(session: LiveSession): void {

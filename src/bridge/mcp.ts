@@ -263,6 +263,20 @@ export function resolveSessionMcp(
 }
 
 /**
+ * Assistant-scope MCP resolver: isolates `{ kind: 'assistant' }` from regular
+ * agent-private, `sharedMcpServers`, host-synced, and `dsh-skills` servers so
+ * the assistant stays focused on `dsh-assistant`. Still honors Doubao's empty
+ * list guardrail.
+ */
+export function resolveAssistantSessionMcp(
+  def: Partial<Pick<AcpAgentDef, 'command'>>,
+  interop: InteropMcpLiveTarget | undefined,
+): AcpMcpServerDef[] {
+  if (isDoubaoCommand(def)) return []
+  return interop === undefined ? [] : [dshInteropMcpServer(interop)]
+}
+
+/**
  * The plugin's normalized MCP server shape → the ACP wire shape.
  *
  * THE WIRE SHAPE IS ASYMMETRIC, and getting it wrong is SILENT:

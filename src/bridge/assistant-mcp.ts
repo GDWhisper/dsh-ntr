@@ -9,7 +9,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
-  ASSISTANT_INSTRUCTIONS,
+  ASSISTANT_ACP_INSTRUCTIONS,
   ASSISTANT_TOOL_SCHEMAS,
   buildAssistantToolSchemas,
   executeAssistantTool,
@@ -86,7 +86,7 @@ export function createAssistantMcpRuntime(deps: AssistantMcpDeps): AssistantMcpR
 
   const handler: InteropMcpHttpHandler = {
     serverInfo: { name: DSH_ASSISTANT_MCP_NAME, version: PLUGIN_VERSION || '0.0.0' },
-    instructions: ASSISTANT_INSTRUCTIONS,
+    instructions: ASSISTANT_ACP_INSTRUCTIONS,
     authenticateToken,
     listTools: () => (
       deps.getDispatchRoster === undefined
