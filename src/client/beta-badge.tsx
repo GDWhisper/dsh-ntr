@@ -1,5 +1,5 @@
 /**
- * The shared BETA marker for advisor and subagent surfaces. The host Tooltip
+ * The shared BETA marker for advisor and assistant surfaces. The host Tooltip
  * pins the notice on hover, keyboard focus, or tap, so the explanation is
  * reachable without a mouse as well.
  */

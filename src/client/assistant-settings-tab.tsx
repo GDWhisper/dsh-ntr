@@ -7,6 +7,7 @@ import { AssistantDispatchSettings } from './assistant-dispatch-settings.tsx'
 import { AssistantLogo } from './assistant-logo.tsx'
 import { AssistantMemorySettings } from './assistant-memory-settings.tsx'
 import { AssistantNativeFallbackFields, AssistantNativeModelFields } from './assistant-native-fields.tsx'
+import { BetaBadge } from './beta-badge.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import { advisorAcpChoices } from './advisor-summary-view.ts'
 import { programKeyForAgent } from './agent-label-text.ts'
@@ -141,7 +142,10 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
     <section className="dwa-section" aria-label={acp.label('NTR 助理设置', 'NTR Assistant settings')}>
       <div className="dwa-section-heading">
         <div>
-          <h3 className="dwa-section-title">{acp.label(ASSISTANT_DEFAULT_NAME_ZH, ASSISTANT_DEFAULT_NAME_EN)}</h3>
+          <h3 className="dwa-section-title">
+            {acp.label(ASSISTANT_DEFAULT_NAME_ZH, ASSISTANT_DEFAULT_NAME_EN)}
+            <BetaBadge acp={acp} />
+          </h3>
           <p className="dwa-section-copy">
             {acp.label('按外观与入口、助理通道与模型、任务派发、上下文与成本控制及长期记忆分组管理配置', 'Configure appearance, channel & model, task dispatch, context limits, and long-term memory')}
           </p>

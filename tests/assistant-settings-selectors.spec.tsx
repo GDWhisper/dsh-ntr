@@ -27,6 +27,14 @@ function stubPopupGeometry(): void {
 }
 
 describe('Assistant settings shared selector reuse', () => {
+  it('marks the NTR assistant settings section with the shared BETA badge', () => {
+    const { acp, ui } = makeFakeStore({})
+    render(<AssistantSettingsTab acp={acp} ui={ui} />)
+    const heading = screen.getByRole('heading', { level: 3, name: /^NTR 助理/ })
+    expect(within(heading).getByText('BETA').className).toContain('ntr-beta-badge')
+    expect(within(heading).getByText('该功能处于测试阶段，无法保证稳定性')).toBeTruthy()
+  })
+
   it('distinguishes same-name ACP variants via SearchableSelect, uses currentModel effort fallback, and localizes presets', async () => {
     stubPopupGeometry()
     const { acp, ui, mocks } = makeFakeStore(
