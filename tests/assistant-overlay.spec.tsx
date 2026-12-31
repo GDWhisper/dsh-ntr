@@ -131,7 +131,7 @@ describe('AssistantOverlay', () => {
     await act(async () => {
       fireEvent.click(orb)
     })
-    fireEvent.click(screen.getByText('展开完整面板'))
+    fireEvent.click(screen.getAllByRole('button', { name: '展开完整面板' })[0]!)
     expect(onExpandPanel).toHaveBeenCalledTimes(1)
     expect(screen.queryByLabelText('NTR 助理快捷对话窗')).toBeNull()
   })

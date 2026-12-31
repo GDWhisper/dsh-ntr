@@ -12,7 +12,7 @@
  * `acp-tool-view.tsx`).
  */
 declare module '@deepseek-ai/dsh-client-ui-primitives' {
-  import type { ComponentType, ReactElement, ReactNode } from 'react'
+  import type { ComponentPropsWithoutRef, ComponentType, HTMLAttributes, KeyboardEventHandler, ReactElement, ReactNode, Ref } from 'react'
 
   export interface IconProps {
     size?: number
@@ -133,4 +133,112 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     onlyWhenClipped?: boolean
     children: ReactElement
   }>
+
+  export interface MarkdownCodeLabels {
+    copyLabel: string
+    copiedLabel: string
+    toolbarLabels?: CodeToolbarLabels | undefined
+  }
+
+  export interface MarkdownLabels {
+    code: MarkdownCodeLabels
+    footnotes: string
+  }
+
+  export interface MarkdownTextProps {
+    text: string
+    streaming?: boolean | undefined
+    labels: MarkdownLabels
+    variant?: 'body' | 'compact' | undefined
+    omitHtml?: boolean | undefined
+    textInteractionSource?: boolean | undefined
+  }
+
+  export interface CodeBlockProps {
+    code: string
+    lang?: string | undefined
+    diff?: boolean | undefined
+    streaming?: boolean | undefined
+    className?: string | undefined
+    contentRef?: Ref<HTMLDivElement> | undefined
+    lineNumbers?: boolean | undefined
+    showHeader?: boolean | undefined
+    copyLabel: string
+    copiedLabel: string
+    toolbarLabels?: CodeToolbarLabels | undefined
+    wrap?: boolean | undefined
+  }
+
+  export type UserMessageBubbleProps = ComponentPropsWithoutRef<'div'>
+
+  export interface ImageLightboxLabels {
+    dialog: string
+    close: string
+  }
+
+  export interface ImageLightboxProps {
+    src: string
+    alt: string
+    labels: ImageLightboxLabels
+    onClose: () => void
+    contextMenuProps?: Pick<HTMLAttributes<HTMLElement>, 'onContextMenu' | 'onKeyDown' | 'tabIndex'> | undefined
+  }
+
+  export type ModalProps = {
+    open: boolean
+    onClose: () => void
+    title: string
+    tone?: 'warning'
+    description?: string
+    children?: ReactNode
+    footer?: ReactNode
+    className?: string
+    contentClassName?: string
+    shortcutModal?: string
+    onKeyDownCapture?: KeyboardEventHandler<HTMLDivElement>
+    backdropBlur?: boolean
+  } & (
+    | { headless: true; closeLabel?: never }
+    | { headless?: false; closeLabel: string }
+  )
+
+  export interface JsonBlockProps {
+    label: string
+    payload: unknown
+    defaultOpen?: boolean | undefined
+    truncatedLabel: (total: number) => string
+  }
+
+  export type RelativeTimeUnit = 'now' | 'minutes' | 'hours' | 'days' | 'months' | 'years'
+  export interface RelativeTime {
+    unit: RelativeTimeUnit
+    n: number
+  }
+
+  export interface ClipboardCopyState {
+    readonly copied: boolean
+    readonly onCopy: () => void
+  }
+
+  export const IconRefreshOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconSettingsOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconCopyOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconCloseOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconPlusOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconSendOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconStopFillRegular: ComponentType<IconProps> | undefined
+  export const IconFullscreenOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconWarningOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconInfoOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconTerminalOutlineRegular: ComponentType<IconProps> | undefined
+  export const IconCodeOutlineRegular: ComponentType<IconProps> | undefined
+
+  export const MarkdownText: ComponentType<MarkdownTextProps> | undefined
+  export const CodeBlock: ComponentType<CodeBlockProps> | undefined
+  export const UserMessageBubble: ComponentType<UserMessageBubbleProps> | undefined
+  export const ImageLightbox: ComponentType<ImageLightboxProps> | undefined
+  export const Modal: ComponentType<ModalProps> | undefined
+  export const JsonBlock: ComponentType<JsonBlockProps> | undefined
+  export const relativeTime: ((at: number, now: number) => RelativeTime) | undefined
+  export const useClipboardCopy: ((text: string) => ClipboardCopyState) | undefined
 }

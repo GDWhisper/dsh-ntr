@@ -6,6 +6,7 @@
  * pointers, and reduced motion.
  */
 
+import { ensureAssistantMsgStyle } from './assistant-msg-style.ts'
 import { ensureAssistantOverlayStyle } from './assistant-overlay-style.ts'
 
 const STYLE_ATTR = 'data-dsh-ntr-style'
@@ -971,10 +972,12 @@ export function ensureAssistantStyle(): void {
   if (mountedNode !== null) {
     if (mountedNode.isConnected) {
       ensureAssistantOverlayStyle()
+      ensureAssistantMsgStyle()
       return
     }
     if (document.head.querySelector(`style[${STYLE_ATTR}="${STYLE_ID}"]`) !== null) {
       ensureAssistantOverlayStyle()
+      ensureAssistantMsgStyle()
       return
     }
   }
@@ -987,4 +990,5 @@ export function ensureAssistantStyle(): void {
   document.head.appendChild(style)
   mountedNode = style
   ensureAssistantOverlayStyle()
+  ensureAssistantMsgStyle()
 }

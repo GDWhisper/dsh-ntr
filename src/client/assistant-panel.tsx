@@ -22,6 +22,7 @@ import {
   type AssistantDrawerScope,
 } from './assistant-inbox.tsx'
 import { AssistantLogo, usePageHidden } from './assistant-logo.tsx'
+import { AssistantIcon, AssistantResetConfirmModal, AssistantTooltip } from './assistant-primitives.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore } from './store.ts'
 import {
@@ -55,27 +56,45 @@ export function AssistantNavIcon({ acp, size = 16 }: { acp?: AcpStore; size: num
 
 function ResetIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3.2 8a4.8 4.8 0 1 1 1.4 3.4" />
-      <path d="M3.2 4.5v3.5h3.5" />
-    </svg>
+    <AssistantIcon
+      name="IconRefreshOutlineRegular"
+      size={15}
+      fallback={(
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3.2 8a4.8 4.8 0 1 1 1.4 3.4" />
+          <path d="M3.2 4.5v3.5h3.5" />
+        </svg>
+      )}
+    />
   )
 }
 
 function SettingsIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
+    <AssistantIcon
+      name="IconSettingsOutlineRegular"
+      size={15}
+      fallback={(
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      )}
+    />
   )
 }
 
 function CloseIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-      <path d="M4 4l8 8M12 4l-8 8" />
-    </svg>
+    <AssistantIcon
+      name="IconCloseOutlineRegular"
+      size={14}
+      fallback={(
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      )}
+    />
   )
 }
 
@@ -164,6 +183,7 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   const messages = snapshot?.messages ?? []
   const drawerId = useId()
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
   const scope = useSyncExternalStore(subscribeAssistantDrawerScope, loadAssistantDrawerScope)
   const pillRef = useRef<HTMLButtonElement | null>(null)
   const closeBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -200,6 +220,10 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
 
   const streaming = messages.some(msg => msg.status === 'streaming')
   const busy = ui.assistantBusy === true || streaming
+
+  useEffect(() => {
+    if (resetConfirmOpen && messages.length === 0) setResetConfirmOpen(false)
+  }, [resetConfirmOpen, messages.length])
   const unavailable = binding?.state === 'unconfigured' || binding?.state === 'error'
   const bannerMessage = binding?.state === 'unconfigured'
     ? acp.label('尚未配置可用的 ACP 智能体，但仍可查看后台任务与待处理确认', 'No ACP agent is configured yet; background tasks and confirmations remain visible')
@@ -277,26 +301,28 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
               <span>{pillLabel}</span>
             </button>
 
-            <button
-              type="button"
-              className="ntr-asst-icon-btn"
-              disabled={busy || messages.length === 0}
-              title={acp.label('重置对话', 'Reset chat')}
-              aria-label={acp.label('重置对话', 'Reset chat')}
-              onClick={() => { void acp.assistant.reset() }}
-            >
-              <ResetIcon />
-            </button>
+            <AssistantTooltip label={acp.label('重置对话', 'Reset chat')} side="bottom" disabled={busy || messages.length === 0}>
+              <button
+                type="button"
+                className="ntr-asst-icon-btn"
+                disabled={busy || messages.length === 0}
+                aria-label={acp.label('重置对话', 'Reset chat')}
+                onClick={() => setResetConfirmOpen(true)}
+              >
+                <ResetIcon />
+              </button>
+            </AssistantTooltip>
 
-            <button
-              type="button"
-              className="ntr-asst-icon-btn"
-              title={acp.label('助理设置', 'Assistant settings')}
-              aria-label={acp.label('助理设置', 'Assistant settings')}
-              onClick={() => openAcpSettingsDialog('assistant')}
-            >
-              <SettingsIcon />
-            </button>
+            <AssistantTooltip label={acp.label('助理设置', 'Assistant settings')} side="bottom">
+              <button
+                type="button"
+                className="ntr-asst-icon-btn"
+                aria-label={acp.label('助理设置', 'Assistant settings')}
+                onClick={() => openAcpSettingsDialog('assistant')}
+              >
+                <SettingsIcon />
+              </button>
+            </AssistantTooltip>
           </div>
         </header>
 
@@ -368,6 +394,23 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
           </aside>
         </>
       )}
+      <AssistantResetConfirmModal
+        open={resetConfirmOpen}
+        title={acp.label('确认重置当前对话？', 'Reset current conversation?')}
+        description={acp.label(
+          '将清空当前助理对话记录，但已保存的长期记忆与后台任务记录会保留',
+          'This clears the current assistant conversation. Saved long-term memory and background task receipts remain.',
+        )}
+        confirmLabel={acp.label('确认重置', 'Reset chat')}
+        cancelLabel={acp.label('取消', 'Cancel')}
+        closeLabel={acp.label('关闭', 'Close')}
+        busy={busy}
+        onCancel={() => setResetConfirmOpen(false)}
+        onConfirm={() => {
+          setResetConfirmOpen(false)
+          void acp.assistant.reset()
+        }}
+      />
     </div>
   )
 }

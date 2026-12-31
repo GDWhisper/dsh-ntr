@@ -8,7 +8,7 @@
  * - Pending approvals appear inline as relayed confirmation cards unless
  *   suppressed while the slide-over activity drawer renders them.
  */
-import { useEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent } from 'react'
 import {
   extractClipboardFiles,
   formatAttachmentBytes,
@@ -18,6 +18,15 @@ import {
 } from './assistant-attachment-utils.ts'
 import { AssistantRelayAsks, AssistantTaskReceipts, summarizeAssistantActivity } from './assistant-inbox.tsx'
 import { AssistantLogo } from './assistant-logo.tsx'
+import {
+  AssistantIcon,
+  AssistantMarkdown,
+  AssistantTextShimmer,
+  AssistantTooltip,
+  AssistantUserBubble,
+  type AssistantMarkdownLabels,
+} from './assistant-primitives.tsx'
+import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore, UiState } from './store.ts'
 import { assistantLogoStyle, type AssistantAttachmentInput, type AssistantSnapshot } from '../protocol/assistant.ts'
 import type { AssistantColdWakeAction } from '../protocol/assistant-context.ts'
@@ -44,9 +53,15 @@ export interface AssistantChatProps {
 
 function PlusIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-      <path d="M8 3v10M3 8h10" />
-    </svg>
+    <AssistantIcon
+      name="IconPlusOutlineRegular"
+      size={16}
+      fallback={(
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+          <path d="M8 3v10M3 8h10" />
+        </svg>
+      )}
+    />
   )
 }
 
@@ -71,25 +86,43 @@ function FileIcon() {
 
 function CloseMiniIcon() {
   return (
-    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-      <path d="M4 4l8 8M12 4l-8 8" />
-    </svg>
+    <AssistantIcon
+      name="IconCloseOutlineRegular"
+      size={11}
+      fallback={(
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      )}
+    />
   )
 }
 
 function SendIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 12.5v-9M4.2 7.2 8 3.5l3.8 3.7" />
-    </svg>
+    <AssistantIcon
+      name="IconSendOutlineRegular"
+      size={14}
+      fallback={(
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M8 12.5v-9M4.2 7.2 8 3.5l3.8 3.7" />
+        </svg>
+      )}
+    />
   )
 }
 
 function StopIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="9" height="9" rx="2" />
-    </svg>
+    <AssistantIcon
+      name="IconStopFillRegular"
+      size={12}
+      fallback={(
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="9" height="9" rx="2" />
+        </svg>
+      )}
+    />
   )
 }
 
@@ -130,8 +163,23 @@ export function AssistantChat({
   activityTone = 'none',
   onExpandPanel,
 }: AssistantChatProps) {
+  ensureAssistantStyle()
   const messages = snapshot?.messages ?? []
   const tasks = snapshot?.tasks ?? []
+  const copyLabel = acp.label('复制', 'Copy')
+  const copiedLabel = acp.label('已复制', 'Copied')
+  const codeLabel = acp.label('代码', 'Code')
+  const wrapLabel = acp.label('自动换行', 'Wrap lines')
+  const unwrapLabel = acp.label('取消换行', 'Unwrap lines')
+  const footnotesLabel = acp.label('脚注', 'Footnotes')
+  const markdownLabels = useMemo<AssistantMarkdownLabels>(() => ({
+    copy: copyLabel,
+    copied: copiedLabel,
+    code: codeLabel,
+    wrap: wrapLabel,
+    unwrap: unwrapLabel,
+    footnotes: footnotesLabel,
+  }), [copyLabel, copiedLabel, codeLabel, wrapLabel, unwrapLabel, footnotesLabel])
   const [draft, setDraft] = useState('')
   const [attachments, setAttachments] = useState<AssistantDraftAttachment[]>([])
   const [dragging, setDragging] = useState(false)
@@ -397,39 +445,42 @@ export function AssistantChat({
   const logoStyle = assistantLogoStyle(snapshot?.settings)
 
   const attachButton = (
-    <button
-      type="button"
-      className="ntr-asst-attach-btn"
-      disabled={busy || readingFiles}
-      aria-label={acp.label('添加附件', 'Add attachment')}
-      title={acp.label('添加图片或文件', 'Attach image or file')}
-      onClick={() => { fileInputRef.current?.click() }}
-    >
-      <PlusIcon />
-    </button>
+    <AssistantTooltip label={acp.label('添加图片或文件', 'Attach image or file')} side="top" disabled={busy || readingFiles}>
+      <button
+        type="button"
+        className="ntr-asst-attach-btn"
+        disabled={busy || readingFiles}
+        aria-label={acp.label('添加附件', 'Add attachment')}
+        onClick={() => { fileInputRef.current?.click() }}
+      >
+        <PlusIcon />
+      </button>
+    </AssistantTooltip>
   )
 
   const sendButton = busy ? (
-    <button
-      type="button"
-      className="ntr-asst-send-btn is-stop"
-      aria-label={acp.label('停止', 'Stop')}
-      title={acp.label('停止', 'Stop')}
-      onClick={() => { void acp.assistant.cancel() }}
-    >
-      <StopIcon />
-    </button>
+    <AssistantTooltip label={acp.label('停止', 'Stop')} side="top">
+      <button
+        type="button"
+        className="ntr-asst-send-btn is-stop"
+        aria-label={acp.label('停止', 'Stop')}
+        onClick={() => { void acp.assistant.cancel() }}
+      >
+        <StopIcon />
+      </button>
+    </AssistantTooltip>
   ) : (
-    <button
-      type="button"
-      className="ntr-asst-send-btn"
-      disabled={!canSend}
-      aria-label={acp.label('发送', 'Send')}
-      title={acp.label('发送', 'Send')}
-      onClick={() => { void sendText(draft, true, attachments) }}
-    >
-      <SendIcon />
-    </button>
+    <AssistantTooltip label={acp.label('发送', 'Send')} side="top" disabled={!canSend}>
+      <button
+        type="button"
+        className="ntr-asst-send-btn"
+        disabled={!canSend}
+        aria-label={acp.label('发送', 'Send')}
+        onClick={() => { void sendText(draft, true, attachments) }}
+      >
+        <SendIcon />
+      </button>
+    </AssistantTooltip>
   )
 
   return (
@@ -482,9 +533,10 @@ export function AssistantChat({
             <div className="ntr-asst-messages">
               {messages.map(msg => (
                 msg.role === 'user' ? (
-                  <div
+                  <AssistantUserBubble
                     key={msg.id}
-                    className={`ntr-asst-msg-user${msg.status === 'error' ? ' is-error' : ''}`}
+                    className="ntr-asst-msg-user"
+                    isError={msg.status === 'error'}
                   >
                     {msg.attachments !== undefined && msg.attachments.length > 0 && (
                       <div className="ntr-asst-msg-attachments">
@@ -498,7 +550,7 @@ export function AssistantChat({
                       </div>
                     )}
                     {msg.text !== '' && <div>{msg.text}</div>}
-                  </div>
+                  </AssistantUserBubble>
                 ) : (
                   <div key={msg.id} className="ntr-asst-msg-row">
                     <span className="ntr-asst-avatar" aria-hidden="true">
@@ -507,18 +559,27 @@ export function AssistantChat({
                     <div className={`ntr-asst-msg-assistant${msg.status === 'error' ? ' is-error' : ''}`}>
                       {msg.text !== '' ? (
                         <>
-                          {msg.text}
+                          <AssistantMarkdown
+                            text={msg.text}
+                            streaming={msg.status === 'streaming'}
+                            compact={compact}
+                            labels={markdownLabels}
+                          />
                           {msg.status === 'streaming' && msg.activity === 'tool' && (
                             <div className="ntr-asst-msg-activity" role="status">
                               <span className="ntr-asst-dot is-running" aria-hidden="true" />
-                              <span>{formatAssistantActivity(acp, msg.activity, msg.activityLabel)}</span>
+                              <AssistantTextShimmer active={true}>
+                                {formatAssistantActivity(acp, msg.activity, msg.activityLabel)}
+                              </AssistantTextShimmer>
                             </div>
                           )}
                         </>
                       ) : msg.status === 'streaming' ? (
                         <span className="ntr-asst-msg-activity is-inline" role="status">
                           <span className="ntr-asst-dot is-running" aria-hidden="true" />
-                          <span>{formatAssistantActivity(acp, msg.activity, msg.activityLabel)}</span>
+                          <AssistantTextShimmer active={true}>
+                            {formatAssistantActivity(acp, msg.activity, msg.activityLabel)}
+                          </AssistantTextShimmer>
                         </span>
                       ) : msg.status === 'cancelled' ? (
                         acp.label('已取消', 'Cancelled')
@@ -578,20 +639,7 @@ export function AssistantChat({
           )}
 
           {showColdWakeBar && contextStatus !== undefined && (
-            <div
-              className="ntr-asst-detail"
-              role="status"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-                padding: '8px 10px',
-                borderRadius: 8,
-                border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
-                background: 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.08))',
-                marginBottom: 6,
-              }}
-            >
+            <div className="ntr-asst-detail ntr-asst-cold-wake" role="status">
               <div>
                 {contextStatus.channel === 'native'
                   ? acp.label(
@@ -603,13 +651,13 @@ export function AssistantChat({
                       `Idle ~${String(Math.max(1, Math.round((contextStatus.coldWakeIdleMs ?? 0) / 60_000)))} min; ~${formatTokenCount(contextStatus.estimatedTokens)} tokens. Consider /compact or resetting (long-term memory is kept).`,
                     )}
               </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <div className="ntr-asst-cold-wake-actions">
                 {contextStatus.channel === 'native' ? (
                   <>
                     {contextStatus.hasShadowSummary && (
                       <button
                         type="button"
-                        className="dwa-btn"
+                        className="ntr-asst-btn"
                         disabled={busy || compacting || readingFiles}
                         onClick={() => {
                           const hasDraft = draft.trim() !== '' || attachmentsRef.current.length > 0
@@ -640,7 +688,7 @@ export function AssistantChat({
                     )}
                     <button
                       type="button"
-                      className="dwa-btn"
+                      className="ntr-asst-btn"
                       disabled={busy || compacting || readingFiles}
                       onClick={() => {
                         const hasDraft = draft.trim() !== '' || attachmentsRef.current.length > 0
@@ -658,7 +706,7 @@ export function AssistantChat({
                     </button>
                     <button
                       type="button"
-                      className="dwa-btn"
+                      className="ntr-asst-btn"
                       disabled={busy || compacting || readingFiles}
                       onClick={() => {
                         const hasDraft = draft.trim() !== '' || attachmentsRef.current.length > 0
@@ -675,7 +723,7 @@ export function AssistantChat({
                     </button>
                     <button
                       type="button"
-                      className="dwa-btn"
+                      className="ntr-asst-btn"
                       disabled={busy || compacting || readingFiles}
                       onClick={() => {
                         void acp.assistant.reset().then(ok => {
@@ -692,7 +740,7 @@ export function AssistantChat({
                   <>
                     <button
                       type="button"
-                      className="dwa-btn"
+                      className="ntr-asst-btn"
                       disabled={busy || readingFiles}
                       onClick={() => {
                         void acp.assistant.reset().then(ok => {
@@ -706,7 +754,7 @@ export function AssistantChat({
                     </button>
                     <button
                       type="button"
-                      className="dwa-btn"
+                      className="ntr-asst-btn is-quiet"
                       onClick={() => setColdWakeDismissedAt(contextStatus.lastTurnAt)}
                     >
                       {acp.label('知道了', 'Dismiss')}
@@ -718,26 +766,25 @@ export function AssistantChat({
           )}
 
           {isNativeChannel && contextStatus !== undefined && (contextStatus.estimatedTokens > 0 || contextStatus.hasRollingSummary) && (
-            <div
-              className="ntr-asst-detail"
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4, opacity: 0.78 }}
-            >
-              <span>
-                {acp.label(
-                  `上下文约 ${formatTokenCount(contextStatus.estimatedTokens)} / ${formatTokenCount(contextStatus.compactionThresholdTokens)} tokens${contextStatus.hasRollingSummary ? ` · 已摘要 ${String(contextStatus.rollingSummaryTurns ?? 0)} 轮` : ''}`,
-                  `Context ~${formatTokenCount(contextStatus.estimatedTokens)} / ${formatTokenCount(contextStatus.compactionThresholdTokens)} tokens${contextStatus.hasRollingSummary ? ` · ${String(contextStatus.rollingSummaryTurns ?? 0)} turns summarized` : ''}`,
-                )}
-              </span>
-              <button
-                type="button"
-                className="ntr-asst-receipt-link"
-                disabled={busy || compacting || contextStatus.compacting}
-                onClick={() => { void runManualCompact() }}
-              >
-                {compacting || contextStatus.compacting
-                  ? acp.label('压缩中…', 'Compacting…')
-                  : acp.label('压缩', 'Compact')}
-              </button>
+            <div className="ntr-asst-detail ntr-asst-context-strip">
+              <div className="ntr-asst-context-row">
+                <span>
+                  {acp.label(
+                    `上下文约 ${formatTokenCount(contextStatus.estimatedTokens)} / ${formatTokenCount(contextStatus.compactionThresholdTokens)} tokens${contextStatus.hasRollingSummary ? ` · 已摘要 ${String(contextStatus.rollingSummaryTurns ?? 0)} 轮` : ''}`,
+                    `Context ~${formatTokenCount(contextStatus.estimatedTokens)} / ${formatTokenCount(contextStatus.compactionThresholdTokens)} tokens${contextStatus.hasRollingSummary ? ` · ${String(contextStatus.rollingSummaryTurns ?? 0)} turns summarized` : ''}`,
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="ntr-asst-receipt-link"
+                  disabled={busy || compacting || contextStatus.compacting}
+                  onClick={() => { void runManualCompact() }}
+                >
+                  {compacting || contextStatus.compacting
+                    ? acp.label('压缩中…', 'Compacting…')
+                    : acp.label('压缩', 'Compact')}
+                </button>
+              </div>
             </div>
           )}
 

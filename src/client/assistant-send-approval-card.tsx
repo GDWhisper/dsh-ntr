@@ -75,21 +75,7 @@ export function AssistantSendApprovalCard({
         {remaining !== undefined && <span>{remaining}</span>}
       </div>
 
-      <div
-        style={{
-          maxHeight: 120,
-          overflowY: 'auto',
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-          fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
-          lineHeight: 'calc(20px + var(--dsh-content-font-delta-secondary, 0px))',
-          padding: '6px 8px',
-          borderRadius: 8,
-          border: '1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.1))',
-          background: 'var(--dsw-alias-bg-base, #fff)',
-          color: 'var(--dsw-alias-label-primary, #1f2329)',
-        }}
-      >
+      <div className="ntr-asst-send-preview">
         {approval.messagePreview}
       </div>
 
@@ -100,21 +86,16 @@ export function AssistantSendApprovalCard({
       )}
 
       {error !== undefined && (
-        <div className="ntr-asst-detail" role="alert" style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)' }}>
+        <div className="ntr-asst-detail ntr-asst-error-text" role="alert">
           {error}
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+      <div className="ntr-asst-send-actions">
         <button
           type="button"
-          className="ntr-asst-btn"
+          className="ntr-asst-btn is-primary-outline"
           disabled={submitting}
-          style={{
-            borderColor: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #3f66e6) 45%, transparent)',
-            color: 'var(--dsw-alias-state-business-primary, #3f66e6)',
-            fontWeight: 500,
-          }}
           onClick={() => { void handleDecide('allow_always') }}
         >
           {acp.label('允许并记住', 'Allow & remember')}

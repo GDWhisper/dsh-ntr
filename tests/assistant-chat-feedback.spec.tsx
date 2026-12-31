@@ -53,6 +53,25 @@ describe('Assistant waking & live activity feedback', () => {
     expect(screen.getByText('正在调用 Bash…')).toBeTruthy()
   })
 
+  it('asks for confirmation before resetting the conversation from the header', async () => {
+    const { acp, mocks } = makeFakeStore(
+      {},
+      {
+        messages: [
+          { id: 'u-1', role: 'user', text: '保留的记录', createdAt: 1, status: 'done' },
+        ],
+      },
+    )
+    render(<AssistantPanel acp={acp} onOpenSession={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '重置对话' }))
+    expect(mocks.assistant.reset).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: '确认重置当前对话？' })).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '确认重置' }))
+    })
+    expect(mocks.assistant.reset).toHaveBeenCalledTimes(1)
+  })
+
   it('clears draft immediately while sendPrompt is in flight and restores it if the send fails', async () => {
     let resolveSend!: (val: { ok: true } | { ok: false; message: string }) => void
     const { acp, mocks } = makeFakeStore({}, { binding: { state: 'released', agentId: 'a1' } })

@@ -21,6 +21,7 @@ import {
 } from './assistant-inbox.tsx'
 import { AssistantLogo, usePageHidden } from './assistant-logo.tsx'
 import { isAssistantPanelActive, subscribeAssistantPanelActive } from './assistant-panel.tsx'
+import { AssistantIcon, AssistantTooltip } from './assistant-primitives.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore } from './store.ts'
 import { assistantDisplayName, assistantLogoStyle, type AssistantBadgeSummary } from '../protocol/assistant.ts'
@@ -93,17 +94,29 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function ExpandIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M9.5 2.5h4v4M13.5 2.5 8.8 7.2M6.5 13.5h-4v-4M2.5 13.5l4.7-4.7" />
-    </svg>
+    <AssistantIcon
+      name="IconFullscreenOutlineRegular"
+      size={14}
+      fallback={(
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M9.5 2.5h4v4M13.5 2.5 8.8 7.2M6.5 13.5h-4v-4M2.5 13.5l4.7-4.7" />
+        </svg>
+      )}
+    />
   )
 }
 
 function CloseIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-      <path d="M4 4l8 8M12 4l-8 8" />
-    </svg>
+    <AssistantIcon
+      name="IconCloseOutlineRegular"
+      size={14}
+      fallback={(
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      )}
+    />
   )
 }
 
@@ -303,32 +316,34 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
                   {acp.label('返回对话', 'Back to chat')}
                 </button>
               )}
-              <button
-                type="button"
-                className="ntr-asst-icon-btn"
-                title={acp.label('展开完整面板', 'Open full panel')}
-                aria-label={acp.label('展开完整面板', 'Open full panel')}
-                onClick={() => {
-                  setOpen(false)
-                  setDrawerTab('chat')
-                  onExpandPanel()
-                }}
-              >
-                <ExpandIcon />
-              </button>
-              <button
-                type="button"
-                className="ntr-asst-icon-btn"
-                title={acp.label('收起', 'Close')}
-                aria-label={acp.label('收起抽屉', 'Close drawer')}
-                onClick={() => {
-                  setOpen(false)
-                  setDrawerTab('chat')
-                  orbRef.current?.focus()
-                }}
-              >
-                <CloseIcon />
-              </button>
+              <AssistantTooltip label={acp.label('展开完整面板', 'Open full panel')} side="bottom">
+                <button
+                  type="button"
+                  className="ntr-asst-icon-btn"
+                  aria-label={acp.label('展开完整面板', 'Open full panel')}
+                  onClick={() => {
+                    setOpen(false)
+                    setDrawerTab('chat')
+                    onExpandPanel()
+                  }}
+                >
+                  <ExpandIcon />
+                </button>
+              </AssistantTooltip>
+              <AssistantTooltip label={acp.label('收起', 'Close')} side="bottom">
+                <button
+                  type="button"
+                  className="ntr-asst-icon-btn"
+                  aria-label={acp.label('收起抽屉', 'Close drawer')}
+                  onClick={() => {
+                    setOpen(false)
+                    setDrawerTab('chat')
+                    orbRef.current?.focus()
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              </AssistantTooltip>
             </div>
           </div>
 
