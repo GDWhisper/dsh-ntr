@@ -143,11 +143,9 @@ function AcpAssigneeFields(props: {
 }) {
   const { acp, ui, labelPrefix, value, saving, onChange } = props
   const [modelDraft, setModelDraft] = useState(value.model ?? '')
-  const [modeDraft, setModeDraft] = useState(value.mode ?? '')
   const [editingModel, setEditingModel] = useState(false)
 
   useEffect(() => { setModelDraft(value.model ?? '') }, [value.model])
-  useEffect(() => { setModeDraft(value.mode ?? '') }, [value.mode])
 
   const agentExists = ui.agents.some(agent => agent.id === value.agentId)
   const program = programKeyForAgent(ui.agents, value.agentId)
@@ -188,6 +186,15 @@ function AcpAssigneeFields(props: {
     }
   } else if (effortChoices !== undefined && effortChoices.length === 0 && !staleEffort) {
     effortHint = acp.label('该模型未提供可选思考等级。', 'This model offers no thought levels.')
+  }
+
+  let modeHint: string | undefined
+  if (probeAvailable && modeChoices === undefined) {
+    modeHint = probing
+      ? acp.label('正在获取模型目录…', 'Fetching model catalog…')
+      : acp.label('尚未读取模型目录，先点上方「检测模型」获取可选模式。', 'No catalog yet — click "Detect models" above to load modes.')
+  } else if (modeChoices !== undefined && modeChoices.length === 0 && !staleMode) {
+    modeHint = acp.label('该智能体未提供可选模式。', 'This agent offers no selectable modes.')
   }
 
   const modelOptions: SearchableSelectOption[] = [
@@ -361,51 +368,36 @@ function AcpAssigneeFields(props: {
           )}
         </div>
 
-        <label className="dwa-field">
-          <span className="dwa-field-label">{acp.label('模式', 'Mode')}</span>
-          {(modeChoices ?? []).length > 0 ? (
-            <select
-              className="dwa-select"
-              aria-label={acp.label(`${labelPrefix} 模式`, `${labelPrefix} mode`)}
-              disabled={saving}
-              value={value.mode ?? ''}
-              onChange={event => commitAxis('mode', event.target.value)}
-            >
-              <option value="">{acp.label('跟随进程默认', 'Follow process default')}</option>
-              {value.mode !== undefined && !(modeChoices ?? []).some(choice => choice.value === value.mode) && (
-                <option value={value.mode}>
-                  {staleMode
-                    ? acp.label(`${value.mode}（已失效）`, `${value.mode} (stale)`)
-                    : value.mode}
-                </option>
-              )}
-              {(modeChoices ?? []).map(choice => (
-                <option key={choice.value} value={choice.value}>{choiceLabel(choice)}</option>
-              ))}
-            </select>
-          ) : (
-            <input
-              className="dwa-input"
-              aria-label={acp.label(`${labelPrefix} 模式`, `${labelPrefix} mode`)}
-              disabled={saving}
-              placeholder={acp.label('跟随进程默认', 'Follow process default')}
-              value={modeDraft}
-              onChange={event => setModeDraft(event.target.value)}
-              onBlur={() => commitAxis('mode', modeDraft)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  commitAxis('mode', modeDraft)
-                }
-              }}
-            />
-          )}
+        <div className="dwa-field">
+          <div className="dwa-field-head">
+            <span className="dwa-field-label">{acp.label('模式', 'Mode')}</span>
+          </div>
+          <select
+            className="dwa-select"
+            aria-label={acp.label(`${labelPrefix} 模式`, `${labelPrefix} mode`)}
+            disabled={saving}
+            value={value.mode ?? ''}
+            onChange={event => commitAxis('mode', event.target.value)}
+          >
+            <option value="">{acp.label('跟随进程默认', 'Follow process default')}</option>
+            {value.mode !== undefined && !(modeChoices ?? []).some(choice => choice.value === value.mode) && (
+              <option value={value.mode}>
+                {staleMode
+                  ? acp.label(`${value.mode}（已失效）`, `${value.mode} (stale)`)
+                  : value.mode}
+              </option>
+            )}
+            {(modeChoices ?? []).map(choice => (
+              <option key={choice.value} value={choice.value}>{choiceLabel(choice)}</option>
+            ))}
+          </select>
+          {modeHint !== undefined && <span className="dwa-hint">{modeHint}</span>}
           {staleMode && (
             <span className="dwa-preference-copy" style={{ color: WARN_FG }}>
               {acp.label('模式已失效', 'Mode unavailable')}
             </span>
           )}
-        </label>
+        </div>
       </div>
     </div>
   )

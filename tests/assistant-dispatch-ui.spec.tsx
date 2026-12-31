@@ -434,7 +434,7 @@ describe('AssistantDispatchSettings', () => {
     })
   })
 
-  it('keeps effort a select with a detect hint when the catalog is unread, and flags an observed-empty axis', async () => {
+  it('keeps effort and mode selects with detect hints when the catalog is unread, and flags observed-empty axes', async () => {
     const patch = vi.fn(async (_next: AssistantSettingsPatch) => true)
     const probeModels = vi.fn(async () => undefined)
     const { ui, mocks } = makeFakeStore({
@@ -450,7 +450,7 @@ describe('AssistantDispatchSettings', () => {
         roles: [{
           id: 'r1',
           name: '开发',
-          primary: { channel: 'acp', agentId: 'cb', model: 'm1', effort: 'high' },
+          primary: { channel: 'acp', agentId: 'cb', model: 'm1', effort: 'high', mode: 'legacy' },
         }],
       },
     }
@@ -465,6 +465,11 @@ describe('AssistantDispatchSettings', () => {
     const field = select.closest('.dwa-field') as HTMLElement
     expect(within(field).getByText('尚未读取模型目录，先点上方「检测模型」获取可选等级。')).toBeTruthy()
     expect(within(field).queryByRole('button', { name: '获取等级' })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: '主力 · r1 模式' })).toBeNull()
+    const modeSelect = screen.getByRole('combobox', { name: '主力 · r1 模式' }) as HTMLSelectElement
+    expect(Array.from(modeSelect.options).map(option => option.textContent)).toEqual(['跟随进程默认', 'legacy'])
+    const modeField = modeSelect.closest('.dwa-field') as HTMLElement
+    expect(within(modeField).getByText('尚未读取模型目录，先点上方「检测模型」获取可选模式。')).toBeTruthy()
     const modelField = screen.getByRole('textbox', { name: '主力 · r1 模型' }).closest('.dwa-field') as HTMLElement
     await act(async () => { fireEvent.click(within(modelField).getByRole('button', { name: '检测模型' })) })
     expect(probeModels).toHaveBeenCalledWith('cb')
@@ -497,5 +502,87 @@ describe('AssistantDispatchSettings', () => {
     const staleField = staleSelect.closest('.dwa-field') as HTMLElement
     expect(within(staleField).getByText('等级已失效')).toBeTruthy()
     expect(within(staleField).queryByRole('button', { name: '获取等级' })).toBeNull()
+    const staleModeSelect = screen.getByRole('combobox', { name: '主力 · r1 模式' }) as HTMLSelectElement
+    expect(Array.from(staleModeSelect.options).map(option => option.textContent)).toEqual(['跟随进程默认', 'legacy（已失效）'])
+    const staleModeField = staleModeSelect.closest('.dwa-field') as HTMLElement
+    expect(within(staleModeField).getByText('模式已失效')).toBeTruthy()
+    expect(within(staleModeField).queryByText('该智能体未提供可选模式。')).toBeNull()
+  })
+
+  it('keeps mode a select, explains an agent with no modes, and writes a picked mode', async () => {
+    const patch = vi.fn(async (_next: AssistantSettingsPatch) => true)
+    const { ui, mocks } = makeFakeStore({
+      agents: [
+        { id: 'cb', title: 'CodeBuddy', command: 'codebuddy', args: ['--acp'], allowedCwdRoots: [], state: 'ready', liveSessions: [] },
+      ],
+      modelCatalogs: {
+        cb: {
+          agentId: 'cb',
+          updatedAt: 1,
+          catalog: {
+            model: { configId: 'model', name: 'Model', currentValue: 'm1', choices: [{ value: 'm1', name: 'M1' }] },
+          },
+        },
+      },
+    })
+    const store = { ...mocks, probeModels: vi.fn(async () => undefined) } as unknown as AcpStore
+    const settings: AssistantSettings = {
+      sidebarPanelEnabled: true,
+      floatingOrbEnabled: false,
+      dispatch: {
+        roles: [{
+          id: 'r1',
+          name: '开发',
+          primary: { channel: 'acp', agentId: 'cb', model: 'm1' },
+        }],
+      },
+    }
+    const { rerender } = render(
+      <AssistantDispatchSettings acp={store} ui={ui} settings={settings} saving={false} patch={patch} />,
+    )
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /开发/ })) })
+    expect(screen.queryByRole('textbox', { name: '主力 · r1 模式' })).toBeNull()
+    const select = screen.getByRole('combobox', { name: '主力 · r1 模式' }) as HTMLSelectElement
+    expect(Array.from(select.options).map(option => option.value)).toEqual([''])
+    const field = select.closest('.dwa-field') as HTMLElement
+    expect(within(field).getByText('该智能体未提供可选模式。')).toBeTruthy()
+
+    rerender(
+      <AssistantDispatchSettings
+        acp={store}
+        ui={{
+          ...ui,
+          modelCatalogs: {
+            cb: {
+              agentId: 'cb',
+              updatedAt: 2,
+              catalog: {
+                ...ui.modelCatalogs.cb.catalog,
+                mode: {
+                  configId: 'mode', name: 'Mode', currentValue: 'plan',
+                  choices: [{ value: 'plan', name: 'Plan' }, { value: 'bypass', name: 'Bypass Permissions' }],
+                },
+              },
+            },
+          },
+        }}
+        settings={settings}
+        saving={false}
+        patch={patch}
+      />,
+    )
+    const loaded = screen.getByRole('combobox', { name: '主力 · r1 模式' }) as HTMLSelectElement
+    expect(Array.from(loaded.options).map(option => option.value)).toEqual(['', 'plan', 'bypass'])
+    expect(within(loaded.closest('.dwa-field') as HTMLElement).queryByText('该智能体未提供可选模式。')).toBeNull()
+    await act(async () => { fireEvent.change(loaded, { target: { value: 'bypass' } }) })
+    expect(patch).toHaveBeenLastCalledWith({
+      dispatch: {
+        roles: [{
+          id: 'r1',
+          name: '开发',
+          primary: { channel: 'acp', agentId: 'cb', model: 'm1', mode: 'bypass' },
+        }],
+      },
+    })
   })
 })
