@@ -136,6 +136,17 @@ export interface PanelFixtureOptions {
   /** What `agent/authenticate` answers; absent = a fake success. */
   agentAuthenticate?: import('../src/protocol.ts').AgentAuthenticateResult
   /**
+   * `doubao/login-*` (in-panel QR sign-in) answers. Absent = the default flow:
+   * `start` returns a pending status carrying a placeholder PNG, `status`
+   * repeats the last answer, `cancel` returns idle. `null` simulates an older
+   * host half without the endpoints (`unsupported`).
+   */
+  doubaoLogin?: null | {
+    start?: (payload: { agentId: string }) => import('../src/protocol.ts').DoubaoLoginStatus | Promise<import('../src/protocol.ts').DoubaoLoginStatus>
+    status?: () => import('../src/protocol.ts').DoubaoLoginStatus
+    cancel?: () => import('../src/protocol.ts').DoubaoLoginStatus
+  }
+  /**
    * The observed state the fake host announces on the exposure frame after
    * `agent/authenticate`; absent = derived from `ok`, which models the
    * probe-confirmed-signed-out failure. The keep-authenticated case (a closed
@@ -261,6 +272,8 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
    */
   const installed = new Set<string>(definitions.keys())
   let firstAgentRead = true
+  /** Last status the fake `doubao/login-*` host answered (one pending flow at a time). */
+  let doubaoLoginStatus: import('../src/protocol.ts').DoubaoLoginStatus = { state: 'idle' }
   let defaultAgentId = options.defaultAgentId === null ? undefined : options.defaultAgentId ?? 'codebuddy'
   let halo = structuredClone<AcpTagHalo>(options.tagHalo ?? { mode: 'breath', speed: 'normal' })
   let heroBackdrop = structuredClone<AcpHeroBackdrop>(options.heroBackdrop ?? DEFAULT_HERO_BACKDROP)
@@ -362,6 +375,37 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
       ...(elicitationWindow === undefined ? {} : { elicitationTimeoutMs: elicitationWindow }),
       ...(questionTimeoutMode === undefined ? {} : { questionTimeoutMode }),
     }
+  }
+
+  let doubaoLoginAnnounced = false
+  const setDoubaoLogin = (next: import('../src/protocol.ts').DoubaoLoginStatus): void => {
+    doubaoLoginStatus = structuredClone(next)
+    if (doubaoLoginStatus.state !== 'done') doubaoLoginAnnounced = false
+  }
+
+  /**
+   * Mirror the real host's post-login bookkeeping: the flow TRANSITIONING to
+   * `done` records the login ONCE and flips the observed state on the exposure
+   * frame. Polling an already-`done` snapshot does NOT re-announce — the real
+   * host broadcasts only on the change, so a later logout
+   * (`unauthenticated`) must not be undone by a stale done read.
+   */
+  const announceDoubaoLogin = async (): Promise<void> => {
+    if (doubaoLoginStatus.state !== 'done' || doubaoLoginStatus.agentId === undefined) return
+    if (doubaoLoginAnnounced) return
+    doubaoLoginAnnounced = true
+    const def = definitions.get(doubaoLoginStatus.agentId)
+    if (def === undefined) return
+    if (def.lastAuthMethodId === 'doubao-qr' && def.lastAuthAt !== undefined) return
+    def.lastAuthAt = Date.now()
+    def.lastAuthMethodId = 'doubao-qr'
+    await applyEvent({
+      type: 'agent/exposure', agentId: def.id,
+      autoDiscoverModels: def.autoDiscoverModels !== false,
+      skillsMcpEnabled: def.skillsMcpEnabled !== false,
+      lastAuthAt: def.lastAuthAt, lastAuthMethodId: 'doubao-qr',
+      authState: 'authenticated',
+    })
   }
 
   const applyEvent = async (event: AcpEvent): Promise<void> => {
@@ -587,6 +631,29 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           }
           return ok(answer)
         }
+        case 'doubao/login-start': {
+          if (options.doubaoLogin === null) return unsupported()
+          const { agentId } = payload as { agentId: string }
+          const handler = options.doubaoLogin?.start
+          setDoubaoLogin(handler === undefined
+            ? { state: 'pending', agentId, qrDataUrl: 'data:image/png;base64,AAAA' }
+            : await handler({ agentId }))
+          await announceDoubaoLogin()
+          return ok(doubaoLoginStatus)
+        }
+        case 'doubao/login-status': {
+          if (options.doubaoLogin === null) return unsupported()
+          const previous = doubaoLoginStatus.state
+          setDoubaoLogin(options.doubaoLogin?.status?.() ?? doubaoLoginStatus)
+          // Only a real pending→done transition announces (a read of an
+          // already-done snapshot is a stale host memory, not a new login).
+          if (previous === 'pending') await announceDoubaoLogin()
+          return ok(doubaoLoginStatus)
+        }
+        case 'doubao/login-cancel':
+          if (options.doubaoLogin === null) return unsupported()
+          setDoubaoLogin(options.doubaoLogin?.cancel?.() ?? { state: 'idle' })
+          return ok(doubaoLoginStatus)
         case 'agent/cached-models':
           return ok(catalogs[(payload as { agentId: string }).agentId] ?? null)
         case 'agent/probe-models': {

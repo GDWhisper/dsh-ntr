@@ -51,6 +51,7 @@ import { AutoDefaultService } from './auto-default-service.ts'
 import { SkillsService } from './skills-service.ts'
 import { AgyUsageService } from './agy-usage-service.ts'
 import { DoubaoQuotaService } from './doubao-quota-service.ts'
+import { DoubaoLoginService } from './doubao-login-service.ts'
 import { registerAcpV2QuotaListener } from './acp-v2-quota-hub.ts'
 import { SessionBootService } from './session-boot-service.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
@@ -95,6 +96,8 @@ export interface ManagerServices {
   usage: AgyUsageService
   /** Doubao web-session quota: credential file + browser authorization flow. */
   doubaoQuota: DoubaoQuotaService
+  /** Doubao CLI QR sign-in driven from the login panel (`doubao/login-*`). */
+  doubaoLogin: DoubaoLoginService
   catalog: ModelCatalogService
   registry: SessionRegistryService
   diagnostics: DiagnosticsFacade
@@ -534,6 +537,13 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     persistAgents: (strict = false) => { persistence.persistAgents(strict) },
     publishCatalog: agentId => { catalog.broadcastExposure(agentId) },
   })
+  // Doubao's QR sign-in: the CLI prints a PNG path (`login --qr=png`); the
+  // panel shows that image directly. A completed flow records the login
+  // through the same bookkeeping `agent/authenticate` uses.
+  const doubaoLogin = new DoubaoLoginService({
+    defOf: agentId => defOf(agentId),
+    onAuthenticated: agentId => { auth.noteLoginCompleted(agentId, 'doubao-qr') },
+  })
   // The `agents.json` persistence cluster (see `PersistenceService`) owns the
   // state file itself; each cluster's persisted shape crosses as a reader +
   // an applier, so the file's key order and its absent-when-unwritten rules
@@ -638,6 +648,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
   return {
     usage,
     doubaoQuota,
+    doubaoLogin,
     catalog,
     registry,
     diagnostics,

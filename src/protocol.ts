@@ -48,6 +48,11 @@ export type {
   DoubaoCapabilityText,
   DoubaoPromptInput,
 } from './protocol/doubao-capability.ts'
+export type {
+  DoubaoLoginState,
+  DoubaoLoginStatus,
+  DoubaoLoginSurface,
+} from './protocol/doubao-login.ts'
 export {
   DOUBAO_CAPABILITIES,
   DOUBAO_CAPABILITY_COPY,

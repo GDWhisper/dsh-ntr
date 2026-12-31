@@ -35,6 +35,7 @@ const IN_PROCESS_BRIDGE_SPECS = [
   'tests/bridge/delegate-force.spec.ts',
   'tests/bridge/delegate-settings.spec.ts',
   'tests/bridge/dsh-archived-delete.spec.ts',
+  'tests/bridge/doubao-login-service.spec.ts',
   'tests/bridge/expired-ask.spec.ts',
   'tests/bridge/icon-persist.spec.ts',
   'tests/bridge/install-plan.spec.ts',

@@ -514,6 +514,18 @@ export class AuthService {
   }
 
   /**
+   * Record a login the host observed OUTSIDE `authenticateAgent` (Doubao's
+   * panel-driven QR flow, `src/bridge/doubao-login-service.ts`, completes via
+   * its own child process). Identical bookkeeping to a panel login: the
+   * durable `lastAuthAt` + method id and the observed `authenticated` state.
+   */
+  noteLoginCompleted(agentId: string, methodId: string): void {
+    if (this.host.defOf(agentId) === undefined) return
+    this.recordLogin(agentId, methodId)
+    this.noteAuthState(agentId, 'authenticated')
+  }
+
+  /**
    * `agent/auth-logout`: log the agent out through the path `logoutViewOf`
    * advertised. Like the login surface, a REFUSAL throws (nothing ran) and an
    * attempt that ran and failed returns `ok: false` with a `reason`.

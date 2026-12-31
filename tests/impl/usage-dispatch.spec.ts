@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { dispatchRpc } from '../../src/impl.ts'
-import type { AgentUsageResult, DoubaoCheckinActionResult, DoubaoQuotaAuthStatus } from '../../src/protocol.ts'
+import type { AgentUsageResult, DoubaoCheckinActionResult, DoubaoLoginStatus, DoubaoQuotaAuthStatus } from '../../src/protocol.ts'
 import { fakeManager } from './harness.ts'
 
 const result: AgentUsageResult = {
@@ -108,5 +108,43 @@ describe('doubao/checkin dispatch', () => {
     const manager = { ...fakeManager(), doubaoQuotaAuth: surface }
     await expect(dispatchRpc(manager, 'doubao/checkin', {})).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
     await expect(dispatchRpc(fakeManager(), 'doubao/checkin', {})).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+  })
+})
+
+describe('doubao/login dispatch (in-panel QR sign-in)', () => {
+  function withLogin() {
+    const calls: unknown[][] = []
+    const surface = {
+      start: async (agentId: string): Promise<DoubaoLoginStatus> => {
+        calls.push(['start', agentId])
+        return { state: 'pending', agentId, qrDataUrl: 'data:image/png;base64,AAAA' }
+      },
+      status: (): DoubaoLoginStatus => { calls.push(['status']); return { state: 'pending', agentId: 'doubao' } },
+      cancel: (): DoubaoLoginStatus => { calls.push(['cancel']); return { state: 'idle' } },
+    }
+    return { manager: { ...fakeManager(), doubaoLoginAuth: surface }, calls }
+  }
+
+  it('routes start, status and cancel with the agent id', async () => {
+    const { manager, calls } = withLogin()
+    await expect(dispatchRpc(manager, 'doubao/login-start', { agentId: 'doubao' }))
+      .resolves.toMatchObject({ ok: true, value: { state: 'pending', agentId: 'doubao' } })
+    await expect(dispatchRpc(manager, 'doubao/login-status', {})).resolves.toMatchObject({ ok: true, value: { state: 'pending' } })
+    await expect(dispatchRpc(manager, 'doubao/login-cancel', {})).resolves.toEqual({ ok: true, value: { state: 'idle' } })
+    expect(calls).toEqual([['start', 'doubao'], ['status'], ['cancel']])
+  })
+
+  it('start requires a non-empty agentId payload', async () => {
+    const { manager, calls } = withLogin()
+    await expect(dispatchRpc(manager, 'doubao/login-start', {})).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    await expect(dispatchRpc(manager, 'doubao/login-start', { agentId: 42 })).resolves.toMatchObject({ ok: false, error: { code: 'bad_payload' } })
+    expect(calls).toEqual([])
+  })
+
+  it('reports unsupported on an older host half', async () => {
+    await expect(dispatchRpc(fakeManager(), 'doubao/login-start', { agentId: 'doubao' }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    await expect(dispatchRpc(fakeManager(), 'doubao/login-status', {}))
+      .resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } })
   })
 })

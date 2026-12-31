@@ -13,7 +13,7 @@
 import type {
   AcpAdvisorRpcFace,
   AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
-  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, DoubaoQuotaAuthSurface, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
+  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, DoubaoLoginSurface, DoubaoQuotaAuthSurface, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
   SessionTitlePrefixMode, SessionTitlePrefixSetPayload, ChatForkAdoptResult, ForkHandoffReason,
@@ -238,6 +238,8 @@ export interface AcpManager extends SessionAdminRpcSurface {
   agentUsage?(agentId: string, refresh?: boolean): Promise<AgentUsageResult>
   /** Doubao web-quota authorization gestures (`doubao/quota-auth-*`); absent on an older host half. */
   doubaoQuotaAuth?: DoubaoQuotaAuthSurface
+  /** Doubao CLI QR sign-in gestures (`doubao/login-*`); absent on an older host half. */
+  doubaoLoginAuth?: DoubaoLoginSurface
   /**
    * The last catalog observed for one agent, or `undefined` when it has never
    * published one. Memory-only (hydrated from disk at boot), never spawns.
@@ -1292,6 +1294,15 @@ export async function dispatchRpc(
         const surface = manager.doubaoQuotaAuth
         if (surface?.checkin === undefined) return fail('unsupported', 'acp: doubao/checkin is not available')
         return ok(await surface.checkin())
+      }
+      case 'doubao/login-start':
+      case 'doubao/login-status':
+      case 'doubao/login-cancel': {
+        const surface = manager.doubaoLoginAuth
+        if (surface === undefined) return fail('unsupported', 'acp: doubao/login is not available')
+        if (endpoint === 'doubao/login-start') return ok(await surface.start(str(body, 'agentId', 64)))
+        if (endpoint === 'doubao/login-status') return ok(surface.status())
+        return ok(surface.cancel())
       }
       default:
         return fail('unknown_endpoint', `acp: unknown endpoint ${endpoint}`)

@@ -1,11 +1,13 @@
 /**
- * Browser half of the Doubao web-quota authorization gestures: the four `/acp`
- * RPCs behind the usage card's 「网页授权」/「粘贴 Cookie」 controls. The flow
- * itself lives on the host (throwaway browser profile + cookie verification);
- * the card polls `status` while the flow is pending.
+ * Browser half of Doubao's two authorization surfaces:
+ * - the web-quota gestures behind the usage card's 「网页授权」/「粘贴 Cookie」
+ *   controls (`doubao/quota-auth-*`; the flow lives on the host), and
+ * - the login panel's QR sign-in (`doubao/login-*`): the host runs
+ *   `doubao login --qr=png` and returns the PNG as a data URL, the panel shows
+ *   it and polls `status` until the flow settles.
  */
 
-import type { DoubaoCheckinActionResult, DoubaoQuotaAuthStatus } from '../../protocol.ts'
+import type { DoubaoCheckinActionResult, DoubaoLoginStatus, DoubaoQuotaAuthStatus } from '../../protocol.ts'
 
 export interface DoubaoQuotaAuthHost {
   call<T>(endpoint: string, payload?: unknown): Promise<T>
@@ -32,5 +34,22 @@ export class DoubaoQuotaAuthClient {
 
   checkin(): Promise<DoubaoCheckinActionResult> {
     return this.host.call<DoubaoCheckinActionResult>('doubao/checkin', {})
+  }
+}
+
+/** Browser half of the login panel's Doubao QR sign-in (`doubao/login-*`). */
+export class DoubaoLoginClient {
+  constructor(private readonly host: DoubaoQuotaAuthHost) {}
+
+  start(agentId: string): Promise<DoubaoLoginStatus> {
+    return this.host.call<DoubaoLoginStatus>('doubao/login-start', { agentId })
+  }
+
+  status(): Promise<DoubaoLoginStatus> {
+    return this.host.call<DoubaoLoginStatus>('doubao/login-status', {})
+  }
+
+  cancel(): Promise<DoubaoLoginStatus> {
+    return this.host.call<DoubaoLoginStatus>('doubao/login-cancel', {})
   }
 }

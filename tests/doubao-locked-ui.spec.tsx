@@ -3,7 +3,8 @@
  * Doubao CLI lock UI: switches whose capability requires an MCP server are
  * disabled (not merely greyed) on Doubao rows and explained inline; the
  * agent-details MCP textarea is disabled; the assistant dedicated-agent
- * picker marks Doubao unselectable; the login panel names `doubao login`.
+ * picker marks Doubao unselectable; the login panel offers the in-panel QR
+ * sign-in (`DoubaoLoginPanel`) instead of an empty-method hint.
  */
 import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -174,18 +175,18 @@ describe('Assistant dedicated agent dropdown marks Doubao unselectable', () => {
   })
 })
 
-describe('Login panel names terminal login for Doubao', () => {
-  it('shows the doubao login CLI hint when ACP advertise no auth methods', async () => {
+describe('Login panel offers in-panel QR sign-in for Doubao', () => {
+  it('shows the 扫码登录 block when ACP advertises no auth methods', async () => {
     const fixture = createPanelFixture({
       agents: [{ id: 'doubao', title: 'Doubao CLI', command: 'doubao', args: ['acp', 'serve'], cwd: '/work', allowedCwdRoots: ['/work'] }],
       authMethods: [],
     })
     await fixture.ready
-    fixture.store.loadAuthMethods('doubao')
     render(createElement(LoginMethods, { acp: fixture.store, agentId: 'doubao', variant: 'strip' }))
     // Trigger the read the way the settings tab does.
     fixture.store.loadAuthMethods('doubao')
-    expect(await screen.findByText(DOUBAO_CAPABILITY_COPY.loginCli.zh)).toBeTruthy()
+    expect(await screen.findByRole('button', { name: '扫码登录' })).toBeTruthy()
     expect(screen.queryByText('该 agent 未提供登录方式；如需登录请查阅其官方文档。')).toBeNull()
+    expect(screen.getByRole('region', { name: '豆包扫码登录' })).toBeTruthy()
   })
 })

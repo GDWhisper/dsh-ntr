@@ -56,8 +56,28 @@ function hangingChild(withOutput = ''): ChildProcess {
   return child as ChildProcess
 }
 
+/** A fake child answering BOTH streams (doubao's `auth status` reports the
+ *  verdict on stderr and signals "signed out" with exit 4). */
+function fakeChildStreams(stdout: string, stderr: string, exitCode: number | null): ChildProcess {
+  const child = new EventEmitter() as unknown as ChildProcess & EventEmitter
+  const out = new EventEmitter() as unknown as ChildProcess['stdout']
+  Object.assign(out, { setEncoding: () => { /* noop */ } })
+  const err = new EventEmitter() as unknown as ChildProcess['stderr']
+  Object.assign(err, { setEncoding: () => { /* noop */ } })
+  ;(child as unknown as { stdout: unknown; stderr: unknown; pid: number }).stdout = out
+  ;(child as unknown as { stdout: unknown; stderr: unknown; pid: number }).stderr = err
+  ;(child as unknown as { pid: number }).pid = 424245
+  queueMicrotask(() => {
+    if (stdout !== '') out.emit('data', stdout)
+    if (stderr !== '') err.emit('data', stderr)
+    child.emit('close', exitCode)
+  })
+  return child as ChildProcess
+}
+
 const qoder: LoginProbeDef = { command: 'qodercli', args: ['--acp'] }
 const opencode: LoginProbeDef = { command: 'opencode', args: ['acp'] }
+const doubao: LoginProbeDef = { command: 'doubao', args: ['acp', 'serve'] }
 /** Resolver stand-in: the configured program "exists" without the vendor. */
 const resolved = (): string => '/fake/bin/agent'
 
@@ -70,6 +90,9 @@ describe('loginProbeSpecOf matches on the configured program, not the agent id',
     expect(loginProbeSpecOf({ command: 'qoderclicn' })).toBeDefined()
     expect(loginProbeSpecOf({ command: 'C:\\Users\\me\\.qoder-cn\\bin\\qoderclicn\\qoderclicn.exe' })).toBeDefined()
     expect(loginProbeSpecOf({ command: '/usr/local/bin/opencode.exe' })).toBeDefined()
+    // Doubao CLI ships `auth status`; measured 2.39.1 (exit 0 / 4 / 7).
+    expect(loginProbeSpecOf({ command: 'doubao' })).toBeDefined()
+    expect(loginProbeSpecOf({ command: 'C:\\Users\\x\\doubao.cmd' })).toBeDefined()
     expect(loginProbeSpecOf({ command: 'node' })).toBeUndefined()
     expect(loginProbeSpecOf({ command: 'gemini' })).toBeUndefined()
   })
@@ -102,6 +125,40 @@ describe('probeExternalLoginState parses each recipe', () => {
     expect(await probeExternalLoginState(opencode, { spawner: stored, resolveExecutable: resolved })).toBe('authenticated')
     const empty = (() => fakeChild('No credentials stored.\n', 0)) as unknown as typeof spawn
     expect(await probeExternalLoginState(opencode, { spawner: empty, resolveExecutable: resolved })).toBe('unauthenticated')
+  })
+
+  it('doubao: exit 0 + 登录成功 is signed in; exit 4 + login_required is signed out', async () => {
+    const signedIn = (() => fakeChildStreams('登录成功，账号已通过验证\n用户 ID：1\n', '', 0)) as unknown as typeof spawn
+    expect(await probeExternalLoginState(doubao, { spawner: signedIn, resolveExecutable: resolved })).toBe('authenticated')
+    const signedOut = (() => fakeChildStreams('', 'login_required: 当前未登录，请运行 `doubao login` 登录\n', 4)) as unknown as typeof spawn
+    expect(await probeExternalLoginState(doubao, { spawner: signedOut, resolveExecutable: resolved })).toBe('unauthenticated')
+  })
+
+  it('doubao: exit 7 (login in flight) and unreadable output are absence of evidence', async () => {
+    const conflict = (() => fakeChildStreams('', 'conflict: 正在切换账号，请稍后重试\n', 7)) as unknown as typeof spawn
+    expect(await probeExternalLoginState(doubao, { spawner: conflict, resolveExecutable: resolved })).toBeUndefined()
+    const odd = (() => fakeChildStreams('something else\n', '', 1)) as unknown as typeof spawn
+    expect(await probeExternalLoginState(doubao, { spawner: odd, resolveExecutable: resolved })).toBeUndefined()
+  })
+
+  it('doubao: a matching exit code without its verdict word is absence of evidence', async () => {
+    const zeroNoWord = (() => fakeChildStreams('something else\n', '', 0)) as unknown as typeof spawn
+    expect(await probeExternalLoginState(doubao, { spawner: zeroNoWord, resolveExecutable: resolved })).toBeUndefined()
+    const fourNoWord = (() => fakeChildStreams('', 'something else\n', 4)) as unknown as typeof spawn
+    expect(await probeExternalLoginState(doubao, { spawner: fourNoWord, resolveExecutable: resolved })).toBeUndefined()
+    // `登录成功` on stderr alone at exit 0 is not the measured signed-in shape.
+    const zeroStderr = (() => fakeChildStreams('', '登录成功，账号已通过验证\n', 0)) as unknown as typeof spawn
+    expect(await probeExternalLoginState(doubao, { spawner: zeroStderr, resolveExecutable: resolved })).toBeUndefined()
+  })
+
+  it('doubao: the probe argv is exactly `auth status` — the configured `acp serve` args do NOT ride along', async () => {
+    const seen: string[][] = []
+    const spawner = ((_command: string, args: string[]) => {
+      seen.push(args)
+      return fakeChildStreams('登录成功\n', '', 0)
+    }) as unknown as typeof spawn
+    await probeExternalLoginState(doubao, { spawner, resolveExecutable: resolved })
+    expect(seen).toEqual([['auth', 'status']])
   })
 
   it('garbage output, bad JSON and non-zero exits are absence of evidence', async () => {

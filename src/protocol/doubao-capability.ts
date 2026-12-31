@@ -59,7 +59,7 @@ export interface DoubaoCapabilities {
   readonly modelAndEffortSupported: true
   /** Mode selector (`default` / `plan` / `bypass_permissions`) is native. */
   readonly modeSwitchSupported: true
-  /** Only the session's own terminal login (`doubao login`) is needed; ACP `authMethods` is `[]`. */
+  /** ACP `authMethods` is `[]`; sign-in is the login panel's own QR flow (`DoubaoLoginService`). */
   readonly acpAuthMethodsEmpty: true
 }
 
@@ -171,8 +171,8 @@ export const DOUBAO_CAPABILITY_COPY = {
     en: 'Doubao cannot receive the dsh-assistant MCP tools injected for the NTR Assistant (a non-empty MCP list fails Doubao session startup), so it cannot be selected as the NTR Assistant’s dedicated agent. Doubao still works for regular NTR chats.',
   },
   loginCli: {
-    zh: '豆包不在 ACP 握手中声明登录方式。请在系统终端运行 `doubao login`（扫码或浏览器登录）完成登录；登录成功后即可在 NTR 直接使用。',
-    en: 'Doubao does not advertise login methods over ACP. Run `doubao login` in your system terminal (QR code or browser sign-in) to sign in; once signed in, use Doubao directly in NTR.',
+    zh: '当前宿主未启用面板内扫码登录（需要重启宿主加载新版本）。也可先在系统终端（如 Windows Terminal）运行 `doubao login`，用手机豆包 App 扫码完成登录。',
+    en: 'In-panel QR sign-in is not enabled on this host yet (restart the host to load the new version). You can also run `doubao login` in a system terminal (e.g. Windows Terminal) and scan with the Doubao mobile app.',
   },
   advisorOnDemand: {
     zh: '豆包对话不支持「按需询问」顾问：按需询问需向豆包注入顾问 MCP 工具，而豆包收到非空 MCP 列表会导致会话启动失败，因此该对话的顾问开关已锁定关闭。「自动审查」顾问模式仍可用。',

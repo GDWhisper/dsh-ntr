@@ -20,6 +20,9 @@
  * - opencode: `auth list` exit 0 with a stored-credential row means a
  *   credential exists; exit 0 with no rows (or a non-zero exit) means
  *   none does. `auth export` is NEVER run — it prints secrets.
+ * - doubao: `auth status` — exit 0 + `登录成功` when signed in; exit 4 +
+ *   `login_required` when signed out; exit 7 (`conflict: 正在切换账号…`)
+ *   while a QR login is in flight = no evidence (never read as signed out).
  *
  * Agents without a verified status command simply have no entry here:
  * no probe runs, no state is claimed, and the panel falls back to the
@@ -54,8 +57,10 @@ const LOGIN_PROBE_MAX_OUTPUT = 64 * 1024
 interface LoginProbeSpec {
   /** Extra argv appended to the CONFIGURED program (def args excluded). */
   args: string[]
-  /** Read the verdict out of the captured stdout (exit code already 0). */
-  read: (stdout: string) => 'authenticated' | 'unauthenticated' | undefined
+  /** Read the verdict out of the captured stdout (exit code already 0 unless `readsExitCode`). */
+  read: (stdout: string, stderr: string, code: number | null) => 'authenticated' | 'unauthenticated' | undefined
+  /** Some CLIs signal "signed out" with a non-zero exit (doubao: 4). */
+  readsExitCode?: boolean
 }
 
 const QODER_STATUS: LoginProbeSpec = {
@@ -88,6 +93,24 @@ const OPENCODE_AUTH_LIST: LoginProbeSpec = {
 }
 
 /**
+ * Doubao CLI (measured on 2.39.1, isolated USERPROFILE): `auth status` is a
+ * read-only status command — exit 0 + `登录成功…` when signed in, exit 4 +
+ * `login_required: …` when not, exit 7 + `conflict: 正在切换账号` while a QR
+ * login is in flight. Only 0 + the success line and 4 + `login_required` are
+ * verdicts; everything else is no evidence. The output carries a user id and
+ * device id: read only the verdict, never forward the text.
+ */
+const DOUBAO_AUTH_STATUS: LoginProbeSpec = {
+  args: ['auth', 'status'],
+  readsExitCode: true,
+  read: (stdout, stderr, code) => {
+    if (code === 0 && stdout.includes('登录成功')) return 'authenticated'
+    if (code === 4 && stderr.includes('login_required')) return 'unauthenticated'
+    return undefined
+  },
+}
+
+/**
  * The probe for one agent definition, matched on the CONFIGURED program
  * (qodercli / qoderclicn / opencode, with an optional `.exe`/`.cmd` suffix) —
  * never on the agent id, so a renamed preset still probes and an unrelated
@@ -103,6 +126,7 @@ export function loginProbeSpecOf(def: LoginProbeDef): LoginProbeSpec | undefined
   const bare = configuredProgramKey(def.command)
   if (bare === 'qodercli' || bare === 'qoderclicn') return QODER_STATUS
   if (bare === 'opencode') return OPENCODE_AUTH_LIST
+  if (bare === 'doubao') return DOUBAO_AUTH_STATUS
   return undefined
 }
 
@@ -137,7 +161,9 @@ export async function probeExternalLoginState(
   try {
     child = spawner(launch.command, launch.args, {
       env,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      // stderr is piped too: doubao's `auth status` writes its verdict words
+      // there (`login_required:` on exit 4).
+      stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       // POSIX: own process group so the timeout kill reaches grandchildren
       // (the agy-usage path's shape); Windows kills by tree below.
@@ -153,6 +179,7 @@ export async function probeExternalLoginState(
   return await new Promise(resolve => {
     let settled = false
     let output = ''
+    let errOutput = ''
     const finish = (value: 'authenticated' | 'unauthenticated' | undefined): void => {
       if (settled) return
       settled = true
@@ -184,15 +211,23 @@ export async function probeExternalLoginState(
       }
       output += chunk.slice(0, LOGIN_PROBE_MAX_OUTPUT - output.length)
     })
+    // doubao's `auth status` writes its verdict words to stderr; other
+    // recipes keep reading stdout only and ignore this buffer.
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk: string) => {
+      if (errOutput.length < LOGIN_PROBE_MAX_OUTPUT) errOutput += chunk.slice(0, LOGIN_PROBE_MAX_OUTPUT - errOutput.length)
+    })
     child.on('error', () => finish(undefined))
     // `close`, not `exit`: stdio is drained by then, so the last output
     // chunk cannot race the verdict read.
     child.on('close', code => {
       if (code !== 0) {
-        finish(undefined)
+        // A recipe may read the exit code itself (doubao's `auth status`
+        // answers 4 for "signed out"); every other recipe keeps exit 0 only.
+        finish(spec.readsExitCode === true ? spec.read(output, errOutput, code) : undefined)
         return
       }
-      finish(spec.read(output))
+      finish(spec.read(output, errOutput, code))
     })
   })
 }

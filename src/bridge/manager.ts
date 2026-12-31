@@ -8,7 +8,7 @@ import type {
 import type {
   AcpAgentCatalog, AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpHeroBackdrop, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSessionArchiveDshResult, AgentSessionCapsResult, AgentSessionDeleteBatchResult, AgentSessionDeleteResult, AgentSessionListResult, AgentSkillsResult, AgentTestResult, AgentUsageResult, AgentView, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DetectedAgentInfo, ElicitationOutcome, GenerateOptions,
   LlmResolvedModelInfo,
-  AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, DoubaoQuotaAuthSurface, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
+  AcpIdleRelease, ActiveTurnView, ApprovalDeadlineKey, ApprovalDeadlinePatch, DoubaoLoginSurface, DoubaoQuotaAuthSurface, PendingElicitationView, PermissionAnswersInput, PermissionTimeoutMode, PluginReleaseNotes, PluginUpdateState, SaveGateFlushResult, SaveGateStatus, SessionView, SharedMcpSetPayload, StreamChunk,
   AcpAdvisorPatch, AcpAdvisorPresetsResult, AcpAdvisorRpcFace, AcpAdvisorSettings,
   AcpDelegateAgentDefaults, AcpDelegateConfig, AcpDelegatePolicy, AcpDelegateSettings, AcpStartSessionOpts, DelegateGuidance, DelegateSetPayload,
   SubagentDetailResult, SubagentRecord, ChatForkAdoptResult, ForkHandoffReason,
@@ -67,6 +67,7 @@ import type { AutoDefaultService, AutoDefaultAnswer } from './auto-default-servi
 import type { SkillsService } from './skills-service.ts'
 import type { AgyUsageService } from './agy-usage-service.ts'
 import type { DoubaoQuotaService } from './doubao-quota-service.ts'
+import type { DoubaoLoginService } from './doubao-login-service.ts'
 import type { SessionBootService } from './session-boot-service.ts'
 import { describeError } from './errors.ts'
 import { hasPromptSlot, lifecycleOf } from './session-lifecycle.ts'
@@ -110,6 +111,7 @@ export class BridgeManager {
   private readonly catalog: ModelCatalogService
   /** Official `agy usage --json` reads; account quota is agent-scoped, never session usage. */ private readonly usage: AgyUsageService
   /** Doubao web-session quota + authorization flow (`doubao/quota-auth-*` RPCs). */ private readonly doubaoQuota: DoubaoQuotaService
+  /** Doubao CLI QR sign-in (`doubao/login-*` RPCs); the panel shows the PNG the CLI wrote. */ private readonly doubaoLogin: DoubaoLoginService
   /** Settings + tuning cluster; owns the persisted preferences, the status cards and the hot application of both tuning windows (see `SettingsService`). */
   private readonly settings: SettingsService
   /** The entry-wired `acp_delegate` registration seam: sync reconciles the tool registration + force mask; the availability getters feed `delegateSettings`. */
@@ -295,6 +297,7 @@ export class BridgeManager {
     })
     this.usage = wired.usage
     this.doubaoQuota = wired.doubaoQuota
+    this.doubaoLogin = wired.doubaoLogin
     this.catalog = wired.catalog
     this.registry = wired.registry
     this.diagnostics = wired.diagnostics
@@ -784,6 +787,8 @@ export class BridgeManager {
   agentUsage(agentId: string, refresh = false): Promise<AgentUsageResult> { return this.usage.get(agentId, refresh) }
   /** Doubao web-quota authorization gestures (`doubao/quota-auth-*`). */
   get doubaoQuotaAuth(): DoubaoQuotaAuthSurface { return this.doubaoQuota }
+  /** Doubao CLI QR sign-in (`doubao/login-*`). */
+  get doubaoLoginAuth(): DoubaoLoginSurface { return this.doubaoLogin }
   async probeAgentModels(agentId: string, model?: string): Promise<AgentProbeModelsResult> {
     return this.catalog.probeAgentModels(agentId, model)
   }
@@ -863,6 +868,7 @@ export class BridgeManager {
   async shutdownAll(): Promise<void> {
     this.childWatchdog?.dispose()
     this.doubaoQuota.dispose()
+    this.doubaoLogin.dispose()
     return this.bridgeRegistry.shutdownAll().finally(() => { this.registry.dispose() })
   }
 

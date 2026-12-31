@@ -155,6 +155,16 @@ Measured on Doubao CLI `2.39.1` (Windows; also verified via `BridgeManager` +
   content (verified end-to-end on 2.39.1; non-image file attachments continue
   to use the plain text path reference). Doubao's native `readToTempUrl` can
   intermittently return `CREATE_ARTIFACT_FAILED` on a `Read` call; Doubao then
-  retries or inspects the file on its own. ACP `initialize.authMethods` is `[]`
-  — sign in from a terminal with `doubao login`; the login panel says this
-  explicitly instead of leaving an empty generic hint.
+  retries or inspects the file on its own. ACP `initialize.authMethods` is `[]`,
+  so the shared login panel has no terminal method for Doubao: for the
+  measured `doubao` program it renders `DoubaoLoginPanel`
+  (`src/client/doubao-login-panel.tsx`) instead — one click starts the host's
+  `DoubaoLoginService` (`src/bridge/doubao-login-service.ts`), which runs
+  `doubao login --qr=png`, reads the PNG path printed as `QR_IMAGE=<path>`,
+  and returns the image as a `data:` URL (`doubao/login-start` / `-status` /
+  `-cancel`) so the QR is a real raster shown IN the panel. This exists
+  because the CLI's default console QR (block characters, 33 rows) is clipped
+  by the default console height and rendered as hollow boxes by raster console
+  fonts — measured on Windows 2.39.1, unscannable. On exit code 0 the host
+  records the login (`AuthService.noteLoginCompleted`, method id `doubao-qr`).
+  `auth status` is the login-state probe recipe (`src/bridge/login-probe.ts`).
