@@ -2,6 +2,122 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.9.0] - 2026-12-31
+
+本版本新增 NTR Assistant 个人助理，扩展豆包与 Qoder 智能体支持、会话管理能力与 ACP v2 适配范围。
+
+### 新增
+
+- 新增 NTR Assistant 个人助理：提供侧栏入口、会话式面板与浮动球，支持 Markdown 渲染、消息操作、斜杠命令提示、粘性滚动、自定义名称与极简单色标志，并在对话中展示推理过程、错误详情、提示与图片媒体。([c7db57c](https://github.com/GDWhisper/dsh-ntr/commit/c7db57c))
+- 助理支持派发项目任务并跟踪运行状态，可向 ACP 智能体与 DSH 原生会话派发任务，并通过隔离 MCP 读取工作区、会话摘要与最近回合，在界面内处理审批与表单提问。([670bddd](https://github.com/GDWhisper/dsh-ntr/commit/670bddd))
+- 助理新增 DSH 原生模型通道，与 ACP 通道并存，可按任务选择通道、模型与思考等级，并统计原生用量。([dbf39a0](https://github.com/GDWhisper/dsh-ntr/commit/dbf39a0))
+- 助理派发名册支持项目负责人角色，每个角色可配置主备执行者，ACP 智能体与 DSH 原生会话均可担任，并支持从子智能体委派配置导入。([6eb1c8a](https://github.com/GDWhisper/dsh-ntr/commit/6eb1c8a))
+- 助理输入框支持文件选择、拖拽与粘贴附件，并支持仅附件发送。([620e491](https://github.com/GDWhisper/dsh-ntr/commit/620e491))
+- 助理支持对已有任务会话继续发送后续消息，并为非派发会话提供审批门禁。([d65a520](https://github.com/GDWhisper/dsh-ntr/commit/d65a520))
+- 新增双层 Markdown 记忆：全局用户画像与按工作区隔离的项目记忆，支持自动提取、设置页编辑与容量上限。([8d62809](https://github.com/GDWhisper/dsh-ntr/commit/8d62809))
+- 助理原生通道支持双水位上下文压缩、暖缓存影子摘要与冷唤醒。([7c603f9](https://github.com/GDWhisper/dsh-ntr/commit/7c603f9))
+- 助理启动与切换模型通道时探测并持久化原生模型的上下文窗口。([3ddb276](https://github.com/GDWhisper/dsh-ntr/commit/3ddb276))
+- 助理原生通道的默认上下文软上限提升至 128k，并提供 64k 至 1m 的快捷预设。([684b0e3](https://github.com/GDWhisper/dsh-ntr/commit/684b0e3))
+- 助理会话摘要支持按需读取最近回合摘录，并保留首轮与近期回合。([486dc9c](https://github.com/GDWhisper/dsh-ntr/commit/486dc9c))
+- 新增豆包 CLI 预设，自动规避其 MCP 限制并锁定不支持的委派与按需顾问开关，登录引导指向命令行登录。([221e198](https://github.com/GDWhisper/dsh-ntr/commit/221e198))
+- 豆包智能体支持图片输入，经本地临时文件与内置 Read 工具完成多模态读取。([2d09bf8](https://github.com/GDWhisper/dsh-ntr/commit/2d09bf8))
+- 新增豆包网页会话额度卡：支持浏览器授权或粘贴 Cookie 获取套餐窗口、赠额与到期信息，并展示额度明细与最早到期赠额。([41fe918](https://github.com/GDWhisper/dsh-ntr/commit/41fe918))
+- 豆包额度卡显示每日签到状态，并在可签到时提供安全的浏览器签到。([600564b](https://github.com/GDWhisper/dsh-ntr/commit/600564b))
+- 新增 qoder-acp 预设与 ACP v2 适配器，支持 Qoder 子智能体的记录与详情查看。([a1b9dee](https://github.com/GDWhisper/dsh-ntr/commit/a1b9dee))
+- 未显式标记版本的智能体在协商到 ACP v2 时自动切换并重连。([3836578](https://github.com/GDWhisper/dsh-ntr/commit/3836578))
+- 新增 qoder-cn-acp 预设，并接入 ACP v2 额度与状态数据，在输入框标签与用量卡中展示。([d2588e2](https://github.com/GDWhisper/dsh-ntr/commit/d2588e2))
+- 新增 Pi 子智能体追踪：识别运行状态、提供会话详情并送达延迟完成通知。([3ba3ac8](https://github.com/GDWhisper/dsh-ntr/commit/3ba3ac8))
+- Pi 预设支持一键安装 Pi 本体与 pi-acp 适配器。([ae1200e](https://github.com/GDWhisper/dsh-ntr/commit/ae1200e))
+- 会话管理新增批量选择与删除、排序与时间筛选、孤儿会话筛选、全部目录扫描、磁盘占用与首条消息预览、关联 DSH 会话跳转与一键归档。([cee2615](https://github.com/GDWhisper/dsh-ntr/commit/cee2615))
+
+### 改进
+
+- 对话与助理界面跟随宿主的字体与代码字号设置。([04ffb79](https://github.com/GDWhisper/dsh-ntr/commit/04ffb79))
+- 目录探测同步读取可见模型的思考等级，并在设置页显示同步数量。([dde9a25](https://github.com/GDWhisper/dsh-ntr/commit/dde9a25))
+- 思考等级按推理强度排序，未知等级保持原有声明顺序。([d025351](https://github.com/GDWhisper/dsh-ntr/commit/d025351))
+- 设置页页脚改为 GitHub 链接与反馈对话框，反馈内容可预填到仓库的 issue 表单，诊断信息移入日志页签。([980b589](https://github.com/GDWhisper/dsh-ntr/commit/980b589))
+- 溢出的顶级设置页签折叠为「更多」菜单，并保持当前页签高亮。([1172e9e](https://github.com/GDWhisper/dsh-ntr/commit/1172e9e))
+- NTR 设置页支持展开为宽视图并返回，保留当前页签与宿主面板状态。([63cf608](https://github.com/GDWhisper/dsh-ntr/commit/63cf608))
+- 设置页模型列表标题显示已选模型数量，搜索时同时显示筛选结果与已选数量。([3561178](https://github.com/GDWhisper/dsh-ntr/commit/3561178))
+- 统一设置页的模型、思考等级、下拉选择与开关控件，同名 ACP 模型变体保留描述信息。([927bfd1](https://github.com/GDWhisper/dsh-ntr/commit/927bfd1))
+- 会话管理的列出与刷新操作移入提示卡片，读屏播报范围收窄到变化的提示行。([dabc95d](https://github.com/GDWhisper/dsh-ntr/commit/dabc95d))
+- qoder 模型列表隐藏系统来源段并右对齐倍率。([3d235f2](https://github.com/GDWhisper/dsh-ntr/commit/3d235f2))
+- Qoder 与 Antigravity 用量卡的分组与额度标签完成本地化。([375bbcc](https://github.com/GDWhisper/dsh-ntr/commit/375bbcc))
+- 用量卡弱化小数部分与已用/剩余前后缀的显示。([a693b9f](https://github.com/GDWhisper/dsh-ntr/commit/a693b9f))
+- ACP 助理从休眠唤醒时即时显示占位消息与活动状态。([7e48ee2](https://github.com/GDWhisper/dsh-ntr/commit/7e48ee2))
+
+### 修复
+
+- 修复模型名较长时思考等级说明不可见的问题。([84411b1](https://github.com/GDWhisper/dsh-ntr/commit/84411b1))
+- 修复仅重复表达思考等级的会话模式出现在模式选择器中的问题。([fb3c5d3](https://github.com/GDWhisper/dsh-ntr/commit/fb3c5d3))
+- 修复 Pi 思考等级名称带有额外前缀的问题。([230e382](https://github.com/GDWhisper/dsh-ntr/commit/230e382))
+- 修复切换会话后待答问题卡片的表单草稿与分页位置丢失的问题。([f79818f](https://github.com/GDWhisper/dsh-ntr/commit/f79818f))
+- 修复切换智能体或选择后过期会话列表响应覆盖新选择的问题。([cd000d4](https://github.com/GDWhisper/dsh-ntr/commit/cd000d4))
+- 修复 CodeBuddy 结构化问题卡片操作按钮分行显示的问题，分页与提交取消归并到同一操作栏。([4835416](https://github.com/GDWhisper/dsh-ntr/commit/4835416))
+- 兼容 DSH 0.4.0：会话停止、工作区目录解析与 /file 命令来源同时支持 0.3.0 与 0.4.0 宿主。([0a06dcf](https://github.com/GDWhisper/dsh-ntr/commit/0a06dcf))
+- 修复 ACP LLM 适配器缺少图片请求目标导致图片路由报错的问题。([4678e3e](https://github.com/GDWhisper/dsh-ntr/commit/4678e3e))
+- 修复插件重载活动缺少会话标题时标签为空的问题。([0575a29](https://github.com/GDWhisper/dsh-ntr/commit/0575a29))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.9...v0.9.0
+
+---
+
+This release adds the NTR Assistant surface, broadens Doubao and Qoder agent support, and expands session management and ACP v2 compatibility.
+
+### Added
+
+- Add the NTR Assistant: a sidebar entry, conversation-first panel, and floating orb with Markdown rendering, message actions, slash command hints, sticky scroll, optional custom name, and a minimal monochrome logo, displaying reasoning, error details, notices, and image media in the conversation. ([c7db57c](https://github.com/GDWhisper/dsh-ntr/commit/c7db57c))
+- The assistant dispatches project tasks and tracks their run status across ACP agents and DSH native sessions, reads workspaces, session summaries, and recent turns through an isolated MCP, and handles approvals and form elicitations inline. ([670bddd](https://github.com/GDWhisper/dsh-ntr/commit/670bddd))
+- Add a DSH native model channel for the assistant alongside ACP, with per-task selection of channel, model, and thinking level and native usage accounting. ([dbf39a0](https://github.com/GDWhisper/dsh-ntr/commit/dbf39a0))
+- Support project-lead roles in the assistant dispatch roster, each with a primary and optional backup assignee drawn from ACP agents and DSH native sessions, and allow importing from subagent delegation defaults. ([6eb1c8a](https://github.com/GDWhisper/dsh-ntr/commit/6eb1c8a))
+- Support file picking, drag-and-drop, and pasted attachments in the assistant composer, including attachment-only sends. ([620e491](https://github.com/GDWhisper/dsh-ntr/commit/620e491))
+- Allow follow-up messages to existing task sessions with an approval gate for non-dispatched sessions. ([d65a520](https://github.com/GDWhisper/dsh-ntr/commit/d65a520))
+- Add two-layer Markdown memory with a global user profile and per-workspace project memory, including automatic extraction, settings editing, and size limits. ([8d62809](https://github.com/GDWhisper/dsh-ntr/commit/8d62809))
+- Add dual-watermark compaction, warm-cache shadow summaries, and cold wake to the assistant native channel. ([7c603f9](https://github.com/GDWhisper/dsh-ntr/commit/7c603f9))
+- Probe and persist the native model context window when the assistant starts or switches model channels. ([3ddb276](https://github.com/GDWhisper/dsh-ntr/commit/3ddb276))
+- Raise the assistant native channel default context soft cap to 128k and add quick presets from 64k to 1m. ([684b0e3](https://github.com/GDWhisper/dsh-ntr/commit/684b0e3))
+- Allow assistant session summaries to include bounded recent turn excerpts while keeping the first and latest turns. ([486dc9c](https://github.com/GDWhisper/dsh-ntr/commit/486dc9c))
+- Add the Doubao CLI preset with automatic MCP guardrails, locked unsupported delegation and on-demand advisor switches, and CLI login guidance. ([221e198](https://github.com/GDWhisper/dsh-ntr/commit/221e198))
+- Support image input for Doubao agents through a local temporary file and its built-in Read tool. ([2d09bf8](https://github.com/GDWhisper/dsh-ntr/commit/2d09bf8))
+- Add a Doubao web-session quota card that reads plan windows, gift quota, and expiry dates after browser authorization or cookie paste, with quota details and the soonest-expiring grant. ([41fe918](https://github.com/GDWhisper/dsh-ntr/commit/41fe918))
+- Show daily check-in status on the Doubao quota card and provide safe browser check-in when the account is claimable. ([600564b](https://github.com/GDWhisper/dsh-ntr/commit/600564b))
+- Add the qoder-acp preset and an ACP v2 adapter with Qoder subagent records and detail view. ([a1b9dee](https://github.com/GDWhisper/dsh-ntr/commit/a1b9dee))
+- Untagged agents switch to and reconnect over ACP v2 when negotiation reports v2. ([3836578](https://github.com/GDWhisper/dsh-ntr/commit/3836578))
+- Add the qoder-cn-acp preset and consume ACP v2 quota and status data in composer tags and the usage card. ([d2588e2](https://github.com/GDWhisper/dsh-ntr/commit/d2588e2))
+- Track Pi subagents through run status and session transcripts, with session details and late completion notifications. ([3ba3ac8](https://github.com/GDWhisper/dsh-ntr/commit/3ba3ac8))
+- Support one-click installation of the Pi CLI and pi-acp adapter from the Pi preset. ([ae1200e](https://github.com/GDWhisper/dsh-ntr/commit/ae1200e))
+- Add batch selection and deletion, sorting and age filters, orphan filtering, all-directory scanning, disk size and first-message previews, linked DSH conversation jumps, and one-click archiving to Session management. ([cee2615](https://github.com/GDWhisper/dsh-ntr/commit/cee2615))
+
+### Improved
+
+- Conversation and assistant surfaces follow the host font and code-size settings. ([04ffb79](https://github.com/GDWhisper/dsh-ntr/commit/04ffb79))
+- Catalog probes read thought levels for visible models and report the synchronized count in settings. ([dde9a25](https://github.com/GDWhisper/dsh-ntr/commit/dde9a25))
+- Thought levels sort by reasoning intensity while unknown levels keep their declared order. ([d025351](https://github.com/GDWhisper/dsh-ntr/commit/d025351))
+- Replace the settings footer status line with GitHub and feedback entries; feedback can prefill the repository issue form, and diagnostics move to the Logs tab. ([980b589](https://github.com/GDWhisper/dsh-ntr/commit/980b589))
+- Overflowing top-level settings tabs collapse into a More menu while keeping the active tab highlighted. ([1172e9e](https://github.com/GDWhisper/dsh-ntr/commit/1172e9e))
+- NTR settings can expand into a wide view and return while preserving the active tab and host panel state. ([63cf608](https://github.com/GDWhisper/dsh-ntr/commit/63cf608))
+- The settings model list header shows selected and filtered counts. ([3561178](https://github.com/GDWhisper/dsh-ntr/commit/3561178))
+- Unify model, thinking level, select, and switch controls across settings, preserving descriptions for same-name ACP model variants. ([927bfd1](https://github.com/GDWhisper/dsh-ntr/commit/927bfd1))
+- Move the Session management list and refresh actions into the prompt card and narrow screen-reader announcements to changing hint text. ([dabc95d](https://github.com/GDWhisper/dsh-ntr/commit/dabc95d))
+- Hide the system source segment and right-align multipliers in qoder model labels. ([3d235f2](https://github.com/GDWhisper/dsh-ntr/commit/3d235f2))
+- Localize Qoder and Antigravity usage card group and quota labels. ([375bbcc](https://github.com/GDWhisper/dsh-ntr/commit/375bbcc))
+- De-emphasize fractional digits and used/remaining affixes in the usage card. ([a693b9f](https://github.com/GDWhisper/dsh-ntr/commit/a693b9f))
+- Show live waking feedback and activity state immediately when messaging a hibernated ACP assistant. ([7e48ee2](https://github.com/GDWhisper/dsh-ntr/commit/7e48ee2))
+
+### Fixed
+
+- Keep the effort caption visible when the model name is long. ([84411b1](https://github.com/GDWhisper/dsh-ntr/commit/84411b1))
+- Drop session modes that only restate thought_level from the mode selector. ([fb3c5d3](https://github.com/GDWhisper/dsh-ntr/commit/fb3c5d3))
+- Remove the extra prefix from Pi thinking level names. ([230e382](https://github.com/GDWhisper/dsh-ntr/commit/230e382))
+- Preserve form drafts and page positions on pending question cards across session switches. ([f79818f](https://github.com/GDWhisper/dsh-ntr/commit/f79818f))
+- Prevent stale chat-list responses from overwriting a newer agent or choice selection. ([cd000d4](https://github.com/GDWhisper/dsh-ntr/commit/cd000d4))
+- Align CodeBuddy structured question actions in a single footer row, with paging on one side and submit/cancel on the other. ([4835416](https://github.com/GDWhisper/dsh-ntr/commit/4835416))
+- Support both DSH 0.3.0 and 0.4.0 hosts for session stop, workspace directory resolution, and /file command sources. ([0a06dcf](https://github.com/GDWhisper/dsh-ntr/commit/0a06dcf))
+- Implement the missing image request target on the ACP LLM adapter to prevent image route errors. ([4678e3e](https://github.com/GDWhisper/dsh-ntr/commit/4678e3e))
+- Fall back to session ids when plugin reload activity labels lack session titles. ([0575a29](https://github.com/GDWhisper/dsh-ntr/commit/0575a29))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.8.9...v0.9.0
+
 ## [0.8.9] - 2026-12-27
 
 这一版集中扩展了设置页的会话管理能力，并顺带改善附件转发与委派配置的选择体验。
