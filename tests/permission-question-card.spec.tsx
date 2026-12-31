@@ -11,6 +11,7 @@
 import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ensureAcpStyle } from '../src/client/acp-style.ts'
 import { PermissionDock } from '../src/client/permission-dock.tsx'
 import {
   PermissionQuestionCard,
@@ -78,6 +79,46 @@ describe('PermissionQuestionCard', () => {
     render(createElement(PermissionQuestionCard, { acp, permission: ask(), now: Date.now() }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Slow list/ })) })
     expect(acp.respondPermission).toHaveBeenCalledWith('req-q', undefined, { q_0: 'Slow list' })
+  })
+
+  it('puts Previous / Next and Submit / Cancel in one shared footer row', () => {
+    ensureAcpStyle()
+    const acp = fakeStore()
+    const permission = ask({
+      questions: [
+        { question: 'First?', options: [{ label: 'A' }, { label: 'B' }] },
+        { question: 'Second?', options: [{ label: 'C' }, { label: 'D' }] },
+      ],
+    })
+    const view = render(createElement(PermissionQuestionCard, { acp, permission, now: Date.now() }))
+    const footer = view.container.querySelector('.ntr-permission-actions.is-question-form') as HTMLElement
+    expect(footer).toBeTruthy()
+    // Column-stretch `is-question` stays on flat option questions, not this form.
+    expect(footer.classList.contains('is-question')).toBe(false)
+    const nav = footer.querySelector('.ntr-question-nav') as HTMLElement
+    const group = footer.querySelector('.ntr-question-submit-group') as HTMLElement
+    expect(nav.parentElement).toBe(footer)
+    expect(group.parentElement).toBe(footer)
+    expect(Array.from(nav.querySelectorAll('button')).map(button => button.textContent)).toEqual(['Previous', 'Next'])
+    expect(Array.from(group.querySelectorAll('button')).map(button => button.textContent)).toEqual(['Submit', 'Cancel'])
+
+    const css = Array.from(document.head.querySelectorAll('style'))
+      .map(node => node.textContent ?? '')
+      .find(text => text.includes('.ntr-question-submit-group')) ?? ''
+    expect(css).toMatch(/\.ntr-permission-actions\.is-question-form \.ntr-question-submit-group\s*\{[^}]*margin-left:\s*auto/)
+    expect(css).toMatch(/\.ntr-question-submit\s*\{[^}]*line-height:\s*calc\(20px \+ var\(--dsh-content-font-delta-secondary, 0px\)\); padding: 4px 12px/)
+    expect(css).toMatch(/\.ntr-question-nav-btn\s*\{[^}]*line-height:\s*calc\(20px \+ var\(--dsh-content-font-delta-secondary, 0px\)\); padding: 4px 10px/)
+
+    // Single multi-select question: no paging buttons, Submit + Cancel still share one compact group.
+    view.unmount()
+    const single = ask({
+      questions: [{ question: 'Which ones?', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] }],
+    })
+    const singleView = render(createElement(PermissionQuestionCard, { acp, permission: single, now: Date.now() }))
+    const singleFooter = singleView.container.querySelector('.ntr-permission-actions.is-question-form') as HTMLElement
+    expect(singleFooter.querySelector('.ntr-question-nav')).toBeNull()
+    expect(Array.from(singleFooter.querySelectorAll('.ntr-question-submit-group button')).map(button => button.textContent))
+      .toEqual(['Submit', 'Cancel'])
   })
 
   it('makes several questions collect a draft and submit explicitly', async () => {

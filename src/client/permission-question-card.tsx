@@ -276,7 +276,7 @@ export function PermissionQuestionCard({ acp, permission, now }: PermissionQuest
             </div>
           )
         })}
-        <div className="ntr-permission-actions is-question">
+        <div className="ntr-permission-actions is-question-form">
           {paged && (
             <div className="ntr-question-nav">
               <button
@@ -297,25 +297,27 @@ export function PermissionQuestionCard({ acp, permission, now }: PermissionQuest
               </button>
             </div>
           )}
-          {mustSubmit && (
+          <div className="ntr-question-submit-group">
+            {mustSubmit && (
+              <button
+                type="button"
+                className="ntr-question-submit"
+                disabled={busy || !complete}
+                onClick={() => { submit(questionAnswersOf(questions, drafts)) }}
+              >
+                {busy ? acp.label('提交中…', 'Submitting…') : acp.label('提交', 'Submit')}
+              </button>
+            )}
             <button
               type="button"
-              className="ntr-question-submit"
-              disabled={busy || !complete}
-              onClick={() => { submit(questionAnswersOf(questions, drafts)) }}
+              className="ntr-permission-cancel"
+              disabled={busy}
+              title={acp.label('取消这次提问（不选择任何选项）', 'Cancel this question without choosing an option')}
+              onClick={cancel}
             >
-              {busy ? acp.label('提交中…', 'Submitting…') : acp.label('提交', 'Submit')}
+              {acp.label('取消', 'Cancel')}
             </button>
-          )}
-          <button
-            type="button"
-            className="ntr-permission-cancel"
-            disabled={busy}
-            title={acp.label('取消这次提问（不选择任何选项）', 'Cancel this question without choosing an option')}
-            onClick={cancel}
-          >
-            {acp.label('取消', 'Cancel')}
-          </button>
+          </div>
         </div>
         {expiry !== undefined && <div className="ntr-permission-expiry">{expiry}</div>}
         {error !== undefined && <div className="ntr-permission-error" role="alert">{error}</div>}
