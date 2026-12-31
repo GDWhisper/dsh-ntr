@@ -14,6 +14,7 @@
 ## 快速命令（按影响面分层验收）
 
 - **门禁档位**：① **仅文档 / 注释**：`npm run verify:fast`（= `prepack`：`check:size` + `check:tests` + 两端 build，个位数秒；**不查测试文件类型**）+ diff 自查；② **纯界面文字 / 样式 / 局部前端**（`src/client/`，不动 `src/bridge/`、`src/protocol/`、`src/index.ts`）：`verify:fast` + grep / 对应 spec（`tests/panel/`、`tests/store/`、`session-controls.spec.ts`、`acp-menu.spec.tsx` 等，秒级；动到 `package.json` `description` ↔ `locale/en.json` `meta.description` 补跑 `tests/bridge.spec.ts`）；③ **单模块纯逻辑**（`src/impl/`、`src/update.ts` 等）：`verify:fast` + 对应 spec（改导出签名/共享类型时加跑所有引用测试，必要时 `npx vitest run --project unit`，约 2 分钟）；④ **核心 / 跨模块 / 进程 / 契约 / 发版收尾**（动到 `src/bridge/`、`src/protocol/` 核心契约、`src/index.ts`、`presets/acp/acp-guard.mjs`、Windows 路径或进程回收，或发版 / 多提交合并收尾）：全量 `npm run verify`（约 7 分钟，含 bridge 真实子进程 922 例；`prepack` 另由 `npm pack`/`publish` 触发，回归不许只挂在那里；CI `verify.yml` 在 push `main` / PR 上仍跑全量）。若仅改非核心常量、默认值或配套配置且工作区并存其他未提交改动，可按下方「Git 提交」的灵活条款以 `verify:fast` + 相关定向测试 + 独立审核先行提交。
+- **审核先于全量 verify**：独立上下文审核在动作顺序上**先于**全量 `npm run verify`——verify 只证明「当前这份代码」能过，审核一旦提出必修项，代码还要改，这次 verify 必然作废。确实要并行省墙钟时，**审核一返回必修项、或任何源码改动落地，就立即中断 verify**，修完再跑；**源码还可能动的时候不得起 verify**（等待期间自己复查出问题改了代码，同样按「中断重跑」处理）。收尾只跑**一次**全量：所有必修项修完后的那一跑才算数。
 - **常用定向命令**：单文件 / 单用例 `npx vitest run tests/bridge.spec.ts -t "spawns, initializes"`；非 bridge 桶 `npx vitest run --project unit`（其中 quota-refusal / agy-late-output / skills-server 仍起真实子进程）；`check:size` 与 `check:tests` 已接入 `.githooks/pre-commit`；要亲眼看 UI 渲染走 [host.md §6](./AGENTS/host.md) 的**优先视觉验证**路线（隔离 `dsh web` + `playwright-cli` 无头），不要在桌面 App 里翻无障碍树找入口。
 
 ## Git 提交
