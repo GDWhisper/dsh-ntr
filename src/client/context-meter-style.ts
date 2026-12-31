@@ -30,7 +30,6 @@ export const CONTEXT_METER_STYLE = `
 .ntr-acp-meter-budget { margin-top: 12px; padding-top: 12px; border-top: 0.5px solid var(--dsw-alias-border-l2, #e5e7eb); }
 .ntr-acp-meter-budget-label { margin-bottom: 10px; text-align: center; color: var(--dsw-alias-label-primary, #111827); font-size: 13px; line-height: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .ntr-acp-meter-slider { position: relative; height: 28px; }
-.ntr-acp-meter-slider.is-busy { opacity: 0.6; }
 .ntr-acp-meter-range { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: pan-y; cursor: pointer; }
 .ntr-acp-meter-range[aria-disabled="true"] { cursor: default; }
 .ntr-acp-meter-slider-track { position: relative; width: 100%; height: 28px; border-radius: 999px; corner-shape: round; overflow: hidden; background: var(--dsw-alias-interactive-bg-hover, #0000000d); }

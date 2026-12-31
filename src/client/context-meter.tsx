@@ -180,6 +180,7 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
   const [open, setOpen] = useState(false)
   const [anchor, setAnchor] = useState<HTMLElement>()
   const [draftIndex, setDraftIndex] = useState<number>()
+  const [pendingIndex, setPendingIndex] = useState<number>()
   const [dragging, setDragging] = useState(false)
   const [configBusy, setConfigBusy] = useState(false)
   const [configError, setConfigError] = useState<string>()
@@ -235,6 +236,7 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
     if (open && available) return
     commitSeqRef.current += 1
     clearDrag()
+    setPendingIndex(undefined)
     setConfigBusy(false)
     setConfigError(undefined)
   }, [available, open])
@@ -242,6 +244,7 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
   useEffect(() => {
     commitSeqRef.current += 1
     clearDrag()
+    setPendingIndex(undefined)
     setConfigBusy(false)
     setConfigError(undefined)
   }, [dshSessionId])
@@ -292,6 +295,7 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
     const target = windowControl.choices[index]
     if (target === undefined || index === windowControl.selectedIndex) return
     const seq = ++commitSeqRef.current
+    setPendingIndex(index)
     setConfigBusy(true)
     void acp.setChatSessionConfig(dshSessionId, windowControl.option.configId, target.id, windowControl.agentId)
       .then(() => acp.loadChatSessions(dshSessionId, { force: true }))
@@ -302,6 +306,7 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
       })
       .finally(() => {
         if (commitSeqRef.current === seq) {
+          setPendingIndex(undefined)
           setConfigBusy(false)
         }
       })
@@ -350,7 +355,7 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
   }
 
   const windowChoices = windowControl?.choices ?? []
-  const sliderIndex = draftIndex ?? windowControl?.selectedIndex ?? -1
+  const sliderIndex = draftIndex ?? pendingIndex ?? windowControl?.selectedIndex ?? -1
   const hasSliderValue = sliderIndex >= 0 && sliderIndex < windowChoices.length
   const fraction = hasSliderValue && windowChoices.length > 1 ? sliderIndex / (windowChoices.length - 1) : 0
   const activeChoiceName = hasSliderValue

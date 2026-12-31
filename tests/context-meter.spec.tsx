@@ -493,36 +493,67 @@ describe('AcpContextMeter', () => {
     view.setChatSessionConfig.mockImplementationOnce(() => new Promise<void>(resolve => { resolveSave = resolve }))
     fireEvent.change(slider, { target: { value: '1' } })
     expect(slider.getAttribute('aria-disabled')).toBe('true')
+    expect(slider.value).toBe('1')
+    expect(screen.getByText('600K 上下文')).toBeTruthy()
     expect(document.activeElement).toBe(slider)
     // Extra change while busy is ignored without firing another RPC.
     fireEvent.change(slider, { target: { value: '2' } })
     expect(view.setChatSessionConfig).toHaveBeenCalledTimes(1)
+    expect(slider.value).toBe('1')
     resolveSave()
     await vi.waitFor(() => { expect(slider.getAttribute('aria-disabled')).toBeNull() })
     expect(document.activeElement).toBe(slider)
 
-    // Dragging away and returning to the committed stop clears a prior inline error.
+    // Dragging and releasing holds the target stop until the RPC settles (no snap-back flicker).
+    let resolveDrag!: () => void
+    view.setChatSessionConfig.mockImplementationOnce(() => new Promise<void>(resolve => { resolveDrag = resolve }))
+    fireEvent.pointerDown(slider, { button: 0, pointerId: 7 })
+    fireEvent.change(slider, { target: { value: '2' } })
+    fireEvent.pointerUp(document.body, { pointerId: 7 })
+    expect(slider.value).toBe('2')
+    expect(screen.getByText('960K 上下文')).toBeTruthy()
+    expect(screen.getByRole('dialog').querySelector('.ntr-acp-meter-slider-fill')?.getAttribute('style')).toContain('1 *')
+    // Simulate ChatChoiceService writing the pick synchronously before resolving.
+    const committedSnapshot = snapshotWith({ used: 100_000, size: 600_000 }, 'chat-1', {
+      chatSessions: [{ agentId: 'codebuddy', sessionId: 'acp-1', usage: { used: 100_000, size: 600_000 } }],
+      agents: [{ id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', state: 'ready' }],
+      chatLockedAgent: { 'chat-1': 'codebuddy' },
+      chatChoice: { 'chat-1': { agentId: 'codebuddy', extraConfigs: { context_window: '960000' } } },
+      seatCatalogs: { codebuddy: codebuddyCatalog('300000') },
+    })
+    view.acp.getSnapshot = () => committedSnapshot
+    view.rerender(<AcpContextMeter acp={view.acp} sessionId="chat-1" useSession={useSession} />)
+    resolveDrag()
+    await vi.waitFor(() => { expect(slider.getAttribute('aria-disabled')).toBeNull() })
+    expect(slider.value).toBe('2')
+    expect(screen.getByText('960K 上下文')).toBeTruthy()
+
+    // Returning to the committed stop clears a prior inline error and reverts on failure.
     view.setChatSessionConfig.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectSave = reject }))
     fireEvent.change(slider, { target: { value: '1' } })
+    expect(slider.value).toBe('1')
     rejectSave(new Error('save failed'))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'save failed')
     await vi.waitFor(() => { expect(slider.getAttribute('aria-disabled')).toBeNull() })
+    expect(slider.value).toBe('2')
     fireEvent.pointerDown(slider, { button: 0, pointerId: 5 })
     fireEvent.change(slider, { target: { value: '1' } })
-    fireEvent.change(slider, { target: { value: '0' } })
+    fireEvent.change(slider, { target: { value: '2' } })
     fireEvent.pointerUp(document.body, { pointerId: 5 })
     expect(screen.queryByRole('alert')).toBeNull()
 
     // A rejection arriving after the card closes must not appear on reopen.
     let rejectAfterClose!: (reason?: unknown) => void
     view.setChatSessionConfig.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectAfterClose = reject }))
-    fireEvent.change(slider, { target: { value: '2' } })
+    fireEvent.change(slider, { target: { value: '0' } })
+    expect(slider.value).toBe('0')
     fireEvent.keyDown(document, { key: 'Escape' })
     rejectAfterClose(new Error('closed error'))
     await Promise.resolve()
     await Promise.resolve()
     fireEvent.click(screen.getByRole('button'))
     expect(screen.queryByRole('alert')).toBeNull()
+    expect((screen.getByRole('slider') as HTMLInputElement).value).toBe('2')
   })
 
   it('shows an inline error when saving fails and ignores stale failures after session switch', async () => {
