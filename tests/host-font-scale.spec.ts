@@ -124,8 +124,8 @@ describe('host font-size scale integration', () => {
     ensureAcpStyle()
     const acpCss = mountedCss('.ntr-acp-dialog-mask')
 
-    // Settings page scale (14/13/12 in dialog, 13/12/11 in dock strip) is unchanged.
-    expect(panelCss).toMatch(/\.dwa-root,\s*\.dwa-root\s+\.dwa-login-strip\s*\{[^}]*--ntr-font:\s*14px;[^}]*--ntr-font-sm:\s*13px;[^}]*--ntr-font-xs:\s*12px;/)
+    // Settings page scale (14/13/12 in dialog and feedback portal, 13/12/11 in dock strip) is unchanged.
+    expect(panelCss).toMatch(/\.dwa-root,\s*\.dwa-root\s+\.dwa-login-strip,\s*\.dwa-feedback-layer\s*\{[^}]*--ntr-font:\s*14px;[^}]*--ntr-font-sm:\s*13px;[^}]*--ntr-font-xs:\s*12px;/)
     expect(prop(ruleBody(panelCss, '.dwa-root'), 'font-size')).toBe('var(--ntr-font)')
     expect(prop(ruleBody(panelCss, '.dwa-page-title'), 'font-size')).toBe('18px')
 
