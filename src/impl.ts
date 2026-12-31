@@ -414,6 +414,14 @@ export {
 } from './impl/doubao-quota.ts'
 export type { DoubaoQuotaSnapshot, DoubaoWebCookie } from './impl/doubao-quota.ts'
 export {
+  DOUBAO_MODEL_RATE_LABEL_MAX_CHARS,
+  DOUBAO_MODEL_RATE_TAG_MAX_CHARS,
+  DOUBAO_MODEL_RATES_MAX_MODELS,
+  doubaoModelRateText,
+  parseDoubaoDeviceId,
+  parseDoubaoModelRates,
+} from './impl/doubao-model-rates.ts'
+export {
   DOUBAO_CHECKIN_CLAIM_PATH,
   DOUBAO_CHECKIN_DETAIL_PATH,
   DOUBAO_CHECKIN_GROUP,

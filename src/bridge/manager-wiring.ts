@@ -5,7 +5,7 @@ import type {
   ActiveTurnView,
   AgentProbeModelsResult,
 } from '../protocol.ts'
-import { advisorToolActive, advisorToolAvailable } from '../protocol.ts'
+import { advisorToolActive, advisorToolAvailable, isDoubaoCommand } from '../protocol.ts'
 import type { BridgeScope } from './identity.ts'
 import type {
   AdvisorSessionHooks,
@@ -51,6 +51,7 @@ import { AutoDefaultService } from './auto-default-service.ts'
 import { SkillsService } from './skills-service.ts'
 import { AgyUsageService } from './agy-usage-service.ts'
 import { DoubaoQuotaService } from './doubao-quota-service.ts'
+import { DoubaoModelRatesService } from './doubao-model-rates.ts'
 import { DoubaoLoginService } from './doubao-login-service.ts'
 import { registerAcpV2QuotaListener } from './acp-v2-quota-hub.ts'
 import { SessionBootService } from './session-boot-service.ts'
@@ -159,7 +160,25 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
   let autoDefault!: AutoDefaultService
   let boot!: SessionBootService
 
-  const doubaoQuota = new DoubaoQuotaService()
+  // Doubao per-model 倍率 tags: cached across restarts, refreshed only on
+  // explicit gestures (cookie authorization, usage-card refresh, model probe).
+  const doubaoModelRates = new DoubaoModelRatesService({
+    onUpdated: () => {
+      const updatedAt = Date.now()
+      for (const def of defsMap.values()) {
+        if (isDoubaoCommand(def)) hub.broadcast({ type: 'catalog/updated', agentId: def.id, updatedAt })
+      }
+    },
+  })
+  const doubaoQuota = new DoubaoQuotaService({
+    modelRates: doubaoModelRates,
+    doubaoProgram: () => {
+      for (const def of defsMap.values()) {
+        if (isDoubaoCommand(def)) return { command: def.command, ...(def.env === undefined ? {} : { env: def.env }) }
+      }
+      return undefined
+    },
+  })
   const usage = new AgyUsageService({
     defOf: agentId => defsMap.get(agentId),
     acpV2Quota: async agentId => {
@@ -200,6 +219,16 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     isAgentDeleted: agentId => admin.isAgentDeleted(agentId),
     bridgeForProbe: agentId => bridgeRegistry.bridgeFor(agentId, { kind: 'probe' }),
     releaseProbe: agentId => bridgeRegistry.pruneProbeBridge(agentId),
+    modelRateOf: (agentId, modelValue) => {
+      const def = defOf(agentId)
+      return def !== undefined && isDoubaoCommand(def) ? doubaoModelRates.rateOf(modelValue) : undefined
+    },
+    onModelsProbed: agentId => {
+      const def = defOf(agentId)
+      if (def !== undefined && isDoubaoCommand(def)) {
+        doubaoQuota.refreshModelRates({ command: def.command, ...(def.env === undefined ? {} : { env: def.env }) })
+      }
+    },
     advisorToolActive: () => advisorToolActive(settings.advisorSettings()),
     liveForkCapability: agentId => {
       for (const bridge of bridgeRegistry.bridgesOf(agentId)) {

@@ -36,7 +36,12 @@ export interface AgyUsageHost {
    * Doubao web-session quota (no CLI/ACP quota API; separate web credential).
    * Absent in hosts/tests without the web quota service.
    */
-  doubaoQuota?: { read(agentId: string): Promise<{ result: AgentUsageResult; cacheable: boolean }> }
+  doubaoQuota?: {
+    read(
+      agentId: string,
+      options?: { refresh?: boolean; command?: string; env?: Record<string, string> },
+    ): Promise<{ result: AgentUsageResult; cacheable: boolean }>
+  }
 }
 
 export interface AgyUsageProcessResult {
@@ -191,7 +196,7 @@ export class AgyUsageService {
     const running = this.inflight.get(agentId)
     if (running !== undefined) return refresh ? running.then(() => this.get(agentId, true)) : running
     const startRev = this.pushRevision.get(agentId) ?? 0
-    const task = (agy ? this.read(def) : v2 ? this.readAcpV2(def) : this.readDoubao(def))
+    const task = (agy ? this.read(def) : v2 ? this.readAcpV2(def) : this.readDoubao(def, refresh))
       .then(({ result, cacheable }) => {
         if ((this.pushRevision.get(agentId) ?? 0) !== startRev) {
           return this.cache.get(agentId)?.result ?? this.lastGood.get(agentId) ?? result
@@ -209,10 +214,12 @@ export class AgyUsageService {
     return task
   }
 
-  private async readDoubao(def: AcpAgentDef): Promise<{ result: AgentUsageResult; cacheable: boolean }> {
+  private async readDoubao(def: AcpAgentDef, refresh: boolean): Promise<{ result: AgentUsageResult; cacheable: boolean }> {
     const quota = this.host.doubaoQuota
     if (quota === undefined) return { result: unsupportedResult(def.id, '当前宿主不支持豆包额度查询。'), cacheable: true }
-    return quota.read(def.id)
+    return refresh
+      ? quota.read(def.id, { refresh: true, command: def.command, ...(def.env === undefined ? {} : { env: def.env }) })
+      : quota.read(def.id)
   }
 
   private async readAcpV2(def: AcpAgentDef): Promise<{ result: AgentUsageResult; cacheable: boolean }> {

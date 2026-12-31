@@ -168,3 +168,17 @@ Measured on Doubao CLI `2.39.1` (Windows; also verified via `BridgeManager` +
   fonts — measured on Windows 2.39.1, unscannable. On exit code 0 the host
   records the login (`AuthService.noteLoginCompleted`, method id `doubao-qr`).
   `auth status` is the login-state probe recipe (`src/bridge/login-probe.ts`).
+
+- **Per-model billing-rate tags (倍率):** Doubao's ACP `configOptions` carry
+  only value/name (no description, no quota), and the account quota is one
+  shared pool. The model menu rows carry `tag_list` text (`0.47x`,
+  `限时优惠 0.01x`, `小额免费`, …) keyed by `model_item_key` (= ACP model
+  value); the menu is returned only for the CLI-shaped `brief_list` request
+  (aid 1072024, `pkg_type=inhouse_version`, `DoubaoCli` UA) carrying the
+  device id printed by `doubao auth status`. NTR reads it only on explicit
+  gestures (web-cookie authorization, `agent/usage` refresh, model-list
+  probe), caches it in `doubao-model-rates.json` under `pluginStateDir()`,
+  and overlays the text as each model choice's `description` on the read
+  side (an agent-published description wins; the stored catalog is not
+  modified). Source: `src/bridge/doubao-model-rates.ts`,
+  `src/impl/doubao-model-rates.ts`.

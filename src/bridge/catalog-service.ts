@@ -133,6 +133,17 @@ export interface CatalogHost {
    * carries `authState` on the exposure frame.
    */
   authStateOf?(agentId: string): 'authenticated' | 'unauthenticated' | undefined
+  /**
+   * Doubao's per-model billing-rate tag (倍率, e.g. `0.47x` / `限时优惠 0.01x`)
+   * for one model value, when a cached table matches this agent. Optional
+   * seam: a host without it simply shows no rate text.
+   */
+  modelRateOf?(agentId: string, modelValue: string): string | undefined
+  /**
+   * One explicit full catalog probe finished for this agent
+   * (`agent/probe-models` without a model): the model-list refresh gesture.
+   */
+  onModelsProbed?(agentId: string): void
   /** Mutate the SHARED definition object in place (live bridges hold the same one). */
   patchDef(agentId: string, patch: { exposedModels: string[] }): void
   /** Write the agent registry back to `agents.json`. */
@@ -617,7 +628,29 @@ export class ModelCatalogService {
   cachedAgentModels(agentId: string): AgentProbeModelsResult | undefined {
     const entry = this.catalogs.get(agentId)
     if (entry === undefined) return undefined
-    return { agentId, catalog: entry.catalog, updatedAt: entry.updatedAt }
+    return { agentId, catalog: this.withModelRates(agentId, entry.catalog), updatedAt: entry.updatedAt }
+  }
+
+  /**
+   * Overlay the cached Doubao billing-rate tag on model choices that carry no
+   * description of their own. Returns the SAME catalog object when nothing
+   * changed — the persisted catalog must keep exactly what the agent
+   * published, so only the clones served to readers carry the overlay.
+   */
+  private withModelRates(agentId: string, catalog: AcpAgentCatalog): AcpAgentCatalog {
+    const model = catalog.model
+    const rateOf = this.host.modelRateOf?.bind(this.host)
+    if (rateOf === undefined || model === undefined) return catalog
+    let changed = false
+    const choices = model.choices.map(choice => {
+      if (choice.description !== undefined) return choice
+      const rate = rateOf(agentId, choice.value)
+      if (rate === undefined || rate === '') return choice
+      changed = true
+      return { ...choice, description: rate }
+    })
+    if (!changed) return catalog
+    return { ...catalog, model: { ...model, choices } }
   }
 
   /**
@@ -711,11 +744,18 @@ export class ModelCatalogService {
           throw new AcpError('unsupported', `acp: agent "${agentId}" did not report thought levels for model "${model}"`)
         }
         const learned = this.catalogs.get(agentId)
-        return { agentId, catalog: learned?.catalog ?? {}, updatedAt: learned?.updatedAt ?? Date.now() }
+        return {
+          agentId,
+          catalog: learned === undefined ? {} : this.withModelRates(agentId, learned.catalog),
+          updatedAt: learned?.updatedAt ?? Date.now(),
+        }
       }
       const entry = this.absorbCatalog(agentId, configOptions, sweepResult?.observations)
       // A fresh probe answers in the CURRENT schema by construction.
       this.catalogStale.delete(agentId)
+      // The model list's own refresh gesture: the host may refresh other
+      // model metadata tied to this agent (Doubao's rate tags) off the same click.
+      this.host.onModelsProbed?.(agentId)
       const thoughtProbe: AgentProbeThoughtSummary | undefined = sweepResult === undefined
         ? undefined
         : {
@@ -726,7 +766,7 @@ export class ModelCatalogService {
         }
       return {
         agentId,
-        catalog: entry.catalog,
+        catalog: this.withModelRates(agentId, entry.catalog),
         updatedAt: entry.updatedAt,
         ...(thoughtProbe !== undefined ? { thoughtProbe } : {}),
       }
@@ -803,6 +843,9 @@ export class ModelCatalogService {
     const variants: AgentCatalogResult['variants'] = []
     for (const choice of choices) {
       if (!offered.has(choice.value)) continue
+      // Doubao's model menu carries the billing-rate tag (倍率) instead of a
+      // description; overlay it when the agent itself published none.
+      const description = choice.description ?? this.host.modelRateOf?.(agentId, choice.value)
       variants.push({
         id: buildAdapterModelId(def.id, choice.value),
         // The MODEL name alone, not `<agent> · <model>`: the picker already
@@ -810,7 +853,7 @@ export class ModelCatalogService {
         // to the agent chip, so repeating the agent name in every row was noise
         // on top of noise (user report, 2026-10-18).
         name: choice.name,
-        ...(choice.description !== undefined ? { description: choice.description } : {}),
+        ...(description === undefined ? {} : { description }),
       })
     }
     const reasoning = this.reasoningMeta(agentId)
@@ -839,6 +882,9 @@ export class ModelCatalogService {
       ? undefined
       : modelOption?.choices.find(choice => choice.value === currentModelValue)
         ?? { value: currentModelValue, name: currentModelValue }
+    const currentModelDescription = currentModelChoice === undefined
+      ? undefined
+      : currentModelChoice.description ?? this.host.modelRateOf?.(agentId, currentModelChoice.value)
     const baseName = currentModelChoice === undefined
       ? title
       : `${title} · ${currentModelChoice.name}`
@@ -867,7 +913,7 @@ export class ModelCatalogService {
         currentModel: {
           value: currentModelChoice.value,
           name: currentModelChoice.name,
-          ...(currentModelChoice.description === undefined ? {} : { description: currentModelChoice.description }),
+          ...(currentModelDescription === undefined ? {} : { description: currentModelDescription }),
         },
       }),
       // Same reason, for the mode select: before `session/new` there is no live
@@ -945,12 +991,13 @@ export class ModelCatalogService {
     // here, exactly like the composer's "unknown" card — borrowing the
     // agent-level list would advertise another model's levels as this one's.
     const reasoning = this.modelReasoning(agentId, choice) ?? undefined
+    const description = modelChoice.description ?? this.host.modelRateOf?.(agentId, choice)
     return {
       provider,
       id: model,
       name: `${title} · ${modelChoice.name}`,
       context,
-      ...(modelChoice.description !== undefined ? { description: modelChoice.description } : {}),
+      ...(description === undefined ? {} : { description }),
       ...(reasoning !== undefined ? { reasoning } : {}),
     }
   }

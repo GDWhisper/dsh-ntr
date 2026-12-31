@@ -22,6 +22,16 @@ const DOUBAO_WEBCOOKIE_VERSION = 1
 /** Distinguishes overlapping saves in one host process (temp file names). */
 let saveSequence = 0
 
+/**
+ * The Doubao per-model rate cache (倍率 tags), as far as this service needs
+ * it: refresh on an explicit gesture. Absent in hosts/tests without the cache.
+ */
+export interface DoubaoModelRatesPort {
+  refresh(input: { cookie: string; command?: string; env?: Record<string, string> }): Promise<void>
+  /** Optional: tell the cache the host is going away. */
+  dispose?(): void
+}
+
 export interface DoubaoQuotaServiceDeps {
   /** Override the credential file path (tests). Defaults under `pluginStateDir()`. */
   cookiePath?: string
@@ -33,6 +43,10 @@ export interface DoubaoQuotaServiceDeps {
   checkin?: Partial<DoubaoCheckinBrowserDeps>
   /** Injected runner override (tests); defaults to `runDoubaoCheckinInBrowser`. */
   checkinRunner?: (input: DoubaoCheckinBrowserInput, deps?: DoubaoCheckinBrowserDeps) => Promise<DoubaoCheckinActionResult>
+  /** Doubao model-rate cache refreshed after a successful authorization / manual refresh. */
+  modelRates?: DoubaoModelRatesPort
+  /** The Doubao CLI program + env (roster lookup) for the cookie-commit rate refresh. */
+  doubaoProgram?: () => { command?: string; env?: Record<string, string> } | undefined
 }
 
 export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
@@ -41,6 +55,8 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
   private readonly auth: DoubaoWebAuthFlow
   private readonly checkinDeps: Partial<DoubaoCheckinBrowserDeps> | undefined
   private readonly checkinRunner: (input: DoubaoCheckinBrowserInput, deps?: DoubaoCheckinBrowserDeps) => Promise<DoubaoCheckinActionResult>
+  private readonly modelRates: DoubaoModelRatesPort | undefined
+  private readonly doubaoProgram: (() => { command?: string; env?: Record<string, string> } | undefined) | undefined
   private inflightCheckin?: Promise<DoubaoCheckinActionResult>
   private checkinAbort?: AbortController
   private disposed = false
@@ -50,6 +66,8 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
     this.fetcher = deps.fetcher ?? fetch
     this.checkinDeps = deps.checkin
     this.checkinRunner = deps.checkinRunner ?? runDoubaoCheckinInBrowser
+    this.modelRates = deps.modelRates
+    this.doubaoProgram = deps.doubaoProgram
     this.auth = new DoubaoWebAuthFlow({
       commit: cookieHeader => this.commitCookie(cookieHeader),
       stateDir: () => dirname(this.cookiePath),
@@ -62,7 +80,10 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
    * `unsupported` + `webAuth: 'doubao'` so the card offers the authorization
    * gesture; an expired web session is `error` + the same marker.
    */
-  async read(agentId: string): Promise<{ result: AgentUsageResult; cacheable: boolean }> {
+  async read(
+    agentId: string,
+    options: { refresh?: boolean; command?: string; env?: Record<string, string> } = {},
+  ): Promise<{ result: AgentUsageResult; cacheable: boolean }> {
     const cookie = this.loadCookie()
     if (cookie === undefined) {
       this.auth.clearVerified()
@@ -81,6 +102,15 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
         }
       }
       return { result: { agentId, status: 'error', groups: [], message: outcome.error }, cacheable: true }
+    }
+    // The explicit refresh gesture (usage card 刷新, model-list probe) also
+    // re-reads the per-model 倍率 tags; a plain cached read never does.
+    if (options.refresh === true) {
+      this.refreshModelRates(
+        options.command === undefined
+          ? this.doubaoProgram?.()
+          : { command: options.command, ...(options.env === undefined ? {} : { env: options.env }) },
+      )
     }
     return {
       result: {
@@ -160,6 +190,23 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
     this.disposed = true
     this.checkinAbort?.abort()
     this.auth.dispose()
+    this.modelRates?.dispose?.()
+  }
+
+  /**
+   * Re-read the Doubao model-rate table in the background (best effort; never
+   * throws and never delays the caller). Needs the saved web cookie; the CLI
+   * program supplies the device id the model-menu read requires.
+   */
+  refreshModelRates(target?: { command?: string; env?: Record<string, string> }): void {
+    if (this.modelRates === undefined || this.disposed) return
+    const cookie = this.loadCookie()
+    if (cookie === undefined) return
+    void this.modelRates.refresh({
+      cookie,
+      ...(target?.command === undefined ? {} : { command: target.command }),
+      ...(target?.env === undefined ? {} : { env: target.env }),
+    }).catch(() => {})
   }
 
   private async readCookie(cookie: string): Promise<DoubaoQuotaReadResult> {
@@ -177,6 +224,8 @@ export class DoubaoQuotaService implements DoubaoQuotaAuthSurface {
       return outcome.signIn === 'expired' ? '豆包网页登录已失效，请重新授权。' : outcome.error
     }
     if (!this.saveCookie(cookieHeader)) return '无法保存豆包网页凭据，请检查状态目录写入权限。'
+    // A freshly authorized web cookie also unlocks the model-menu 倍率 read.
+    this.refreshModelRates(this.doubaoProgram?.())
     return undefined
   }
 
