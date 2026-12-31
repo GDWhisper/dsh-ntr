@@ -23,9 +23,9 @@ function ThinkIcon() {
   return (
     <AssistantIcon
       name="IconThinkOutlineRegular"
-      size={13}
+      size={12}
       fallback={(
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M8 2a4 4 0 0 0-2.5 7.1V11h5V9.1A4 4 0 0 0 8 2Z" />
           <path d="M6.2 13h3.6" />
         </svg>
@@ -145,7 +145,7 @@ export function AssistantReasoningBlock({
 
   if (HostDisclosure !== undefined) {
     return (
-      <div className="ntr-asst-part-box">
+      <div className="ntr-asst-reasoning">
         <HostDisclosure
           icon={<ThinkIcon />}
           title={title}
@@ -154,30 +154,32 @@ export function AssistantReasoningBlock({
           running={streaming}
           expandOnRowClick={true}
           onToggle={() => setOpen(prev => !prev)}
-          className="ntr-asst-part-disclosure"
-          rowClassName="ntr-asst-disclosure-row"
+          className="ntr-asst-reasoning-disclosure"
+          rowClassName="ntr-asst-reasoning-row"
+          leadingClassName="ntr-asst-reasoning-leading"
+          titleClassName="ntr-asst-reasoning-title"
         >
-          <div className="ntr-asst-part-body">{reasoning}</div>
+          <div className="ntr-asst-reasoning-body">{reasoning}</div>
         </HostDisclosure>
       </div>
     )
   }
 
   return (
-    <div className="ntr-asst-part-box">
+    <div className="ntr-asst-reasoning">
       <button
         type="button"
-        className="ntr-asst-part-toggle"
+        className="ntr-asst-reasoning-row"
         aria-expanded={open}
         onClick={() => setOpen(prev => !prev)}
       >
         <ThinkIcon />
-        <span className="ntr-asst-part-toggle-title">
+        <span className="ntr-asst-reasoning-title">
           {streaming ? <AssistantTextShimmer active={true}>{title}</AssistantTextShimmer> : title}
         </span>
         <ChevronIcon open={open} />
       </button>
-      {open && <div className="ntr-asst-part-body">{reasoning}</div>}
+      {open && <div className="ntr-asst-reasoning-body">{reasoning}</div>}
     </div>
   )
 }

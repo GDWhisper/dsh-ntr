@@ -459,10 +459,18 @@ const ASSISTANT_CSS = `
 .ntr-asst-msg-activity {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  color: var(--dsw-alias-label-secondary, #5c6370);
+  gap: 5px;
+  margin-top: 4px;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
+  font-weight: 400;
+  color: var(--dsw-alias-label-tertiary, #737882);
+}
+
+.ntr-asst-msg-activity .ntr-asst-dot {
+  width: 6px;
+  height: 6px;
+  opacity: 0.72;
 }
 
 .ntr-asst-msg-activity.is-inline {

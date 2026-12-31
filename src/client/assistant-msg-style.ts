@@ -254,7 +254,7 @@ const ASSISTANT_MSG_CSS = `
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .ntr-asst-msg-meta-row {
@@ -467,7 +467,110 @@ const ASSISTANT_MSG_CSS = `
   }
 }
 
-/* Phase 3: Thinking, Tool calls, Error card, Sent image thumbnails */
+/* Quiet, borderless reasoning disclosure so reply prose stays visually primary */
+.ntr-asst-reasoning {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ntr-asst-reasoning .ntr-asst-reasoning-disclosure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 100%;
+}
+
+.ntr-asst-reasoning .ntr-asst-reasoning-disclosure > :not(.ntr-asst-reasoning-row) {
+  align-self: stretch;
+}
+
+.ntr-asst-reasoning .ntr-asst-reasoning-row {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  flex: 0 0 auto;
+  gap: 4px;
+  width: auto;
+  max-width: calc(100% + 6px);
+  height: auto;
+  min-height: 20px;
+  padding: 1px 6px;
+  margin-left: -6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--dsw-alias-label-tertiary, #737882);
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.ntr-asst-reasoning .ntr-asst-reasoning-row:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #3f66e6));
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .ntr-asst-reasoning .ntr-asst-reasoning-row:hover {
+    background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08));
+    color: var(--dsw-alias-label-secondary, #5f6570);
+  }
+}
+
+.ntr-asst-reasoning .ntr-asst-reasoning-leading {
+  width: 12px;
+  height: 12px;
+  margin-right: 0;
+  flex-shrink: 0;
+}
+
+.ntr-asst-reasoning .ntr-asst-reasoning-row svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.ntr-asst-reasoning .ntr-asst-reasoning-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 400;
+}
+
+.ntr-asst-reasoning .ntr-asst-reasoning-row span {
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 400;
+}
+
+.ntr-asst-reasoning-body {
+  align-self: stretch;
+  margin: 3px 0 2px 5px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.2));
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
+  color: var(--dsw-alias-label-tertiary, #737882);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* Phase 3: Tool calls, Error card, Sent image thumbnails */
 .ntr-asst-part-box {
   border-radius: var(--dsw-radius-sm, 8px);
   border: 1px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.16));
