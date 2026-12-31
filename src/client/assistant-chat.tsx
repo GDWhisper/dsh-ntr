@@ -8,7 +8,7 @@
  * - Pending approvals appear inline as relayed confirmation cards unless
  *   suppressed while the slide-over activity drawer renders them.
  */
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent } from 'react'
 import {
   extractClipboardFiles,
   formatAttachmentBytes,
@@ -16,14 +16,13 @@ import {
   revokeDraftAttachmentPreviews,
   type AssistantDraftAttachment,
 } from './assistant-attachment-utils.ts'
+import { useStickyScroll } from './assistant-chat-hooks.ts'
 import { AssistantRelayAsks, AssistantTaskReceipts, summarizeAssistantActivity } from './assistant-inbox.tsx'
 import { AssistantLogo } from './assistant-logo.tsx'
+import { AssistantMessageItem } from './assistant-message.tsx'
 import {
   AssistantIcon,
-  AssistantMarkdown,
-  AssistantTextShimmer,
   AssistantTooltip,
-  AssistantUserBubble,
   type AssistantMarkdownLabels,
 } from './assistant-primitives.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
@@ -62,16 +61,6 @@ function PlusIcon() {
         </svg>
       )}
     />
-  )
-}
-
-function ImageIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
-      <circle cx="5.5" cy="6" r="1.1" />
-      <path d="M2.5 11.5 6 8l2.5 2.5 2-2 3 3" />
-    </svg>
   )
 }
 
@@ -126,22 +115,18 @@ function StopIcon() {
   )
 }
 
-function formatAssistantActivity(
-  acp: AcpStore,
-  activity: NonNullable<AssistantSnapshot['messages']>[number]['activity'],
-  activityLabel?: string,
-): string {
-  switch (activity) {
-    case 'waking':
-      return acp.label('正在唤醒助理…', 'Waking up assistant…')
-    case 'tool':
-      return activityLabel !== undefined && activityLabel !== ''
-        ? acp.label(`正在调用 ${activityLabel}…`, `Calling ${activityLabel}…`)
-        : acp.label('正在调用工具…', 'Calling tool…')
-    case 'thinking':
-    default:
-      return acp.label('正在思考…', 'Thinking…')
-  }
+function ChevronDownIcon() {
+  return (
+    <AssistantIcon
+      name="IconChevronDownOutlineRegular"
+      size={13}
+      fallback={(
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 6l4 4 4-4" />
+        </svg>
+      )}
+    />
+  )
 }
 
 function hasFileTransfer(data: DataTransfer | null | undefined): boolean {
@@ -187,8 +172,8 @@ export function AssistantChat({
   const [compacting, setCompacting] = useState(false)
   const [compactNotice, setCompactNotice] = useState<string>()
   const [coldWakeDismissedAt, setColdWakeDismissedAt] = useState<number>()
+  const [slashDismissed, setSlashDismissed] = useState(false)
   const [submitError, setSubmitError] = useState<string>()
-  const bottomRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const dragDepthRef = useRef(0)
@@ -213,9 +198,23 @@ export function AssistantChat({
     && coldWakeDismissedAt !== contextStatus.lastTurnAt
   const lastMsg = messages.length > 0 ? messages[messages.length - 1] : undefined
   const lastMsgTextLen = lastMsg?.text.length ?? 0
-  const lastMsgActivityKey = `${lastMsg?.activity ?? ''}:${lastMsg?.activityLabel ?? ''}`
+  const lastMsgActivityKey = `${lastMsg?.id ?? ''}:${lastMsg?.status ?? ''}:${lastMsg?.activity ?? ''}:${lastMsg?.activityLabel ?? ''}`
   const attentionCount = summarizeAssistantActivity(ui, snapshot).attentionCount
   const canSend = !busy && !compacting && !readingFiles && (draft.trim() !== '' || attachments.length > 0)
+  const actionDisabled = busy || compacting || readingFiles
+  const scrollDepsKey = `${String(messages.length)}:${String(lastMsgTextLen)}:${lastMsgActivityKey}:${String(tasks.length)}:${String(attentionCount)}`
+  const { scrollRef, bottomRef, onScroll, showJumpToBottom, scrollToBottom } = useStickyScroll(scrollDepsKey)
+  const showSlashCompact =
+    isNativeChannel
+    && !busy
+    && !slashDismissed
+    && draft.trimStart().startsWith('/')
+    && '/compact'.startsWith(draft.trimStart().toLowerCase())
+
+  const contextRatio = contextStatus !== undefined && contextStatus.compactionThresholdTokens > 0
+    ? Math.min(1, Math.max(0, contextStatus.estimatedTokens / contextStatus.compactionThresholdTokens))
+    : 0
+  const contextFillClass = contextRatio >= 0.92 ? 'is-danger' : contextRatio >= 0.75 ? 'is-warn' : ''
 
   useEffect(() => {
     if (busy) {
@@ -235,10 +234,6 @@ export function AssistantChat({
       }
     }
   }, [])
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [messages.length, lastMsgTextLen, lastMsgActivityKey, tasks.length, attentionCount])
 
   useEffect(() => {
     if (!autoFocusInput) return
@@ -266,7 +261,11 @@ export function AssistantChat({
   }, [busy])
 
   const addFiles = (files: readonly File[]): Promise<void> => {
-    if (files.length === 0 || busy) return Promise.resolve()
+    if (files.length === 0) return Promise.resolve()
+    if (busy) {
+      setSubmitError(acp.label('当前正在回复中，请稍后再添加附件', 'Wait for the current reply to finish before attaching files'))
+      return Promise.resolve()
+    }
     setSubmitError(undefined)
     readingCountRef.current++
     setReadingFiles(true)
@@ -336,7 +335,7 @@ export function AssistantChat({
   ): Promise<boolean> => {
     const trimmed = text.trim()
     if ((trimmed === '' && draftItems.length === 0) || busy || compacting || readingFiles) return false
-    if (trimmed === '/compact' && draftItems.length === 0 && isNativeChannel) {
+    if (trimmed.toLowerCase() === '/compact' && draftItems.length === 0 && isNativeChannel) {
       if (clearIfMatches) setDraft('')
       await runManualCompact()
       return true
@@ -346,6 +345,8 @@ export function AssistantChat({
     }
     setSubmitError(undefined)
     setCompactNotice(undefined)
+    setSlashDismissed(false)
+    scrollToBottom()
     const sentIds = new Set(draftItems.map(item => item.localId))
     if (clearIfMatches) {
       setDraft(current => (current.trim() === trimmed ? '' : current))
@@ -434,6 +435,12 @@ export function AssistantChat({
     void addFiles(pasted)
   }
 
+  const sendTextRef = useRef(sendText)
+  sendTextRef.current = sendText
+  const handleRetry = useCallback((prompt: string) => {
+    void sendTextRef.current(prompt, false)
+  }, [])
+
   const starters = [
     acp.label('帮我看看现在有哪些任务在跑', 'Check what tasks are running right now'),
     acp.label('总结最近完成的会话进展', 'Summarize recent completed sessions'),
@@ -497,7 +504,12 @@ export function AssistantChat({
         </div>
       )}
 
-      <div className="ntr-asst-chat-scroll" aria-label={acp.label('助理对话', 'Assistant conversation')}>
+      <div
+        ref={scrollRef}
+        className="ntr-asst-chat-scroll"
+        aria-label={acp.label('助理对话', 'Assistant conversation')}
+        onScroll={onScroll}
+      >
         <div className="ntr-asst-chat-col">
           {showEmptyHero ? (
             <div className={`ntr-asst-hero${compact ? ' is-compact' : ''}`}>
@@ -531,63 +543,28 @@ export function AssistantChat({
             </div>
           ) : (
             <div className="ntr-asst-messages">
-              {messages.map(msg => (
-                msg.role === 'user' ? (
-                  <AssistantUserBubble
+              {messages.map((msg, idx) => {
+                const isLatestAssistantError = msg.role === 'assistant'
+                  && msg.status === 'error'
+                  && !messages.slice(idx + 1).some(later => later.role === 'user')
+                const prevUser = isLatestAssistantError && idx > 0 && messages[idx - 1]?.role === 'user'
+                  ? messages[idx - 1]
+                  : undefined
+                const retryPrompt = prevUser !== undefined && prevUser.text.trim() !== '' ? prevUser.text : undefined
+                return (
+                  <AssistantMessageItem
                     key={msg.id}
-                    className="ntr-asst-msg-user"
-                    isError={msg.status === 'error'}
-                  >
-                    {msg.attachments !== undefined && msg.attachments.length > 0 && (
-                      <div className="ntr-asst-msg-attachments">
-                        {msg.attachments.map((att, idx) => (
-                          <span key={`${msg.id}-att-${String(idx)}`} className="ntr-asst-msg-att-chip" title={att.name}>
-                            {att.kind === 'image' ? <ImageIcon /> : <FileIcon />}
-                            <span className="ntr-asst-att-name">{att.name}</span>
-                            <span className="ntr-asst-att-size">{formatAttachmentBytes(att.bytes)}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {msg.text !== '' && <div>{msg.text}</div>}
-                  </AssistantUserBubble>
-                ) : (
-                  <div key={msg.id} className="ntr-asst-msg-row">
-                    <span className="ntr-asst-avatar" aria-hidden="true">
-                      <AssistantLogo style={logoStyle} />
-                    </span>
-                    <div className={`ntr-asst-msg-assistant${msg.status === 'error' ? ' is-error' : ''}`}>
-                      {msg.text !== '' ? (
-                        <>
-                          <AssistantMarkdown
-                            text={msg.text}
-                            streaming={msg.status === 'streaming'}
-                            compact={compact}
-                            labels={markdownLabels}
-                          />
-                          {msg.status === 'streaming' && msg.activity === 'tool' && (
-                            <div className="ntr-asst-msg-activity" role="status">
-                              <span className="ntr-asst-dot is-running" aria-hidden="true" />
-                              <AssistantTextShimmer active={true}>
-                                {formatAssistantActivity(acp, msg.activity, msg.activityLabel)}
-                              </AssistantTextShimmer>
-                            </div>
-                          )}
-                        </>
-                      ) : msg.status === 'streaming' ? (
-                        <span className="ntr-asst-msg-activity is-inline" role="status">
-                          <span className="ntr-asst-dot is-running" aria-hidden="true" />
-                          <AssistantTextShimmer active={true}>
-                            {formatAssistantActivity(acp, msg.activity, msg.activityLabel)}
-                          </AssistantTextShimmer>
-                        </span>
-                      ) : msg.status === 'cancelled' ? (
-                        acp.label('已取消', 'Cancelled')
-                      ) : ''}
-                    </div>
-                  </div>
+                    acp={acp}
+                    msg={msg}
+                    compact={compact}
+                    logoStyle={logoStyle}
+                    markdownLabels={markdownLabels}
+                    actionDisabled={actionDisabled}
+                    {...(retryPrompt === undefined ? {} : { retryPrompt })}
+                    onRetry={handleRetry}
+                  />
                 )
-              ))}
+              })}
             </div>
           )}
 
@@ -598,6 +575,7 @@ export function AssistantChat({
                 tasks={tasks}
                 onOpenSession={onOpenSession}
                 limit={receiptLimit}
+                {...(onOpenActivity === undefined ? {} : { onViewAll: onOpenActivity })}
               />
             </div>
           )}
@@ -614,6 +592,20 @@ export function AssistantChat({
           <div ref={bottomRef} />
         </div>
       </div>
+
+      {showJumpToBottom && (
+        <div className="ntr-asst-scroll-anchor">
+          <button
+            type="button"
+            className="ntr-asst-scroll-btn"
+            aria-label={acp.label('回到底部', 'Jump to bottom')}
+            onClick={scrollToBottom}
+          >
+            <ChevronDownIcon />
+            <span>{acp.label('回到底部', 'Jump to bottom')}</span>
+          </button>
+        </div>
+      )}
 
       <div className="ntr-asst-composer-wrap">
         <div className="ntr-asst-composer-col">
@@ -785,6 +777,14 @@ export function AssistantChat({
                     : acp.label('压缩', 'Compact')}
                 </button>
               </div>
+              {contextStatus.compactionThresholdTokens > 0 && (
+                <div className="ntr-asst-context-track" aria-hidden="true">
+                  <div
+                    className={`ntr-asst-context-fill${contextFillClass === '' ? '' : ` ${contextFillClass}`}`}
+                    style={{ width: `${String(Math.round(contextRatio * 100))}%` }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -810,6 +810,33 @@ export function AssistantChat({
               if (selected.length > 0) void addFiles(selected)
             }}
           />
+
+          {showSlashCompact && (
+            <div className="ntr-asst-slash-menu" role="listbox" aria-label={acp.label('可用指令', 'Available commands')}>
+              <button
+                type="button"
+                className="ntr-asst-slash-item"
+                role="option"
+                aria-selected="true"
+                onKeyDown={event => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setSlashDismissed(true)
+                    inputRef.current?.focus()
+                  }
+                }}
+                onClick={() => {
+                  setDraft('')
+                  setSlashDismissed(false)
+                  void runManualCompact()
+                }}
+              >
+                <span>/compact</span>
+                <span className="ntr-asst-slash-desc">{acp.label('压缩当前对话上下文并保留摘要', 'Compact context and keep a rolling summary')}</span>
+              </button>
+            </div>
+          )}
 
           <div className={`ntr-asst-composer-box${compact ? ' is-compact' : ''}${dragging ? ' is-dragging' : ''}`}>
             {attachments.length > 0 && (
@@ -852,13 +879,24 @@ export function AssistantChat({
                   placeholder={compact
                     ? acp.label('跟助理说一声…', 'Message assistant…')
                     : acp.label('直接吩咐我做事，Shift+Enter 换行', 'Tell the assistant what to do (Shift+Enter for newline)')}
-                  disabled={busy}
-                  onChange={event => setDraft(event.target.value)}
+                  onChange={event => {
+                    setDraft(event.target.value)
+                    setSlashDismissed(false)
+                  }}
                   onPaste={onPaste}
                   onKeyDown={event => {
+                    if (event.key === 'Escape' && showSlashCompact) {
+                      event.preventDefault()
+                      setSlashDismissed(true)
+                      return
+                    }
                     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                       event.preventDefault()
-                      void sendText(draft, true, attachments)
+                      if (showSlashCompact && draft.trim().toLowerCase() !== '/compact') {
+                        setDraft('/compact')
+                        return
+                      }
+                      if (!busy) void sendText(draft, true, attachments)
                     }
                   }}
                 />

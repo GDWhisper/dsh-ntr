@@ -73,6 +73,7 @@ const ASSISTANT_OVERLAY_CSS = `
 
 .ntr-asst-orb {
   position: fixed;
+  z-index: 1;
   width: 48px;
   height: 48px;
   padding: 0;
@@ -156,6 +157,7 @@ const ASSISTANT_OVERLAY_CSS = `
 
 .ntr-asst-drawer {
   position: fixed;
+  z-index: 2;
   width: min(372px, calc(100vw - 24px));
   border-radius: var(--dsw-radius-lg, 14px);
   border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.14));
@@ -413,6 +415,21 @@ const ASSISTANT_OVERLAY_CSS = `
   .ntr-asst-draft-att-remove {
     width: 28px;
     height: 28px;
+  }
+}
+
+@media (max-width: 520px) {
+  .ntr-asst-drawer {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: max(8px, env(safe-area-inset-bottom, 8px)) !important;
+    width: auto !important;
+    height: min(76vh, 560px) !important;
+    height: min(76dvh, 560px) !important;
+    max-height: min(76vh, 560px) !important;
+    max-height: min(76dvh, 560px) !important;
+    border-radius: var(--dsw-radius-lg, 16px) var(--dsw-radius-lg, 16px) 12px 12px;
   }
 }
 

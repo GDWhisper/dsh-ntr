@@ -196,19 +196,23 @@ export function AssistantTaskReceipts({
   tasks,
   onOpenSession,
   limit = 3,
+  onViewAll,
 }: {
   acp: AcpStore
   tasks: readonly AssistantTaskView[]
   onOpenSession: (sessionId: string) => void
   limit?: number
+  onViewAll?: () => void
 }) {
+  const [expanded, setExpanded] = useState(false)
   if (tasks.length === 0) return null
   const ordered = [...tasks].sort((a, b) => {
     if (a.status === 'running' && b.status !== 'running') return -1
     if (a.status !== 'running' && b.status === 'running') return 1
     return b.updatedAt - a.updatedAt
   })
-  const visible = ordered.slice(0, limit)
+  const overflowCount = Math.max(0, ordered.length - limit)
+  const visible = expanded ? ordered : ordered.slice(0, limit)
   return (
     <div className="ntr-asst-receipts" aria-label={acp.label('后台任务回执', 'Background task receipts')}>
       {visible.map(task => {
@@ -233,6 +237,22 @@ export function AssistantTaskReceipts({
           </div>
         )
       })}
+      {overflowCount > 0 && (
+        <button
+          type="button"
+          className="ntr-asst-receipt-more"
+          onClick={() => {
+            if (onViewAll !== undefined) onViewAll()
+            else setExpanded(prev => !prev)
+          }}
+        >
+          {onViewAll !== undefined
+            ? acp.label(`还有 ${String(overflowCount)} 项任务 · 查看全部`, `${String(overflowCount)} more tasks · View all`)
+            : expanded
+              ? acp.label('收起其余任务', 'Show fewer tasks')
+              : acp.label(`展开其余 ${String(overflowCount)} 项任务`, `Show ${String(overflowCount)} more tasks`)}
+        </button>
+      )}
     </div>
   )
 }

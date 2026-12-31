@@ -292,6 +292,8 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
       {open && (
         <section
           className="ntr-asst-drawer"
+          role="dialog"
+          aria-modal="false"
           style={drawerStyle}
           aria-label={acp.label(`${displayName}快捷对话窗`, `${displayName} quick chat`)}
         >

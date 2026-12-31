@@ -13,6 +13,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { openAcpSettingsDialog, useUi } from './acp-ui.tsx'
 import { AssistantChat } from './assistant-chat.tsx'
+import { useDrawerFocusTrap } from './assistant-chat-hooks.ts'
 import {
   AssistantInbox,
   loadAssistantDrawerScope,
@@ -187,7 +188,9 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   const scope = useSyncExternalStore(subscribeAssistantDrawerScope, loadAssistantDrawerScope)
   const pillRef = useRef<HTMLButtonElement | null>(null)
   const closeBtnRef = useRef<HTMLButtonElement | null>(null)
+  const drawerRef = useRef<HTMLElement | null>(null)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
+  useDrawerFocusTrap(drawerRef, drawerOpen)
 
   useEffect(() => {
     assistantPanelMounts++
@@ -260,6 +263,11 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   const displayName = assistantDisplayName(snapshot?.settings, acp.label)
   const logoStyle = assistantLogoStyle(snapshot?.settings)
   const pageHidden = usePageHidden()
+  const bindingMetaParts = [
+    binding?.channel === 'native' ? (binding.provider ?? acp.label('原生', 'Native')) : binding?.agentId,
+    binding?.model,
+  ].filter((part): part is string => part !== undefined && part !== '')
+  const bindingMeta = bindingMetaParts.length > 0 ? bindingMetaParts.join(' · ') : undefined
 
   return (
     <div className={`ntr-asst-root${pageHidden ? ' is-hidden' : ''}`} aria-label={displayName}>
@@ -278,6 +286,11 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
               <span className={`ntr-asst-dot ${bindingDotClass(binding)}`} aria-hidden="true" />
               {bindingLabel(acp, binding)}
             </span>
+            {bindingMeta !== undefined && (
+              <span className="ntr-asst-header-meta" title={bindingMeta}>
+                {bindingMeta}
+              </span>
+            )}
           </div>
 
           <div className="ntr-asst-header-actions">
@@ -342,6 +355,10 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
           ui={ui}
           snapshot={snapshot}
           showRelayAsks={!drawerOpen}
+          onOpenActivity={() => {
+            setDrawerOpen(true)
+            void acp.assistant.refresh()
+          }}
           onOpenSession={onOpenSession}
         />
       </div>
@@ -357,6 +374,7 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
             }}
           />
           <aside
+            ref={drawerRef}
             id={drawerId}
             className="ntr-asst-side-drawer"
             role="dialog"

@@ -241,6 +241,7 @@ const ASSISTANT_MSG_CSS = `
 
 /* Message footer actions & metadata (Phase 2) */
 .ntr-asst-msg-user-wrap {
+  align-self: flex-end;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
