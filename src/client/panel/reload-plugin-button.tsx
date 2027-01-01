@@ -4,7 +4,9 @@
  * without restarting DSH (see `src/bundle-reload.ts` for why a toggle is the
  * only surface a plugin has). Two-step on purpose: every ACP agent process is
  * torn down with the old instance, and the replacement discards whatever the
- * page had not saved, so the click confirms first.
+ * page had not saved, so the click opens a popconfirm first — a popover
+ * anchored above the trigger, not an inline swap of the footer row, so the
+ * warning and its red confirm button belong to the button that opened them.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -43,6 +45,7 @@ export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<PluginBundleReloadState | undefined>()
+  const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
 
@@ -54,9 +57,8 @@ export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
     if (acp.updateService.reloadConfirmed) setOutcome({ status: 'applied' })
   }, [acp])
 
-  // The trigger button is replaced by the confirm group, so focus must follow
-  // into it and come back on every way out — after the re-render, hence the
-  // flag rather than a direct call.
+  // The popconfirm takes focus on open and hands it back on every way out —
+  // after the re-render, hence the flag rather than a direct call.
   const returnFocus = useRef(false)
   useEffect(() => {
     if (confirming) { confirmRef.current?.focus(); return }
@@ -65,6 +67,33 @@ export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
       triggerRef.current?.focus()
     }
   }, [confirming, busy])
+
+  // Outside click or Escape closes like every other popover in the panel; the
+  // trigger's own click is inside the wrapper and must not double-toggle.
+  // Escape is consumed in the capture phase (the same contract as the panel's
+  // menus): the host settings dialog listens on `document` in the bubble phase
+  // and would close itself behind this popconfirm.
+  useEffect(() => {
+    if (!confirming) return
+    const onPointer = (event: PointerEvent): void => {
+      if (!(event.target instanceof Node)) return
+      if (wrapRef.current?.contains(event.target) === true) return
+      setConfirming(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      event.preventDefault()
+      event.stopPropagation()
+      returnFocus.current = true
+      setConfirming(false)
+    }
+    document.addEventListener('pointerdown', onPointer, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [confirming])
 
   const confirm = (): void => {
     returnFocus.current = true
@@ -89,46 +118,50 @@ export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
     setConfirming(false)
   }
 
-  if (confirming) {
-    return (
-      <span className="dwa-row-actions" role="group" aria-label={acp.label('确认重载插件', 'Confirm plugin reload')}>
-        <span className="dwa-hint">
-          {acp.label(
-            '将断开所有 NTR 智能体进程并丢弃本页未保存的修改，空闲对话下次发消息时自动恢复。',
-            'All NTR agent processes are disconnected and unsaved edits on this page are discarded; idle conversations resume on their next message.',
-          )}
-        </span>
-        <button
-          ref={confirmRef}
-          type="button"
-          className="dwa-btn"
-          title={acp.label('重载后若本页没有回来，请到宿主「插件」面板重新启用 dsh-ntr。', 'If this page does not come back after the reload, re-enable dsh-ntr in the host Plugins panel.')}
-          onClick={confirm}
-        >
-          {acp.label('确认重载', 'Reload now')}
-        </button>
-        <button type="button" className="dwa-btn dwa-btn-quiet" onClick={cancel}>{acp.label('取消', 'Cancel')}</button>
-      </span>
-    )
-  }
   // A plain failure shows its diagnostic inline; the disabled line stays one
   // sentence and keeps the diagnostic on the status' tooltip — whatever the
   // status, since the host's reason (a re-enable that failed, or a selection
   // it only saved) is the only account of what happened.
   const diagnostic = outcome?.message
   return (
-    <span className="dwa-row-actions">
-      <button
-        ref={triggerRef}
-        type="button"
-        className="dwa-btn dwa-btn-quiet"
-        disabled={busy}
-        aria-busy={busy || undefined}
-        title={acp.label('在不重启 DSH 的情况下重载 dsh-ntr', 'Reload dsh-ntr without restarting DSH')}
-        onClick={() => setConfirming(true)}
-      >
-        {busy ? acp.label('重载中…', 'Reloading…') : acp.label('重载插件', 'Reload plugin')}
-      </button>
+    <div className="dwa-row-actions">
+      <div className="dwa-popconfirm-wrap" ref={wrapRef}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className="dwa-btn dwa-btn-quiet"
+          disabled={busy}
+          aria-busy={busy || undefined}
+          aria-haspopup="dialog"
+          aria-expanded={confirming}
+          title={acp.label('在不重启 DSH 的情况下重载 dsh-ntr', 'Reload dsh-ntr without restarting DSH')}
+          onClick={() => { if (confirming) cancel(); else setConfirming(true) }}
+        >
+          {busy ? acp.label('重载中…', 'Reloading…') : acp.label('重载插件', 'Reload plugin')}
+        </button>
+        {confirming && (
+          <div className="dwa-popconfirm" role="dialog" aria-label={acp.label('确认重载插件', 'Confirm plugin reload')}>
+            <p className="dwa-popconfirm-text">
+              {acp.label(
+                '将断开所有 NTR 智能体进程并丢弃本页未保存的修改，空闲对话下次发消息时自动恢复。',
+                'All NTR agent processes are disconnected and unsaved edits on this page are discarded; idle conversations resume on their next message.',
+              )}
+            </p>
+            <div className="dwa-popconfirm-actions">
+              <button type="button" className="dwa-btn" onClick={cancel}>{acp.label('取消', 'Cancel')}</button>
+              <button
+                ref={confirmRef}
+                type="button"
+                className="dwa-btn dwa-btn-danger-solid"
+                title={acp.label('重载后若本页没有回来，请到宿主「插件」面板重新启用 dsh-ntr。', 'If this page does not come back after the reload, re-enable dsh-ntr in the host Plugins panel.')}
+                onClick={confirm}
+              >
+                {acp.label('确认重载', 'Reload now')}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
       {outcome !== undefined && (
         <span
           className="dwa-hint"
@@ -139,6 +172,6 @@ export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
           {outcome.status === 'failed' && outcome.disabled !== true && diagnostic !== undefined && <>{' '}{diagnostic}</>}
         </span>
       )}
-    </span>
+    </div>
   )
 }

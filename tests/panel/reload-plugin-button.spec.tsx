@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { closeAcpSettingsDialog, openAcpSettingsDialog } from '../../src/client/acp-ui.tsx'
 import { AcpSettingsSection } from '../../src/client/panel.tsx'
 import { AcpSettingsDialog } from '../../src/client/settings-dialog.tsx'
 import { createPanelFixture } from '../panel-fixture.ts'
 import type { AcpStore } from '../../src/client/store.ts'
 import { reloadOutcomeText } from '../../src/client/panel/reload-plugin-button.tsx'
+import { ensureStyle } from '../../src/client/panel/styles.ts'
 import type { PluginBundleReloadState } from '../../src/protocol.ts'
 import { byRole, click, mountPanel, queryByRole } from './harness.ts'
 import type { PanelFixture } from '../panel-fixture.ts'
@@ -49,19 +50,22 @@ describe('settings footer reload plugin button', () => {
 
     // First click only asks; nothing reaches the host yet. The recovery hint is given up front.
     await click(reload)
-    const group = byRole('group', '确认重载插件', footer)
-    expect(group.textContent).toContain('将断开所有 NTR 智能体进程')
-    expect(group.textContent).toContain('未保存的修改')
-    expect(byRole('button', '确认重载', group).getAttribute('title')).toContain('请到宿主「插件」面板重新启用 dsh-ntr')
+    const popconfirm = byRole('dialog', '确认重载插件', footer)
+    expect(popconfirm.textContent).toContain('将断开所有 NTR 智能体进程')
+    expect(popconfirm.textContent).toContain('未保存的修改')
+    expect(byRole('button', '确认重载', popconfirm).getAttribute('title')).toContain('请到宿主「插件」面板重新启用 dsh-ntr')
+    // The confirming action is the red one, and the trigger stays put behind the popconfirm.
+    expect(byRole('button', '确认重载', popconfirm).classList.contains('dwa-btn-danger-solid')).toBe(true)
+    expect(reload.getAttribute('aria-expanded')).toBe('true')
     expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(0)
 
-    await click(byRole('button', '取消', group))
-    expect(queryByRole('group', '确认重载插件')).toBeNull()
-    expect(byRole('button', '重载插件', footer)).toBeDefined()
+    await click(byRole('button', '取消', popconfirm))
+    expect(queryByRole('dialog', '确认重载插件')).toBeNull()
+    expect(byRole('button', '重载插件', footer).getAttribute('aria-expanded')).toBe('false')
     expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(0)
 
     await click(byRole('button', '重载插件', footer))
-    await click(byRole('button', '确认重载', byRole('group', '确认重载插件', footer)))
+    await click(byRole('button', '确认重载', byRole('dialog', '确认重载插件', footer)))
     await waitForOutcome('插件已重载。')
     expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(1)
     // The host half is new: the page re-read it.
@@ -187,7 +191,7 @@ describe('settings footer reload plugin button', () => {
     expect(settled.getAttribute('aria-busy')).toBeNull()
   })
 
-  it('takes focus into the confirm group and gives it back on every way out', async () => {
+  it('takes focus into the popconfirm and gives it back on every way out', async () => {
     await mount({ pluginReloadBundle: { status: 'busy' } })
     const trigger = byRole<HTMLButtonElement>('button', '重载插件')
     trigger.focus()
@@ -199,6 +203,60 @@ describe('settings footer reload plugin button', () => {
     await click(byRole('button', '确认重载'))
     await waitForOutcome('有对话正在运行')
     expect(document.activeElement).toBe(byRole('button', '重载插件'))
+  })
+
+  it('closes the popconfirm on Escape and on an outside click', async () => {
+    const fixture = await mount({ pluginReloadBundle: { status: 'applied' } })
+    const trigger = byRole<HTMLButtonElement>('button', '重载插件')
+    await click(trigger)
+    expect(byRole('dialog', '确认重载插件')).toBeDefined()
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+    })
+    expect(queryByRole('dialog', '确认重载插件')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(0)
+
+    await click(trigger)
+    expect(byRole('dialog', '确认重载插件')).toBeDefined()
+    await act(async () => {
+      fireEvent.pointerDown(document.body)
+    })
+    expect(queryByRole('dialog', '确认重载插件')).toBeNull()
+    expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(0)
+  })
+
+  it('keeps the host settings dialog open when Escape dismisses the popconfirm', async () => {
+    const fixture = createPanelFixture({ pluginReloadBundle: { status: 'applied' } })
+    createdStores.push(fixture.store)
+    await fixture.ready
+    openAcpSettingsDialog('logs')
+    render(createElement(AcpSettingsDialog, { acp: fixture.store }))
+    const dialog = byRole('dialog', 'NTR 设置')
+    await click(byRole('button', '重载插件', dialog))
+    expect(byRole('dialog', '确认重载插件', dialog)).toBeDefined()
+    // The popconfirm consumes Escape in the capture phase; the host dialog's
+    // bubble-phase listener must not see it and close the dialog behind it.
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+    })
+    expect(queryByRole('dialog', '确认重载插件')).toBeNull()
+    expect(queryByRole('dialog', 'NTR 设置')).not.toBeNull()
+  })
+
+  it('toggles the popconfirm from the trigger without reading it as an outside click', async () => {
+    await mount({ pluginReloadBundle: { status: 'applied' } })
+    const trigger = byRole<HTMLButtonElement>('button', '重载插件')
+    await click(trigger)
+    expect(byRole('dialog', '确认重载插件')).toBeDefined()
+    // The pointerdown the browser sends before the click lands inside the
+    // wrapper: it must leave the popconfirm open for the click to toggle.
+    await act(async () => {
+      fireEvent.pointerDown(trigger)
+    })
+    expect(byRole('dialog', '确认重载插件')).toBeDefined()
+    await click(trigger)
+    expect(queryByRole('dialog', '确认重载插件')).toBeNull()
   })
 
   it('unmounts cleanly while a reload is in flight', async () => {
@@ -239,6 +297,22 @@ describe('settings footer reload plugin button', () => {
     await click(byRole('button', '重载插件'))
     await click(byRole('button', '确认重载'))
     await waitForOutcome('重载失败。 EACCES: read-only')
+  })
+})
+
+describe('popconfirm stylesheet', () => {
+  it('opens above the footer, clamps to the column, and paints the confirm red from host tokens', () => {
+    document.head.innerHTML = ''
+    ensureStyle()
+    const css = document.head.querySelector('style[data-dsh-ntr-style="panel"]')?.textContent ?? ''
+    // Above, never below: the footer is the last row of the page.
+    expect(css).toMatch(/\.dwa-popconfirm\s*\{[^}]*bottom:\s*calc\(100% \+ 6px\);/)
+    expect(css).toMatch(/\.dwa-popconfirm\s*\{[^}]*right:\s*0;/)
+    // The width follows the column, so a narrow wrapped footer cannot clip it.
+    expect(css).toMatch(/\.dwa-popconfirm\s*\{[^}]*width:\s*min\(320px,\s*100%\);/)
+    // The footer is the anchor that column measurement hangs off.
+    expect(css).toMatch(/\.dwa-health\s*\{[^}]*position:\s*relative;/)
+    expect(css).toMatch(/\.dwa-btn-danger-solid\s*\{[^}]*background:\s*var\(--ntr-danger\);[^}]*color:\s*var\(--dsw-alias-label-primary-foreground, #fff\);/)
   })
 })
 

@@ -124,7 +124,10 @@ const STYLE = `
 .dwa-empty { text-align: center; padding: 40px 16px; color: var(--ntr-muted); }
 .dwa-empty h3 { font-size: 16px; font-weight: 550; color: var(--dsw-alias-label-primary, #111827); margin: 0 0 8px; }
 .dwa-empty .dwa-btn { margin-top: 20px; }
-.dwa-health { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 24px; color: var(--ntr-muted); font-size: var(--ntr-font-sm); flex-wrap: wrap; }
+/* position: relative makes the footer the popconfirm's anchor: the popover
+   follows the CONTENT column's right edge (not the trigger's, which sits a
+   「问题反馈」 button in from that edge and clips off-screen on a phone). */
+.dwa-health { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 24px; color: var(--ntr-muted); font-size: var(--ntr-font-sm); flex-wrap: wrap; }
 .dwa-footer-link { text-decoration: none; }
 /* 「问题反馈」dialog: portaled to document.body (above the settings dialog), so
    it carries the --ntr-* token scope on the layer instead of inheriting it
@@ -187,6 +190,11 @@ const STYLE = `
 .dwa-btn-quiet:hover { border-color: transparent; color: var(--dsw-alias-label-primary, #111827); }
 .dwa-btn-danger { color: var(--ntr-danger); border-color: var(--dsw-alias-state-error-secondary, #fca5a5); }
 .dwa-btn-danger:hover { background: var(--dsw-alias-interactive-bg-hover-danger, #fee2e2); }
+/* Filled red: the popconfirm's confirming action (mirror of .dwa-btn-primary
+   over the error pair — the host flips its foreground with the mode, so the
+   dark-mode red-400 keeps readable ink instead of white-on-light-red). */
+.dwa-btn-danger-solid { background: var(--ntr-danger); color: var(--dsw-alias-label-primary-foreground, #fff); border-color: transparent; font-weight: 550; }
+.dwa-btn-danger-solid:hover { background: var(--ntr-danger); border-color: transparent; opacity: 0.88; }
 .dwa-btn.dwa-expand-btn {
   width: 34px; height: 34px; min-height: 34px; padding: 0; flex: none;
   color: var(--dsw-alias-label-secondary, #4b5563);
@@ -552,6 +560,15 @@ const STYLE = `
 .dwa-menu-item:hover { background: var(--dsw-alias-interactive-bg-active, #f3f4f6); }
 .dwa-menu-item-danger { color: var(--ntr-danger); }
 .dwa-menu-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px; }
+/* The popconfirm: the ⋯ menu's shell, anchored ABOVE the footer (the last row —
+   a downward popover would open past the page edge) and hanging its right edge
+   off the footer's, which is the widest anchor this row has. Its width never
+   exceeds the column, so a wrapped narrow footer cannot push the actions
+   button out of reach. */
+.dwa-popconfirm-wrap { display: inline-flex; }
+.dwa-popconfirm { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; width: min(320px, 100%); box-sizing: border-box; border: var(--ntr-line); border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-bg-layer-1, #fff); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.dwa-popconfirm-text { margin: 0; font-size: var(--ntr-font-sm); line-height: 1.5; }
+.dwa-popconfirm-actions { display: flex; justify-content: flex-end; gap: 6px; }
 /* ── 添加智能体向导（add-wizard.tsx · add-picker.tsx） ────────────────────
  * 三步：选择智能体 → 安装并连接 → 登录并完成。步骤条只标位置；每一步的主动作
  * 吸在视口底部，列表再长也够得着。第二步是两张并列的卡：左边说「会发生什么」
