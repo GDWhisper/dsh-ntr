@@ -11,7 +11,9 @@ import {
   MAX_CONFIG_OPTIONS_BYTES,
   hasUnambiguousModelSelector,
   mergeCatalogShape,
+  modeOptionFromModes,
   modesDuplicateThought,
+  modesRestateThoughtOption,
   parseCatalogOptions,
   usableConfigOptions,
   splitAdapterModelId,
@@ -499,6 +501,69 @@ describe('modesDuplicateThought', () => {
       currentModeId: 'high',
       availableModes: [{ id: 'off' }, { id: 'high' }],
     }, [])).toBe(false)
+  })
+})
+
+describe('modesRestateThoughtOption', () => {
+  const cachedThought = {
+    choices: [{ value: 'off', name: 'Off' }, { value: 'high', name: 'High' }],
+  }
+
+  it('recognises mirrored modes against a cached thought option regardless of current', () => {
+    expect(modesRestateThoughtOption({
+      currentModeId: 'low',
+      availableModes: [{ id: 'off' }, { id: 'high' }],
+    }, cachedThought)).toBe(true)
+  })
+
+  it('does not mistake a real permission list or an absent payload for a mirror', () => {
+    expect(modesRestateThoughtOption({
+      currentModeId: 'default',
+      availableModes: [{ id: 'default' }, { id: 'plan' }],
+    }, cachedThought)).toBe(false)
+    expect(modesRestateThoughtOption(undefined, cachedThought)).toBe(false)
+    expect(modesRestateThoughtOption({ currentModeId: 'off', availableModes: [] }, cachedThought)).toBe(false)
+  })
+})
+
+describe('modeOptionFromModes', () => {
+  it('maps an ACP modes answer onto the catalog mode slot', () => {
+    expect(modeOptionFromModes({
+      currentModeId: 'bypass_permissions',
+      availableModes: [
+        { id: 'default', name: 'Default' },
+        { id: 'plan', name: 'Plan', description: 'Plan only' },
+        { id: 'bypass_permissions', name: 'Bypass approvals' },
+      ],
+    })).toEqual({
+      configId: 'mode',
+      name: 'Mode',
+      currentValue: 'bypass_permissions',
+      choices: [
+        { value: 'default', name: 'Default' },
+        { value: 'plan', name: 'Plan', description: 'Plan only' },
+        { value: 'bypass_permissions', name: 'Bypass approvals' },
+      ],
+    })
+  })
+
+  it('never fabricates an axis and skips unusable or duplicate entries', () => {
+    expect(modeOptionFromModes(undefined)).toBeUndefined()
+    expect(modeOptionFromModes(null)).toBeUndefined()
+    expect(modeOptionFromModes({ currentModeId: 'default', availableModes: [] })).toBeUndefined()
+    expect(modeOptionFromModes({
+      currentModeId: '',
+      availableModes: [
+        { id: '', name: 'No id' },
+        { id: 'plan', name: '' },
+        { id: 'plan', name: 'Duplicate' },
+      ],
+    })).toEqual({
+      configId: 'mode',
+      name: 'Mode',
+      currentValue: null,
+      choices: [{ value: 'plan', name: 'plan' }],
+    })
   })
 })
 

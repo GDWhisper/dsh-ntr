@@ -90,6 +90,8 @@ export {
   mergeCatalogShape,
   modesDuplicateThought,
   modesFromConfigOptions,
+  modeOptionFromModes,
+  modesRestateThoughtOption,
   parseCatalogOptions,
   splitAdapterModelId,
   usableConfigOptions,

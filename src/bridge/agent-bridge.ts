@@ -202,9 +202,11 @@ export class AgentBridge {
      * catalog stays warm. `shapeOnly` marks a per-session answer (a
      * `session/set_config_option` response): only the option SHAPE belongs in
      * the agent-level catalog, never its `currentValue` — see
-     * {@link BridgeManager.absorbCatalogShape}.
+     * {@link BridgeManager.absorbCatalogShape}. `modes` is the session's ACP
+     * mode list (`session/new` / `load` / `fork`), which some agents publish
+     * instead of a `mode` config option (Doubao CLI).
      */
-    private readonly onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean) => void,
+    private readonly onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean, modes?: SessionView['modes'], modesShapeOnly?: boolean) => void,
     /** Observes `availableCommands` from any real session so the agent's slash menu survives its sessions. */
     private readonly onCommands?: (agentId: string, commands: NonNullable<SessionView['availableCommands']>) => void,
     tuning?: BridgeTuning,
@@ -1029,8 +1031,8 @@ export class AgentBridge {
           // The fork answer's config options are the AGENT-LEVEL surface too (the
           // same feed `session/new` provides): absorb them so the composer chips
           // of the fresh conversation render without a probe.
-          if (this.onCatalog !== undefined && usableConfigOptions(configOptions)) {
-            this.onCatalog(this.def.id, configOptions)
+          if (this.onCatalog !== undefined && (usableConfigOptions(configOptions) || session.modes !== undefined)) {
+            this.onCatalog(this.def.id, configOptions, undefined, session.modes, true)
           }
           this.registerLiveSession(session)
         },
@@ -1293,11 +1295,13 @@ export class AgentBridge {
       if (this.teardownEpoch !== epoch || session.resumeAttempt !== attempt) {
         throw new AcpError('agent_stopping', `acp: the resume of session "${session.sessionId}" was abandoned; send again once it is settled`)
       }
-      if (this.onCatalog !== undefined && usableConfigOptions(result.configOptions)) {
-        this.onCatalog(this.def.id, result.configOptions)
-      }
       applyLoadedSessionModes(session, result.modes, result.configOptions)
       if (usableConfigOptions(result.configOptions)) adoptSessionConfigOptions(session, result.configOptions)
+      // The load answer is the agent-level surface too; a modes-only agent
+      // (Doubao) publishes its permission list here and nowhere else.
+      if (this.onCatalog !== undefined && (usableConfigOptions(result.configOptions) || session.modes !== undefined)) {
+        this.onCatalog(this.def.id, result.configOptions, undefined, session.modes, true)
+      }
       this.sessions.set(session.sessionId, session)
       this.released.delete(session.sessionId)
       assertLifecycle(session, this.released)

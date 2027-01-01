@@ -168,6 +168,25 @@ export function modesDuplicateThought(
 }
 
 /**
+ * Whether a session `modes` payload merely restates an ALREADY-KNOWN
+ * `thought_level` option's choices. The `configOptions`-based check above does
+ * not cover an answer whose own `configOptions` are empty / unusable: a
+ * restored pi-acp session's mirrored modes would otherwise become a bogus
+ * permission axis. `currentModeId` is deliberately ignored — the session may
+ * have switched thinking level since the catalog recorded `thought.currentValue`.
+ */
+export function modesRestateThoughtOption(
+  modes: { currentModeId?: string; availableModes?: ReadonlyArray<{ id: string }> } | undefined,
+  thought: Pick<AcpCatalogOption, 'choices'> | undefined,
+): boolean {
+  if (modes === undefined || thought === undefined) return false
+  const available = modes.availableModes ?? []
+  if (available.length === 0 || thought.choices.length !== available.length) return false
+  const ids = new Set(thought.choices.map(choice => choice.value))
+  return available.every(mode => ids.has(mode.id))
+}
+
+/**
  * Derive the `session/new`-style `modes` object from a `configOptions` answer's
  * `mode` select. ACP v2 agents publish the permission-mode axis as a config
  * option (`configId: 'mode'`) and `session/new` no longer carries `modes`; the
@@ -187,6 +206,39 @@ export function modesFromConfigOptions(configOptions: unknown): NonNullable<Sess
       name: choice.name,
       ...(choice.description === undefined ? {} : { description: choice.description }),
     })),
+  }
+}
+
+/**
+ * Project a session's ACP `modes` answer onto the agent catalog's `mode` slot.
+ *
+ * Some agents (Doubao CLI) publish their permission list ONLY in
+ * `session/new` / `session/load`'s `modes` field and never as a `mode`
+ * `configOption`. Without this projection the persisted catalog carries no
+ * permission choices, so the settings presets (agent default permission,
+ * subagent defaults) and the pre-first-message composer can only offer
+ * 「默认」. `undefined` when the payload carries no usable mode id — never
+ * fabricates an axis.
+ */
+export function modeOptionFromModes(modes: SessionView['modes'] | null | undefined): AcpCatalogOption | undefined {
+  if (modes === undefined || modes === null) return undefined
+  const choices: AcpCatalogOption['choices'] = []
+  const available = Array.isArray(modes.availableModes) ? modes.availableModes : []
+  for (const mode of available) {
+    if (typeof mode !== 'object' || mode === null) continue
+    const id = typeof mode.id === 'string' ? mode.id : ''
+    if (id === '' || choices.some(choice => choice.value === id)) continue
+    const name = typeof mode.name === 'string' && mode.name !== '' ? mode.name : id
+    const description = typeof mode.description === 'string' && mode.description !== '' ? mode.description : undefined
+    choices.push({ value: id, name, ...(description === undefined ? {} : { description }) })
+  }
+  if (choices.length === 0) return undefined
+  const currentValue = typeof modes.currentModeId === 'string' && modes.currentModeId !== '' ? modes.currentModeId : null
+  return {
+    configId: 'mode',
+    name: 'Mode',
+    currentValue,
+    choices,
   }
 }
 

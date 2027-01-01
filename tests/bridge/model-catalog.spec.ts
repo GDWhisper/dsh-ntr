@@ -562,9 +562,213 @@ describe('model catalog (isolated manager)', () => {
     // `base` spells out the model that the bare route currently resolves to, so
     // the picker's checked row names a model rather than just the agent.
     expect(seat.base.name).toBe('Mock · Mock Model A')
-    // The mock publishes no `category: 'mode'` select (it mirrors an agent that
-    // only has the `session/new` modes field), so the field is absent rather
-    // than empty — the browser must be able to tell the difference.
-    expect(seat.mode).toBeUndefined()
+    // The mock publishes no `category: 'mode'` select — it mirrors Doubao / an
+    // agent whose permission list exists ONLY in `session/new`'s `modes`
+    // field. The probe's throwaway session still teaches the catalog that
+    // list, so the pre-first-message composer and the settings presets can
+    // offer the real modes instead of only「默认」.
+    expect(seat.mode).toEqual({
+      currentValue: 'default',
+      choices: [
+        { id: 'default', name: 'Default' },
+        { id: 'strict', name: 'Strict' },
+      ],
+    })
+    expect(catalogManager.cachedAgentModels('mock')?.catalog.mode?.choices.map(choice => choice.value))
+      .toEqual(['default', 'strict'])
   })
+
+  it('caches a modes-only agent\'s permission list from a real session and persists it', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/acp-catalog-modes-`)
+    const catalogPath = join(dir, 'catalog.json')
+    const gm = new BridgeManager([{ ...def, id: 'modes-only' }], new EventHub(), 500, join(dir, 'agents.json'), catalogPath)
+    try {
+      gm.bindChatAgent('dsh-modes-session', 'modes-only')
+      expect(gm.agentCatalog('modes-only').mode).toBeUndefined()
+      for await (const _chunk of gm.streamPrompt({
+        model: 'modes-only',
+        sessionId: 'dsh-modes-session',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      } as never)) { /* drain */ }
+      expect(gm.agentCatalog('modes-only').mode).toEqual({
+        currentValue: 'default',
+        choices: [
+          { id: 'default', name: 'Default' },
+          { id: 'strict', name: 'Strict' },
+        ],
+      })
+      const cached = gm.cachedAgentModels('modes-only')
+      expect(cached?.catalog.mode?.choices.map(choice => choice.value)).toEqual(['default', 'strict'])
+      const onDisk = JSON.parse(readFileSync(catalogPath, 'utf8')) as {
+        agents: Record<string, { catalog?: { mode?: { choices?: Array<{ value: string }> } } }>
+      }
+      expect(onDisk.agents['modes-only']?.catalog?.mode?.choices?.map(choice => choice.value))
+        .toEqual(['default', 'strict'])
+    } finally {
+      await gm.shutdownAll()
+    }
+  }, 30_000)
+
+  it('learns the permission list from a resumed session when the cache has none', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/acp-catalog-modes-resume-`)
+    const agentsPath = join(dir, 'agents.json')
+    const catalogPath = join(dir, 'catalog.json')
+    const first = new BridgeManager([{ ...def, id: 'modes-resume' }], new EventHub(), 500, agentsPath, catalogPath)
+    try {
+      first.bindChatAgent('dsh-modes-resume', 'modes-resume')
+      for await (const _chunk of first.streamPrompt({
+        model: 'modes-resume',
+        sessionId: 'dsh-modes-resume',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      } as never)) { /* drain */ }
+    } finally {
+      await first.shutdownAll()
+    }
+    rmSync(catalogPath, { force: true })
+    const second = new BridgeManager([{ ...def, id: 'modes-resume' }], new EventHub(), 500, agentsPath, catalogPath)
+    try {
+      expect(second.agentCatalog('modes-resume').mode).toBeUndefined()
+      await second.getOrCreateDshSession('dsh-modes-resume', 'modes-resume')
+      // A resumed session's currentModeId is that conversation's pick, so a
+      // first learn from session/load fills the choices only — no current
+      // value is promoted into the agent-level default.
+      expect(second.agentCatalog('modes-resume').mode).toEqual({
+        choices: [
+          { id: 'default', name: 'Default' },
+          { id: 'strict', name: 'Strict' },
+        ],
+      })
+    } finally {
+      await second.shutdownAll()
+    }
+  }, 30_000)
+
+  it('keeps the catalog mode current value when a resumed session reports another mode', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/acp-catalog-modes-keep-`)
+    const agentsPath = join(dir, 'agents.json')
+    const catalogPath = join(dir, 'catalog.json')
+    const first = new BridgeManager(
+      [{ ...def, id: 'modes-keep', env: { ...def.env, MOCK_FIRST_MODE: 'strict' } }],
+      new EventHub(),
+      500,
+      agentsPath,
+      catalogPath,
+    )
+    try {
+      first.bindChatAgent('dsh-modes-keep', 'modes-keep')
+      for await (const _chunk of first.streamPrompt({
+        model: 'modes-keep',
+        sessionId: 'dsh-modes-keep',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      } as never)) { /* drain */ }
+      // The first session of the process starts on 'strict'; session/new is the
+      // agent-level observation, so the catalog records it as the current mode.
+      expect(first.agentCatalog('modes-keep').mode?.currentValue).toBe('strict')
+    } finally {
+      await first.shutdownAll()
+    }
+    const second = new BridgeManager(
+      [{ ...def, id: 'modes-keep' }],
+      new EventHub(),
+      500,
+      agentsPath,
+      catalogPath,
+    )
+    try {
+      expect(second.agentCatalog('modes-keep').mode?.currentValue).toBe('strict')
+      const resumed = await second.getOrCreateDshSession('dsh-modes-keep', 'modes-keep')
+      // The load answer starts on 'default': that is this session's mode, not a
+      // new agent default, so the cached current value stays 'strict'.
+      expect(resumed.modes?.currentModeId).toBe('default')
+      expect(second.agentCatalog('modes-keep').mode?.currentValue).toBe('strict')
+      expect(second.agentCatalog('modes-keep').mode?.choices.map(choice => choice.id))
+        .toEqual(['default', 'strict'])
+    } finally {
+      await second.shutdownAll()
+    }
+  }, 30_000)
+
+  it('keeps a cached permission list when a load answer omits modes', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/acp-catalog-modes-omit-`)
+    const agentsPath = join(dir, 'agents.json')
+    const catalogPath = join(dir, 'catalog.json')
+    const first = new BridgeManager([{ ...def, id: 'modes-omit' }], new EventHub(), 500, agentsPath, catalogPath)
+    try {
+      first.bindChatAgent('dsh-modes-omit', 'modes-omit')
+      for await (const _chunk of first.streamPrompt({
+        model: 'modes-omit',
+        sessionId: 'dsh-modes-omit',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      } as never)) { /* drain */ }
+    } finally {
+      await first.shutdownAll()
+    }
+    // A restored row that carries no modes (older record / agent load answer
+    // without modes) must not erase the cached list.
+    const persisted = JSON.parse(readFileSync(agentsPath, 'utf8')) as {
+      chatSessions?: Array<{ dshSessionId?: string; modes?: unknown }>
+    }
+    for (const row of persisted.chatSessions ?? []) {
+      if (row.dshSessionId === 'dsh-modes-omit') delete row.modes
+    }
+    writeFileSync(agentsPath, JSON.stringify(persisted, null, 2))
+    const second = new BridgeManager(
+      [{ ...def, id: 'modes-omit', env: { ...def.env, MOCK_NO_MODES: '1' } }],
+      new EventHub(),
+      500,
+      agentsPath,
+      catalogPath,
+    )
+    try {
+      expect(second.agentCatalog('modes-omit').mode?.choices.map(choice => choice.id))
+        .toEqual(['default', 'strict'])
+      await second.getOrCreateDshSession('dsh-modes-omit', 'modes-omit')
+      expect(second.agentCatalog('modes-omit').mode?.choices.map(choice => choice.id))
+        .toEqual(['default', 'strict'])
+      expect(second.agentCatalog('modes-omit').mode?.currentValue).toBe('default')
+    } finally {
+      await second.shutdownAll()
+    }
+  }, 30_000)
+
+  it('keeps the catalog mode current value when a fork answer starts on another mode', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/acp-catalog-modes-fork-`)
+    const gm = new BridgeManager(
+      [{ ...def, id: 'modes-fork', env: { ...def.env, MOCK_FORK: '1', MOCK_FIRST_MODE: 'strict' } }],
+      new EventHub(),
+      500,
+      join(dir, 'agents.json'),
+      join(dir, 'catalog.json'),
+    )
+    try {
+      gm.bindChatAgent('dsh-modes-fork-parent', 'modes-fork')
+      // Drive the turn the way the host loop does (stage tool results and
+      // continue) so the settled-turn claim is honest before forking.
+      const request = {
+        model: 'modes-fork',
+        sessionId: 'dsh-modes-fork-parent',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      } as never
+      let messages = (request as { messages: unknown[] }).messages
+      for (let step = 0; step < 8; step += 1) {
+        const chunks: StreamChunk[] = []
+        for await (const chunk of gm.streamPrompt({ ...request, messages } as never)) chunks.push(chunk)
+        const finish = chunks.find((chunk): chunk is Extract<StreamChunk, { type: 'finish' }> => chunk.type === 'finish')
+        const callIds = [...new Set(chunks.filter(chunk => chunk.type === 'tool-call-delta').map(chunk => (chunk as { id: string }).id))]
+        if (finish === undefined || finish.reason.kind !== 'stop' || callIds.length === 0) break
+        messages = [...messages, ...callIds.map(id => ({
+          role: 'tool',
+          source: { kind: 'tool', callId: id },
+          content: [{ type: 'text', text: 'staged result' }],
+        }))]
+      }
+      expect(gm.agentCatalog('modes-fork').mode?.currentValue).toBe('strict')
+      await gm.adoptForkedSession('dsh-modes-fork-child', 'dsh-modes-fork-parent')
+      expect(gm.agentCatalog('modes-fork').mode?.currentValue).toBe('strict')
+      expect(gm.agentCatalog('modes-fork').mode?.choices.map(choice => choice.id))
+        .toEqual(['default', 'strict'])
+    } finally {
+      await gm.shutdownAll()
+    }
+  }, 30_000)
 })

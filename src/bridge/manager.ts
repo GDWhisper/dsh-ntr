@@ -337,7 +337,7 @@ export class BridgeManager {
   private makeBridge(
     def: AcpAgentDef,
     onConnectionLost: (bridge: AgentBridge, reason: string) => void,
-    onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean) => void,
+    onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean, modes?: SessionView['modes'], modesShapeOnly?: boolean) => void,
     onCommands?: (agentId: string, commands: NonNullable<SessionView['availableCommands']>) => void,
     onSessionsDirty?: () => void,
     onForkCapability?: (agentId: string, supported: boolean) => void,

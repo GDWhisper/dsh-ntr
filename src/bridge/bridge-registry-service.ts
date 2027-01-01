@@ -47,7 +47,7 @@ export interface BridgeRegistryHost {
   makeBridge(
     def: AcpAgentDef,
     onConnectionLost: (bridge: AgentBridge, reason: string) => void,
-    onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean) => void,
+    onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean, modes?: SessionView['modes'], modesShapeOnly?: boolean) => void,
     onCommands?: (agentId: string, commands: NonNullable<SessionView['availableCommands']>) => void,
     onSessionsDirty?: () => void,
     onForkCapability?: (agentId: string, supported: boolean) => void,
@@ -158,9 +158,9 @@ export class BridgeRegistryService {
     if (bridge === undefined) {
       bridge = this.host.makeBridge(def, (b, reason) => {
         this.connectionLost(b, reason)
-      }, (observedAgentId, configOptions, shapeOnly) => {
+      }, (observedAgentId, configOptions, shapeOnly, modes, modesShapeOnly) => {
         if (shapeOnly) this.host.catalog.absorbCatalogShape(observedAgentId, configOptions)
-        else this.host.catalog.absorbCatalog(observedAgentId, configOptions)
+        else this.host.catalog.absorbCatalog(observedAgentId, configOptions, undefined, modes, modesShapeOnly)
       }, (observedAgentId, commands) => {
         this.host.catalog.absorbCommands(observedAgentId, commands)
       }, () => {

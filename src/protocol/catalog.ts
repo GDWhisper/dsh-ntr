@@ -179,7 +179,9 @@ export interface AgentCatalogResult {
   currentModel?: { value: string; name: string; description?: string }
   /**
    * The agent's own MODE options (`category: 'mode'`, e.g. codebuddy's
-   * `Always Ask` … `Bypass Permissions`).
+   * `Always Ask` … `Bypass Permissions`), or the same list projected from the
+   * session-facing `modes` field for agents that publish it only there (Doubao
+   * CLI).
    *
    * The live composer select reads the `modes` field of `session/new` /
    * `session/load`; this copy exists for the window before one exists. It is

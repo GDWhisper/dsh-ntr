@@ -68,6 +68,8 @@ export interface ProbeConfigOptionsRequest {
   totalBudgetMs?: number
   /** Called once when the sweep finishes (or stops early). */
   onThoughtSweep?: (result: ProbeThoughtSweepResult) => void
+  /** The throwaway session's declared mode list (already duplicate-filtered), when it published one. */
+  onModes?: (modes: SessionView['modes'] | undefined) => void
 }
 
 export interface ProbeConfigOptionsHost {
@@ -290,7 +292,7 @@ export interface SessionOpenHost {
   readonly transcriptMax: number
   readonly withStartupTimeout: <T>(request: Promise<T>, what: string) => Promise<T>
   readonly mcpServersForSession: (interop?: InteropMcpLiveTarget) => McpServer[]
-  readonly onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean) => void
+  readonly onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean, modes?: SessionView['modes']) => void
   readonly registerLiveSession: (session: LiveSession) => void
 }
 
@@ -311,10 +313,6 @@ export async function openAcpSession(
       conn.agent.request(methods.agent.session.new, { cwd: resolved, mcpServers: host.mcpServersForSession(interopTarget) }),
       'session/new',
     )
-    // An empty `configOptions` answer is a non-answer — see `usableConfigOptions`.
-    if (host.onCatalog !== undefined && usableConfigOptions(result.configOptions)) {
-      host.onCatalog(host.def.id, result.configOptions)
-    }
     const session = buildNewLiveSession({
       agentId: host.def.id,
       acpSessionId: result.sessionId,
@@ -327,6 +325,12 @@ export async function openAcpSession(
       hidden: sessionMeta?.hidden,
       alignSpawnCwd: sessionMeta?.alignSpawnCwd,
     })
+    // An empty `configOptions` answer is a non-answer — see `usableConfigOptions`
+    // — but a modes-only answer (Doubao) still teaches the catalog its
+    // permission list.
+    if (host.onCatalog !== undefined && (usableConfigOptions(result.configOptions) || session.modes !== undefined)) {
+      host.onCatalog(host.def.id, result.configOptions, undefined, session.modes)
+    }
     host.registerLiveSession(session)
     return session
   } catch (error) {
@@ -501,6 +505,7 @@ export async function runProbeConfigOptions(
     }
     if (host.conn() !== conn) throw new AcpError('agent_unreachable', 'acp: connection closed during model catalog probe')
     const initialOptions = Array.isArray(configOptions) ? configOptions : []
+    if (model === undefined) options?.onModes?.(sessionModesFromAnswer(result.modes, result.configOptions))
     if (model === undefined && options?.selectSweepModels !== undefined) {
       const sweep = await sweepModelThoughtOptions(host, conn, probeSession, initialOptions, options)
       if (sweep !== undefined) options.onThoughtSweep?.(sweep)

@@ -328,7 +328,7 @@ export function applyDerivedSessionUpdate(
   session: LiveSession,
   agentId: string | undefined,
   update: SessionUpdate,
-  onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean) => void,
+  onCatalog?: (agentId: string, configOptions: unknown, shapeOnly?: boolean, modes?: SessionView['modes'], modesShapeOnly?: boolean) => void,
   onCommands?: (agentId: string, commands: NonNullable<SessionView['availableCommands']>) => void,
 ): void {
   // Projected ACP v2 child-session frames ride the parent transcript for the
