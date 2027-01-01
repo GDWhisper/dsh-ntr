@@ -36,11 +36,10 @@ const PLUGIN_RELOAD_SETTLE_MS = 30_000
 /** Upper bound on the reload request itself (the host may queue on the profile file lock). */
 const PLUGIN_RELOAD_RPC_DEADLINE_MS = 60_000
 /**
- * A confirmed reload usually replaces the page-side plugin as well (the host's
- * client HMR re-adds the bundle row and rebuilds this store), so the success
- * cannot travel in component state. The marker carries it across that
- * replacement: the next store instance's first read consumes it, and only
- * while fresh.
+ * A confirmed reload replaces the page (the host half is a new instance and
+ * the page reloads), so the dialog the reload was started from cannot travel
+ * in component state. The marker carries it across that replacement: the next
+ * store instance's first read consumes it, and only while fresh.
  */
 const BUNDLE_RELOAD_MARKER_KEY = 'dsh-ntr.bundle-reload'
 const BUNDLE_RELOAD_MARKER_TTL_MS = 30_000
@@ -132,8 +131,6 @@ export class UpdateService {
   private reloading = false
   /** Whether this store instance already asked whether it is a reload's replacement. */
   private reloadConfirmationRead = false
-  /** When this instance learned it is a reload's replacement; the confirmation is only shown while fresh. */
-  private confirmedAt?: number
   /** Set when the store is torn down (a hot reload installs a new one). */
   private disposed = false
   /** The in-flight stream wait of a cut reload, so `dispose()` can end it. */
@@ -310,7 +307,7 @@ export class UpdateService {
   /**
    * The store is torn down (a hot reload installs a new one): end the stream
    * wait of a cut reload. Its answer is moot — the component is gone — but the
-   * marker stays, because the replacement is what confirms the reload.
+   * marker stays for the replacement page, which reopens the dialog.
    */
   dispose(): void {
     this.disposed = true
@@ -321,20 +318,12 @@ export class UpdateService {
    * Once per store instance: what this instance inherits as the replacement a
    * confirmed reload caused. A refusal or a stale marker answers undefined.
    * Read by the client entry, before any component mounts: the entry reopens
-   * the dialog the reload started from, and that dialog is where the footer
-   * that confirms the reload lives.
+   * the dialog the reload started from.
    */
   takeReloadConfirmation(): BundleReloadReplacement | undefined {
     if (this.reloadConfirmationRead) return undefined
     this.reloadConfirmationRead = true
-    const replacement = readFreshReloadMarker()
-    if (replacement !== undefined) this.confirmedAt = Date.now()
-    return replacement
-  }
-
-  /** Whether this instance is a reload's replacement, for as long as the confirmation is still news. */
-  get reloadConfirmed(): boolean {
-    return this.confirmedAt !== undefined && Date.now() - this.confirmedAt < BUNDLE_RELOAD_MARKER_TTL_MS
+    return readFreshReloadMarker()
   }
 
   /**
@@ -401,9 +390,9 @@ export class UpdateService {
 
   /**
    * The host half is a new instance: nothing read before the reload describes
-   * it. A page reloads (the replacement reads the marker, reopens the dialog
-   * and reports the outcome); without one (tests, a non-browser caller) the
-   * snapshot is re-read in place instead.
+   * it. A page reloads (the replacement reads the marker and reopens the
+   * dialog); without one (tests, a non-browser caller) the snapshot is re-read
+   * in place instead.
    */
   private afterReload(): void {
     if (this.disposed) return

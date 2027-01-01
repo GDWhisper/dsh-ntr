@@ -316,8 +316,7 @@ export function apply(ctx: Context): void {
 
   const store = new AcpStore(call, label, () => service<StructuralServices['uiConversation']>('uiConversation'), () => { window.location.reload() }); store.start()
   // This bundle may be the replacement a confirmed plugin reload installed:
-  // reopen the dialog the reload was started from, or its confirmation (which
-  // lives in that dialog's footer) has nowhere to show.
+  // reopen the dialog the reload was started from.
   const replacement = store.updateService.takeReloadConfirmation()
   const resume = replacement?.resume
   // The marker is page storage: only a page this bundle knows is reopened.

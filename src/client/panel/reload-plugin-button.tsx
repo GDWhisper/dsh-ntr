@@ -11,9 +11,21 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import type { PluginBundleReloadState } from '../../protocol.ts'
+import type { PluginBundleReloadState, PluginBundleReloadStatus } from '../../protocol.ts'
 import { acpSettingsDialogFromHost, acpSettingsDialogIsOpen, acpSettingsDialogPage } from '../acp-ui.tsx'
 import type { AcpStore } from '../store.ts'
+
+/**
+ * The answers the footer has something to say about: a confirmed reload
+ * (`applied`) is not one — the page itself reloads and shows the result, so
+ * no status line is drawn for it.
+ */
+export type ReloadOutcome = PluginBundleReloadState & { status: Exclude<PluginBundleReloadStatus, 'applied'> }
+
+/** Narrow a host answer to the ones the footer prints a line for. */
+function isReloadOutcome(state: PluginBundleReloadState): state is ReloadOutcome {
+  return state.status !== 'applied'
+}
 
 /**
  * One line of copy per host answer. The bundle being left disabled outranks
@@ -21,13 +33,11 @@ import type { AcpStore } from '../store.ts'
  * the host could not put the selection back, and a user who restarts DSH on
  * the generic advice would find NTR gone.
  */
-export function reloadOutcomeText(state: PluginBundleReloadState, acp: AcpStore): string {
-  if (state.disabled === true && state.status !== 'applied') {
+export function reloadOutcomeText(state: ReloadOutcome, acp: AcpStore): string {
+  if (state.disabled === true) {
     return acp.label('插件已停用：请到宿主「插件」面板重新启用 dsh-ntr。', 'The plugin is now disabled: re-enable dsh-ntr in the host Plugins panel.')
   }
   switch (state.status) {
-    case 'applied':
-      return acp.label('插件已重载。', 'Plugin reloaded.')
     case 'busy':
       return acp.label('有对话正在运行，结束后再重载。', 'A conversation is running. Reload after it finishes.')
     case 'restart-required':
@@ -44,18 +54,10 @@ export function reloadOutcomeText(state: PluginBundleReloadState, acp: AcpStore)
 export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [outcome, setOutcome] = useState<PluginBundleReloadState | undefined>()
+  const [outcome, setOutcome] = useState<ReloadOutcome | undefined>()
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
-
-  // A confirmed reload usually replaces the page-side plugin too (the host's
-  // client HMR re-adds the bundle row), so the success is read back from the
-  // marker the request left behind — consumed once by the client entry (it
-  // reopens the dialog the reload started from) and shown here while fresh.
-  useEffect(() => {
-    if (acp.updateService.reloadConfirmed) setOutcome({ status: 'applied' })
-  }, [acp])
 
   // The popconfirm takes focus on open and hands it back on every way out —
   // after the re-render, hence the flag rather than a direct call.
@@ -102,14 +104,15 @@ export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
     setOutcome(undefined)
     // Inside the conversation's settings dialog, the replacement must reopen
     // it: the dialog's open state is module-level and does not survive the
-    // page-side replacement.
+    // page reload.
     const resume = acpSettingsDialogIsOpen()
       ? { page: acpSettingsDialogPage(), fromHost: acpSettingsDialogFromHost() }
       : undefined
     // `undefined` is the service's own re-entry refusal: nothing to say.
     void acp.updateService.reloadPlugin(resume === undefined ? {} : { resume }).then(state => {
       setBusy(false)
-      if (state !== undefined) setOutcome(state)
+      // A confirmed reload reloads the page: nothing to print in the footer.
+      if (state !== undefined && isReloadOutcome(state)) setOutcome(state)
     })
   }
 

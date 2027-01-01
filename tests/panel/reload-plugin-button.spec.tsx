@@ -8,8 +8,8 @@ import { AcpSettingsDialog } from '../../src/client/settings-dialog.tsx'
 import { createPanelFixture } from '../panel-fixture.ts'
 import type { AcpStore } from '../../src/client/store.ts'
 import { reloadOutcomeText } from '../../src/client/panel/reload-plugin-button.tsx'
+import type { ReloadOutcome } from '../../src/client/panel/reload-plugin-button.tsx'
 import { ensureStyle } from '../../src/client/panel/styles.ts'
-import type { PluginBundleReloadState } from '../../src/protocol.ts'
 import { byRole, click, mountPanel, queryByRole } from './harness.ts'
 import type { PanelFixture } from '../panel-fixture.ts'
 
@@ -34,9 +34,12 @@ async function mount(options: Parameters<typeof mountPanel>[0] = {}): Promise<Pa
   return fixture
 }
 
+/** Every line the footer can print; a confirmed reload prints none of them. */
+const OUTCOME_PATTERN = /插件已重载|对话正在运行|重启 DSH|不支持重载|已停用|重载失败/
+
 /** The status line the footer shows after an answer. */
 function outcome(): HTMLElement {
-  return byRole('status', /插件已重载|对话正在运行|重启 DSH|不支持重载|已停用|重载失败/)
+  return byRole('status', OUTCOME_PATTERN)
 }
 
 describe('settings footer reload plugin button', () => {
@@ -67,8 +70,10 @@ describe('settings footer reload plugin button', () => {
 
     await click(byRole('button', '重载插件', footer))
     await click(byRole('button', '确认重载', byRole('dialog', '确认重载插件', footer)))
-    await waitForOutcome('插件已重载。')
-    expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(1)
+    await waitFor(() => { expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(1) })
+    await waitFor(() => { expect((byRole('button', '重载插件', footer) as HTMLButtonElement).disabled).toBe(false) })
+    // A confirmed reload reloads the page: the footer says nothing about it.
+    expect(queryByRole('status', OUTCOME_PATTERN)).toBeNull()
     // The host half is new: the page re-read it.
     expect(fixture.calls.map(call => call.endpoint)).toContain('plugin/update-check')
     expect(byRole('button', '重载插件', footer)).toBeDefined()
@@ -90,30 +95,22 @@ describe('settings footer reload plugin button', () => {
     render(createElement(AcpSettingsSection, { acp: fixture.store }))
   }
 
-  it('confirms the reload on the page-side replacement the host performs', async () => {
-    // The request leaves this marker; the host's client HMR then rebuilds the
-    // plugin and this fresh mount is what the user sees.
+  it('consumes the reload marker on the replacement page without printing a confirmation', async () => {
+    // The request leaves this marker; the page reloads and this fresh mount is
+    // what the user sees. The footer prints no "reloaded" line for it.
     await mountReplacement(JSON.stringify({ at: Date.now() }))
-    await waitForOutcome('插件已重载。')
     expect(sessionStorage.getItem('dsh-ntr.bundle-reload')).toBeNull()
-    // The same instance remains the replacement while the window lasts: a
-    // remount (navigating away and back) still shows it; then it is old news.
-    const now = Date.now()
-    vi.setSystemTime(now + 10_000)
+    expect(queryByRole('status', OUTCOME_PATTERN)).toBeNull()
+    // The same instance stays silent on a remount too.
     cleanup()
     render(createElement(AcpSettingsSection, { acp: replacementStore() }))
-    await waitForOutcome('插件已重载。')
-    vi.setSystemTime(now + 31_000)
-    cleanup()
-    render(createElement(AcpSettingsSection, { acp: replacementStore() }))
-    await waitFor(() => { expect(queryByRole('status', '插件已重载。')).toBeNull() })
-    vi.setSystemTime(now)
+    expect(queryByRole('status', OUTCOME_PATTERN)).toBeNull()
   })
 
   it('does not confirm a stale marker', async () => {
     await mountReplacement(String(Date.now() - 31_000))
     await waitFor(() => { expect(sessionStorage.getItem('dsh-ntr.bundle-reload')).toBeNull() })
-    expect(queryByRole('status', '插件已重载。')).toBeNull()
+    expect(queryByRole('status', OUTCOME_PATTERN)).toBeNull()
   })
 
   it('renders the dialog the client entry reopens before the overlay mounts', async () => {
@@ -186,10 +183,11 @@ describe('settings footer reload plugin button', () => {
     expect(busyButton.getAttribute('aria-busy')).toBe('true')
     expect((busyButton as HTMLButtonElement).disabled).toBe(true)
     release!()
-    await waitForOutcome('插件已重载。')
+    await waitFor(() => { expect((byRole('button', '重载插件') as HTMLButtonElement).disabled).toBe(false) })
     const settled = byRole('button', '重载插件') as HTMLButtonElement
     expect(settled.disabled).toBe(false)
     expect(settled.getAttribute('aria-busy')).toBeNull()
+    expect(queryByRole('status', OUTCOME_PATTERN)).toBeNull()
   })
 
   it('takes focus into the popconfirm and gives it back on every way out', async () => {
@@ -326,9 +324,8 @@ describe('reloadOutcomeText', () => {
     expect(reloadOutcomeText({ status: 'restart-required', restartReason: 'package-moved' }, acp)).toBe('宿主要求重启后才能生效，请重启 DSH。')
   })
 
-  it('covers every status', () => {
-    const states: PluginBundleReloadState[] = [
-      { status: 'applied' },
+  it('covers every refusal status', () => {
+    const states: ReloadOutcome[] = [
       { status: 'busy' },
       { status: 'restart-required' },
       { status: 'unsupported' },

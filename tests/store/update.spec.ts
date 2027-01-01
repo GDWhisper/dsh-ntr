@@ -429,18 +429,12 @@ describe('AcpStore plugin bundle reload', () => {
     // The request's own instance never confirms itself, marker or not.
     expect(store.updateService.takeReloadConfirmation()).toBeUndefined()
 
-    // The host's client HMR rebuilt the plugin: a fresh store reads it once.
+    // The reloaded page is a fresh store and reads it once.
     const replacement = new AcpStore(async () => ({ ok: true, value: {} }), (zh) => zh)
     expect(await replacement.updateService.takeReloadConfirmation()).toEqual({})
-    expect(replacement.updateService.reloadConfirmed).toBe(true)
     expect(replacement.updateService.takeReloadConfirmation()).toBeUndefined()
     // The marker was consumed: a later instance is not a reload's replacement.
     expect(new AcpStore(async () => ({ ok: true, value: {} }), (zh) => zh).updateService.takeReloadConfirmation()).toBeUndefined()
-    // The confirmation is news only while the window lasts.
-    const now = Date.now()
-    vi.setSystemTime(now + 31_000)
-    expect(replacement.updateService.reloadConfirmed).toBe(false)
-    vi.setSystemTime(now)
   }))
 
   it('drops the marker on a refusal', async () => withSessionStorage(async () => {
