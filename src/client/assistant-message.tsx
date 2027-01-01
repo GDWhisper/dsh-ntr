@@ -150,7 +150,6 @@ function CopyMessageButton({ acp, text }: { acp: AcpStore; text: string }) {
 export interface AssistantMessageItemProps {
   acp: AcpStore
   msg: AssistantChatMessage
-  compact: boolean
   logoStyle: AssistantLogoStyle
   markdownLabels: AssistantMarkdownLabels
   actionDisabled: boolean
@@ -161,7 +160,6 @@ export interface AssistantMessageItemProps {
 export const AssistantMessageItem = memo(function AssistantMessageItem({
   acp,
   msg,
-  compact,
   logoStyle,
   markdownLabels,
   actionDisabled,
@@ -244,7 +242,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                 <AssistantMarkdown
                   text={msg.text}
                   streaming={msg.status === 'streaming'}
-                  compact={compact}
                   labels={markdownLabels}
                 />
                 {msg.status === 'streaming' && msg.activity === 'tool' && (

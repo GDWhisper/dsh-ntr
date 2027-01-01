@@ -580,7 +580,6 @@ export function AssistantChat({
                     key={msg.id}
                     acp={acp}
                     msg={msg}
-                    compact={compact}
                     logoStyle={logoStyle}
                     markdownLabels={markdownLabels}
                     actionDisabled={actionDisabled}
