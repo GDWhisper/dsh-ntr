@@ -2,6 +2,42 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.9.2] - 2027-01-01
+
+本版本扩展了 NTR 助理的动态侧栏与桌面通知，并修复权限档与思考等级的判定问题。
+
+### 新增
+
+- 助理「动态」抽屉改为实时活动侧栏：按时间线展示任务派发、跟进、确认、完成、通知、自动摘要与记忆更新，支持按类型筛选、搜索与按天分组；顶部显示滚动自动摘要的正文、覆盖回合数与更新时间；任务卡显示耗时、原始请求、角色 / 模型 / 通道信息、未读高亮与完成通知状态，可直接停止运行中的任务、给任务会话发消息或请助理跟进；同时展示助理当前执行的动作、排队中的任务通知、上下文占用与压缩标记，全量会话视图按父会话归组子会话。([1d6b2eb](https://github.com/GDWhisper/dsh-ntr/commit/1d6b2eb))
+- 助理回复完成后可发送系统桌面通知，提供开关、触发时机（每条回复 / 窗口失焦时（默认）/ 隐藏窗口时）、权限状态，并支持点击通知打开助理面板。([5dd22db](https://github.com/GDWhisper/dsh-ntr/commit/5dd22db))
+
+### 修复
+
+- 修复首轮前思考等级在部分模型上被误判为不可用的问题：校验改为与模型菜单一致，按界面显示的模型判定。([04d5a17](https://github.com/GDWhisper/dsh-ntr/commit/04d5a17))
+- 修复豆包 CLI 等仅在会话模式中公布权限档的智能体只提供默认权限的问题：agent 默认权限、子智能体默认权限与首条消息前的权限选择器现在包含会话实际提供的全部权限档。([cc795b6](https://github.com/GDWhisper/dsh-ntr/commit/cc795b6))
+- 修复悬浮球快捷窗口中的助理回复字号偏小的问题，与主面板正文保持一致。([9d145fb](https://github.com/GDWhisper/dsh-ntr/commit/9d145fb))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.9.1...v0.9.2
+
+---
+
+This release expands the NTR assistant activity sidebar and desktop notifications, and fixes permission mode and reasoning level handling.
+
+### Added
+
+- Turn the assistant activity drawer into a live activity sidebar: a timeline of task dispatch, follow-up, confirmation, completion, notices, auto-summaries and memory updates, with kind filters, search and day grouping; the top section shows the rolling auto-compaction summary text with its covered turns and update time; task cards show elapsed time, the original request, role/model/channel metadata, unread highlights and the completion-notice state, and can stop a running task, message a task session or ask the assistant to follow up; the sidebar also shows the assistant's current action, queued task notices, context occupancy and compaction flags, and groups delegated child sessions under their parent in the all-sessions view. ([1d6b2eb](https://github.com/GDWhisper/dsh-ntr/commit/1d6b2eb))
+- Send a system desktop notification when the NTR assistant finishes a reply, with an enable switch, trigger modes (every reply, unfocused by default, hidden), permission state, and click-to-open panel behavior. ([5dd22db](https://github.com/GDWhisper/dsh-ntr/commit/5dd22db))
+
+### Fixed
+
+- Fix pre-first-turn reasoning levels being rejected for models that publish them: validation now uses the model displayed in the composer, consistent with the model menu. ([04d5a17](https://github.com/GDWhisper/dsh-ntr/commit/04d5a17))
+- Fix agents that publish their permission modes only as session modes (such as Doubao CLI) offering only the default permission: the agent default, subagent defaults and the pre-first-message permission picker now include every mode the session provides. ([cc795b6](https://github.com/GDWhisper/dsh-ntr/commit/cc795b6))
+- Fix the smaller text size of assistant replies in the floating-orb quick window, matching the main panel body size. ([9d145fb](https://github.com/GDWhisper/dsh-ntr/commit/9d145fb))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.9.1...v0.9.2
+
+---
+
 ## [0.9.1] - 2027-01-01
 
 本版本完善了豆包智能体的登录与计费信息展示，并优化设置页、上下文配置与助理任务派发的体验。
