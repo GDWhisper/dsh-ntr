@@ -13,7 +13,7 @@
  * resolver and the notice writer arrive through {@link UpdateHost}.
  */
 
-import type { PluginReleaseNotes, PluginUpdateState } from '../../protocol.ts'
+import type { PluginBundleReloadState, PluginReleaseNotes, PluginUpdateState } from '../../protocol.ts'
 import { pluginReleaseUrl } from '../../protocol.ts'
 import type { UiState } from './state.ts'
 
@@ -27,6 +27,67 @@ const PLUGIN_RELEASE_NOTES_FAILURE_TTL_MS = 60 * 1000
  * card's own button) always goes out.
  */
 const PLUGIN_UPDATE_TTL_MS = 10 * 60 * 1000
+/**
+ * How long a cut reload request waits for the event stream to drop and return
+ * before the outcome is reported as unknown. The stream reconnects with
+ * backoff (1–10s), so this covers a handful of attempts around a real unload.
+ */
+const PLUGIN_RELOAD_SETTLE_MS = 30_000
+/** Upper bound on the reload request itself (the host may queue on the profile file lock). */
+const PLUGIN_RELOAD_RPC_DEADLINE_MS = 60_000
+/**
+ * A confirmed reload usually replaces the page-side plugin as well (the host's
+ * client HMR re-adds the bundle row and rebuilds this store), so the success
+ * cannot travel in component state. The marker carries it across that
+ * replacement: the next store instance's first read consumes it, and only
+ * while fresh.
+ */
+const BUNDLE_RELOAD_MARKER_KEY = 'dsh-ntr.bundle-reload'
+const BUNDLE_RELOAD_MARKER_TTL_MS = 30_000
+
+/** Where the NTR settings dialog stood when the reload was confirmed, so its replacement reopens it. */
+export interface BundleReloadResume {
+  page: string
+  fromHost: boolean
+}
+
+/** What the replacement instance learns from the marker: fresh, with the dialog to restore when there was one. */
+export interface BundleReloadReplacement {
+  resume?: BundleReloadResume
+}
+
+function writeReloadMarker(resume: BundleReloadResume | undefined): void {
+  try {
+    sessionStorage.setItem(BUNDLE_RELOAD_MARKER_KEY, JSON.stringify({ at: Date.now(), ...(resume === undefined ? {} : { resume }) }))
+  } catch { /* disabled storage: no confirmation, nothing else changes */ }
+}
+
+function dropReloadMarker(): void {
+  try { sessionStorage.removeItem(BUNDLE_RELOAD_MARKER_KEY) } catch { /* nothing to drop */}
+}
+
+/** Consume the marker; a replacement only when it is fresh enough to be this page's own reload. */
+function readFreshReloadMarker(): BundleReloadReplacement | undefined {
+  try {
+    const raw = sessionStorage.getItem(BUNDLE_RELOAD_MARKER_KEY)
+    if (raw === null) return undefined
+    dropReloadMarker()
+    const parsed = JSON.parse(raw) as { at?: unknown; resume?: unknown } | number
+    // A marker written before the payload existed is a bare timestamp.
+    const at = typeof parsed === 'number' ? parsed : parsed?.at
+    // A stamp from the future is not this page's own reload either.
+    const age = typeof at === 'number' && Number.isFinite(at) ? Date.now() - at : Number.NaN
+    if (!(age >= 0) || age >= BUNDLE_RELOAD_MARKER_TTL_MS) return undefined
+    const resume = typeof parsed === 'object' && parsed !== null ? parsed.resume as Partial<BundleReloadResume> | undefined : undefined
+    // The page is only screened for shape here; whether it is one of the
+    // settings pages is the client entry's call (it owns the list).
+    return typeof resume?.page === 'string' && resume.page !== ''
+      ? { resume: { page: resume.page, fromHost: resume.fromHost === true } }
+      : {}
+  } catch {
+    return undefined
+  }
+}
 
 /** What the update service needs from the store, injected. */
 export interface UpdateHost {
@@ -38,6 +99,10 @@ export interface UpdateHost {
   state(): UiState
   /** The store's locale-bound label resolver (a stable reference across renders). */
   label(zh: string, en: string): string
+  /** Re-read the host snapshot — used when the host half was replaced under the page. */
+  resync(): void | Promise<void>
+  /** Snapshot change notifications; the reload waits on `stream` through them. */
+  subscribe(listener: () => void): () => void
   prepareReload?(version: string): void
   clearReloadIntent?(): void
   requestReload?(version?: string, verified?: boolean): void
@@ -54,6 +119,16 @@ export class UpdateService {
   private inflight?: Promise<PluginUpdateState | undefined>
   /** Re-entry guard for `plugin/update-apply` (a double click is one install). */
   private applying = false
+  /** Re-entry guard for `plugin/reload-bundle`; excludes an install in either direction. */
+  private reloading = false
+  /** Whether this store instance already asked whether it is a reload's replacement. */
+  private reloadConfirmationRead = false
+  /** When this instance learned it is a reload's replacement; the confirmation is only shown while fresh. */
+  private confirmedAt?: number
+  /** Set when the store is torn down (a hot reload installs a new one). */
+  private disposed = false
+  /** The in-flight stream wait of a cut reload, so `dispose()` can end it. */
+  private endReloadWait?: (state: PluginBundleReloadState) => void
   /**
    * Update read generation. An apply bumps it so a check that was already in
    * flight (started before the install) cannot land afterwards and overwrite
@@ -123,7 +198,7 @@ export class UpdateService {
    * `available` and pretending nothing changed.
    */
   async applyPluginUpdate(version: string): Promise<PluginUpdateState | undefined> {
-    if (this.applying) return undefined
+    if (this.applying || this.reloading) return undefined
     this.applying = true
     // Any check already in flight predates the install; its answer must not
     // land on top of the install's verdict.
@@ -178,6 +253,142 @@ export class UpdateService {
       this.generation += 1
       this.applying = false
     }
+  }
+
+  /**
+   * Reload this plugin in place (`plugin/reload-bundle`): the host half
+   * deselects and reselects its own bundle, which under HMR unloads and
+   * re-imports it. The disable step unloads the very plugin serving the
+   * request, so a cut response is the shape of the normal success path, not
+   * a failure: the service then waits for the event stream to drop and return
+   * (the new instance re-registers the route) before answering `applied`.
+   * Only a refusal that provably predates the toggle (an older host half, a
+   * malformed call) or a definite host answer settles at once.
+   *
+   * `reloading` and `applying` exclude each other: while a reload runs an
+   * install is refused (and the other way round), so the two manager
+   * operations never interleave.
+   */
+  async reloadPlugin(options: { resume?: BundleReloadResume } = {}): Promise<PluginBundleReloadState | undefined> {
+    if (this.disposed || this.applying || this.reloading) return undefined
+    this.reloading = true
+    writeReloadMarker(options.resume)
+    try {
+      let state: PluginBundleReloadState
+      try {
+        state = await this.callReload()
+      } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code
+        const message = error instanceof Error ? error.message : String(error)
+        if (code === 'unknown_endpoint' || code === 'unsupported') { dropReloadMarker(); return { status: 'unsupported', message } }
+        if (code === 'bad_payload') { dropReloadMarker(); return { status: 'failed', message } }
+        state = await this.awaitStreamReturn()
+      }
+      // A refusal answers in place (nothing was replaced): the marker must
+      // not outlive it. A disposed store leaves it to its replacement.
+      if (state.status !== 'applied') { if (!this.disposed) dropReloadMarker() }
+      else this.afterReload()
+      return state
+    } finally {
+      this.reloading = false
+    }
+  }
+
+  /**
+   * The store is torn down (a hot reload installs a new one): end the stream
+   * wait of a cut reload. Its answer is moot — the component is gone — but the
+   * marker stays, because the replacement is what confirms the reload.
+   */
+  dispose(): void {
+    this.disposed = true
+    this.endReloadWait?.({ status: 'failed', message: 'the page-side plugin was replaced while waiting' })
+  }
+
+  /**
+   * Once per store instance: what this instance inherits as the replacement a
+   * confirmed reload caused. A refusal or a stale marker answers undefined.
+   * Read by the client entry, before any component mounts: the entry reopens
+   * the dialog the reload started from, and that dialog is where the footer
+   * that confirms the reload lives.
+   */
+  takeReloadConfirmation(): BundleReloadReplacement | undefined {
+    if (this.reloadConfirmationRead) return undefined
+    this.reloadConfirmationRead = true
+    const replacement = readFreshReloadMarker()
+    if (replacement !== undefined) this.confirmedAt = Date.now()
+    return replacement
+  }
+
+  /** Whether this instance is a reload's replacement, for as long as the confirmation is still news. */
+  get reloadConfirmed(): boolean {
+    return this.confirmedAt !== undefined && Date.now() - this.confirmedAt < BUNDLE_RELOAD_MARKER_TTL_MS
+  }
+
+  /**
+   * One reload request, bounded: a host stuck on the profile file lock must
+   * not leave the button "reloading" forever. Past the deadline the request
+   * counts as cut, and the stream decides; a disposed store ends it at once.
+   */
+  private async callReload(): Promise<PluginBundleReloadState> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let endWait: () => void = () => {}
+    try {
+      return await Promise.race([
+        this.host.call<PluginBundleReloadState>('plugin/reload-bundle'),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => { reject(new Error('the reload request did not answer within 60s')) }, PLUGIN_RELOAD_RPC_DEADLINE_MS)
+          this.endReloadWait = () => { reject(new Error('the page-side plugin was replaced while waiting')) }
+          endWait = () => { this.endReloadWait = undefined }
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+      endWait()
+    }
+  }
+
+  /**
+   * Wait for the event stream to drop and come back. A stream that never
+   * dropped proves nothing (the cut may have been a network fault), so only
+   * the full transition counts; the deadline reports the outcome as unknown
+   * and points at the host's own Plugins panel, the one place that can show
+   * whether the bundle is still enabled.
+   */
+  private awaitStreamReturn(): Promise<PluginBundleReloadState> {
+    if (this.disposed) return Promise.resolve({ status: 'failed', message: 'the page-side plugin was replaced while waiting' })
+    return new Promise(resolve => {
+      let dropped = this.host.state().stream !== 'live'
+      let stop = (): void => {}
+      const finish = (state: PluginBundleReloadState): void => {
+        clearTimeout(timer)
+        stop()
+        this.endReloadWait = undefined
+        resolve(state)
+      }
+      const timer = setTimeout(() => {
+        finish({
+          status: 'failed',
+          // The host may simply be slow (a profile file lock): it can still run
+          // the reload after this answer, so the user is told as much.
+          message: 'the reload did not settle within 30s; if the plugin stays unresponsive, check that dsh-ntr is enabled in the host Plugins panel (the host may still perform this reload later)',
+        })
+      }, PLUGIN_RELOAD_SETTLE_MS)
+      stop = this.host.subscribe(() => {
+        const live = this.host.state().stream === 'live'
+        if (!live) { dropped = true; return }
+        if (dropped) finish({ status: 'applied', message: 'the reload response was cut by the unload' })
+      })
+      this.endReloadWait = finish
+    })
+  }
+
+  /** The host half is a new instance: nothing read before the reload describes it. */
+  private afterReload(): void {
+    if (this.disposed) return
+    this.generation += 1
+    this.fetchedAt = 0
+    void this.host.resync()
+    void this.checkPluginUpdate(true)
   }
 
   /**

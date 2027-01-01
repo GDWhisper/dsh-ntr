@@ -1,0 +1,144 @@
+/**
+ * The settings footer's "reload plugin" gesture: the host half deselects and
+ * reselects its own bundle, which under HMR unloads and re-imports dsh-ntr
+ * without restarting DSH (see `src/bundle-reload.ts` for why a toggle is the
+ * only surface a plugin has). Two-step on purpose: every ACP agent process is
+ * torn down with the old instance, and the replacement discards whatever the
+ * page had not saved, so the click confirms first.
+ */
+
+import { useEffect, useRef, useState } from 'react'
+import type { ReactElement } from 'react'
+import type { PluginBundleReloadState } from '../../protocol.ts'
+import { acpSettingsDialogFromHost, acpSettingsDialogIsOpen, acpSettingsDialogPage } from '../acp-ui.tsx'
+import type { AcpStore } from '../store.ts'
+
+/**
+ * One line of copy per host answer. The bundle being left disabled outranks
+ * every other fact: a `busy` or `restart-required` answer carries it too when
+ * the host could not put the selection back, and a user who restarts DSH on
+ * the generic advice would find NTR gone.
+ */
+export function reloadOutcomeText(state: PluginBundleReloadState, acp: AcpStore): string {
+  if (state.disabled === true && state.status !== 'applied') {
+    return acp.label('插件已停用：请到宿主「插件」面板重新启用 dsh-ntr。', 'The plugin is now disabled: re-enable dsh-ntr in the host Plugins panel.')
+  }
+  switch (state.status) {
+    case 'applied':
+      return acp.label('插件已重载。', 'Plugin reloaded.')
+    case 'busy':
+      return acp.label('有对话正在运行，结束后再重载。', 'A conversation is running. Reload after it finishes.')
+    case 'restart-required':
+      return state.restartReason === 'no-hmr'
+        ? acp.label('当前环境未启用热重载，重载不会生效；请重启 DSH。', 'Hot reload is off in this profile; restart DSH instead.')
+        : acp.label('宿主要求重启后才能生效，请重启 DSH。', 'The host needs a restart before this applies; restart DSH.')
+    case 'unsupported':
+      return acp.label('当前宿主不支持重载插件。', 'This host cannot reload the plugin.')
+    case 'failed':
+      return acp.label('重载失败。', 'Reload failed.')
+  }
+}
+
+export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [outcome, setOutcome] = useState<PluginBundleReloadState | undefined>()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const confirmRef = useRef<HTMLButtonElement>(null)
+
+  // A confirmed reload usually replaces the page-side plugin too (the host's
+  // client HMR re-adds the bundle row), so the success is read back from the
+  // marker the request left behind — consumed once by the client entry (it
+  // reopens the dialog the reload started from) and shown here while fresh.
+  useEffect(() => {
+    if (acp.updateService.reloadConfirmed) setOutcome({ status: 'applied' })
+  }, [acp])
+
+  // The trigger button is replaced by the confirm group, so focus must follow
+  // into it and come back on every way out — after the re-render, hence the
+  // flag rather than a direct call.
+  const returnFocus = useRef(false)
+  useEffect(() => {
+    if (confirming) { confirmRef.current?.focus(); return }
+    if (returnFocus.current && !busy) {
+      returnFocus.current = false
+      triggerRef.current?.focus()
+    }
+  }, [confirming, busy])
+
+  const confirm = (): void => {
+    returnFocus.current = true
+    setConfirming(false)
+    setBusy(true)
+    setOutcome(undefined)
+    // Inside the conversation's settings dialog, the replacement must reopen
+    // it: the dialog's open state is module-level and does not survive the
+    // page-side replacement.
+    const resume = acpSettingsDialogIsOpen()
+      ? { page: acpSettingsDialogPage(), fromHost: acpSettingsDialogFromHost() }
+      : undefined
+    // `undefined` is the service's own re-entry refusal: nothing to say.
+    void acp.updateService.reloadPlugin(resume === undefined ? {} : { resume }).then(state => {
+      setBusy(false)
+      if (state !== undefined) setOutcome(state)
+    })
+  }
+
+  const cancel = (): void => {
+    returnFocus.current = true
+    setConfirming(false)
+  }
+
+  if (confirming) {
+    return (
+      <span className="dwa-row-actions" role="group" aria-label={acp.label('确认重载插件', 'Confirm plugin reload')}>
+        <span className="dwa-hint">
+          {acp.label(
+            '将断开所有 NTR 智能体进程并丢弃本页未保存的修改，空闲对话下次发消息时自动恢复。',
+            'All NTR agent processes are disconnected and unsaved edits on this page are discarded; idle conversations resume on their next message.',
+          )}
+        </span>
+        <button
+          ref={confirmRef}
+          type="button"
+          className="dwa-btn"
+          title={acp.label('重载后若本页没有回来，请到宿主「插件」面板重新启用 dsh-ntr。', 'If this page does not come back after the reload, re-enable dsh-ntr in the host Plugins panel.')}
+          onClick={confirm}
+        >
+          {acp.label('确认重载', 'Reload now')}
+        </button>
+        <button type="button" className="dwa-btn dwa-btn-quiet" onClick={cancel}>{acp.label('取消', 'Cancel')}</button>
+      </span>
+    )
+  }
+  // A plain failure shows its diagnostic inline; the disabled line stays one
+  // sentence and keeps the diagnostic on the status' tooltip — whatever the
+  // status, since the host's reason (a re-enable that failed, or a selection
+  // it only saved) is the only account of what happened.
+  const diagnostic = outcome?.message
+  return (
+    <span className="dwa-row-actions">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="dwa-btn dwa-btn-quiet"
+        disabled={busy}
+        aria-busy={busy || undefined}
+        title={acp.label('在不重启 DSH 的情况下重载 dsh-ntr', 'Reload dsh-ntr without restarting DSH')}
+        onClick={() => setConfirming(true)}
+      >
+        {busy ? acp.label('重载中…', 'Reloading…') : acp.label('重载插件', 'Reload plugin')}
+      </button>
+      {outcome !== undefined && (
+        <span
+          className="dwa-hint"
+          role="status"
+          title={outcome.disabled === true && diagnostic !== undefined ? diagnostic : undefined}
+        >
+          {reloadOutcomeText(outcome, acp)}
+          {outcome.status === 'failed' && outcome.disabled !== true && diagnostic !== undefined && <>{' '}{diagnostic}</>}
+        </span>
+      )}
+    </span>
+  )
+}

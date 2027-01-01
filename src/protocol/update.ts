@@ -50,6 +50,24 @@ export interface PluginUpdateState {
   message?: string
 }
 
+/**
+ * `plugin/reload-bundle` 的应答：经宿主插件管理器把本插件禁用再启用，在不停宿主
+ * 进程的前提下重载本插件（热重载下是真正的重载：卸载条目、驱逐模块、从盘上重新
+ * 导入）。与页面刷新（`PluginReloadStatus`）无关；`status` 与 `restartReason`
+ * 沿用宿主 ChangeResult 的用语。
+ */
+export type PluginBundleReloadStatus = 'applied' | 'busy' | 'restart-required' | 'unsupported' | 'failed'
+
+export interface PluginBundleReloadState {
+  status: PluginBundleReloadStatus
+  /** 宿主给的 `restartReason`（`no-hmr` / `package-moved` / `host-module` …），仅 `restart-required` 时有 */
+  restartReason?: string
+  /** 失败/额外说明（英文技术信息，UI 自己负责本地化） */
+  message?: string
+  /** 插件此刻被留在「已停用」：需到宿主「插件」面板重新启用 dsh-ntr（或重启 DSH） */
+  disabled?: boolean
+}
+
 export interface PluginReloadActivity {
   sessionId: string
   kind: string

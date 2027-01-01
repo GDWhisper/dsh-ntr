@@ -25,6 +25,8 @@ import { isAdvisorMcpToolVisible } from './bridge/interop-mcp-runtime.ts'
 import { installPluginReloadObserver, readPluginReloadStatus } from './reload-status.ts'
 import { createAssistantHost } from './assistant-host.ts'
 import type { UpdateManagerLike } from './update.ts'
+import { BundleReloadService } from './bundle-reload.ts'
+import type { BundleReloadManagerLike } from './bundle-reload.ts'
 
 export const name = 'dsh-ntr'
 // Deliberately minimal: every other host service is probed structurally
@@ -310,11 +312,27 @@ export function apply(ctx: Context, config?: unknown): void {
   // `resolveManager` re-probes on every call so a late-loading service is
   // picked up without an `inject` dependency (a host without it must still
   // load this plugin, and then reports `unsupported`).
-  manager.setUpdateService(new UpdateService({
+  const updateService = new UpdateService({
     resolveManager: () => (typeof ctx.get === 'function' ? ctx.get('pluginManager') : undefined) as UpdateManagerLike | undefined,
     currentVersion: PLUGIN_VERSION,
     isBusy: () => manager.hasActiveTurns(),
-  }))
+  })
+  manager.setUpdateService(updateService)
+  // Reload this plugin in place (the settings footer's button): the manager's
+  // own bundle toggle under HMR, never a host restart (see bundle-reload.ts).
+  // The trace goes to the process console, not `ctx.logger`: the host's
+  // logger only feeds an in-memory buffer that nothing prints in the web
+  // profile, and a failed re-enable is reported after this plugin — its
+  // settings page, its SSE — is already gone.
+  let bundleUnloaded = false
+  ctx.effect(() => () => { bundleUnloaded = true }, 'dsh-ntr: bundle reload probe')
+  const bundleReload = new BundleReloadService({
+    resolveManager: () => (typeof ctx.get === 'function' ? ctx.get('pluginManager') : undefined) as BundleReloadManagerLike | undefined,
+    hasHmr: () => typeof ctx.get === 'function' && ctx.get('hmr') !== undefined,
+    isBusy: () => updateService.isApplying() || manager.hasActiveTurns(),
+    isUnloaded: () => bundleUnloaded,
+    warn: message => { console.warn(`dsh-ntr: ${message}`) },
+  })
   // The RAW patch-file deadlines, before validation filled the defaults in.
   // `validateConfig` returns a number for every knob, so the validated object
   // cannot tell "the deployment asked for 10 minutes" from "the deployment said
@@ -1168,6 +1186,7 @@ export function apply(ctx: Context, config?: unknown): void {
         return dispatchRpc(manager, endpoint, payload, {
           streamEpoch: sseStreams.epoch,
           readReloadStatus: () => readPluginReloadStatus(ctx, manager.activeTurnViews(), readInstallation),
+          reloadBundle: () => bundleReload.reload(),
           assistant: assistantHost.rpcSurface,
           isSessionHidden,
         })

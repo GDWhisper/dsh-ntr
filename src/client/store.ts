@@ -107,7 +107,8 @@ export class AcpStore {
   /** Advisor mode service (settings writes, session switch, transient frames). */
   readonly advisor: AdvisorService; readonly assistant: AssistantSlice
   readonly pluginReload: PluginReloadService
-  private readonly updateService: UpdateService; private readonly usageService: UsageService
+  /** The built-in updater's browser half: checks, installs, and the in-place plugin reload. */
+  readonly updateService: UpdateService; private readonly usageService: UsageService
   /** Doubao web-quota authorization gestures (`doubao/quota-auth-*`). */
   readonly doubaoQuota: DoubaoQuotaAuthClient
   /** Doubao QR sign-in driven from the login panel (`doubao/login-*`). */ readonly doubaoLogin: DoubaoLoginClient
@@ -135,7 +136,7 @@ export class AcpStore {
     this.settingsService = new SettingsService({ call, mutate, state, flashError })
     this.advisor = new AdvisorService({ call, mutate, state, flashError }); this.assistant = new AssistantSlice({ call, mutate, state, flashError })
     this.pluginReload = new PluginReloadService({ call, mutate, state })
-    this.updateService = new UpdateService({ call, mutate, state, label, prepareReload: version => this.pluginReload.prepare(version), clearReloadIntent: () => this.pluginReload.clearPrepared(), requestReload: (version, verified) => this.pluginReload.request(version, verified) }); this.usageService = new UsageService({
+    this.updateService = new UpdateService({ call, mutate, state, label, resync: () => this.resync(), subscribe: listener => this.subscribe(listener), prepareReload: version => this.pluginReload.prepare(version), clearReloadIntent: () => this.pluginReload.clearPrepared(), requestReload: (version, verified) => this.pluginReload.request(version, verified) }); this.usageService = new UsageService({
       call,
       mutate,
       state,
@@ -412,7 +413,7 @@ export class AcpStore {
    * reload installs a new store; the old one must not keep consuming frames.
    */
   dispose(): void {
-    this.disposed = true; this.streamClient.dispose(); this.usageService.dispose(); this.pluginReload.dispose(); this.assistant.dispose()
+    this.disposed = true; this.streamClient.dispose(); this.usageService.dispose(); this.pluginReload.dispose(); this.updateService.dispose(); this.assistant.dispose()
   }
 
   private async call<T>(endpoint: string, payload: unknown = {}): Promise<T> {

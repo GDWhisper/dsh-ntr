@@ -200,6 +200,8 @@ export type {
 } from './protocol/chat.ts'
 
 export type {
+  PluginBundleReloadState,
+  PluginBundleReloadStatus,
   PluginReleaseNotes,
   PluginReloadActivity,
   PluginReloadInstallation,

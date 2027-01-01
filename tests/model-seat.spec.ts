@@ -34,7 +34,15 @@ import {
   PERMISSION_SEAT_PRIORITY,
 } from '../src/client/model-seat.tsx'
 import type { SeatEntry, SeatSlots } from '../src/client/model-seat.tsx'
-import { ACP_PRESET_ID, stagedIsAcpMode, stagedSessionOf } from '../src/client/acp-ui.tsx'
+import {
+  ACP_PRESET_ID,
+  acpSettingsDialogFromHost,
+  acpSettingsDialogIsOpen,
+  acpSettingsDialogPage,
+  closeAcpSettingsDialog,
+  stagedIsAcpMode,
+  stagedSessionOf,
+} from '../src/client/acp-ui.tsx'
 import { SUBAGENT_CATALOG_ENTRY_ID, SUBAGENT_CATALOG_SLOT } from '../src/client/subagent-activity.tsx'
 import { apply } from '../src/client/index.tsx'
 
@@ -1064,6 +1072,41 @@ describe('the ACP-mode gate hands the permission seat back when the conversation
     // null-rendering blanking entry. Neither is the shipped occupant.
     expect(host.isNative(MODEL_SEAT_KEY, host.nativeModel)).toBe(false)
     expect(host.isNative(PERMISSION_SEAT_KEY, host.nativePermission)).toBe(false)
+  })
+
+  it('reopens the settings dialog only for a page this bundle knows, from the marker a reload left', () => {
+    // The marker is page storage, so its page name is outside input: a bundle
+    // that no longer has that page must not open an empty dialog, and the
+    // marker is consumed either way (a stale name never reopens later). This
+    // cluster runs in node, which has no page storage: the entry only needs
+    // the two calls a marker read makes.
+    const stored = new Map<string, string>()
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        removeItem: (key: string) => { stored.delete(key) },
+      },
+    })
+    try {
+      closeAcpSettingsDialog()
+      stored.set('dsh-ntr.bundle-reload', JSON.stringify({ at: Date.now(), resume: { page: 'diagnostics', fromHost: true } }))
+      apply(makeHost().ctx as never)
+      expect(acpSettingsDialogIsOpen()).toBe(false)
+      expect(stored.has('dsh-ntr.bundle-reload')).toBe(false)
+
+      stored.set('dsh-ntr.bundle-reload', JSON.stringify({ at: Date.now(), resume: { page: 'logs', fromHost: true } }))
+      apply(makeHost().ctx as never)
+      expect(acpSettingsDialogIsOpen()).toBe(true)
+      expect(acpSettingsDialogPage()).toBe('logs')
+      expect(acpSettingsDialogFromHost()).toBe(true)
+      expect(stored.has('dsh-ntr.bundle-reload')).toBe(false)
+    } finally {
+      closeAcpSettingsDialog()
+      if (original === undefined) delete (globalThis as { sessionStorage?: unknown }).sessionStorage
+      else Object.defineProperty(globalThis, 'sessionStorage', original)
+    }
   })
 
   it('installs the NTR tab and context ring only on an ACP conversation', () => {

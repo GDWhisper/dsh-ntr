@@ -211,6 +211,13 @@ describe('dispatchRpc', () => {
           source: 'none',
         },
       })
+    // The bundle reload rides on the entry's option (it owns the manager probe
+    // and the unload probe), never on the manager face; an older host half
+    // answers `unsupported` instead of throwing.
+    await expect(dispatchRpc(manager, 'plugin/reload-bundle', {}, { reloadBundle: async () => ({ status: 'busy' }) }))
+      .resolves.toEqual({ ok: true, value: { status: 'busy' } })
+    await expect(dispatchRpc(manager, 'plugin/reload-bundle', {}))
+      .resolves.toEqual({ ok: true, value: { status: 'unsupported' } })
     await expect(dispatchRpc(manager, 'agent/save', { id: 'pi', command: 'pi-acp' })).resolves.toEqual({ ok: true, value: { done: true } })
     expect(manager.calls).toContainEqual(['save', expect.objectContaining({ id: 'pi', command: 'pi-acp' })])
     const withSaveMode = {

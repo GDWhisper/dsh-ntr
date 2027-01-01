@@ -30,6 +30,7 @@ import type {
   IdleReleaseResult,
   PermissionAnswersInput,
   PermissionOutcome,
+  PluginBundleReloadState,
   PluginReleaseNotes,
   PluginUpdateState,
   SessionTitlePrefixSetPayload,
@@ -73,6 +74,10 @@ export interface PanelFixtureOptions {
   pluginUpdateApplyError?: string
   /** null simulates an older host without `plugin/release-notes` (the default). */
   pluginReleaseNotes?: PluginReleaseNotes | null
+  /** What `plugin/reload-bundle` answers; null (the default) simulates an older host without the endpoint. */
+  pluginReloadBundle?: PluginBundleReloadState | null
+  /** Hold `plugin/reload-bundle` until this resolves (the in-flight footer state). */
+  pluginReloadBundleGate?: Promise<void>
   tagHalo?: AcpTagHalo
   heroBackdrop?: AcpHeroBackdrop
   /** The deployment-wide `dsh-skills` switch; off (the host default) otherwise. */
@@ -474,6 +479,9 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
         }
         case 'plugin/release-notes':
           return pluginReleaseNotes === null ? unsupported() : ok(pluginReleaseNotes)
+        case 'plugin/reload-bundle':
+          if (options.pluginReloadBundleGate) await options.pluginReloadBundleGate
+          return options.pluginReloadBundle == null ? unsupported() : ok(options.pluginReloadBundle)
         case 'default/agent':
           return ok({ agentId: defaultAgentId !== undefined && definitions.has(defaultAgentId) ? defaultAgentId : undefined })
         // The DERIVED route for a conversation with no explicit default. Mirrors

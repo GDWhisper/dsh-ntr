@@ -13,7 +13,7 @@
 import type {
   AcpAdvisorRpcFace,
   AcpAgentDef, AcpApprovalDeadlines, AcpAuthRegion, AcpConversationChoice, AcpDelegateSettings, AcpHeroBackdrop, AcpIdleRelease, AcpPresetStatus, AcpSharedMcpSettings, AcpTagHalo, AcpEvent, ActiveTurnView, AgentAuthenticateResult, AgentAuthLogoutResult, AgentAuthMethodsResult, AgentCatalogResult, AgentInstallResult, AgentProbeModelsResult, AgentSaveMode, AgentSaveResult, AgentSkillsResult, AgentTestResult, AgentUsageResult,
-  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, DoubaoLoginSurface, DoubaoQuotaAuthSurface, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
+  AgentView, ApprovalDeadlinePatch, ChatReleaseResult, ChatSessionView, ChatTranscriptView, DelegateSetPayload, DetectedAgentInfo, DoubaoLoginSurface, DoubaoQuotaAuthSurface, ElicitationOutcome, PermissionAnswersInput, PermissionOutcome, PermissionOptionView, PermissionTimeoutMode, PluginBundleReloadState, PluginReleaseNotes, PluginReloadStatus, PluginUpdateState, RpcResult,
   SaveGateFlushResult, SaveGateStatus, SharedMcpSetPayload, SubagentDetailResult,
   AcpDiagnosticsSnapshot, DiagnosticsListResult, PendingElicitationView,
   SessionTitlePrefixMode, SessionTitlePrefixSetPayload, ChatForkAdoptResult, ForkHandoffReason,
@@ -488,6 +488,8 @@ export async function dispatchRpc(
   options?: {
     streamEpoch?: string
     readReloadStatus?: () => Promise<PluginReloadStatus>
+    /** Reload this plugin through the host plugin manager (`src/bundle-reload.ts`); absent on an older host half. */
+    reloadBundle?: () => Promise<PluginBundleReloadState>
     assistant?: AssistantRpcSurface
     isSessionHidden?: (sessionId: string) => boolean
   },
@@ -911,6 +913,9 @@ export async function dispatchRpc(
         return ok(await (manager.pluginReleaseNotes?.(version, refresh)
           ?? { version, url: pluginReleaseUrl(version), source: 'none' as const }))
       }
+      case 'plugin/reload-bundle':
+        // Never a host restart: the manager's own bundle toggle (see bundle-reload.ts).
+        return ok(await (options?.reloadBundle?.() ?? { status: 'unsupported' as const }))
       case 'agent/stop':
         await manager.stopAgent(str(body, 'agentId', 64)); return ok({ done: true })
       case 'default/agent':

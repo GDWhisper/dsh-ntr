@@ -54,8 +54,8 @@ import {
   PERMISSION_SEAT_KEY,
 } from './model-seat.tsx'
 import type { ModelSeatClaim, SeatSlots } from './model-seat.tsx'
-import { acpModeFromPresetEvent, ACP_PRESET_ID, rowAgentPreset, stagedIsAcpMode, stagedSessionOf, stagedSessionVerdict } from './acp-ui.tsx'
-import type { AcpChatInjected, AcpHostForkFace, AcpSessionFace, AcpSessionsSnapshot, SessionListSource } from './acp-ui.tsx'
+import { acpModeFromPresetEvent, ACP_PRESET_ID, ACP_SETTINGS_PAGES, openAcpSettingsDialog, rowAgentPreset, stagedIsAcpMode, stagedSessionOf, stagedSessionVerdict } from './acp-ui.tsx'
+import type { AcpChatInjected, AcpHostForkFace, AcpSettingsPage, AcpSessionFace, AcpSessionsSnapshot, SessionListSource } from './acp-ui.tsx'
 import { createSlashIsolation, slashAcpVerdict } from './slash-isolation.ts'
 import type { CommandUiLike, SlashSource } from './slash-isolation.ts'
 import { SETTINGS_NAV_LABEL, installSettingsNavIcon } from './settings-nav-icon.ts'
@@ -314,6 +314,15 @@ export function apply(ctx: Context): void {
   }
 
   const store = new AcpStore(call, label, () => service<StructuralServices['uiConversation']>('uiConversation')); store.start()
+  // This bundle may be the replacement a confirmed plugin reload installed:
+  // reopen the dialog the reload was started from, or its confirmation (which
+  // lives in that dialog's footer) has nowhere to show.
+  const replacement = store.updateService.takeReloadConfirmation()
+  const resume = replacement?.resume
+  // The marker is page storage: only a page this bundle knows is reopened.
+  if (resume !== undefined && (ACP_SETTINGS_PAGES as readonly string[]).includes(resume.page)) {
+    openAcpSettingsDialog(resume.page as AcpSettingsPage, { fromHost: resume.fromHost })
+  }
   // The quota cadence outlives components but not the bundle; register teardown
   // before optional guards so a failure there cannot leak the store or stream.
   ctx.effect(() => () => { store.dispose() }, 'dsh-ntr: agy usage cadence')

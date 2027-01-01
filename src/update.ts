@@ -56,9 +56,12 @@ export interface UpdateBundleInfo {
 export interface UpdateRegistryPlan {
   registry?: string | null; fallbackRegistries?: readonly string[]; resolved?: string | null
 }
-/** Structural view of the manager's `installBundle()` / `removeBundle()` result (a ChangeResult). */
+/**
+ * Structural view of the manager's `installBundle()` / `removeBundle()` /
+ * `setBundleEnabled()` result (a ChangeResult).
+ */
 export interface UpdateInstallResult {
-  application?: string; version?: string
+  application?: string; version?: string; restartReason?: string
   error?: { code?: string; message?: string; diagnostic?: string }
 }
 /** The plugin-manager face this service needs. Every member is probed, never assumed. */
@@ -83,7 +86,7 @@ export type BundleEligibility =
   | { ok: true; installed?: string }
   | { ok: false; state: PluginUpdateState }
 
-function messageOf(error: unknown): string {
+export function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message
   if (typeof error === 'string') return error
   if (typeof error === 'object' && error !== null) {
@@ -98,7 +101,7 @@ function messageOf(error: unknown): string {
  * (a `message` field is not always populated). Prefer it, then `message`, and
  * keep the code prefix because the UI shows this verbatim.
  */
-function describeFieldError(error: { code?: string; message?: string; diagnostic?: string }): string {
+export function describeFieldError(error: { code?: string; message?: string; diagnostic?: string }): string {
   const text = [error.diagnostic, error.message]
     .find((part): part is string => typeof part === 'string' && part !== '')
   const parts = [error.code, text]
@@ -369,7 +372,7 @@ export function bundleEligibility(
 }
 
 /** Unwrap the manager's ChangeResult from the remote `{ok, value}` envelope. */
-function unwrapInstallResult(raw: unknown): UpdateInstallResult | undefined {
+export function unwrapInstallResult(raw: unknown): UpdateInstallResult | undefined {
   if (raw === undefined || raw === null || typeof raw !== 'object') return undefined
   const row = raw as Record<string, unknown>
   if (typeof row.ok === 'boolean') {
@@ -509,6 +512,11 @@ export class UpdateService {
     this.isBusy = options.isBusy
     this.fetchImpl = options.fetchImpl ?? fetch
     this.now = options.now ?? Date.now
+  }
+
+  /** True while an install is in flight (re-entry answers `applying` instead of stacking a second one). */
+  isApplying(): boolean {
+    return this.applying
   }
 
   /** The manager surface plus the disk-version verdict, or a ready-to-return failure state. */

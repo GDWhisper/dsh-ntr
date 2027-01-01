@@ -36,6 +36,7 @@ import { AgentRow } from './panel/agent-row.tsx'
 import { NtrBrandMark } from './panel/brand-mark.tsx'
 import { DiagnosticsCard } from './panel/diagnostics-card.tsx'
 import { FeedbackDialog } from './panel/feedback-dialog.tsx'
+import { ReloadPluginButton } from './panel/reload-plugin-button.tsx'
 import { IdleReleaseCard } from './panel/idle-release-card.tsx'
 import { NativeSessionsPage } from './panel/native-sessions-page.tsx'
 import { PermissionMirrorCard } from './panel/permission-mirror.tsx'
@@ -546,9 +547,12 @@ export function AcpSettingsSection(props: WithStore) {
         >
           {acp.label('GitHub · 点个star', 'GitHub · Star it')}
         </a>
-        <button ref={feedbackButtonRef} type="button" className="dwa-btn dwa-btn-quiet" onClick={() => setFeedbackOpen(true)}>
-          {acp.label('问题反馈', 'Feedback')}
-        </button>
+        <div className="dwa-row-actions">
+          <ReloadPluginButton acp={acp} />
+          <button ref={feedbackButtonRef} type="button" className="dwa-btn dwa-btn-quiet" onClick={() => setFeedbackOpen(true)}>
+            {acp.label('问题反馈', 'Feedback')}
+          </button>
+        </div>
       </footer>
       {feedbackOpen && (
         <FeedbackDialog

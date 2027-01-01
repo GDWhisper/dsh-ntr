@@ -254,6 +254,7 @@ NTR 模式表达为 agent preset（`presets/acp/acp.patch.yml` 的 `preset-acp` 
 | `src/bridge/` | 宿主 ↔ ACP 子进程的 stdio 桥：进程、回合、绑定、锁、数据折叠 |
 | `src/skills-scan.ts` | 宿主侧 skill 目录扫描：按 agent 风味（`skillFlavorOf`，`src/impl.ts`）扫 project/global/system 三层目录并解析 SKILL.md，喂给 `agent/skills` RPC（`src/bridge/skills-service.ts` · `SkillsService.agentSkills`，内存 TTL 缓存）；只读文件系统，不 spawn、不落盘 |
 | `src/update.ts` | 内置更新：资格矩阵、registry 探测，把安装委托给宿主 `pluginManager`；不下载、不替换文件、不重启 |
+| `src/bundle-reload.ts` | 页脚「重载插件」的宿主半区：经宿主 `pluginManager.setBundleEnabled(false→true)` 在不停宿主进程的前提下重载本插件（HMR 下是真重载，无 HMR 答 `restart-required`）；卸载探针而非应答形状判定是否真的卸载，不带 `disabled` 的应答意味着盘上选择已恢复（细节 state.md §8） |
 | `src/client/` | 浏览器 React 扩展：`acp-ui.tsx` 座位共用结构 / 菜单壳（共用样式表在 `acp-style.ts`），`session-controls.tsx` composer 底座，`agy-usage-card.tsx` 挂牌账号用量卡，`acp-view.tsx` NTR 视图，`permission-dock.tsx` 对话审批卡，`panel.tsx` 设置页（组件簇在 `panel/`：入口 `AcpSettingsSection` + 各卡片），`model-seat.tsx` 座位 claim，`slash-isolation.ts` 斜杠隔离，`store.ts` 前端状态 |
 | `presets/acp/` | 随包发布的 NTR agent preset（bundle patch 声明 + `acp-guard.mjs`），属于 DSH 的 agent 平面组装，不是本插件运行时模块 |
 | `~/.dsh/dsh-ntr/` | 运行时唯一落盘点：`agents.json` / `model-catalog.json` / `doubao-webcookie.json` / `doubao-model-rates.json` / `workspaces/`（[state.md §1](./state.md)） |

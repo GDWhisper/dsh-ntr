@@ -1,0 +1,268 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { cleanup, render, waitFor } from '@testing-library/react'
+import { closeAcpSettingsDialog, openAcpSettingsDialog } from '../../src/client/acp-ui.tsx'
+import { AcpSettingsSection } from '../../src/client/panel.tsx'
+import { AcpSettingsDialog } from '../../src/client/settings-dialog.tsx'
+import { createPanelFixture } from '../panel-fixture.ts'
+import type { AcpStore } from '../../src/client/store.ts'
+import { reloadOutcomeText } from '../../src/client/panel/reload-plugin-button.tsx'
+import type { PluginBundleReloadState } from '../../src/protocol.ts'
+import { byRole, click, mountPanel, queryByRole } from './harness.ts'
+import type { PanelFixture } from '../panel-fixture.ts'
+
+/** Every store this file created, torn down after each case so no reload deadline outlives it. */
+const createdStores: AcpStore[] = []
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  // Restores a Date frozen by a failed assertion as well as any fake timers.
+  vi.useRealTimers()
+  sessionStorage.clear()
+  for (const store of createdStores) store.dispose()
+  createdStores.length = 0
+  closeAcpSettingsDialog()
+  cleanup()
+})
+
+/** The harness mount, recording the store for teardown. */
+async function mount(options: Parameters<typeof mountPanel>[0] = {}): Promise<PanelFixture> {
+  const fixture = await mountPanel(options)
+  createdStores.push(fixture.store)
+  return fixture
+}
+
+/** The status line the footer shows after an answer. */
+function outcome(): HTMLElement {
+  return byRole('status', /插件已重载|对话正在运行|重启 DSH|不支持重载|已停用|重载失败/)
+}
+
+describe('settings footer reload plugin button', () => {
+  it('sits in the footer to the left of Feedback and confirms before reloading', async () => {
+    const fixture = await mount({ pluginReloadBundle: { status: 'applied' } })
+    const footer = document.querySelector('footer.dwa-health') as HTMLElement
+    const reload = byRole('button', '重载插件', footer)
+    const feedback = byRole('button', '问题反馈', footer)
+    expect(reload.compareDocumentPosition(feedback) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(0)
+
+    // First click only asks; nothing reaches the host yet. The recovery hint is given up front.
+    await click(reload)
+    const group = byRole('group', '确认重载插件', footer)
+    expect(group.textContent).toContain('将断开所有 NTR 智能体进程')
+    expect(group.textContent).toContain('未保存的修改')
+    expect(byRole('button', '确认重载', group).getAttribute('title')).toContain('请到宿主「插件」面板重新启用 dsh-ntr')
+    expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(0)
+
+    await click(byRole('button', '取消', group))
+    expect(queryByRole('group', '确认重载插件')).toBeNull()
+    expect(byRole('button', '重载插件', footer)).toBeDefined()
+    expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(0)
+
+    await click(byRole('button', '重载插件', footer))
+    await click(byRole('button', '确认重载', byRole('group', '确认重载插件', footer)))
+    await waitForOutcome('插件已重载。')
+    expect(fixture.calls.filter(call => call.endpoint === 'plugin/reload-bundle')).toHaveLength(1)
+    // The host half is new: the page re-read it.
+    expect(fixture.calls.map(call => call.endpoint)).toContain('plugin/update-check')
+    expect(byRole('button', '重载插件', footer)).toBeDefined()
+  })
+
+  /** The replacement instance of the last mount: the first test remounts the section on it. */
+  let lastReplacement: AcpStore | undefined
+  const replacementStore = (): AcpStore => lastReplacement as AcpStore
+
+  /** Mount the section the way the client entry does: the marker is consumed before any component. */
+  async function mountReplacement(marker: string): Promise<void> {
+    sessionStorage.setItem('dsh-ntr.bundle-reload', marker)
+    const fixture = createPanelFixture({})
+    createdStores.push(fixture.store)
+    await fixture.ready
+    // The client entry reads the marker once per instance, before components mount.
+    void fixture.store.updateService.takeReloadConfirmation()
+    lastReplacement = fixture.store
+    render(createElement(AcpSettingsSection, { acp: fixture.store }))
+  }
+
+  it('confirms the reload on the page-side replacement the host performs', async () => {
+    // The request leaves this marker; the host's client HMR then rebuilds the
+    // plugin and this fresh mount is what the user sees.
+    await mountReplacement(JSON.stringify({ at: Date.now() }))
+    await waitForOutcome('插件已重载。')
+    expect(sessionStorage.getItem('dsh-ntr.bundle-reload')).toBeNull()
+    // The same instance remains the replacement while the window lasts: a
+    // remount (navigating away and back) still shows it; then it is old news.
+    const now = Date.now()
+    vi.setSystemTime(now + 10_000)
+    cleanup()
+    render(createElement(AcpSettingsSection, { acp: replacementStore() }))
+    await waitForOutcome('插件已重载。')
+    vi.setSystemTime(now + 31_000)
+    cleanup()
+    render(createElement(AcpSettingsSection, { acp: replacementStore() }))
+    await waitFor(() => { expect(queryByRole('status', '插件已重载。')).toBeNull() })
+    vi.setSystemTime(now)
+  })
+
+  it('does not confirm a stale marker', async () => {
+    await mountReplacement(String(Date.now() - 31_000))
+    await waitFor(() => { expect(sessionStorage.getItem('dsh-ntr.bundle-reload')).toBeNull() })
+    expect(queryByRole('status', '插件已重载。')).toBeNull()
+  })
+
+  it('renders the dialog the client entry reopens before the overlay mounts', async () => {
+    const fixture = createPanelFixture({})
+    createdStores.push(fixture.store)
+    await fixture.ready
+    // What the client entry does on apply: the page is written before the
+    // overlay entry exists, and the overlay must still pick it up.
+    openAcpSettingsDialog('logs', { fromHost: true })
+    render(createElement(AcpSettingsDialog, { acp: fixture.store }))
+    const dialog = byRole('dialog', 'NTR 设置')
+    expect(dialog.textContent).toContain('连接诊断')
+    closeAcpSettingsDialog()
+    await waitFor(() => { expect(queryByRole('dialog', 'NTR 设置')).toBeNull() })
+  })
+
+  it('carries the open settings dialog into the request so the replacement can reopen it', async () => {
+    openAcpSettingsDialog('logs')
+    try {
+      await mount({ pluginReloadBundle: { status: 'applied' } })
+      await click(byRole('button', '重载插件'))
+      await click(byRole('button', '确认重载'))
+      await waitFor(() => { expect(sessionStorage.getItem('dsh-ntr.bundle-reload')).not.toBeNull() })
+      expect(JSON.parse(sessionStorage.getItem('dsh-ntr.bundle-reload') ?? '{}')).toMatchObject({ resume: { page: 'logs', fromHost: false } })
+    } finally {
+      closeAcpSettingsDialog()
+    }
+    // Outside the dialog the request carries no page to reopen.
+    cleanup()
+    await mount({ pluginReloadBundle: { status: 'applied' } })
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    await waitFor(() => { expect(sessionStorage.getItem('dsh-ntr.bundle-reload')).not.toBeNull() })
+    expect(JSON.parse(sessionStorage.getItem('dsh-ntr.bundle-reload') ?? '{}').resume).toBeUndefined()
+  })
+
+  it.each([
+    ['busy', '有对话正在运行'],
+    ['restart-required', '重启 DSH'],
+  ] as const)('puts the disabled fact ahead of a %s answer that carries it', async status => {
+    // The host could not put the selection back: restarting DSH on the generic
+    // advice would find NTR gone, so the disabled line must win.
+    await mount({ pluginReloadBundle: { status, disabled: true, message: 'profile locked' } })
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    await waitForOutcome('插件已停用：请到宿主「插件」面板重新启用 dsh-ntr。')
+    expect(outcome().textContent).not.toContain('对话正在运行')
+    expect(outcome().textContent).not.toContain('重启 DSH')
+    // Whatever the status, the host's account of it stays reachable on the tooltip.
+    expect(outcome().getAttribute('title')).toBe('profile locked')
+    expect(outcome().textContent).not.toContain('profile locked')
+  })
+
+  it('keeps the diagnostic of a disabled outcome on the tooltip instead of dropping it', async () => {
+    await mount({ pluginReloadBundle: { status: 'failed', disabled: true, message: 'EACCES: manifest locked' } })
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    await waitForOutcome('插件已停用')
+    expect(outcome().getAttribute('title')).toBe('EACCES: manifest locked')
+    expect(outcome().textContent).not.toContain('EACCES')
+  })
+
+  it('marks the button busy while in flight and settles afterwards', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await mount({ pluginReloadBundle: { status: 'applied' }, pluginReloadBundleGate: gate })
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    const busyButton = byRole('button', '重载中…')
+    expect(busyButton.getAttribute('aria-busy')).toBe('true')
+    expect((busyButton as HTMLButtonElement).disabled).toBe(true)
+    release!()
+    await waitForOutcome('插件已重载。')
+    const settled = byRole('button', '重载插件') as HTMLButtonElement
+    expect(settled.disabled).toBe(false)
+    expect(settled.getAttribute('aria-busy')).toBeNull()
+  })
+
+  it('takes focus into the confirm group and gives it back on every way out', async () => {
+    await mount({ pluginReloadBundle: { status: 'busy' } })
+    const trigger = byRole<HTMLButtonElement>('button', '重载插件')
+    trigger.focus()
+    await click(trigger)
+    expect(document.activeElement).toBe(byRole('button', '确认重载'))
+    await click(byRole('button', '取消'))
+    expect(document.activeElement).toBe(byRole('button', '重载插件'))
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    await waitForOutcome('有对话正在运行')
+    expect(document.activeElement).toBe(byRole('button', '重载插件'))
+  })
+
+  it('unmounts cleanly while a reload is in flight', async () => {
+    const gate = new Promise<void>(() => {})
+    await mount({ pluginReloadBundle: { status: 'applied' }, pluginReloadBundleGate: gate })
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    expect(byRole('button', '重载中…')).toBeDefined()
+    expect(() => { cleanup() }).not.toThrow()
+    void gate
+  })
+
+  it('shows the busy refusal and keeps the button usable', async () => {
+    await mount({ pluginReloadBundle: { status: 'busy', message: 'an ACP turn is running' } })
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    await waitForOutcome('有对话正在运行，结束后再重载。')
+    expect(outcome().textContent).not.toContain('an ACP turn is running')
+  })
+
+  it('tells an older host apart from a failure', async () => {
+    // No `pluginReloadBundle` option: the fixture answers like a host half without the endpoint.
+    await mount()
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    await waitForOutcome('当前宿主不支持重载插件。')
+  })
+
+  it('points at the host Plugins panel when the plugin was left disabled', async () => {
+    await mount({ pluginReloadBundle: { status: 'failed', disabled: true, message: 'boom' } })
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    await waitForOutcome('插件已停用：请到宿主「插件」面板重新启用 dsh-ntr。')
+  })
+
+  it('rides the diagnostic along on a plain failure', async () => {
+    await mount({ pluginReloadBundle: { status: 'failed', message: 'EACCES: read-only' } })
+    await click(byRole('button', '重载插件'))
+    await click(byRole('button', '确认重载'))
+    await waitForOutcome('重载失败。 EACCES: read-only')
+  })
+})
+
+describe('reloadOutcomeText', () => {
+  const label = (zh: string): string => zh
+  const acp = { label } as unknown as Parameters<typeof reloadOutcomeText>[1]
+
+  it('names the missing hot reloader and other restart reasons apart', () => {
+    expect(reloadOutcomeText({ status: 'restart-required', restartReason: 'no-hmr' }, acp)).toContain('未启用热重载')
+    expect(reloadOutcomeText({ status: 'restart-required', restartReason: 'package-moved' }, acp)).toBe('宿主要求重启后才能生效，请重启 DSH。')
+  })
+
+  it('covers every status', () => {
+    const states: PluginBundleReloadState[] = [
+      { status: 'applied' },
+      { status: 'busy' },
+      { status: 'restart-required' },
+      { status: 'unsupported' },
+      { status: 'failed' },
+    ]
+    for (const state of states) expect(reloadOutcomeText(state, acp)).not.toBe('')
+  })
+})
+
+async function waitForOutcome(text: string): Promise<void> {
+  await waitFor(() => { expect(outcome().textContent).toContain(text) })
+}
