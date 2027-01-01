@@ -317,6 +317,7 @@ describe('Assistant settings shared selector reuse', () => {
     })
     render(<AssistantSettingsTab acp={acp} ui={ui} />)
     const channelGroup = screen.getByRole('group', { name: '助理通道' })
+    expect(within(channelGroup).getAllByRole('button').map(button => button.textContent)).toEqual(['DSH 原生模型', 'ACP 智能体'])
     expect(within(channelGroup).getByRole('button', { name: 'DSH 原生模型' }).getAttribute('aria-pressed')).toBe('true')
     expect(within(channelGroup).getByRole('button', { name: 'ACP 智能体' }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.queryByText(/原生模型通道的体验更完整/)).toBeNull()

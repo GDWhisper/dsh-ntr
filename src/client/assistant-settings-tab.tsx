@@ -363,21 +363,21 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
               <div className="dwa-seg" role="group" aria-label={acp.label('助理通道', 'Assistant channel')}>
                 <button
                   type="button"
-                  className={channel === 'acp' ? 'is-on' : ''}
-                  aria-pressed={channel === 'acp'}
-                  disabled={saving}
-                  onClick={() => { if (channel !== 'acp') void patch({ channel: 'acp' }) }}
-                >
-                  {acp.label('ACP 智能体', 'ACP agent')}
-                </button>
-                <button
-                  type="button"
                   className={channel === 'native' ? 'is-on' : ''}
                   aria-pressed={channel === 'native'}
                   disabled={saving}
                   onClick={() => { if (channel !== 'native') void patch({ channel: 'native' }) }}
                 >
                   {acp.label('DSH 原生模型', 'DSH native model')}
+                </button>
+                <button
+                  type="button"
+                  className={channel === 'acp' ? 'is-on' : ''}
+                  aria-pressed={channel === 'acp'}
+                  disabled={saving}
+                  onClick={() => { if (channel !== 'acp') void patch({ channel: 'acp' }) }}
+                >
+                  {acp.label('ACP 智能体', 'ACP agent')}
                 </button>
               </div>
             </div>
