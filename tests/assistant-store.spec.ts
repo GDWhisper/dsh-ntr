@@ -24,6 +24,7 @@ import {
   isSameDirectoryPath,
   type StoredAssistantBinding,
 } from '../src/bridge/assistant-store.ts'
+import { ASSISTANT_ACTIVITY_EVENTS_MAX } from '../src/protocol/assistant-activity.ts'
 
 describe('assistant protocol helpers', () => {
   it('validates and applies settings patches including override clearing', () => {
@@ -393,6 +394,7 @@ describe('assistant durable stores', () => {
       terminals: {},
       dismissals: {},
       approvedSessions: {},
+      activityEvents: [],
     })
 
     const saved = store.updateSettings({ floatingOrbEnabled: true, overrideAgentId: 'a1', overrideModel: 'm1' })
@@ -516,5 +518,60 @@ describe('assistant durable stores', () => {
     writeFileSync(file, JSON.stringify({ version: 99, settings: DEFAULT_ASSISTANT_SETTINGS, terminals: {}, dismissals: {} }), 'utf-8')
     store.load()
     expect(warnings).toHaveLength(3)
+  })
+
+  it('persists a bounded activity log, dedupes ids, and ignores invalid persisted rows', () => {
+    const file = join(dir, 'assistant-state.json')
+    const store = new AssistantStateStore(file)
+    const first = store.appendActivityEvent({ kind: 'task-dispatched', at: 10, taskId: 't1', title: 'Build' })
+    expect(first).toMatchObject({ kind: 'task-dispatched', at: 10, taskId: 't1', title: 'Build' })
+    expect(first?.id).toMatch(/^evt-/)
+    expect(store.listActivityEvents().map(event => event.id)).toEqual([first?.id])
+
+    // Survives reload from disk.
+    const reloaded = new AssistantStateStore(file)
+    expect(reloaded.listActivityEvents()).toEqual([first])
+
+    // Duplicate id does not grow the log.
+    const duplicate = reloaded.appendActivityEvent({
+      id: first!.id,
+      kind: 'task-dispatched',
+      at: 10,
+      taskId: 't1',
+      title: 'Build',
+    })
+    expect(duplicate?.id).toBe(first?.id)
+    expect(reloaded.listActivityEvents()).toHaveLength(1)
+
+    // Bounded by ASSISTANT_ACTIVITY_EVENTS_MAX, newest first.
+    for (let i = 0; i < ASSISTANT_ACTIVITY_EVENTS_MAX + 3; i++) {
+      reloaded.appendActivityEvent({ id: `e${String(i)}`, kind: 'memory-updated', at: 100 + i, scope: 'global' })
+    }
+    const bounded = reloaded.listActivityEvents()
+    expect(bounded).toHaveLength(ASSISTANT_ACTIVITY_EVENTS_MAX)
+    expect(bounded[0]?.id).toBe(`e${String(ASSISTANT_ACTIVITY_EVENTS_MAX + 2)}`)
+    expect(bounded.some(event => event.id === 'e0')).toBe(false)
+
+    // Invalid persisted rows are dropped on load.
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      settings: DEFAULT_ASSISTANT_SETTINGS,
+      terminals: {},
+      dismissals: {},
+      activityEvents: [
+        { id: 'ok', kind: 'summary-updated', at: 5, turns: 2 },
+        { id: 'bad', kind: 'nope', at: 1 },
+        42,
+      ],
+    }), 'utf-8')
+    expect(new AssistantStateStore(file).listActivityEvents()).toEqual([
+      { id: 'ok', kind: 'summary-updated', at: 5, turns: 2 },
+    ])
+
+    // Unwritable state path returns undefined instead of throwing.
+    const blocker = join(dir, 'state-blocker')
+    writeFileSync(blocker, 'x', 'utf-8')
+    const unwritable = new AssistantStateStore(join(blocker, 'assistant-state.json'))
+    expect(unwritable.appendActivityEvent({ kind: 'memory-updated', at: 1 })).toBeUndefined()
   })
 })

@@ -15,6 +15,7 @@ export interface AssistantTaskNoticeQueueDeps {
 export class AssistantTaskNoticeQueue {
   private pending: string[] = []
   private inFlight = false
+  private inFlightCount = 0
   private scheduled = false
   private generation = 0
 
@@ -42,6 +43,11 @@ export class AssistantTaskNoticeQueue {
   clear(): void {
     this.generation++
     this.pending.length = 0
+    this.inFlightCount = 0
+  }
+
+  pendingCount(): number {
+    return this.pending.length + this.inFlightCount
   }
 
   flush(): void {
@@ -50,8 +56,10 @@ export class AssistantTaskNoticeQueue {
     const batch = this.pending.splice(0)
     const generation = this.generation
     this.inFlight = true
+    this.inFlightCount = batch.length
     void this.deps.deliver(formatAssistantTaskNoticeBatch(batch)).then(res => {
       this.inFlight = false
+      this.inFlightCount = 0
       if (!res.ok && generation === this.generation) this.pending.unshift(...batch)
     })
   }

@@ -282,6 +282,11 @@ describe('assistant host integration', () => {
     // and a later manual follow-up turn in that settled chat does not re-trigger it.
     const dispatched = await host.rpcSurface.dispatch?.({ task: 'run check', workspaceId: 'ws-a', channel: 'acp', agentId: 'a1' })
     expect(dispatched).toMatchObject({ ok: true, task: { sessionId: 'dsh-task-1', status: 'running' } })
+    const dispatchedTask = dispatched !== undefined && dispatched.ok ? dispatched.task : undefined
+    const snapDispatched = await host.rpcSurface.snapshot()
+    expect(snapDispatched.activityEvents?.some(
+      event => event.kind === 'task-dispatched' && event.taskId === dispatchedTask?.id,
+    )).toBe(true)
     sessions = [
       ...sessions,
       {
@@ -308,8 +313,21 @@ describe('assistant host integration', () => {
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
       timeoutMode: 'wait' as const,
     })
+    hub.broadcast({
+      type: 'permission/request',
+      requestId: 'req-task',
+      sessionId: 'acp-task-1',
+      dshSessionId: 'dsh-task-1',
+      toolCall: {},
+      toolName: 'bash',
+      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+      timeoutMode: 'wait',
+    })
     const snapTaskAsk = await host.rpcSurface.snapshot()
     expect(snapTaskAsk.badge).toMatchObject({ attention: 1, tone: 'attention', count: 1 })
+    expect(snapTaskAsk.activityEvents?.some(
+      event => event.id === 'ask-req-task' && event.kind === 'task-attention',
+    )).toBe(true)
     expect(snapTaskAsk.items.find(item => item.sessionId === 'dsh-task-1')).toMatchObject({
       status: 'attention',
       assistantTracked: true,
@@ -328,9 +346,34 @@ describe('assistant host integration', () => {
     })
     const taskItem4 = snap4.items.find(item => item.sessionId === 'dsh-task-1')
     expect(taskItem4?.unread).toBe(true)
+    expect(snap4.activityEvents?.some(
+      event => event.kind === 'task-settled' && event.status === 'finished' && event.taskId === dispatchedTask?.id,
+    )).toBe(true)
+    expect(snap4.activityEvents?.some(
+      event => event.kind === 'task-notice' && event.taskId === dispatchedTask?.id,
+    )).toBe(true)
     host.rpcSurface.dismiss('dsh-task-1', taskItem4!.updatedAt)
     const snap5 = await host.rpcSurface.snapshot()
     expect(snap5.badge.tone).toBe('none')
+
+    // Memory writes surface both as snapshot status metadata and as activity events.
+    const savedMemory = await host.rpcSurface.memorySave?.({
+      scope: 'global',
+      content: 'Remember: tests use vitest',
+      allowSensitiveWarning: true,
+    })
+    expect(savedMemory).toMatchObject({ ok: true })
+    const snapMemory = await host.rpcSurface.snapshot()
+    expect(snapMemory.memoryStatus).toMatchObject({ enabled: true })
+    expect(snapMemory.memoryStatus?.globalUpdatedAt).toBeTypeOf('number')
+    expect(snapMemory.activityEvents?.some(
+      event => event.kind === 'memory-updated' && event.scope === 'global',
+    )).toBe(true)
+    await host.rpcSurface.memoryDelete?.('global')
+    const snapMemoryDeleted = await host.rpcSurface.snapshot()
+    expect(snapMemoryDeleted.activityEvents?.filter(
+      event => event.kind === 'memory-updated',
+    ).length).toBeGreaterThanOrEqual(2)
 
     vi.advanceTimersByTime(100)
     hub.broadcast({ type: 'turn/end', sessionId: 'acp-task-1', turnId: 't-task-2', stopReason: 'error', error: 'manual fail' })
@@ -353,6 +396,134 @@ describe('assistant host integration', () => {
     hub.broadcast({ type: 'turn/start', sessionId: 'acp-chat-1', turnId: 't2', text: 'x' })
     vi.advanceTimersByTime(200)
     expect(seenEvents.length).toBe(seenBeforeDispose)
+  })
+
+  it('wires follow-up/stop task actions, notice queue counts, and native agent cancellation', async () => {
+    vi.useRealTimers()
+    const hub = new EventHub()
+    const cancel = vi.fn(async () => {})
+    const agentCancel = vi.fn()
+    const controllerPrompt = vi.fn(async () => {})
+    const createdSessions = ['dsh-task-acp', 'dsh-task-native']
+    const ctx = {
+      get: (key: string) => {
+        if (key === 'workspaceRegistry') {
+          return {
+            archivedSessionIds: [],
+            list: () => [{ id: 'ws-a', path: '/repo/a', title: 'Repo A', sessionIds: [] }],
+          }
+        }
+        if (key === 'sessionController') {
+          return {
+            create: async () => ({ sessionId: createdSessions.shift() ?? 'dsh-extra', agentPreset: 'acp' }),
+            prompt: controllerPrompt,
+          }
+        }
+        if (key === 'agents') {
+          return { get: (id: string) => (id === 'dsh-task-native' ? { cancel: agentCancel } : undefined) }
+        }
+        return undefined
+      },
+      on: () => () => {},
+    } as unknown as Context
+    const sessions: SessionView[] = [
+      {
+        sessionId: 'acp-task-1',
+        dshSessionId: 'dsh-task-acp',
+        agentId: 'a1',
+        acpSessionId: 'wire-task-1',
+        cwd: '/repo/a',
+        title: 'Task Chat',
+        running: true,
+        closed: false,
+        seq: 1,
+      },
+    ]
+    const manager = {
+      defOf: (id: string) => (id === 'a1' ? { id, command: 'a1-cli' } : undefined),
+      defaultAgent: () => 'a1',
+      autoDefaultAgent: () => ({ agentId: 'a1', source: 'first' }),
+      startSession: vi.fn(async (_agentId: string, cwd: string) => ({ sessionId: 'asst-1', cwd })),
+      ensureSessionLive: vi.fn(async () => {}),
+      acpSessionIdOf: () => 'wire-asst-1',
+      sessionOptions: () => ({}),
+      setConfigOption: vi.fn(async () => {}),
+      prompt: vi.fn(async () => ({ turnId: 'turn-asst-1' })),
+      cancel,
+      closeSession: vi.fn(async () => {}),
+      sessions: () => sessions,
+      pendingPermissionViews: () => [],
+      pendingElicitationViews: () => [],
+      lockedAgentFor: () => undefined,
+      agentViews: () => [{ id: 'a1', title: 'Agent One' }],
+      delegateSettings: () => ({ globalDefaultAgent: 'a1', toolAvailable: true, restrictAvailable: true }),
+      bindChatAgent: vi.fn(),
+      patchChatChoice: vi.fn(),
+    } as unknown as BridgeManager
+    const host = createAssistantHost({ ctx, hub, manager, isHiddenByOthers: () => false, coalesceMs: 10 })
+    try {
+      // Keep the assistant busy so settled-task notices stay queued.
+      expect((await host.rpcSurface.prompt('working')).ok).toBe(true)
+
+      expect(await host.rpcSurface.dispatch?.({
+        task: 'acp work',
+        workspaceId: 'ws-a',
+        channel: 'acp',
+        agentId: 'a1',
+      })).toMatchObject({ ok: true, task: { sessionId: 'dsh-task-acp', status: 'running' } })
+      expect(await host.rpcSurface.dispatch?.({
+        task: 'native work',
+        workspaceId: 'ws-a',
+        channel: 'native',
+      })).toMatchObject({ ok: true, task: { sessionId: 'dsh-task-native', status: 'running' } })
+
+      // Follow-up forwards through sessionController.prompt and records an event.
+      const followUp = await host.rpcSurface.followUpTask?.({
+        sessionId: 'dsh-task-acp',
+        message: 'more detail',
+        mode: 'steer',
+      })
+      expect(followUp).toMatchObject({ ok: true, task: { sessionId: 'dsh-task-acp' } })
+      expect(controllerPrompt).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          sessionId: 'dsh-task-acp',
+          mode: 'steer',
+          content: [{ type: 'text', text: 'more detail' }],
+        }),
+        expect.anything(),
+      )
+      expect(await host.rpcSurface.followUpTask?.({ sessionId: 'other-session', message: 'x' })).toMatchObject({
+        ok: false,
+        error: 'not_a_task',
+      })
+
+      // ACP stop cancels through the bridge with the internal session id.
+      expect(await host.rpcSurface.stopTask?.('dsh-task-acp')).toEqual({ ok: true })
+      expect(cancel).toHaveBeenCalledWith('acp-task-1')
+      // Native stop uses the host agent cancel seam.
+      expect(await host.rpcSurface.stopTask?.('dsh-task-native')).toEqual({ ok: true })
+      expect(agentCancel).toHaveBeenCalledWith({ kind: 'user' })
+
+      // Settling a task queues a notice while the assistant turn is busy.
+      hub.broadcast({ type: 'turn/end', sessionId: 'acp-task-1', turnId: 't-acp', stopReason: 'end_turn' })
+      await Promise.resolve()
+      const snapBusy = await host.rpcSurface.snapshot()
+      expect(snapBusy.pendingNoticeCount).toBe(1)
+      expect(snapBusy.activityEvents?.some(
+        event => event.kind === 'task-followup' && event.sessionId === 'dsh-task-acp',
+      )).toBe(true)
+      expect(snapBusy.activityEvents?.some(
+        event => event.kind === 'task-settled' && event.sessionId === 'dsh-task-acp',
+      )).toBe(true)
+
+      // Ending the assistant turn flushes the queued notice.
+      hub.broadcast({ type: 'turn/end', sessionId: 'asst-1', turnId: 'turn-asst-1' })
+      await new Promise(resolve => setTimeout(resolve, 0))
+      const snapFlushed = await host.rpcSurface.snapshot()
+      expect(snapFlushed.pendingNoticeCount).toBe(0)
+    } finally {
+      host.dispose()
+    }
   })
 
   it('tracks send approvals in badge, keeps them when reset fails mid-turn, and clears them on assistant session release', async () => {

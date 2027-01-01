@@ -31,6 +31,7 @@ export {
   ASSISTANT_TOOL_TITLE_MAX_CHARS,
 } from './assistant-message-parts.ts'
 import type { AssistantSendApprovalView } from './assistant-send.ts'
+import type { AssistantActivityEvent, AssistantMemoryStatusView } from './assistant-activity.ts'
 import {
   applyAssistantMemorySettingsPatch,
   normalizeAssistantMemorySettings,
@@ -196,6 +197,8 @@ export interface AssistantSessionItem {
   workspaceId?: string
   workspaceTitle?: string
   cwd?: string
+  /** Parent DSH session id when this item is a delegated child session. */
+  parentSessionId?: string
   status: AssistantSessionStatus
   statusDetail?: string
   updatedAt: number
@@ -522,6 +525,12 @@ export interface AssistantSnapshot {
   tasks?: AssistantTaskView[]
   /** Estimated context usage, summary availability, and cold-wake state. */
   contextStatus?: AssistantContextStatusView
+  /** Recent assistant activity events (bounded, newest first). */
+  activityEvents?: AssistantActivityEvent[]
+  /** Queued task-completion notices not yet delivered to the assistant. */
+  pendingNoticeCount?: number
+  /** Memory-document last-updated metadata for the activity sidebar. */
+  memoryStatus?: AssistantMemoryStatusView
 }
 
 export type AssistantPersistError = { ok: false; error: 'persist_failed'; message: string }

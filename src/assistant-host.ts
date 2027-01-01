@@ -50,6 +50,12 @@ import {
 import { buildAssistantDispatchRoster } from './impl/assistant-dispatch.ts'
 import { AssistantSendApprovalLedger } from './bridge/assistant-send-approval.ts'
 import { AssistantTaskTracker, type HostSessionControllerLike } from './bridge/assistant-tasks.ts'
+import {
+  AssistantActivityRecorder,
+  createAssistantMemoryActivityBridge,
+  type AssistantMemoryMetaLike,
+} from './bridge/assistant-activity.ts'
+import { createAssistantTaskActions } from './bridge/assistant-task-actions.ts'
 import type { EventHub } from './impl.ts'
 import type { AssistantRpcSurface } from './impl/assistant-rpc.ts'
 import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from './protocol.ts'
@@ -102,13 +108,15 @@ function sessionIdOfAgentEvent(payload: unknown): string | undefined {
 
 function mapAcpSessionView(view: SessionView): AggregatedAcpSessionInput {
   const dshId = view.dshSessionId
-  const delegatedChild = dshId !== undefined && localChildRegistry().has(dshId)
+  const child = dshId === undefined ? undefined : localChildRegistry().get(dshId)
+  const delegatedChild = child !== undefined
   const errorDetail = view.quotaRefusal?.message ?? view.authRefusal?.message ?? view.releaseReason
   return {
     sessionId: view.sessionId,
     ...(dshId === undefined ? {} : { dshSessionId: dshId }),
     ...(view.hidden === true ? { hidden: true as const } : {}),
     ...(delegatedChild ? { delegatedChild: true } : {}),
+    ...(child?.parentSessionId === undefined ? {} : { parentSessionId: child.parentSessionId }),
     cwd: view.cwd,
     ...(view.title === undefined ? {} : { title: view.title }),
     running: view.running,
@@ -150,9 +158,24 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const streamCoalesceMs = input.coalesceMs ?? STREAM_BROADCAST_COALESCE_MS
   const bindingStore = new AssistantBindingStore()
   const stateStore = new AssistantStateStore()
+  const activityRecorder = new AssistantActivityRecorder({ stateStore })
   const nativeHistoryStore = new AssistantNativeHistoryStore()
   const acpHistoryStore = new AssistantAcpHistoryStore()
   const memoryStore = new AssistantMemoryStore()
+  const loadMemoryMeta = (): AssistantMemoryMetaLike | undefined => {
+    try {
+      return memoryStore.loadMeta()
+    } catch {
+      return undefined
+    }
+  }
+  const memoryActivity = createAssistantMemoryActivityBridge({
+    activityRecorder,
+    loadMeta: loadMemoryMeta,
+    workspaceTitleOf: workspaceId => readWorkspaces().find(ws => ws.id === workspaceId)?.title,
+    workspaceTitles: () => new Map(readWorkspaces().map(ws => [ws.id, ws.title])),
+    isEnabled: () => resolveAssistantMemorySettings(stateStore.getSettings().memory).enabled,
+  })
   const extractionHiddenIds = new Set<string>()
 
   let disposed = false
@@ -317,7 +340,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       extractionHiddenIds,
       req,
     ),
-    onMemoryChanged: scheduleBroadcast,
+    onMemoryChanged: () => { memoryActivity.recordLatest(); scheduleBroadcast() },
   })
 
   const aggregator = new AssistantAggregator({
@@ -481,13 +504,28 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
             : '执行失败'
       const detail = task.summary === undefined ? '' : `：${task.summary}`
       const noticeStatus = task.status === 'failed' ? 'error' : task.status === 'aborted' ? 'cancelled' : 'done'
-      assistant.noteTaskNotice(
-        `项目任务「${task.title}」（${task.workspaceTitle}）${outcomeLabel}${detail}`,
-        noticeStatus,
-      )
+      const noticeText = `项目任务「${task.title}」（${task.workspaceTitle}）${outcomeLabel}${detail}`
+      assistant.noteTaskNotice(noticeText, noticeStatus)
+      activityRecorder.taskNotice(task, noticeText)
       scheduleStreamBroadcast()
     },
+    onTaskActivity: (kind, task) => { activityRecorder.task(kind, task) },
     onChanged: scheduleBroadcast,
+  })
+
+  const taskActions = createAssistantTaskActions({
+    taskTracker,
+    listSessions: () => manager.sessions() as SessionView[],
+    cancelSession: sessionId => manager.cancel(sessionId),
+    getAgentCancel: sessionId => {
+      const agents = ctx.get('agents') as {
+        get?(id: string): { cancel?(cause: { kind: string }): void } | undefined
+      } | undefined
+      const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
+      const cancel = agent?.cancel
+      if (typeof cancel !== 'function') return undefined
+      return cause => { cancel.call(agent, cause) }
+    },
   })
 
   const unsubHub = hub.subscribe(event => {
@@ -560,9 +598,20 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         break
       }
       case 'permission/request':
+      case 'elicitation/request': {
+        const publicId = event.dshSessionId ?? resolvePublicId(event.sessionId)
+        const task = taskTracker.findBySessionId(publicId) ?? taskTracker.findBySessionId(event.sessionId)
+        if (task !== undefined && task.status === 'running') {
+          const detail = event.type === 'permission/request'
+            ? (event.reason ?? event.toolName)
+            : (event.title ?? event.message)
+          activityRecorder.taskAttention(task, detail, `ask-${event.requestId}`)
+        }
+        scheduleBroadcast()
+        break
+      }
       case 'permission/resolved':
       case 'permission/expired':
-      case 'elicitation/request':
       case 'elicitation/resolved':
       case 'agent/status': {
         scheduleBroadcast()
@@ -653,6 +702,10 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
         if (id !== undefined) {
           const toolName = typeof data?.toolName === 'string' ? data.toolName : undefined
           aggregator.noteNativeApprovalAsked(sid, id, toolName)
+          const task = taskTracker.findBySessionId(sid)
+          if (task !== undefined && task.status === 'running') {
+            activityRecorder.taskAttention(task, toolName, `approval-${id}`)
+          }
           scheduleBroadcast()
         }
         break
@@ -676,6 +729,8 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
 
   const buildSnapshot = async (): Promise<AssistantSnapshot> => {
     const snap = await aggregator.buildSnapshot()
+    const contextStatus = assistant.getContextStatus()
+    activityRecorder.observeContextStatus(contextStatus)
     const assistantPermissions = manager.pendingPermissionViews().filter(view => assistant.hidesSession(view.sessionId))
     const assistantElicitations = manager.pendingElicitationViews().filter(view => assistant.hidesSession(view.sessionId))
     const assistantSendApprovals = sendApprovals.list()
@@ -701,7 +756,10 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       ...(assistantSendApprovals.length === 0 ? {} : { assistantSendApprovals }),
       workspaces: readWorkspaces(),
       tasks: taskTracker.list(),
-      contextStatus: assistant.getContextStatus(),
+      contextStatus,
+      activityEvents: stateStore.listActivityEvents(),
+      pendingNoticeCount: assistant.getPendingNoticeCount(),
+      memoryStatus: memoryActivity.status(),
     }
   }
 
@@ -735,7 +793,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     dismissNotification: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
     memoryStore,
     isMemoryEnabled: () => resolveAssistantMemorySettings(stateStore.getSettings().memory).enabled,
-    onMemoryChanged: scheduleBroadcast,
+    onMemoryChanged: () => { memoryActivity.recordLatest(); scheduleBroadcast() },
     onChanged: scheduleBroadcast,
   }
 
@@ -785,6 +843,8 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     dismiss: (sessionId, cursorAt) => stateStore.dismiss(sessionId, cursorAt),
     dismissMany: entries => stateStore.dismissMany(entries),
     dispatch: req => taskTracker.dispatch(req),
+    followUpTask: req => taskActions.followUpTask(req),
+    stopTask: sessionId => taskActions.stopTask(sessionId),
     decideSendApproval: (approvalId, decision) => sendApprovals.decide(approvalId, decision),
     memoryList: () => memoryStore.list(),
     memoryRead: (scope, workspaceId) => memoryStore.read(scope, workspaceId),
@@ -797,10 +857,20 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
           message: GENERAL_WORKSPACE_MEMORY_ERROR,
         }
       }
-      return memoryStore.write(req)
+      const res = await memoryStore.write(req)
+      if (res.ok) memoryActivity.record(req.scope, req.workspaceId)
+      return res
     },
-    memoryDelete: (scope, workspaceId, expectedHash) => memoryStore.delete(scope, workspaceId, expectedHash),
-    memoryRestore: (scope, workspaceId, expectedHash) => memoryStore.restoreBackup(scope, workspaceId, expectedHash),
+    memoryDelete: async (scope, workspaceId, expectedHash) => {
+      const res = await memoryStore.delete(scope, workspaceId, expectedHash)
+      if (res.ok) memoryActivity.record(scope, workspaceId)
+      return res
+    },
+    memoryRestore: async (scope, workspaceId, expectedHash) => {
+      const res = await memoryStore.restoreBackup(scope, workspaceId, expectedHash)
+      if (res.ok) memoryActivity.record(scope, workspaceId)
+      return res
+    },
     onChanged: scheduleBroadcast,
   }
 

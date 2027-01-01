@@ -9,7 +9,9 @@
 import type { RpcResult } from '../protocol.ts'
 import {
   validateAssistantSendApprovalDecision,
+  validateAssistantSendRequest,
   type AssistantSendApprovalDecision,
+  type AssistantSendRequest,
 } from '../protocol/assistant-send.ts'
 import type {
   AssistantMemoryDocument,
@@ -61,6 +63,8 @@ export interface AssistantRpcSurface {
   dismiss(sessionId: string, cursorAt: number): { ok: true } | AssistantPersistError
   dismissMany(entries: readonly AssistantDismissCursor[]): { ok: true } | AssistantPersistError
   dispatch?(request: AssistantDispatchRequest): Promise<AssistantRpcServiceResult<{ task: AssistantTaskView }>>
+  followUpTask?(request: AssistantSendRequest): Promise<AssistantRpcServiceResult<{ task: AssistantTaskView }>>
+  stopTask?(sessionId: string): Promise<AssistantRpcServiceResult<Record<never, never>>>
   decideSendApproval?(
     approvalId: string,
     decision: AssistantSendApprovalDecision,
@@ -242,6 +246,31 @@ export async function dispatchAssistantRpc(
       if (!res.ok) return fail(res.error, res.message)
       notifyChanged(surface)
       return ok({ task: res.task })
+    }
+
+    case 'assistant/follow-up': {
+      if (surface.followUpTask === undefined) {
+        return fail('assistant_unavailable', 'Task follow-up is not enabled on this host')
+      }
+      const parsed = validateAssistantSendRequest(params)
+      if (!parsed.ok) return fail('invalid_params', parsed.message)
+      const res = await surface.followUpTask(parsed.request)
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({ task: res.task })
+    }
+
+    case 'assistant/stop-task': {
+      if (surface.stopTask === undefined) {
+        return fail('assistant_unavailable', 'Task cancellation is not enabled on this host')
+      }
+      if (!isRecord(params) || typeof params.sessionId !== 'string' || params.sessionId.trim() === '') {
+        return fail('invalid_params', 'sessionId must be a non-empty string')
+      }
+      const res = await surface.stopTask(params.sessionId.trim())
+      if (!res.ok) return fail(res.error, res.message)
+      notifyChanged(surface)
+      return ok({})
     }
 
     case 'assistant/send-approval-decide': {

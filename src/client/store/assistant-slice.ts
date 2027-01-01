@@ -335,6 +335,39 @@ export class AssistantSlice {
     }
   }
 
+  /** Send a follow-up message to a session dispatched by the assistant. */
+  async followUpTask(
+    sessionId: string,
+    message: string,
+  ): Promise<{ ok: true } | { ok: false; message: string }> {
+    try {
+      await this.host.call('assistant/follow-up', { sessionId, message })
+      if (!this.disposed) {
+        this.host.mutate({ assistantError: undefined })
+        void this.refresh()
+      }
+      return { ok: true }
+    } catch (error) {
+      if (!this.disposed) void this.refresh()
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** Stop a running assistant-dispatched task session. */
+  async stopTask(sessionId: string): Promise<{ ok: true } | { ok: false; message: string }> {
+    try {
+      await this.host.call('assistant/stop-task', { sessionId })
+      if (!this.disposed) {
+        this.host.mutate({ assistantError: undefined })
+        void this.refresh()
+      }
+      return { ok: true }
+    } catch (error) {
+      if (!this.disposed) void this.refresh()
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
   async memoryList(): Promise<AssistantMemoryListResult> {
     return this.host.call<AssistantMemoryListResult>('assistant/memory-list', {})
   }

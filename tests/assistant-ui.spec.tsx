@@ -17,7 +17,7 @@ afterEach(() => {
 
 describe('Personal assistant UI', () => {
 
-  it('defaults activity drawer to assistant tasks, lets user switch to all sessions, and closes on Escape', async () => {
+  it('defaults activity drawer to the activity timeline, lets user switch scopes, and closes on Escape', async () => {
     const onOpenSession = vi.fn()
     const { acp } = makeFakeStore({}, {
       tasks: [
@@ -69,7 +69,9 @@ describe('Personal assistant UI', () => {
     fireEvent.click(pill)
     const drawer = screen.getByRole('dialog', { name: '动态' })
     expect(drawer).toBeTruthy()
-    // Default scope shows only assistant-dispatched tasks (1 receipt + 1 drawer card).
+    // Default scope is the activity timeline; switching to assistant tasks shows only dispatched tasks.
+    expect(screen.getByRole('button', { name: '动态' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /助理任务/ }))
     expect(screen.getByRole('button', { name: /助理任务/ }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getAllByText('Assistant Dispatched Task')).toHaveLength(2)
     expect(screen.queryByText('RPC Only')).toBeNull()
@@ -392,6 +394,7 @@ describe('Personal assistant UI', () => {
 
     render(<AssistantPanel acp={acp} onOpenSession={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '1 个任务进行中' }))
+    fireEvent.click(screen.getByRole('button', { name: /助理任务/ }))
     expect(screen.getByRole('button', { name: /助理任务/ }).getAttribute('aria-pressed')).toBe('true')
 
     // Only the matching unread non-archived task cards (`t-1` and `t-dup` on `dsh-task-1`) show 已读;

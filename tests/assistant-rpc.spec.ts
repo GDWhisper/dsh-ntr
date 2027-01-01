@@ -146,4 +146,62 @@ describe('dispatchAssistantRpc', () => {
     expect(surface.dispatch).toHaveBeenCalledWith({ task: 'run', workspaceId: 'ws-1' })
     expect(onChanged).toHaveBeenCalledTimes(1)
   })
+
+  it('validates and dispatches task follow-up and stop-task RPCs', async () => {
+    const { surface, onChanged } = createSurface()
+    const task = {
+      id: 't1',
+      sessionId: 'dsh-1',
+      title: 'Run',
+      workspaceId: 'ws-1',
+      workspaceTitle: 'App',
+      cwd: '/repo',
+      agentId: 'pi',
+      task: 'run',
+      status: 'running' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+
+    expect(await dispatchAssistantRpc(surface, 'assistant/follow-up', { sessionId: 's1', message: 'hi' })).toMatchObject({
+      ok: false,
+      error: { code: 'assistant_unavailable' },
+    })
+    expect(await dispatchAssistantRpc(surface, 'assistant/stop-task', { sessionId: 's1' })).toMatchObject({
+      ok: false,
+      error: { code: 'assistant_unavailable' },
+    })
+
+    surface.followUpTask = vi.fn(async () => ({ ok: true as const, task }))
+    surface.stopTask = vi.fn(async () => ({ ok: true as const }))
+
+    expect(await dispatchAssistantRpc(surface, 'assistant/follow-up', {
+      sessionId: ' s1 ',
+      message: ' hi ',
+      mode: 'steer',
+    })).toEqual({ ok: true, value: { task } })
+    expect(surface.followUpTask).toHaveBeenCalledWith({ sessionId: 's1', message: 'hi', mode: 'steer' })
+    expect(await dispatchAssistantRpc(surface, 'assistant/follow-up', { sessionId: 's1', message: '   ' })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_params' },
+    })
+
+    expect(await dispatchAssistantRpc(surface, 'assistant/stop-task', { sessionId: ' s1 ' })).toEqual({
+      ok: true,
+      value: {},
+    })
+    expect(surface.stopTask).toHaveBeenCalledWith('s1')
+    expect(await dispatchAssistantRpc(surface, 'assistant/stop-task', { sessionId: '' })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_params' },
+    })
+    expect(onChanged).toHaveBeenCalledTimes(2)
+
+    vi.mocked(surface.stopTask).mockResolvedValueOnce({ ok: false, error: 'not_running', message: 'idle' })
+    expect(await dispatchAssistantRpc(surface, 'assistant/stop-task', { sessionId: 's1' })).toMatchObject({
+      ok: false,
+      error: { code: 'not_running', message: 'idle' },
+    })
+    expect(onChanged).toHaveBeenCalledTimes(2)
+  })
 })

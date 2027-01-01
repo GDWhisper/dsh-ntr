@@ -11,6 +11,7 @@
  *   write failure instead of silently succeeding.
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -34,6 +35,12 @@ import {
   type AssistantTerminalRecord,
 } from '../protocol/assistant.ts'
 import { ASSISTANT_APPROVED_SESSIONS_MAX } from '../protocol/assistant-send.ts'
+import {
+  appendAssistantActivityEvent,
+  normalizeAssistantActivityEvents,
+  type AssistantActivityEvent,
+  type AssistantActivityEventInput,
+} from '../protocol/assistant-activity.ts'
 import { defaultAgentWorkspace, pluginStateDir } from './state-paths.ts'
 
 /** Persisted hidden ACP session binding for the personal assistant. */
@@ -59,6 +66,8 @@ export interface StoredAssistantState {
   dismissals: Record<string, AssistantDismissCursor>
   /** Session ids permanently approved for `assistant_send_to_session` (`sessionId -> approvedAt`). */
   approvedSessions: Record<string, number>
+  /** Bounded assistant activity timeline (newest first). */
+  activityEvents: AssistantActivityEvent[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -157,7 +166,7 @@ type StateReadResult =
   | { kind: 'unwritable'; reason: string; state: StoredAssistantState }
 
 function emptyAssistantState(): StoredAssistantState {
-  return { settings: { ...DEFAULT_ASSISTANT_SETTINGS }, terminals: {}, dismissals: {}, approvedSessions: {} }
+  return { settings: { ...DEFAULT_ASSISTANT_SETTINGS }, terminals: {}, dismissals: {}, approvedSessions: {}, activityEvents: [] }
 }
 
 function parseApprovedSessions(raw: unknown): Record<string, number> {
@@ -373,6 +382,7 @@ export class AssistantStateStore {
         terminals,
         dismissals: parseDismissals(parsed.dismissals, terminals),
         approvedSessions: parseApprovedSessions(parsed.approvedSessions),
+        activityEvents: normalizeAssistantActivityEvents(parsed.activityEvents),
       },
     }
   }
@@ -390,6 +400,7 @@ export class AssistantStateStore {
       terminals,
       dismissals: pruneDismissals(state.dismissals, terminals, ASSISTANT_DISMISSALS_MAX),
       ...(Object.keys(approvedSessions).length === 0 ? {} : { approvedSessions }),
+      ...(state.activityEvents.length === 0 ? {} : { activityEvents: state.activityEvents }),
     })
   }
 
@@ -474,5 +485,28 @@ export class AssistantStateStore {
       ...current,
       approvedSessions: { ...current.approvedSessions, [sessionId]: approvedAt },
     })
+  }
+
+  /** Best-effort bounded activity log append; returns the stored event or undefined when unwritable. */
+  appendActivityEvent(input: AssistantActivityEventInput): AssistantActivityEvent | undefined {
+    const loaded = this.readForUpdate()
+    if (loaded.kind === 'unwritable') return undefined
+    const current = loaded.state
+    const id = input.id?.trim() || `evt-${String(input.at)}-${randomUUID().slice(0, 8)}`
+    const next = appendAssistantActivityEvent(current.activityEvents, { ...input, id })
+    const event = next.find(entry => entry.id === id)
+    if (event === undefined) return undefined
+    const existing = current.activityEvents.find(entry => entry.id === id)
+    const unchanged = existing !== undefined && JSON.stringify(existing) === JSON.stringify(event)
+    if (!unchanged) {
+      const res = this.write({ ...current, activityEvents: next })
+      if (!res.ok) return undefined
+    }
+    return { ...event }
+  }
+
+  /** Current bounded activity timeline (newest first, cloned). */
+  listActivityEvents(): AssistantActivityEvent[] {
+    return this.load().activityEvents.map(event => ({ ...event }))
   }
 }

@@ -232,6 +232,10 @@ export class AssistantNativePort {
     return this.compactController !== undefined
   }
 
+  getPendingNoticeCount(): number {
+    return this.pendingTaskNotices.length + (this.pendingNoticeBatch?.length ?? 0)
+  }
+
   getMessages(): AssistantChatMessage[] {
     this.ensureLoaded()
     return this.uiMessages.map(cloneAssistantUiMessage)

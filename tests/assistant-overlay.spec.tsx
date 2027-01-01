@@ -110,9 +110,10 @@ describe('AssistantOverlay', () => {
     expect(mocks.assistant.sendPrompt).toHaveBeenCalledWith('帮我查一下进度')
     expect(input.value).toBe('')
 
-    // Clicking the quiet bottom activity indicator switches to the read-only task view.
+    // Clicking the quiet bottom activity indicator switches to the read-only activity view.
     fireEvent.click(screen.getByText('1 个任务后台运行中'))
-    expect(screen.getByText('动态')).toBeTruthy()
+    expect(screen.getByRole('group', { name: '显示范围' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /助理任务/ }))
     fireEvent.click(screen.getByText('Build feature'))
     expect(onOpenSession).toHaveBeenCalledWith('dsh-task-1')
     expect(screen.queryByLabelText('NTR 助理快捷对话窗')).toBeNull()

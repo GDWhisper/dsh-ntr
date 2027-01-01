@@ -106,6 +106,8 @@ export interface AssistantTaskTrackerDeps {
   archiveSession?: (dshSessionId: string) => Promise<void> | void
   onWarning?: (message: string) => void
   onTaskSettled?: (task: AssistantTaskView) => void
+  /** Observer for durable task transitions (activity timeline). */
+  onTaskActivity?: (kind: 'dispatched' | 'followup' | 'settled', task: AssistantTaskView) => void
   onChanged?: () => void
   now?: () => number
 }
@@ -336,6 +338,7 @@ export class AssistantTaskTracker {
       if ((this.runGen.get(task.id) ?? 0) === gen && task.status === 'running') {
         this.acceptedPromptGen.set(task.id, gen)
       }
+      this.notifyTaskActivity('followup', task)
       return { ok: true, task: { ...task } }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -691,6 +694,7 @@ export class AssistantTaskTracker {
       this.evictOldTasks()
       this.persist()
       this.deps.onChanged?.()
+      this.notifyTaskActivity('dispatched', task)
       return { ok: true, task: { ...task } }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -778,10 +782,17 @@ export class AssistantTaskTracker {
     this.abortControllers.delete(task.id)
     this.acceptedPromptGen.delete(task.id)
     this.persist()
+    this.notifyTaskActivity('settled', task)
     try {
       this.deps.onTaskSettled?.({ ...task })
     } catch { /* observer errors must not corrupt task state */ }
     this.deps.onChanged?.()
+  }
+
+  private notifyTaskActivity(kind: 'dispatched' | 'followup' | 'settled', task: AssistantTaskView): void {
+    try {
+      this.deps.onTaskActivity?.(kind, { ...task })
+    } catch { /* observer errors must not corrupt task state */ }
   }
 
   dispose(): void {

@@ -213,4 +213,28 @@ describe('AssistantSlice', () => {
     expect(getState().assistant?.binding.state).toBe('ready')
     expect(getState().assistant?.messages?.[1]).toMatchObject({ activity: 'tool', activityLabel: 'Bash' })
   })
+
+  it('sends task follow-up and stop RPCs and surfaces failures without flashing global errors', async () => {
+    const call = vi.fn(async (endpoint: string) => {
+      if (endpoint === 'assistant/snapshot') return makeSnapshot()
+      if (endpoint === 'assistant/follow-up') return { task: { id: 't1' } }
+      if (endpoint === 'assistant/stop-task') return {}
+      return {}
+    })
+    const { slice, getState, flashError } = makeHarness(call)
+    await slice.refresh()
+    call.mockClear()
+
+    expect(await slice.followUpTask('s1', '  add tests ')).toEqual({ ok: true })
+    expect(call).toHaveBeenCalledWith('assistant/follow-up', { sessionId: 's1', message: '  add tests ' })
+    expect(await slice.stopTask('s1')).toEqual({ ok: true })
+    expect(call).toHaveBeenCalledWith('assistant/stop-task', { sessionId: 's1' })
+    expect(getState().assistantError).toBeUndefined()
+
+    call.mockImplementationOnce(async () => { throw new Error('not running') })
+    expect(await slice.stopTask('s1')).toEqual({ ok: false, message: 'not running' })
+    call.mockImplementationOnce(async () => { throw new Error('not a task') })
+    expect(await slice.followUpTask('x', 'hi')).toEqual({ ok: false, message: 'not a task' })
+    expect(flashError).not.toHaveBeenCalled()
+  })
 })

@@ -241,6 +241,11 @@ export class AssistantService {
     return this.messages.map(cloneAssistantUiMessage)
   }
 
+  /** Task-completion notices queued but not yet delivered to the assistant. */
+  getPendingNoticeCount(): number {
+    return this.isNativeChannel() && this.deps.native !== undefined ? this.deps.native.getPendingNoticeCount() : this.taskNotices.pendingCount()
+  }
+
   /** Record a concise completion/failure notice from a dispatched project task. */
   noteTaskNotice(text: string, status: 'done' | 'error' | 'cancelled' = 'done'): void {
     if (this.isNativeChannel() && this.deps.native !== undefined) {

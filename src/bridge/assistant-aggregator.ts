@@ -35,6 +35,8 @@ export interface AggregatedAcpSessionInput {
   dshSessionId?: string
   hidden?: true
   delegatedChild?: boolean
+  /** Parent DSH session id for delegated child sessions. */
+  parentSessionId?: string
   cwd?: string
   title?: string
   running: boolean
@@ -506,6 +508,7 @@ export class AssistantAggregator {
         title: acp.title?.trim() || this.titleCache.get(publicId)?.title || publicId,
         ...(ws === undefined ? {} : { workspaceId: ws.id, workspaceTitle: ws.title }),
         ...(acp.cwd === undefined ? {} : { cwd: acp.cwd }),
+        ...(acp.parentSessionId === undefined ? {} : { parentSessionId: acp.parentSessionId }),
         status,
         ...(statusDetail === undefined ? {} : { statusDetail }),
         updatedAt,
@@ -550,6 +553,9 @@ export class AssistantAggregator {
         title: this.titleCache.get(id)?.title || id,
         ...(ws === undefined ? {} : { workspaceId: ws.id, workspaceTitle: ws.title }),
         ...(header.cwd === undefined ? {} : { cwd: header.cwd }),
+        ...(header.parentSession !== undefined && header.origin === 'subagent'
+          ? { parentSessionId: header.parentSession }
+          : {}),
         status,
         ...(statusDetail === undefined ? {} : { statusDetail }),
         updatedAt,
