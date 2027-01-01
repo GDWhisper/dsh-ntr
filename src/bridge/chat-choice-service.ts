@@ -30,6 +30,7 @@ import {
 import type {
   AcpAgentCatalog,
   AcpAgentDef,
+  AcpAutoDefaultAnswer,
   AcpConversationChoice,
   LlmModelReasoningInfo,
 } from '../protocol.ts'
@@ -68,6 +69,11 @@ export interface ChatChoiceHost {
   chatAgentFor(dshSessionId: string): string | undefined
   /** The agent a conversation is locked to, when its first turn has run. */
   lockedAgentFor(dshSessionId: string): string | undefined
+  /**
+   * The host's derived never-bound route — the answer the composer overlays
+   * onto a conversation that has no session row yet (`autoChoice`).
+   */
+  autoDefault(): Pick<AcpAutoDefaultAnswer, 'agentId' | 'modelId'> | undefined
   /** Rewrite `agents.json` after a pick changed. */
   persistAgents(): void
 }
@@ -392,9 +398,10 @@ export class ChatChoiceService {
       }
     }
     // Pre-flight the level against the model this conversation will actually
-    // start on. The composer's menu is built from the catalog, and the
-    // agent-level thought slot can advertise a vocabulary the starting model
-    // never publishes — a stale `model-catalog.json`, or a catalog whose
+    // start on — the model the COMPOSER displays, which `seedChatChoiceFromCatalog`
+    // seeds into the first turn. The composer's menu is built from the catalog,
+    // and the agent-level thought slot can advertise a vocabulary the starting
+    // model never publishes — a stale `model-catalog.json`, or a catalog whose
     // agent-level slot was promoted by ANOTHER model's answer. Recording such
     // a level anyway is the reported defect: the first turn runs the agent's
     // own level, `applyChatChoice` drops the pick with one notice, and the chip
@@ -402,27 +409,51 @@ export class ChatChoiceService {
     // was a log line. A LIVE session is the authority for its own option set
     // (`alignSessionConfig` drops the level there with a notice — the in-turn
     // path constraint 27 describes); with none, the catalog's per-model
-    // observation answers, and a model it has NEVER observed is not evidence,
-    // so that case stays fail-open for the send-time gate to judge. A released
-    // row is not a live session either: its pick is re-validated by
-    // `applyChatChoice` on resume.
+    // observation for the DISPLAYED model answers, and a model it has NEVER
+    // observed is not evidence, so that case stays fail-open for the send-time
+    // gate to judge. A released row is not a live session either: its pick is
+    // re-validated by `applyChatChoice` on resume.
+    //
+    // The displayed model is resolved exactly like the browser's
+    // `displayedChoice` + `describeRoute`:
+    //   1. the pick's model, while the record belongs to the agent being
+    //      written (a patch naming another agent resets the record first);
+    //   2. a parked row's model, when one exists (a released row displays
+    //      pick ?? row);
+    //   3. with no session row at all, the host's derived auto-default answer
+    //      (`autoChoice` overlay). A new conversation displays the remembered
+    //      last-used model even though its pick names none, while the catalog
+    //      is anchored on `session/new`'s own default model — judging the level
+    //      against the anchor refuses a level the displayed model publishes
+    //      (CodeBuddy: anchor `hy4.1-flash` narrow, remembered DeepSeek wide).
+    //      ONLY with no row: once a row exists the composer stops overlaying
+    //      the derived route (`sessionExists`).
     const bound = agentId ?? this.host.chatAgentFor(dshSessionId)
     if (effort !== undefined && bound !== undefined) {
-      const hasLiveSession = [...this.host.sessions()].some(session =>
-        session.dshSessionId === dshSessionId && session.agentId === bound && lifecycleOf(session) !== 'parked')
+      const rows = [...this.host.sessions()].filter(session =>
+        session.dshSessionId === dshSessionId && lifecycleOf(session) !== 'closed')
+      const hasLiveSession = rows.some(session => session.agentId === bound && lifecycleOf(session) !== 'parked')
       if (!hasLiveSession) {
-        // The pick as it stands BEFORE this write: its model is the one the
-        // first turn starts on. With no model recorded yet,
-        // `modelReasoning` answers for the catalog's current model instead.
-        // The record names this conversation's model only while it belongs to
-        // the agent being written: a patch naming a DIFFERENT agent resets the
-        // record to a clean base (`patchChatChoice`), so the old modelId is
-        // about to be dropped and says nothing about `bound` — judging the new
-        // agent's per-model observation by it could refuse a level its own
-        // model publishes.
+        // The pick as it stands BEFORE this write owns the displayed model only
+        // while the record belongs to the agent being written: a patch naming a
+        // DIFFERENT agent resets the record to a clean base (`patchChatChoice`),
+        // so the old modelId is about to be dropped and says nothing about
+        // `bound` — judging the new agent's per-model observation by it could
+        // refuse a level its own model publishes.
         const existing = this.picks.get(dshSessionId)
         const sameAgent = existing === undefined || existing.agentId === bound
-        const { choice } = splitAdapterModelId(sameAgent ? existing?.modelId ?? '' : '')
+        let choice: string | undefined
+        if (sameAgent && existing?.modelId !== undefined) {
+          choice = splitAdapterModelId(existing.modelId).choice
+        } else if (rows.length > 0) {
+          const parkedRow = rows.find(session => session.agentId === bound && lifecycleOf(session) === 'parked')
+          choice = parkedRow?.modelId === undefined ? undefined : splitAdapterModelId(parkedRow.modelId).choice
+        } else {
+          const auto = sameAgent ? this.host.autoDefault() : undefined
+          choice = auto?.agentId === bound && auto.modelId !== undefined
+            ? splitAdapterModelId(auto.modelId).choice
+            : undefined
+        }
         const known = this.host.modelReasoning(bound, choice)
         // `null` = observed WITHOUT the axis, and an axis published with no
         // choices is the same verdict; a list that omits the value is that

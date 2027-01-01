@@ -466,6 +466,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     bridgeForSession: session => bridgeRegistry.bridgeForSession(session),
     chatAgentFor: dshSessionId => registry.chatAgentFor(dshSessionId),
     lockedAgentFor: dshSessionId => registry.lockedAgentFor(dshSessionId),
+    autoDefault: () => autoDefault.autoDefault(),
     persistAgents: () => persistence.persistAgents(),
   }, registry.picks)
   autoDefault = new AutoDefaultService({

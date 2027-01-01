@@ -28,6 +28,7 @@ function makeChoices(initial?: Record<string, AcpConversationChoice>) {
     bridgeForSession: () => { throw new Error('no bridge in unit test') },
     chatAgentFor: dshSessionId => picks.get(dshSessionId)?.agentId,
     lockedAgentFor: dshSessionId => picks.get(dshSessionId)?.locked === true ? picks.get(dshSessionId)?.agentId : undefined,
+    autoDefault: () => undefined,
     persistAgents: () => { persisted.push(new Map(picks)) },
   }
   return { picks, persisted, service: new ChatChoiceService(host, picks) }
@@ -78,6 +79,97 @@ describe('ChatChoiceService pendingHandoff', () => {
     service.clearPendingHandoff('plain')
     service.clearPendingHandoff('missing')
     expect(persisted).toHaveLength(1)
+  })
+})
+
+describe('ChatChoiceService effort pre-flight model resolution', () => {
+  const wide = { efforts: [{ id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] }
+  const narrow = { efforts: [{ id: 'high', name: 'High' }] }
+
+  function makeGate(id: string, options: {
+    pick?: AcpConversationChoice
+    rows?: Array<{ agentId: string; modelId?: string; lifecycle: 'live' | 'parked' }>
+    auto?: { agentId?: string; modelId?: string }
+  }) {
+    const picks = new Map<string, AcpConversationChoice>()
+    if (options.pick !== undefined) picks.set(id, options.pick)
+    const host: ChatChoiceHost = {
+      hub: new EventHub(),
+      defOf: agentId => ({ id: agentId }) as never,
+      catalogFor: () => undefined,
+      reasoningMeta: () => undefined,
+      modelReasoning: (_agentId, modelValue) => modelValue === 'wide' ? wide : narrow,
+      sessions: () => (options.rows ?? []).map(row => ({
+        dshSessionId: id,
+        agentId: row.agentId,
+        modelId: row.modelId,
+        lifecycle: row.lifecycle,
+      }) as never),
+      bridgeForSession: () => { throw new Error('parked only') },
+      chatAgentFor: () => picks.get(id)?.agentId ?? 'alpha',
+      lockedAgentFor: () => undefined,
+      autoDefault: () => options.auto,
+      persistAgents: () => {},
+    }
+    return { picks, service: new ChatChoiceService(host, picks) }
+  }
+
+  it('resolves the displayed model as pick, then parked row, then auto-default only with no row', async () => {
+    const pickWins = makeGate('gate-pick', {
+      pick: { agentId: 'alpha', modelId: 'alpha@wide' },
+      rows: [{ agentId: 'alpha', modelId: 'alpha@narrow', lifecycle: 'parked' }],
+      auto: { agentId: 'alpha', modelId: 'alpha@narrow' },
+    })
+    await pickWins.service.setChatSessionEffort('gate-pick', 'max')
+    expect(pickWins.picks.get('gate-pick')).toMatchObject({ effort: 'max' })
+
+    const parkedWide = makeGate('gate-parked-wide', {
+      pick: { agentId: 'alpha' },
+      rows: [{ agentId: 'alpha', modelId: 'alpha@wide', lifecycle: 'parked' }],
+      auto: { agentId: 'alpha', modelId: 'alpha@narrow' },
+    })
+    await parkedWide.service.setChatSessionEffort('gate-parked-wide', 'max')
+    expect(parkedWide.picks.get('gate-parked-wide')).toMatchObject({ effort: 'max' })
+
+    // A row exists, so the composer stops overlaying auto-default: the parked
+    // row's narrow model still refuses, even though auto-default names a wide one.
+    const parkedNarrow = makeGate('gate-parked-narrow', {
+      pick: { agentId: 'alpha' },
+      rows: [{ agentId: 'alpha', modelId: 'alpha@narrow', lifecycle: 'parked' }],
+      auto: { agentId: 'alpha', modelId: 'alpha@wide' },
+    })
+    await expect(parkedNarrow.service.setChatSessionEffort('gate-parked-narrow', 'max'))
+      .rejects.toMatchObject({ code: 'effort_unavailable' })
+
+    // No row at all: the derived auto-default model is the displayed one.
+    const derived = makeGate('gate-derived', {
+      pick: { agentId: 'alpha' },
+      auto: { agentId: 'alpha', modelId: 'alpha@wide' },
+    })
+    await derived.service.setChatSessionEffort('gate-derived', 'max')
+    expect(derived.picks.get('gate-derived')).toMatchObject({ effort: 'max' })
+
+    // Another agent's auto-default answer does not apply to this route.
+    const foreign = makeGate('gate-foreign', {
+      pick: { agentId: 'alpha' },
+      auto: { agentId: 'beta', modelId: 'beta@wide' },
+    })
+    await expect(foreign.service.setChatSessionEffort('gate-foreign', 'max'))
+      .rejects.toMatchObject({ code: 'effort_unavailable' })
+
+    // A pick left by ANOTHER agent suppresses the overlay too, even when the
+    // auto-default names this bound agent's wide model (the browser discards
+    // the foreign record and does not derive either).
+    const foreignPick = makeGate('gate-foreign-pick', {
+      pick: { agentId: 'beta' },
+      auto: { agentId: 'alpha', modelId: 'alpha@wide' },
+    })
+    await expect(foreignPick.service.setChatSessionEffort('gate-foreign-pick', 'max', 'alpha'))
+      .rejects.toMatchObject({ code: 'effort_unavailable' })
+
+    for (const id of ['gate-pick', 'gate-parked-wide', 'gate-parked-narrow', 'gate-derived', 'gate-foreign', 'gate-foreign-pick']) {
+      routeBindingRegistry().conversations.delete(id)
+    }
   })
 })
 

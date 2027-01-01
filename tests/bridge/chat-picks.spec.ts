@@ -1041,6 +1041,69 @@ describe('pre-chat pick persistence (isolated manager)', () => {
     await gm.shutdownAll()
   }, 30_000)
 
+  it('judges a pre-first-turn effort against the model the composer displays, not the catalog anchor', async () => {
+    // CodeBuddy's real shape: the catalog is anchored on the agent's own default
+    // model (narrow axis: high alone), while the remembered auto-default names a
+    // wide model (off/high/max). A new conversation displays that wide model in
+    // its composer, but its pick carries no model of its own yet — the host used
+    // to judge the level against the anchor and refuse `max` for model "default".
+    const hub = new EventHub()
+    const notices: string[] = []
+    const meta: Array<Array<{ configId: string; currentValue: string }>> = []
+    hub.subscribe(event => {
+      if (event.type === 'agent/notice') notices.push(event.text)
+      if (event.type !== 'session/meta') return
+      const options = (event.session as unknown as { configOptions?: Array<{ configId: string; currentValue: string }> }).configOptions
+      if (options !== undefined) meta.push(options)
+    })
+    const gm = new BridgeManager(
+      [{ ...def, env: { ...def.env, MOCK_MODEL_THOUGHT_SETS: '1' } }],
+      hub,
+      500,
+      `${tmpdir()}/acp-effort-display-${Date.now()}.json`,
+    )
+    // One conversation runs on the wide model, leaving it as the remembered
+    // auto-default; the catalog stays anchored on the narrow default model.
+    gm.bindChatAgent('used-wide', 'mock')
+    await gm.setChatSessionModel('used-wide', 'mock@mock-model-b')
+    for await (const _chunk of gm.streamPrompt({
+      model: 'mock',
+      sessionId: 'used-wide',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    } as never)) { /* drain */ }
+    const catalog = gm.agentCatalog('mock')
+    expect(catalog.currentModel?.value).toBe('mock-model-a')
+    expect(catalog.reasoning?.efforts.map(level => level.id)).toEqual(['high'])
+    expect(catalog.reasoningByModel?.['mock-model-b']?.efforts.map(level => level.id)).toEqual(['off', 'high', 'max'])
+    expect(gm.autoDefaultAgent()).toMatchObject({ agentId: 'mock', modelId: 'mock@mock-model-b' })
+
+    // A NEW conversation whose pick names no model displays the remembered
+    // wide model: `max` is part of what it shows and must be accepted.
+    gm.bindChatAgent('fresh-auto', 'mock')
+    await gm.setChatSessionEffort('fresh-auto', 'max', 'mock')
+    expect(gm.chatChoice('fresh-auto')).toEqual({ agentId: 'mock', effort: 'max' })
+
+    // Same answer for a conversation with NO pick at all (the route names the
+    // agent explicitly, as the composer's popup does).
+    await gm.setChatSessionEffort('fresh-none', 'max', 'mock')
+    expect(gm.chatChoice('fresh-none')).toEqual({ agentId: 'mock', effort: 'max' })
+
+    // The first turn really starts on the wide model and runs `max`: the pick
+    // is neither dropped with a notice nor snapped back after sending.
+    for await (const _chunk of gm.streamPrompt({
+      model: 'mock',
+      sessionId: 'fresh-auto',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    } as never)) { /* drain */ }
+    const last = meta.at(-1) ?? []
+    expect(last.find(option => option.configId === 'model')?.currentValue).toBe('mock-model-b')
+    expect(last.find(option => option.configId === 'thought')?.currentValue).toBe('max')
+    expect(gm.chatChoice('fresh-auto')?.effort).toBe('max')
+    expect(gm.chatSessions('fresh-auto')[0]?.reasoningEffort).toBe('max')
+    expect(notices.filter(text => text.includes('no longer offers thought level'))).toHaveLength(0)
+    await gm.shutdownAll()
+  }, 30_000)
+
   it('refuses a pre-first-turn thought level the target model is known not to publish, and stays fail-open for a model it has never seen', async () => {
     // The composer's menu is built from the catalog, so every level it offers
     // must be one the first turn can run; the knob makes the axis per-model.
