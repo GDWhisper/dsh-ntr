@@ -331,7 +331,7 @@ describe('Assistant settings shared selector reuse', () => {
     render(<AssistantSettingsTab acp={acp} ui={ui} />)
     const channelGroup = screen.getByRole('group', { name: '助理通道' })
     expect(within(channelGroup).getByRole('button', { name: 'ACP 智能体' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText(/原生模型通道的体验更完整/)).toBeTruthy()
+    expect(screen.getByText(/原生模型通道的体验更完整/).closest('.dwa-tip')).not.toBeNull()
     expect(screen.getByText('还没有可用的 ACP 智能体')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '去添加智能体' }))
     expect(acpSettingsDialogIsOpen()).toBe(true)

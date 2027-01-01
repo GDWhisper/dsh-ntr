@@ -804,6 +804,15 @@ const STYLE = `
 .dwa-preference-note { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; }
 .dwa-preference-row + .dwa-preference-note,
 .dwa-preference-note + .dwa-preference-row { border-top: var(--ntr-line-quiet); }
+/* An informational hint: the same tinted-box grammar as the standing-fact
+   notices (no left rule — the tint is the signal), with an info glyph ahead
+   of the copy so it reads as guidance rather than plain row text. Info tone
+   is the host business pair; body ink uses the same 72% primary mix as
+   --ntr-success so both themes keep readable contrast. */
+.dwa-tip { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: var(--ntr-radius-sm); background: var(--dsw-alias-state-business-tertiary, #dbeafe); color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 72%, var(--dsw-alias-label-primary, #111827)); font-size: var(--ntr-font-xs); line-height: 1.55; }
+.dwa-tip-icon { flex: none; display: inline-flex; margin-top: 2px; color: var(--dsw-alias-state-business-primary, #2563eb); }
+.dwa-tip-icon > svg { width: 14px; height: 14px; display: block; }
+.dwa-tip-body { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 @media (forced-colors: active) {
   .dwa-title-short-bracket:focus-within { outline: 2px solid Highlight; outline-offset: 1px; }
 }

@@ -384,12 +384,21 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
 
             {channel === 'acp' && (
               <div className="dwa-preference-note">
-                <p className="dwa-hint" role="status" style={{ margin: 0 }}>
-                  {acp.label(
-                    '提示：原生模型通道的体验更完整；ACP 智能体更适合作为 worker 或项目负责人，由助理派发任务时使用。',
-                    'Tip: the native model channel offers the more complete experience; ACP agents are best suited as workers or project leads dispatched by the assistant.',
-                  )}
-                </p>
+                <div className="dwa-tip" role="status">
+                  <span className="dwa-tip-icon" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="8" cy="8" r="6.25" />
+                      <path d="M8 7.25v3.5" />
+                      <circle cx="8" cy="4.75" r="0.75" fill="currentColor" stroke="none" />
+                    </svg>
+                  </span>
+                  <p className="dwa-tip-body">
+                    {acp.label(
+                      '提示：原生模型通道的体验更完整；ACP 智能体更适合作为 worker 或项目负责人，由助理派发任务时使用。',
+                      'Tip: the native model channel offers the more complete experience; ACP agents are best suited as workers or project leads dispatched by the assistant.',
+                    )}
+                  </p>
+                </div>
               </div>
             )}
 
