@@ -508,7 +508,7 @@ export function apply(ctx: Context): void {
       try { window.focus() } catch { /* focus may be blocked outside a user gesture */ }
       expandAssistantPanel()
     }
-    window.addEventListener(ASSISTANT_OPEN_PANEL_EVENT, openPanelFromNotification)
+    if (typeof window !== 'undefined') window.addEventListener(ASSISTANT_OPEN_PANEL_EVENT, openPanelFromNotification)
     const sync = (): void => {
       const snap = store.getSnapshot()
       const enabled = snap.assistantSupported !== false && (snap.assistant?.settings.sidebarPanelEnabled ?? true)
@@ -531,7 +531,7 @@ export function apply(ctx: Context): void {
       }, AssistantOverlay as unknown as SlotComponent<any>))
     } catch { /* host missing shell.overlay */ }
     return () => {
-      window.removeEventListener(ASSISTANT_OPEN_PANEL_EVENT, openPanelFromNotification)
+      if (typeof window !== 'undefined') window.removeEventListener(ASSISTANT_OPEN_PANEL_EVENT, openPanelFromNotification)
       unsub()
       try { overlayDisposer?.() } catch { /* ignore */ }
       unmount()
