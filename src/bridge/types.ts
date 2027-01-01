@@ -396,6 +396,8 @@ export interface PersistedChatSession {
   modes?: SessionView['modes']
   usage?: SessionView['usage']
   burst?: SessionView['burst']
+  /** Last session-cumulative credit total; see `LiveSession.creditTotal`. */
+  creditTotal?: number
   hasHistory?: boolean
   releaseCause?: AcpReleaseCause
   releaseReason?: string

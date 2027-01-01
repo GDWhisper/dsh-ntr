@@ -13,6 +13,43 @@ function usage(cost: number, requestId: string, cumulative: number): Record<stri
 }
 
 describe('TurnCreditsAccumulator', () => {
+  it('reports a new session Qoder turn as the whole cumulative total when seeded at zero', () => {
+    const acc = new TurnCreditsAccumulator(0)
+    acc.observe({ sessionUpdate: 'usage_update', used: 500, size: 100_000, cost: { amount: 3.25, currency: 'credits' } }, 1)
+    expect(acc.total()).toBe(3.25)
+  })
+
+  it('reports Qoder cumulative credits as the delta from the carried-in baseline', () => {
+    const acc = new TurnCreditsAccumulator(4)
+    acc.observe({ sessionUpdate: 'usage_update', used: 500, size: 100_000, cost: { amount: 6.5, currency: 'credits' } }, 1)
+    expect(acc.total()).toBe(2.5)
+  })
+
+  it('takes the highest Qoder cumulative total in a turn and rounds the delta to 2 decimals', () => {
+    const acc = new TurnCreditsAccumulator(1.1)
+    acc.observe({ sessionUpdate: 'usage_update', used: 500, size: 100_000, cost: { amount: 3.3, currency: 'credits' } }, 1)
+    acc.observe({ sessionUpdate: 'usage_update', used: 500, size: 100_000, cost: { amount: 2.9, currency: 'credits' } }, 2)
+    expect(acc.total()).toBe(2.2)
+  })
+
+  it('only seeds the baseline on the first cumulative frame when no baseline is known', () => {
+    const acc = new TurnCreditsAccumulator()
+    acc.observe({ sessionUpdate: 'usage_update', used: 500, size: 100_000, cost: { amount: 12, currency: 'credits' } }, 1)
+    expect(acc.total()).toBe(0)
+  })
+
+  it('rebases silently when the Qoder cumulative total falls below the baseline', () => {
+    const acc = new TurnCreditsAccumulator(10)
+    acc.observe({ sessionUpdate: 'usage_update', used: 500, size: 100_000, cost: { amount: 3, currency: 'credits' } }, 1)
+    expect(acc.total()).toBe(0)
+  })
+
+  it('ignores malformed or negative Qoder credit totals', () => {
+    const acc = new TurnCreditsAccumulator(2)
+    acc.observe({ sessionUpdate: 'usage_update', cost: { amount: -4, currency: 'credits' } }, 1)
+    acc.observe({ sessionUpdate: 'usage_update', cost: { amount: Number.NaN, currency: 'credits' } }, 2)
+    expect(acc.total()).toBe(0)
+  })
   it('uses the agent cumulative requestCredits ledger rather than summing restated costs', () => {
     const acc = new TurnCreditsAccumulator()
     acc.observe(usage(1.2, 'r1', 1.2), 1)

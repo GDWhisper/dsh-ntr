@@ -3,6 +3,7 @@ import { Readable, Writable } from 'node:stream'
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
 
 let counter = 0
+const qoderCredits = new Map()
 
 function promptTextOf(prompt) {
   return (prompt ?? [])
@@ -70,6 +71,20 @@ const app = agent({ name: 'turn-usage-mock' })
           totalTokens: 940,
         },
       }
+    }
+
+    if (text.includes('QODER_CREDITS_')) {
+      const delta = Number(text.slice(text.indexOf('QODER_CREDITS_') + 'QODER_CREDITS_'.length).trim())
+      const total = (qoderCredits.get(sessionId) ?? 0) + delta
+      qoderCredits.set(sessionId, total)
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Qoder credits answer ${delta} total ${total}` } })
+      await send({
+        sessionUpdate: 'usage_update',
+        used: 500,
+        size: 100000,
+        cost: { amount: total, currency: 'credits' },
+      })
+      return { stopReason: 'end_turn' }
     }
 
     if (text.includes('CODEBUDDY_CREDITS')) {

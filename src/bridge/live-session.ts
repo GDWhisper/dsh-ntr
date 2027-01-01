@@ -36,6 +36,15 @@ export interface LiveSession {
   planToolCallIds?: Set<string>
   usage?: SessionView['usage']
   /**
+   * Last session-cumulative credit total reported by the agent
+   * (`usage_update.cost.currency === 'credits'`, e.g. Qoder `total_credits`).
+   * New sessions start at 0 and a fork inherits the parent's baseline, so a
+   * first turn's whole total (or delta) is reported; absent means no baseline
+   * is known yet (a restored record that predates this ledger), so the first
+   * cumulative frame only seeds it.
+   */
+  creditTotal?: number
+  /**
    * The plugin's own measurable burst aggregate over this ACP session's turns
    * (see `src/tps.ts`). Persisted with the chat-session record so the dock's
    * rate survives a host restart; absent until a turn contributes a measurable

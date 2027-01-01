@@ -32,6 +32,7 @@ import type { PersistedSettings } from './settings-service.ts'
 import type { LiveSession } from './turn-stream.ts'
 import {
   isPersistedBurst,
+  isPersistedCreditTotal,
   isPersistedModes,
   isPersistedReleaseCause,
   isPersistedUsage,
@@ -383,8 +384,8 @@ export class PersistenceService {
       if (typeof dshSessionId !== 'string' || dshSessionId === '') continue
       if (typeof cwd !== 'string') continue
       if (!defs.has(agentId)) continue
-      const { title, modelId, reasoningEffort, modes, usage, burst, hasHistory, releaseCause, releaseReason, releasedAt, delegatedChild } = record as {
-        title?: unknown; modelId?: unknown; reasoningEffort?: unknown; modes?: unknown; usage?: unknown; burst?: unknown; hasHistory?: unknown
+      const { title, modelId, reasoningEffort, modes, usage, burst, creditTotal, hasHistory, releaseCause, releaseReason, releasedAt, delegatedChild } = record as {
+        title?: unknown; modelId?: unknown; reasoningEffort?: unknown; modes?: unknown; usage?: unknown; burst?: unknown; creditTotal?: unknown; hasHistory?: unknown
         releaseCause?: unknown; releaseReason?: unknown; releasedAt?: unknown; delegatedChild?: unknown
       }
       sessions.push({
@@ -402,6 +403,7 @@ export class PersistenceService {
         ...(isPersistedModes(modes) ? { modes } : {}),
         ...(isPersistedUsage(usage) ? { usage } : {}),
         ...(isPersistedBurst(burst) ? { burst } : {}),
+        ...(isPersistedCreditTotal(creditTotal) ? { creditTotal } : {}),
         ...(hasHistory === true ? { hasHistory: true } : {}),
         ...(isPersistedReleaseCause(releaseCause) ? { releaseCause } : {}),
         ...(typeof releaseReason === 'string' && releaseReason !== '' ? { releaseReason } : {}),

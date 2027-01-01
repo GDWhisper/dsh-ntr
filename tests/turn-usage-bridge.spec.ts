@@ -117,6 +117,39 @@ describe('Bridge turn usage forwarding', () => {
     expect(view?.usage).toEqual({ used: 775, size: 100000, cost: { amount: 0.02, currency: 'USD' } })
   }, 30_000)
 
+  it('reports Qoder per-turn credits as the delta of the session-cumulative total', async () => {
+    const dshSessionId = 'dsh-usage-qoder-credits'
+    const credits: Array<Extract<AcpEvent, { type: 'turn/credits' }>> = []
+    const off = hub.subscribe(event => {
+      if (event.type === 'turn/credits') credits.push(event)
+    })
+    try {
+      await hostLoopTurn(adapter, {
+        provider: 'acp',
+        model: 'usage-mock',
+        sessionId: dshSessionId,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'QODER_CREDITS_3' }] }],
+      })
+      const second = await hostLoopTurn(adapter, {
+        provider: 'acp',
+        model: 'usage-mock',
+        sessionId: dshSessionId,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'QODER_CREDITS_2.25' }] }],
+      })
+      const text = second.steps.flat()
+        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
+        .map(chunk => chunk.text)
+        .join('')
+      // Same ACP session (cumulative 3 + 2.25 = 5.25), not a fresh session whose
+      // total would restart at 2.25.
+      expect(text).toContain('total 5.25')
+    } finally {
+      off()
+    }
+    expect(credits.map(event => event.credits)).toEqual([3, 2.25])
+    expect(credits.every(event => event.freeCredits === undefined)).toBe(true)
+  }, 30_000)
+
   it('broadcasts agent-reported credits before turn/end', async () => {
     const dshSessionId = 'dsh-usage-codebuddy-credits'
     const credits: Array<Extract<AcpEvent, { type: 'turn/credits' }>> = []

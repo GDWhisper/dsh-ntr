@@ -1,5 +1,5 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
-import { isAcpV2ProjectedUpdate, modesDuplicateThought, modesFromConfigOptions, usableConfigOptions, type EventHub } from '../impl.ts'
+import { cumulativeCreditOf, isAcpV2ProjectedUpdate, modesDuplicateThought, modesFromConfigOptions, usableConfigOptions, type EventHub } from '../impl.ts'
 import { isAcpV2Agent } from './acp-v2-identity.ts'
 import type { AcpReleaseCause, AgentRefusalDetail, ChatSessionForkInfo, SessionView } from '../protocol.ts'
 import { extractPlanFromToolUpdate, normalizePlanEntries } from '../protocol.ts'
@@ -277,6 +277,7 @@ function persistedChatSession(session: LiveSession): PersistedChatSession {
     ...(session.modes === undefined ? {} : { modes: session.modes }),
     ...(session.usage === undefined ? {} : { usage: session.usage }),
     ...(session.burst === undefined ? {} : { burst: session.burst }),
+    ...(session.creditTotal === undefined ? {} : { creditTotal: session.creditTotal }),
     ...(session.hasHistory === true || session.transcript.since(0).length > 0 ? { hasHistory: true } : {}),
     ...(lifecycleOf(session) === 'parked' ? {
       ...(session.releaseCause === undefined ? {} : { releaseCause: session.releaseCause }),
@@ -310,6 +311,11 @@ function isPersistedUsage(value: unknown): value is SessionView['usage'] {
   // a reading: loading it back would hide the ring until the agent speaks again.
   return typeof usage.used === 'number' && usage.used >= 0
     && typeof usage.size === 'number' && usage.size > 0
+}
+
+/** Tolerant shape check for a session-cumulative credit total read back from disk. */
+function isPersistedCreditTotal(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
 /** Tolerant shape check for a `burst` aggregate read back from disk. */
@@ -392,6 +398,10 @@ export function applyDerivedSessionUpdate(
     case 'usage_update':
       // A cost-only tick (CodeBuddy's team member) must not erase the reading.
       session.usage = mergeUsageSample(session.usage, update)
+      // Qoder's session-cumulative credit ledger baseline advances on every
+      // frame, including late/replayed/zero-output ones no turn controller folds.
+      const cumulative = cumulativeCreditOf(update as unknown as Record<string, unknown>)
+      if (cumulative !== undefined) session.creditTotal = cumulative
       break
     case 'session_info_update':
       if (update.title !== undefined && update.title !== null) session.title = update.title
@@ -404,6 +414,7 @@ export function applyDerivedSessionUpdate(
 export {
   forkRowInfo,
   isPersistedBurst,
+  isPersistedCreditTotal,
   isPersistedModes,
   isPersistedReleaseCause,
   isPersistedUsage,

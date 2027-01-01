@@ -186,8 +186,8 @@ export class TurnStreamController {
   private cardSettleTimer?: ReturnType<typeof setTimeout>
   private cursorSeq: number
   private readonly usageLedger = new TurnUsageLedger()
-  /** Agent-reported credit consumption for this turn (CodeBuddy `usage_update`). */
-  private readonly creditsLedger = new TurnCreditsAccumulator()
+  /** Agent-reported credit consumption for this turn (CodeBuddy ledger / Qoder cumulative delta). */
+  private readonly creditsLedger: TurnCreditsAccumulator
   /** The turn's burst metric (live frames only; finalized before `turn/end`). */
   private readonly burst: TurnBurstMeter
   /**
@@ -222,6 +222,7 @@ export class TurnStreamController {
     this.cursorSeq = session.transcript.head
     this.constructedAt = Date.now()
     this.echoGuard = new ReplayEchoGuard(session, this.constructedAt)
+    this.creditsLedger = new TurnCreditsAccumulator(session.creditTotal)
     this.ambient = new AmbientWaitService({
       session,
       segment: () => this.segment,

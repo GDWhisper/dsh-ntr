@@ -234,6 +234,8 @@ export function buildNewLiveSession(params: {
   delegatedChild?: boolean
   hidden?: boolean
   alignSpawnCwd?: boolean
+  /** Seed for the session-cumulative credit ledger; only `session/new` knows it starts at 0. */
+  creditTotal?: number
 }): LiveSession {
   const modes = sessionModesFromAnswer(params.modes, params.configOptions)
   return {
@@ -251,6 +253,7 @@ export function buildNewLiveSession(params: {
     ...(params.delegatedChild === true ? { delegatedChild: true as const } : {}),
     ...(params.hidden === true ? { hidden: true as const } : {}),
     ...(params.alignSpawnCwd === true ? { alignSpawnCwd: true as const } : {}),
+    ...(params.creditTotal === undefined ? {} : { creditTotal: params.creditTotal }),
     ...(modes !== undefined ? { modes } : {}),
     ...(usableConfigOptions(params.configOptions) ? { configOptions: params.configOptions } : {}),
   }
@@ -324,6 +327,7 @@ export async function openAcpSession(
       delegatedChild: sessionMeta?.delegatedChild,
       hidden: sessionMeta?.hidden,
       alignSpawnCwd: sessionMeta?.alignSpawnCwd,
+      creditTotal: 0,
     })
     // An empty `configOptions` answer is a non-answer — see `usableConfigOptions`
     // — but a modes-only answer (Doubao) still teaches the catalog its
@@ -594,6 +598,9 @@ export async function runForkSession(
     // A fork continues in the same directory, so it carries the child's
     // process-directory rule (see `LiveSession.delegatedChild`).
     delegatedChild: parent.delegatedChild,
+    // Inherit the parent's baseline: a fork that carries parent history gets
+    // the right first-turn delta; one whose ledger restarts at 0 rebases silently.
+    creditTotal: parent.creditTotal,
   })
   host.registerLiveSession(session, result.configOptions)
   return session
@@ -700,5 +707,7 @@ export function resetSessionForResume(session: LiveSession, resolved: string, tr
   session.plan = undefined
   session.planToolCallIds?.clear()
   clearAmbientState(session)
+  // `creditTotal` deliberately survives: it is the session-cumulative credit
+  // ledger baseline, and the resumed agent session continues that history.
   session.lastAgentActivityAt = Date.now()
 }

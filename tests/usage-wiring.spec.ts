@@ -6,7 +6,8 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk'
 import { AgentBridge } from '../src/bridge.ts'
 import type { LiveSession } from '../src/bridge/live-session.ts'
 import { PersistenceService, type PersistenceHost } from '../src/bridge/persistence-service.ts'
-import { EventHub } from '../src/impl.ts'
+import { EventHub, Transcript } from '../src/impl.ts'
+import { persistedChatSession } from '../src/bridge/shape.ts'
 import type { AcpAgentDef } from '../src/protocol.ts'
 import { AcpStore } from '../src/client/store.ts'
 
@@ -98,6 +99,16 @@ describe('host wiring: applyDerived merges into the record instead of overwritin
     seam().applyDerived(session, sample({}))
     expect(session.usage).toBeUndefined()
   })
+
+  it('advances the Qoder cumulative credit baseline on every frame, including a reset', () => {
+    const session = { creditTotal: 0 } as unknown as LiveSession
+    seam().applyDerived(session, sample({ cost: { amount: 3.25, currency: 'credits' } }))
+    expect(session.creditTotal).toBe(3.25)
+    seam().applyDerived(session, sample({ cost: { amount: 2, currency: 'credits' } }))
+    expect(session.creditTotal).toBe(2)
+    seam().applyDerived(session, sample({ cost: { amount: 9, currency: 'USD' } }))
+    expect(session.creditTotal).toBe(2)
+  })
 })
 
 /**
@@ -130,6 +141,7 @@ describe('persistence wiring: a stored 0/0 never comes back as a reading', () =>
             dshSessionId: 'chat-a',
             cwd: tmpdir(),
             usage: { used: 0, size: 0, cost: { amount: 0.09, currency: '' } },
+            creditTotal: -1,
           },
           {
             sessionId: 's-valid',
@@ -138,6 +150,7 @@ describe('persistence wiring: a stored 0/0 never comes back as a reading', () =>
             dshSessionId: 'chat-b',
             cwd: tmpdir(),
             usage: { used: 500, size: 1000 },
+            creditTotal: 4.5,
           },
         ],
       }))
@@ -159,10 +172,33 @@ describe('persistence wiring: a stored 0/0 never comes back as a reading', () =>
 
       // The degenerate row still loads as a session (its conversation is real);
       // only the fake reading is gone. The valid row keeps its occupancy.
-      expect(restored.map(session => [session.sessionId, session.usage]))
-        .toEqual([['s-degenerate', undefined], ['s-valid', { used: 500, size: 1000 }]])
+      expect(restored.map(session => [session.sessionId, session.usage, session.creditTotal]))
+        .toEqual([
+          ['s-degenerate', undefined, undefined],
+          ['s-valid', { used: 500, size: 1000 }, 4.5],
+        ])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('writes the cumulative credit baseline and omits it when unknown', () => {
+    const session = {
+      sessionId: 's',
+      acpSessionId: 'acp-a',
+      agentId: 'pi',
+      dshSessionId: 'chat-a',
+      cwd: '/w',
+      lifecycle: 'live',
+      running: false,
+      turnSeq: 0,
+      lastAgentActivityAt: 1,
+      activeToolCalls: new Set<string>(),
+      transcript: new Transcript(10),
+      creditTotal: 4.5,
+    } as unknown as LiveSession
+    expect(persistedChatSession(session)).toMatchObject({ creditTotal: 4.5 })
+    delete session.creditTotal
+    expect(persistedChatSession(session)).not.toHaveProperty('creditTotal')
   })
 })

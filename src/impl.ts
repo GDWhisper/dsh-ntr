@@ -393,7 +393,7 @@ export { EventHub, PermissionLedger, Transcript } from './impl/runtime.ts'
 
 export type { AcpTurnUsage } from './impl/turn-usage.ts'
 export { extractCodebuddyUsage, normalizePromptUsage } from './impl/turn-usage.ts'
-export { TurnCreditsAccumulator } from './impl/turn-credits.ts'
+export { TurnCreditsAccumulator, cumulativeCreditOf } from './impl/turn-credits.ts'
 
 // ---- Antigravity account usage (pure half) ----
 
