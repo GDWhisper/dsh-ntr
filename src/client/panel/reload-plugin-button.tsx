@@ -143,8 +143,8 @@ export function ReloadPluginButton({ acp }: { acp: AcpStore }): ReactElement {
           <div className="dwa-popconfirm" role="dialog" aria-label={acp.label('确认重载插件', 'Confirm plugin reload')}>
             <p className="dwa-popconfirm-text">
               {acp.label(
-                '将断开所有 NTR 智能体进程并丢弃本页未保存的修改，空闲对话下次发消息时自动恢复。',
-                'All NTR agent processes are disconnected and unsaved edits on this page are discarded; idle conversations resume on their next message.',
+                '将重新加载页面并断开所有 NTR 智能体进程，本页未保存的修改会丢失，空闲对话下次发消息时自动恢复。',
+                'The page reloads and every NTR agent process is disconnected; unsaved edits on this page are lost, and idle conversations resume on their next message.',
               )}
             </p>
             <div className="dwa-popconfirm-actions">

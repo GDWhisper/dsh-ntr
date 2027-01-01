@@ -127,6 +127,8 @@ export class AcpStore {
     private readonly rpc: RpcCall,
     private readonly locale: (zh: string, en: string) => string,
     private readonly uiConversation?: unknown | (() => unknown),
+    /** Reload the page after a confirmed plugin reload (the client entry passes `window.location.reload`). */
+    private readonly reloadPage?: () => void,
   ) {
     const call = <T>(endpoint: string, payload: unknown = {}): Promise<T> => this.call<T>(endpoint, payload)
     const mutate = (patch: Partial<UiState>): void => { this.mutate(patch) }
@@ -136,7 +138,7 @@ export class AcpStore {
     this.settingsService = new SettingsService({ call, mutate, state, flashError })
     this.advisor = new AdvisorService({ call, mutate, state, flashError }); this.assistant = new AssistantSlice({ call, mutate, state, flashError, label })
     this.pluginReload = new PluginReloadService({ call, mutate, state })
-    this.updateService = new UpdateService({ call, mutate, state, label, resync: () => this.resync(), subscribe: listener => this.subscribe(listener), prepareReload: version => this.pluginReload.prepare(version), clearReloadIntent: () => this.pluginReload.clearPrepared(), requestReload: (version, verified) => this.pluginReload.request(version, verified) }); this.usageService = new UsageService({
+    this.updateService = new UpdateService({ call, mutate, state, label, resync: () => this.resync(), subscribe: listener => this.subscribe(listener), prepareReload: version => this.pluginReload.prepare(version), clearReloadIntent: () => this.pluginReload.clearPrepared(), requestReload: (version, verified) => this.pluginReload.request(version, verified), ...(reloadPage === undefined ? {} : { reloadPage }) }); this.usageService = new UsageService({
       call,
       mutate,
       state,

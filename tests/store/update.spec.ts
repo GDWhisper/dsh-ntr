@@ -294,6 +294,54 @@ describe('AcpStore plugin bundle reload', () => {
     expect(store.getSnapshot().pluginUpdate).toMatchObject({ status: 'current' })
   })
 
+  it('reloads the page after a confirmed reload when the entry supplies a page reloader', async () => withSessionStorage(async () => {
+    const reloads: number[] = []
+    const endpoints: string[] = []
+    const store = new AcpStore(async (_channel, endpoint) => {
+      endpoints.push(endpoint)
+      if (endpoint === 'plugin/reload-bundle') return { ok: true, value: { status: 'applied' } }
+      return { ok: true, value: {} }
+    }, (zh) => zh, undefined, () => { reloads.push(1) })
+    store.start()
+    ReloadEventSource.instances[0].emitOpen()
+    const before = endpoints.length
+    expect(await store.updateService.reloadPlugin({ resume: { page: 'logs', fromHost: true } })).toEqual({ status: 'applied' })
+    expect(reloads).toHaveLength(1)
+    // The page is the replacement: no in-place resync races the navigation.
+    expect(endpoints.slice(before).filter(endpoint => endpoint !== 'plugin/reload-bundle')).toEqual([])
+    // The marker survived for the reloaded page: the dialog reopens and the footer reports the reload.
+    expect(new AcpStore(async () => ({ ok: true, value: {} }), (zh) => zh).updateService.takeReloadConfirmation())
+      .toEqual({ resume: { page: 'logs', fromHost: true } })
+  }))
+
+  it('reloads the page after a cut response settles on the returning stream', async () => withSessionStorage(async () => {
+    const reloads: number[] = []
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'plugin/reload-bundle') return cut
+      return { ok: true, value: {} }
+    }, (zh) => zh, undefined, () => { reloads.push(1) })
+    store.start()
+    ReloadEventSource.instances[0].emitOpen()
+    const pending = store.updateService.reloadPlugin()
+    await settleIntoWait()
+    ReloadEventSource.instances[0].emitClosedError()
+    await vi.advanceTimersByTimeAsync(1_000)
+    ReloadEventSource.instances[1].emitOpen()
+    await expect(pending).resolves.toMatchObject({ status: 'applied' })
+    expect(reloads).toHaveLength(1)
+    expect(new AcpStore(async () => ({ ok: true, value: {} }), (zh) => zh).updateService.takeReloadConfirmation()).toEqual({})
+  }))
+
+  it('never reloads the page on a refusal', async () => {
+    const reloads: number[] = []
+    const store = new AcpStore(async () => ({ ok: true, value: { status: 'busy', message: 'an ACP turn is running' } }),
+      (zh) => zh, undefined, () => { reloads.push(1) })
+    store.start()
+    ReloadEventSource.instances[0].emitOpen()
+    expect(await store.updateService.reloadPlugin()).toEqual({ status: 'busy', message: 'an ACP turn is running' })
+    expect(reloads).toEqual([])
+  })
+
   it('passes a refusal straight through', async () => {
     const { store } = liveStore(async () => ({ ok: true, value: { status: 'busy', message: 'an ACP turn is running' } }))
     expect(await store.updateService.reloadPlugin()).toEqual({ status: 'busy', message: 'an ACP turn is running' })

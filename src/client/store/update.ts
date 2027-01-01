@@ -106,6 +106,15 @@ export interface UpdateHost {
   prepareReload?(version: string): void
   clearReloadIntent?(): void
   requestReload?(version?: string, verified?: boolean): void
+  /**
+   * Reload the page once the host half is a new instance. The host-side toggle
+   * is not always followed by the page's own HMR re-importing the bundle (its
+   * plugin-event stream can be unavailable, e.g. from the desktop shell's
+   * `dsh-app://` origin), so the reload is finished the way the dsh-tela
+   * plugin does it: re-bootstrap the page against the new host. Absent when
+   * there is no page to reload (tests, a non-browser caller).
+   */
+  reloadPage?(): void
 }
 
 export class UpdateService {
@@ -129,6 +138,8 @@ export class UpdateService {
   private disposed = false
   /** The in-flight stream wait of a cut reload, so `dispose()` can end it. */
   private endReloadWait?: (state: PluginBundleReloadState) => void
+  /** The resume payload of the reload in flight, re-stamped before the page reloads. */
+  private pendingResume?: BundleReloadResume
   /**
    * Update read generation. An apply bumps it so a check that was already in
    * flight (started before the install) cannot land afterwards and overwrite
@@ -272,6 +283,7 @@ export class UpdateService {
   async reloadPlugin(options: { resume?: BundleReloadResume } = {}): Promise<PluginBundleReloadState | undefined> {
     if (this.disposed || this.applying || this.reloading) return undefined
     this.reloading = true
+    this.pendingResume = options.resume
     writeReloadMarker(options.resume)
     try {
       let state: PluginBundleReloadState
@@ -290,6 +302,7 @@ export class UpdateService {
       else this.afterReload()
       return state
     } finally {
+      this.pendingResume = undefined
       this.reloading = false
     }
   }
@@ -357,6 +370,10 @@ export class UpdateService {
   private awaitStreamReturn(): Promise<PluginBundleReloadState> {
     if (this.disposed) return Promise.resolve({ status: 'failed', message: 'the page-side plugin was replaced while waiting' })
     return new Promise(resolve => {
+      // A stream that was already down counts as dropped: the unload can drop
+      // it before the fetch error lands. It also means a stream that reopened
+      // against the still-old instance proves nothing — accepted, the settle
+      // is the host's own answer either way.
       let dropped = this.host.state().stream !== 'live'
       let stop = (): void => {}
       const finish = (state: PluginBundleReloadState): void => {
@@ -382,9 +399,22 @@ export class UpdateService {
     })
   }
 
-  /** The host half is a new instance: nothing read before the reload describes it. */
+  /**
+   * The host half is a new instance: nothing read before the reload describes
+   * it. A page reloads (the replacement reads the marker, reopens the dialog
+   * and reports the outcome); without one (tests, a non-browser caller) the
+   * snapshot is re-read in place instead.
+   */
   private afterReload(): void {
     if (this.disposed) return
+    if (this.host.reloadPage !== undefined) {
+      // The settle may have taken the RPC deadline plus the stream wait: a
+      // marker stamped at the click would be past its TTL when the reloaded
+      // page reads it, so it is stamped again for the page about to boot.
+      writeReloadMarker(this.pendingResume)
+      this.host.reloadPage()
+      return
+    }
     this.generation += 1
     this.fetchedAt = 0
     void this.host.resync()

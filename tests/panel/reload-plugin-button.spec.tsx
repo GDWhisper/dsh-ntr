@@ -51,7 +51,8 @@ describe('settings footer reload plugin button', () => {
     // First click only asks; nothing reaches the host yet. The recovery hint is given up front.
     await click(reload)
     const popconfirm = byRole('dialog', '确认重载插件', footer)
-    expect(popconfirm.textContent).toContain('将断开所有 NTR 智能体进程')
+    expect(popconfirm.textContent).toContain('重新加载页面')
+    expect(popconfirm.textContent).toContain('断开所有 NTR 智能体进程')
     expect(popconfirm.textContent).toContain('未保存的修改')
     expect(byRole('button', '确认重载', popconfirm).getAttribute('title')).toContain('请到宿主「插件」面板重新启用 dsh-ntr')
     // The confirming action is the red one, and the trigger stays put behind the popconfirm.

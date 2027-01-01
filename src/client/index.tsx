@@ -314,7 +314,7 @@ export function apply(ctx: Context): void {
     return typeof resolved === 'string' && resolved !== '' ? resolved : browserPrefersZh ? zhText : enText
   }
 
-  const store = new AcpStore(call, label, () => service<StructuralServices['uiConversation']>('uiConversation')); store.start()
+  const store = new AcpStore(call, label, () => service<StructuralServices['uiConversation']>('uiConversation'), () => { window.location.reload() }); store.start()
   // This bundle may be the replacement a confirmed plugin reload installed:
   // reopen the dialog the reload was started from, or its confirmation (which
   // lives in that dialog's footer) has nowhere to show.
