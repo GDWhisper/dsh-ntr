@@ -87,6 +87,34 @@ function preserveLocalChoiceMirror(
   return changed ? next : rows
 }
 
+/**
+ * A `session/chat-list` answer may describe a moment EARLIER than a
+ * `config_option_update` / `session/meta` truth that landed while the read
+ * was in flight. A row whose local configOptions reference moved after the
+ * read started was written by such a frame — the newer local truth is kept
+ * (every other field still comes from the answer), or the freshly-honest
+ * control would flicker back to the dropped axis until the next read. Same
+ * fence shape as `preserveLocalChoiceMirror`, keyed by reference move rather
+ * than a write counter: rows are replaced immutably, a spread copy keeps
+ * the array identity and only a fold of DIFFERENT content swaps it.
+ */
+function retainLiveConfigTruth(
+  rows: ChatSessionView[],
+  local: readonly ChatSessionView[],
+  atRead: ReadonlyMap<string, unknown[] | undefined>,
+): ChatSessionView[] {
+  if (atRead.size === 0 || local.length === 0) return rows
+  let changed = false
+  const next = rows.map(row => {
+    const mine = local.find(entry => entry.sessionId === row.sessionId)
+    if (mine === undefined || mine.agentId !== row.agentId) return row
+    if (mine.configOptions === row.configOptions || mine.configOptions === atRead.get(row.sessionId)) return row
+    changed = true
+    return { ...row, configOptions: mine.configOptions }
+  })
+  return changed ? next : rows
+}
+
 export class ChatSessionsService {
   /** In-flight `session/chat-list` reads, keyed by chat session id. */
   private readonly reads = new Map<string, { dropped: boolean; done: Promise<void> }>()
@@ -192,6 +220,10 @@ export class ChatSessionsService {
     const chatRowFramesAtRead = this.chatRowFrameSeq
     const boundSeqAtRead = this.boundWriteSeq.get(dshSessionId) ?? 0
     const choiceSeqAtRead = this.choiceWriteSeq.get(dshSessionId) ?? 0
+    // Per-row configOptions identity at read start (the reference fence for
+    // `retainLiveConfigTruth` below).
+    const truthRowsAtRead = this.host.state().chatSessionsFor === dshSessionId ? this.host.state().chatSessions : []
+    const truthAtRead = new Map(truthRowsAtRead.map(entry => [entry.sessionId, entry.configOptions] as const))
     try {
       const { sessions: listed = [], acpMode, boundAgentId, lockedAgentId, choice } = await this.host.call<{ sessions: ChatSessionView[]; acpMode?: boolean; boundAgentId?: string; lockedAgentId?: string; choice?: AcpConversationChoice }>('session/chat-list', { dshSessionId, refresh: true })
       // The host answer can still describe the released row it had when this
@@ -212,9 +244,11 @@ export class ChatSessionsService {
       // would snap the composer chip back to the previous level until the next
       // read (the pick itself is fenced below). Keep the locally written row
       // mirror for the same agent instead.
-      const sessions = (this.choiceWriteSeq.get(dshSessionId) ?? 0) === choiceSeqAtRead
+      const localRows = state.chatSessionsFor === dshSessionId ? state.chatSessions : []
+      const mirrored = (this.choiceWriteSeq.get(dshSessionId) ?? 0) === choiceSeqAtRead
         ? replayed
-        : preserveLocalChoiceMirror(replayed, dshSessionId, state.chatSessionsFor === dshSessionId ? state.chatSessions : [])
+        : preserveLocalChoiceMirror(replayed, dshSessionId, localRows)
+      const sessions = retainLiveConfigTruth(mirrored, localRows, truthAtRead)
       // The first answer for a conversation only seeds what is already true: a
       // lock reported there belongs to an earlier page. A lock that appears on
       // a LATER answer is the first-turn transition unfolding in front of the

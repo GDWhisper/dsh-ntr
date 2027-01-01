@@ -213,6 +213,74 @@ describe('pre-chat pick persistence (isolated manager)', () => {
     }
   }, 30_000)
 
+  it('lets the live session’s own option set outrank the catalog union for a config write', async () => {
+    const storage = `${tmpdir()}/acp-pick-truth-${Date.now()}.json`
+    const gm = new BridgeManager(
+      [{ ...def, id: 'picked', env: { ...def.env, MOCK_EXTRAS_BY_MODEL: '1' } }],
+      pickHub, 500, storage,
+    )
+    try {
+      await gm.probeAgentModels('picked')
+      // The agent-level union DID see the axis (it is published on the default
+      // model), which is exactly the stale shape the DeepSeek report showed.
+      expect((gm.agentCatalog('picked').extras ?? []).some(option => option.configId === 'temp')).toBe(true)
+      gm.bindChatAgent('dsh-pick-truth', 'picked')
+      for await (const _ of gm.streamPrompt({
+        model: 'picked',
+        sessionId: 'dsh-pick-truth',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      } as never)) { /* drain */ }
+      // The row carries the session's own truth so the browser can gate on it.
+      const [row] = gm.chatSessions('dsh-pick-truth')
+      const liveOptions = (row?.configOptions ?? []) as Array<{ configId?: unknown }>
+      expect(liveOptions.some(option => option.configId === 'temp')).toBe(true)
+
+      // Switching the model drops the axis from the session's answer. The
+      // write is now refused WITHOUT reaching the agent (the union must not
+      // resurrect it), and the pick is not recorded either way.
+      await gm.setChatSessionModel('dsh-pick-truth', 'picked@mock-model-b')
+      const switched = (gm.chatSessions('dsh-pick-truth')[0]?.configOptions ?? []) as Array<{ configId?: unknown }>
+      expect(switched.some(option => option.configId === 'temp')).toBe(false)
+      await expect(gm.setChatSessionConfig('dsh-pick-truth', 'temp', 'high'))
+        .rejects.toMatchObject({ code: 'unknown_config' })
+      // The refused write leaves the record where the first-turn seed put it
+      // (`temp: 'mid'` is what the agent ran): no `high` was recorded, so no
+      // restore can replay a value the current model never published.
+      expect(gm.chatChoice('dsh-pick-truth')?.extraConfigs?.temp).toBe('mid')
+    } finally {
+      await gm.shutdownAll()
+    }
+  }, 30_000)
+
+  it('fails a config write the agent rejects and keeps the pick unrecorded', async () => {
+    const storage = `${tmpdir()}/acp-pick-refuse-${Date.now()}.json`
+    const gm = new BridgeManager(
+      [{ ...def, id: 'picked', env: { ...def.env, MOCK_REJECT_CONFIG: 'temp=high' } }],
+      pickHub, 500, storage,
+    )
+    try {
+      gm.bindChatAgent('dsh-pick-refuse', 'picked')
+      for await (const _ of gm.streamPrompt({
+        model: 'picked',
+        sessionId: 'dsh-pick-refuse',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      } as never)) { /* drain */ }
+      // The option IS published and the value is legal against it — only the
+      // agent's write answer refuses. The old path swallowed this into a log
+      // line and returned success, leaving the control on a value that never
+      // applied; the RPC must now carry the refusal out.
+      await expect(gm.setChatSessionConfig('dsh-pick-refuse', 'temp', 'high'))
+        .rejects.toMatchObject({ code: 'config_failed' })
+      // The refused value never enters the record (no pre-existing pick here).
+      expect(gm.chatChoice('dsh-pick-refuse')?.extraConfigs).toBeUndefined()
+      // A value the agent takes still records normally (write-then-record).
+      await gm.setChatSessionConfig('dsh-pick-refuse', 'temp', 'low')
+      expect(gm.chatChoice('dsh-pick-refuse')).toMatchObject({ extraConfigs: { temp: 'low' } })
+    } finally {
+      await gm.shutdownAll()
+    }
+  }, 30_000)
+
   it('reports the agent\'s own slash commands with the chat session view', async () => {
     const gm = new BridgeManager([{ ...def, id: 'picked' }], pickHub, 500, `${tmpdir()}/acp-pick-commands-${Date.now()}.json`)
     gm.bindChatAgent('dsh-pick-cmd', 'picked')

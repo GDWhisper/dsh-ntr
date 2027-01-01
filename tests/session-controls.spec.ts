@@ -768,6 +768,65 @@ describe('the advanced base collects the agent’s remaining config options', ()
     expect(advancedOptions(undefined, undefined)).toEqual([])
   })
 
+  it('lets the live session row outrank the agent-level catalog union', () => {
+    // CodeBuddy's DeepSeek shape: the agent-level union still lists every axis,
+    // but the session's own answer publishes `temp` and its toggle only — the
+    // menu must show exactly those, with the ROW's current value.
+    const row = {
+      agentId: 'pi',
+      sessionId: 's1',
+      configOptions: [
+        { configId: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'm-a', options: [{ value: 'm-a', name: 'A' }] },
+        {
+          configId: 'temp',
+          name: 'Temperature',
+          type: 'select',
+          currentValue: 'low',
+          options: [{ value: 'low', name: 'low' }, { value: 'high', name: 'High' }],
+        },
+        { configId: 'stream', name: 'Stream Mode', type: 'boolean', currentValue: true },
+      ],
+    }
+    expect(advancedOptions(catalog, undefined, row)).toEqual([
+      {
+        configId: 'temp',
+        name: 'Temperature',
+        value: 'low',
+        choices: [{ id: 'low', name: 'low' }, { id: 'high', name: 'High' }],
+      },
+      { configId: 'stream', name: 'Stream Mode', kind: 'boolean', value: 'true', choices: [] },
+    ])
+    // The conversation pick still overlays the row truth, and one belonging to
+    // another agent is still that agent's vocabulary.
+    expect(advancedOptions(catalog, { agentId: 'pi', extraConfigs: { temp: 'high' } }, row)[0]?.value).toBe('high')
+    expect(advancedOptions(catalog, { agentId: 'omp', extraConfigs: { temp: 'high' } }, row)[0]?.value).toBe('low')
+  })
+
+  it('falls back to the catalog while the row reports no usable truth', () => {
+    // A mid-reset empty answer is a non-answer (same rule the host folds by):
+    // the catalog union is then the best known shape, not a dead menu.
+    const row = { agentId: 'pi', sessionId: 's1', configOptions: [] }
+    expect(advancedOptions(catalog, undefined, row).map(option => option.configId))
+      .toEqual(['temp', 'brave', 'stream'])
+  })
+
+  it('drops a pick the live truth no longer offers, and a foreign-agent row', () => {
+    const row = {
+      agentId: 'pi',
+      sessionId: 's1',
+      configOptions: [{
+        configId: 'temp', name: 'Temperature', type: 'select', currentValue: 'low',
+        options: [{ value: 'low', name: 'low' }, { value: 'high', name: 'High' }],
+      }],
+    }
+    // The pick names a stop this model dropped (`mid`): the row truth wins,
+    // exactly the value `applyChatChoice` would skip the pick down to.
+    expect(advancedOptions(catalog, { agentId: 'pi', extraConfigs: { temp: 'mid' } }, row)[0]?.value).toBe('low')
+    // A row of ANOTHER agent cannot override the catalog this route writes to.
+    expect(advancedOptions(catalog, undefined, { ...row, agentId: 'omp' }).map(option => option.configId))
+      .toEqual(['temp', 'brave', 'stream'])
+  })
+
   it('builds one config-prefixed section per option, with the pick checked', () => {
     const menu = menuFor('advanced', {
       acp,

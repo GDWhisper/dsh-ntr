@@ -18,7 +18,7 @@ import type { AcpLiveToolCall } from "./acp-tool-presentation.ts"
 import { LiveToolCallIndex } from "./store/live-tools.ts"
 import { DEFAULT_KNOWN_PRESETS } from "./store/presets.ts"
 import type { Block } from "./store/blocks.ts"
-import { foldUpdate, releaseDetailsFromEvent, sameUsage, trimBlocks, usageFromUpdate, usageOfBatch, withSessionModes, withSessionReleased, withSessionUsage, type ReleaseDetails } from "./store/blocks.ts"
+import { foldRowUpdates, foldUpdate, releaseDetailsFromEvent, sameUsage, trimBlocks, usageFromUpdate, usageOfBatch, withMetaTruth, withSessionReleased, type ReleaseDetails } from "./store/blocks.ts"
 import { planOfBatch, withLiveSessionPlan, withSessionPlan } from "./store/plan.ts"
 import type { ChatForkOutcome } from "./store/fork.ts"
 import { reduceElicitationEvent } from "./store/elicitation.ts"
@@ -335,7 +335,7 @@ export class AcpStore {
       // otherwise the ACP view header and the composer's occupancy ring only
       // refresh when some other RPC re-reads the session.
       const usage = usageOfBatch(items)
-      if (usage !== undefined) chatSessions = withSessionUsage(chatSessions, sessionId, usage)
+      chatSessions = foldRowUpdates(chatSessions, sessionId, items, usage)
       const plan = planOfBatch(items, sessionId, this.liveToolIndex)
       if (plan !== undefined) { chatSessions = withSessionPlan(chatSessions, sessionId, plan); sessions = withLiveSessionPlan(sessions, sessionId, plan) }
       // The observed transcript folds every frame (a watched session's cards
@@ -1203,9 +1203,7 @@ export class AcpStore {
         // that row must follow the snapshot's usage too — including an absent
         // one, which must clear an older reading rather than outlive it.
         const sessions = replaceById(this.state.sessions, s => s.sessionId === event.sessionId, event.session)
-        let chatSessions = withSessionUsage(this.state.chatSessions, event.sessionId, event.session.usage)
-        chatSessions = withSessionModes(chatSessions, event.sessionId, event.session.modes)
-        chatSessions = withSessionPlan(chatSessions, event.sessionId, event.session.plan)
+        const chatSessions = withSessionPlan(withMetaTruth(this.state.chatSessions, event.session), event.sessionId, event.session.plan)
         this.mutate({
           sessions,
           ...(chatSessions === this.state.chatSessions ? {} : { chatSessions }),

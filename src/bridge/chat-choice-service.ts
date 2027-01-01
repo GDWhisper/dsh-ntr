@@ -466,8 +466,12 @@ export class ChatChoiceService {
    * catalog second — and recorded even when no session exists yet, so the pick
    * applies when the first turn materializes one (`applyChatChoice`).
    *
-   * A live session is updated immediately; a failure there is warned about and
-   * the pick still stands, exactly like the model/effort alignment path.
+   * A live write is confirmed BEFORE the pick is recorded: an option the agent
+   * refused (or no longer publishes on the current model) fails the call with
+   * the agent's own reason, and the control keeps showing the value that is
+   * actually in force. The old record-first / swallow-the-failure order made a
+   * dead control look saved (user report: CodeBuddy's `context_window` slider
+   * on a DeepSeek model, which publishes no such axis).
    */
   async setChatSessionConfig(dshSessionId: string, configId: string, value: string | boolean, agentId?: string): Promise<void> {
     // `agentId` is the route the composer showed — including the plugin
@@ -485,13 +489,22 @@ export class ChatChoiceService {
     }
     const live = [...this.host.sessions()].find(session =>
       session.dshSessionId === dshSessionId && session.agentId === bound && lifecycleOf(session) !== 'parked')
+    // A usable live answer OUTRANKS the catalog union outright, it is not
+    // merely the first pick: `catalog.extras` merges option shapes across
+    // models, so an axis the agent dropped for the current model lives there
+    // forever. The live row's silence on that axis IS the answer. A mid-reset
+    // or empty live answer is not an answer (`usableConfigOptions`), so only
+    // then may the cached catalog speak.
+    const liveTruth = live !== undefined && usableConfigOptions(live.configOptions)
     const observed = live === undefined
       ? undefined
       : parseCatalogOptions(live.configOptions).extras?.find(option => option.configId === configId)
     const advertised = this.host.catalogFor(bound)?.extras?.find(option => option.configId === configId)
-    const option = observed ?? advertised
+    const option = liveTruth ? observed : observed ?? advertised
     if (option === undefined) {
-      throw new AcpError('unknown_config', `acp: agent "${bound}" publishes no extra config option "${configId}"`)
+      throw new AcpError('unknown_config', liveTruth
+        ? `acp: agent "${bound}" publishes no "${configId}" option on its current model`
+        : `acp: agent "${bound}" publishes no extra config option "${configId}"`)
     }
     if (option.kind === 'boolean') {
       // The browser sends 'true' / 'false' from a checkbox row; the wire and
@@ -506,22 +519,29 @@ export class ChatChoiceService {
     } else if (typeof value !== 'string' || !option.choices.some(choice => choice.value === value)) {
       throw new AcpError('bad_config', `acp: "${String(value)}" is not a value of config option "${configId}"`)
     }
-    const current = this.picks.get(dshSessionId)
-    const extraConfigs = current?.agentId === bound ? { ...current.extraConfigs } : {}
-    this.patchChatChoice(dshSessionId, { agentId: bound, extraConfigs: { ...extraConfigs, [configId]: value } })
+    // Write first, record after: a refusal leaves the pick untouched, so no
+    // restore can resurrect a value the agent rejected, and the control falls
+    // back to the value the agent reports. The notice keeps the log trace
+    // (constraint 38); the throw is what makes the control honest NOW — the
+    // browser writes its optimistic copy only on success.
     for (const session of this.host.sessions()) {
       if (session.dshSessionId !== dshSessionId || session.agentId !== bound || lifecycleOf(session) === 'parked') continue
       try {
         await this.host.bridgeForSession(session).setConfigOption(session, configId, value)
       } catch (error) {
+        const reason = describeError(error)
         this.host.hub.broadcast({
           type: 'agent/notice',
           agentId: bound,
           level: 'error',
-          text: `acp: failed to set config "${configId}" to "${value}": ${describeError(error)}`,
+          text: `acp: failed to set config "${configId}" to "${value}": ${reason}`,
         })
+        throw new AcpError('config_failed', `acp: agent "${bound}" refused "${configId}": ${reason}`)
       }
     }
+    const current = this.picks.get(dshSessionId)
+    const extraConfigs = current?.agentId === bound ? { ...current.extraConfigs } : {}
+    this.patchChatChoice(dshSessionId, { agentId: bound, extraConfigs: { ...extraConfigs, [configId]: value } })
   }
 
   /**

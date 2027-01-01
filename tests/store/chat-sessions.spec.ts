@@ -538,6 +538,42 @@ describe('AcpStore chat-row freshness (the released banner follows the host)', (
     expect(releasedBannerVisible(store.getSnapshot(), 'chat-1')).toBe(false)
   })
 
+  it('folds a session/meta config snapshot onto the chat row, empty answers aside', async () => {
+    // Constraint 4 over the wire: agents (pi, the mock) answer
+    // `session/set_config_option` through the meta broadcast alone. The row
+    // must follow it, or the slider/advanced gate waits on a `chat-list`
+    // re-read that no gesture schedules.
+    const { store } = makeStore([answered([row()])])
+    await store.loadChatSessions('chat-1')
+    const truth = [{ configId: 'temp', name: 'Temperature', type: 'select', currentValue: 'high', options: [{ value: 'high', name: 'high' }] }]
+    await apply(store, { type: 'session/meta', sessionId: 's1', session: view({ configOptions: truth }) })
+    expect(store.getSnapshot().chatSessions[0]?.configOptions).toEqual(truth)
+    // A mid-reset empty answer is a non-answer: the last known truth stays.
+    await apply(store, { type: 'session/meta', sessionId: 's1', session: view({ configOptions: [] }) })
+    expect(store.getSnapshot().chatSessions[0]?.configOptions).toEqual(truth)
+  })
+
+  it('keeps a configOptions truth that landed while a chat-list read was in flight', async () => {
+    const truthOld = [{ configId: 'temp', name: 'Temperature', type: 'select', currentValue: 'mid', options: [{ value: 'mid', name: 'mid' }] }]
+    const truthNew = [{ configId: 'temp', name: 'Temperature', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'low' }] }]
+    const rowWith = (options: unknown[]): ChatSessionView => ({ agentId: 'pi', sessionId: 's1', configOptions: options })
+    const held = deferred<Answer>()
+    const { store } = makeStore([answered([rowWith(truthOld)]), held.promise])
+    await store.loadChatSessions('chat-1')
+    const pending = store.loadChatSessions('chat-1')
+    // A model switch lands mid-flight: the row moves to the new truth…
+    await apply(store, {
+      type: 'session/update', sessionId: 's1', seq: 1,
+      update: { sessionUpdate: 'config_option_update', configOptions: truthNew },
+    })
+    expect(store.getSnapshot().chatSessions[0]?.configOptions).toEqual(truthNew)
+    // …and the late answer (snapshotted BEFORE the frame) must not roll the
+    // retired axis back until some later read carries it honestly.
+    held.resolve(answered([rowWith(truthOld)]))
+    await pending
+    expect(store.getSnapshot().chatSessions[0]?.configOptions).toEqual(truthNew)
+  })
+
   it('replays a release frame over a live chat-list answer', async () => {
     const held = deferred<Answer>()
     const { store } = makeStore([held.promise])

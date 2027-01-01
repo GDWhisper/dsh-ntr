@@ -51,6 +51,24 @@ export const QODER_MODEL_CATEGORY = process.env.MOCK_QODER_MODEL_CATEGORY === '1
 // publishes no thought_level) is also selectable from the model list.
 export const PLAIN_MODEL_CHOICE = process.env.MOCK_PLAIN_MODEL_CHOICE === '1'
 export const MODEL_THOUGHT_SETS = process.env.MOCK_MODEL_THOUGHT_SETS === '1' // per-model vocabulary: a high, b off/high/max, plain none; rationale + why opt-in: tests/bridge/chat-picks.spec.ts
+/**
+ * Test knob: reproduce CodeBuddy's per-model EXTRA-axis shape (its
+ * `context_window` disappears on some models). When on, the `temp` select is
+ * published only while the session sits on the default model: on
+ * `mock-model-b` the axis is gone, and a `temp` write is rejected there with
+ * the real agent's message (`Allowed: <none>`) — while the agent-level catalog
+ * union keeps advertising `temp`, which is exactly the stale shape the live
+ * truth must outrank (`setChatSessionConfig`, `advancedOptions`).
+ */
+export const EXTRAS_BY_MODEL = process.env.MOCK_EXTRAS_BY_MODEL === '1'
+/**
+ * Test knob: comma-separated `configId=value` pairs the agent rejects in
+ * `session/set_config_option` even though it advertises the option — the
+ * write-time refusal a caller can only learn from the failed request.
+ */
+export const REJECT_CONFIG = new Set(
+  (process.env.MOCK_REJECT_CONFIG ?? '').split(',').map(part => part.trim()).filter(part => part !== ''),
+)
 // Test knob: publish the mode as a `category: 'mode'` select too (codebuddy /
 // opencode shape), so the agent-level catalog can carry a mode value that a
 // NEW conversation's `session/new` does not start on.
@@ -110,7 +128,9 @@ export function mockConfigOptions(state = { temp: 'mid', model: DEFAULT_MODEL, e
         ? (state.model === 'mock-model-b' ? [{ value: 'off', name: 'Off' }, { value: 'high', name: 'High' }, { value: 'max', name: 'Max' }] : [{ value: 'high', name: 'High' }])
         : [{ value: 'off', name: 'Off' }, { value: 'high', name: 'High' }],
     }]),
-    {
+    // Under MOCK_EXTRAS_BY_MODEL the axis belongs to the default model only
+    // (CodeBuddy's `context_window` shape): on `mock-model-b` it is gone.
+    ...(EXTRAS_BY_MODEL && state.model === 'mock-model-b' ? [] : [{
       configId: 'temp',
       name: 'Temperature',
       type: 'select',
@@ -120,7 +140,7 @@ export function mockConfigOptions(state = { temp: 'mid', model: DEFAULT_MODEL, e
         { value: 'mid', name: 'mid' },
         { value: 'high', name: 'high' },
       ],
-    },
+    }]),
     // Only when the knob is on: the mock otherwise mirrors an agent whose modes
     // exist ONLY in `session/new`'s `modes` field.
     ...(MODE_OPTION ? [{

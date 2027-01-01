@@ -378,6 +378,54 @@ describe('AcpContextMeter', () => {
     expect(ticks).toEqual(['200K', '400K', '1M'])
   })
 
+  it('draws no slider when the live row truth omits the axis the catalog still lists', () => {
+    // The reported bug: switching to a model CodeBuddy publishes no
+    // `context_window` for must retire the slider, not keep a thumb that
+    // writes a value the agent rejects.
+    mount({ used: 190_000, size: 1_000_000 }, chinese, 'chat-1', {
+      chatSessions: [{
+        agentId: 'codebuddy',
+        sessionId: 'acp-1',
+        usage: { used: 190_000, size: 1_000_000 },
+        configOptions: [
+          { configId: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'deepseek', options: [{ value: 'deepseek', name: 'DeepSeek' }] },
+          { configId: 'sandbox', name: 'Sandbox', type: 'select', currentValue: 'false', options: [{ value: 'true', name: 'On' }, { value: 'false', name: 'Off' }] },
+        ],
+      }],
+      agents: [{ id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', state: 'ready' }],
+      chatLockedAgent: { 'chat-1': 'codebuddy' },
+      seatCatalogs: { codebuddy: codebuddyCatalog('300000') },
+    })
+    fireEvent.click(screen.getByRole('button'))
+    const card = screen.getByRole('dialog')
+    expect(within(card).queryByRole('slider')).toBeNull()
+  })
+
+  it('follows the row truth for the option set and its current value', () => {
+    // The row answers with only two stops and says 300K is in force; the
+    // stale catalog union (three stops, 600K) must not leak into the card.
+    mount({ used: 50_000, size: 300_000 }, chinese, 'chat-1', {
+      chatSessions: [{
+        agentId: 'codebuddy',
+        sessionId: 'acp-1',
+        usage: { used: 50_000, size: 300_000 },
+        configOptions: [{
+          configId: 'context_window', name: 'Context', type: 'select', currentValue: '300000',
+          options: [{ value: '300000', name: '300K' }, { value: '600000', name: '600K' }],
+        }],
+      }],
+      agents: [{ id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', state: 'ready' }],
+      chatLockedAgent: { 'chat-1': 'codebuddy' },
+      seatCatalogs: { codebuddy: codebuddyCatalog('600000') },
+    })
+    fireEvent.click(screen.getByRole('button'))
+    const slider = within(screen.getByRole('dialog')).getByRole('slider', { name: '上下文' }) as HTMLInputElement
+    expect(slider.max).toBe('1')
+    expect(slider.value).toBe('0')
+    expect(screen.getByText('300K 上下文')).toBeTruthy()
+    expect(screen.queryByText('960K')).toBeNull()
+  })
+
   it('prefers the conversation pick over the catalog currentValue and ignores picks from another agent', () => {
     const first = mount({ used: 50_000, size: 600_000 }, chinese, 'chat-1', {
       chatSessions: [{ agentId: 'codebuddy', sessionId: 'acp-1', usage: { used: 50_000, size: 600_000 } }],
@@ -554,6 +602,40 @@ describe('AcpContextMeter', () => {
     fireEvent.click(screen.getByRole('button'))
     expect(screen.queryByRole('alert')).toBeNull()
     expect((screen.getByRole('slider') as HTMLInputElement).value).toBe('2')
+  })
+
+  it('keeps the refusal visible when a frame retires the very axis it refused', async () => {
+    let rejectSave!: (reason?: unknown) => void
+    const view = mount({ used: 100_000, size: 600_000 }, chinese, 'chat-1', {
+      chatSessions: [{ agentId: 'codebuddy', sessionId: 'acp-1', usage: { used: 100_000, size: 600_000 } }],
+      agents: [{ id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', state: 'ready' }],
+      chatLockedAgent: { 'chat-1': 'codebuddy' },
+      seatCatalogs: { codebuddy: codebuddyCatalog('300000') },
+    })
+    view.setChatSessionConfig.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject }))
+    fireEvent.click(screen.getByRole('button'))
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } })
+    rejectSave(new Error('Allowed: <none>'))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Allowed: <none>')
+
+    // A truth that lands with the refusal retires the axis entirely: the
+    // slider goes (its cause vanished) but the ANSWER stays readable — an
+    // error that self-deletes together with its own cause explains nothing.
+    const staleTruth = snapshotWith({ used: 100_000, size: 600_000 }, 'chat-1', {
+      chatSessions: [{
+        agentId: 'codebuddy',
+        sessionId: 'acp-1',
+        usage: { used: 100_000, size: 600_000 },
+        configOptions: [{ configId: 'sandbox', name: 'Sandbox', type: 'select', currentValue: 'false', options: [{ value: 'true', name: 'On' }, { value: 'false', name: 'Off' }] }],
+      }],
+      agents: [{ id: 'codebuddy', title: 'CodeBuddy', command: 'codebuddy', state: 'ready' }],
+      chatLockedAgent: { 'chat-1': 'codebuddy' },
+      seatCatalogs: { codebuddy: codebuddyCatalog('300000') },
+    })
+    view.acp.getSnapshot = () => staleTruth
+    view.rerender(<AcpContextMeter acp={view.acp} sessionId="chat-1" useSession={useSession} />)
+    expect(screen.queryByRole('slider')).toBeNull()
+    expect(screen.getByRole('alert')).toHaveProperty('textContent', 'Allowed: <none>')
   })
 
   it('shows an inline error when saving fails and ignores stale failures after session switch', async () => {

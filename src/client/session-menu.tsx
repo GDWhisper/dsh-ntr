@@ -81,7 +81,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
     choice,
   )
   const agentListed = agentId !== undefined && agents.some(agent => agent.id === agentId)
-  const extras = advancedOptions(catalog, choice)
+  const extras = advancedOptions(catalog, choice, bound)
   const selector = selectorView({
     acp,
     route,
@@ -112,6 +112,7 @@ export function AcpSessionMenu(props: AcpClusterProps) {
         route,
         ...catalog === undefined ? {} : { catalog },
         ...choice === undefined ? {} : { choice },
+        ...bound === undefined ? {} : { session: bound },
         ...probing ? { probing: true } : {},
         ...menuError === undefined ? {} : { error: menuError },
       })

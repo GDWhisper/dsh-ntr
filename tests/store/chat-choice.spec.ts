@@ -57,6 +57,20 @@ describe('the conversation↔agent binding (no DSH model route)', () => {
     })
   })
 
+  it('leaves the record untouched when the host refuses a config write', async () => {
+    // The write-first contract: a refusal (the agent dropped the axis on the
+    // current model, or rejected the value) must not leave a pick behind —
+    // otherwise the control snaps back and every resume replays a dead write.
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-config-set') {
+        return { ok: false, error: { code: 'config_failed', message: 'acp: agent "codebuddy" refused "temp": nope' } }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+    await expect(store.setChatSessionConfig('chat-1', 'temp', 'high')).rejects.toThrow('refused "temp"')
+    expect(store.getSnapshot().chatChoice['chat-1']).toBeUndefined()
+  })
+
   it('optimistically updates chatSessions when switching model, effort or mode', async () => {
     let listed = {
       sessions: [

@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { foldUpdate } from '../../src/client/store/blocks.ts'
+import { configOptionsOfBatch, foldUpdate, withSessionConfigOptions } from '../../src/client/store/blocks.ts'
 import type { Block } from '../../src/client/store/blocks.ts'
 
 function fold(...updates: Array<Record<string, unknown>>): Block[] {
@@ -142,5 +142,49 @@ describe('foldUpdate', () => {
     )
     expect(events[0]).toMatchObject({ kind: 'event', event: 'current_mode_update', text: 'plan' })
     expect((events[1] as { raw: string }).raw).toContain('"deep"')
+  })
+})
+
+describe('chat-row configOptions truth folding', () => {
+  const axis = (currentValue: string) => [{
+    configId: 'context_window', name: 'Context', type: 'select', currentValue,
+    options: [{ value: '300000', name: '300K' }, { value: '600000', name: '600K' }],
+  }]
+
+  it('keeps the last usable config_option_update answer; empty ones never overwrite', () => {
+    expect(configOptionsOfBatch([
+      { update: { sessionUpdate: 'config_option_update', configOptions: axis('300000') } },
+      { update: { sessionUpdate: 'config_option_update', configOptions: [] } },
+      { update: { sessionUpdate: 'usage_update', used: 1, size: 2 } },
+    ])).toEqual(axis('300000'))
+    expect(configOptionsOfBatch([
+      { update: { sessionUpdate: 'config_option_update', configOptions: [] } },
+    ])).toBeUndefined()
+    expect(configOptionsOfBatch([{ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x' } } }])).toBeUndefined()
+  })
+
+  it('patches only the target row and keeps identities when nothing moves', () => {
+    const rows = [{ sessionId: 'acp-1' }, { sessionId: 'acp-2' }]
+    expect(withSessionConfigOptions(rows, 'acp-3', axis('300000'))).toBe(rows)
+    const next = withSessionConfigOptions(rows, 'acp-1', axis('600000'))
+    expect(next).not.toBe(rows)
+    expect(next[0]?.configOptions).toEqual(axis('600000'))
+    expect(next[1]).toBe(rows[1])
+  })
+
+  it('keeps the row reference across a byte-identical re-publish', () => {
+    // Every SSE frame is freshly JSON-parsed, so an unrelated `session/meta`
+    // replaying the SAME options arrives as a new array with the same content.
+    // Swapping the reference there would fool `retainLiveConfigTruth` into
+    // reading it as "a newer truth landed" — and a stale `session/chat-list`
+    // answer would then bury the retired axis again. Content equal = no move.
+    const first = withSessionConfigOptions([{ sessionId: 'acp-1' }], 'acp-1', axis('300000'))
+    const second = withSessionConfigOptions(first, 'acp-1', axis('300000'))
+    expect(second).toBe(first)
+    expect(second[0]?.configOptions).toBe(first[0]?.configOptions)
+    // A real change still moves the reference (the fence must keep firing).
+    const third = withSessionConfigOptions(second, 'acp-1', axis('600000'))
+    expect(third).not.toBe(second)
+    expect(third[0]?.configOptions).not.toBe(second[0]?.configOptions)
   })
 })

@@ -239,7 +239,7 @@ import { agent, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprot
 import { agyLateAnswer, agyLoadReplay, agyPrompt, sendOpeningToolCard } from './mock-agent-agy.mjs'
 import { askQuestion, cbTag, registerResolveHandler } from './mock-codebuddy-ask.mjs'
 import { cancelCleanupUntil, cancelPromise, cancelled, evictForNewSession, evicted, fireCancel, mockModes, sessions, sleep } from './mock-agent/state.mjs'
-import { CANCEL_ANSWER_DELAY_MS, DEFAULT_MODEL, FIRST_MODE, LOAD_DELAY_MS, LOAD_REPLAY_DISPATCH, LONG_TITLE_CALL_ID, LONG_TITLE_COMMAND, LONG_TOOL_TITLE, MAIN_CALL_ID, MAIN_TITLE, MODE_OPTION, SINGLE_SESSION, mockConfigOptions } from './mock-agent/env.mjs'
+import { CANCEL_ANSWER_DELAY_MS, DEFAULT_MODEL, EXTRAS_BY_MODEL, FIRST_MODE, LOAD_DELAY_MS, LOAD_REPLAY_DISPATCH, LONG_TITLE_CALL_ID, LONG_TITLE_COMMAND, LONG_TOOL_TITLE, MAIN_CALL_ID, MAIN_TITLE, MODE_OPTION, REJECT_CONFIG, SINGLE_SESSION, mockConfigOptions } from './mock-agent/env.mjs'
 import { mockAuthCapabilities, mockAuthMethods, mockAuthenticate, mockAuthPromptRefusal, mockLogout } from './mock-agent/auth.mjs'
 import { logProbeCatalogClose, scheduleLateCatalogUpdate } from './mock-agent/probe-catalog.mjs'
 import { mockDeleteSession, mockListSessions, mockSessionAdminCapabilities } from './mock-agent/session-admin.mjs'
@@ -402,14 +402,24 @@ const app = agent({ name: 'mock-acp-agent' })
     if (session === undefined) throw new Error('no such session')
     // Test knob: an agent mid-reset answering (and pushing) an EMPTY option
     // set. The host must treat it as a non-answer that never wipes known state.
-    if (ctx.params.configId === 'mock-empty-answer') {
-      await ctx.client.notify(methods.client.session.update, {
-        sessionId: ctx.params.sessionId,
-        update: { sessionUpdate: 'config_option_update', configOptions: [] },
-      })
-      return { configOptions: [] }
+   if (ctx.params.configId === 'mock-empty-answer') {
+     await ctx.client.notify(methods.client.session.update, {
+       sessionId: ctx.params.sessionId,
+       update: { sessionUpdate: 'config_option_update', configOptions: [] },
+     })
+     return { configOptions: [] }
+   }
+    // MOCK_REJECT_CONFIG=temp=high: an option the agent advertises but refuses
+    // to take — the write-time failure the host must surface, not swallow.
+    if (REJECT_CONFIG.has(`${ctx.params.configId}=${String(ctx.params.value)}`)) {
+      throw new Error(`mock refuses ${ctx.params.configId}=${String(ctx.params.value)}`)
     }
-    if (ctx.params.configId === 'temp') session.temp = String(ctx.params.value)
+    // MOCK_EXTRAS_BY_MODEL: the CodeBuddy refusal shape — the current model
+    // publishes no such axis, so even an advertised value (union) is rejected.
+    if (EXTRAS_BY_MODEL && ctx.params.configId === 'temp' && session.model === 'mock-model-b') {
+      throw new Error(`Invalid temp value: "${String(ctx.params.value)}". Allowed: <none>`)
+    }
+   if (ctx.params.configId === 'temp') session.temp = String(ctx.params.value)
     else if (ctx.params.configId === 'model') session.model = String(ctx.params.value)
     else if (ctx.params.configId === 'thought') session.effort = String(ctx.params.value)
     else if (ctx.params.configId === 'mode' && MODE_OPTION) session.modeId = String(ctx.params.value)

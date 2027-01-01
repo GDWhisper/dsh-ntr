@@ -74,6 +74,7 @@ import type {
   AcpChatInjected, AcpMenuKind, AcpMenuItem, AcpMenuSection, AcpSessionHook,
 } from './acp-ui.tsx'
 import type { AcpConversationChoice, AcpTagHalo, AgentCatalogResult, AgentView, ChatSessionView, DetectedAgentInfo } from '../protocol.ts'
+import { parseCatalogOptions, usableConfigOptions } from '../impl/catalog.ts'
 import { displayedChoice, effectiveDefault, reasoningForModel, thoughtLevelsUnknown } from './route-reasoning.ts'
 import { configChoiceText, configOptionLabel, formatModelChoiceLabel, programKeyForAgent } from './agent-label-text.ts'
 import { FETCH_THOUGHT_ITEM, thoughtChip, thoughtSection } from './thought-card.ts'
@@ -382,9 +383,27 @@ export interface AdvancedOption {
   choices: readonly { id: string; name: string; description?: string }[]
 }
 
+/** One option reduced to the shape `advancedOptions` maps over (both feeds). */
+interface AdvancedSource {
+  configId: string
+  name: string
+  kind?: 'boolean'
+  /** The current value the feed reports, in that feed's own spelling. */
+  current?: string
+  choices: readonly { id: string; name: string; description?: string }[]
+}
+
 /**
  * The agent's extra config options for one conversation, with the
- * conversation's own pick folded over the agent-reported current value.
+ * conversation's own pick folded over the current value.
+ *
+ * The live session row OUTRANKS the agent-level catalog whenever it reported
+ * a usable option set: `catalog.extras` merges shapes across models, so an
+ * axis the current model no longer publishes (CodeBuddy's `context_window`
+ * on its DeepSeek models) would otherwise render forever against a value the
+ * agent rejects. With no row verdict — before the first turn, or a parked row
+ * restored from disk — the catalog is the best known truth, and a pick stays
+ * recordable there.
  *
  * `choice` only applies when it belongs to the catalog's agent: a stale pick
  * from a previous agent is the previous agent's vocabulary and must not label
@@ -395,21 +414,56 @@ export interface AdvancedOption {
 export function advancedOptions(
   catalog: AgentCatalogResult | undefined,
   choice?: AcpConversationChoice,
-): AdvancedOption[] {
-  const extras = catalog?.extras ?? []
-  if (catalog === undefined || extras.length === 0) return []
-  const picked = choice !== undefined && choice.agentId === catalog.agentId ? choice.extraConfigs : undefined
-  return extras.map(option => {
-    const raw = picked?.[option.configId] ?? option.currentValue
+  row?: ChatSessionView,
+ ): AdvancedOption[] {
+  // Both feeds normalize to ONE source shape before the pick is folded: the
+  // row truth parses through the host-side `parseCatalogOptions`, whose choices
+  // are `{value}` where the protocol's are `{id}` — one spelling for every
+  // menu section is what keeps `advancedSections` (and the slider) shape-free.
+  // The row outranks only ITS OWN agent's catalog: during a transition a
+  // foreign-agent row is the previous agent's vocabulary, and the loaded
+  // catalog is the one the route (and the write) belongs to.
+  const liveTruth = row !== undefined && usableConfigOptions(row.configOptions)
+    && (catalog === undefined || row.agentId === catalog.agentId)
+  const sources: AdvancedSource[] = liveTruth
+    ? (parseCatalogOptions(row.configOptions).extras ?? []).map(option => ({
+        configId: option.configId,
+        name: option.name,
+        ...(option.kind === 'boolean' ? { kind: 'boolean' as const } : {}),
+        ...(typeof option.currentValue === 'string' ? { current: option.currentValue } : {}),
+        choices: option.choices.map(entry => ({
+          id: entry.value,
+          name: entry.name,
+          ...(entry.description === undefined ? {} : { description: entry.description }),
+        })),
+      }))
+    : (catalog?.extras ?? []).map(option => ({
+        configId: option.configId,
+        name: option.name,
+        ...(option.kind === 'boolean' ? { kind: 'boolean' as const } : {}),
+        ...(typeof option.currentValue === 'string' ? { current: option.currentValue } : {}),
+        choices: option.choices,
+      }))
+  if (sources.length === 0) return []
+  const ownerAgentId = liveTruth ? row.agentId : catalog?.agentId
+  const picked = choice !== undefined && choice.agentId === ownerAgentId ? choice.extraConfigs : undefined
+  return sources.map(source => {
+    let raw = picked?.[source.configId] ?? source.current
+    // Against a live truth a pick only counts while that truth STILL offers
+    // it: a model switch can keep an axis but narrow its stops (a smaller
+    // context budget), and a value outside the row's choices must not label
+    // the control — `applyChatChoice` skips exactly such a pick on resume,
+    // so the menu and the slider show what the agent runs instead.
+    if (liveTruth && source.kind !== 'boolean' && typeof raw === 'string' && !source.choices.some(entry => entry.id === raw)) raw = source.current
     // A toggle's catalog value is 'true' / 'false'; a conversation pick stores
     // the real boolean. Both collapse to the string form the menu speaks.
     const value = typeof raw === 'boolean' ? (raw ? 'true' : 'false') : raw
     return {
-      configId: option.configId,
-      name: option.name,
-      ...(option.kind === 'boolean' ? { kind: 'boolean' as const } : {}),
+      configId: source.configId,
+      name: source.name,
+      ...(source.kind === 'boolean' ? { kind: 'boolean' as const } : {}),
       ...(value === undefined ? {} : { value }),
-      choices: option.choices,
+      choices: source.choices,
     }
   })
 }
@@ -802,7 +856,7 @@ export function AcpSessionControls(props: AcpClusterProps) {
   // Keep the base on screen for the shatter half even though the lock already
   // retired it; the tag waits for the same phase to leave 'shatter'.
   const shattering = lockPhase === 'shatter' && lockedTo !== undefined
-  const extras = advancedOptions(catalog, choice)
+  const extras = advancedOptions(catalog, choice, bound)
   const selector = selectorView({
     acp,
     route,
@@ -857,6 +911,11 @@ export interface MenuContext {
   catalog?: AgentCatalogResult
   /** The conversation's persisted pick (the advanced menu overlays its extras). */
   choice?: AcpConversationChoice
+  /**
+   * The conversation's own chat-session row. Its `configOptions` outrank the
+   * agent-level catalog union for the advanced base (see `advancedOptions`).
+   */
+  session?: ChatSessionView
   /** A `agent/probe-models` request for this agent is in flight. */
   probing?: boolean
   error?: string
@@ -1074,7 +1133,7 @@ function modelSection(context: MenuContext): AcpMenuSection | undefined {
 /** The advanced base's sections: one per extra config option (ids carry `config:`). */
 function advancedSections(context: MenuContext): AcpMenuSection[] {
   const program = programKeyForAgent(context.agents, context.route.agentId)
-  return advancedOptions(context.catalog, context.choice).map(option => {
+  return advancedOptions(context.catalog, context.choice, context.session).map(option => {
     const optionName = configOptionLabel(context.acp, program, option.configId, option.name)
     if (option.kind === 'boolean') {
       // A toggle is ONE checkbox row, not an On/Off pair: the row's check is

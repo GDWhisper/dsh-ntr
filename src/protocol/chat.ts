@@ -35,6 +35,21 @@ export interface ChatSessionView {
   /** The agent's declared modes, when it has any (`session/new` / `session/load`). */
   modes?: SessionView['modes']
   /**
+   * The raw ACP `configOptions` THIS session last reported — the per-model
+   * truth, folded by the same `parseCatalogOptions` both halves use.
+   *
+   * Why it rides the row: the agent-level catalog MERGES option shapes across
+   * models (its `thoughtByModel` seam does this for thought levels; extras
+   * cannot), so an axis the current model no longer publishes — CodeBuddy
+   * drops `context_window` on its DeepSeek models — stays visible forever if
+   * the browser reads the union alone. The session row is the only place that
+   * knows what the agent offers THIS conversation right now; the advanced
+   * base and the context-budget slider gate on it, falling back to the
+   * catalog only where no truth was reported (before the first turn, or a
+   * parked row restored from disk).
+   */
+  configOptions?: SessionView['configOptions']
+  /**
    * The slash commands the agent declared (`available_commands_update`). The
    * composer's `/` menu shows THESE in an ACP conversation — the host's own
    * command catalog describes commands this runtime would execute, which the

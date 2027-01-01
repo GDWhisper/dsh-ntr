@@ -9,6 +9,7 @@ import type { AcpPlanEntry, AcpReleaseCause, ChatSessionView, SessionView } from
 import { normalizePlanEntries } from "../../protocol.ts"
 import type { ChatRowFrame } from "./state.ts"
 import { stripCompactionEnvelope } from "../../impl/compaction.ts"
+import { usableConfigOptions } from "../../impl/catalog.ts"
 
 export type Block =
   | { kind: 'user'; text: string }
@@ -663,4 +664,100 @@ export function usageOfBatch(items: ReadonlyArray<{ update: unknown }>): Session
     if (parsed !== undefined) usage = parsed
   }
   return usage
+}
+
+/**
+ * The last usable `config_option_update` payload in one coalesced batch (a
+ * later full answer wins). Mid-reset empty answers never pass
+ * `usableConfigOptions`, so a row keeps its last known truth — the same rule
+ * the host applies when it folds `LiveSession.configOptions`.
+ */
+export function configOptionsOfBatch(
+  items: ReadonlyArray<{ update: unknown }>,
+): unknown[] | undefined {
+  let options: unknown[] | undefined
+  for (const item of items) {
+    const update = item.update as Record<string, unknown>
+    if (update.sessionUpdate !== 'config_option_update') continue
+    const raw = update.configOptions
+    if (!usableConfigOptions(raw)) continue
+    options = raw
+  }
+  return options
+}
+
+/**
+ * Fold the state-frame families that ride raw `session/update` batches onto
+ * the chat row of one session: the occupancy sample (the ring reads it live)
+ * and the `config_option_update` truth the advanced base and the budget
+ * slider gate on (see `advancedOptions` — a mid-session model switch then
+ * retires the axes the new model never published, without waiting for the
+ * next `session/chat-list` read). Rows other than `sessionId` keep their
+ * identities; an absent usage and empty option answers never overwrite.
+ */
+export function foldRowUpdates<T extends { sessionId: string; usage?: SessionView['usage']; configOptions?: unknown[] }>(
+  rows: T[],
+  sessionId: string,
+  items: ReadonlyArray<{ update: unknown }>,
+  usage: SessionView['usage'] | undefined,
+): T[] {
+  const next = usage === undefined ? rows : withSessionUsage(rows, sessionId, usage)
+  const options = configOptionsOfBatch(items)
+  return options === undefined ? next : withSessionConfigOptions(next, sessionId, options)
+}
+
+/** Patch one session row's configOptions truth; other rows keep their identities. */
+export function withSessionConfigOptions<T extends { sessionId: string; configOptions?: unknown[] }>(
+  rows: T[],
+  sessionId: string,
+  options: unknown[],
+): T[] {
+  let changed = false
+  const next = rows.map(row => {
+    if (row.sessionId !== sessionId || sameConfigOptions(row.configOptions, options)) return row
+    changed = true
+    return { ...row, configOptions: options }
+  })
+  return changed ? next : rows
+}
+
+/**
+ * Whether a row already carries this exact option set. Reference equality is
+ * NOT enough: every SSE frame arrives freshly JSON-parsed, so an unrelated
+ * `session/meta` replaying the SAME options would otherwise swap the array
+ * identity — and `retainLiveConfigTruth` reads identity moves as "a newer
+ * truth landed", letting a stale chat-list answer win over the fresher one.
+ * A set is a handful of entries in practice and only a frame that carries one
+ * reaches here (an unrelated `session/meta` with identical content is the
+ * common case), so the stringify is cheap — and a content match also saves
+ * the row a pointless re-render.
+ */
+function sameConfigOptions(a: unknown[] | undefined, b: unknown[]): boolean {
+  if (a === undefined) return false
+  if (a === b) return true
+  try {
+    return JSON.stringify(a) === JSON.stringify(b)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Fold the axes one re-published `session/meta` snapshot carries onto the
+ * matching chat row: the occupancy reading (an absent one clears an older
+ * sample, constraint 36's merge already happened host-side), the agent's own
+ * modes, and the configOptions truth. Constraint 4: an agent that answers
+ * `session/set_config_option` WITHOUT pushing a `config_option_update` (pi,
+ * the mock) still reaches the row this way — otherwise a gated axis would
+ * show its stale shape until the next `session/chat-list` read. An empty
+ * array is a non-answer and never clears (same rule as the live fold).
+ */
+export function withMetaTruth<T extends { sessionId: string; usage?: SessionView['usage']; modes?: SessionView['modes']; configOptions?: unknown[] }>(
+  rows: T[],
+  session: { sessionId: string; usage?: SessionView['usage']; modes?: SessionView['modes']; configOptions?: unknown[] },
+): T[] {
+  let next = withSessionUsage(rows, session.sessionId, session.usage)
+  next = withSessionModes(next, session.sessionId, session.modes)
+  if (usableConfigOptions(session.configOptions)) next = withSessionConfigOptions(next, session.sessionId, session.configOptions)
+  return next
 }

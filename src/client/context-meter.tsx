@@ -9,10 +9,13 @@
  * reports the agent's OWN `usage_update` used/size instead. Its trigger and
  * click-open occupancy card mirror the native control, but ACP declares no
  * system/tools/messages split, so the card has no invented breakdown rows.
- * When the serving agent also publishes a discrete context-window config
- * option (CodeBuddy `context_window`, Qoder `contextWindow`), the card adds a
- * divider and stop slider below the bar, writing through the same
- * `setChatSessionConfig` path as the Advanced options menu.
+ * When the conversation's serving model publishes a discrete context-window
+ * config option (CodeBuddy `context_window`, Qoder `contextWindow`), the card
+ * adds a divider and stop slider below the bar, writing through the same
+ * `setChatSessionConfig` path as the Advanced options menu. The axis is
+ * judged against the live row's OWN `configOptions` first (per-model truth:
+ * CodeBuddy drops it on its DeepSeek models), the agent-level catalog only
+ * as the fallback before a row has reported anything.
  *
  * Registered for every conversation and gating itself: it renders only for an
  * ACP conversation whose session row carries usage. The row comes from
@@ -81,7 +84,7 @@ function resolveMeterAgentId(
   return agentId
 }
 
-/** Resolve the context-window slider control for one conversation, if its agent publishes one. */
+/** Resolve the context-window slider control for one conversation, if its serving model publishes one. */
 export function resolveContextWindowControl(
   ui: Pick<UiState, 'agents' | 'chatBoundAgent' | 'chatChoice' | 'chatLockedAgent' | 'chatPendingLock' | 'chatSessions' | 'chatSessionsFor' | 'defaultAgent' | 'autoDefault' | 'seatCatalogs'>,
   dshSessionId: string,
@@ -90,7 +93,7 @@ export function resolveContextWindowControl(
   if (agentId === undefined) return undefined
   const catalog = ui.seatCatalogs[agentId]
   const choice = displayedChoice(ui, dshSessionId, agentId)
-  const option = findContextWindowOption(advancedOptions(catalog, choice))
+  const option = findContextWindowOption(advancedOptions(catalog, choice, boundSession(ui, dshSessionId)))
   if (option === undefined) return undefined
   const selectedIndex = option.value === undefined
     ? -1
@@ -492,14 +495,18 @@ export function AcpContextMeter({ acp, sessionId, useSession }: AcpContextMeterP
                   )
                 })}
               </div>
-              {configError !== undefined && (
-                <div className="ntr-acp-meter-error" role="alert">{configError}</div>
-              )}
             </div>
+          )}
+          {/* Card-level, not inside the budget block: a refusal must stay
+              readable even when a frame that arrived with it retires the
+              control (the axis vanished) — an error that self-deletes with
+              its own cause would leave the user with no answer. */}
+          {configError !== undefined && (
+            <div className="ntr-acp-meter-error" role="alert">{configError}</div>
           )}
         </div>,
         document.body,
-      )}
+    )}
     </span>
   )
 }

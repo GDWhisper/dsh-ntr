@@ -285,6 +285,7 @@ export class SessionRegistryService {
         ...(session.modelId === undefined ? {} : { modelId: session.modelId }),
         ...(session.reasoningEffort === undefined ? {} : { reasoningEffort: session.reasoningEffort }),
         ...(session.modes === undefined ? {} : { modes: session.modes }),
+        ...(session.configOptions === undefined ? {} : { configOptions: session.configOptions }),
         ...(session.availableCommands === undefined ? {} : { availableCommands: session.availableCommands }),
         ...(session.plan === undefined ? {} : { plan: session.plan }),
         ...(session.usage === undefined ? {} : { usage: session.usage }),
