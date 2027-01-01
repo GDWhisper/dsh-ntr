@@ -2,6 +2,7 @@
  * Personal assistant configuration tab mounted inside `AcpSettingsSection`.
  */
 import { useEffect, useId, useState } from 'react'
+import { openAcpSettingsDialog } from './acp-ui.tsx'
 import { AssistantContextSettings } from './assistant-context-settings.tsx'
 import { AssistantDispatchSettings } from './assistant-dispatch-settings.tsx'
 import { AssistantLogo } from './assistant-logo.tsx'
@@ -21,6 +22,7 @@ import {
   ASSISTANT_DEFAULT_NAME_ZH,
   DEFAULT_ASSISTANT_SETTINGS,
   assistantLogoStyle,
+  resolveAssistantChannel,
 } from '../protocol/assistant.ts'
 import { DOUBAO_CAPABILITY_COPY, isDoubaoProgramCommand } from '../protocol.ts'
 import { effectiveDefault } from './route-reasoning.ts'
@@ -39,10 +41,15 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   const [saving, setSaving] = useState(false)
   const nameHelpId = useId()
   const logoStyle = assistantLogoStyle(settings)
-  const channel = settings.channel === 'native' ? 'native' : 'acp'
+  const channel = resolveAssistantChannel(settings)
   const overrideAgentId = settings.overrideAgentId ?? ''
   const [nameDraft, setNameDraft] = useState(settings.customName ?? '')
   const [modelDraft, setModelDraft] = useState(settings.overrideModel ?? '')
+  const hasRun =
+    (snapshot?.messages?.length ?? 0) > 0
+    || (snapshot?.tasks?.length ?? 0) > 0
+    || (snapshot?.contextStatus?.estimatedTokens ?? 0) > 0
+  const [advancedOpen, setAdvancedOpen] = useState(hasRun)
 
   useEffect(() => {
     void acp.assistant.refresh()
@@ -63,6 +70,11 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
   useEffect(() => {
     setModelDraft(settings.overrideModel ?? '')
   }, [overrideAgentId, settings.overrideModel])
+
+  // First run keeps the advanced groups folded; open them once the assistant has actually run.
+  useEffect(() => {
+    if (hasRun) setAdvancedOpen(true)
+  }, [hasRun])
 
   const patch = async (next: Parameters<AcpStore['assistant']['updateSettings']>[0]): Promise<boolean> => {
     setSaving(true)
@@ -326,7 +338,10 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           <div className="ntr-asst-group-head">
             <h4 className="dwa-group-label">{acp.label('助理通道与模型', 'Assistant channel & model')}</h4>
             <p className="ntr-asst-group-copy">
-              {acp.label('选择驱动助理对话的通道（ACP 专用隐藏会话或宿主原生模型）', 'Choose whether the assistant runs on a dedicated hidden ACP session or a host native model')}
+              {acp.label(
+                '推荐「DSH 原生模型」：内置会话检索、长期记忆与上下文压缩，体验更完整；ACP 智能体更适合作为 worker / 项目负责人由助理派发任务',
+                '“DSH native model” is recommended for the most complete experience (built-in session lookup, long-term memory, context compaction); ACP agents work best as workers or project leads dispatched by the assistant',
+              )}
             </p>
           </div>
           <div className="dwa-preferences">
@@ -336,12 +351,12 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                 <div className="dwa-preference-copy">
                   {channel === 'native'
                     ? acp.label(
-                      '使用宿主原生模型运行助理，通过内置工具查会话与派发任务，历史保存在本地状态目录。切换回 ACP 会清空原生历史。',
-                      'Runs the assistant on a host native model with the 5 built-in tools and local history persistence. Switching back to ACP clears native history.',
+                      '推荐：使用宿主原生模型运行助理，内置会话检索、长期记忆、上下文压缩与任务派发，体验更完整。',
+                      'Recommended: runs the assistant on a host native model with built-in session lookup, long-term memory, context compaction, and task dispatch — the most complete experience.',
                     )
                     : acp.label(
-                      '使用专用隐藏 ACP 会话运行助理，支持文件附件与远端会话恢复。',
-                      'Runs the assistant inside a dedicated hidden ACP session with file attachments and remote resume.',
+                      '使用专用隐藏 ACP 会话运行助理；ACP 智能体更适合作为 worker 或项目负责人被助理派发，而非驱动助理本身。',
+                      'Runs the assistant inside a dedicated hidden ACP session; ACP agents are better used as workers or project leads dispatched by the assistant, not as the assistant itself.',
                     )}
                 </div>
               </div>
@@ -366,6 +381,17 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                 </button>
               </div>
             </div>
+
+            {channel === 'acp' && (
+              <div className="dwa-preference-note">
+                <p className="dwa-hint" role="status" style={{ margin: 0 }}>
+                  {acp.label(
+                    '提示：原生模型通道的体验更完整；ACP 智能体更适合作为 worker 或项目负责人，由助理派发任务时使用。',
+                    'Tip: the native model channel offers the more complete experience; ACP agents are best suited as workers or project leads dispatched by the assistant.',
+                  )}
+                </p>
+              </div>
+            )}
 
             {channel === 'native' ? (
               <>
@@ -397,7 +423,7 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                   <div>
                     <div className="dwa-preference-label">{acp.label('专用智能体', 'Dedicated agent')}</div>
                     <div className="dwa-preference-copy">
-                      {acp.label('默认跟随 NTR 当前默认智能体；切换仅影响助理自己的隐藏会话', 'Defaults to NTR’s resolved default agent; changes affect only the assistant session')}
+                      {acp.label('留空跟随 NTR 当前默认智能体；只影响助理自己的隐藏会话', 'Blank follows NTR’s current default agent; affects only the assistant’s own hidden session')}
                     </div>
                   </div>
                   <select
@@ -429,6 +455,20 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
                     })}
                   </select>
                 </div>
+                {agents.length === 0 && (
+                  <div className="dwa-preference-note" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="dwa-hint" role="status" style={{ margin: 0 }}>
+                      {acp.label('还没有可用的 ACP 智能体', 'No ACP agent is available yet')}
+                    </span>
+                    <button
+                      type="button"
+                      className="dwa-btn dwa-btn-secondary"
+                      onClick={() => { openAcpSettingsDialog('agents') }}
+                    >
+                      {acp.label('去添加智能体', 'Add an agent')}
+                    </button>
+                  </div>
+                )}
                 {(doubaoAgentSelected || followedDoubao) && (
                   <div className="dwa-preference-note">
                     <p className="dwa-hint dwa-error" role="alert" style={{ margin: 0 }}>
@@ -550,79 +590,93 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
           </div>
         </div>
 
-        <div>
-          <div className="ntr-asst-group-head">
-            <h4 className="dwa-group-label">{acp.label('任务派发', 'Task dispatch')}</h4>
-          </div>
-          <div className="dwa-preferences">
-            <div className="dwa-preference-row">
-              <div>
-                <div className="dwa-preference-label">{acp.label('通用 / 兜底工作区', 'General / fallback workspace')}</div>
-                <div className="dwa-preference-copy">
-                  {acp.label(
-                    '仅在任务不属于任何已注册项目（如电脑事务、查资料、一次性杂活）或未指定目标工作区时使用；已识别出项目时仍优先派到对应项目。',
-                    'Used only when a task does not match any registered project (computer chores, lookups, one-off errands) or no target workspace is specified. Matched project tasks still dispatch to their own project.',
-                  )}
-                </div>
+        <details
+          className="ntr-asst-settings-details"
+          open={advancedOpen}
+          onToggle={event => { setAdvancedOpen(event.currentTarget.open) }}
+        >
+          <summary>
+            {acp.label(
+              '高级设置：任务派发 · 上下文与成本控制 · 长期记忆',
+              'Advanced: task dispatch · context & cost · long-term memory',
+            )}
+          </summary>
+          <div className="ntr-asst-settings-stack">
+            <div>
+              <div className="ntr-asst-group-head">
+                <h4 className="dwa-group-label">{acp.label('任务派发', 'Task dispatch')}</h4>
               </div>
-              <select
-                className="dwa-select"
-                aria-label={acp.label('通用 / 兜底工作区', 'General / fallback workspace')}
-                disabled={saving}
-                value={fallbackWorkspaceSelectValue}
-                onChange={event => {
-                  const value = event.target.value
-                  if (value === '') {
-                    void patch({ defaultDispatchWorkspaceId: null, dispatchFallbackAskOnly: null })
-                  } else if (value === '__ask__') {
-                    void patch({ defaultDispatchWorkspaceId: null, dispatchFallbackAskOnly: true })
-                  } else {
-                    void patch({ defaultDispatchWorkspaceId: value, dispatchFallbackAskOnly: null })
-                  }
-                }}
-              >
-                <option value="">{acp.label('内置通用目录（推荐）', 'Built-in general directory (recommended)')}</option>
-                <option value="__ask__">{acp.label('不自动兜底（每次先询问）', 'Do not auto-fallback (ask first)')}</option>
-                {staleWorkspace && settings.defaultDispatchWorkspaceId !== undefined && (
-                  <option value={settings.defaultDispatchWorkspaceId}>
-                    {acp.label(`${settings.defaultDispatchWorkspaceId}（不可用）`, `${settings.defaultDispatchWorkspaceId} (unavailable)`)}
-                  </option>
-                )}
-                {customFallbackWorkspaces.map(ws => (
-                  <option key={ws.id} value={ws.id}>
-                    {ws.isGeneral === true
-                      ? acp.label(`${ws.title || ws.path}（内置通用目录）`, `${ws.title || ws.path} (built-in general)`)
-                      : (ws.title || ws.path)}
-                  </option>
-                ))}
-              </select>
+              <div className="dwa-preferences">
+              <div className="dwa-preference-row">
+                <div>
+                  <div className="dwa-preference-label">{acp.label('通用 / 兜底工作区', 'General / fallback workspace')}</div>
+                  <div className="dwa-preference-copy">
+                    {acp.label(
+                      '仅在任务不属于任何已注册项目（如电脑事务、查资料、一次性杂活）或未指定目标工作区时使用；已识别出项目时仍优先派到对应项目。',
+                      'Used only when a task does not match any registered project (computer chores, lookups, one-off errands) or no target workspace is specified. Matched project tasks still dispatch to their own project.',
+                    )}
+                  </div>
+                </div>
+                <select
+                  className="dwa-select"
+                  aria-label={acp.label('通用 / 兜底工作区', 'General / fallback workspace')}
+                  disabled={saving}
+                  value={fallbackWorkspaceSelectValue}
+                  onChange={event => {
+                    const value = event.target.value
+                    if (value === '') {
+                      void patch({ defaultDispatchWorkspaceId: null, dispatchFallbackAskOnly: null })
+                    } else if (value === '__ask__') {
+                      void patch({ defaultDispatchWorkspaceId: null, dispatchFallbackAskOnly: true })
+                    } else {
+                      void patch({ defaultDispatchWorkspaceId: value, dispatchFallbackAskOnly: null })
+                    }
+                  }}
+                >
+                  <option value="">{acp.label('内置通用目录（推荐）', 'Built-in general directory (recommended)')}</option>
+                  <option value="__ask__">{acp.label('不自动兜底（每次先询问）', 'Do not auto-fallback (ask first)')}</option>
+                  {staleWorkspace && settings.defaultDispatchWorkspaceId !== undefined && (
+                    <option value={settings.defaultDispatchWorkspaceId}>
+                      {acp.label(`${settings.defaultDispatchWorkspaceId}（不可用）`, `${settings.defaultDispatchWorkspaceId} (unavailable)`)}
+                    </option>
+                  )}
+                  {customFallbackWorkspaces.map(ws => (
+                    <option key={ws.id} value={ws.id}>
+                      {ws.isGeneral === true
+                        ? acp.label(`${ws.title || ws.path}（内置通用目录）`, `${ws.title || ws.path} (built-in general)`)
+                        : (ws.title || ws.path)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              </div>
             </div>
+
+          <AssistantDispatchSettings
+            acp={acp}
+            ui={ui}
+            settings={settings}
+            saving={saving}
+            patch={patch}
+          />
+
+          <AssistantContextSettings
+            acp={acp}
+            settings={settings}
+            saving={saving}
+            patch={patch}
+          />
+
+          <AssistantMemorySettings
+            acp={acp}
+            ui={ui}
+            settings={settings}
+            workspaces={workspaces}
+            saving={saving}
+            patch={patch}
+          />
           </div>
-        </div>
-
-        <AssistantDispatchSettings
-          acp={acp}
-          ui={ui}
-          settings={settings}
-          saving={saving}
-          patch={patch}
-        />
-
-        <AssistantContextSettings
-          acp={acp}
-          settings={settings}
-          saving={saving}
-          patch={patch}
-        />
-
-        <AssistantMemorySettings
-          acp={acp}
-          ui={ui}
-          settings={settings}
-          workspaces={workspaces}
-          saving={saving}
-          patch={patch}
-        />
+        </details>
       </div>
     </section>
   )

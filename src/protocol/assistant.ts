@@ -121,7 +121,7 @@ export interface AssistantSettings {
   customName?: string
   /** Optional visual style for the fixed NTR logo (`'animated'` when omitted). */
   logoStyle?: AssistantLogoStyle
-  /** Assistant brain channel (`'acp'` when omitted). */
+  /** Assistant brain channel (`'native'` when omitted; `'acp'` only when explicitly chosen). */
   channel?: AssistantChannel
   /** Native DSH model selected when `channel === 'native'`. */
   nativeModel?: AssistantModelRef
@@ -174,6 +174,27 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   floatingOrbEnabled: false,
 }
 
+/** Resolve the assistant brain channel; omitted defaults to the host native model. */
+export function resolveAssistantChannel(
+  settings: Pick<AssistantSettings, 'channel'> | undefined,
+): AssistantChannel {
+  return settings?.channel === 'acp' ? 'acp' : 'native'
+}
+
+/** Machine-readable binding failure codes shared across host and browser. */
+export type AssistantBindingErrorCode =
+  | 'unconfigured'
+  | 'agent_unavailable'
+  | 'agent_unsupported'
+  | 'model_unavailable'
+  | 'effort_unavailable'
+  | 'empty_prompt'
+  | 'turn_in_flight'
+  | 'cancelled'
+  | 'image_unsupported'
+  | 'persist_failed'
+  | 'provider_error'
+
 /** Public view of the assistant's own session binding (ACP or native). */
 export interface AssistantBindingView {
   state: 'ready' | 'waking' | 'released' | 'unconfigured' | 'error'
@@ -185,6 +206,8 @@ export interface AssistantBindingView {
   cwd?: string
   updatedAt?: number
   message?: string
+  /** Optional failure code for known errors so clients can localize the message. */
+  code?: AssistantBindingErrorCode
 }
 
 export type AssistantSessionSource = 'acp' | 'native'
@@ -680,8 +703,8 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (raw.logoStyle === 'minimal') {
     out.logoStyle = 'minimal'
   }
-  if (raw.channel === 'native') {
-    out.channel = 'native'
+  if (raw.channel === 'acp') {
+    out.channel = 'acp'
   }
   const nativeModel = cleanModelRef(raw.nativeModel)
   if (nativeModel !== undefined) out.nativeModel = nativeModel
@@ -736,7 +759,7 @@ export function applyAssistantSettingsPatch(
     else delete next.logoStyle
   }
   if (patch.channel !== undefined) {
-    if (patch.channel === 'native') next.channel = 'native'
+    if (patch.channel === 'acp') next.channel = 'acp'
     else delete next.channel
   }
 

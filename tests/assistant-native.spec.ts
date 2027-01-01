@@ -70,10 +70,18 @@ describe('assistant native protocol validation', () => {
     expect(good.ok).toBe(true)
     if (!good.ok) return
     const next = applyAssistantSettingsPatch(DEFAULT_ASSISTANT_SETTINGS, good.patch)
-    expect(next.channel).toBe('native')
+    // Native is the default channel, so the explicit `'native'` patch clears the override key.
+    expect(next.channel).toBeUndefined()
     expect(next.nativeModel).toEqual({ provider: 'openai', model: 'gpt-5' })
     expect(next.nativeEffort).toBe('high')
     expect(next.nativeFallbacks).toEqual([{ provider: 'anthropic', model: 'claude-sonnet' }])
+
+    // Only an explicit ACP pick persists `channel: 'acp'`; switching back clears it.
+    const acpPicked = applyAssistantSettingsPatch(next, { channel: 'acp' })
+    expect(acpPicked.channel).toBe('acp')
+    expect(applyAssistantSettingsPatch(acpPicked, { channel: 'native' }).channel).toBeUndefined()
+    expect(normalizeAssistantSettings({ channel: 'acp' }).channel).toBe('acp')
+    expect(normalizeAssistantSettings({ channel: 'native' }).channel).toBeUndefined()
 
     const switchedModel = applyAssistantSettingsPatch(next, {
       nativeModel: { provider: 'anthropic', model: 'claude-sonnet' },
@@ -463,6 +471,39 @@ describe('AssistantNativeRunner', () => {
 })
 
 describe('AssistantService dual-channel routing', () => {
+  it('defaults to the native channel when settings omit channel', async () => {
+    const dir = makeTempDir()
+    const settings: AssistantSettings = {
+      ...DEFAULT_ASSISTANT_SETTINGS,
+      nativeModel: { provider: 'openai', model: 'gpt-5' },
+    }
+    expect(settings.channel).toBeUndefined()
+    const llm: AssistantLlmLike = {
+      stream: () => chunksOf([
+        { type: 'text-delta', index: 0, text: 'Default native reply' },
+        { type: 'finish', reason: { kind: 'stop' } },
+      ]),
+    }
+    const nativePort = new AssistantNativePort({
+      runner: new AssistantNativeRunner({ getLlm: () => llm, executeTool: async () => ({ text: '{}', isError: false }) }),
+      historyStore: new AssistantNativeHistoryStore(join(dir, 'assistant-native-history.json')),
+      getSettings: () => settings,
+      onBindingChange: () => {},
+      onMessagesChange: () => {},
+    })
+    const svc = new AssistantService({
+      port: makeStubAcpPort(),
+      bindingStore: new AssistantBindingStore(join(dir, 'assistant-bindings.json')),
+      getSettings: () => settings,
+      native: nativePort,
+    })
+    expect(svc.getBindingView()).toMatchObject({ state: 'ready', channel: 'native', provider: 'openai', model: 'gpt-5' })
+    expect((await svc.sendPrompt('hi')).ok).toBe(true)
+    await vi.waitFor(() => {
+      expect(svc.getMessages().map(m => m.text)).toEqual(['hi', 'Default native reply'])
+    })
+  })
+
   it('routes native prompts, persists across restart, and clears native history on switch to acp', async () => {
     const dir = makeTempDir()
     const historyFile = join(dir, 'native-history.json')

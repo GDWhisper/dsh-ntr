@@ -425,7 +425,7 @@ describe('dual-channel cache-friendly memory injection & ACP bubble persistence'
       port,
       bindingStore,
       acpHistoryStore,
-      getSettings: () => ({ sidebarPanelEnabled: true, floatingOrbEnabled: false }),
+      getSettings: () => ({ sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp' }),
       getMemoryContext: tag => ({
         text: mem.text.replaceAll('assistant-memory', tag),
         hash: mem.hash,
@@ -458,7 +458,7 @@ describe('dual-channel cache-friendly memory injection & ACP bubble persistence'
       port,
       bindingStore,
       acpHistoryStore,
-      getSettings: () => ({ sidebarPanelEnabled: true, floatingOrbEnabled: false }),
+      getSettings: () => ({ sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp' }),
       workspaceDir: () => dir,
     })
     expect(restarted.getMessages().map(m => m.text)).toContain('hi 1')
@@ -718,7 +718,7 @@ describe('P1 review regression fixes', () => {
       },
       bindingStore: new AssistantBindingStore(join(dir, 'bindings.json')),
       acpHistoryStore: failingHistory,
-      getSettings: () => ({ sidebarPanelEnabled: true, floatingOrbEnabled: false }),
+      getSettings: () => ({ sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp' }),
       workspaceDir: () => dir,
     })
     const resetRes = await svc.reset()

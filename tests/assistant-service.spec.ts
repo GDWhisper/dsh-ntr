@@ -59,7 +59,7 @@ describe('AssistantService', () => {
     dir = mkdtempSync(join(tmpdir(), 'dsh-ntr-assistant-svc-'))
     store = new AssistantBindingStore(join(dir, 'assistant-bindings.json'))
     wsDir = join(dir, 'workspaces', 'assistant')
-    settings = { ...DEFAULT_ASSISTANT_SETTINGS }
+    settings = { ...DEFAULT_ASSISTANT_SETTINGS, channel: 'acp' }
   })
 
   afterEach(() => {

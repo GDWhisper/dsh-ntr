@@ -30,9 +30,11 @@ import {
   ASSISTANT_PANEL_ID,
   assistantDisplayName,
   assistantLogoStyle,
+  resolveAssistantChannel,
   type AssistantBadgeSummary,
   type AssistantBindingView,
 } from '../protocol/assistant.ts'
+import { assistantErrorText } from './assistant-error-text.ts'
 
 export { ASSISTANT_PANEL_ID }
 
@@ -228,10 +230,18 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
     if (resetConfirmOpen && messages.length === 0) setResetConfirmOpen(false)
   }, [resetConfirmOpen, messages.length])
   const unavailable = binding?.state === 'unconfigured' || binding?.state === 'error'
+  const channel = binding?.channel ?? resolveAssistantChannel(snapshot?.settings)
   const bannerMessage = binding?.state === 'unconfigured'
-    ? acp.label('尚未配置可用的 ACP 智能体，但仍可查看后台任务与待处理确认', 'No ACP agent is configured yet; background tasks and confirmations remain visible')
+    ? acp.label(
+        channel === 'acp' ? '尚未配置可用的 ACP 智能体' : '尚未选择助理使用的原生模型',
+        channel === 'acp' ? 'No ACP agent is configured yet' : 'No native model is selected for the assistant',
+      )
     : binding?.state === 'error'
-      ? (binding.message ?? acp.label('助理会话暂不可用，请检查设置', 'Assistant session is unavailable; check settings'))
+      ? (assistantErrorText(acp.label, {
+          ...(binding.code === undefined ? {} : { code: binding.code }),
+          channel,
+          ...(binding.message === undefined ? {} : { message: binding.message }),
+        }) ?? acp.label('助理会话暂不可用，请检查设置', 'Assistant session is unavailable; check settings'))
       : ui.assistantError
 
   const activity = summarizeAssistantActivity(ui, snapshot)
@@ -263,8 +273,11 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
   const displayName = assistantDisplayName(snapshot?.settings, acp.label)
   const logoStyle = assistantLogoStyle(snapshot?.settings)
   const pageHidden = usePageHidden()
+  const bindingAgentTitle = binding?.agentId === undefined
+    ? undefined
+    : (ui.agents.find(agent => agent.id === binding.agentId)?.title ?? binding.agentId)
   const bindingMetaParts = [
-    binding?.channel === 'native' ? (binding.provider ?? acp.label('原生', 'Native')) : binding?.agentId,
+    binding?.channel === 'native' ? (binding.provider ?? acp.label('原生', 'Native')) : bindingAgentTitle,
     binding?.model,
   ].filter((part): part is string => part !== undefined && part !== '')
   const bindingMeta = bindingMetaParts.length > 0 ? bindingMetaParts.join(' · ') : undefined

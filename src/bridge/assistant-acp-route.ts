@@ -4,6 +4,7 @@
  */
 import {
   normalizeAssistantSettings,
+  type AssistantBindingErrorCode,
   type AssistantBindingView,
   type AssistantSettings,
 } from '../protocol/assistant.ts'
@@ -98,16 +99,25 @@ export function resolveAssistantRoute(
 export function buildAcpBindingView(input: {
   binding: StoredAssistantBinding | undefined
   route: ReturnType<typeof resolveAssistantRoute>
-  scopedError: string | undefined
+  scopedError: { message: string; code?: AssistantBindingErrorCode } | undefined
   live: boolean
   preparing: boolean
 }): AssistantBindingView {
   const { binding, route, scopedError, live, preparing } = input
   if (!route.ok) {
-    if (scopedError !== undefined) return { state: 'error', message: scopedError }
-    if (route.error === 'unconfigured') return { state: 'unconfigured', message: route.message }
+    if (scopedError !== undefined) {
+      return {
+        state: 'error',
+        message: scopedError.message,
+        ...(scopedError.code === undefined ? {} : { code: scopedError.code }),
+      }
+    }
+    if (route.error === 'unconfigured') {
+      return { state: 'unconfigured', message: route.message, code: 'unconfigured' }
+    }
     return {
       state: 'error',
+      code: route.error,
       ...(binding === undefined
         ? {}
         : {
@@ -123,12 +133,13 @@ export function buildAcpBindingView(input: {
   if (scopedError !== undefined) {
     return {
       state: 'error',
+      ...(scopedError.code === undefined ? {} : { code: scopedError.code }),
       agentId: route.route.agentId,
       ...(route.route.model === null ? {} : { model: route.route.model }),
       effort: route.route.effort,
       cwd: route.route.cwd,
       ...(binding === undefined ? {} : { updatedAt: binding.updatedAt }),
-      message: scopedError,
+      message: scopedError.message,
     }
   }
   if (binding !== undefined && binding.fingerprint === route.route.fingerprint) {

@@ -25,6 +25,7 @@ import {
 } from './assistant-inbox.tsx'
 import { AssistantLogo, usePageHidden } from './assistant-logo.tsx'
 import { AssistantMessageItem } from './assistant-message.tsx'
+import { AssistantSetupCard } from './assistant-setup-card.tsx'
 import {
   AssistantIcon,
   AssistantTooltip,
@@ -211,6 +212,7 @@ export function AssistantChat({
 
   const streaming = messages.some(msg => msg.status === 'streaming')
   const busy = ui.assistantBusy === true || streaming
+  const unconfigured = snapshot?.binding?.state === 'unconfigured'
   const contextStatus = snapshot?.contextStatus
   const isNativeChannel = contextStatus?.channel === 'native'
   const showColdWakeBar =
@@ -224,7 +226,7 @@ export function AssistantChat({
   const lastMsgToolsKey = (lastMsg?.toolCalls ?? []).map(tc => `${tc.id}:${tc.status}`).join(',')
   const lastMsgActivityKey = `${lastMsg?.id ?? ''}:${lastMsg?.status ?? ''}:${lastMsg?.activity ?? ''}:${lastMsg?.activityLabel ?? ''}:${lastMsg?.errorMessage ?? ''}`
   const attentionCount = summarizeAssistantActivity(ui, snapshot).attentionCount
-  const canSend = !busy && !compacting && !readingFiles && (draft.trim() !== '' || attachments.length > 0)
+  const canSend = !busy && !compacting && !readingFiles && !unconfigured && (draft.trim() !== '' || attachments.length > 0)
   const actionDisabled = busy || compacting || readingFiles
   const scrollDepsKey = `${String(messages.length)}:${String(lastMsgTextLen)}:${String(lastMsgReasoningLen)}:${lastMsgToolsKey}:${lastMsgActivityKey}:${String(tasks.length)}:${String(attentionCount)}`
   const { scrollRef, bottomRef, onScroll, showJumpToBottom, scrollToBottom } = useStickyScroll(scrollDepsKey)
@@ -358,6 +360,7 @@ export function AssistantChat({
     coldWakeAction?: AssistantColdWakeAction,
   ): Promise<boolean> => {
     const trimmed = text.trim()
+    if (unconfigured) return false
     if ((trimmed === '' && draftItems.length === 0) || busy || compacting || readingFiles) return false
     if (trimmed.toLowerCase() === '/compact' && draftItems.length === 0 && isNativeChannel) {
       if (clearIfMatches) setDraft('')
@@ -536,6 +539,9 @@ export function AssistantChat({
       >
         <div className="ntr-asst-chat-col">
           {showEmptyHero ? (
+            unconfigured ? (
+              <AssistantSetupCard acp={acp} ui={ui} snapshot={snapshot} compact={compact} />
+            ) : (
             <div className={`ntr-asst-hero${compact ? ' is-compact' : ''}`}>
               <div className={`ntr-asst-avatar${compact ? '' : ' is-hero'}`} aria-hidden="true">
                 <AssistantLogo style={logoStyle} />
@@ -565,6 +571,7 @@ export function AssistantChat({
                 </div>
               )}
             </div>
+            )
           ) : (
             <div className="ntr-asst-messages">
               {messages.map((msg, idx) => {
@@ -919,7 +926,7 @@ export function AssistantChat({
                         setDraft('/compact')
                         return
                       }
-                      if (!busy) void sendText(draft, true, attachments)
+                      if (!busy && !unconfigured) void sendText(draft, true, attachments)
                     }
                   }}
                 />

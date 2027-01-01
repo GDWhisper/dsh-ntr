@@ -62,6 +62,7 @@ import { DOUBAO_CAPABILITY_COPY, isDoubaoCommand } from './protocol.ts'
 import type { SessionView } from './protocol.ts'
 import {
   ASSISTANT_GENERAL_WORKSPACE_TITLE,
+  resolveAssistantChannel,
   type AssistantSnapshot,
   type AssistantWorkspaceOption,
 } from './protocol/assistant.ts'
@@ -311,7 +312,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       else scheduleStreamBroadcast()
     },
   })
-  if (stateStore.getSettings().channel === 'native') {
+  if (resolveAssistantChannel(stateStore.getSettings()) === 'native') {
     nativePort.refreshContextWindow()
   }
 
@@ -816,13 +817,13 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     },
     prompt: (text, attachments, coldWakeAction) => assistant.sendPrompt(text, attachments, coldWakeAction),
     compact: async () => {
-      if (stateStore.getSettings().channel !== 'native') {
+      if (resolveAssistantChannel(stateStore.getSettings()) !== 'native') {
         return { ok: false, error: 'unsupported_channel', message: 'Local compaction applies only to the native channel; send /compact to the ACP agent instead.' }
       }
       return nativePort.compactNow()
     },
     applyShadowSummary: () => {
-      if (stateStore.getSettings().channel !== 'native') {
+      if (resolveAssistantChannel(stateStore.getSettings()) !== 'native') {
         return { ok: false, error: 'unsupported_channel', message: 'Shadow summaries apply only to the native channel.' }
       }
       return nativePort.applyShadowSummary()

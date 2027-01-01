@@ -170,6 +170,7 @@ describe('AssistantOverlay', () => {
     window.localStorage.setItem('dsh-ntr:assistant-orb-pos', JSON.stringify({ left: 180, top: 600 }))
     try {
       const { acp } = makeOverlayStore(true, {
+        settings: { sidebarPanelEnabled: true, floatingOrbEnabled: true, channel: 'acp' },
         binding: { state: 'unconfigured' },
         badge: { attention: 0, failedUnread: 0, finishedUnread: 0, running: 0, tone: 'none', count: 0 },
         tasks: [],
@@ -187,7 +188,7 @@ describe('AssistantOverlay', () => {
       expect(left + width).toBeLessThanOrEqual(378)
 
       // Surfaces unconfigured status banner inside quick chat popover.
-      expect(screen.getByText('尚未配置可用的 ACP 智能体，仍可查看后台任务与确认请求')).toBeTruthy()
+      expect(screen.getByText('尚未配置可用的 ACP 智能体')).toBeTruthy()
       // Idle state still keeps the activity drawer button reachable.
       fireEvent.click(screen.getByRole('button', { name: '动态' }))
       expect(screen.getByRole('button', { name: /助理任务/ })).toBeTruthy()

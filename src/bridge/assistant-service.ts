@@ -24,8 +24,10 @@ import {
   ASSISTANT_ERROR_CODE_MAX_CHARS,
   ASSISTANT_ERROR_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGES_MAX,
+  resolveAssistantChannel,
   type AssistantActivityKind,
   type AssistantAttachmentInput,
+  type AssistantBindingErrorCode,
   type AssistantBindingView,
   type AssistantChatMessage,
   type AssistantSettings,
@@ -115,7 +117,7 @@ export interface AssistantServiceDeps {
   port: AssistantAcpPort
   bindingStore: AssistantBindingStore
   getSettings: () => AssistantSettings
-  /** Optional native DSH model channel controller (`channel === 'native'`). */
+  /** Optional native DSH model channel controller (the default channel unless settings explicitly pick `'acp'`). */
   native?: AssistantNativePort
   /** Optional UI bubble history store for the ACP channel. */
   acpHistoryStore?: AssistantAcpHistoryStore
@@ -138,6 +140,7 @@ export interface AssistantServiceDeps {
 interface ScopedError {
   fingerprint: string | undefined
   message: string
+  code?: AssistantBindingErrorCode
 }
 
 function errorMessage(err: unknown): string {
@@ -187,7 +190,7 @@ export class AssistantService {
   constructor(private readonly deps: AssistantServiceDeps) {
     this.now = deps.now ?? (() => Date.now())
     this.workspaceDir = deps.workspaceDir ?? (() => assistantWorkspaceDir())
-    this.lastChannel = deps.getSettings().channel === 'native' ? 'native' : 'acp'
+    this.lastChannel = resolveAssistantChannel(deps.getSettings())
     const existing = this.deps.bindingStore.get()
     if (existing !== undefined) {
       this.hiddenIds.add(existing.sessionId)
@@ -220,7 +223,7 @@ export class AssistantService {
   }
 
   private isNativeChannel(): boolean {
-    return this.deps.getSettings().channel === 'native'
+    return resolveAssistantChannel(this.deps.getSettings()) === 'native'
   }
 
   /** Whether `sessionId` belongs to the assistant's hidden ACP session (or an unclosed orphan). */
@@ -326,19 +329,15 @@ export class AssistantService {
     if (this.isNativeChannel()) {
       return this.deps.native !== undefined
         ? this.deps.native.getBindingView()
-        : { state: 'unconfigured', channel: 'native', message: 'Native DSH model channel is not available on this host' }
+        : { state: 'unconfigured', channel: 'native', code: 'unconfigured', message: 'Native DSH model channel is not available on this host' }
     }
     const binding = this.deps.bindingStore.get()
     const route = this.resolveRoute()
     const activeFp = route.ok ? route.route.fingerprint : undefined
-    const scopedError =
-      this.lastError !== undefined && this.lastError.fingerprint === activeFp
-        ? this.lastError.message
-        : undefined
     return buildAcpBindingView({
       binding,
       route,
-      scopedError,
+      scopedError: this.lastError?.fingerprint === activeFp ? this.lastError : undefined,
       live: binding !== undefined && this.liveSessionId === binding.sessionId,
       preparing: this.preparing,
     })
@@ -481,7 +480,7 @@ export class AssistantService {
 
     const resolved = this.resolveRoute()
     if (!resolved.ok) {
-      this.lastError = resolved.error === 'unconfigured' ? undefined : { fingerprint: undefined, message: resolved.message }
+      this.lastError = resolved.error === 'unconfigured' ? undefined : { fingerprint: undefined, message: resolved.message, code: resolved.error }
       this.emitBindingChange(this.getBindingView())
       return resolved
     }
@@ -572,7 +571,7 @@ export class AssistantService {
       }
       if (!ensured.ok) {
         finishPreparing()
-        this.lastError = { fingerprint: activeFp, message: ensured.message }
+        this.lastError = { fingerprint: activeFp, message: ensured.message, code: ensured.error }
         this.rollbackProvisional(userMsgId, assistantMsgId)
         this.emitBindingChange(this.getBindingView())
         return ensured
@@ -587,7 +586,7 @@ export class AssistantService {
       }
       if (!applied.ok) {
         finishPreparing()
-        this.lastError = { fingerprint: activeFp, message: applied.message }
+        this.lastError = { fingerprint: activeFp, message: applied.message, code: applied.error }
         this.rollbackProvisional(userMsgId, assistantMsgId)
         this.emitBindingChange(this.getBindingView())
         return applied

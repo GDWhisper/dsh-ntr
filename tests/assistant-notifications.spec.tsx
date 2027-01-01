@@ -48,7 +48,8 @@ describe('Personal assistant notifications', () => {
         ],
       },
       {
-      binding: { state: 'unconfigured' },
+      settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp' },
+      binding: { state: 'ready', agentId: 'a1' },
       assistantPermissions: [
         {
           requestId: 'req-self',
@@ -96,7 +97,7 @@ describe('Personal assistant notifications', () => {
 
     render(<AssistantPanel acp={acp} onOpenSession={onOpenSession} />)
 
-    expect(screen.getByText('尚未配置可用的 ACP 智能体，但仍可查看后台任务与待处理确认')).toBeTruthy()
+    expect(screen.queryByText('尚未配置可用的 ACP 智能体')).toBeNull()
     expect(screen.queryByText('派发新任务')).toBeNull()
     expect(screen.queryByRole('dialog', { name: '动态' })).toBeNull()
 

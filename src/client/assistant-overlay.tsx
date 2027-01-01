@@ -24,7 +24,13 @@ import { isAssistantPanelActive, subscribeAssistantPanelActive } from './assista
 import { AssistantIcon, AssistantTooltip } from './assistant-primitives.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import type { AcpStore } from './store.ts'
-import { assistantDisplayName, assistantLogoStyle, type AssistantBadgeSummary } from '../protocol/assistant.ts'
+import {
+  assistantDisplayName,
+  assistantLogoStyle,
+  resolveAssistantChannel,
+  type AssistantBadgeSummary,
+} from '../protocol/assistant.ts'
+import { assistantErrorText } from './assistant-error-text.ts'
 
 const ORB_SIZE = 48
 const EDGE_MARGIN = 12
@@ -202,10 +208,18 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
       : acp.label('动态', 'Activity')
 
   const unavailable = binding?.state === 'unconfigured' || binding?.state === 'error'
+  const channel = binding?.channel ?? resolveAssistantChannel(snapshot?.settings)
   const bannerMessage = binding?.state === 'unconfigured'
-    ? acp.label('尚未配置可用的 ACP 智能体，仍可查看后台任务与确认请求', 'No ACP agent configured; tasks and confirmations remain visible')
+    ? acp.label(
+        channel === 'acp' ? '尚未配置可用的 ACP 智能体' : '尚未选择助理使用的原生模型',
+        channel === 'acp' ? 'No ACP agent is configured yet' : 'No native model is selected for the assistant',
+      )
     : binding?.state === 'error'
-      ? (binding.message ?? acp.label('助理会话暂不可用，请检查设置', 'Assistant session unavailable; check settings'))
+      ? (assistantErrorText(acp.label, {
+          ...(binding.code === undefined ? {} : { code: binding.code }),
+          channel,
+          ...(binding.message === undefined ? {} : { message: binding.message }),
+        }) ?? acp.label('助理会话暂不可用，请检查设置', 'Assistant session unavailable; check settings'))
       : ui.assistantError
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {

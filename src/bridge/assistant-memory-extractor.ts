@@ -7,7 +7,7 @@
  * `expectedHash` for every workspace in scope, and retains pending turns on
  * transient failures so updates are retried rather than silently dropped.
  */
-import type { AssistantChatMessage, AssistantSettings } from '../protocol/assistant.ts'
+import { resolveAssistantChannel, type AssistantChatMessage, type AssistantSettings } from '../protocol/assistant.ts'
 import {
   ASSISTANT_MEMORY_EXTRACT_MAX_INPUT_CHARS,
   resolveAssistantMemorySettings,
@@ -162,7 +162,7 @@ export class AssistantMemoryExtractor {
 
   constructor(private readonly deps: MemoryExtractorDeps) {
     this.warn = deps.onWarning ?? (message => { console.warn(message) })
-    this.lastChannel = deps.getSettings().channel === 'native' ? 'native' : 'acp'
+    this.lastChannel = resolveAssistantChannel(deps.getSettings())
     this.turnSeq = deps.memoryStore.loadMeta().lastExtractedTurnSeq ?? 0
   }
 
@@ -173,7 +173,7 @@ export class AssistantMemoryExtractor {
   }
 
   private syncChannel(): void {
-    const nextChannel: 'acp' | 'native' = this.deps.getSettings().channel === 'native' ? 'native' : 'acp'
+    const nextChannel: 'acp' | 'native' = resolveAssistantChannel(this.deps.getSettings())
     if (nextChannel !== this.lastChannel) {
       this.lastChannel = nextChannel
       this.noteConversationReset()
@@ -250,7 +250,7 @@ export class AssistantMemoryExtractor {
       }
     }
     // extractMode === 'follow' (do not reuse unrelated native/acp extraction overrides)
-    if (settings.channel === 'native') {
+    if (resolveAssistantChannel(settings) === 'native') {
       if (settings.nativeModel === undefined) return undefined
       return {
         kind: 'native',

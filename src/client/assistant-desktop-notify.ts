@@ -91,7 +91,7 @@ export function requestAssistantNotificationPermission(): Promise<AssistantNotif
 
 let autoPermissionRequested = false
 
-/** Request permission once per page when a prompt is sent with notifications enabled. */
+/** Request permission once per page when a prompt is sent with notifications enabled and a reply already completed. */
 export function maybeRequestAssistantNotificationPermission(
   settings: AssistantSettings | undefined,
 ): void {

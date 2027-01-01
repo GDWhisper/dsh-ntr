@@ -228,7 +228,7 @@ describe('assistant guards', () => {
   it('refuses a Doubao agent as the assistant dedicated agent and falls back cleanly', async () => {
     const dir = makeTempDir()
     const bindingStore = new AssistantBindingStore(join(dir, 'assistant-bindings.json'))
-    const settings = { ...DEFAULT_ASSISTANT_SETTINGS, overrideAgentId: 'doubao' }
+    const settings = { ...DEFAULT_ASSISTANT_SETTINGS, channel: 'acp' as const, overrideAgentId: 'doubao' }
     const port = {
       defOf: (id: string) => (id === 'doubao' ? { id, command: 'doubao' } : id === 'a1' ? { id, command: 'a1-cli' } : undefined),
       resolvedDefaultAgent: () => 'doubao',

@@ -150,7 +150,7 @@ describe('Assistant dedicated agent dropdown marks Doubao unselectable', () => {
         { id: 'a1', title: 'Agent One', command: 'a1', args: [], allowedCwdRoots: [], state: 'ready', liveSessions: [] },
         { id: 'doubao', title: 'Doubao CLI', command: 'doubao', args: ['acp', 'serve'], allowedCwdRoots: [], state: 'ready', liveSessions: [] },
       ],
-    })
+    }, { settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp' } })
     render(createElement(AssistantSettingsTab, { acp, ui }))
     const select = screen.getByLabelText('专用智能体') as HTMLSelectElement
     const options = [...select.options]
@@ -168,7 +168,7 @@ describe('Assistant dedicated agent dropdown marks Doubao unselectable', () => {
           { id: 'doubao', title: 'Doubao CLI', command: 'doubao', args: ['acp', 'serve'], allowedCwdRoots: [], state: 'ready', liveSessions: [] },
         ],
       },
-      { settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, overrideAgentId: 'doubao' } },
+      { settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp', overrideAgentId: 'doubao' } },
     )
     render(createElement(AssistantSettingsTab, { acp, ui }))
     expect(screen.getByText(DOUBAO_CAPABILITY_COPY.assistantOverride.zh)).toBeTruthy()

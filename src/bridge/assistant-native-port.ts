@@ -13,6 +13,7 @@ import {
   ASSISTANT_ERROR_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGE_MAX_CHARS,
   ASSISTANT_MESSAGES_MAX,
+  resolveAssistantChannel,
   type AssistantAttachmentInput,
   type AssistantBindingView,
   type AssistantChatMessage,
@@ -166,7 +167,7 @@ export class AssistantNativePort {
     this.ensureLoaded()
     const settings = this.deps.getSettings()
     this.syncModelKey(settings)
-    if (settings.channel !== 'native') return
+    if (resolveAssistantChannel(settings) !== 'native') return
     const model = settings.nativeModel
     if (model === undefined) return
     const key = modelKeyOf(settings)
@@ -193,7 +194,7 @@ export class AssistantNativePort {
           this.disposed
           || this.contextWindowProbeController !== controller
           || controller.signal.aborted
-          || latest.channel !== 'native'
+          || resolveAssistantChannel(latest) !== 'native'
           || modelKeyOf(latest) !== key
         ) {
           return
@@ -316,6 +317,7 @@ export class AssistantNativePort {
       return {
         state: 'unconfigured',
         channel: 'native',
+        code: 'unconfigured',
         message: 'No DSH native model is configured for the assistant',
       }
     }

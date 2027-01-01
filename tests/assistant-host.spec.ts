@@ -180,6 +180,7 @@ describe('assistant host integration', () => {
       isHiddenByOthers: id => id === 'advisor-hidden',
       coalesceMs: 50,
     })
+    host.rpcSurface.updateSettings({ channel: 'acp' })
 
     // Start hidden assistant session & verify its ask stays in assistantPermissions only.
     const started = await host.rpcSurface.prompt('hello')
@@ -461,6 +462,7 @@ describe('assistant host integration', () => {
       patchChatChoice: vi.fn(),
     } as unknown as BridgeManager
     const host = createAssistantHost({ ctx, hub, manager, isHiddenByOthers: () => false, coalesceMs: 10 })
+    host.rpcSurface.updateSettings({ channel: 'acp' })
     try {
       // Keep the assistant busy so settled-task notices stay queued.
       expect((await host.rpcSurface.prompt('working')).ok).toBe(true)
@@ -583,6 +585,7 @@ describe('assistant host integration', () => {
       isHiddenByOthers: () => false,
       coalesceMs: 10,
     })
+    host.rpcSurface.updateSettings({ channel: 'acp' })
 
     try {
       expect((await host.rpcSurface.prompt('hi')).ok).toBe(true)
@@ -743,6 +746,7 @@ describe('assistant host integration', () => {
     } as unknown as BridgeManager
 
     const host = createAssistantHost({ ctx, hub, manager, isHiddenByOthers: () => false, coalesceMs: 500 })
+    host.rpcSurface.updateSettings({ channel: 'acp' })
     try {
       // First turn creates binding; release parks it back to released.
       expect(await host.rpcSurface.prompt('seed')).toMatchObject({ ok: true })

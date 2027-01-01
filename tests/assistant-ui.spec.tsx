@@ -200,6 +200,7 @@ describe('Personal assistant UI', () => {
         settings: {
           sidebarPanelEnabled: true,
           floatingOrbEnabled: false,
+          channel: 'acp',
           overrideAgentId: 'a1',
           overrideModel: 'foo',
           defaultDispatchWorkspaceId: 'gone-ws',
@@ -215,7 +216,7 @@ describe('Personal assistant UI', () => {
       ...ui,
       assistant: {
         ...ui.assistant!,
-        settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, overrideAgentId: 'a2' },
+        settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp', overrideAgentId: 'a2' },
       },
     }
     rerender(<AssistantSettingsTab acp={acp} ui={nextUi} />)

@@ -12,6 +12,7 @@ import type {
 import type { AssistantColdWakeAction } from '../../protocol/assistant-context.ts'
 import type {
   AssistantAttachmentInput,
+  AssistantBindingErrorCode,
   AssistantBindingView,
   AssistantChatMessage,
   AssistantDispatchRequest,
@@ -20,6 +21,7 @@ import type {
   AssistantSnapshot,
   AssistantTaskView,
 } from '../../protocol/assistant.ts'
+import { resolveAssistantChannel } from '../../protocol/assistant.ts'
 import type { UiState } from './state.ts'
 import {
   AssistantCompletionTracker,
@@ -28,6 +30,7 @@ import {
   showAssistantCompletionNotification,
 } from '../assistant-desktop-notify.ts'
 import { shouldShowAssistantNotification } from '../../protocol/assistant-notify.ts'
+import { assistantErrorText } from '../assistant-error-text.ts'
 
 const EVENT_REFRESH_COALESCE_MS = 100
 
@@ -49,6 +52,7 @@ export class AssistantSlice {
   private disposed = false
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
   private readonly completionTracker = new AssistantCompletionTracker()
+  private sawCompletedReply = false
 
   constructor(private readonly host: AssistantClientHost) {}
 
@@ -104,6 +108,7 @@ export class AssistantSlice {
   private observeAssistantMessages(messages: readonly AssistantChatMessage[] | undefined): void {
     const completed = this.completionTracker.observe(messages)
     if (completed.length === 0) return
+    this.sawCompletedReply = true
     const assistant = this.host.state().assistant
     if (assistant === undefined) return
     const environment = readAssistantNotificationEnvironment()
@@ -115,6 +120,19 @@ export class AssistantSlice {
         ...(this.host.label === undefined ? {} : { label: this.host.label }),
       })
     }
+  }
+
+  /** Localize known host failure codes; keep raw detail for everything else. */
+  private localizedError(error: unknown): string {
+    const code = (error as { code?: unknown } | null)?.code
+    const raw = error instanceof Error ? error.message : String(error)
+    const label = this.host.label ?? ((zh: string, _en: string): string => zh)
+    const channel = resolveAssistantChannel(this.host.state().assistant?.settings)
+    return assistantErrorText(label, {
+      ...(typeof code === 'string' ? { code: code as AssistantBindingErrorCode } : {}),
+      channel,
+      message: raw,
+    }) ?? raw
   }
 
   async refresh(): Promise<void> {
@@ -154,7 +172,7 @@ export class AssistantSlice {
         return
       }
       this.host.mutate({
-        assistantError: message,
+        assistantError: this.localizedError(error),
       })
     }
   }
@@ -177,7 +195,7 @@ export class AssistantSlice {
     } catch (error) {
       if (!this.disposed && seq === this.writeSeq) {
         this.host.mutate({
-          assistantError: error instanceof Error ? error.message : String(error),
+          assistantError: this.localizedError(error),
         })
         this.host.flashError(error)
       }
@@ -190,7 +208,11 @@ export class AssistantSlice {
     attachments?: readonly AssistantAttachmentInput[],
     coldWakeAction?: AssistantColdWakeAction,
   ): Promise<{ ok: true } | { ok: false; message: string }> {
-    maybeRequestAssistantNotificationPermission(this.host.state().assistant?.settings)
+    // Ask for notification permission only after the assistant has actually
+    // completed a reply and the user sends again (a real user gesture).
+    if (this.sawCompletedReply) {
+      maybeRequestAssistantNotificationPermission(this.host.state().assistant?.settings)
+    }
     this.promptInFlight++
     const prev = this.host.state().assistant
     let localIds: { userId: string; assistantId: string; prevBinding: AssistantBindingView; flippedBinding: boolean } | undefined
@@ -249,7 +271,7 @@ export class AssistantSlice {
       if (!this.disposed) void this.refresh()
       return { ok: true }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = this.localizedError(error)
       if (!this.disposed) {
         const current = this.host.state().assistant
         if (localIds !== undefined && current !== undefined) {
@@ -289,7 +311,7 @@ export class AssistantSlice {
     } catch (error) {
       if (!this.disposed) {
         this.host.mutate({
-          assistantError: error instanceof Error ? error.message : String(error),
+          assistantError: this.localizedError(error),
         })
       }
     }
@@ -306,7 +328,7 @@ export class AssistantSlice {
     } catch (error) {
       if (!this.disposed) {
         this.host.mutate({
-          assistantError: error instanceof Error ? error.message : String(error),
+          assistantError: this.localizedError(error),
         })
       }
       return false

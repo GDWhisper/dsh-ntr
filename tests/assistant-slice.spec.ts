@@ -65,6 +65,61 @@ describe('AssistantSlice', () => {
     expect(call).toHaveBeenCalledWith('assistant/snapshot')
   })
 
+  it('defers the notification permission prompt until a reply has completed', async () => {
+    const requestPermission = vi.fn(async () => 'granted' as NotificationPermission)
+    class FakeNotification {
+      static permission: NotificationPermission = 'default'
+      static requestPermission = requestPermission
+    }
+    vi.stubGlobal('Notification', FakeNotification)
+    try {
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint === 'assistant/snapshot') return makeSnapshot()
+        if (endpoint === 'assistant/prompt') return { sessionId: 's', turnId: 't' }
+        return {}
+      })
+      const { slice } = makeHarness(call)
+      await slice.refresh()
+
+      await slice.sendPrompt('first')
+      expect(requestPermission).not.toHaveBeenCalled()
+
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [{ id: 'a-1', role: 'assistant', text: '', createdAt: 1, status: 'streaming' }],
+      })
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [{ id: 'a-1', role: 'assistant', text: 'done', createdAt: 1, status: 'done' }],
+      })
+
+      await slice.sendPrompt('second')
+      expect(requestPermission).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('localizes known prompt failure codes', async () => {
+    const call = vi.fn(async (endpoint: string) => {
+      if (endpoint === 'assistant/snapshot') {
+        return makeSnapshot({
+          settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp' },
+          binding: { state: 'unconfigured', channel: 'acp' },
+        })
+      }
+      if (endpoint === 'assistant/prompt') {
+        throw Object.assign(new Error('No ACP agent is configured for the assistant'), { code: 'unconfigured' })
+      }
+      return {}
+    })
+    const { slice } = makeHarness(call)
+    await slice.refresh()
+    expect(await slice.sendPrompt('hi')).toEqual({ ok: false, message: '尚未配置可用的 ACP 智能体' })
+  })
+
   it('marks older hosts unsupported and clears pending refresh timers on dispose', async () => {
     const err = Object.assign(new Error('unknown endpoint assistant/snapshot'), { code: 'unknown_endpoint' })
     const call = vi.fn(async () => { throw err })

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { AssistantSettingsTab } from '../src/client/assistant-settings-tab.tsx'
+import { acpSettingsDialogIsOpen, acpSettingsDialogPage, closeAcpSettingsDialog } from '../src/client/acp-ui.tsx'
 import { advisorAcpChoices } from '../src/client/advisor-summary-view.ts'
 import { choiceLabel, resolvedAxisDefaultLabel } from '../src/client/panel/subagent-defaults.tsx'
 import type { AcpStore, UiState } from '../src/client/store.ts'
@@ -9,6 +10,7 @@ import { makeFakeStore } from './assistant-ui-harness.ts'
 
 afterEach(() => {
   cleanup()
+  closeAcpSettingsDialog()
   vi.restoreAllMocks()
 })
 
@@ -69,6 +71,7 @@ describe('Assistant settings shared selector reuse', () => {
         settings: {
           sidebarPanelEnabled: true,
           floatingOrbEnabled: false,
+          channel: 'acp',
           overrideAgentId: 'cb',
           overrideModel: 'hy4flash-free',
         },
@@ -221,6 +224,7 @@ describe('Assistant settings shared selector reuse', () => {
         settings: {
           sidebarPanelEnabled: true,
           floatingOrbEnabled: false,
+          channel: 'acp',
           overrideAgentId: 'cb',
           overrideModel: 'live-model',
           overrideEffort: 'max',
@@ -285,6 +289,7 @@ describe('Assistant settings shared selector reuse', () => {
         settings: {
           sidebarPanelEnabled: true,
           floatingOrbEnabled: false,
+          channel: 'acp',
           overrideAgentId: 'cb',
           overrideModel: 'legacy-model',
         },
@@ -304,6 +309,57 @@ describe('Assistant settings shared selector reuse', () => {
     render(<AssistantSettingsTab acp={store} ui={ui} />)
     expect(screen.getByLabelText('模型覆盖')).toBeTruthy()
     expect(screen.getByText(/可清空或填写其他模型 ID/)).toBeTruthy()
+  })
+
+  it('defaults the channel to native and reminds users when switching to ACP', async () => {
+    const { acp, ui, mocks } = makeFakeStore({ agents: [] }, {
+      settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false },
+    })
+    render(<AssistantSettingsTab acp={acp} ui={ui} />)
+    const channelGroup = screen.getByRole('group', { name: '助理通道' })
+    expect(within(channelGroup).getByRole('button', { name: 'DSH 原生模型' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(channelGroup).getByRole('button', { name: 'ACP 智能体' }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByText(/原生模型通道的体验更完整/)).toBeNull()
+    await act(async () => { fireEvent.click(within(channelGroup).getByRole('button', { name: 'ACP 智能体' })) })
+    expect(mocks.assistant.updateSettings).toHaveBeenCalledWith({ channel: 'acp' })
+  })
+
+  it('shows the native-channel reminder and empty-roster hint when ACP is selected', () => {
+    const { acp, ui } = makeFakeStore({ agents: [] }, {
+      settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false, channel: 'acp' },
+    })
+    render(<AssistantSettingsTab acp={acp} ui={ui} />)
+    const channelGroup = screen.getByRole('group', { name: '助理通道' })
+    expect(within(channelGroup).getByRole('button', { name: 'ACP 智能体' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText(/原生模型通道的体验更完整/)).toBeTruthy()
+    expect(screen.getByText('还没有可用的 ACP 智能体')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '去添加智能体' }))
+    expect(acpSettingsDialogIsOpen()).toBe(true)
+    expect(acpSettingsDialogPage()).toBe('agents')
+    closeAcpSettingsDialog()
+  })
+
+  it('folds the advanced groups on first run and opens them once the assistant has run', () => {
+    const { acp, ui } = makeFakeStore({}, {
+      settings: { sidebarPanelEnabled: true, floatingOrbEnabled: false },
+      messages: [],
+    })
+    const { rerender } = render(<AssistantSettingsTab acp={acp} ui={ui} />)
+    const details = screen.getByText('高级设置：任务派发 · 上下文与成本控制 · 长期记忆').closest('details') as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    rerender(
+      <AssistantSettingsTab
+        acp={acp}
+        ui={{
+          ...ui,
+          assistant: {
+            ...ui.assistant!,
+            messages: [{ id: 'm-1', role: 'assistant', text: 'hi', createdAt: 1, status: 'done' }],
+          },
+        }}
+      />,
+    )
+    expect(details.open).toBe(true)
   })
 
   it('keeps qoder-agent-acp subagent default and choice labels consistent without system marker or duplicate trailing', () => {
