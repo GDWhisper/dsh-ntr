@@ -134,7 +134,7 @@ export class AcpStore {
     const flashError = (error: unknown): void => { this.flashError(error) }
     const label = (zh: string, en: string): string => this.label(zh, en)
     this.settingsService = new SettingsService({ call, mutate, state, flashError })
-    this.advisor = new AdvisorService({ call, mutate, state, flashError }); this.assistant = new AssistantSlice({ call, mutate, state, flashError })
+    this.advisor = new AdvisorService({ call, mutate, state, flashError }); this.assistant = new AssistantSlice({ call, mutate, state, flashError, label })
     this.pluginReload = new PluginReloadService({ call, mutate, state })
     this.updateService = new UpdateService({ call, mutate, state, label, resync: () => this.resync(), subscribe: listener => this.subscribe(listener), prepareReload: version => this.pluginReload.prepare(version), clearReloadIntent: () => this.pluginReload.clearPrepared(), requestReload: (version, verified) => this.pluginReload.request(version, verified) }); this.usageService = new UsageService({
       call,

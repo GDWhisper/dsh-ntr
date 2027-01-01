@@ -54,6 +54,13 @@ import {
   type AssistantDispatchSettings,
   type AssistantDispatchSettingsPatch,
 } from './assistant-dispatch.ts'
+import {
+  applyAssistantNotificationSettingsPatch,
+  normalizeAssistantNotificationSettings,
+  validateAssistantNotificationSettingsPatch,
+  type AssistantNotificationSettings,
+  type AssistantNotificationSettingsPatch,
+} from './assistant-notify.ts'
 import type { PendingElicitationView } from './elicitation.ts'
 import type { PermissionAskKind, PermissionOptionView, PermissionQuestionView } from './events.ts'
 import type { PermissionTimeoutMode, QuestionTimeoutMode } from './ui.ts'
@@ -138,6 +145,8 @@ export interface AssistantSettings {
   memory?: AssistantMemorySettings
   /** Optional context compaction, shadow summary, and cold-wake cost preferences. */
   context?: AssistantContextSettings
+  /** Optional desktop notification preferences (defaults apply when omitted). */
+  notifications?: AssistantNotificationSettings
 }
 
 export type AssistantSettingsPatch = {
@@ -157,6 +166,7 @@ export type AssistantSettingsPatch = {
   dispatch?: AssistantDispatchSettingsPatch | null
   memory?: AssistantMemorySettingsPatch | null
   context?: AssistantContextSettingsPatch | null
+  notifications?: AssistantNotificationSettingsPatch | null
 }
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
@@ -701,6 +711,10 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings {
   if (context !== undefined) {
     out.context = context
   }
+  const notifications = normalizeAssistantNotificationSettings(raw.notifications)
+  if (notifications !== undefined) {
+    out.notifications = notifications
+  }
   return out
 }
 
@@ -840,6 +854,15 @@ export function applyAssistantSettingsPatch(
       else next.context = mergedContext
     }
   }
+  if (patch.notifications !== undefined) {
+    if (patch.notifications === null) {
+      delete next.notifications
+    } else {
+      const mergedNotifications = applyAssistantNotificationSettingsPatch(next.notifications, patch.notifications)
+      if (mergedNotifications === undefined) delete next.notifications
+      else next.notifications = mergedNotifications
+    }
+  }
   return next
 }
 
@@ -962,6 +985,13 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     patch.context = parsed.patch
     return undefined
   }
+  const checkNotifications = (): string | undefined => {
+    if (raw.notifications === undefined) return undefined
+    const parsed = validateAssistantNotificationSettingsPatch(raw.notifications)
+    if (!parsed.ok) return parsed.message
+    patch.notifications = parsed.patch
+    return undefined
+  }
   const checkAskOnly = (): string | undefined => {
     const value = raw.dispatchFallbackAskOnly
     if (value === undefined) return undefined
@@ -988,6 +1018,7 @@ export function validateAssistantSettingsPatch(raw: unknown): { ok: true; patch:
     ?? checkDispatch()
     ?? checkMemory()
     ?? checkContext()
+    ?? checkNotifications()
   if (err !== undefined) return { ok: false, message: err }
   return { ok: true, patch }
 }

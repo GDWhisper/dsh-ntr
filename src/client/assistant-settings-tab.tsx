@@ -7,6 +7,7 @@ import { AssistantDispatchSettings } from './assistant-dispatch-settings.tsx'
 import { AssistantLogo } from './assistant-logo.tsx'
 import { AssistantMemorySettings } from './assistant-memory-settings.tsx'
 import { AssistantNativeFallbackFields, AssistantNativeModelFields } from './assistant-native-fields.tsx'
+import { AssistantNotifySettings } from './assistant-notify-settings.tsx'
 import { BetaBadge } from './beta-badge.tsx'
 import { ensureAssistantStyle } from './assistant-style.ts'
 import { advisorAcpChoices } from './advisor-summary-view.ts'
@@ -313,6 +314,13 @@ export function AssistantSettingsTab({ acp, ui }: AssistantSettingsTabProps) {
             </div>
           </div>
         </div>
+
+        <AssistantNotifySettings
+          acp={acp}
+          settings={settings}
+          saving={saving}
+          patch={patch}
+        />
 
         <div>
           <div className="ntr-asst-group-head">

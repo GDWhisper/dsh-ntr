@@ -21,6 +21,13 @@ import type {
   AssistantTaskView,
 } from '../../protocol/assistant.ts'
 import type { UiState } from './state.ts'
+import {
+  AssistantCompletionTracker,
+  maybeRequestAssistantNotificationPermission,
+  readAssistantNotificationEnvironment,
+  showAssistantCompletionNotification,
+} from '../assistant-desktop-notify.ts'
+import { shouldShowAssistantNotification } from '../../protocol/assistant-notify.ts'
 
 const EVENT_REFRESH_COALESCE_MS = 100
 
@@ -29,6 +36,8 @@ export interface AssistantClientHost {
   mutate(patch: Partial<UiState>): void
   state(): UiState
   flashError(error: unknown): void
+  /** Localize notification copy (optional for minimal test hosts). */
+  label?: (zh: string, en: string) => string
 }
 
 export class AssistantSlice {
@@ -39,6 +48,7 @@ export class AssistantSlice {
   private optimisticSeq = 0
   private disposed = false
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly completionTracker = new AssistantCompletionTracker()
 
   constructor(private readonly host: AssistantClientHost) {}
 
@@ -64,6 +74,7 @@ export class AssistantSlice {
           },
         })
       }
+      this.observeAssistantMessages(event.messages)
       return true
     }
     if (event.type !== 'assistant/changed') return false
@@ -89,6 +100,23 @@ export class AssistantSlice {
     }, EVENT_REFRESH_COALESCE_MS)
   }
 
+  /** Raise desktop notifications for replies that finished while this page was connected. */
+  private observeAssistantMessages(messages: readonly AssistantChatMessage[] | undefined): void {
+    const completed = this.completionTracker.observe(messages)
+    if (completed.length === 0) return
+    const assistant = this.host.state().assistant
+    if (assistant === undefined) return
+    const environment = readAssistantNotificationEnvironment()
+    for (const message of completed) {
+      if (!shouldShowAssistantNotification(assistant.settings, environment)) continue
+      showAssistantCompletionNotification({
+        message,
+        settings: assistant.settings,
+        ...(this.host.label === undefined ? {} : { label: this.host.label }),
+      })
+    }
+  }
+
   async refresh(): Promise<void> {
     if (this.disposed) return
     const seq = ++this.readSeq
@@ -112,6 +140,7 @@ export class AssistantSlice {
         }
       }
       this.host.mutate({ assistant: merged, assistantSupported: true, assistantError: undefined })
+      this.observeAssistantMessages(merged.messages)
     } catch (error) {
       if (this.disposed || seq !== this.readSeq) return
       const code = (error as { code?: unknown } | null)?.code
@@ -161,6 +190,7 @@ export class AssistantSlice {
     attachments?: readonly AssistantAttachmentInput[],
     coldWakeAction?: AssistantColdWakeAction,
   ): Promise<{ ok: true } | { ok: false; message: string }> {
+    maybeRequestAssistantNotificationPermission(this.host.state().assistant?.settings)
     this.promptInFlight++
     const prev = this.host.state().assistant
     let localIds: { userId: string; assistantId: string; prevBinding: AssistantBindingView; flippedBinding: boolean } | undefined

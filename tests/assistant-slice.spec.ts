@@ -237,4 +237,120 @@ describe('AssistantSlice', () => {
     expect(await slice.followUpTask('x', 'hi')).toEqual({ ok: false, message: 'not a task' })
     expect(flashError).not.toHaveBeenCalled()
   })
+
+  it('raises a desktop notification only when an observed streaming reply completes', async () => {
+    const created: Array<{ title: string; options?: { body?: string; tag?: string; renotify?: boolean } }> = []
+    class FakeNotification {
+      static permission = 'granted'
+      onclick: (() => void) | null = null
+      constructor(title: string, options?: { body?: string; tag?: string; renotify?: boolean }) {
+        created.push({ title, options })
+      }
+      close(): void {}
+    }
+    vi.stubGlobal('Notification', FakeNotification)
+    try {
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint === 'assistant/snapshot') {
+          return makeSnapshot({
+            settings: {
+              sidebarPanelEnabled: true,
+              floatingOrbEnabled: false,
+              notifications: { enabled: true, mode: 'always' },
+            },
+            messages: [{ id: 'old', role: 'assistant', text: 'old answer', createdAt: 1, status: 'done' }],
+          })
+        }
+        return {}
+      })
+      const { slice } = makeHarness(call)
+      await slice.refresh()
+      expect(created).toHaveLength(0)
+
+      // History already done and new done replies without an observed streaming frame stay quiet.
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [
+          { id: 'old', role: 'assistant', text: 'old answer', createdAt: 1, status: 'done' },
+          { id: 'unseen', role: 'assistant', text: 'late', createdAt: 2, status: 'done' },
+        ],
+      })
+      expect(created).toHaveLength(0)
+
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [{ id: 'a-1', role: 'assistant', text: '', createdAt: 3, status: 'streaming', activity: 'thinking' }],
+      })
+      expect(created).toHaveLength(0)
+
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [
+          { id: 'a-1', role: 'assistant', text: '**完成**了，结果在 `out.txt`', createdAt: 3, status: 'done' },
+          { id: 'n-1', role: 'assistant', kind: 'notice', text: '任务完成', createdAt: 4, status: 'done' },
+        ],
+      })
+      expect(created).toEqual([
+        { title: 'NTR 助理', options: { body: '完成了，结果在 out.txt', tag: 'dsh-ntr-assistant-reply', renotify: true } },
+      ])
+
+      // Replaying the same done list and notice transitions never re-notifies.
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [
+          { id: 'a-1', role: 'assistant', text: '**完成**了，结果在 `out.txt`', createdAt: 3, status: 'done' },
+          { id: 'n-1', role: 'assistant', kind: 'notice', text: '', createdAt: 4, status: 'streaming' },
+        ],
+      })
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [
+          { id: 'a-1', role: 'assistant', text: '**完成**了，结果在 `out.txt`', createdAt: 3, status: 'done' },
+          { id: 'n-1', role: 'assistant', kind: 'notice', text: '任务完成', createdAt: 4, status: 'done' },
+        ],
+      })
+      expect(created).toHaveLength(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the default blur timing quiet while the page is focused', async () => {
+    const created: unknown[] = []
+    class FakeNotification {
+      static permission = 'granted'
+      onclick: (() => void) | null = null
+      constructor() {
+        created.push(this)
+      }
+      close(): void {}
+    }
+    vi.stubGlobal('Notification', FakeNotification)
+    try {
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint === 'assistant/snapshot') return makeSnapshot()
+        return {}
+      })
+      const { slice } = makeHarness(call)
+      await slice.refresh()
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [{ id: 'a-2', role: 'assistant', text: '', createdAt: 5, status: 'streaming' }],
+      })
+      slice.foldEvent({
+        type: 'assistant/messages',
+        binding: { state: 'ready' },
+        messages: [{ id: 'a-2', role: 'assistant', text: 'done', createdAt: 5, status: 'done' }],
+      })
+      expect(created).toHaveLength(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

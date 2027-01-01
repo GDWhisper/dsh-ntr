@@ -23,6 +23,7 @@ import { AcpSettingsSection } from './panel.tsx'
 import { ASSISTANT_PANEL_ID, AssistantNavIcon, AssistantNavTrailing, AssistantPanel } from './assistant-panel.tsx'
 import { assistantDisplayName } from '../protocol/assistant.ts'
 import { AssistantOverlay } from './assistant-overlay.tsx'
+import { ASSISTANT_OPEN_PANEL_EVENT } from './assistant-desktop-notify.ts'
 import { AcpComposerMode } from './composer-mode.tsx'
 import { AcpContextMeter } from './context-meter.tsx'
 import { AcpComposerAgentTag, AcpSessionControls } from './session-controls.tsx'
@@ -503,6 +504,11 @@ export function apply(ctx: Context): void {
       }
       trySelect()
     }
+    const openPanelFromNotification = (): void => {
+      try { window.focus() } catch { /* focus may be blocked outside a user gesture */ }
+      expandAssistantPanel()
+    }
+    window.addEventListener(ASSISTANT_OPEN_PANEL_EVENT, openPanelFromNotification)
     const sync = (): void => {
       const snap = store.getSnapshot()
       const enabled = snap.assistantSupported !== false && (snap.assistant?.settings.sidebarPanelEnabled ?? true)
@@ -525,6 +531,7 @@ export function apply(ctx: Context): void {
       }, AssistantOverlay as unknown as SlotComponent<any>))
     } catch { /* host missing shell.overlay */ }
     return () => {
+      window.removeEventListener(ASSISTANT_OPEN_PANEL_EVENT, openPanelFromNotification)
       unsub()
       try { overlayDisposer?.() } catch { /* ignore */ }
       unmount()
