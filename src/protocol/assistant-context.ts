@@ -99,14 +99,35 @@ export interface AssistantContextStatusView {
   compactionThresholdTokens: number
   hasRollingSummary: boolean
   rollingSummaryTurns?: number
+  /** Rolling-summary text produced by automatic compaction (bounded for snapshot transport). */
+  rollingSummaryText?: string
+  /** Epoch ms when the rolling summary was last updated. */
+  rollingSummaryUpdatedAt?: number
   hasShadowSummary: boolean
   shadowSummaryTokens?: number
+  /** Prepared warm-cache shadow-summary text awaiting promotion (bounded for snapshot transport). */
+  shadowSummaryText?: string
   compacting: boolean
   lastTurnAt?: number
   /** True when estimated tokens >= threshold and idle gap >= cacheWindowMs. */
   coldWakePending: boolean
   coldWakeIdleMs?: number
   coldWakePolicy: AssistantColdWakePolicy
+}
+
+/** Max chars of auto-summary text carried on snapshot context status. */
+export const ASSISTANT_SUMMARY_VIEW_MAX_CHARS = 4_000
+
+/** Normalize and bound summary text for snapshot transport; truncation keeps a visible marker. */
+export function capAssistantSummaryView(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined
+  const trimmed = text.trim()
+  if (trimmed === '') return undefined
+  if (trimmed.length <= ASSISTANT_SUMMARY_VIEW_MAX_CHARS) return trimmed
+  let cut = trimmed.slice(0, ASSISTANT_SUMMARY_VIEW_MAX_CHARS - 1)
+  // Never leave a dangling high surrogate when the cut lands inside a pair.
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
+  return `${cut}…`
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

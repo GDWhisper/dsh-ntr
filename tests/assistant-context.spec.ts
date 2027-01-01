@@ -6,6 +6,8 @@ import {
   ASSISTANT_CONTEXT_DEFAULT_SOFT_CAP_TOKENS,
   ASSISTANT_CONTEXT_DEFAULT_WINDOW,
   ASSISTANT_CONTEXT_SOFT_CAP_PRESETS,
+  ASSISTANT_SUMMARY_VIEW_MAX_CHARS,
+  capAssistantSummaryView,
   computeAssistantContextBudget,
   estimateAssistantTokens,
 } from '../src/protocol/assistant-context.ts'
@@ -102,6 +104,24 @@ describe('assistant context budget & protocol validation', () => {
 
     const bad = validateAssistantSettingsPatch({ context: { coldWakePolicy: 'invalid' } })
     expect(bad.ok).toBe(false)
+  })
+
+  it('bounds auto-summary text carried on snapshot context status', () => {
+    expect(capAssistantSummaryView(undefined)).toBeUndefined()
+    expect(capAssistantSummaryView('   ')).toBeUndefined()
+    expect(capAssistantSummaryView('  summary text  ')).toBe('summary text')
+    const exact = 'y'.repeat(ASSISTANT_SUMMARY_VIEW_MAX_CHARS)
+    expect(capAssistantSummaryView(exact)).toBe(exact)
+    const boundary = 'z'.repeat(ASSISTANT_SUMMARY_VIEW_MAX_CHARS + 1)
+    expect(capAssistantSummaryView(boundary)?.length).toBe(ASSISTANT_SUMMARY_VIEW_MAX_CHARS)
+    const long = 'x'.repeat(ASSISTANT_SUMMARY_VIEW_MAX_CHARS + 50)
+    const capped = capAssistantSummaryView(long)
+    expect(capped?.length).toBe(ASSISTANT_SUMMARY_VIEW_MAX_CHARS)
+    expect(capped?.endsWith('…')).toBe(true)
+    const emoji = `${'a'.repeat(ASSISTANT_SUMMARY_VIEW_MAX_CHARS - 2)}😀tail`
+    const cappedEmoji = capAssistantSummaryView(emoji)
+    expect(cappedEmoji?.endsWith('…')).toBe(true)
+    expect(/[\uD800-\uDBFF]…$/.test(cappedEmoji ?? '')).toBe(false)
   })
 })
 
@@ -264,6 +284,7 @@ describe('AssistantNativePort compaction, warm-cache shadow summary, and cold-wa
     expect(summaryCalls[0]?.messages.length).toBeGreaterThanOrEqual(3)
     await vi.waitFor(() => expect(port.getContextStatus().hasShadowSummary).toBe(true))
     expect(port.getContextStatus().hasRollingSummary).toBe(false)
+    expect(port.getContextStatus().shadowSummaryText).toBe('Compact rolling summary of earlier turns.')
 
     // Advance past cache expiry window (10m) -> coldWakePending is true.
     now += 700_000
@@ -273,8 +294,12 @@ describe('AssistantNativePort compaction, warm-cache shadow summary, and cold-wa
     port.startPrompt('after break')
     await vi.waitFor(() => expect(port.isBusy()).toBe(false))
     expect(receivedRolling[receivedRolling.length - 1]).toContain('Compact rolling summary')
-    expect(port.getContextStatus().hasRollingSummary).toBe(true)
-    expect(port.getContextStatus().hasShadowSummary).toBe(false)
+    const afterApply = port.getContextStatus()
+    expect(afterApply.hasRollingSummary).toBe(true)
+    expect(afterApply.hasShadowSummary).toBe(false)
+    expect(afterApply.rollingSummaryText).toBe('Compact rolling summary of earlier turns.')
+    expect(afterApply.rollingSummaryUpdatedAt).toBe(now)
+    expect(afterApply.shadowSummaryText).toBeUndefined()
   })
 
   it('dispatches assistant/compact and validates coldWakeAction on assistant/prompt', async () => {

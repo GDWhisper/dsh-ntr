@@ -254,7 +254,7 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
       : acp.label(`${String(activity.attentionCount)} 待确认`, `${String(activity.attentionCount)} pending`)
     : activity.runningTaskCount > 0
       ? acp.label(`${String(activity.runningTaskCount)} 个任务进行中`, `${String(activity.runningTaskCount)} running`)
-      : acp.label('后台动态', 'Activity')
+      : acp.label('动态', 'Activity')
 
   const handleScopeChange = (next: AssistantDrawerScope): void => {
     saveAssistantDrawerScope(next)
@@ -379,15 +379,15 @@ export function AssistantPanel({ acp, onOpenSession }: AssistantPanelProps) {
             className="ntr-asst-side-drawer"
             role="dialog"
             aria-modal="true"
-            aria-label={acp.label('后台动态', 'Background activity')}
+            aria-label={acp.label('动态', 'Activity')}
           >
             <div className="ntr-asst-side-drawer-head">
-              <span className="ntr-asst-section-title">{acp.label('后台动态', 'Background activity')}</span>
+              <span className="ntr-asst-section-title">{acp.label('动态', 'Activity')}</span>
               <button
                 ref={closeBtnRef}
                 type="button"
                 className="ntr-asst-icon-btn"
-                aria-label={acp.label('收起后台动态', 'Close activity drawer')}
+                aria-label={acp.label('收起动态', 'Close activity drawer')}
                 onClick={() => {
                   setDrawerOpen(false)
                   pillRef.current?.focus()

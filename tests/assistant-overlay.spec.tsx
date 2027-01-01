@@ -112,7 +112,7 @@ describe('AssistantOverlay', () => {
 
     // Clicking the quiet bottom activity indicator switches to the read-only task view.
     fireEvent.click(screen.getByText('1 个任务后台运行中'))
-    expect(screen.getByText('后台动态')).toBeTruthy()
+    expect(screen.getByText('动态')).toBeTruthy()
     fireEvent.click(screen.getByText('Build feature'))
     expect(onOpenSession).toHaveBeenCalledWith('dsh-task-1')
     expect(screen.queryByLabelText('NTR 助理快捷对话窗')).toBeNull()
@@ -188,7 +188,7 @@ describe('AssistantOverlay', () => {
       // Surfaces unconfigured status banner inside quick chat popover.
       expect(screen.getByText('尚未配置可用的 ACP 智能体，仍可查看后台任务与确认请求')).toBeTruthy()
       // Idle state still keeps the activity drawer button reachable.
-      fireEvent.click(screen.getByRole('button', { name: '后台动态' }))
+      fireEvent.click(screen.getByRole('button', { name: '动态' }))
       expect(screen.getByRole('button', { name: /助理任务/ })).toBeTruthy()
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth })

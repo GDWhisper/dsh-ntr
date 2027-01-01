@@ -195,6 +195,22 @@ const ASSISTANT_OVERLAY_CSS = `
   padding: 12px;
 }
 
+/* Activity drawer auto-summary text */
+.ntr-asst-summary-text {
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  color: var(--dsw-alias-label-secondary, #5f6570);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ntr-asst-summary-text:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #3f66e6));
+  outline-offset: 1px;
+}
+
 .ntr-asst-orb-meta-row {
   display: flex;
   align-items: center;

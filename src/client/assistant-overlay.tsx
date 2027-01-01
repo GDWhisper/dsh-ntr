@@ -199,7 +199,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
       : acp.label(`${String(activity.attentionCount)} 项待确认`, `${String(activity.attentionCount)} pending`)
     : activity.runningTaskCount > 0
       ? acp.label(`${String(activity.runningTaskCount)} 个任务后台运行中`, `${String(activity.runningTaskCount)} running in background`)
-      : acp.label('后台动态', 'Activity')
+      : acp.label('动态', 'Activity')
 
   const unavailable = binding?.state === 'unconfigured' || binding?.state === 'error'
   const bannerMessage = binding?.state === 'unconfigured'
@@ -305,7 +305,7 @@ export function AssistantOverlay({ acp, onOpenSession, onExpandPanel }: Assistan
               <span className="ntr-asst-section-title">
                 {drawerTab === 'chat'
                   ? displayName
-                  : acp.label('后台动态', 'Background activity')}
+                  : acp.label('动态', 'Activity')}
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>

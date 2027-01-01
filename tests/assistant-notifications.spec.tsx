@@ -98,7 +98,7 @@ describe('Personal assistant notifications', () => {
 
     expect(screen.getByText('尚未配置可用的 ACP 智能体，但仍可查看后台任务与待处理确认')).toBeTruthy()
     expect(screen.queryByText('派发新任务')).toBeNull()
-    expect(screen.queryByRole('dialog', { name: '后台动态' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '动态' })).toBeNull()
 
     // Inline task receipt card is visible for reassurance with a quiet jump action.
     expect(screen.getByText('Fix retry loop')).toBeTruthy()
@@ -192,7 +192,7 @@ describe('Personal assistant notifications', () => {
     expect(screen.queryByText('「Plain project chat」需要你确认一次')).toBeNull()
     expect(screen.queryByText('Pick a branch')).toBeNull()
     expect(screen.queryByRole('button', { name: '允许' })).toBeNull()
-    expect(screen.getByRole('button', { name: '后台动态' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '动态' })).toBeTruthy()
   })
 
   it('does not relay a manual ask while the cached snapshot still marks a settled task as tracked', () => {

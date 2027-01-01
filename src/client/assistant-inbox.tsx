@@ -420,6 +420,72 @@ export interface AssistantInboxProps {
 }
 
 /**
+ * Auto-compaction summary block pinned to the top of the activity drawer: shows
+ * the assistant conversation's rolling summary (and any prepared shadow summary)
+ * so the auto-generated digest is readable without digging into the chat footer.
+ */
+export function AssistantAutoSummary({
+  acp,
+  snapshot,
+}: {
+  acp: AcpStore
+  snapshot: AssistantSnapshot | undefined
+}) {
+  const status = snapshot?.contextStatus
+  const rollingText = status?.rollingSummaryText?.trim() ?? ''
+  const shadowText = status?.shadowSummaryText?.trim() ?? ''
+  if (rollingText === '' && shadowText === '') return null
+  const rollingTime = formatTime(acp, status?.rollingSummaryUpdatedAt ?? 0)
+  return (
+    <section className="ntr-asst-section" aria-label={acp.label('摘要', 'Summary')}>
+      <div className="ntr-asst-section-head">
+        <h3 className="ntr-asst-section-title">{acp.label('摘要', 'Summary')}</h3>
+      </div>
+      {rollingText !== '' && (
+        <article className="ntr-asst-card">
+          <div className="ntr-asst-row-meta">
+            <span className="ntr-asst-pill">{acp.label('自动摘要', 'Auto summary')}</span>
+            {status?.rollingSummaryTurns !== undefined && (
+              <span>
+                {acp.label(
+                  `已摘要 ${String(status.rollingSummaryTurns)} 轮`,
+                  `${String(status.rollingSummaryTurns)} turns summarized`,
+                )}
+              </span>
+            )}
+            {rollingTime !== '' && <span>{rollingTime}</span>}
+          </div>
+          <div
+            className="ntr-asst-summary-text"
+            tabIndex={0}
+            role="group"
+            aria-label={acp.label('自动摘要正文', 'Auto summary text')}
+          >
+            {rollingText}
+          </div>
+        </article>
+      )}
+      {shadowText !== '' && (
+        <article className="ntr-asst-card">
+          <div className="ntr-asst-row-meta">
+            <span className="ntr-asst-pill">{acp.label('影子摘要', 'Shadow summary')}</span>
+            <span>{acp.label('备用，尚未启用', 'Backup, not applied yet')}</span>
+          </div>
+          <div
+            className="ntr-asst-summary-text"
+            tabIndex={0}
+            role="group"
+            aria-label={acp.label('影子摘要正文', 'Shadow summary text')}
+          >
+            {shadowText}
+          </div>
+        </article>
+      )}
+    </section>
+  )
+}
+
+/**
  * Read-only background activity body shown inside the on-demand slide-over
  * drawer (or the optional secondary tab inside the floating orb popover).
  */
@@ -465,6 +531,7 @@ export function AssistantInbox({
 
   return (
     <div className="ntr-asst-drawer-content">
+      <AssistantAutoSummary acp={acp} snapshot={snapshot} />
       <div className="ntr-asst-scope-bar">
         <div className="ntr-asst-scope-seg" role="group" aria-label={acp.label('显示范围', 'View scope')}>
           <button

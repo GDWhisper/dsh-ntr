@@ -27,6 +27,7 @@ import {
   upsertAssistantToolCall,
 } from './assistant-message-fold.ts'
 import {
+  capAssistantSummaryView,
   computeAssistantContextBudget,
   resolveAssistantContextSettings,
   type AssistantColdWakeAction,
@@ -250,7 +251,10 @@ export class AssistantNativePort {
     const estimatedTokens = this.lastInputTokens !== undefined && this.lastInputTokens > heuristicTokens
       ? this.lastInputTokens
       : heuristicTokens
+    const rolling = this.rollingSummary
     const validShadow = this.isShadowValid(settings) ? this.shadowSummary : undefined
+    const rollingSummaryText = capAssistantSummaryView(rolling?.text)
+    const shadowSummaryText = capAssistantSummaryView(validShadow?.text)
     const idleMs = this.lastTurnAt === undefined ? undefined : Math.max(0, this.now() - this.lastTurnAt)
     const coldWakePending =
       this.llmMessages.length > 0
@@ -263,10 +267,14 @@ export class AssistantNativePort {
       contextWindow: budget.contextWindow,
       availableBudgetTokens: budget.availableBudgetTokens,
       compactionThresholdTokens: budget.compactionThresholdTokens,
-      hasRollingSummary: this.rollingSummary !== undefined,
-      ...(this.rollingSummary === undefined ? {} : { rollingSummaryTurns: this.rollingSummary.coveredTurns }),
+      hasRollingSummary: rolling !== undefined,
+      ...(rolling === undefined ? {} : { rollingSummaryTurns: rolling.coveredTurns }),
+      ...(rolling !== undefined && rollingSummaryText !== undefined
+        ? { rollingSummaryText, rollingSummaryUpdatedAt: rolling.updatedAt }
+        : {}),
       hasShadowSummary: validShadow !== undefined,
       ...(validShadow === undefined ? {} : { shadowSummaryTokens: validShadow.estimatedTokens }),
+      ...(shadowSummaryText === undefined ? {} : { shadowSummaryText }),
       compacting: this.compactController !== undefined,
       ...(this.lastTurnAt === undefined ? {} : { lastTurnAt: this.lastTurnAt }),
       coldWakePending,

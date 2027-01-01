@@ -67,7 +67,7 @@ describe('Personal assistant UI', () => {
 
     const pill = screen.getByRole('button', { name: '1 个任务进行中' })
     fireEvent.click(pill)
-    const drawer = screen.getByRole('dialog', { name: '后台动态' })
+    const drawer = screen.getByRole('dialog', { name: '动态' })
     expect(drawer).toBeTruthy()
     // Default scope shows only assistant-dispatched tasks (1 receipt + 1 drawer card).
     expect(screen.getByRole('button', { name: /助理任务/ }).getAttribute('aria-pressed')).toBe('true')
@@ -75,7 +75,7 @@ describe('Personal assistant UI', () => {
     expect(screen.queryByText('RPC Only')).toBeNull()
 
     // Focus moved inside the drawer close button and background chat layer is inert.
-    const closeBtn = screen.getByRole('button', { name: '收起后台动态' })
+    const closeBtn = screen.getByRole('button', { name: '收起动态' })
     expect(document.activeElement).toBe(closeBtn)
     expect((document.querySelector('.ntr-asst-main-layer') as HTMLElement).inert).toBe(true)
 
@@ -89,14 +89,14 @@ describe('Personal assistant UI', () => {
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Escape' })
     })
-    expect(screen.queryByRole('dialog', { name: '后台动态' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '动态' })).toBeNull()
     expect(document.activeElement).toBe(pill)
 
     // Clicking scrim also closes drawer and restores focus.
     fireEvent.click(pill)
     const scrim = document.querySelector('.ntr-asst-drawer-scrim') as HTMLElement
     fireEvent.click(scrim)
-    expect(screen.queryByRole('dialog', { name: '后台动态' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '动态' })).toBeNull()
     expect(document.activeElement).toBe(pill)
   })
 
@@ -117,7 +117,7 @@ describe('Personal assistant UI', () => {
     expect(screen.getAllByRole('button', { name: '允许一次' })).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: '1 待确认' }))
-    expect(screen.getByRole('dialog', { name: '后台动态' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: '动态' })).toBeTruthy()
     expect(screen.getAllByRole('button', { name: '允许一次' })).toHaveLength(1)
   })
 
