@@ -2,6 +2,56 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.9.1] - 2027-01-01
+
+本版本完善了豆包智能体的登录与计费信息展示，并优化设置页、上下文配置与助理任务派发的体验。
+
+### 新增
+
+- 回合尾部显示 CodeBuddy 免费模型节省的等效额度，与付费额度并列展示。([af10fe0](https://github.com/GDWhisper/dsh-ntr/commit/af10fe0))
+- 豆包 CLI 支持在登录面板内扫码登录，直接展示可扫描的二维码并在完成后记录登录状态。([0251cbb](https://github.com/GDWhisper/dsh-ntr/commit/0251cbb))
+- 上下文占用卡片新增上下文窗口滑块，可在卡片内直接切换窗口档位，并与「高级」菜单中的对应配置保持同步。([e652a02](https://github.com/GDWhisper/dsh-ntr/commit/e652a02))
+- 豆包模型列表显示各模型的计费倍率标签（如 0.47x、限时优惠），并在授权、刷新用量或刷新模型目录后更新。([732b451](https://github.com/GDWhisper/dsh-ntr/commit/732b451))
+- 助理派发不属于任何项目的任务时，默认使用自动创建的内置「NTR 通用」工作区；设置页提供内置通用目录、先询问、自定义项目三种路由方式，通用工作区不参与项目记忆。([6b6a6af](https://github.com/GDWhisper/dsh-ntr/commit/6b6a6af))
+- 设置页底部新增「重载插件」按钮，可在不重启 DSH 的情况下重新加载插件；点击前会确认断开 ACP 智能体进程并放弃未保存编辑，运行中的回合或安装中的插件会提示稍后重试，不支持热重载的宿主会提示需要重启 DSH。([294b357](https://github.com/GDWhisper/dsh-ntr/commit/294b357))
+
+### 改进
+
+- 将 NTR 助理标记为 Beta，并移除子智能体的测试版徽标。([c6fd55c](https://github.com/GDWhisper/dsh-ntr/commit/c6fd55c))
+
+### 修复
+
+- 修复助理在派发任务完成后收不到完成通知的问题：助理忙碌时通知排队或并入下一条用户消息，查看助理界面时自动清除未读结果。([df7b7c5](https://github.com/GDWhisper/dsh-ntr/commit/df7b7c5))
+- 修复回合中切换思考等级后被过期的会话列表响应回退的问题。([7022371](https://github.com/GDWhisper/dsh-ntr/commit/7022371))
+- 修复会话未提供的配置项仍显示为可用控件的问题：上下文窗口滑块与「高级」菜单跟随当前会话实际提供的配置项，写入被拒绝时显示原因并保留实际生效值。([1b65928](https://github.com/GDWhisper/dsh-ntr/commit/1b65928))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.9.0...v0.9.1
+
+---
+
+This release improves Doubao sign-in and billing display and refines settings, context configuration, and assistant task dispatch workflows.
+
+### Added
+
+- Show the equivalent credits saved by CodeBuddy free models in the turn tail, alongside paid credits. ([af10fe0](https://github.com/GDWhisper/dsh-ntr/commit/af10fe0))
+- Support QR sign-in inside the Doubao CLI login panel, displaying a scannable QR code and recording the login on success. ([0251cbb](https://github.com/GDWhisper/dsh-ntr/commit/0251cbb))
+- Add a context window slider to the context occupancy card for switching window stops directly, kept in sync with the Advanced menu entry. ([e652a02](https://github.com/GDWhisper/dsh-ntr/commit/e652a02))
+- Show per-model billing rate tags (such as 0.47x or limited-time offers) in the Doubao model list, refreshed on authorization, usage refresh, or model catalog refresh. ([732b451](https://github.com/GDWhisper/dsh-ntr/commit/732b451))
+- Route assistant dispatches that belong to no project to a built-in "NTR 通用" general workspace created on demand; settings offer the built-in general directory, ask first, or a custom project, and the general workspace is excluded from project memory. ([6b6a6af](https://github.com/GDWhisper/dsh-ntr/commit/6b6a6af))
+- Add a Reload plugin button to the settings footer that reloads the plugin without restarting DSH; it confirms before disconnecting ACP agent processes and discarding unsaved edits, asks to retry while a turn is running or an install is in progress, and notes that a DSH restart is required without the hot reloader. ([294b357](https://github.com/GDWhisper/dsh-ntr/commit/294b357))
+
+### Improved
+
+- Mark the NTR assistant as Beta and remove the beta badge from subagents. ([c6fd55c](https://github.com/GDWhisper/dsh-ntr/commit/c6fd55c))
+
+### Fixed
+
+- Deliver completion notices for settled assistant dispatches to the assistant model, queueing while busy or folding into the next user prompt, and clear unread results automatically when the assistant surface is viewed. ([df7b7c5](https://github.com/GDWhisper/dsh-ntr/commit/df7b7c5))
+- Keep a mid-turn thinking-level switch from being reverted by stale session list responses. ([7022371](https://github.com/GDWhisper/dsh-ntr/commit/7022371))
+- Gate config controls on the options the session actually publishes so unavailable axes are not shown as dead controls, with the agent's reason shown on rejected writes and the effective value retained. ([1b65928](https://github.com/GDWhisper/dsh-ntr/commit/1b65928))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.9.0...v0.9.1
+
 ## [0.9.0] - 2026-12-31
 
 本版本新增 NTR Assistant 个人助理，扩展豆包与 Qoder 智能体支持、会话管理能力与 ACP v2 适配范围。
