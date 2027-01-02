@@ -371,6 +371,47 @@ describe('pre-chat pick persistence (isolated manager)', () => {
     await gm.shutdownAll()
   })
 
+  it('restores each agent\'s own last model and effort on switch-back and across a reload', async () => {
+    const storage = `${tmpdir()}/acp-pick-remember-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+    const gm = new BridgeManager(
+      [{ ...def, id: 'alpha' }, { ...def, id: 'beta' }],
+      pickHub,
+      500,
+      storage,
+    )
+    gm.bindChatAgent('dsh-remember', 'alpha')
+    await gm.setChatSessionModel('dsh-remember', 'alpha@opus')
+    await gm.setChatSessionEffort('dsh-remember', 'high')
+    gm.bindChatAgent('dsh-remember', 'beta')
+    expect(gm.chatChoice('dsh-remember')).toEqual({ agentId: 'beta' })
+    await gm.setChatSessionModel('dsh-remember', 'beta@sonnet')
+    await gm.setChatSessionEffort('dsh-remember', 'low')
+
+    gm.bindChatAgent('dsh-remember', 'alpha')
+    expect(gm.chatChoice('dsh-remember')).toEqual({ agentId: 'alpha', modelId: 'alpha@opus', effort: 'high' })
+    await gm.shutdownAll()
+
+    const reloaded = new BridgeManager(
+      [{ ...def, id: 'alpha' }, { ...def, id: 'beta' }],
+      pickHub,
+      500,
+      storage,
+    )
+    // A fresh unlocked conversation switched from the default agent (alpha) to
+    // beta starts from beta's remembered pick, restored from disk.
+    reloaded.bindChatAgent('dsh-remember-2', 'beta')
+    expect(reloaded.chatChoice('dsh-remember-2')).toEqual({ agentId: 'beta', modelId: 'beta@sonnet', effort: 'low' })
+    // Switching back to alpha restores alpha's persisted pick as well, and the
+    // RPC answer carries it so the browser can show it without a second read.
+    const bound = await dispatchRpc(reloaded, 'session/chat-bind', { dshSessionId: 'dsh-remember-2', agentId: 'alpha' })
+    expect(bound).toEqual({
+      ok: true,
+      value: { done: true, choice: { agentId: 'alpha', modelId: 'alpha@opus', effort: 'high' } },
+    })
+    expect(reloaded.chatChoice('dsh-remember-2')).toEqual({ agentId: 'alpha', modelId: 'alpha@opus', effort: 'high' })
+    await reloaded.shutdownAll()
+  })
+
   /**
    * The agent's own mode is the third control in the same bar, so it follows the
    * same "remember the last choice" contract. It used to be the one that did

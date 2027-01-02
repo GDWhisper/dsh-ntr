@@ -21,6 +21,7 @@ import {
 import type { EventHub } from '../impl.ts'
 import type {
   AcpAgentDef,
+  AcpAgentLastChoice,
   AcpConversationChoice,
   ForkHandoffReason,
   PendingForkHandoff,
@@ -67,6 +68,14 @@ export interface PersistenceHost {
   conversationsPersisted(): Record<string, AcpConversationChoice> | undefined
   /** Adopt the picks read from disk and put each back on the request path. */
   applyPersistedConversations(choices: ReadonlyMap<string, AcpConversationChoice>): void
+  /**
+   * The `agentLastChoices` half of the payload (see
+   * `ChatChoiceService.persistedAgentChoices`), or undefined when no agent has
+   * a remembered pick yet.
+   */
+  agentChoicesPersisted?(): Record<string, AcpAgentLastChoice> | undefined
+  /** Adopt the per-agent remembered picks read from disk. */
+  applyPersistedAgentChoices?(raw: unknown): void
   /** The `chatSessions` half of the payload (see `SessionRegistryService.persistedRows`). */
   chatSessionsPersisted(): PersistedChatSession[]
   /**
@@ -183,6 +192,7 @@ export class PersistenceService {
         // version-editable (see `SettingsService.loadPersistedSettings`).
         this.host.applyPersistedSettings(parsed as Record<string, unknown>)
         this.loadPersistedChoices((parsed as { conversations?: unknown }).conversations)
+        this.host.applyPersistedAgentChoices?.((parsed as { agentLastChoices?: unknown }).agentLastChoices)
         this.loadPersistedChatSessions((parsed as { chatSessions?: unknown }).chatSessions)
         this.loadPersistedSubagents((parsed as { subagents?: unknown }).subagents)
         this.host.applyPersistedLastUsed((parsed as { lastUsedAgent?: unknown }).lastUsedAgent)
@@ -276,6 +286,7 @@ export class PersistenceService {
       // approval deadlines, idle release), in its persisted key order.
       const persistedSettings = this.host.settingsPersisted()
       const lastUsed = this.host.lastUsedPersisted()
+      const agentLastChoices = this.host.agentChoicesPersisted?.()
       const payload = {
         version: 2,
         ...(persistedSettings.defaultAgentId === undefined ? {} : { defaultAgentId: persistedSettings.defaultAgentId }),
@@ -283,6 +294,10 @@ export class PersistenceService {
         // agent, model and thought level the newest ACP turn ran on. Absent
         // until a turn has actually run, so a fresh file stays unchanged.
         ...(lastUsed === undefined ? {} : { lastUsedAgent: lastUsed }),
+        // The per-agent last accepted picks, seeded when an unlocked
+        // conversation switches to that agent. Absent while none was ever
+        // accepted, so a fresh deployment's state file stays unchanged.
+        ...(agentLastChoices === undefined ? {} : { agentLastChoices }),
         tagHalo: persistedSettings.tagHalo,
         ...(persistedSettings.heroBackdrop === undefined ? {} : { heroBackdrop: persistedSettings.heroBackdrop }),
         sessionTitlePrefix: persistedSettings.sessionTitlePrefix,

@@ -262,7 +262,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     canForkNow: agentId => catalog.canForkNow(agentId),
     isSharedProcessSession: session => (bridgeRegistry.bridgeOwning(session.agentId, session.sessionId)?.scope.kind ?? 'agent') === 'agent',
     forkSession: (_agentId, parent, childDshSessionId) => bridgeRegistry.bridgeForSession(parent).forkSession(parent, childDshSessionId),
-    patchChatChoice: (dshSessionId, patch) => { choices.patchChatChoice(dshSessionId, patch) },
+    patchChatChoice: (dshSessionId, patch, options) => { choices.patchChatChoice(dshSessionId, patch, options) },
     applyChatChoice: session => choices.applyChatChoice(session),
     applyAgentDefaultMode: session => choices.applyAgentDefaultMode(session),
     syncConversationRoute: dshSessionId => { choices.syncConversationRoute(dshSessionId) },
@@ -458,6 +458,7 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     chatAgentFor: dshSessionId => registry.chatAgentFor(dshSessionId),
     lockedAgentFor: dshSessionId => registry.lockedAgentFor(dshSessionId),
     autoDefault: () => autoDefault.autoDefault(),
+    resolvedDefaultAgent: () => settings.resolvedDefaultAgent(),
     persistAgents: () => persistence.persistAgents(),
   }, registry.picks)
   autoDefault = new AutoDefaultService({
@@ -580,6 +581,8 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
       for (const [dshSessionId, choice] of persistedChoices) registry.setChoice(dshSessionId, choice)
       for (const dshSessionId of registry.choiceKeys()) choices.syncConversationRoute(dshSessionId)
     },
+    agentChoicesPersisted: () => choices.persistedAgentChoices(),
+    applyPersistedAgentChoices: raw => { choices.loadPersistedAgentChoices(raw) },
     chatSessionsPersisted: () => registry.persistedRows(),
     applyPersistedChatSessions: sessions => {
       for (const session of sessions) {

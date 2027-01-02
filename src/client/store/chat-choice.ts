@@ -8,8 +8,9 @@
  * writes it optimistically so the chips move at once, and the host records the
  * intent through its own `session/chat-*` routes. `writeChoice` handles field
  * updates (resetting to a clean base across agents, keeping only
- * `pendingHandoff`), `bindChatAgent` clears the previous agent's derived picks
- * on switch, and monotonic write fences (`noteBoundWrite` / `noteChoiceWrite`)
+ * `pendingHandoff`), `bindChatAgent` applies the target agent's remembered pick
+ * returned by `session/chat-bind` on a switch (falling back to clearing the
+ * previous agent's derived picks), and monotonic write fences (`noteBoundWrite` / `noteChoiceWrite`)
  * stop an earlier in-flight `session/chat-list` answer from reverting a newer
  * pick.
  *
@@ -62,21 +63,34 @@ export class ChatChoiceService {
    */
   async bindChatAgent(dshSessionId: string, agentId: string): Promise<void> {
     try {
-      await this.host.call('session/chat-bind', { dshSessionId, agentId })
+      const result = await this.host.call<{ done?: boolean; choice?: AcpConversationChoice }>('session/chat-bind', { dshSessionId, agentId })
       // Optimistic: the host recorded the intent, so the NEXT message runs the
       // picked agent — but the live-session list (`chatSessions`) cannot show
       // that until the turn materializes its session. Recording here is what
       // makes the chip and the picker's checkmark move on the click itself.
       // Fence older `session/chat-list` reads, and when switching to a
-      // different agent clear the previous agent's derived picks (keeping
-      // `pendingHandoff`, matching the host's `patchChatChoice`).
+      // different agent apply the host's choice when it carries the target
+      // agent's remembered picks (falls back to clearing the previous agent's
+      // derived fields, keeping `pendingHandoff`).
       const state = this.host.state()
       const current = state.chatChoice[dshSessionId]
       this.host.noteBoundWrite(dshSessionId)
-      if (current === undefined || current.agentId !== agentId) {
+      const switching = current === undefined || current.agentId !== agentId
+      // The host-returned choice is authoritative for the target agent (even
+      // when the local snapshot already names that agent but carries stale
+      // axes); fence any older in-flight chat-list read for it.
+      const restored = result?.choice !== undefined && result.choice.agentId === agentId
+        ? result.choice
+        : undefined
+      if (switching || restored !== undefined) {
         this.host.noteChoiceWrite(dshSessionId)
       }
-      if (current !== undefined && current.agentId !== agentId) {
+      if (restored !== undefined) {
+        this.host.mutate({
+          chatBoundAgent: { ...state.chatBoundAgent, [dshSessionId]: agentId },
+          chatChoice: { ...state.chatChoice, [dshSessionId]: { ...restored, agentId } },
+        })
+      } else if (current !== undefined && current.agentId !== agentId) {
         const chatChoice = { ...state.chatChoice }
         if (current.pendingHandoff === undefined) {
           delete chatChoice[dshSessionId]

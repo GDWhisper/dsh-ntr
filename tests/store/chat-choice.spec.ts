@@ -584,3 +584,74 @@ describe('stale chat-list row mirror fencing', () => {
     expect(store.getSnapshot().chatSessions[0]?.reasoningEffort).toBe('high')
   })
 })
+
+describe('per-agent bind seeding', () => {
+  it('applies the target agent\'s remembered pick returned by session/chat-bind', async () => {
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        return {
+          ok: true,
+          value: {
+            sessions: [],
+            acpMode: true,
+            boundAgentId: 'agent-a',
+            choice: { agentId: 'agent-a', modelId: 'agent-a@m1', effort: 'high' },
+          },
+        }
+      }
+      if (endpoint === 'session/chat-bind') {
+        return {
+          ok: true,
+          value: {
+            done: true,
+            choice: { agentId: 'agent-b', modelId: 'agent-b@m2', effort: 'low', mode: 'plan' },
+          },
+        }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+
+    await store.loadChatSessions('chat-seed')
+    expect(store.getSnapshot().chatChoice['chat-seed']).toMatchObject({ agentId: 'agent-a', modelId: 'agent-a@m1' })
+
+    await store.bindChatAgent('chat-seed', 'agent-b')
+    expect(store.getSnapshot().chatBoundAgent['chat-seed']).toBe('agent-b')
+    expect(store.getSnapshot().chatChoice['chat-seed']).toEqual({
+      agentId: 'agent-b',
+      modelId: 'agent-b@m2',
+      effort: 'low',
+      mode: 'plan',
+    })
+  })
+
+  it('applies the host choice even when the local snapshot already names the target agent', async () => {
+    const store = new AcpStore(async (_channel, endpoint) => {
+      if (endpoint === 'session/chat-list') {
+        return {
+          ok: true,
+          value: {
+            sessions: [],
+            acpMode: true,
+            boundAgentId: 'agent-b',
+            choice: { agentId: 'agent-b', modelId: 'agent-b@stale' },
+          },
+        }
+      }
+      if (endpoint === 'session/chat-bind') {
+        return {
+          ok: true,
+          value: { done: true, choice: { agentId: 'agent-b', modelId: 'agent-b@m2', effort: 'low' } },
+        }
+      }
+      return { ok: true, value: {} }
+    }, zh => zh)
+
+    await store.loadChatSessions('chat-same-agent')
+    await store.bindChatAgent('chat-same-agent', 'agent-b')
+    expect(store.getSnapshot().chatChoice['chat-same-agent']).toEqual({
+      agentId: 'agent-b',
+      modelId: 'agent-b@m2',
+      effort: 'low',
+    })
+  })
+})

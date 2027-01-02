@@ -785,11 +785,23 @@ export async function dispatchRpc(
       case 'session/chat-bind': {
         // Point one chat conversation at an ACP agent. The plugin's own
         // conversation↔agent mapping — NOT a DSH model route (see
-        // `BridgeManager.bindChatAgent`).
+        // `BridgeManager.bindChatAgent`). The resulting choice rides back so
+        // the browser can show the target agent's remembered picks at once
+        // (an older host omits it; the browser then keeps its optimistic clear).
         const dshSessionId = str(body, 'dshSessionId', 128)
         const agentId = str(body, 'agentId', 64)
         await manager.bindChatAgent?.(dshSessionId, agentId)
-        return ok({ done: true })
+        const choice = manager.chatChoice?.(dshSessionId)
+        // Only a choice carrying remembered AXES is worth returning: a plain
+        // `{ agentId }` record carries nothing the browser cannot derive, and
+        // omitting it keeps the response shape of a first bind unchanged.
+        const remembered = choice !== undefined && (
+          choice.modelId !== undefined
+          || choice.effort !== undefined
+          || choice.mode !== undefined
+          || (choice.extraConfigs !== undefined && Object.keys(choice.extraConfigs).length > 0)
+        ) ? choice : undefined
+        return ok({ done: true, ...(remembered === undefined ? {} : { choice: remembered }) })
       }
       case 'session/chat-model-set': {
         const dshSessionId = str(body, 'dshSessionId', 128)

@@ -30,6 +30,7 @@ import {
 import type {
   AcpAgentCatalog,
   AcpAgentDef,
+  AcpAgentLastChoice,
   AcpAutoDefaultAnswer,
   AcpConversationChoice,
   LlmModelReasoningInfo,
@@ -39,6 +40,29 @@ import { routeBindingRegistry } from './registries.ts'
 import type { LiveSession } from './turn-stream.ts'
 import { lifecycleOf } from './session-lifecycle.ts'
 import { describeError } from './errors.ts'
+
+/** The composer axes remembered per agent (`agentLastChoices`), in all-or-nothing order. */
+const CHOICE_AXIS_KEYS = ['modelId', 'effort', 'mode', 'extraConfigs'] as const
+
+/** The axes of one conversation pick, as remembered per agent. */
+function choiceAxes(choice: Pick<AcpConversationChoice, 'modelId' | 'effort' | 'mode' | 'extraConfigs'>): AcpAgentLastChoice {
+  return {
+    ...(choice.modelId === undefined ? {} : { modelId: choice.modelId }),
+    ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+    ...(choice.mode === undefined ? {} : { mode: choice.mode }),
+    ...(choice.extraConfigs === undefined || Object.keys(choice.extraConfigs).length === 0
+      ? {}
+      : { extraConfigs: { ...choice.extraConfigs } }),
+  }
+}
+
+function sameAgentLastChoice(a: AcpAgentLastChoice, b: AcpAgentLastChoice): boolean {
+  if (a.modelId !== b.modelId || a.effort !== b.effort || a.mode !== b.mode) return false
+  const aConfigs = a.extraConfigs ?? {}
+  const bConfigs = b.extraConfigs ?? {}
+  const aKeys = Object.keys(aConfigs)
+  return aKeys.length === Object.keys(bConfigs).length && aKeys.every(key => aConfigs[key] === bConfigs[key])
+}
 
 /**
  * The one bridge shape this service writes through. `AgentBridge` satisfies it
@@ -74,6 +98,8 @@ export interface ChatChoiceHost {
    * onto a conversation that has no session row yet (`autoChoice`).
    */
   autoDefault(): Pick<AcpAutoDefaultAnswer, 'agentId' | 'modelId'> | undefined
+  /** The route a never-bound conversation starts on (explicit ?? derived). */
+  resolvedDefaultAgent?: () => string | undefined
   /** Rewrite `agents.json` after a pick changed. */
   persistAgents(): void
 }
@@ -82,6 +108,14 @@ export class ChatChoiceService {
   private acpModeResolver?: AcpModeResolver
   /** Cached `chatSessionAcpMode` answers, keyed by DSH chat session id. */
   private readonly acpModeCache = new Map<string, boolean>()
+  /**
+   * Per-agent memory of the last ACCEPTED composer picks (`agents.json`'s
+   * `agentLastChoices`). Switching an unlocked conversation to another agent
+   * seeds that agent's own saved picks — model / effort / mode / extra configs
+   * are its vocabulary, so the previous agent's values cannot carry over, but
+   * the target's own last values can.
+   */
+  private readonly agentLastChoices = new Map<string, AcpAgentLastChoice>()
   /** In-flight cold reads behind `chatSessionAcpModeAnswer`, keyed by session id. */
   private readonly acpModeInflight = new Map<string, Promise<boolean | undefined>>()
 
@@ -265,24 +299,61 @@ export class ChatChoiceService {
   patchChatChoice(
     dshSessionId: string,
     patch: Partial<AcpConversationChoice>,
+    options?: { seedAgentChoice?: boolean },
   ): void {
     const current = this.picks.get(dshSessionId)
     const agentId = patch.agentId ?? current?.agentId ?? this.host.chatAgentFor(dshSessionId)
     if (agentId === undefined) return
-    // A patch that names a DIFFERENT agent starts from a clean record: the
-    // other fields are the previous agent's vocabulary and must not survive.
-    // `pendingHandoff` belongs to the conversation, not the agent, so it stays.
+    // A patch that names a DIFFERENT agent switches vocabularies: the previous
+    // agent's model / effort / mode / extra configs must not survive. The bind
+    // entry point asks for seeding (`seedAgentChoice`), which fills the target
+    // agent's OWN last accepted picks so switching back restores them instead of
+    // starting from an empty record every time. `pendingHandoff` belongs to the
+    // conversation, not the agent, so it stays.
     const switching = patch.agentId !== undefined && patch.agentId !== current?.agentId
+    // Binding a never-bound conversation to the host's DEFAULT route is not a
+    // switch — it is the conversation starting on the agent the host already
+    // chose, and auto-default seeding owns that route's displayed model/effort.
+    // Only a target that differs from what the conversation was on seeds the
+    // target agent's own remembered picks.
+    const previousAgent = current?.agentId ?? this.host.resolvedDefaultAgent?.() ?? this.host.autoDefault()?.agentId
+    const seeding = options?.seedAgentChoice === true && switching && agentId !== previousAgent
+      && !CHOICE_AXIS_KEYS.some(key => Object.hasOwn(patch, key))
     const base = switching
-      ? (current?.pendingHandoff === undefined ? {} : { pendingHandoff: current.pendingHandoff })
+      ? {
+          ...(seeding ? this.seedAgentChoice(agentId) : undefined),
+          ...(current?.pendingHandoff === undefined ? {} : { pendingHandoff: current.pendingHandoff }),
+        }
       : current
     const next: AcpConversationChoice = { ...base, ...patch, agentId }
+    // An effort belongs to the MODEL it was recorded against: when a switch
+    // patch names a model different from the seeded one, the remembered effort
+    // cannot ride along unless the patch names its own.
+    if (switching && Object.hasOwn(patch, 'modelId') && patch.modelId !== base?.modelId && !Object.hasOwn(patch, 'effort')) {
+      delete next.effort
+    }
     if (next.locked !== true) delete next.locked
     if (next.modelId === undefined) delete next.modelId
     if (next.effort === undefined) delete next.effort
     if (next.mode === undefined) delete next.mode
     if (next.extraConfigs === undefined || Object.keys(next.extraConfigs).length === 0) delete next.extraConfigs
     if (next.pendingHandoff === undefined) delete next.pendingHandoff
+    // Remember each agent's axes under the agent they belong to. The agent we
+    // are leaving contributes its current record only when the memory has
+    // nothing yet (a conversation loaded from an older state file); every
+    // accepted pick was already recorded when it landed. Axis-bearing patches
+    // update only the axes they name, so choosing one axis on a conversation
+    // whose record does not carry the others cannot wipe the rest of that
+    // agent's remembered pick. A seeded pure bind stores the validated seed so
+    // stale entries prune themselves.
+    if (switching && current !== undefined && !this.agentLastChoices.has(current.agentId)) {
+      this.rememberAgentChoice(current.agentId, current)
+    }
+    if (CHOICE_AXIS_KEYS.some(key => Object.hasOwn(patch, key))) {
+      this.updateAgentChoice(agentId, patch)
+    } else if (seeding) {
+      this.rememberAgentChoice(agentId, next)
+    }
     this.picks.set(dshSessionId, next)
     this.host.persistAgents()
     this.syncConversationRoute(dshSessionId)
@@ -295,6 +366,136 @@ export class ChatChoiceService {
     delete next.pendingHandoff
     this.picks.set(dshSessionId, next)
     this.host.persistAgents()
+  }
+
+  /**
+   * The validated axes this agent last had accepted, for seeding a switch.
+   * Model / effort / mode / extra configs are per-agent vocabularies, so any
+   * value the agent's current catalog no longer offers is dropped here (the
+   * conversation then falls back to the agent's own defaults) instead of being
+   * carried into the next conversation to fail there. A catalog that has not
+   * been read yet cannot veto a remembered pick; a per-model observation that
+   * says the model has no such level does.
+   */
+  private seedAgentChoice(agentId: string): AcpAgentLastChoice | undefined {
+    const cached = this.agentLastChoices.get(agentId)
+    if (cached === undefined) return undefined
+    const catalog = this.host.catalogFor(agentId)
+    const out: AcpAgentLastChoice = {}
+    if (cached.modelId !== undefined) {
+      const { agentId: owner, choice } = splitAdapterModelId(cached.modelId)
+      const offered = choice === undefined
+        || catalog?.model === undefined || catalog.model.choices.length === 0
+        || catalog.model.choices.some(entry => entry.value === choice)
+      if (owner === agentId && offered) out.modelId = cached.modelId
+    }
+    if (out.modelId !== undefined && cached.effort !== undefined) {
+      const modelValue = out.modelId === agentId ? undefined : splitAdapterModelId(out.modelId).choice
+      const known = this.host.modelReasoning(agentId, modelValue)
+      const offered = known === undefined
+        || (known !== null && known.efforts.some(level => level.id === cached.effort))
+      if (offered) out.effort = cached.effort
+    }
+    if (cached.mode !== undefined) {
+      const choices = catalog?.mode?.choices ?? []
+      if (choices.length === 0 || choices.some(entry => entry.value === cached.mode)) out.mode = cached.mode
+    }
+    if (cached.extraConfigs !== undefined) {
+      const extras: Record<string, string | boolean> = {}
+      for (const [configId, value] of Object.entries(cached.extraConfigs)) {
+        const option = catalog?.extras?.find(entry => entry.configId === configId)
+        if (catalog?.extras !== undefined && option === undefined) continue
+        if (option !== undefined) {
+          const usable = option.kind === 'boolean'
+            ? typeof value === 'boolean'
+            : typeof value === 'string' && (option.choices.length === 0 || option.choices.some(entry => entry.value === value))
+          if (!usable) continue
+        }
+        extras[configId] = value
+      }
+      if (Object.keys(extras).length > 0) out.extraConfigs = extras
+    }
+    return Object.keys(out).length === 0 ? undefined : out
+  }
+
+  /** Replace one agent's remembered axes from a complete conversation record. */
+  private rememberAgentChoice(
+    agentId: string,
+    choice: Pick<AcpConversationChoice, 'modelId' | 'effort' | 'mode' | 'extraConfigs'>,
+  ): void {
+    this.setAgentChoice(agentId, choiceAxes(choice))
+  }
+
+  /** Merge only the axes a switch patch names into the target agent's memory. */
+  private updateAgentChoice(agentId: string, patch: Partial<AcpConversationChoice>): void {
+    const previous = this.agentLastChoices.get(agentId)
+    const entry: AcpAgentLastChoice = previous === undefined ? {} : choiceAxes(previous)
+    if (Object.hasOwn(patch, 'modelId')) {
+      if (patch.modelId === undefined || patch.modelId === '') delete entry.modelId
+      else entry.modelId = patch.modelId
+      if (patch.modelId !== previous?.modelId && !Object.hasOwn(patch, 'effort')) delete entry.effort
+    }
+    if (Object.hasOwn(patch, 'effort')) {
+      if (patch.effort === undefined || patch.effort === '') delete entry.effort
+      else entry.effort = patch.effort
+    }
+    if (Object.hasOwn(patch, 'mode')) {
+      if (patch.mode === undefined || patch.mode === '') delete entry.mode
+      else entry.mode = patch.mode
+    }
+    if (Object.hasOwn(patch, 'extraConfigs')) {
+      const merged = { ...(entry.extraConfigs ?? {}) }
+      for (const [configId, value] of Object.entries(patch.extraConfigs ?? {})) merged[configId] = value
+      if (Object.keys(merged).length === 0) delete entry.extraConfigs
+      else entry.extraConfigs = merged
+    }
+    this.setAgentChoice(agentId, entry)
+  }
+
+  private setAgentChoice(agentId: string, entry: AcpAgentLastChoice): void {
+    if (Object.keys(entry).length === 0) {
+      this.agentLastChoices.delete(agentId)
+      return
+    }
+    const previous = this.agentLastChoices.get(agentId)
+    if (previous !== undefined && sameAgentLastChoice(previous, entry)) return
+    this.agentLastChoices.set(agentId, entry)
+  }
+
+  /** The `agentLastChoices` half of `agents.json`, or undefined when nothing is remembered. */
+  persistedAgentChoices(): Record<string, AcpAgentLastChoice> | undefined {
+    if (this.agentLastChoices.size === 0) return undefined
+    const out: Record<string, AcpAgentLastChoice> = {}
+    for (const [agentId, entry] of this.agentLastChoices) out[agentId] = choiceAxes(entry)
+    return out
+  }
+
+  /**
+   * Adopt per-agent picks read from disk (tolerant, one agent at a time).
+   * Entries are kept even when the agent is not configured on this boot — the
+   * agent's own validation filters stale axes when seeding, and re-adding the
+   * agent restores its memory.
+   */
+  loadPersistedAgentChoices(raw: unknown): void {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return
+    this.agentLastChoices.clear()
+    for (const [agentId, row] of Object.entries(raw as Record<string, unknown>)) {
+      if (agentId === '' || row === null || typeof row !== 'object' || Array.isArray(row)) continue
+      const { modelId, effort, mode, extraConfigs } = row as {
+        modelId?: unknown; effort?: unknown; mode?: unknown; extraConfigs?: unknown
+      }
+      const configs = extraConfigs !== null && typeof extraConfigs === 'object' && !Array.isArray(extraConfigs)
+        ? Object.fromEntries(Object.entries(extraConfigs as Record<string, unknown>)
+          .filter(([, value]) => typeof value === 'boolean' || (typeof value === 'string' && value !== ''))) as Record<string, string | boolean>
+        : {}
+      const entry: AcpAgentLastChoice = {
+        ...(typeof modelId === 'string' && modelId !== '' ? { modelId } : {}),
+        ...(typeof effort === 'string' && effort !== '' ? { effort } : {}),
+        ...(typeof mode === 'string' && mode !== '' ? { mode } : {}),
+        ...(Object.keys(configs).length === 0 ? {} : { extraConfigs: configs }),
+      }
+      if (Object.keys(entry).length > 0) this.agentLastChoices.set(agentId, entry)
+    }
   }
 
   /** Switch the bound agent's model for one chat session (`agentId@choice`). */

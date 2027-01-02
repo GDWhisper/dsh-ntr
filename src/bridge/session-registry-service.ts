@@ -86,7 +86,11 @@ export interface SessionRegistryHost {
    */
   forkSession(agentId: string, parent: LiveSession, childDshSessionId: string): Promise<LiveSession>
   /** Record one field of a conversation's pick and persist it (single write path). */
-  patchChatChoice(dshSessionId: string, patch: Partial<AcpConversationChoice>): void
+  patchChatChoice(
+    dshSessionId: string,
+    patch: Partial<AcpConversationChoice>,
+    options?: { seedAgentChoice?: boolean },
+  ): void
   /** Re-apply a conversation's recorded pick to a freshly created / forked session. */
   applyChatChoice(session: LiveSession): Promise<void>
   /** Apply the agent's new-chat default mode when the conversation has no mode pick. */
@@ -459,10 +463,10 @@ export class SessionRegistryService {
     const sameAgentChoice = parentChoice !== undefined && parentChoice.agentId === agentId ? parentChoice : undefined
     this.host.patchChatChoice(childDshSessionId, {
       agentId,
-      modelId: sameAgentChoice?.modelId,
-      effort: sameAgentChoice?.effort,
-      mode: sameAgentChoice?.mode,
-      extraConfigs: sameAgentChoice?.extraConfigs === undefined ? undefined : { ...sameAgentChoice.extraConfigs },
+      ...(sameAgentChoice?.modelId === undefined ? {} : { modelId: sameAgentChoice.modelId }),
+      ...(sameAgentChoice?.effort === undefined ? {} : { effort: sameAgentChoice.effort }),
+      ...(sameAgentChoice?.mode === undefined ? {} : { mode: sameAgentChoice.mode }),
+      ...(sameAgentChoice?.extraConfigs === undefined ? {} : { extraConfigs: { ...sameAgentChoice.extraConfigs } }),
       pendingHandoff: { reason, fromAgentId },
     })
     this.host.persistAgents()
@@ -503,14 +507,18 @@ export class SessionRegistryService {
         `acp: conversation is locked to agent "${lockedTo}" once its first turn has started; start a new conversation to use another agent`,
       )
     }
-    // A switch to a DIFFERENT agent drops its model/effort/mode/configs: those
-    // values are the PREVIOUS agent's vocabulary (a `choice` from its catalog, a
-    // value of ITS `thought_level`, one of ITS `session/set_mode` ids, one of ITS
-    // extra config options) and would be rejected or silently remapped by the
-    // new one. Re-picking the SAME agent
-    // is not a switch, so its picks stand. `patchChatChoice` owns that rule —
-    // both entry points go through it so the two cannot drift.
-    this.host.patchChatChoice(dshSessionId, { agentId })
+    // A switch to a DIFFERENT agent drops the previous agent's
+    // model/effort/mode/configs (they are the previous agent's vocabulary: a
+    // `choice` from its catalog, a value of ITS `thought_level`, one of ITS
+    // `session/set_mode` ids, one of ITS extra config options) and seeds the
+    // TARGET agent's own remembered picks (`agentLastChoices`, validated
+    // against its catalog), so switching back restores what was last chosen for
+    // that agent. Re-picking the SAME agent is not a switch, so its picks
+    // stand. `patchChatChoice` owns that rule — both entry points go through it
+    // so the two cannot drift; the explicit `seedAgentChoice` flag keeps the
+    // seeding to THIS bind entry point (fork copies, locks, delegate binders
+    // and assistant dispatches write their own explicit axes).
+    this.host.patchChatChoice(dshSessionId, { agentId }, { seedAgentChoice: true })
   }
 
   /** The ACP agent a chat session was last pointed at, when one is known. */

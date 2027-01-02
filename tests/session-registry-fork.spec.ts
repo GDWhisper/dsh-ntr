@@ -5,6 +5,7 @@ import type { AcpConversationChoice } from '../src/protocol.ts'
 
 function makeRegistry(defaultId?: string) {
   let persistCount = 0
+  const patches: Array<{ dshSessionId: string; patch: Partial<AcpConversationChoice> }> = []
   const host: SessionRegistryHost = {
     hub: new EventHub(),
     defOf: id => id === 'alpha' || id === 'beta' ? { id } as never : undefined,
@@ -13,6 +14,7 @@ function makeRegistry(defaultId?: string) {
     canForkNow: () => false,
     forkSession: async () => { throw new Error('fork must not run') },
     patchChatChoice: (dshSessionId, patch) => {
+      patches.push({ dshSessionId, patch })
       const picks = registry.picks
       const current = picks.get(dshSessionId)
       const next = { ...current, ...patch }
@@ -33,7 +35,7 @@ function makeRegistry(defaultId?: string) {
     dropReleasedHolder: () => {},
   }
   const registry = new SessionRegistryService(host)
-  return { registry, persistCount: () => persistCount }
+  return { registry, patches, persistCount: () => persistCount }
 }
 
 describe('SessionRegistryService portable fork edges', () => {
@@ -52,6 +54,18 @@ describe('SessionRegistryService portable fork edges', () => {
       agentId: 'alpha',
       pendingHandoff: { reason: 'history', fromAgentId: 'alpha' },
     })
+  })
+
+  it('patches only the axes the portable parent actually picked (no undefined axis keys)', async () => {
+    const { registry, patches } = makeRegistry('alpha')
+    registry.picks.set('parent', { agentId: 'alpha', modelId: 'alpha@m1', pendingHandoff: { reason: 'history' } })
+    await registry.adoptForkedSession('child', 'parent', { mode: 'portable' })
+    const patch = patches.find(entry => entry.dshSessionId === 'child')?.patch
+    expect(patch).toBeDefined()
+    expect(patch).toMatchObject({ agentId: 'alpha', modelId: 'alpha@m1' })
+    expect(Object.hasOwn(patch!, 'effort')).toBe(false)
+    expect(Object.hasOwn(patch!, 'mode')).toBe(false)
+    expect(Object.hasOwn(patch!, 'extraConfigs')).toBe(false)
   })
 
   it('rejects id_conflict for a locked child even with no session rows, and skips fork capability for single-session agents', async () => {

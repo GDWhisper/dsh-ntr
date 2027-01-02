@@ -297,3 +297,18 @@ export interface AcpConversationChoice {
    */
   pendingHandoff?: PendingForkHandoff
 }
+
+/**
+ * One agent's last accepted composer picks, remembered across conversations
+ * (`agents.json`'s `agentLastChoices`). It holds the same axes a conversation
+ * pick carries minus everything conversation-scoped (`agentId`, `locked`,
+ * `pendingHandoff`): switching an unlocked conversation to this agent seeds
+ * these values when the agent's catalog still offers them, so model, thought
+ * level, mode and extra configs do not have to be re-picked for every switch.
+ */
+export interface AcpAgentLastChoice {
+  modelId?: string
+  effort?: string
+  mode?: string
+  extraConfigs?: Record<string, string | boolean>
+}

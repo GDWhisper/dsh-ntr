@@ -178,6 +178,7 @@ export type {
 } from './protocol/rpc.ts'
 
 export type {
+  AcpAgentLastChoice,
   AcpConversationChoice,
   ChatBindPayload,
   ChatConfigSetPayload,
