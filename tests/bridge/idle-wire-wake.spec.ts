@@ -240,7 +240,10 @@ describe('SubagentService generic idle update guards (unit)', () => {
 
   function createService(
     sessions: LiveSession[],
-    options: { isExternalLateOutputWatching?: (s: LiveSession) => boolean } = {},
+    options: {
+      isExternalLateOutputWatching?: (s: LiveSession) => boolean
+      isGenericIdleWakeAllowed?: (s: LiveSession) => boolean
+    } = {},
   ) {
     const hub = new EventHub()
     const wakes: Array<{ dshSessionId: string; text: string }> = []
@@ -250,6 +253,7 @@ describe('SubagentService generic idle update guards (unit)', () => {
       persistAgents: () => {},
       ambientTuning: () => ({ quietMs: 40, maxMs: 2_000 }),
       isExternalLateOutputWatching: options.isExternalLateOutputWatching,
+      isGenericIdleWakeAllowed: options.isGenericIdleWakeAllowed,
     })
     service.setDshAgentResolver(dshSessionId => ({
       session: { id: dshSessionId },
@@ -357,5 +361,29 @@ describe('SubagentService generic idle update guards (unit)', () => {
     await until(() => wakes.length === 1)
     expect(wakes[0]).toEqual({ dshSessionId: 'chat-plain', text: 'Genuine wake\n\nSecond paragraph' })
     clearAmbientState(plain)
+  })
+
+  it('skips generic idle collection when the host disallows it while another session still wakes', async () => {
+    const pi = makeSession({ sessionId: 's-pi-blocked', dshSessionId: 'chat-pi-blocked' })
+    const generic = makeSession({ sessionId: 's-generic-allowed', dshSessionId: 'chat-generic-allowed' })
+    const { service, wakes } = createService([pi, generic], {
+      isGenericIdleWakeAllowed: s => s.sessionId !== pi.sessionId,
+    })
+
+    service.trackBackgroundDrainText(pi, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'notify-1',
+      content: { type: 'text', text: 'Background task failed: reviewer' },
+    } as unknown as SessionUpdate)
+    expect(pi.backgroundReport).toBeUndefined()
+
+    service.trackBackgroundDrainText(generic, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'generic-1',
+      content: { type: 'text', text: 'Generic wake' },
+    } as unknown as SessionUpdate)
+    await until(() => wakes.length === 1)
+    expect(wakes[0]).toEqual({ dshSessionId: 'chat-generic-allowed', text: 'Generic wake' })
+    expect(pi.backgroundReport).toBeUndefined()
   })
 })

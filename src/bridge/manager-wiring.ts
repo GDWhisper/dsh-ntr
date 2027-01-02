@@ -5,7 +5,7 @@ import type {
   ActiveTurnView,
   AgentProbeModelsResult,
 } from '../protocol.ts'
-import { advisorToolActive, advisorToolAvailable, isDoubaoCommand } from '../protocol.ts'
+import { advisorToolActive, advisorToolAvailable, isDoubaoCommand, isPiCommand } from '../protocol.ts'
 import type { BridgeScope } from './identity.ts'
 import type {
   AdvisorSessionHooks,
@@ -29,7 +29,6 @@ import type { LiveSession } from './turn-stream.ts'
 import { resolveAgyStoreContext } from './agy-failure.ts'
 import { AgyLateOutputService } from './agy-late-output.ts'
 import { OpenCodeLateOutputService } from './opencode-late-output.ts'
-import { PiLateOutputService } from './pi-late-output.ts'
 import { piAgentDir } from './pi-subagents-files.ts'
 import { agyStoreRoot, isAntigravityAgent } from './agy-transcript.ts'
 import { ArchiveReleaseService } from './archive-release-service.ts'
@@ -110,7 +109,6 @@ export interface ManagerServices {
   subagents: SubagentService
   lateOutput: AgyLateOutputService
   openCodeLateOutput: OpenCodeLateOutputService
-  piLateOutput: PiLateOutputService
   settings: SettingsService
   choices: ChatChoiceService
   autoDefault: AutoDefaultService
@@ -156,7 +154,6 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
   let subagents!: SubagentService
   let lateOutput!: AgyLateOutputService
   let openCodeLateOutput!: OpenCodeLateOutputService
-  let piLateOutput!: PiLateOutputService
   let autoDefault!: AutoDefaultService
   let boot!: SessionBootService
 
@@ -395,7 +392,13 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     persistAgents: () => persistence.persistAgents(),
     ambientTuning: () => watchdog.ambientTuning,
     isExternalLateOutputWatching: session =>
-      lateOutput.isWatching(session) || openCodeLateOutput.isWatching(session) || piLateOutput.isWatching(session),
+      lateOutput.isWatching(session) || openCodeLateOutput.isWatching(session),
+    // Pi forwards background-task notifications and follow-up turns as wire
+    // updates; those must not restart the chat through the generic idle fallback.
+    isGenericIdleWakeAllowed: session => {
+      const def = defOf(session.agentId)
+      return def === undefined || !isPiCommand(def)
+    },
   }, polls.agyPoll, polls.openCodePoll, polls.piPoll)
   // The late-output watch reads Antigravity's private transcript. Every
   // manager capability arrives as a closure; the probe pair is the test
@@ -419,18 +422,6 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
       deliver: (session, text, failure) => failure === true
         ? subagents.deliverLateFailure(session, text, { sourceLabel: "the agent's late output (read from opencode.db)" })
         : subagents.deliverLateReport(session, text, undefined, { echoGuard: false, sourceLabel: "the agent's late output (read from opencode.db)" }),
-    },
-  })
-  piLateOutput = new PiLateOutputService({
-    agentDir: def => piAgentDir(def),
-    tuning: () => tuning,
-    silenceWindows: () => silenceWindowsOf(tuning),
-    host: {
-      defOf: agentId => defOf(agentId),
-      isBusy: session => session.running || hasPromptSlot(session),
-      deliver: (session, text, failure) => failure === true
-        ? subagents.deliverLateFailure(session, text, { sourceLabel: "the agent's late output (read from pi session)" })
-        : subagents.deliverLateReport(session, text, undefined, { echoGuard: false, sourceLabel: "the agent's late output (read from pi session)" }),
     },
   })
   // The settings / tuning cluster (see `SettingsService`) needs the live
@@ -690,7 +681,6 @@ export function wireManagerServices(input: ManagerWiringInput): ManagerServices 
     subagents,
     lateOutput,
     openCodeLateOutput,
-    piLateOutput,
     settings,
     choices,
     autoDefault,

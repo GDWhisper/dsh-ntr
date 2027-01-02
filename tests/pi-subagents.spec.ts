@@ -2,15 +2,14 @@
  * Pi (`pi-acp` + `pi-subagents`) observational subagent adapter tests:
  * wire parsers, async/sync/resume/wait lifecycle, restart reactivation,
  * read-only `status.json` polling, bounded `run-0/session.jsonl` detail reads,
- * `subagent-notify` parent JSONL late-output wakeups, and `agy` guard check.
+ * and `agy` guard check.
  */
-import { appendFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAgySubagentAdapter } from '../src/bridge/agy-subagents.ts'
-import { PiLateOutputService } from '../src/bridge/pi-late-output.ts'
 import { readPiChildDetail } from '../src/bridge/pi-subagent-detail.ts'
 import {
   findPiAsyncRunDir,
@@ -486,135 +485,5 @@ describe('PiSubagentAdapter lifecycle & polling', () => {
       status: 'pending',
     } as unknown as SessionUpdate, {} as never)
     expect(records).toHaveLength(0)
-  })
-})
-
-describe('PiLateOutputService (subagent-notify tail)', () => {
-  it('delivers only new subagent-notify messages, skips pending duplicates and dedupes by id', async () => {
-    const base = makeTempDir()
-    const agentDir = join(base, 'agent')
-    const proj = join(agentDir, 'sessions', '--M--repo--')
-    mkdirSync(proj, { recursive: true })
-    const parentFile = join(proj, `2026-12-30T02-06-08-116Z_${PARENT_ACP_ID}.jsonl`)
-    writeFileSync(parentFile, JSON.stringify({
-      type: 'custom_message',
-      customType: 'subagent-notify',
-      id: 'old-1',
-      content: 'Background task completed: old',
-    }) + '\n', 'utf8')
-
-    const delivered: Array<{ text: string; failure: boolean }> = []
-    const session = makeLiveSession()
-    const service = new PiLateOutputService({
-      agentDir: () => agentDir,
-      tuning: () => defaultTuning({ agyLateOutputPollMs: 15, agyLateOutputMaxMs: 2_000 }),
-      host: {
-        defOf: () => piDef({ PI_CODING_AGENT_DIR: agentDir }),
-        isBusy: () => false,
-        deliver: (_s, text, failure) => {
-          delivered.push({ text, failure: failure === true })
-          return true
-        },
-      },
-    })
-
-    service.arm(session, Date.now())
-    expect(service.isWatching(session)).toBe(true)
-
-    appendFileSync(parentFile, [
-      JSON.stringify({ type: 'custom', customType: 'subagent-notify-pending', id: 'p-1', data: { message: { content: 'dup' } } }),
-      JSON.stringify({ type: 'custom_message', customType: 'subagent-notify', id: 'new-1', content: 'Background task completed: **reviewer**\nOK' }),
-      JSON.stringify({ type: 'custom_message', customType: 'subagent-notify', id: 'new-1', content: 'Background task completed: **reviewer**\nOK' }),
-      JSON.stringify({ type: 'custom_message', customType: 'subagent-notify', id: 'new-2', content: 'Background task failed: **reviewer**\nError: boom' }),
-    ].join('\n') + '\n', 'utf8')
-
-    await vi.waitFor(() => {
-      expect(delivered).toHaveLength(2)
-    }, { timeout: 1_000 })
-    expect(delivered[0]).toEqual({ text: 'Background task completed: **reviewer**\nOK', failure: false })
-    expect(delivered[1]).toEqual({ text: 'Background task failed: **reviewer**\nError: boom', failure: true })
-
-    service.disarm(session)
-    expect(service.isWatching(session)).toBe(false)
-  })
-
-  it('skips an oversized (>2 MiB) single JSONL line and still delivers later notifies', async () => {
-    const base = makeTempDir()
-    const agentDir = join(base, 'agent')
-    const proj = join(agentDir, 'sessions', '--M--repo--')
-    mkdirSync(proj, { recursive: true })
-    const parentFile = join(proj, `2026-12-30T02-06-08-116Z_${PARENT_ACP_ID}.jsonl`)
-    writeFileSync(parentFile, '', 'utf8')
-
-    const delivered: string[] = []
-    const session = makeLiveSession()
-    const service = new PiLateOutputService({
-      agentDir: () => agentDir,
-      tuning: () => defaultTuning({ agyLateOutputPollMs: 15, agyLateOutputMaxMs: 2_000 }),
-      host: {
-        defOf: () => piDef({ PI_CODING_AGENT_DIR: agentDir }),
-        isBusy: () => false,
-        deliver: (_s, text) => {
-          delivered.push(text)
-          return true
-        },
-      },
-    })
-
-    service.arm(session, Date.now())
-    const huge = JSON.stringify({ type: 'message', blob: 'x'.repeat(2 * 1024 * 1024 + 512) })
-    const notify = JSON.stringify({
-      type: 'custom_message',
-      customType: 'subagent-notify',
-      id: 'after-huge',
-      content: [{ type: 'text', text: 'Background task completed: after huge line' }],
-    })
-    appendFileSync(parentFile, `${huge}\n${notify}\n`, 'utf8')
-
-    await vi.waitFor(() => {
-      expect(delivered).toEqual(['Background task completed: after huge line'])
-    }, { timeout: 1_500 })
-    service.disarm(session)
-  })
-
-  it('expires watch when a stuck non-terminal dispatch falls outside silenceWindows', async () => {
-    const base = makeTempDir()
-    const agentDir = join(base, 'agent')
-    const proj = join(agentDir, 'sessions', '--M--repo--')
-    mkdirSync(proj, { recursive: true })
-    const parentFile = join(proj, `2026-12-30T02-06-08-116Z_${PARENT_ACP_ID}.jsonl`)
-    writeFileSync(parentFile, '', 'utf8')
-
-    const session = makeLiveSession({
-      subagentFacts: new Map([['pi', new Map([['call_stuck', {
-        toolCallId: 'call_stuck',
-        status: 'running',
-        completed: false,
-        detached: true,
-        sawWorkerUpdate: false,
-        catalogReported: false,
-        catalogLabel: 'reviewer',
-        catalogLabelIdentified: true,
-        startedAt: 1,
-        lastActivityAt: 1,
-        counts: { updates: 0, toolCalls: 0, textChars: 0 },
-      }]])]]),
-    })
-    const service = new PiLateOutputService({
-      agentDir: () => agentDir,
-      tuning: () => defaultTuning({ agyLateOutputPollMs: 15, agyLateOutputMaxMs: 60 }),
-      silenceWindows: () => ({ silenceMs: 100, openToolCeilingMs: 200 }),
-      host: {
-        defOf: () => piDef({ PI_CODING_AGENT_DIR: agentDir }),
-        isBusy: () => false,
-        deliver: () => true,
-      },
-    })
-
-    service.arm(session, Date.now())
-    expect(service.isWatching(session)).toBe(true)
-    await vi.waitFor(() => {
-      expect(service.isWatching(session)).toBe(false)
-    }, { timeout: 1_000 })
   })
 })

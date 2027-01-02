@@ -47,7 +47,6 @@ import {
 import { DEFAULT_TUNING } from './tuning.ts'
 import type { AgyLateOutputService } from './agy-late-output.ts'
 import type { OpenCodeLateOutputService } from './opencode-late-output.ts'
-import type { PiLateOutputService } from './pi-late-output.ts'
 import type { ArchiveReleaseService } from './archive-release-service.ts'
 import { AgentBridge } from './agent-bridge.ts'
 import type { BridgeRegistryService } from './bridge-registry-service.ts'
@@ -227,11 +226,10 @@ export class BridgeManager {
     }
   }
 
-  /** Start watching a closed chat turn's transcript / DB (`AgyLateOutputService` / `OpenCodeLateOutputService` / `PiLateOutputService`). */
+  /** Start watching a closed chat turn's transcript / DB (`AgyLateOutputService` / `OpenCodeLateOutputService`). */
   armLateOutputWatch(session: LiveSession, closedAt: number): void {
     this.lateOutput.arm(session, closedAt)
     this.openCodeLateOutput.arm(session, closedAt)
-    this.piLateOutput.arm(session, closedAt)
   }
 
   /**
@@ -309,7 +307,6 @@ export class BridgeManager {
     this.subagents = wired.subagents
     this.lateOutput = wired.lateOutput
     this.openCodeLateOutput = wired.openCodeLateOutput
-    this.piLateOutput = wired.piLateOutput
     this.settings = wired.settings
     this.choices = wired.choices
     this.autoDefault = wired.autoDefault
@@ -353,7 +350,6 @@ export class BridgeManager {
       // subagent poll reads the same process's transcripts — same rule.
       this.lateOutput.disarm(session)
       this.openCodeLateOutput.disarm(session)
-      this.piLateOutput.disarm(session)
       this.subagents.disarmFactPolls(session)
       this.subagents.terminalizeSessionDispatches(session, status)
     }, (session, update) => {
@@ -1087,7 +1083,6 @@ export class BridgeManager {
    */
   private readonly lateOutput: AgyLateOutputService
   private readonly openCodeLateOutput: OpenCodeLateOutputService
-  private readonly piLateOutput: PiLateOutputService
   private sessionWorkspaceResolver?: SessionWorkspaceResolver
   private attachmentResolver?: unknown
 

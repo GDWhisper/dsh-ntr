@@ -62,6 +62,8 @@ export interface SubagentHost {
   ambientTuning(): { quietMs: number; maxMs: number }
   /** Whether a dedicated external store watch (`agy` transcript / `opencode.db`) owns `session`. */
   isExternalLateOutputWatching?(session: LiveSession): boolean
+  /** Whether the generic idle wire fallback may wake the chat for `session`. */
+  isGenericIdleWakeAllowed?(session: LiveSession): boolean
 }
 
 /**
@@ -296,6 +298,7 @@ export class SubagentService {
     // Any CodeBuddy `_meta` belongs exclusively to §6.2/§6.3 `DrainLedger`.
     if (meta !== undefined) return
     if (this.host.isExternalLateOutputWatching?.(session) === true) return
+    if (this.host.isGenericIdleWakeAllowed?.(session) === false) return
 
     const kind = String(raw.sessionUpdate ?? '')
     const toolCallId = typeof raw.toolCallId === 'string' && raw.toolCallId !== '' ? raw.toolCallId : undefined
