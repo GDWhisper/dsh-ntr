@@ -476,6 +476,9 @@ export function AssistantChat({
 
   const receiptLimit = compact ? 2 : 3
   const showEmptyHero = messages.length === 0
+  // In an empty conversation only in-flight tasks are current work; settled
+  // receipts belong to an earlier conversation and stay in the activity drawer.
+  const receiptTasks = showEmptyHero ? tasks.filter(task => task.status === 'running') : tasks
   const logoStyle = assistantLogoStyle(snapshot?.settings)
 
   const attachButton = (
@@ -598,11 +601,11 @@ export function AssistantChat({
             </div>
           )}
 
-          {tasks.length > 0 && (
+          {receiptTasks.length > 0 && (
             <div className={showEmptyHero ? 'ntr-asst-hero-receipts' : undefined}>
               <AssistantTaskReceipts
                 acp={acp}
-                tasks={tasks}
+                tasks={receiptTasks}
                 onOpenSession={onOpenSession}
                 limit={receiptLimit}
                 {...(onOpenActivity === undefined ? {} : { onViewAll: onOpenActivity })}

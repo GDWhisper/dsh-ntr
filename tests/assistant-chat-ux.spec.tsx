@@ -179,6 +179,53 @@ describe('Phase 2 assistant chat UX enhancements', () => {
     expect(onViewAll).toHaveBeenCalledTimes(1)
   })
 
+  it('shows only in-flight task receipts in an empty conversation and keeps settled ones for non-empty chats', () => {
+    const baseTask = {
+      workspaceId: 'ws-1',
+      workspaceTitle: 'Repo',
+      cwd: '/repo',
+      agentId: 'a1',
+      task: 'work',
+      createdAt: 1000,
+      updatedAt: 2000,
+    }
+    const settled = {
+      ...baseTask,
+      id: 't-done',
+      sessionId: 's-done',
+      title: 'Last session task',
+      status: 'finished' as const,
+      finishedAt: 2000,
+    }
+    const running = {
+      ...baseTask,
+      id: 't-run',
+      sessionId: 's-run',
+      title: 'Running task',
+      status: 'running' as const,
+    }
+
+    const emptyStore = makeFakeStore({}, { tasks: [settled] })
+    const { rerender } = render(<AssistantPanel acp={emptyStore.acp} onOpenSession={vi.fn()} />)
+    expect(screen.queryByText('Last session task')).toBeNull()
+    expect(screen.queryByRole('button', { name: '查看会话' })).toBeNull()
+
+    // In-flight work stays visible in the hero for reassurance.
+    const runningStore = makeFakeStore({}, { tasks: [settled, running] })
+    rerender(<AssistantPanel acp={runningStore.acp} onOpenSession={vi.fn()} />)
+    expect(screen.getByText('Running task')).toBeTruthy()
+    expect(screen.queryByText('Last session task')).toBeNull()
+
+    // A non-empty conversation keeps the settled receipt as a record of the dispatched task.
+    const chatStore = makeFakeStore({}, {
+      tasks: [settled],
+      messages: [{ id: 'u-1', role: 'user', text: 'hi', createdAt: 1, status: 'done' }],
+    })
+    rerender(<AssistantPanel acp={chatStore.acp} onOpenSession={vi.fn()} />)
+    expect(screen.getByText('Last session task')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '查看会话' })).toBeTruthy()
+  })
+
   it('traps Tab inside drawer while skipping hidden/display:none descendants', () => {
     function DrawerFixture() {
       const ref = useRef<HTMLDivElement | null>(null)
