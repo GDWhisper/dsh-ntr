@@ -1,5 +1,10 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { BridgeManager } from '../../src/bridge.ts'
 import { SettingsService, type SettingsHost } from '../../src/bridge/settings-service.ts'
+import { EventHub } from '../../src/impl.ts'
 import { DEFAULT_TUNING } from '../../src/bridge/tuning.ts'
 import type { BridgeTuning } from '../../src/bridge/types.ts'
 import { DEFAULT_DELEGATE_GUIDANCE } from '../../src/protocol.ts'
@@ -437,5 +442,104 @@ describe('delegate choice settings (settings layer)', () => {
 
     await second.setDelegateSettings({ agentDefaults: { alpha: null } })
     expect(second.delegateSettings().agentDefaults?.alpha).toEqual({ enabled: false })
+  })
+})
+
+describe('delegate roster order settings', () => {
+  it('the manager reconciles the registration when the global default or the order moves', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-ntr-delegate-order-'))
+    const manager = new BridgeManager([
+      { id: 'alpha', title: 'Alpha', command: process.execPath, args: [], env: {}, cwd: root, allowedCwdRoots: [root] },
+      { id: 'beta', title: 'Beta', command: process.execPath, args: [], env: {}, cwd: root, allowedCwdRoots: [root] },
+    ], new EventHub(), 500, join(root, 'agents.json'), join(root, 'catalog.json'), false)
+    let syncs = 0
+    manager.setDelegateRegistration({ sync: () => { syncs += 1 }, toolAvailable: true, restrictAvailable: true })
+    try {
+      await manager.setDefaultAgent('alpha')
+      expect(syncs).toBe(1)
+      await manager.setDelegateSettings({ agentOrder: ['beta', 'alpha'] })
+      expect(syncs).toBe(2)
+      expect(manager.delegateSettings()?.agentOrder).toEqual(['beta', 'alpha'])
+      await manager.setDelegateSettings({ defaultAgent: 'beta' })
+      expect(syncs).toBe(3)
+    } finally {
+      await manager.shutdownAll()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('reports the baseline order, lets a settings override win per key, and copies on persist/read', async () => {
+    const { host } = fakeHost()
+    const settings = new SettingsService(host)
+    settings.setConfiguredDelegate({ agentOrder: ['b', 'a'] })
+    expect(settings.delegateSettings()).toMatchObject({
+      agentOrder: ['b', 'a'],
+      configured: { agentOrder: ['b', 'a'] },
+    })
+    await settings.setDelegateSettings({ agentOrder: ['a', 'b'] })
+    expect(settings.delegateSettings()).toMatchObject({
+      agentOrder: ['a', 'b'],
+      configured: { agentOrder: ['b', 'a'] },
+    })
+    expect(settings.persistedSettings().delegate).toEqual({ agentOrder: ['a', 'b'] })
+    // Snapshot and write inputs are copied: later caller mutations cannot
+    // reach the running override.
+    const snapshot = settings.persistedSettings()
+    snapshot.delegate?.agentOrder?.push('ghost')
+    expect(settings.delegateSettings().agentOrder).toEqual(['a', 'b'])
+    await settings.setDelegateSettings({ reset: ['agentOrder'] })
+    expect(settings.delegateSettings().agentOrder).toEqual(['b', 'a'])
+    expect(settings.persistedSettings().delegate).toBeUndefined()
+  })
+
+  it('restores a persisted order on a fresh instance and drops malformed orders key by key', () => {
+    const settings = new SettingsService(fakeHost().host)
+    settings.setConfiguredDelegate({ agentOrder: ['b', 'a'] })
+    settings.loadPersistedSettings({ delegate: { agentOrder: ['c', 'b'], timeoutMs: 600_000 } })
+    expect(settings.delegateSettings().agentOrder).toEqual(['c', 'b'])
+    expect(settings.delegateSettings().timeoutMs).toBe(600_000)
+    // Malformed order disappears; the legal sibling survives and the baseline
+    // decides the order again.
+    settings.loadPersistedSettings({ delegate: { agentOrder: ['Bad Id'], timeoutMs: 600_000 } })
+    expect(settings.delegateSettings().agentOrder).toEqual(['b', 'a'])
+    expect(settings.delegateSettings().timeoutMs).toBe(600_000)
+  })
+
+  it('treats an empty override as no custom order while keeping the baseline configured fact', async () => {
+    const settings = new SettingsService(fakeHost().host)
+    settings.setConfiguredDelegate({ agentOrder: ['b', 'a'] })
+    await settings.setDelegateSettings({ agentOrder: [] })
+    expect(settings.delegateSettings()).not.toHaveProperty('agentOrder')
+    expect(settings.delegateSettings().configured?.agentOrder).toEqual(['b', 'a'])
+    expect(settings.persistedSettings().delegate).toEqual({ agentOrder: [] })
+  })
+
+  it('drops an empty configured order and copies the baseline list on write and read', async () => {
+    const { host } = fakeHost()
+    const settings = new SettingsService(host)
+    const source = ['b', 'a']
+    settings.setConfiguredDelegate({ agentOrder: source })
+    source.push('ghost')
+    const view = settings.delegateSettings()
+    expect(view.configured?.agentOrder).toEqual(['b', 'a'])
+    view.configured?.agentOrder?.push('ghost')
+    expect(settings.delegateSettings().configured?.agentOrder).toEqual(['b', 'a'])
+    // An empty list asks for nothing and must not become a baseline fact the
+    // settings card has to explain or reset.
+    settings.setConfiguredDelegate({ agentOrder: [] })
+    expect(settings.delegateSettings()).not.toHaveProperty('configured')
+    expect(settings.delegateSettings()).not.toHaveProperty('agentOrder')
+    await settings.setDelegateSettings({ agentOrder: ['a', 'b'] })
+    expect(settings.delegateSettings().agentOrder).toEqual(['a', 'b'])
+    expect(settings.delegateSettings().configured).toBeUndefined()
+  })
+
+  it('a settings write reconciles the registration so the new order reaches the next request header', async () => {
+    const { host, calls } = fakeHost()
+    const settings = new SettingsService(host)
+    await settings.setDelegateSettings({ agentOrder: ['c', 'a'] })
+    expect(calls.sync).toBe(1)
+    await settings.setDelegateSettings({ reset: ['agentOrder'] })
+    expect(calls.sync).toBe(2)
   })
 })

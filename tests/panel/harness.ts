@@ -312,6 +312,7 @@ export async function mountDefaults(
       if (patch.guidance !== undefined) next.guidance = patch.guidance
       if (patch.timeoutMs !== undefined) next.timeoutMs = patch.timeoutMs
       if (patch.defaultAgent !== undefined) next.defaultAgent = patch.defaultAgent
+      if (patch.agentOrder !== undefined) next.agentOrder = [...patch.agentOrder]
       if (patch.agentDefaults !== undefined) {
         const merged = { ...(current.agentDefaults ?? {}) }
         for (const [id, entry] of Object.entries(patch.agentDefaults)) {
@@ -323,11 +324,17 @@ export async function mountDefaults(
       for (const key of patch.reset ?? []) {
         if (key === 'defaultAgent') next.defaultAgent = current.configured?.defaultAgent
         if (key === 'agentDefaults') next.agentDefaults = current.configured?.agentDefaults ?? {}
+        if (key === 'agentOrder') {
+          const baseline = current.configured?.agentOrder
+          if (baseline === undefined) delete next.agentOrder
+          else next.agentOrder = [...baseline]
+        }
         if (key === 'guidance') next.guidance = current.configured?.guidance ?? 'off'
         if (key === 'timeoutMs') next.timeoutMs = current.configured?.timeoutMs ?? current.defaultTimeoutMs ?? next.timeoutMs
       }
       // Host view hygiene (delegateSettingsView): an empty map is NO key.
       if (next.agentDefaults !== undefined && Object.keys(next.agentDefaults).length === 0) delete next.agentDefaults
+      if (next.agentOrder !== undefined && next.agentOrder.length === 0) delete next.agentOrder
       next.resolvedDefaultAgent = next.defaultAgent ?? next.globalDefaultAgent
       current = next
       return { ok: true, value: { delegate: structuredClone(current) } }
@@ -344,7 +351,7 @@ export async function mountDefaults(
 /** The head button of one agent's delegation card (the card's only button). */
 function cardHead(agentId: string): HTMLElement {
   const body = document.getElementById(`dwa-delegate-defaults-${agentId}`)
-  const head = body?.parentElement?.querySelector('button')
+  const head = body?.parentElement?.querySelector<HTMLElement>('.dwa-acc-toggle')
   if (head == null) throw new Error(`no delegation card for ${agentId}`)
   return head
 }

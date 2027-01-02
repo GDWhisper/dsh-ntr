@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { validateDelegateSettings } from '../../src/impl.ts'
-import { delegateAgentDoc, delegateAgentDocs, delegateAgentDocLine, delegateRosterDigest, delegateRosterText, resolveDelegateAgentTarget } from '../../src/impl/delegate-doc.ts'
+import { validateDelegateConfig, validateDelegateSettings } from '../../src/impl.ts'
+import { delegateAgentDoc, delegateAgentDocs, delegateAgentDocLine, delegateRosterDigest, delegateRosterDocs, delegateRosterText, orderDelegateAgentViews, resolveDelegateAgentTarget } from '../../src/impl/delegate-doc.ts'
 import { DELEGATE_DESCRIPTION_MAX, DELEGATE_IDENTITY_MAX } from '../../src/protocol.ts'
 
 describe('delegate roster rows (the tool schema grammar)', () => {
@@ -33,6 +33,16 @@ describe('delegate roster rows (the tool schema grammar)', () => {
       .toBe('- pi: defaults: follow the process itself')
     expect(delegateAgentDocLine({ id: 'pi', title: '' }))
       .toBe('- pi: defaults: follow the process itself')
+  })
+
+  it('marks the effective default agent right after its name', () => {
+    expect(delegateAgentDocLine({ id: 'agy', title: 'AGY', isDefault: true }))
+      .toBe('- agy (AGY) (default): defaults: follow the process itself')
+    expect(delegateAgentDocLine({ id: 'pi', title: 'pi', isDefault: true }))
+      .toBe('- pi (default): defaults: follow the process itself')
+    // The marker is part of the rendered schema, so it must churn the digest.
+    expect(delegateRosterDigest([{ id: 'agy', title: 'AGY', isDefault: true }]))
+      .not.toBe(delegateRosterDigest([{ id: 'agy', title: 'AGY' }]))
   })
 
   it('drops trailing sentence punctuation so the joined row never doubles it', () => {
@@ -140,8 +150,38 @@ describe('delegate roster rows (the tool schema grammar)', () => {
     expect(delegateAgentDocs(
       [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }],
       { c: { enabled: false } },
-      'a',
+      { excludeAgentId: 'a' },
     )).toEqual([{ id: 'b', title: 'B' }])
+  })
+
+  it('orders by the persisted delegation order, ignoring unknown/duplicate ids and appending unlisted agents', () => {
+    const views = [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }]
+    expect(orderDelegateAgentViews(views, undefined)).toEqual(views)
+    expect(orderDelegateAgentViews(views, [])).toEqual(views)
+    expect(orderDelegateAgentViews(views, ['c', 'ghost', 'a', 'c']).map(view => view.id)).toEqual(['c', 'a', 'b'])
+    expect(delegateAgentDocs(views, { b: { enabled: false } }, { agentOrder: ['c', 'a'], defaultAgentId: 'a' }))
+      .toEqual([{ id: 'c', title: 'C' }, { id: 'a', title: 'A', isDefault: true }])
+  })
+
+  it('marks only the default the runtime would really pick; disabled/missing defaults move or clear the marker', () => {
+    const views = [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }]
+    // c is the delegate default but disabled: runtime falls back to the global
+    // default a, so a carries the marker and the disabled c is omitted entirely.
+    expect(delegateRosterDocs(views, {
+      agentDefaults: { c: { enabled: false } },
+      defaultAgent: 'c',
+      globalDefaultAgent: 'a',
+      agentOrder: ['c', 'b', 'a'],
+    }).map(doc => [doc.id, doc.isDefault === true])).toEqual([['b', false], ['a', true]])
+    // No resolvable default: no marker is invented.
+    expect(delegateRosterDocs(views, { agentDefaults: { c: { enabled: false } }, defaultAgent: 'c' })
+      .every(doc => doc.isDefault !== true)).toBe(true)
+    // Caller self-exclusion follows the same fallback rule (never marks the caller).
+    expect(delegateRosterDocs(views, {
+      agentDefaults: undefined,
+      defaultAgent: 'a',
+      globalDefaultAgent: 'b',
+    }, 'a').map(doc => [doc.id, doc.isDefault === true])).toEqual([['b', true], ['c', false]])
   })
 
   it('resolves delegate targets cleanly with caller exclusion and self-default fallback rules', () => {
@@ -299,6 +339,32 @@ describe('delegate description and enabled validation', () => {
     // Shape only: the validator never checks the agent roster.
     expect(validateDelegateSettings({ agentDefaults: { 'ghost-agent': { description: 'still stored' } } }))
       .toEqual({ agentDefaults: { 'ghost-agent': { description: 'still stored' } } })
+  })
+})
+
+describe('delegation order validation', () => {
+  it('keeps legal agent ids in order, deduplicated, on both doors', () => {
+    expect(validateDelegateConfig({ agentOrder: ['c', 'a', 'c'] })).toEqual({ agentOrder: ['c', 'a'] })
+    expect(validateDelegateSettings({ agentOrder: ['c', 'a', 'c'] })).toEqual({ agentOrder: ['c', 'a'] })
+    expect(validateDelegateSettings({ agentOrder: [] })).toEqual({ agentOrder: [] })
+    expect(validateDelegateSettings({ reset: ['agentOrder'] })).toEqual({ reset: ['agentOrder'] })
+    // Shape only: a legal id that is not configured right now is kept.
+    expect(validateDelegateSettings({ agentOrder: ['ghost-agent'] })).toEqual({ agentOrder: ['ghost-agent'] })
+  })
+
+  it('rejects non-arrays and illegal ids on both doors', () => {
+    for (const bad of ['pi', 42, {}, null]) {
+      expect(() => validateDelegateConfig({ agentOrder: bad })).toThrow(/agentOrder must be an array/)
+      expect(() => validateDelegateSettings({ agentOrder: bad })).toThrow(/agentOrder must be an array/)
+    }
+    for (const bad of ['Bad Id', '', 42, null, true]) {
+      expect(() => validateDelegateConfig({ agentOrder: ['pi', bad] })).toThrow(/agentOrder\[1\] must be a legal agent id/)
+      expect(() => validateDelegateSettings({ agentOrder: [bad] })).toThrow(/agentOrder\[0\] must be a legal agent id/)
+    }
+  })
+
+  it('refuses writing and resetting agentOrder in the same call', () => {
+    expect(() => validateDelegateSettings({ agentOrder: ['pi'], reset: ['agentOrder'] })).toThrow(/cannot be both written and reset/)
   })
 })
 

@@ -32,10 +32,12 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import type { AcpAgentCatalog, AcpCatalogChoice, AcpCatalogOption, AcpDelegateAgentDefaults, AcpDelegateSettings } from '../../protocol.ts'
 import { DELEGATE_DESCRIPTION_MAX } from '../../protocol.ts'
 import type { AcpStore, UiState } from '../store.ts'
+import { orderDelegateAgentViews } from '../../impl/delegate-doc.ts'
 import { PillSwitch } from '../skills-mcp-preference.tsx'
 import { formatModelChoiceLabel, programKeyForAgent } from '../agent-label-text.ts'
 import { AgentAvatar } from './agent-avatar.tsx'
 import { IdentityField } from './delegate-identity.tsx'
+import { DelegateDragHandle, useDelegateReorder } from './delegate-reorder.tsx'
 import { SearchableSelect, type SearchableSelectOption } from './searchable-select.tsx'
 
 /** Warn foreground for a kept-but-stale / deleted option (constraint 34). */
@@ -283,6 +285,13 @@ export function isDelegateAgentEnabled(
   return agentDefaults?.[agentId]?.enabled !== false
 }
 
+/** Array equality for the persisted delegation order; the empty list means the same as absent. */
+function sameAgentOrder(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const left = a ?? []
+  const right = b ?? []
+  return left.length === right.length && left.every((id, index) => id === right[index])
+}
+
 /** Canonical equality of two per-agent entries (absent axis = follow default, absent enabled = true). */
 export function delegateEntriesEqual(
   a: AcpDelegateAgentDefaults | undefined,
@@ -492,8 +501,12 @@ function AgentDefaultsRow(props: {
   /** Folded or open — owned by the section so「全部收起」can drive every row. */
   open: boolean
   onToggle: () => void
+  /** Card classes from the reorder hook (`dwa-preference-block` plus drag/drop marks). */
+  cardClass: string
+  /** Dedicated drag grip; absent when only one card exists. */
+  dragHandle?: ReactNode
 }) {
-  const { acp, ui, delegate, agentId, title, open, onToggle } = props
+  const { acp, ui, delegate, agentId, title, open, onToggle, cardClass, dragHandle } = props
   const catalog = ui.modelCatalogs[agentId]?.catalog
   const program = programKeyForAgent(ui.agents, agentId)
   const age = catalogAge(ui.modelCatalogs[agentId]?.updatedAt)
@@ -612,8 +625,9 @@ function AgentDefaultsRow(props: {
   })
 
   return (
-    <div className="dwa-preference-block">
+    <div className={cardClass} data-delegate-card={agentId}>
       <div className={`dwa-acc-head${enabled ? '' : ' is-disabled'}`}>
+        {dragHandle}
         <button
           type="button"
           className="dwa-acc-toggle"
@@ -792,9 +806,19 @@ export function SubagentDefaults(props: { acp: AcpStore; ui: UiState }) {
       void acp.loadCachedModels(agent.id)
     }
   })
+  const roster = delegate === undefined ? [] : orderDelegateAgentViews(ui.agents, delegate.agentOrder)
+  // The reorder hook owns pointer + keyboard state; it must run before the
+  // early return so the section's hook order stays stable while the delegate
+  // view is still arriving.
+  const reorder = useDelegateReorder({
+    ids: roster.map(agent => agent.id),
+    titleOf: id => roster.find(agent => agent.id === id)?.title ?? id,
+    label: (zh, en) => acp.label(zh, en),
+    onReorder: ids => { void acp.setDelegateSettings({ agentOrder: [...ids] }) },
+    enabled: roster.length > 1,
+  })
   if (delegate === undefined) return null
 
-  const roster = ui.agents
   const enabledRoster = roster.filter(agent => isDelegateAgentEnabled(delegate.agentDefaults, agent.id))
   const allDisabled = roster.length > 0 && enabledRoster.length === 0
   const current = delegate.defaultAgent
@@ -813,6 +837,17 @@ export function SubagentDefaults(props: { acp: AcpStore; ui: UiState }) {
       ? acp.label(`默认（当前：${resolved}，已禁用）`, `Default (now: ${resolved}, disabled)`)
       : acp.label(`默认（当前：${resolved}）`, `Default (now: ${resolved})`)
   const defaultOverridden = configuredDefault !== undefined && configuredDefault !== current
+  // Compare what the user can see: stale ids left behind in either order list
+  // are ignored, and an empty configured list means the registry order.
+  const configuredOrder = delegate.configured?.agentOrder
+  const configuredVisible = configuredOrder === undefined || configuredOrder.length === 0
+    ? undefined
+    : orderDelegateAgentViews(ui.agents, configuredOrder).map(agent => agent.id)
+  const orderOverridden = configuredVisible !== undefined && !sameAgentOrder(configuredVisible, roster.map(agent => agent.id))
+  const configuredOrderText = configuredVisible === undefined
+    ? ''
+    : configuredVisible.map(id => roster.find(agent => agent.id === id)?.title ?? id).join(' → ')
+  const shownConfiguredOrder = configuredOrderText.length > 72 ? `${configuredOrderText.slice(0, 71)}…` : configuredOrderText
 
   const isOpen = (id: string): boolean => openIds.includes(id)
   const toggleAgent = (id: string): void => {
@@ -827,8 +862,8 @@ export function SubagentDefaults(props: { acp: AcpStore; ui: UiState }) {
           <h4 className="dwa-section-title dwa-subsection-title">{acp.label('子智能体委派配置', 'Agent delegation')}</h4>
           <p className="dwa-section-copy">
             {acp.label(
-              '只影响 acp_delegate；「默认」跟随智能体进程自身。',
-              'Affects acp_delegate only; "Default" follows the agent process itself.',
+              '只影响 acp_delegate；拖动卡片调整顺序，「默认」跟随智能体进程自身。',
+              'Affects acp_delegate only; drag cards to reorder, and "Default" follows the agent process itself.',
             )}
           </p>
         </div>
@@ -913,14 +948,26 @@ export function SubagentDefaults(props: { acp: AcpStore; ui: UiState }) {
               </button>
             </div>
           )}
+          {orderOverridden && (
+            <div className="dwa-deadline-flag" title={configuredOrderText}>
+              ⚠ {acp.label(`配置文件要求顺序：${shownConfiguredOrder}`, `The config file asks for this order: ${shownConfiguredOrder}`)}
+            </div>
+          )}
+          {orderOverridden && (
+            <div className="dwa-deadline-reset">
+              <button type="button" className="dwa-btn dwa-btn-secondary" onClick={() => void acp.resetDelegateSetting('agentOrder')}>
+                {acp.label('恢复配置文件的值', 'Use config file value')}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       {/* One card per agent, as siblings of the picker above — not rows inside
           it: each one's fold is its own boundary, and a nested card would put
           two surfaces inside each other. */}
-      <div className="dwa-default-list">
-        {roster.map(agent => (
+      <div className="dwa-default-list" ref={reorder.listRef}>
+        {roster.map((agent, index) => (
           <AgentDefaultsRow
             key={agent.id}
             acp={acp}
@@ -930,9 +977,18 @@ export function SubagentDefaults(props: { acp: AcpStore; ui: UiState }) {
             title={agent.title}
             open={isOpen(agent.id)}
             onToggle={() => toggleAgent(agent.id)}
+            cardClass={reorder.cardClass(agent.id, index)}
+            dragHandle={roster.length > 1 ? (
+              <DelegateDragHandle
+                title={agent.title}
+                label={(zh, en) => acp.label(zh, en)}
+                handlers={reorder.gripProps(agent.id)}
+              />
+            ) : undefined}
           />
         ))}
       </div>
+      <span className="dwa-sr-only" role="status" aria-live="polite" aria-atomic="true">{reorder.status}</span>
     </div>
   )
 }

@@ -466,6 +466,12 @@ export interface AcpDelegateConfig {
   /** Deployment-baseline delegation default agent (a legal agent id). */
   defaultAgent?: string
   /**
+   * Preferred order of agents in the delegation roster, by agent id. Unknown
+   * ids are ignored; agents not listed follow in the live registry order.
+   * This orders the delegation list only — never the agent registry itself.
+   */
+  agentOrder?: string[]
+  /**
    * Deployment-baseline per-agent choice defaults. Shape-validated only: a
    * value the agent no longer offers persists and is marked stale at runtime.
    */

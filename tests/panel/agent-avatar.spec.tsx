@@ -126,7 +126,8 @@ describe('panel surfaces using AgentAvatar', () => {
     // aria-label; scope the query to the accordion head itself.
     const headOf = (agentId: string, name: RegExp) =>
       within(document.getElementById(`dwa-delegate-defaults-${agentId}`)!.parentElement!.querySelector('.dwa-acc-head')!)
-        .getByRole('button', { name })
+        .getByRole('button', { name: new RegExp(`^${name.source}`) })
+        .closest<HTMLElement>('.dwa-acc-toggle')!
     const cbHead = headOf('codebuddy', /CodeBuddy/)
     expect(cbHead.querySelector('.dwa-agent-avatar.dwa-acc-avatar.has-brand svg')).not.toBeNull()
     const customHead = headOf('custom-one', /Custom One/)

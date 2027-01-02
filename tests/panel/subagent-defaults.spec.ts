@@ -53,7 +53,7 @@ describe('SubagentDefaults — default agent', () => {
     // repeating the rule on every agent was boilerplate (constraint 33).
     expect(screen.queryByText('委派该智能体时的默认选择；「默认」跟随智能体进程自身。')).toBeNull()
     // Said ONCE, on the section that owns the rule.
-    expect(screen.getByText('只影响 acp_delegate；「默认」跟随智能体进程自身。')).toBeDefined()
+    expect(screen.getByText('只影响 acp_delegate；拖动卡片调整顺序，「默认」跟随智能体进程自身。')).toBeDefined()
     const section = screen.getByText('子智能体委派配置').closest('.dwa-section-heading')?.parentElement
     expect(section?.textContent ?? '').not.toContain('Agent')
   })

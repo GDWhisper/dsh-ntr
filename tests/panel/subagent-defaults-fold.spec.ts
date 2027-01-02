@@ -22,9 +22,9 @@ function cardOf(agentId: string): HTMLElement {
   return body.parentElement
 }
 
-/** The fold button: the card's one button, whichever name it ends up with. */
+/** The fold button (the drag grip is a sibling button, so select by role class). */
 function headOf(agentId: string): HTMLElement {
-  const head = cardOf(agentId).querySelector('button')
+  const head = cardOf(agentId).querySelector<HTMLElement>('.dwa-acc-toggle')
   if (head === null) throw new Error(`no fold button for ${agentId}`)
   return head
 }

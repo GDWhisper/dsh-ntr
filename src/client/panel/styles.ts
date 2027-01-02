@@ -13,6 +13,7 @@
 import { AGENT_ICON_FIELD_STYLE } from './agent-icon-field-style.ts'
 import { NATIVE_SESSIONS_EXTRA_STYLE } from './native-sessions-style.ts'
 import { DOUBAO_LOGIN_STYLE } from './doubao-login-style.ts'
+import { DELEGATE_REORDER_STYLE } from './delegate-reorder-style.ts'
 /**
  * The clock ticks the login readout's spinner is painted with: twelve radial
  * strokes on a 16 grid, the leading one solid and the rest fading behind it,
@@ -1144,6 +1145,7 @@ const STYLE = `
 ${AGENT_ICON_FIELD_STYLE}
 ${NATIVE_SESSIONS_EXTRA_STYLE}
 ${DOUBAO_LOGIN_STYLE}
+${DELEGATE_REORDER_STYLE}
 `
 
 const PANEL_STYLE_ID = 'panel'

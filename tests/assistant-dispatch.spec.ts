@@ -244,6 +244,11 @@ describe('assistant role dispatch planning & one-shot import', () => {
     expect(second.importedCount).toBe(0)
     expect(second.roles).toHaveLength(2)
   })
+
+  it('imports enabled delegation agents in the persisted delegate order', () => {
+    const ordered = buildRolesFromDelegate(VIEWS, { ...DELEGATE, agentOrder: ['doubao', 'cb'] }, [])
+    expect(ordered.roles.map(role => role.primary.channel === 'acp' ? role.primary.agentId : '')).toEqual(['doubao', 'cb'])
+  })
 })
 
 describe('dynamic tool schemas, MCP tools/list, and native runner consistency', () => {

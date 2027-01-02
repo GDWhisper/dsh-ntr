@@ -9,7 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ConnectionRpcHandler, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import { ACP_PRESET_ID, AcpAdvisorBindingStore, AcpAdvisorService, AcpAdvisorToolRegistration, AcpLlmAdapter, AcpChildLifecycle, AcpChildPolicyService, AcpDelegateForceMask, AcpDelegateRegistration, AcpDelegateService, AcpLocalSubagentProvider, AcpSubagentProvider, AcpVirtualToolRegistration, AgentMessageForward, BridgeManager, NtrLlmService, PLUGIN_VERSION, SubagentRouteBinder, autoPolicyFor, createInteropMcpRuntime, delegateCwdFence, ntrAdvisorMessages, readAdvisorWorkspaceDiff, readAdvisorWorkspaceStatus, readHostMcpSources, setNtrAdvisorToolObserver, type AdvisorAgentLike, type AdvisorLlmLike, type DshAgentLike, type DelegateForceMaskCtx, type DelegateSubagentsLike, type HostMcpLoaderLike, type HostMcpManagerLike } from './bridge.ts'
-import { appendExternalSubagentCatalog, delegateAgentDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
+import { appendExternalSubagentCatalog, delegateRosterDocs, elicitationReplayFrames, EventHub, dispatchRpc, permissionReplayFrames, sessionAgentPreset, sessionAgentPresetFromLog, validateConfig } from './impl.ts'
 import { ArchiveReleaseTracker, archiveActivityFrames, sessionStopIdsOf } from './archive-release.ts'
 import type { SessionActivityLike } from './archive-release.ts'
 import { AcpSaveGate } from './save-gate.ts'
@@ -473,7 +473,7 @@ export function apply(ctx: Context, config?: unknown): void {
     // The schema's roster (per-agent description + delegation defaults) read
     // live from the manager; the registration hashes it into its signature so
     // an edit lands in the next request header.
-    roster: () => delegateAgentDocs(manager.agentViews(), manager.delegateSettings()?.agentDefaults),
+    roster: () => delegateRosterDocs(manager.agentViews(), manager.delegateSettings()),
     // `acp_release`: the same idle release the timer runs, on demand.
     release: {
       agents: () => manager.agentViews().map(view => ({ id: view.id, title: view.title })),

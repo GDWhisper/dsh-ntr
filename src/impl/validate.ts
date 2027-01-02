@@ -325,6 +325,26 @@ function validateDelegateDefaultAgent(raw: unknown, code: 'bad_config' | 'bad_pa
 }
 
 /**
+ * Validate a delegation roster order: legal agent ids only, deduplicated while
+ * keeping the first occurrence. Shape-only like every delegate key — a stale
+ * id still in the list is ignored when the roster renders and is dropped by
+ * the next reorder write; the validator never checks the live agent registry.
+ */
+function validateDelegateAgentOrder(raw: unknown, code: 'bad_config' | 'bad_payload', context: string): string[] {
+  if (!Array.isArray(raw)) {
+    throw new AcpError(code, `acp: ${context} must be an array of agent ids`)
+  }
+  const out: string[] = []
+  for (const [index, entry] of raw.entries()) {
+    if (typeof entry !== 'string' || !AGENT_ID_PATTERN.test(entry)) {
+      throw new AcpError(code, `acp: ${context}[${String(index)}] must be a legal agent id`)
+    }
+    if (!out.includes(entry)) out.push(entry)
+  }
+  return out
+}
+
+/**
  * One per-agent defaults entry: an object whose optional model/effort/mode
  * values are NON-EMPTY strings, plus an optional free-text `description` (trimmed,
  * capped at {@link DELEGATE_DESCRIPTION_MAX}; an all-whitespace value is dropped
@@ -431,6 +451,7 @@ export function validateDelegateConfig(raw: unknown): AcpDelegateConfig {
   // still fails loudly, then dropped — no deployment names the delegation mode.
   if (row.defaultContinuable !== undefined) validateDelegateContinuable(row.defaultContinuable, 'bad_config')
   if (row.defaultAgent !== undefined) out.defaultAgent = validateDelegateDefaultAgent(row.defaultAgent, 'bad_config', 'delegate.defaultAgent')
+  if (row.agentOrder !== undefined) out.agentOrder = validateDelegateAgentOrder(row.agentOrder, 'bad_config', 'delegate.agentOrder')
   if (row.agentDefaults !== undefined) out.agentDefaults = validateDelegateDefaultsMap(row.agentDefaults, 'bad_config', 'delegate.agentDefaults', false)
   return out
 }
@@ -454,6 +475,7 @@ export function validateDelegateSettings(raw: unknown): DelegateSetPayload {
   // the retirement still sends it), a malformed one still fails loudly.
   if (row.defaultContinuable !== undefined) validateDelegateContinuable(row.defaultContinuable, 'bad_payload')
   if (row.defaultAgent !== undefined) out.defaultAgent = validateDelegateDefaultAgent(row.defaultAgent, 'bad_payload', 'delegate.defaultAgent')
+  if (row.agentOrder !== undefined) out.agentOrder = validateDelegateAgentOrder(row.agentOrder, 'bad_payload', 'delegate.agentOrder')
   if (row.agentDefaults !== undefined) out.agentDefaults = validateDelegateDefaultsMap(row.agentDefaults, 'bad_payload', 'delegate.agentDefaults', true)
   if (row.reset !== undefined) {
     if (!Array.isArray(row.reset)) throw new AcpError('bad_payload', 'acp: delegate reset must be an array of setting keys')
@@ -464,8 +486,8 @@ export function validateDelegateSettings(raw: unknown): DelegateSetPayload {
       // drop. Silently skipped rather than rejected, so the rest of the array
       // still resets.
       if (key === RETIRED_DELEGATE_KEY) continue
-      if (key !== 'guidance' && key !== 'timeoutMs' && key !== 'defaultAgent' && key !== 'agentDefaults') {
-        throw new AcpError('bad_payload', 'acp: delegate reset entries must be one of "guidance", "timeoutMs", "defaultAgent", "agentDefaults"')
+      if (key !== 'guidance' && key !== 'timeoutMs' && key !== 'defaultAgent' && key !== 'agentDefaults' && key !== 'agentOrder') {
+        throw new AcpError('bad_payload', 'acp: delegate reset entries must be one of "guidance", "timeoutMs", "defaultAgent", "agentDefaults", "agentOrder"')
       }
       if (reset.includes(key)) continue
       if (out[key] !== undefined) {

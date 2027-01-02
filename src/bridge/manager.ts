@@ -992,8 +992,14 @@ export class BridgeManager {
   defaultAgent(): string | undefined { return this.settings.defaultAgent() }
   /** The derived route (no explicit default) + the ONE `defaultModel` writer. */
   autoDefaultAgent(): AutoDefaultAnswer { return this.autoDefault.autoDefault() }
-  syncDefaultRoute(): void { routeBindingRegistry().defaultModel = this.autoDefault.resolvedDefaultAgent() }  async setDefaultAgent(agentId: string | undefined): Promise<void> {
-    await this.settings.setDefaultAgent(agentId); this.syncDefaultRoute()
+  syncDefaultRoute(): void { routeBindingRegistry().defaultModel = this.autoDefault.resolvedDefaultAgent() }
+  async setDefaultAgent(agentId: string | undefined): Promise<void> {
+    await this.settings.setDefaultAgent(agentId)
+    this.syncDefaultRoute()
+    // The delegation roster marks its effective default agent, so the global
+    // default pointer is part of the rendered schema: refresh the registration
+    // now so the next request header carries the moved (default) marker.
+    this.delegateRegistration?.sync()
   }
   /** The agent tag's halo preference (composer display, plugin-private). */
   tagHalo(): AcpTagHalo {

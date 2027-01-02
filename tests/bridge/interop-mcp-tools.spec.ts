@@ -885,4 +885,53 @@ describe('Stage 3: interop MCP tools, wait deduplication, and settlement deferra
     guidance = 'on'
     expect(await description()).not.toContain('you MUST use this tool')
   })
+
+  it('renders the persisted delegation order and marks the effective default in tools/list', async () => {
+    const settings: {
+      guidance: 'on'
+      agentDefaults?: Record<string, { enabled?: boolean }>
+      defaultAgent?: string
+      globalDefaultAgent?: string
+      agentOrder?: string[]
+    } = { guidance: 'on', defaultAgent: 'worker', globalDefaultAgent: 'mock', agentOrder: ['mock', 'worker'] }
+    const service = new InteropMcpService({
+      continuableAvailable: () => true,
+      agentViews: () => [
+        { id: 'mock', title: 'Mock ACP', command: 'mock', args: [], env: {}, cwd: '/w', allowedCwdRoots: ['/w'] },
+        { id: 'worker', title: 'Worker ACP', command: 'mock', args: [], env: {}, cwd: '/w', allowedCwdRoots: ['/w'] },
+      ],
+      delegateSettings: () => settings,
+      resolveDelegate: () => { throw new Error('unused') },
+      validateLocalCwd: () => {},
+      childTurnBusy: () => false,
+      canReplaceLocalChildTurn: () => false,
+      getAgent: () => undefined,
+      resolveOwnedChild: async () => ({ ok: false, reason: 'unused' }),
+    })
+    const agentDescription = async (): Promise<string> => {
+      const tools = await service.listTools('caller', 'root')
+      const schema = tools.find(tool => tool.name === 'delegate_task') as {
+        inputSchema?: { properties?: { agent?: { description?: string } } }
+      } | undefined
+      return schema?.inputSchema?.properties?.agent?.description ?? ''
+    }
+
+    let description = await agentDescription()
+    expect(description).toContain('Optional target ACP agent id (defaults to "worker").')
+    // Listed order wins over the live views order; only the agent the runtime
+    // would really pick carries (default).
+    expect(description.indexOf('- mock (Mock ACP):')).toBeLessThan(description.indexOf('- worker (Worker ACP) (default):'))
+    expect(description).not.toContain('- mock (Mock ACP) (default):')
+
+    settings.agentOrder = ['worker', 'mock']
+    description = await agentDescription()
+    expect(description.indexOf('- worker (Worker ACP) (default):')).toBeLessThan(description.indexOf('- mock (Mock ACP):'))
+
+    // Disabling the configured default falls back to the global default, so the
+    // marker moves to the agent that will actually run.
+    settings.agentDefaults = { worker: { enabled: false } }
+    description = await agentDescription()
+    expect(description).not.toContain('- worker')
+    expect(description).toContain('- mock (Mock ACP) (default):')
+  })
 })

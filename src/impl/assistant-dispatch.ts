@@ -356,10 +356,12 @@ function clampUtf16Safe(text: string, maxLen: number): string {
  */
 export function buildRolesFromDelegate(
   views: readonly { id: string; title: string }[],
-  delegateSettings: Pick<AcpDelegateSettings, 'agentDefaults'> | undefined,
+  delegateSettings: Pick<AcpDelegateSettings, 'agentDefaults' | 'agentOrder'> | undefined,
   existingRoles: readonly AssistantDispatchRole[],
 ): { roles: AssistantDispatchRole[]; importedCount: number } {
-  const docs = delegateAgentDocs(views, delegateSettings?.agentDefaults)
+  const docs = delegateAgentDocs(views, delegateSettings?.agentDefaults, {
+    ...(delegateSettings?.agentOrder === undefined ? {} : { agentOrder: delegateSettings.agentOrder }),
+  })
   const existingIds = new Set(existingRoles.map(role => role.id))
   const existingPrimaryAcp = new Set<string>()
   for (const role of existingRoles) {

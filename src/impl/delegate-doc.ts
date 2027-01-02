@@ -19,6 +19,8 @@ import type { AcpDelegateAgentDefaults } from '../protocol.ts'
 export interface DelegateAgentDoc {
   id: string
   title: string
+  /** True for the agent the runtime picks when the caller omits `agent`. */
+  isDefault?: boolean
   /** A short classification tag the caller can compare across rows. */
   identity?: string
   /** The user-written "good at" line, already trimmed and capped by validation. */
@@ -40,18 +42,59 @@ export function delegateAgentDoc(agentId: string, title: string, entry: AcpDeleg
 }
 
 /**
+ * Order a roster by the persisted delegation order: listed ids first, in that
+ * order; ids the order does not name (including unknown/deleted ids it may
+ * carry) keep their live registry order after them. Never mutates the input.
+ */
+export function orderDelegateAgentViews<T extends { id: string }>(
+  views: readonly T[],
+  agentOrder: readonly string[] | undefined,
+): T[] {
+  if (agentOrder === undefined || agentOrder.length === 0) return [...views]
+  const byId = new Map(views.map(view => [view.id, view]))
+  const ordered: T[] = []
+  const seen = new Set<string>()
+  for (const id of agentOrder) {
+    if (seen.has(id)) continue
+    const view = byId.get(id)
+    if (view === undefined) continue
+    seen.add(id)
+    ordered.push(view)
+  }
+  for (const view of views) {
+    if (!seen.has(view.id)) ordered.push(view)
+  }
+  return ordered
+}
+
+export interface DelegateRosterOptions {
+  /** Caller agent omitted from the list (chat delegation cannot target itself). */
+  excludeAgentId?: string
+  /** Persisted roster order (`delegate.agentOrder`); absent = live views order. */
+  agentOrder?: readonly string[]
+  /** The agent the runtime resolves when `agent` is omitted; gets the marker. */
+  defaultAgentId?: string
+}
+
+/**
  * The whole roster: every enabled configured agent plus its persisted
  * delegation profile (agents explicitly marked `enabled: false`, or equal to
- * `excludeAgentId`, are omitted from the caller's choice list).
+ * `excludeAgentId`, are omitted from the caller's choice list). Order follows
+ * the persisted delegation order first; unlisted agents keep the live order.
+ * Only the agent actually reachable as the default carries `isDefault`.
  */
 export function delegateAgentDocs(
   views: readonly { id: string; title: string }[],
   defaults: Record<string, AcpDelegateAgentDefaults> | undefined,
-  excludeAgentId?: string,
+  options: DelegateRosterOptions = {},
 ): DelegateAgentDoc[] {
-  return views
-    .filter(view => view.id !== excludeAgentId && defaults?.[view.id]?.enabled !== false)
-    .map(view => delegateAgentDoc(view.id, view.title, defaults?.[view.id]))
+  return orderDelegateAgentViews(views, options.agentOrder)
+    .filter(view => view.id !== options.excludeAgentId && defaults?.[view.id]?.enabled !== false)
+    .map(view => {
+      const doc = delegateAgentDoc(view.id, view.title, defaults?.[view.id])
+      if (options.defaultAgentId === view.id) doc.isDefault = true
+      return doc
+    })
 }
 
 export interface ResolveDelegateAgentInput {
@@ -148,6 +191,41 @@ export function resolveDelegateAgentTarget(input: ResolveDelegateAgentInput): Re
   return { ok: false, error: `acp_delegate: no default agent configured; name one explicitly (configured: ${ids})` }
 }
 
+/** The delegation facts the model-facing roster depends on. */
+export interface DelegateRosterSettings {
+  agentDefaults?: Record<string, AcpDelegateAgentDefaults>
+  defaultAgent?: string
+  globalDefaultAgent?: string
+  agentOrder?: readonly string[]
+}
+
+/**
+ * The model-facing roster for one live view list plus the delegation settings:
+ * applies the persisted order, omits disabled/excluded agents and marks only
+ * the agent the runtime would actually pick when `agent` is omitted (the same
+ * resolution `resolveDelegateAgentTarget` uses). One function shared by the
+ * `acp_delegate` schema and the chat-delegation tool schema so neither copy can
+ * drift from the runtime default.
+ */
+export function delegateRosterDocs(
+  views: readonly { id: string; title: string }[],
+  settings: DelegateRosterSettings | undefined,
+  excludeAgentId?: string,
+): DelegateAgentDoc[] {
+  const target = resolveDelegateAgentTarget({
+    configured: views,
+    agentDefaults: settings?.agentDefaults,
+    delegateDefault: settings?.defaultAgent,
+    globalDefault: settings?.globalDefaultAgent,
+    ...(excludeAgentId === undefined ? {} : { excludeAgentId }),
+  })
+  return delegateAgentDocs(views, settings?.agentDefaults, {
+    ...(excludeAgentId === undefined ? {} : { excludeAgentId }),
+    ...(settings?.agentOrder === undefined ? {} : { agentOrder: settings.agentOrder }),
+    ...(target.ok ? { defaultAgentId: target.agentId } : {}),
+  })
+}
+
 /**
  * The fragment must stay ONE line (the schema is a bulleted roster), and its
  * trailing sentence punctuation is dropped so the joined row never doubles it.
@@ -182,6 +260,7 @@ function oneLineTag(raw: string): string {
 export function delegateAgentDocLine(doc: DelegateAgentDoc): string {
   const title = doc.title.trim()
   const name = title === '' || title === doc.id ? doc.id : `${doc.id} (${title})`
+  const marker = doc.isDefault === true ? ' (default)' : ''
   const parts: string[] = []
   const identity = doc.identity === undefined ? '' : oneLineTag(doc.identity)
   if (identity !== '') parts.push(`identity: ${identity}`)
@@ -192,13 +271,14 @@ export function delegateAgentDocLine(doc: DelegateAgentDoc): string {
   if (doc.effort !== undefined) defaults.push(`level ${doc.effort}`)
   if (doc.mode !== undefined) defaults.push(`mode ${doc.mode}`)
   parts.push(defaults.length === 0 ? 'defaults: follow the process itself' : `defaults: ${defaults.join(', ')}`)
-  return `- ${name}: ${parts.join('; ')}`
+  return `- ${name}${marker}: ${parts.join('; ')}`
 }
 
 /**
  * The whole block ('' when no agent is configured). One line per agent, in the
- * roster's own order — never sorted here, so the settings page and the schema
- * agree on what "first" means.
+ * order the caller supplied (already ordered by `agentOrder` upstream) —
+ * never re-sorted here, so the settings page and the schema agree on what
+ * "first" means.
  *
  * The header only promises a choice when the caller actually HAS grounds to
  * choose: "pick by capability" with every description blank would invite a
@@ -230,6 +310,7 @@ export function delegateRosterDigest(docs: readonly DelegateAgentDoc[]): string 
   return docs.map(doc => [
     doc.id,
     doc.title,
+    doc.isDefault === true ? 'default' : '',
     doc.identity === undefined ? '' : oneLineTag(doc.identity),
     doc.description === undefined ? '' : oneLineFragment(doc.description),
     doc.model ?? '',

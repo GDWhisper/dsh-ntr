@@ -373,6 +373,7 @@ describe('AcpStore delegate defaults writes', () => {
   const echo = (seed: Record<string, unknown>) => (payload: any) => {
     let next: any = { ...seed }
     if (payload.defaultAgent !== undefined) next.defaultAgent = payload.defaultAgent
+    if (payload.agentOrder !== undefined) next.agentOrder = [...payload.agentOrder]
     if (payload.agentDefaults !== undefined) {
       const merged = { ...(seed.agentDefaults ?? {}) }
       for (const [id, entry] of Object.entries(payload.agentDefaults)) {
@@ -392,6 +393,11 @@ describe('AcpStore delegate defaults writes', () => {
         else next.defaultAgent = baseline
       }
       if (key === 'agentDefaults') next.agentDefaults = seed.configured?.agentDefaults ?? {}
+      if (key === 'agentOrder') {
+        const baseline = seed.configured?.agentOrder
+        if (baseline === undefined) delete next.agentOrder
+        else next.agentOrder = [...baseline]
+      }
     }
     // Host view hygiene (delegateSettingsView): an empty map is NO key.
     if (next.agentDefaults !== undefined && Object.keys(next.agentDefaults).length === 0) delete next.agentDefaults
@@ -447,6 +453,87 @@ describe('AcpStore delegate defaults writes', () => {
     // a lingering `defaultAgent: undefined` would survive `in` checks while
     // reading as absent everywhere else.
     expect(Object.hasOwn(bare.store.getSnapshot().delegate ?? {}, 'defaultAgent')).toBe(false)
+  })
+
+  it('merges agentOrder optimistically and resets to the configured order, else removes the key', async () => {
+    const configured = { ...BASE, agentOrder: ['a', 'b'], configured: { agentOrder: ['b', 'a'] } }
+    const withFile = makeDelegateStore(configured, echo(configured))
+    await withFile.store.resync()
+    const write = withFile.store.setDelegateSettings({ agentOrder: ['b', 'a'] })
+    expect(withFile.store.getSnapshot().delegate?.agentOrder).toEqual(['b', 'a'])
+    expect(withFile.sent).toEqual([{ agentOrder: ['b', 'a'] }])
+    await write
+    await withFile.store.resetDelegateSetting('agentOrder')
+    expect(withFile.sent[1]).toEqual({ reset: ['agentOrder'] })
+    expect(withFile.store.getSnapshot().delegate?.agentOrder).toEqual(['b', 'a'])
+
+    const noFile = { ...BASE, agentOrder: ['a', 'b'] }
+    const bare = makeDelegateStore(noFile, echo(noFile))
+    await bare.store.resync()
+    await bare.store.resetDelegateSetting('agentOrder')
+    expect(bare.store.getSnapshot().delegate?.agentOrder).toBeUndefined()
+    expect(Object.hasOwn(bare.store.getSnapshot().delegate ?? {}, 'agentOrder')).toBe(false)
+  })
+
+  it('a refused order write restores the previous order and reports the failure', async () => {
+    const seed = { ...BASE, agentOrder: ['a', 'b'] }
+    const store = new AcpStore(
+      async (_channel, endpoint) => {
+        if (endpoint === 'agents/list') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'sessions/list') return { ok: true, value: { sessions: [] } }
+        if (endpoint === 'agents/detect') return { ok: true, value: { agents: [] } }
+        if (endpoint === 'ui/delegate') return { ok: true, value: { delegate: seed } }
+        if (endpoint === 'ui/delegate-set') return { ok: false, error: { code: 'bad_payload', message: 'order refused' } }
+        return { ok: true, value: {} }
+      },
+      zh => zh,
+    )
+    await store.resync()
+    await store.setDelegateSettings({ agentOrder: ['b', 'a'] })
+    expect(store.getSnapshot().delegate?.agentOrder).toEqual(['a', 'b'])
+    expect(store.getSnapshot().notice).toBe('order refused')
+  })
+
+  it('queues rapid delegate writes and rolls back only the failed patch', async () => {
+    const seed = { ...BASE, guidance: 'on', agentOrder: ['a', 'b'], configured: { guidance: 'off', agentOrder: ['b', 'a'] } }
+    const pending: Array<{ resolve: (answer: unknown) => void }> = []
+    const { store, sent } = makeDelegateStore(seed, () => new Promise(resolve => { pending.push({ resolve }) }))
+    await store.resync()
+    const first = store.setDelegateSettings({ guidance: 'force' })
+    const second = store.setDelegateSettings({ agentOrder: ['b', 'a'] })
+    // Only the head write is on the wire; both patches show optimistically.
+    expect(sent).toEqual([{ guidance: 'force' }])
+    expect(store.getSnapshot().delegate).toMatchObject({ guidance: 'force', agentOrder: ['b', 'a'] })
+    pending[0]?.resolve({ ok: false, error: { code: 'bad_payload', message: 'first failed' } })
+    await first
+    expect(store.getSnapshot().notice).toBe('first failed')
+    expect(sent).toEqual([{ guidance: 'force' }, { agentOrder: ['b', 'a'] }])
+    // The older rollback restores the confirmed base without dropping the
+    // still-pending order patch, and the next write starts on the wire.
+    expect(store.getSnapshot().delegate).toMatchObject({ guidance: 'on', agentOrder: ['b', 'a'] })
+    pending[1]?.resolve({ ok: false, error: { code: 'bad_payload', message: 'second failed' } })
+    await second
+    expect(store.getSnapshot().delegate).toMatchObject({ guidance: 'on', agentOrder: ['a', 'b'] })
+    expect(store.getSnapshot().notice).toBe('second failed')
+  })
+
+  it('keeps the confirmed answer of a successful write when the next queued write fails', async () => {
+    const seed = { ...BASE, guidance: 'on', agentOrder: ['a', 'b'] }
+    const pending: Array<{ resolve: (answer: unknown) => void }> = []
+    const { store, sent } = makeDelegateStore(seed, () => new Promise(resolve => { pending.push({ resolve }) }))
+    await store.resync()
+    const first = store.setDelegateSettings({ guidance: 'force' })
+    const second = store.setDelegateSettings({ agentOrder: ['b', 'a'] })
+    expect(sent).toEqual([{ guidance: 'force' }])
+    pending[0]?.resolve({ ok: true, value: { delegate: { ...seed, guidance: 'enhanced' } } })
+    await first
+    expect(sent).toEqual([{ guidance: 'force' }, { agentOrder: ['b', 'a'] }])
+    expect(store.getSnapshot().delegate).toMatchObject({ guidance: 'enhanced', agentOrder: ['b', 'a'] })
+    pending[1]?.resolve({ ok: false, error: { code: 'bad_payload', message: 'order failed' } })
+    await second
+    // The successful host answer is the base the failed next patch returns to.
+    expect(store.getSnapshot().delegate).toMatchObject({ guidance: 'enhanced', agentOrder: ['a', 'b'] })
+    expect(store.getSnapshot().notice).toBe('order failed')
   })
 
   it('reset agentDefaults returns to the configured map, else no map key', async () => {

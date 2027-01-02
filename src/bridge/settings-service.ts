@@ -888,8 +888,14 @@ export class SettingsService {
       this.configuredDelegate = {}
       return
     }
-    const { defaultContinuable: _retired, ...rest } = config
-    this.configuredDelegate = rest
+    const { defaultContinuable: _retired, agentOrder, ...rest } = config
+    this.configuredDelegate = {
+      ...rest,
+      // An empty order asks for nothing: drop it so it can never read as an
+      // override the user has to reset. A live baseline array is copied so a
+      // later caller mutation cannot reach the running settings.
+      ...(agentOrder === undefined || agentOrder.length === 0 ? {} : { agentOrder: [...agentOrder] }),
+    }
   }
 
   /**
@@ -927,12 +933,23 @@ export class SettingsService {
     if (globalDefaultAgent !== undefined) settings.globalDefaultAgent = globalDefaultAgent
     const resolvedDefaultAgent = defaultAgent ?? globalDefaultAgent
     if (resolvedDefaultAgent !== undefined) settings.resolvedDefaultAgent = resolvedDefaultAgent
+    // Roster order: the settings-page override outranks the deployment baseline
+    // whole-array; an empty array is the same "no custom order" as absent. The
+    // client and the runtime both consume this effective value, so the cards and
+    // the model-facing roster can never disagree on what "first" means.
+    const agentOrder = this.delegateOverride.agentOrder ?? this.configuredDelegate.agentOrder
+    if (agentOrder !== undefined && agentOrder.length > 0) settings.agentOrder = [...agentOrder]
     // Per-agent choice defaults: override entries merged OVER the baseline
     // (a stored {} entry shadows the baseline for that agent). Stale entries
     // stay listed — the runtime marks them, it never deletes a preference.
     const agentDefaults = { ...this.configuredDelegate.agentDefaults, ...this.delegateOverride.agentDefaults }
     if (Object.keys(agentDefaults).length > 0) settings.agentDefaults = agentDefaults
-    if (Object.keys(this.configuredDelegate).length > 0) settings.configured = { ...this.configuredDelegate }
+    if (Object.keys(this.configuredDelegate).length > 0) {
+      settings.configured = {
+        ...this.configuredDelegate,
+        ...(this.configuredDelegate.agentOrder === undefined ? {} : { agentOrder: [...this.configuredDelegate.agentOrder] }),
+      }
+    }
     return settings
   }
 
@@ -956,6 +973,7 @@ export class SettingsService {
     // validator already dropped it from the patch, and this line keeps an
     // older browser half from resurrecting it.
     if (patch.defaultAgent !== undefined) this.delegateOverride.defaultAgent = patch.defaultAgent
+    if (patch.agentOrder !== undefined) this.delegateOverride.agentOrder = [...patch.agentOrder]
     if (patch.agentDefaults !== undefined) {
       // Per-agent WHOLE-ENTRY replacement: {} is a valid all-default override
       // that shadows the baseline, null deletes the entry (baseline decides
@@ -1263,6 +1281,10 @@ export class SettingsService {
         if (fresh.defaultAgent !== undefined) next.defaultAgent = fresh.defaultAgent
       } catch { /* unreadable pointer: the baseline decides again */ }
       try {
+        const fresh = validateDelegateConfig({ agentOrder: raw.agentOrder })
+        if (fresh.agentOrder !== undefined) next.agentOrder = fresh.agentOrder
+      } catch { /* unreadable order: the baseline decides again */ }
+      try {
         const fresh = validateDelegateConfig({ agentDefaults: raw.agentDefaults })
         if (fresh.agentDefaults !== undefined) next.agentDefaults = fresh.agentDefaults
       } catch { /* unreadable map: the baseline decides again */ }
@@ -1320,6 +1342,9 @@ export class SettingsService {
             ...(this.delegateOverride.agentDefaults === undefined
               ? {}
               : { agentDefaults: { ...this.delegateOverride.agentDefaults } }),
+            ...(this.delegateOverride.agentOrder === undefined
+              ? {}
+              : { agentOrder: [...this.delegateOverride.agentOrder] }),
           },
         }),
       ...(this.advisorOverride === undefined

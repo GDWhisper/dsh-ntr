@@ -34,7 +34,7 @@ const DEFAULT_ROSTER = () => [{ id: 'codebuddy', title: 'CodeBuddy', description
 
 function makeRegistration(opts: {
   guidance: 'on' | 'off'
-  roster?: () => readonly { id: string; title: string; description?: string; effort?: string }[]
+  roster?: () => readonly { id: string; title: string; description?: string; effort?: string; isDefault?: boolean }[]
   /** `null` = wire no release seam (old host entry / fake). */
   release?: AcpReleaseHost | null
 }) {
@@ -107,6 +107,28 @@ describe('acp_release registration', () => {
     expect(agent?.description).toContain('Pick by capability:')
     expect(agent?.description).toContain('- codebuddy (CodeBuddy): 通用编码，支持子智能体; defaults: follow the process itself')
     expect(agent?.description).toContain('- qoder (Qoder): defaults: level xhigh')
+  })
+
+  it('writes the (default) marker into the agent parameter and re-registers when the marker moves', () => {
+    let defaultId = 'codebuddy'
+    const { registration, registered } = makeRegistration({
+      guidance: 'on',
+      roster: () => [
+        { id: 'codebuddy', title: 'CodeBuddy', isDefault: defaultId === 'codebuddy' },
+        { id: 'qoder', title: 'Qoder', isDefault: defaultId === 'qoder' },
+      ],
+    })
+    const agentDescription = (): string => ((registered.find(row => row.definition.name === 'acp_delegate')?.definition.parameters as {
+      properties?: { agent?: { description?: string } }
+    } | undefined)?.properties?.agent?.description) ?? ''
+    registration.sync()
+    expect(agentDescription()).toContain('- codebuddy (CodeBuddy) (default): defaults: follow the process itself')
+    expect(agentDescription()).toContain('- qoder (Qoder): defaults: follow the process itself')
+    defaultId = 'qoder'
+    registration.sync()
+    expect(agentDescription()).toContain('- codebuddy (CodeBuddy): defaults: follow the process itself')
+    expect(agentDescription()).toContain('- qoder (Qoder) (default): defaults: follow the process itself')
+    expect(registered).toHaveLength(2)
   })
 
   it('re-registers when only the roster text changes, so the next header carries it', () => {

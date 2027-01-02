@@ -54,13 +54,15 @@ import type { UiState } from './state.ts'
  * card keeps. `defaultAgent` resets to "follow the global default" (undefined)
  * and `agentDefaults` to "no per-agent overrides" ({}); both keys must be
  * PRESENT here so the baseline spread clears the running override before the
- * config file's value (if any) lands on top.
+ * config file's value (if any) lands on top. `agentOrder` has the same
+ * "no custom order" baseline (undefined): the registry order decides again.
  */
 export const DELEGATE_DEFAULTS: Pick<AcpDelegateSettings, DelegateSettingKey> = {
   guidance: DEFAULT_DELEGATE_GUIDANCE,
   timeoutMs: 2_400_000,
   defaultAgent: undefined,
   agentDefaults: {},
+  agentOrder: undefined,
 }
 
 /**
@@ -76,6 +78,12 @@ export const DELEGATE_DEFAULTS: Pick<AcpDelegateSettings, DelegateSettingKey> = 
  * `agentDefaults` always have a baseline value and take the assignment branch.
  */
 function resetDelegateKey<K extends DelegateSettingKey>(next: AcpDelegateSettings, key: K, baseline: AcpDelegateSettings): void {
+  if (key === 'agentOrder') {
+    const order = baseline.agentOrder
+    if (order === undefined) delete next.agentOrder
+    else next.agentOrder = [...order]
+    return
+  }
   if (baseline[key] === undefined) delete next[key]
   else next[key] = baseline[key]
 }
@@ -96,6 +104,40 @@ export function mergeDelegateAgentDefaults(
   for (const [agentId, entry] of Object.entries(patch)) {
     if (entry === null) delete next[agentId]
     else next[agentId] = entry
+  }
+  return next
+}
+
+/**
+ * Apply one delegate patch to a view, for the optimistic projection. Pure so
+ * the same rules rebuild the view after each queued host answer/failure.
+ */
+function applyDelegateSettingsPatch(previous: AcpDelegateSettings, payload: DelegateSetPayload): AcpDelegateSettings {
+  const next: AcpDelegateSettings = {
+    ...previous,
+    ...(payload.guidance === undefined ? {} : { guidance: payload.guidance }),
+    ...(payload.timeoutMs === undefined ? {} : { timeoutMs: payload.timeoutMs }),
+    ...(payload.defaultAgent === undefined ? {} : { defaultAgent: payload.defaultAgent }),
+    ...(payload.agentOrder === undefined ? {} : { agentOrder: [...payload.agentOrder] }),
+    ...(payload.agentDefaults === undefined
+      ? {}
+      : { agentDefaults: mergeDelegateAgentDefaults(previous.agentDefaults, payload.agentDefaults) }),
+  }
+  // The baseline a reset restores: the config file's value where it names one,
+  // else the built-in default.
+  const baseline: AcpDelegateSettings = { ...previous, ...DELEGATE_DEFAULTS, ...previous.configured }
+  for (const key of payload.reset ?? []) resetDelegateKey(next, key, baseline)
+  // Empty-map hygiene, mirroring the host view: a map with no entries is NO key
+  // (`delegateSettingsView` omits it), so deleting the last entry — or resetting
+  // to a baseline that names none — must not leave an `agentDefaults: {}` the
+  // host would never report. A stored `{}` ENTRY is a valid all-default override.
+  if (next.agentDefaults !== undefined && Object.keys(next.agentDefaults).length === 0) delete next.agentDefaults
+  if (next.agentOrder !== undefined && next.agentOrder.length === 0) delete next.agentOrder
+  // The「当前：X」display fact is derived from the override it names; keep it
+  // consistent with the optimistic defaultAgent (the host answer stays the
+  // authority). Only recompute when this write touches that axis.
+  if (payload.defaultAgent !== undefined || (payload.reset ?? []).includes('defaultAgent')) {
+    next.resolvedDefaultAgent = next.defaultAgent ?? next.globalDefaultAgent
   }
   return next
 }
@@ -163,6 +205,9 @@ export class SettingsService {
   constructor(private readonly host: SettingsHost) {}
 
   private approvalDeadlineWriteSeq = 0
+  private delegateWriteQueue: Array<{ payload: DelegateSetPayload; done: () => void }> = []
+  private delegateWriteBusy = false
+  private delegateConfirmed: AcpDelegateSettings | undefined
 
   async setTagHalo(halo: AcpTagHalo): Promise<void> {
     const previous = this.host.state().tagHalo
@@ -495,45 +540,54 @@ export class SettingsService {
    * the value keys the payload names move now, a reset key falls back to the
    * baseline it restores, and the override facts (`configured`) plus the
    * availability facts stay as the host last reported them. The host answer —
-   * the same route returns the settings now in force — is the authority; a
-   * failure restores the whole previous view and flashes the notice.
+   * the same route returns the settings now in force — is the authority.
+   *
+   * Writes are optimistic but RPCs run one at a time: rapid drags and keyboard
+   * moves on the delegation cards must not race each other. The visible view is
+   * always rebuilt from the last HOST-CONFIRMED snapshot plus the still-pending
+   * patches, so a failed patch rolls back only itself instead of an intermediate
+   * optimistic state (and every failure still flashes its notice).
    */
-  private async writeDelegate(payload: DelegateSetPayload): Promise<void> {
-    const previous = this.host.state().delegate
-    if (previous !== undefined) {
-      const next: AcpDelegateSettings = {
-        ...previous,
-        ...(payload.guidance === undefined ? {} : { guidance: payload.guidance }),
-        ...(payload.timeoutMs === undefined ? {} : { timeoutMs: payload.timeoutMs }),
-        ...(payload.defaultAgent === undefined ? {} : { defaultAgent: payload.defaultAgent }),
-        ...(payload.agentDefaults === undefined
-          ? {}
-          : { agentDefaults: mergeDelegateAgentDefaults(previous.agentDefaults, payload.agentDefaults) }),
-      }
-      // The baseline a reset restores: the config file's value where it names
-      // one, else the built-in default.
-      const baseline: AcpDelegateSettings = { ...previous, ...DELEGATE_DEFAULTS, ...previous.configured }
-      for (const key of payload.reset ?? []) resetDelegateKey(next, key, baseline)
-      // Empty-map hygiene, mirroring the host view: a map with no entries is
-      // NO key (`delegateSettingsView` omits it), so deleting the last entry —
-      // or resetting to a baseline that names none — must not leave an
-      // `agentDefaults: {}` the host would never report. A stored `{}` ENTRY
-      // is a valid all-default override and keeps its key.
-      if (next.agentDefaults !== undefined && Object.keys(next.agentDefaults).length === 0) delete next.agentDefaults
-      // The「当前：X」display fact is derived from the override it names; keep
-      // it consistent with the optimistic defaultAgent (the host answer stays
-      // the authority). Only recompute when this write touches that axis.
-      if (payload.defaultAgent !== undefined || (payload.reset ?? []).includes('defaultAgent')) {
-        next.resolvedDefaultAgent = next.defaultAgent ?? next.globalDefaultAgent
-      }
-      this.host.mutate({ delegate: next })
+  private writeDelegate(payload: DelegateSetPayload): Promise<void> {
+    if (!this.delegateWriteBusy && this.delegateWriteQueue.length === 0) {
+      this.delegateConfirmed = this.host.state().delegate
     }
+    return new Promise<void>(resolve => {
+      this.delegateWriteQueue.push({ payload, done: resolve })
+      this.refreshDelegateView()
+      if (!this.delegateWriteBusy) void this.drainDelegateWrites()
+    })
+  }
+
+  /** Rebuild the visible delegate view: confirmed host state + pending patches. */
+  private refreshDelegateView(): void {
+    const base = this.delegateConfirmed
+    // Without a confirmed view there is nothing to rebuild from; never write an
+    // invented `undefined` over a view that may have been loaded by a resync.
+    if (base === undefined) return
+    let next = base
+    for (const job of this.delegateWriteQueue) next = applyDelegateSettingsPatch(next, job.payload)
+    this.host.mutate({ delegate: next })
+  }
+
+  /** Send queued delegate writes in order; each answer becomes the new base. */
+  private async drainDelegateWrites(): Promise<void> {
+    this.delegateWriteBusy = true
     try {
-      const result = await this.host.call<DelegateResult>('ui/delegate-set', payload)
-      this.host.mutate({ delegate: result.delegate })
-    } catch (error) {
-      this.host.mutate({ delegate: previous })
-      this.host.flashError(error)
+      while (this.delegateWriteQueue.length > 0) {
+        const job = this.delegateWriteQueue[0]
+        try {
+          const result = await this.host.call<DelegateResult>('ui/delegate-set', job.payload)
+          this.delegateConfirmed = result.delegate
+        } catch (error) {
+          this.host.flashError(error)
+        }
+        this.delegateWriteQueue.shift()
+        this.refreshDelegateView()
+        job.done()
+      }
+    } finally {
+      this.delegateWriteBusy = false
     }
   }
 }

@@ -640,7 +640,7 @@ export interface AcpDelegateAgentDefaults {
 }
 
 /** The delegate setting a write may name, by field name. */
-export type DelegateSettingKey = 'guidance' | 'timeoutMs' | 'defaultAgent' | 'agentDefaults'
+export type DelegateSettingKey = 'guidance' | 'timeoutMs' | 'defaultAgent' | 'agentDefaults' | 'agentOrder'
 
 /**
  * What the settings page's delegation card shows: the values in force, plus
@@ -665,6 +665,12 @@ export interface AcpDelegateSettings {
   globalDefaultAgent?: string
   /** `defaultAgent ?? globalDefaultAgent`: what the card's「当前：X」shows. */
   resolvedDefaultAgent?: string
+  /**
+   * The agent order in force for the delegation roster and the settings cards:
+   * the settings-page override when present, else the deployment baseline.
+   * Absent = live registry order. Unknown ids are ignored by the consumer.
+   */
+  agentOrder?: string[]
   /**
    * The per-agent choice defaults in force (override merged over baseline);
    * `undefined` reads as `{}`. Stale entries stay listed — the runtime marks
@@ -721,6 +727,12 @@ export interface DelegateSetPayload {
   timeoutMs?: number
   /** Set the explicit delegation default-agent override (a legal agent id). */
   defaultAgent?: string
+  /**
+   * Replace the delegation roster order with this list of legal agent ids.
+   * Unknown ids are allowed at the shape door and ignored when rendering;
+   * unlisted configured agents follow in the live registry order.
+   */
+  agentOrder?: readonly string[]
   /**
    * Per-agent choice overrides to merge into the persisted map: `null`
    * deletes the entry (baseline decides again), `{}` stores an explicit

@@ -13,7 +13,7 @@ import type { AcpDelegateResolved } from './delegate-service.ts'
 import type { AcpDelegateSettings, AgentView } from '../protocol.ts'
 import { ACP_PRESET_ID } from './state-paths.ts'
 import { ACP_LOCAL_SUBAGENT_PROVIDER, acpLocalDelegateLabel } from './acp-local-provider.ts'
-import { agentIdFromDelegateLabel, advisorToolFailureText, delegateAgentDocs, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
+import { agentIdFromDelegateLabel, advisorToolFailureText, delegateRosterDocs, delegateRosterText, resolveDelegateAgentTarget } from '../impl.ts'
 import { localChildRegistry } from './registries.ts'
 import type {
   InteropCallerAgentLike,
@@ -82,7 +82,7 @@ export interface InteropSubagentEndInfo extends InteropSubagentStartInfo {
 export interface InteropMcpServiceHost {
   continuableAvailable(): boolean
   agentViews(): readonly AgentView[]
-  delegateSettings(): Pick<AcpDelegateSettings, 'agentDefaults' | 'defaultAgent' | 'globalDefaultAgent' | 'guidance'> | undefined
+  delegateSettings(): Pick<AcpDelegateSettings, 'agentDefaults' | 'defaultAgent' | 'globalDefaultAgent' | 'guidance' | 'agentOrder'> | undefined
   resolveDelegate(
     args: unknown,
     exec: { agent?: InteropCallerAgentLike; signal?: AbortSignal; excludeAgentId?: string },
@@ -228,7 +228,14 @@ export class InteropMcpService {
     }
     const views = this.host.agentViews()
     const settings = this.host.delegateSettings()
-    const docs = delegateAgentDocs(views, settings?.agentDefaults, callerAgentId)
+    const defaultTarget = resolveDelegateAgentTarget({
+      configured: views,
+      agentDefaults: settings?.agentDefaults,
+      delegateDefault: settings?.defaultAgent,
+      globalDefault: settings?.globalDefaultAgent,
+      excludeAgentId: callerAgentId,
+    })
+    const docs = delegateRosterDocs(views, settings, callerAgentId)
     if (docs.length === 0) {
       const hasChildren = await this.hasExistingChildren(callerSessionId, signal)
       if (!hasChildren) {
@@ -239,13 +246,6 @@ export class InteropMcpService {
       return buildInteropToolSchemas('', { includeDelegate: false, includeAdvisor: advisor })
     }
     const roster = delegateRosterText(docs)
-    const defaultTarget = resolveDelegateAgentTarget({
-      configured: views,
-      agentDefaults: settings?.agentDefaults,
-      delegateDefault: settings?.defaultAgent,
-      globalDefault: settings?.globalDefaultAgent,
-      excludeAgentId: callerAgentId,
-    })
     const agentDesc = defaultTarget.ok
       ? `Optional target ACP agent id (defaults to "${defaultTarget.agentId}").\n${roster}`
       : `Target ACP agent id.\n${roster}`
