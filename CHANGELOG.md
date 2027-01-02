@@ -2,6 +2,60 @@
 
 面向用户的版本改动记录，从 0.2.0 起维护。只记每一版留下的确定性净改动；被推翻、回退或只在开发过程中存在过的中间形态不记。条目与 GitHub Release 用同一套话，规则见 [AGENTS.md](./AGENTS.md) 约束 35。
 
+## [0.9.3] - 2027-01-02
+
+本版本完善了 NTR 助理的首次设置与通道切换体验，新增委派名册排序、每智能体配置记忆与 Qoder 每轮积分展示，并修复顾问评审与后台通知的相关问题。
+
+### 新增
+
+- 助理默认使用 DSH 原生模型通道，未配置时显示首次设置引导卡，支持一键选择原生模型或添加 ACP 智能体，并按错误码本地化失败提示、在回复完成后请求通知权限、首次运行折叠高级设置。([5bbb2ed](https://github.com/GDWhisper/dsh-ntr/commit/5bbb2ed))
+- 回合尾部展示 Qoder 每轮消耗的积分，与 CodeBuddy 积分并列显示。([beaf1ed](https://github.com/GDWhisper/dsh-ntr/commit/beaf1ed))
+- 记住每个智能体上次使用的模型、思考等级、权限模式及额外配置项，切换到该智能体时自动恢复并校验当前可用范围。([4a80a5f](https://github.com/GDWhisper/dsh-ntr/commit/4a80a5f))
+- 委派名册支持指针拖拽与上下键调整顺序，排序结果持久保存并标记当前默认智能体。([c3502df](https://github.com/GDWhisper/dsh-ntr/commit/c3502df))
+- 原生顾问新增「审阅时携带图片」开关，默认开启。([de9dc16](https://github.com/GDWhisper/dsh-ntr/commit/de9dc16))
+
+### 改进
+
+- 设置页「重载插件」确认改为浮层弹窗，确认后自动刷新页面并恢复设置弹窗。([b02dcb9](https://github.com/GDWhisper/dsh-ntr/commit/b02dcb9))
+- 助理通道切换将 DSH 原生模型排在 ACP 智能体之前，选择 ACP 时以信息提示条说明原生通道体验更完整、ACP 智能体更适合作为 worker 或项目负责人。([5bbb2ed](https://github.com/GDWhisper/dsh-ntr/commit/5bbb2ed))
+
+### 修复
+
+- 修复 Pi 子智能体的后台通知与后续回合在无用户输入时唤醒新对话的问题。([3a12881](https://github.com/GDWhisper/dsh-ntr/commit/3a12881))
+- 修复助理冷启动读取会话标题时延迟会话列表加载的问题。([a92924f](https://github.com/GDWhisper/dsh-ntr/commit/a92924f))
+- 空会话中的任务回执仅保留进行中的任务，已完成任务收拢在活动侧栏中展示。([51ffe55](https://github.com/GDWhisper/dsh-ntr/commit/51ffe55))
+- 修复原生顾问在长会话携带多张图片时因请求体积超限导致评审失败的问题。([de9dc16](https://github.com/GDWhisper/dsh-ntr/commit/de9dc16))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.9.2...v0.9.3
+
+---
+
+This release improves the NTR assistant first-run setup and channel switching, adds delegation roster ordering, per-agent composer memory and Qoder per-turn credits, and fixes advisor review and background notification issues.
+
+### Added
+
+- Default the NTR assistant to the DSH native model channel and show a first-run setup card with one-click native model picks or ACP agent guidance, localized failure messages, notification permission requested after a completed reply, and collapsed advanced settings on first run. ([5bbb2ed](https://github.com/GDWhisper/dsh-ntr/commit/5bbb2ed))
+- Show Qoder per-turn credits in the turn tail, alongside CodeBuddy credits. ([beaf1ed](https://github.com/GDWhisper/dsh-ntr/commit/beaf1ed))
+- Remember each agent's last model, reasoning level, permission mode and extra configurations, restoring and validating them against the current catalog when switching to that agent. ([4a80a5f](https://github.com/GDWhisper/dsh-ntr/commit/4a80a5f))
+- Support pointer drag and Up/Down keys to reorder the delegation roster, persist the order, and mark the effective default agent. ([c3502df](https://github.com/GDWhisper/dsh-ntr/commit/c3502df))
+- Add an "Include images in reviews" switch for the native advisor, enabled by default. ([de9dc16](https://github.com/GDWhisper/dsh-ntr/commit/de9dc16))
+
+### Improved
+
+- Show the Reload plugin confirmation as a popover above the trigger; confirming reloads the page and restores the settings dialog. ([b02dcb9](https://github.com/GDWhisper/dsh-ntr/commit/b02dcb9))
+- List the DSH native model before ACP agents in the assistant channel switch, and show an informational tip when ACP is selected noting that the native channel offers the fuller experience while ACP agents are best suited as workers or project leads. ([5bbb2ed](https://github.com/GDWhisper/dsh-ntr/commit/5bbb2ed))
+
+### Fixed
+
+- Prevent Pi background notifications and follow-up turns from starting a new chat without user input. ([3a12881](https://github.com/GDWhisper/dsh-ntr/commit/3a12881))
+- Prevent cold session-title reads from delaying assistant session list updates. ([a92924f](https://github.com/GDWhisper/dsh-ntr/commit/a92924f))
+- Show only in-flight task receipts in empty conversations, with settled tasks kept in the activity sidebar. ([51ffe55](https://github.com/GDWhisper/dsh-ntr/commit/51ffe55))
+- Fix native advisor review failures caused by request size limits on long sessions with many images. ([de9dc16](https://github.com/GDWhisper/dsh-ntr/commit/de9dc16))
+
+**Full Changelog**: https://github.com/GDWhisper/dsh-ntr/compare/v0.9.2...v0.9.3
+
+---
+
 ## [0.9.2] - 2027-01-01
 
 本版本扩展了 NTR 助理的动态侧栏与桌面通知，并修复权限档与思考等级的判定问题。
