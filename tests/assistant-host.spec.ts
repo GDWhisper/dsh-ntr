@@ -896,4 +896,98 @@ describe('assistant host integration', () => {
       host.dispose()
     }
   })
+
+  it('returns the snapshot before cold session titles load and broadcasts again when they land', async () => {
+    vi.useRealTimers()
+    const hub = new EventHub()
+    const broadcasts: string[] = []
+    hub.subscribe(event => {
+      if (event.type === 'assistant/changed') broadcasts.push(event.type)
+    })
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const ctx = {
+      get: (key: string) => {
+        if (key === 'sessionQuery') {
+          return {
+            listSessions: async () => [{ header: { id: 'native-1', createdAt: 100 }, live: false, persisted: true }],
+            readTitleSnapshots: async (ids: readonly string[]) => {
+              await gate
+              return ids.map(id => ({
+                sessionId: id,
+                status: 'fulfilled',
+                value: { session: { id }, title: { title: 'Host Title' } },
+              }))
+            },
+          }
+        }
+        return undefined
+      },
+      on: () => () => {},
+    } as unknown as Context
+    const manager = {
+      defOf: () => undefined,
+      defaultAgent: () => undefined,
+      autoDefaultAgent: () => ({ agentId: undefined, source: 'first' }),
+      sessions: () => [],
+      pendingPermissionViews: () => [],
+      pendingElicitationViews: () => [],
+      lockedAgentFor: () => undefined,
+      agentViews: () => [],
+      delegateSettings: () => ({ globalDefaultAgent: undefined, toolAvailable: false, restrictAvailable: false }),
+      startSession: vi.fn(),
+      ensureSessionLive: vi.fn(),
+      acpSessionIdOf: () => undefined,
+      sessionOptions: () => undefined,
+      setConfigOption: vi.fn(),
+      prompt: vi.fn(),
+      cancel: vi.fn(),
+      closeSession: vi.fn(),
+      bindChatAgent: vi.fn(),
+      patchChatChoice: vi.fn(),
+    } as unknown as BridgeManager
+    const host = createAssistantHost({
+      ctx,
+      hub,
+      manager,
+      isHiddenByOthers: () => false,
+      coalesceMs: 20,
+    })
+    try {
+      const first = await host.rpcSurface.snapshot()
+      expect(first.items.find(item => item.sessionId === 'native-1')?.title).toBe('native-1')
+      expect(broadcasts).toHaveLength(0)
+
+      // Assistant tools wait briefly for the background title pump, so a tool
+      // called while the cold read is in flight still sees real titles.
+      const prepared = await prepareRootInteropMcp(
+        { id: 'a1', allowChatDelegate: false },
+        { kind: 'assistant' },
+        { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } as never,
+        undefined,
+        undefined,
+        false,
+      )
+      expect(prepared.target).toBeDefined()
+      const toolCall = fetch(prepared.target!.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${prepared.target!.token}` },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'assistant_list_sessions', arguments: {} },
+        }),
+      }).then(res => res.json() as Promise<{ result?: { content?: Array<{ text: string }> } }>)
+      setTimeout(release, 20)
+      const toolRes = await toolCall
+      expect(toolRes.result?.content?.[0]?.text).toContain('Host Title')
+
+      await vi.waitFor(() => { expect(broadcasts.length).toBeGreaterThan(0) })
+      const second = await host.rpcSurface.snapshot()
+      expect(second.items.find(item => item.sessionId === 'native-1')?.title).toBe('Host Title')
+    } finally {
+      host.dispose()
+    }
+  })
 })

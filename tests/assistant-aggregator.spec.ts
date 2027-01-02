@@ -528,4 +528,185 @@ describe('AssistantAggregator', () => {
     await agg.buildSnapshot()
     expect(readTitleSnapshots).toHaveBeenCalledTimes(3)
   })
+
+  it('coalesces concurrent cold title loads across snapshots and announces new titles', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const readTitleSnapshots = vi.fn(async (batch: readonly string[]) => {
+      await gate
+      return batch.map(id => ({
+        sessionId: id,
+        status: 'fulfilled',
+        value: { session: { id }, title: { title: `Title ${id}` } },
+      }))
+    })
+    const onTitlesLoaded = vi.fn()
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [],
+      listLiveNativeSessions: () => [{ id: 'native-1', header: { id: 'native-1', createdAt: 1 } }],
+      getSessionQuery: () => ({ readTitleSnapshots }),
+      onTitlesLoaded,
+      now: () => clock,
+    })
+
+    const first = await agg.buildSnapshot()
+    const second = await agg.buildSnapshot()
+    expect(readTitleSnapshots).toHaveBeenCalledTimes(1)
+    expect(first.items[0]?.title).toBe('native-1')
+    expect(second.items[0]?.title).toBe('native-1')
+    release()
+    await agg.waitForTitles(1000)
+    expect(onTitlesLoaded).toHaveBeenCalledTimes(1)
+    const third = await agg.buildSnapshot()
+    expect(third.items[0]?.title).toBe('Title native-1')
+    expect(readTitleSnapshots).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a title delivered by session/title while a cold read is in flight', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const readTitleSnapshots = vi.fn(async (batch: readonly string[]) => {
+      await gate
+      return batch.map(id => (
+        id === 'native-2'
+          ? { sessionId: id, status: 'rejected', reason: new Error('read failed') }
+          : { sessionId: id, status: 'fulfilled', value: { session: { id }, title: { title: `Stale ${id}` } } }
+      ))
+    })
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [],
+      listLiveNativeSessions: () => [
+        { id: 'native-1', header: { id: 'native-1', createdAt: 1 } },
+        { id: 'native-2', header: { id: 'native-2', createdAt: 2 } },
+      ],
+      getSessionQuery: () => ({ readTitleSnapshots }),
+      now: () => clock,
+    })
+
+    await agg.buildSnapshot()
+    agg.noteNativeTitle('native-1', 'Fresh title one')
+    agg.noteNativeTitle('native-2', 'Fresh title two')
+    release()
+    await agg.waitForTitles(1000)
+    const snap = await agg.buildSnapshot()
+    expect(snap.items.find(item => item.sessionId === 'native-1')?.title).toBe('Fresh title one')
+    expect(snap.items.find(item => item.sessionId === 'native-2')?.title).toBe('Fresh title two')
+  })
+
+  it('retries a failed cold title batch after the short failure window', async () => {
+    let fail = true
+    const readTitleSnapshots = vi.fn(async (batch: readonly string[]) => {
+      if (fail) throw new Error('transient')
+      return batch.map(id => ({
+        sessionId: id,
+        status: 'fulfilled',
+        value: { session: { id }, title: { title: `Title ${id}` } },
+      }))
+    })
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [],
+      listLiveNativeSessions: () => [{ id: 'native-1', header: { id: 'native-1', createdAt: 1 } }],
+      getSessionQuery: () => ({ readTitleSnapshots }),
+      now: () => clock,
+    })
+
+    await agg.buildSnapshot()
+    await agg.waitForTitles(1000)
+    expect(readTitleSnapshots).toHaveBeenCalledTimes(1)
+    // Within the failure TTL the id is not re-read on every snapshot.
+    await agg.buildSnapshot()
+    await agg.waitForTitles(1000)
+    expect(readTitleSnapshots).toHaveBeenCalledTimes(1)
+    fail = false
+    clock += 61_000
+    await agg.buildSnapshot()
+    await agg.waitForTitles(1000)
+    expect(readTitleSnapshots).toHaveBeenCalledTimes(2)
+    const snap = await agg.buildSnapshot()
+    expect(snap.items[0]?.title).toBe('Title native-1')
+  })
+
+  it('stops background title loading after dispose', async () => {
+    const readTitleSnapshots = vi.fn(async (batch: readonly string[]) => batch.map(id => ({
+      sessionId: id,
+      status: 'fulfilled',
+      value: { session: { id }, title: { title: `Title ${id}` } },
+    })))
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [],
+      listLiveNativeSessions: () => [{ id: 'native-1', header: { id: 'native-1', createdAt: 1 } }],
+      getSessionQuery: () => ({ readTitleSnapshots }),
+      now: () => clock,
+    })
+    agg.dispose()
+    await agg.buildSnapshot()
+    await agg.waitForTitles(1000)
+    expect(readTitleSnapshots).not.toHaveBeenCalled()
+  })
+
+  it('times out waitForTitles while a cold read is pending and still applies titles later', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const readTitleSnapshots = vi.fn(async (batch: readonly string[]) => {
+      await gate
+      return batch.map(id => ({
+        sessionId: id,
+        status: 'fulfilled',
+        value: { session: { id }, title: { title: `Title ${id}` } },
+      }))
+    })
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [],
+      listLiveNativeSessions: () => [{ id: 'native-1', header: { id: 'native-1', createdAt: 1 } }],
+      getSessionQuery: () => ({ readTitleSnapshots }),
+      now: () => clock,
+    })
+
+    await agg.buildSnapshot()
+    const outcome = await Promise.race([
+      agg.waitForTitles(20).then(() => 'timed-out'),
+      new Promise<string>(resolve => { setTimeout(() => { resolve('still-waiting') }, 200) }),
+    ])
+    expect(outcome).toBe('timed-out')
+    release()
+    await agg.waitForTitles(1000)
+    const snap = await agg.buildSnapshot()
+    expect(snap.items[0]?.title).toBe('Title native-1')
+  })
+
+  it('waits for the background pump when buildSnapshot gets a waitForTitlesMs budget', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const readTitleSnapshots = vi.fn(async (batch: readonly string[]) => {
+      await gate
+      return batch.map(id => ({
+        sessionId: id,
+        status: 'fulfilled',
+        value: { session: { id }, title: { title: `Title ${id}` } },
+      }))
+    })
+    const agg = new AssistantAggregator({
+      stateStore: store,
+      getBindingView: () => ({ state: 'ready', agentId: 'a1' }),
+      listAcpSessions: () => [],
+      listLiveNativeSessions: () => [{ id: 'native-1', header: { id: 'native-1', createdAt: 1 } }],
+      getSessionQuery: () => ({ readTitleSnapshots }),
+      now: () => clock,
+    })
+
+    const pending = agg.buildSnapshot({ waitForTitlesMs: 1000 })
+    setTimeout(release, 10)
+    const snap = await pending
+    expect(snap.items[0]?.title).toBe('Title native-1')
+  })
 })

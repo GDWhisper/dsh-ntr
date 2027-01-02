@@ -69,6 +69,10 @@ import {
 
 const BROADCAST_COALESCE_MS = 120
 const STREAM_BROADCAST_COALESCE_MS = 250
+// Assistant tool answers wait briefly for the background cold-title pump so
+// session titles are real when the load is nearly done, without stalling the
+// tool for the whole corpus.
+const TOOL_TITLE_WAIT_MS = 2_000
 
 interface SessionsListLike {
   list?: () => readonly { id: string; header?: NativeSessionHeaderLike }[]
@@ -394,6 +398,9 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     getSessionQuery: () => ctx.get('sessionQuery') as NativeSessionQueryLike | undefined,
     getWorkspaceRegistry: () => readWorkspaceRegistry(),
     getAssistantTasks: () => taskTracker.list(),
+    // Background cold-title loads land after the snapshot returned; re-broadcast
+    // so the panel picks up real session titles without polling.
+    onTitlesLoaded: scheduleBroadcast,
   })
 
   const readWorkspaces = (): AssistantWorkspaceOption[] => {
@@ -728,8 +735,8 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     onChanged: scheduleBroadcast,
   })
 
-  const buildSnapshot = async (): Promise<AssistantSnapshot> => {
-    const snap = await aggregator.buildSnapshot()
+  const buildSnapshot = async (opts?: { waitForTitlesMs?: number }): Promise<AssistantSnapshot> => {
+    const snap = await aggregator.buildSnapshot(opts)
     const contextStatus = assistant.getContextStatus()
     activityRecorder.observeContextStatus(contextStatus)
     const assistantPermissions = manager.pendingPermissionViews().filter(view => assistant.hidesSession(view.sessionId))
@@ -770,7 +777,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
     getFallbackMode: readFallbackMode,
     isGeneralWorkspaceId,
     getDispatchRoster: readDispatchRoster,
-    getSnapshot: buildSnapshot,
+    getSnapshot: () => buildSnapshot({ waitForTitlesMs: TOOL_TITLE_WAIT_MS }),
     isSessionHidden: sessionId => assistant.hidesSession(sessionId) || extractionHiddenIds.has(sessionId) || isHiddenByOthers(sessionId),
     observeSession: async sessionId => {
       const query = ctx.get('sessionQuery') as { observeSession?: (id: string) => Promise<AssistantMcpSessionObservationLike> } | undefined
@@ -801,7 +808,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
   const assistantMcp = createAssistantMcpRuntime(toolDeps)
 
   const rpcSurface: AssistantRpcSurface = {
-    snapshot: buildSnapshot,
+    snapshot: () => buildSnapshot(),
     updateSettings: patch => {
       // Doubao cannot receive the `dsh-assistant` MCP server its hidden session
       // requires, so it must never be picked as the assistant's dedicated agent.
@@ -899,6 +906,7 @@ export function createAssistantHost(input: AssistantHostInput): AssistantHostHan
       nativePort.dispose()
       assistantMcp.dispose()
       taskTracker.dispose()
+      aggregator.dispose()
       for (const off of hostDisposers) {
         try { off() } catch { /* ignore teardown failures */ }
       }

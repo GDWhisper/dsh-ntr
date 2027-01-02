@@ -23,9 +23,25 @@ import {
 } from '../protocol/assistant.ts'
 import type { AssistantStateStore } from './assistant-store.ts'
 
-const TITLE_CACHE_MAX = 512
-const TITLE_CACHE_TTL_MS = 60_000
+// Cold title reads decompress a whole session log each, so the cache must hold
+// the entire corpus: a cap below the session count evicts entries that the next
+// snapshot immediately re-reads. Title changes arrive through `session/title`
+// events (`noteNativeTitle`); the TTL is only a safety net for missed events,
+// so it stays long enough that revalidation is rare.
+const TITLE_CACHE_MAX = 4096
+const TITLE_CACHE_TTL_MS = 30 * 60_000
+// Transient read failures retry far sooner than settled-untitled entries.
+const TITLE_FAILURE_TTL_MS = 60_000
+// Settled-untitled entries also re-check sooner than titled ones: a session
+// whose title lands without a `session/title` event must not stay raw for the
+// full titled cache TTL.
+const TITLE_NEGATIVE_TTL_MS = 60_000
 const TITLE_SNAPSHOT_BATCH_SIZE = 50
+const TITLE_BATCH_TIMEOUT_MS = 60_000
+// Title reads that are already settled (warm cache, synchronous test doubles)
+// resolve on the microtask queue; a snapshot yields this many microtasks so
+// they land in the merged list without waiting on genuine host I/O.
+const SNAPSHOT_TITLE_SETTLE_TICKS = 64
 const WIN32_HEAD = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/)/
 
 /** Minimal ACP session fact needed by the aggregator. */
@@ -85,7 +101,7 @@ export interface NativeWorkspaceLike {
 /** Narrow structural view of `ctx.sessionQuery`. */
 export interface NativeSessionQueryLike {
   listSessions?: () => Promise<readonly NativeSessionRecordLike[]>
-  readTitleSnapshots?: (sessionIds: readonly string[]) => Promise<readonly unknown[]>
+  readTitleSnapshots?: (sessionIds: readonly string[], signal?: AbortSignal) => Promise<readonly unknown[]>
 }
 
 /** Narrow structural view of `ctx.workspaceRegistry`. */
@@ -118,6 +134,8 @@ export interface AssistantAggregatorDeps {
   getSessionQuery?: () => NativeSessionQueryLike | undefined
   /** Optional `ctx.workspaceRegistry` for workspace mapping and archive filtering. */
   getWorkspaceRegistry?: () => NativeWorkspaceRegistryLike | undefined
+  /** Invoked after background title loading resolves new titles so the host can re-broadcast. */
+  onTitlesLoaded?: () => void
   /** Clock hook for deterministic tests. */
   now?: () => number
 }
@@ -125,26 +143,33 @@ export interface AssistantAggregatorDeps {
 interface TitleCacheEntry {
   title: string | undefined
   cachedAt: number
+  ttlMs: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function extractTitleFromSnapshotResult(result: unknown): { sessionId: string; title: string } | undefined {
-  if (!isRecord(result) || result.status !== 'fulfilled' || !isRecord(result.value)) return undefined
-  const value = result.value
-  const session = isRecord(value.session) ? value.session : undefined
+type TitleReadOutcome = { kind: 'title'; title: string } | { kind: 'untitled' } | { kind: 'failed' }
+
+/** Classify one `readTitleSnapshots` entry; `failed` entries are retried sooner. */
+function parseTitleSnapshotResult(result: unknown): { sessionId: string; outcome: TitleReadOutcome } | undefined {
+  if (!isRecord(result)) return undefined
+  const value = isRecord(result.value) ? result.value : undefined
+  const session = value !== undefined && isRecord(value.session) ? value.session : undefined
   const sessionId =
     typeof result.sessionId === 'string' && result.sessionId !== ''
       ? result.sessionId
       : session !== undefined && typeof session.id === 'string' && session.id !== ''
         ? session.id
         : undefined
+  if (sessionId === undefined) return undefined
+  if (result.status !== 'fulfilled' || value === undefined) return { sessionId, outcome: { kind: 'failed' } }
   const titleObj = isRecord(value.title) ? value.title : undefined
   const rawTitle = titleObj !== undefined && typeof titleObj.title === 'string' ? titleObj.title.trim() : ''
-  if (sessionId === undefined || rawTitle === '') return undefined
-  return { sessionId, title: rawTitle }
+  return rawTitle === ''
+    ? { sessionId, outcome: { kind: 'untitled' } }
+    : { sessionId, outcome: { kind: 'title', title: rawTitle } }
 }
 
 /**
@@ -204,6 +229,12 @@ export class AssistantAggregator {
   private readonly nativeUpdatedAt = new Map<string, number>()
   private readonly nativePendingApprovals = new Map<string, Map<string, string>>()
   private readonly titleCache = new Map<string, TitleCacheEntry>()
+  private readonly titleQueued = new Set<string>()
+  private readonly titleLoading = new Set<string>()
+  private titlePumpActive = false
+  private titlePumpPromise: Promise<void> | undefined
+  private titleAbort: AbortController | undefined
+  private disposed = false
   private readonly now: () => number
 
   constructor(private readonly deps: AssistantAggregatorDeps) {
@@ -268,6 +299,7 @@ export class AssistantAggregator {
     if (this.shouldSkipSession(sessionId)) return
     const trimmed = title.trim()
     if (trimmed === '') return
+    this.titleQueued.delete(sessionId)
     this.setCachedTitle(sessionId, trimmed)
   }
 
@@ -290,13 +322,21 @@ export class AssistantAggregator {
     })
   }
 
-  private setCachedTitle(sessionId: string, title: string | undefined): void {
+  private setCachedTitle(sessionId: string, title: string | undefined, ttlMs: number = TITLE_CACHE_TTL_MS): void {
     this.titleCache.delete(sessionId)
-    this.titleCache.set(sessionId, { title, cachedAt: this.now() })
+    this.titleCache.set(sessionId, { title, cachedAt: this.now(), ttlMs })
     if (this.titleCache.size > TITLE_CACHE_MAX) {
       const oldest = this.titleCache.keys().next().value
       if (oldest !== undefined) this.titleCache.delete(oldest)
     }
+  }
+
+  /** Stop background title loading on host teardown / hot reload. */
+  dispose(): void {
+    this.disposed = true
+    this.titleQueued.clear()
+    this.titleLoading.clear()
+    this.titleAbort?.abort()
   }
 
   private shouldSkipSession(sessionId: string, hidden?: true): boolean {
@@ -349,40 +389,165 @@ export class AssistantAggregator {
 
   private isTitleFresh(sessionId: string, nowMs: number): boolean {
     const cached = this.titleCache.get(sessionId)
-    return cached !== undefined && nowMs - cached.cachedAt < TITLE_CACHE_TTL_MS
+    return cached !== undefined && nowMs - cached.cachedAt < cached.ttlMs
   }
 
-  private async loadMissingTitles(sessionIds: readonly string[]): Promise<void> {
-    const query = this.deps.getSessionQuery?.()
-    if (query?.readTitleSnapshots === undefined) return
-    const nowMs = this.now()
-    const missing = sessionIds.filter(id => !this.isTitleFresh(id, nowMs)).slice(0, TITLE_CACHE_MAX)
-    if (missing.length === 0) return
-    // Query cold-session titles in bounded serial batches so large histories
-    // never spike host I/O or concurrency during one snapshot refresh.
-    for (let offset = 0; offset < missing.length; offset += TITLE_SNAPSHOT_BATCH_SIZE) {
-      const batch = missing.slice(offset, offset + TITLE_SNAPSHOT_BATCH_SIZE)
-      const resolvedIds = new Set<string>()
-      try {
-        const results = await query.readTitleSnapshots(batch)
-        for (const result of results) {
-          const parsed = extractTitleFromSnapshotResult(result)
-          if (parsed !== undefined) {
-            resolvedIds.add(parsed.sessionId)
-            this.setCachedTitle(parsed.sessionId, parsed.title)
-          }
-        }
-      } catch { /* titles are best-effort; isolate failed batches */ }
-      // Negatively cache untitled/missing/failed entries within the same TTL so
-      // they are not re-read on every snapshot.
-      for (const id of batch) {
-        if (!resolvedIds.has(id)) this.setCachedTitle(id, undefined)
-      }
+  private titleQuery(): NativeSessionQueryLike | undefined {
+    try {
+      return this.deps.getSessionQuery?.()
+    } catch {
+      return undefined
     }
   }
 
-  /** Build a sorted unified snapshot across ACP and native host sessions. */
-  async buildSnapshot(): Promise<AssistantSnapshot> {
+  /**
+   * Queue cold session ids for background title loading. Snapshots never await
+   * this: reading a cold title replays the full stored log, and blocking the
+   * snapshot on a large history stalled the assistant panel for tens of seconds.
+   */
+  private scheduleTitleLoad(sessionIds: readonly string[]): void {
+    if (this.disposed || this.titleQuery()?.readTitleSnapshots === undefined) return
+    const nowMs = this.now()
+    let queued = false
+    for (const id of sessionIds) {
+      if (id === '' || this.titleQueued.has(id) || this.titleLoading.has(id) || this.isTitleFresh(id, nowMs)) continue
+      if (this.titleQueued.size + this.titleLoading.size >= TITLE_CACHE_MAX) break
+      this.titleQueued.add(id)
+      queued = true
+    }
+    if (!queued || this.titlePumpActive) return
+    this.titlePumpActive = true
+    const pump = this.pumpTitleLoads().catch(() => { /* background titles are best-effort */ })
+    this.titlePumpPromise = pump
+    void pump.finally(() => {
+      if (this.titlePumpPromise === pump) this.titlePumpPromise = undefined
+    })
+  }
+
+  /**
+   * Wait until queued cold-title reads drain, or `timeoutMs` elapses. Used by
+   * assistant tool snapshots so answers carry real titles when the background
+   * load is nearly done without ever stalling a tool for the whole corpus.
+   */
+  async waitForTitles(timeoutMs: number): Promise<void> {
+    const pump = this.titlePumpPromise
+    if (pump === undefined) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        pump,
+        new Promise<void>(resolve => {
+          timer = setTimeout(resolve, timeoutMs)
+          ;(timer as unknown as { unref?: () => void }).unref?.()
+        }),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  /**
+   * Let title reads already resolved on the microtask queue land before a
+   * snapshot merges, while a genuinely pending cold read keeps running in the
+   * background (announced later via `onTitlesLoaded`). Bounded microtask
+   * yields only — no timers, so fake-timer hosts cannot stall the snapshot.
+   */
+  private async settleImmediateTitles(): Promise<void> {
+    const pump = this.titlePumpPromise
+    if (pump === undefined) return
+    let settled = false
+    void pump.then(() => { settled = true })
+    for (let tick = 0; tick < SNAPSHOT_TITLE_SETTLE_TICKS && !settled; tick++) {
+      await Promise.resolve()
+    }
+  }
+
+  private async pumpTitleLoads(): Promise<void> {
+    try {
+      // Query cold-session titles in bounded serial batches so large histories
+      // never spike host I/O or concurrency.
+      for (;;) {
+        if (this.disposed) return
+        const query = this.titleQuery()
+        if (query?.readTitleSnapshots === undefined) {
+          this.titleQueued.clear()
+          return
+        }
+        const batch = [...this.titleQueued].slice(0, TITLE_SNAPSHOT_BATCH_SIZE)
+        if (batch.length === 0) return
+        const entriesBefore = new Map<string, TitleCacheEntry | undefined>()
+        for (const id of batch) {
+          this.titleQueued.delete(id)
+          this.titleLoading.add(id)
+          entriesBefore.set(id, this.titleCache.get(id))
+        }
+        const settled = new Set<string>()
+        const abort = new AbortController()
+        this.titleAbort = abort
+        let changed = false
+        try {
+          const timeoutEven = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(TITLE_BATCH_TIMEOUT_MS) : undefined
+          const signal = timeoutEven !== undefined && typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([abort.signal, timeoutEven])
+            : abort.signal
+          const results = await query.readTitleSnapshots(batch, signal)
+          for (const result of results) {
+            const parsed = parseTitleSnapshotResult(result)
+            if (parsed === undefined || parsed.outcome.kind === 'failed') continue
+            const { sessionId, outcome } = parsed
+            if (!entriesBefore.has(sessionId)) continue
+            // A `session/title` event may have updated the cache while the read
+            // was in flight; never overwrite or erase that fresher title.
+            settled.add(sessionId)
+            if (this.titleCache.get(sessionId) !== entriesBefore.get(sessionId)) continue
+            const previous = this.titleCache.get(sessionId)?.title
+            if (outcome.kind === 'title') {
+              this.setCachedTitle(sessionId, outcome.title)
+              if (previous !== outcome.title) changed = true
+            } else {
+              this.setCachedTitle(sessionId, undefined, TITLE_NEGATIVE_TTL_MS)
+              if (previous !== undefined) changed = true
+            }
+          }
+        } catch { /* titles are best-effort; isolate failed batches */ } finally {
+          if (this.titleAbort === abort) this.titleAbort = undefined
+        }
+        // Unsettled ids (thrown batch, rejected entry, missing result) get the
+        // short failure TTL so a transient host error retries soon instead of
+        // hiding titles for the full cache TTL. A previously known title is
+        // kept so a transient error never flickers back to the raw session id.
+        for (const id of batch) {
+          if (!settled.has(id) && this.titleCache.get(id) === entriesBefore.get(id)) {
+            this.setCachedTitle(id, this.titleCache.get(id)?.title, TITLE_FAILURE_TTL_MS)
+          }
+          this.titleLoading.delete(id)
+        }
+        if (changed) this.notifyTitlesLoaded()
+      }
+    } catch {
+      // Unexpected failures must not wedge the dedupe sets: drop queued ids so
+      // a later snapshot can queue them again.
+      this.titleQueued.clear()
+    } finally {
+      this.titlePumpActive = false
+      this.titleLoading.clear()
+    }
+  }
+
+  private notifyTitlesLoaded(): void {
+    if (this.disposed) return
+    try {
+      this.deps.onTitlesLoaded?.()
+    } catch { /* host observers must not break title loading */ }
+  }
+
+  /**
+   * Build a sorted unified snapshot across ACP and native host sessions.
+   * `waitForTitlesMs` lets assistant tool answers wait briefly for the
+   * background title pump; the RPC snapshot only yields already-settled
+   * microtask reads and never waits on pending host I/O.
+   */
+  async buildSnapshot(opts?: { waitForTitlesMs?: number }): Promise<AssistantSnapshot> {
     // Perform all async host reads first so the final merge sees one coherent
     // post-await snapshot of store state, live maps, and pending asks.
     const nativeById = new Map<string, NativeSessionHeaderLike>()
@@ -413,7 +578,12 @@ export class AssistantAggregator {
       ...[...nativeById.keys()].filter(id => !preOwnedDshIds.has(id) && !this.shouldSkipSession(id)),
       ...acpTitleIds,
     ]
-    await this.loadMissingTitles(preloadNativeIds)
+    // Missing titles are filled in the background and announced via
+    // `onTitlesLoaded`; the snapshot itself returns with cached titles only.
+    this.scheduleTitleLoad(preloadNativeIds)
+    await this.settleImmediateTitles()
+    const waitForTitlesMs = opts?.waitForTitlesMs
+    if (waitForTitlesMs !== undefined && waitForTitlesMs > 0) await this.waitForTitles(waitForTitlesMs)
 
     const generatedAt = this.now()
     const state = this.deps.stateStore.load()
