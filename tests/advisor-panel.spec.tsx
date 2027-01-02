@@ -526,6 +526,24 @@ describe('AdvisorPanel visibility and summary', () => {
     expect(detail.textContent).toContain('按需询问')
   })
 
+  it('renders a successful review note as a neutral note rather than an error', async () => {
+    const noted = activity({
+      id: 'a4', reviewId: 'r4', outcome: 'no_concerns', step: 4,
+      detail: 'retried without images after provider error: [PROVIDER] 内容过长',
+      durationMs: 30,
+    })
+    const { root } = await mountPanel({
+      sessions: { 'chat-1': session({ sessionId: 'chat-1', activity: [noted] }) },
+    })
+    const dialog = await openPanel(triggerIn(root))
+    const item = dialog.querySelector<HTMLLIElement>('.ntr-advisor-record')
+    await act(async () => { fireEvent.click(item?.querySelector('button') as HTMLButtonElement) })
+    const detail = within(dialog).getByRole('region', { name: '审阅详情' })
+    expect(detail.querySelector('.ntr-advisor-error')).toBeNull()
+    const notes = Array.from(detail.querySelectorAll('.ntr-advisor-detail-note')).map(node => node.textContent ?? '')
+    expect(notes.some(text => text.includes('retried without images'))).toBe(true)
+  })
+
   it('shows the active review on demand, stops only that review, and keeps the review on failure', async () => {
     let releaseStop: (() => void) | undefined
     let failStop = true

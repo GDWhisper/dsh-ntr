@@ -6,6 +6,13 @@
  * the kept middle history in chronological order, and the latest message last.
  * When over budget the oldest middle message is dropped first; the latest
  * message is always kept (the provider reports overflow if it alone is too big).
+ *
+ * Images are priced by their encoded payload rather than a flat per-image
+ * constant: gateways that count base64 as text tokens or cap the request body
+ * reject a transcript that looked within the token budget. Newest images are
+ * kept within an encoded-byte quota and a share of the token budget; older
+ * ones (including in the head and latest messages) become `[image omitted]`.
+ * A hard payload cap (text UTF-8 + image base64) trims further when needed.
  */
 
 export interface AdvisorBlockLike {
@@ -47,6 +54,8 @@ export interface AdvisorTranscriptInput {
   contextWindow?: number
   /** Optional bounded workspace diff section (D22). */
   diffText?: string
+  /** Route-owned visual token price per image block (the larger of it and the byte estimate wins). */
+  imageVisualTokens?: (block: AdvisorBlockLike) => number | undefined
   /**
    * False for an incremental fragment: it is not a whole conversation, so its
    * first real user message must not become a new task head and messages
@@ -71,8 +80,11 @@ export interface AdvisorTranscriptResult {
   estimatedTokens: number
   /** Image facts for the bounded activity summary; actual blocks are not retained. */
   imagesIncluded: number
+  /** Omitted-image placeholders among the kept transcript entries (dropped messages count only in `omitted`). */
   imagesOmitted: number
   diffIncluded: boolean
+  /** Composed payload bytes: transcript text UTF-8 + kept image base64 bytes. */
+  payloadBytes: number
 }
 
 export const ADVISOR_DEFAULT_CONTEXT_WINDOW = 64_000
@@ -81,6 +93,12 @@ export const ADVISOR_SAFETY_MIN_TOKENS = 4_096
 export const ADVISOR_SAFETY_RATIO = 0.10
 export const ADVISOR_TOOL_RESULT_MAX_CHARS = 8_000
 export const ADVISOR_IMAGE_TOKEN_ESTIMATE = 1_024
+/** Encoded (base64) image bytes one review request may carry. */
+export const ADVISOR_IMAGE_MAX_BYTES = 1_048_576
+/** Share of the transcript token budget images may consume. */
+export const ADVISOR_IMAGE_BUDGET_RATIO = 0.5
+/** Upper bound on the composed request payload: text UTF-8 bytes + image base64 bytes. */
+export const ADVISOR_REQUEST_MAX_BYTES = 2 * 1024 * 1024
 export const ADVISOR_IMAGE_OMITTED = '[image omitted]'
 export const ADVISOR_OMITTED_MARKER = (count: number): string => `[省略 ${String(count)} 条]`
 export const ADVISOR_TRANSCRIPT_INTRO =
@@ -99,6 +117,30 @@ export function estimateAdvisorTokens(text: string): number {
     else other += 1
   }
   return Math.ceil(ascii / 4 + other)
+}
+
+/** UTF-8 byte length of text (matches Buffer.byteLength without Node APIs). */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0
+    if (code <= 0x7f) bytes += 1
+    else if (code <= 0x7ff) bytes += 2
+    else if (code <= 0xffff) bytes += 3
+    else bytes += 4
+  }
+  return bytes
+}
+
+/** Base64 payload length of one image block; 0 when the block carries no size facts. */
+export function advisorImageBase64Bytes(block: AdvisorBlockLike): number {
+  const attachment = block.attachment
+  if (attachment !== null && typeof attachment === 'object') {
+    const bytes = (attachment as Record<string, unknown>).bytes
+    if (typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0) return Math.ceil(bytes / 3) * 4
+  }
+  if (typeof block.data === 'string') return block.data.length
+  return 0
 }
 
 /** Tokens available to the transcript + diff + note after every reservation. */
@@ -193,21 +235,29 @@ function capToolResult(parts: EntryPart[]): EntryPart[] {
   return out
 }
 
-function partTokens(part: EntryPart): number {
+function imagePartTokens(block: AdvisorBlockLike, visualTokens: number | undefined): number {
+  const fromBytes = Math.ceil(advisorImageBase64Bytes(block) / 4)
+  const visual = typeof visualTokens === 'number' && Number.isFinite(visualTokens) && visualTokens > 0
+    ? Math.ceil(visualTokens)
+    : 0
+  return Math.max(ADVISOR_IMAGE_TOKEN_ESTIMATE, fromBytes, visual)
+}
+
+function partTokens(part: EntryPart, imageVisualTokens: AdvisorTranscriptInput['imageVisualTokens']): number {
   if (part.kind === 'text') return estimateAdvisorTokens(part.text)
-  if (part.kind === 'image') return ADVISOR_IMAGE_TOKEN_ESTIMATE
+  if (part.kind === 'image') return imagePartTokens(part.block, imageVisualTokens?.(part.block))
   return estimateAdvisorTokens(ADVISOR_IMAGE_OMITTED)
 }
 
-function entryTokens(parts: EntryPart[]): number {
+function entryTokens(parts: EntryPart[], imageVisualTokens: AdvisorTranscriptInput['imageVisualTokens']): number {
   let total = 0
-  for (const part of parts) total += partTokens(part)
+  for (const part of parts) total += partTokens(part, imageVisualTokens)
   return total
 }
 
-function renderEntry(message: AdvisorMessageLike, role: RenderedEntry['role'], toolNames: ReadonlyMap<string, string>, seesImages: boolean, messageIndex: number): RenderedEntry {
+function renderEntry(message: AdvisorMessageLike, role: RenderedEntry['role'], toolNames: ReadonlyMap<string, string>, input: AdvisorTranscriptInput, messageIndex: number): RenderedEntry {
   const sourceKind = typeof message.source?.kind === 'string' ? message.source.kind : undefined
-  let parts = renderParts(message, seesImages)
+  let parts = renderParts(message, input.seesImages)
   if (role === 'tool') parts = capToolResult(parts)
   const callId = typeof message.toolCallId === 'string'
     ? message.toolCallId
@@ -221,7 +271,7 @@ function renderEntry(message: AdvisorMessageLike, role: RenderedEntry['role'], t
     ...(role === 'tool' ? { toolName: (callId !== undefined ? toolNames.get(callId) : undefined) ?? 'tool' } : {}),
     ...(role === 'tool' ? { isError: message.isError === true } : {}),
     parts,
-    tokens: entryTokens(parts),
+    tokens: entryTokens(parts, input.imageVisualTokens),
   }
 }
 
@@ -249,6 +299,59 @@ function composeEntry(entry: RenderedEntry, imageCounter: { n: number }, images:
   return `<user>\n${body}\n</user>`
 }
 
+/** Compose the quoted transcript text and collect the kept image blocks in display order. */
+function composeTranscript(
+  head: RenderedEntry | undefined,
+  middle: readonly RenderedEntry[],
+  latest: RenderedEntry | undefined,
+  omitted: number,
+  diffText: string,
+  note: string,
+): { text: string; images: AdvisorBlockLike[]; keptEntries: RenderedEntry[] } {
+  const lines: string[] = [ADVISOR_TRANSCRIPT_INTRO, '', '<transcript>']
+  const keptEntries: RenderedEntry[] = []
+  const images: AdvisorBlockLike[] = []
+  const imageCounter = { n: 0 }
+  if (head !== undefined) { keptEntries.push(head); lines.push(composeEntry(head, imageCounter, images)) }
+  if (omitted > 0) lines.push(ADVISOR_OMITTED_MARKER(omitted))
+  for (const entry of middle) { keptEntries.push(entry); lines.push(composeEntry(entry, imageCounter, images)) }
+  if (latest !== undefined && latest !== head) { keptEntries.push(latest); lines.push(composeEntry(latest, imageCounter, images)) }
+  lines.push('</transcript>')
+  if (diffText !== '') {
+    lines.push('', '<workspace_diff>', escapeAdvisorTranscriptText(diffText), '</workspace_diff>')
+  }
+  lines.push('', note)
+  return { text: lines.join('\n'), images, keptEntries }
+}
+
+/** Composed payload bytes of one entry (text UTF-8 + the encoded bytes of its kept images). */
+function entryPayloadBytes(entry: RenderedEntry): number {
+  const images: AdvisorBlockLike[] = []
+  const text = composeEntry(entry, { n: 0 }, images)
+  let bytes = utf8ByteLength(text)
+  for (const image of images) bytes += advisorImageBase64Bytes(image)
+  return bytes
+}
+
+function transcriptPayloadBytes(text: string, images: readonly AdvisorBlockLike[]): number {
+  let bytes = utf8ByteLength(text)
+  for (const image of images) bytes += advisorImageBase64Bytes(image)
+  return bytes
+}
+
+/** Replace the oldest kept image in `entries` with `[image omitted]`; false when none is left. */
+function omitOldestImage(entries: readonly RenderedEntry[], imageVisualTokens: AdvisorTranscriptInput['imageVisualTokens']): boolean {
+  for (const entry of entries) {
+    for (let index = 0; index < entry.parts.length; index += 1) {
+      if (entry.parts[index]!.kind !== 'image') continue
+      entry.parts[index] = { kind: 'image-omitted' }
+      entry.tokens = entryTokens(entry.parts, imageVisualTokens)
+      return true
+    }
+  }
+  return false
+}
+
 /** Build the advisor's quoted transcript message (text + optional image blocks). */
 export function buildAdvisorTranscript(input: AdvisorTranscriptInput): AdvisorTranscriptResult {
   const toolNames = new Map<string, string>()
@@ -265,7 +368,7 @@ export function buildAdvisorTranscript(input: AdvisorTranscriptInput): AdvisorTr
     const message = input.messages[messageIndex]!
     const role = message.role === 'user' ? 'user' : message.role === 'assistant' ? 'assistant' : message.role === 'tool' ? 'tool' : undefined
     if (role === undefined) continue
-    entries.push(renderEntry(message, role, toolNames, input.seesImages, messageIndex))
+    entries.push(renderEntry(message, role, toolNames, input, messageIndex))
   }
   const realUserIndex = input.scopeToFirstUser === false
     ? -1
@@ -286,41 +389,73 @@ export function buildAdvisorTranscript(input: AdvisorTranscriptInput): AdvisorTr
     + estimateAdvisorTokens(input.note)
     + (diffText === '' ? 0 : estimateAdvisorTokens(diffText) + 8)
     + 16
+
+  // Image budget: keep the newest images that fit the encoded-byte quota and
+  // the image share of the transcript token budget; older ones (also inside
+  // the head / latest messages) become `[image omitted]`.
+  const imageTokenQuota = Math.floor(Math.max(0, budget - fixedTokens) * ADVISOR_IMAGE_BUDGET_RATIO)
+  let keptImageBytes = 0
+  let keptImageTokens = 0
+  for (let entryIndex = scoped.length - 1; entryIndex >= 0; entryIndex -= 1) {
+    const entry = scoped[entryIndex]!
+    let changed = false
+    for (let partIndex = entry.parts.length - 1; partIndex >= 0; partIndex -= 1) {
+      const part = entry.parts[partIndex]!
+      if (part.kind !== 'image') continue
+      const bytes = advisorImageBase64Bytes(part.block)
+      const tokens = imagePartTokens(part.block, input.imageVisualTokens?.(part.block))
+      if (keptImageBytes + bytes <= ADVISOR_IMAGE_MAX_BYTES && keptImageTokens + tokens <= imageTokenQuota) {
+        keptImageBytes += bytes
+        keptImageTokens += tokens
+      } else {
+        entry.parts[partIndex] = { kind: 'image-omitted' }
+        changed = true
+      }
+    }
+    if (changed) entry.tokens = entryTokens(entry.parts, input.imageVisualTokens)
+  }
+
   const keptBudget = budget - fixedTokens - (head?.tokens ?? 0) - (latest?.tokens ?? 0)
   let middleTokens = middle.reduce((sum, entry) => sum + entry.tokens, 0)
   let omitted = 0
   while (middle.length > 0 && middleTokens > keptBudget) {
-    const dropped = middle[0]
+    const dropped = middle[0]!
     middle = middle.slice(1)
     middleTokens -= dropped.tokens
     omitted += 1
   }
 
-  const lines: string[] = [ADVISOR_TRANSCRIPT_INTRO, '', '<transcript>']
-  const keptEntries: RenderedEntry[] = []
-  const images: AdvisorBlockLike[] = []
-  const imageCounter = { n: 0 }
-  if (head !== undefined) { keptEntries.push(head); lines.push(composeEntry(head, imageCounter, images)) }
-  if (omitted > 0) lines.push(ADVISOR_OMITTED_MARKER(omitted))
-  for (const entry of middle) { keptEntries.push(entry); lines.push(composeEntry(entry, imageCounter, images)) }
-  if (latest !== undefined && latest !== head) { keptEntries.push(latest); lines.push(composeEntry(latest, imageCounter, images)) }
-  lines.push('</transcript>')
-  if (diffText !== '') {
-    lines.push('', '<workspace_diff>', escapeAdvisorTranscriptText(diffText), '</workspace_diff>')
+  // Hard payload cap (text UTF-8 + image base64): the token budget alone cannot
+  // see a gateway's body-size limit. Drop the oldest middle messages first,
+  // then the oldest remaining images; the head / latest text stays (D23).
+  let composed = composeTranscript(head, middle, latest, omitted, diffText, input.note)
+  while (middle.length > 0 && transcriptPayloadBytes(composed.text, composed.images) > ADVISOR_REQUEST_MAX_BYTES) {
+    let bytes = transcriptPayloadBytes(composed.text, composed.images)
+    while (middle.length > 0 && bytes > ADVISOR_REQUEST_MAX_BYTES) {
+      const dropped = middle[0]!
+      middle = middle.slice(1)
+      omitted += 1
+      bytes -= entryPayloadBytes(dropped)
+    }
+    composed = composeTranscript(head, middle, latest, omitted, diffText, input.note)
   }
-  lines.push('', input.note)
-  const text = lines.join('\n')
+  while (transcriptPayloadBytes(composed.text, composed.images) > ADVISOR_REQUEST_MAX_BYTES) {
+    if (!omitOldestImage(composed.keptEntries, input.imageVisualTokens)) break
+    composed = composeTranscript(head, middle, latest, omitted, diffText, input.note)
+  }
+
   const included = scoped.length - omitted
   return {
-    text,
-    images,
+    text: composed.text,
+    images: composed.images,
     omitted,
     included,
-    includedMessageIndices: keptEntries.map(entry => entry.messageIndex),
-    estimatedTokens: estimateAdvisorTokens(text),
-    imagesIncluded: images.length,
-    imagesOmitted: entries.reduce((count, entry) => count + entry.parts.filter(part => part.kind === 'image-omitted').length, 0),
+    includedMessageIndices: composed.keptEntries.map(entry => entry.messageIndex),
+    estimatedTokens: estimateAdvisorTokens(composed.text),
+    imagesIncluded: composed.images.length,
+    imagesOmitted: composed.keptEntries.reduce((count, entry) => count + entry.parts.filter(part => part.kind === 'image-omitted').length, 0),
     diffIncluded: diffText !== '',
+    payloadBytes: transcriptPayloadBytes(composed.text, composed.images),
   }
 }
 

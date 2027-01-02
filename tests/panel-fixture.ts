@@ -785,7 +785,7 @@ export function createPanelFixture(options: PanelFixtureOptions = {}): PanelFixt
           const beforeChannel = advisor.channel
           const beforeModel = advisor.model === undefined ? undefined : `${advisor.model.provider}/${advisor.model.model}`
           const beforeAcp = advisor.acp === undefined ? undefined : `${advisor.acp.agentId ?? ''}/${advisor.acp.model ?? ''}`
-          for (const key of ['enabled', 'mode', 'channel', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'reviewEverySteps', 'reviewEveryToolCalls', 'interventionMode', 'timeoutMs', 'maxInterventions', 'fallbacks', 'acpFallbacks'] as const) {
+          for (const key of ['enabled', 'mode', 'channel', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'includeImages', 'reviewEverySteps', 'reviewEveryToolCalls', 'interventionMode', 'timeoutMs', 'maxInterventions', 'fallbacks', 'acpFallbacks'] as const) {
             if (patch[key] !== undefined) (advisor as unknown as Record<string, unknown>)[key] = structuredClone(patch[key])
           }
           if (patch.model !== undefined) {

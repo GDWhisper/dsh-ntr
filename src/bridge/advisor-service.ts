@@ -1114,7 +1114,7 @@ export class AcpAdvisorService {
       ...(opts.failureReason === undefined ? {} : { failureReason: opts.failureReason }),
       ...(sessionId === undefined ? {} : { sessionId }),
       ...(result.meta.reviewId === undefined ? {} : { reviewId: result.meta.reviewId }),
-      ...(failure === undefined ? {} : { detail: failure }),
+      ...(failure === undefined ? (result.meta.detail === undefined ? {} : { detail: result.meta.detail }) : { detail: failure }),
     }, quiet)
   }
 

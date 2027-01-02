@@ -244,6 +244,7 @@ export class AdvisorConsultSurface {
             deliveryStatus: 'returned',
             advice: result.advice,
             ...(meta?.reviewId === undefined ? {} : { reviewId: meta.reviewId }),
+            ...(meta?.detail === undefined ? {} : { detail: meta.detail }),
           }, true)
           recordActivity({
             outcome: 'advice',
@@ -258,6 +259,7 @@ export class AdvisorConsultSurface {
             delivery: 'returned',
             ...(meta?.effort === undefined ? {} : { effort: meta.effort }),
             ...(meta?.input === undefined ? {} : { input: meta.input }),
+            ...(meta?.detail === undefined ? {} : { detail: meta.detail }),
           })
           return result.advice
         }

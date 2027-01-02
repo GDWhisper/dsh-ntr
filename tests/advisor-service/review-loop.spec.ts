@@ -281,6 +281,7 @@ describe('AcpAdvisorService — fallback chain, lock and effort fallback', () =>
     expect(advisorLogs[0].quiet).toBe(true)
     expect(advisorLogs[0].advisor?.outcome).toBe('provider_error')
     expect(advisorLogs[0].advisor?.detail).toContain('all advisor candidate models failed')
+    expect(advisorLogs[0].advisor?.detail).toContain('connection refused')
     expect(harness.events.some(event => event.type === 'advisor/notice' && event.kind === 'chain_failed')).toBe(true)
   })
 
@@ -323,6 +324,202 @@ describe('AcpAdvisorService — fallback chain, lock and effort fallback', () =>
     const callB = vision.script.streamCalls[0] as { messages: Array<{ content: unknown[] }> }
     expect(callB.messages[0].content).toHaveLength(2)
     expect(String((callB.messages[0].content[0] as { text: string }).text)).toContain('[image #1]')
+  })
+
+  it('retries the same candidate text-only once when an image request fails', async () => {
+    const image = { type: 'image', attachment: { name: 'shot.png', bytes: 600_000 } }
+    const { llm, script } = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+      behaviors: { 'p1/m1': [{ kind: 'error', message: '内容过长' }, { kind: 'text', text: 'NO_CONCERNS' }] },
+    })
+    const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+    const agent = makeAgent(makeSession())
+    agent.session.messages.push(
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] },
+      { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(300_000) }] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }] },
+    )
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+    expect(script.streamCalls).toHaveLength(2)
+    expect(script.streamCalls.map(call => `${String(call.provider)}/${String(call.model)}`)).toEqual(['p1/m1', 'p1/m1'])
+    const first = script.streamCalls[0] as { messages: Array<{ content: unknown[] }> }
+    const second = script.streamCalls[1] as { messages: Array<{ content: unknown[] }> }
+    expect(first.messages[0].content).toHaveLength(2)
+    expect(second.messages[0].content).toHaveLength(1)
+    expect(String((second.messages[0].content[0] as { text: string }).text)).toContain('[image omitted]')
+    const logs = notices(harness.events).filter(entry => entry.advisor !== undefined)
+    expect(logs).toHaveLength(1)
+    expect(logs[0].quiet).toBe(true)
+    expect(logs[0].advisor?.detail).toContain('retried without images after provider error:')
+    expect(logs[0].advisor?.detail).toContain('内容过长')
+  })
+
+  it('does not retry a large image request when the failure is a quota or rate-limit error', async () => {
+    const image = { type: 'image', attachment: { name: 'shot.png', bytes: 600_000 } }
+    const { llm, script } = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+      behaviors: { 'p1/m1': [{ kind: 'error', message: '额度已用尽，请购买加量包' }] },
+    })
+    const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+    const agent = makeAgent(makeSession())
+    agent.session.messages.push(
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] },
+      { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(300_000) }] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }] },
+    )
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+    expect(script.streamCalls).toHaveLength(1)
+    const logs = notices(harness.events).filter(entry => entry.advisor !== undefined)
+    expect(logs).toHaveLength(1)
+    expect(logs[0].advisor?.detail).toContain('额度已用尽')
+    expect(logs[0].advisor?.detail).not.toContain('text-only retry')
+  })
+
+  it('does not retry an image request whose payload is small enough that size cannot be the cause', async () => {
+    const image = { type: 'image', attachment: { name: 'shot.png', bytes: 3_000 } }
+    const { llm, script } = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+      behaviors: { 'p1/m1': [{ kind: 'error', message: 'upstream overloaded' }] },
+    })
+    const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+    const agent = makeAgent(makeSession())
+    agent.session.messages.push({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] })
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+    expect(script.streamCalls).toHaveLength(1)
+    const call = script.streamCalls[0] as { messages: Array<{ content: unknown[] }> }
+    expect(call.messages[0].content).toHaveLength(2)
+  })
+
+  it('never retries image requests for quota, rate-limit or auth failures', async () => {
+    const image = { type: 'image', attachment: { name: 'shot.png', bytes: 600_000 } }
+    const cases: Array<{ message: string; code: string; status?: number }> = [
+      { message: 'request rejected', code: 'AUTH' },
+      { message: 'request rejected', code: 'HTTP_401' },
+      { message: 'request rejected', code: 'RATE_LIMIT' },
+      { message: 'request rejected', code: 'HTTP_429', status: 429 },
+      { message: 'request rejected', code: 'PROVIDER', status: 401 },
+      { message: 'request rejected', code: 'RATE_LIMIT_EXCEEDED' },
+      { message: 'request rejected', code: 'HTTP_401_UNAUTHORIZED' },
+      { message: 'request rejected', code: 'INSUFFICIENT_QUOTA' },
+      { message: '请求过于频繁，请稍后再试', code: 'PROVIDER' },
+      { message: 'rate limited', code: 'PROVIDER' },
+      { message: 'rate_limit_exceeded', code: 'PROVIDER' },
+      { message: 'Unauthorized', code: 'PROVIDER' },
+      { message: 'insufficient_quota', code: 'PROVIDER' },
+      { message: 'usage limit exceeded', code: 'PROVIDER' },
+      { message: 'quota exhausted', code: 'PROVIDER' },
+      { message: 'invalid api key', code: 'PROVIDER' },
+    ]
+    for (const failure of cases) {
+      const { llm, script } = makeLlm({
+        info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+        behaviors: { 'p1/m1': [{ kind: 'error', message: failure.message, code: failure.code, ...(failure.status === undefined ? {} : { status: failure.status }) }] },
+      })
+      const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+      const agent = makeAgent(makeSession())
+      agent.session.messages.push(
+        { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] },
+        { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(300_000) }] },
+        { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }] },
+      )
+      for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+      expect(script.streamCalls, JSON.stringify(failure)).toHaveLength(1)
+    }
+  })
+
+  it('retries a large image request when the host reports IMAGE_OFFLOAD_REQUIRED', async () => {
+    const image = { type: 'image', attachment: { name: 'shot.png', bytes: 600_000 } }
+    const { llm, script } = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+      behaviors: { 'p1/m1': [{ kind: 'error', message: 'image budget exceeded', code: 'IMAGE_OFFLOAD_REQUIRED' }, { kind: 'text', text: 'NO_CONCERNS' }] },
+    })
+    const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+    const agent = makeAgent(makeSession())
+    agent.session.messages.push(
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] },
+      { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(300_000) }] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }] },
+    )
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+    expect(script.streamCalls).toHaveLength(2)
+  })
+
+  it('reads structured failure facts off a thrown host error before deciding to retry', async () => {
+    const image = { type: 'image', attachment: { name: 'shot.png', bytes: 600_000 } }
+    const messages = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] },
+      { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(300_000) }] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }] },
+    ]
+    const auth = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+      behaviors: { 'p1/m1': [{ kind: 'throw', message: 'request rejected', code: 'AUTH' }] },
+    })
+    const authHarness = makeHarness({ llm: auth.llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+    const authAgent = makeAgent(makeSession())
+    authAgent.session.messages.push(...messages)
+    for (let step = 1; step <= 4; step += 1) await preStep(authHarness, authAgent, 1, step)
+    expect(auth.script.streamCalls).toHaveLength(1)
+    const authLogs = notices(authHarness.events).filter(entry => entry.advisor !== undefined)
+    expect(authLogs[0].advisor?.detail).toContain('[AUTH] request rejected')
+
+    const overflow = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+      behaviors: { 'p1/m1': [{ kind: 'throw', message: 'context window exceeded', code: 'CONTEXT_WINDOW_EXCEEDED', status: 400 }, { kind: 'text', text: 'NO_CONCERNS' }] },
+    })
+    const overflowHarness = makeHarness({ llm: overflow.llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+    const overflowAgent = makeAgent(makeSession())
+    overflowAgent.session.messages.push(...messages)
+    for (let step = 1; step <= 4; step += 1) await preStep(overflowHarness, overflowAgent, 1, step)
+    expect(overflow.script.streamCalls).toHaveLength(2)
+  })
+
+  it('does not retry when the image request stream was aborted', async () => {
+    const image = { type: 'image', attachment: { name: 'shot.png', bytes: 600_000 } }
+    const { llm, script } = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+      behaviors: { 'p1/m1': [{ kind: 'aborted' }] },
+    })
+    const harness = makeHarness({ llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+    const agent = makeAgent(makeSession())
+    agent.session.messages.push(
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] },
+      { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(300_000) }] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }] },
+    )
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+    expect(script.streamCalls).toHaveLength(1)
+  })
+
+  it('prices images through the host route pricing when available', async () => {
+    const image = { type: 'image', attachment: { name: 'tiny.png', bytes: 3 } }
+    const vision = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'], contextWindow: 1_000_000 } },
+      behaviors: { 'p1/m1': [{ kind: 'text', text: 'NO_CONCERNS' }] },
+      imageRequestPricing: () => ({ priceImages: images => images.map(() => ({ visualTokens: 900_000 })) }),
+    })
+    const harness = makeHarness({ llm: vision.llm, settings: { deliveryReview: false, reviewEverySteps: 3 } })
+    const agent = makeAgent(makeSession())
+    agent.session.messages.push({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] })
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+    const call = vision.script.streamCalls[0] as { messages: Array<{ content: unknown[] }> }
+    expect(call.messages[0].content).toHaveLength(1)
+    expect(String((call.messages[0].content[0] as { text: string }).text)).toContain('[image omitted]')
+  })
+
+  it('omits images when includeImages is off even for a vision model', async () => {
+    const image = { type: 'image', attachment: { name: 'shot.png', bytes: 300_000 } }
+    const vision = makeLlm({
+      info: { 'p1/m1': { inputModalities: ['text', 'image'] } },
+      behaviors: { 'p1/m1': [{ kind: 'text', text: 'NO_CONCERNS' }] },
+    })
+    const harness = makeHarness({ llm: vision.llm, settings: { deliveryReview: false, reviewEverySteps: 3, includeImages: false } })
+    const agent = makeAgent(makeSession())
+    agent.session.messages.push({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, image] })
+    for (let step = 1; step <= 4; step += 1) await preStep(harness, agent, 1, step)
+    const call = vision.script.streamCalls[0] as { messages: Array<{ content: unknown[] }>; system: string }
+    expect(call.messages[0].content).toHaveLength(1)
+    expect(String(call.system)).toContain('Images do not reach you')
   })
 })
 

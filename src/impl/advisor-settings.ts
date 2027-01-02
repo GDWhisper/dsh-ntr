@@ -191,7 +191,7 @@ export function validateAdvisorPatch(raw: unknown, code: 'bad_config' | 'bad_pay
   }
   const body = raw as Record<string, unknown>
   const patch: AcpAdvisorPatch = {}
-  for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview'] as const) {
+  for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'includeImages'] as const) {
     const value = body[key]
     if (value === undefined) continue
     if (typeof value !== 'boolean') throw new AcpError(code, `acp: advisor.${key} must be a boolean`)
@@ -340,7 +340,7 @@ export function parsePersistedAdvisor(raw: unknown): Partial<AcpAdvisorSettings>
     if (patch.acpFallbacks !== undefined) out.acpFallbacks = patch.acpFallbacks.map(ref => ({ ...ref }))
   } catch {
     // Field-by-field tolerance below: one bad key must not drop its siblings.
-    for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview'] as const) {
+    for (const key of ['enabled', 'showNativeControl', 'nativeDefaultEnabled', 'deliveryReview', 'includeImages'] as const) {
       if (typeof body[key] === 'boolean') out[key] = body[key] as boolean
     }
     try { out.model = validateAdvisorModelRef(body.model, 'advisor.model', 'bad_config') } catch { /* drop */ }

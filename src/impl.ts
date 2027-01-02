@@ -352,19 +352,24 @@ export type {
 export {
   ADVISOR_DEFAULT_CONTEXT_WINDOW,
   ADVISOR_DIFF_MAX_CHARS,
+  ADVISOR_IMAGE_BUDGET_RATIO,
+  ADVISOR_IMAGE_MAX_BYTES,
   ADVISOR_IMAGE_OMITTED,
   ADVISOR_IMAGE_TOKEN_ESTIMATE,
   ADVISOR_OMITTED_MARKER,
   ADVISOR_OUTPUT_RESERVE_TOKENS,
+  ADVISOR_REQUEST_MAX_BYTES,
   ADVISOR_SAFETY_MIN_TOKENS,
   ADVISOR_SAFETY_RATIO,
   ADVISOR_TOOL_RESULT_MAX_CHARS,
   ADVISOR_TRANSCRIPT_INTRO,
   advisorContextBudgetTokens,
+  advisorImageBase64Bytes,
   buildAdvisorTranscript,
   escapeAdvisorTranscriptText,
   estimateAdvisorTokens,
   formatAdvisorWorkspaceDiff,
+  utf8ByteLength,
 } from './impl/advisor-transcript.ts'
 
 export type {

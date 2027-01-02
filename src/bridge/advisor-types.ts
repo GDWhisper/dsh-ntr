@@ -31,13 +31,18 @@ export interface AdvisorLlmChunk {
   text?: string
   block?: { type?: string; text?: string } | null
   usage?: AdvisorLlmUsage
-  reason?: { kind?: string; failure?: { message?: string; code?: string } }
+  reason?: { kind?: string; failure?: { message?: string; code?: string; status?: number } }
 }
 
 export interface AdvisorLlmModelInfoLike {
   context?: { contextWindow?: number }
   reasoning?: { efforts?: ReadonlyArray<{ id?: string } | string>; defaultEffort?: string }
   inputModalities?: readonly string[]
+}
+
+/** Route-owned image pricing (host `LlmImageRequestPricing`); older hosts omit it. */
+export interface AdvisorImagePricingLike {
+  priceImages(images: readonly unknown[]): ReadonlyArray<{ visualTokens?: number; text?: string }>
 }
 
 export interface AdvisorLlmLike {
@@ -51,6 +56,7 @@ export interface AdvisorLlmLike {
     purpose?: string
   }): AsyncIterable<AdvisorLlmChunk>
   resolveModelInfo?(provider: string, model: string, signal?: AbortSignal): Promise<AdvisorLlmModelInfoLike>
+  imageRequestPricing?(provider: string, model: string): AdvisorImagePricingLike | undefined
   listProviders?(): ReadonlyArray<{ id?: string; name?: string }>
   listModels?(provider: string): Promise<ReadonlyArray<{ id?: string; name?: string }>>
 }
@@ -265,6 +271,8 @@ export interface AdviceReceipt {
   reviewId?: string
   effort?: string
   input?: { included: number; omitted: number; diffIncluded: boolean; imagesIncluded: number; imagesOmitted: number }
+  /** Non-fatal downgrade note carried into the success log (e.g. text-only retry). */
+  detail?: string
 }
 
 export type AttemptOutcome =

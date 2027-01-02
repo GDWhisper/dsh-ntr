@@ -530,10 +530,12 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
   }
 
   const renderActivityDetail = (item: AcpAdvisorActivity): ReactNode => {
+    const succeeded = item.outcome === 'advice' || item.outcome === 'no_concerns'
     const failure = item.failureReason !== undefined && item.failureReason !== ''
       ? advisorFailureLabel(acp.label, item.failureReason)
-      : item.detail
+      : succeeded ? undefined : item.detail
     const failureText = failure !== undefined && failure !== '' ? failure : undefined
+    const noteText = succeeded && item.detail !== undefined && item.detail !== '' ? item.detail : undefined
     const delivery = item.outcome === 'advice'
       ? advisorDeliveryLabel(acp.label, item.delivery)
       : acp.label('未介入', 'No intervention')
@@ -605,6 +607,9 @@ export function AdvisorPanel({ acp, sessionId }: AdvisorPanelProps): ReactNode {
           )}
           {failureText !== undefined && item.outcome !== 'cancelled' && item.outcome !== 'no_concerns' && (
             <div className="ntr-advisor-error">{failureText}</div>
+          )}
+          {noteText !== undefined && (
+            <p className="ntr-advisor-detail-note">{noteText}</p>
           )}
         </div>
         <div className="ntr-advisor-detail-foot">

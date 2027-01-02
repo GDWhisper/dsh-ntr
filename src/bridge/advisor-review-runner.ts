@@ -248,6 +248,7 @@ export class AdvisorReviewRunner {
             ...(meta.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: meta.cacheWriteTokens }),
             ...(meta.effort === undefined ? {} : { effort: meta.effort }),
             ...(meta.input === undefined ? {} : { input: meta.input }),
+            ...(meta.detail === undefined ? {} : { detail: meta.detail }),
           })
           return { kind: 'none' }
         }
@@ -272,6 +273,7 @@ export class AdvisorReviewRunner {
           delivery: 'produced',
           ...(meta.effort === undefined ? {} : { effort: meta.effort }),
           ...(meta.input === undefined ? {} : { input: meta.input }),
+          ...(meta.detail === undefined ? {} : { detail: meta.detail }),
         })
         return { kind: 'advice', text: result.advice, meta }
       }
@@ -299,7 +301,9 @@ export class AdvisorReviewRunner {
         // Full-chain failure (D18 / R5): ONE quiet log + the overlay notice;
         // buffered per-model skip lines are NOT emitted (no unread dot).
         const durationMs = Math.max(0, deps.now() - startedAt)
-        const detail = result.detail ?? 'all advisor candidate models failed'
+        const detail = result.detail === undefined
+          ? 'all advisor candidate models failed'
+          : `all advisor candidate models failed: ${result.detail}`
         emitLog({
           outcome: result.outcome,
           durationMs,

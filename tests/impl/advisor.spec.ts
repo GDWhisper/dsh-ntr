@@ -5,9 +5,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   ADVISOR_DIFF_MAX_CHARS,
+  ADVISOR_IMAGE_MAX_BYTES,
   ADVISOR_IMAGE_OMITTED,
   ADVISOR_NO_CONCERNS,
   ADVISOR_OMITTED_MARKER,
+  ADVISOR_REQUEST_MAX_BYTES,
   ADVISOR_TOOL_GUIDANCE,
   ADVISOR_TOOL_MCP_DESCRIPTION,
   ADVISOR_TOOL_NAME,
@@ -16,6 +18,7 @@ import {
   advisorAcpSystemPrompt,
   advisorConsultNote,
   advisorContextBudgetTokens,
+  advisorImageBase64Bytes,
   advisorReviewNote,
   advisorSystemPrompt,
   advisorToolFailureText,
@@ -30,6 +33,7 @@ import {
   parseAdvisorVerdict,
   parsePersistedAdvisor,
   resolveAdvisorEffort,
+  utf8ByteLength,
   validateAdvisorSessionRoute,
   summarizeAdvisorWorkspaceStatusChange,
   validateAdvisorAcpConfig,
@@ -106,6 +110,10 @@ describe('advisor settings validation', () => {
     expect(() => validateAdvisorPatch({ maxInterventions: 0 })).toThrow()
     expect(() => validateAdvisorPatch({ interventionMode: 'loud' })).toThrow()
     expect(() => validateAdvisorPatch({ enabled: 'yes' })).toThrow()
+    expect(validateAdvisorPatch({ includeImages: false })).toEqual({ includeImages: false })
+    expect(() => validateAdvisorPatch({ includeImages: 'no' })).toThrow()
+    expect(parsePersistedAdvisor({ includeImages: false })).toEqual({ includeImages: false })
+    expect(DEFAULT_ADVISOR_SETTINGS.includeImages).toBe(true)
   })
 
   it('parses persisted blocks tolerantly and returns undefined when nothing is valid', () => {
@@ -476,6 +484,82 @@ describe('advisor transcript', () => {
     const included = buildAdvisorTranscript({ messages, systemPrompt: system, note, seesImages: true })
     expect(included.images).toEqual([image])
     expect(included.text).toContain('[image #1]')
+  })
+
+  it('prices images by encoded payload and keeps only the newest within the byte quota', () => {
+    const image = (name: string) => ({ type: 'image', attachment: { name, bytes: 300_000 } })
+    const messages = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'task head' }, image('a.png')] },
+      { role: 'assistant', content: [{ type: 'text', text: 'middle step' }, image('b.png')] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'latest ask' }, image('c.png')] },
+    ]
+    // 300,000 raw bytes → 400,000 base64 bytes; two fit the 1 MiB quota, the oldest (head) is omitted.
+    expect(advisorImageBase64Bytes(image('a.png'))).toBe(400_000)
+    const result = buildAdvisorTranscript({ messages, systemPrompt: system, note, seesImages: true, contextWindow: 1_000_000 })
+    expect(result.images).toEqual([image('b.png'), image('c.png')])
+    expect(result.imagesIncluded).toBe(2)
+    expect(result.imagesOmitted).toBe(1)
+    expect(result.text.match(/\[image omitted\]/g)).toHaveLength(1)
+    expect(result.text).toContain('task head')
+    expect(result.text).toContain('latest ask')
+    expect(result.payloadBytes).toBeGreaterThan(800_000)
+
+    // A small window makes even the newest image too expensive; its text still stays.
+    const tight = buildAdvisorTranscript({ messages, systemPrompt: system, note, seesImages: true, contextWindow: 64_000 })
+    expect(tight.images).toEqual([])
+    expect(tight.text).toContain('latest ask')
+    expect(tight.text.match(/\[image omitted\]/g)).toHaveLength(3)
+  })
+
+  it('takes the larger of the byte estimate and the route visual token price', () => {
+    const image = { type: 'image', attachment: { name: 'tiny.png', bytes: 3 } }
+    const messages = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'task' }, image] },
+      { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+    ]
+    const priced = buildAdvisorTranscript({
+      messages, systemPrompt: system, note, seesImages: true, contextWindow: 1_000_000,
+      imageVisualTokens: () => 900_000,
+    })
+    expect(priced.images).toEqual([])
+    expect(priced.imagesOmitted).toBe(1)
+    expect(priced.text).toContain('task')
+  })
+
+  it('caps the composed payload at the request byte limit by dropping oldest middle messages', () => {
+    const big = 'a'.repeat(100_000)
+    const messages = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'task head' }] },
+      ...Array.from({ length: 30 }, () => ({ role: 'assistant', content: [{ type: 'text', text: big }] })),
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'latest ask' }] },
+    ]
+    const result = buildAdvisorTranscript({ messages, systemPrompt: system, note, seesImages: false, contextWindow: 10_000_000 })
+    expect(result.omitted).toBeGreaterThan(0)
+    expect(utf8ByteLength(result.text)).toBeLessThanOrEqual(ADVISOR_REQUEST_MAX_BYTES)
+    expect(result.payloadBytes).toBeLessThanOrEqual(ADVISOR_REQUEST_MAX_BYTES)
+    expect(result.text).toContain('task head')
+    expect(result.text).toContain('latest ask')
+    expect(result.text).toContain(ADVISOR_OMITTED_MARKER(result.omitted))
+  })
+
+  it('omits the oldest kept image when the payload cap is exceeded with no middle text left', () => {
+    const image = { type: 'image', attachment: { name: 'big.png', bytes: 600_000 } }
+    const messages = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'task head' }, image] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'y'.repeat(1_400_000) }] },
+    ]
+    const result = buildAdvisorTranscript({ messages, systemPrompt: system, note, seesImages: true, contextWindow: 10_000_000 })
+    expect(result.images).toEqual([])
+    expect(result.payloadBytes).toBeLessThanOrEqual(ADVISOR_REQUEST_MAX_BYTES)
+    expect(result.text).toContain('y'.repeat(1_400_000))
+    expect(result.text).toContain('[image omitted]')
+  })
+
+  it('measures UTF-8 byte length without Node APIs', () => {
+    expect(utf8ByteLength('abc')).toBe(3)
+    expect(utf8ByteLength('中文')).toBe(6)
+    expect(utf8ByteLength('😀')).toBe(4)
+    expect(ADVISOR_IMAGE_MAX_BYTES).toBeLessThan(ADVISOR_REQUEST_MAX_BYTES)
   })
 
   it('escapes closing wrapper tags and carries the diff section', () => {

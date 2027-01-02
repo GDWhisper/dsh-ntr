@@ -177,6 +177,11 @@ describe('advisor settings card', () => {
     await click(deliverySwitch)
     expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ deliveryReview: false })
     expect((byRole('checkbox', '原生会话交付前审阅', section) as HTMLInputElement).checked).toBe(false)
+    const imagesSwitch = byRole('checkbox', '审阅时携带图片', section) as HTMLInputElement
+    expect(imagesSwitch.checked).toBe(true)
+    await click(imagesSwitch)
+    expect(payloads(fixture, 'ui/advisor-set')).toContainEqual({ includeImages: false })
+    expect((byRole('checkbox', '审阅时携带图片', section) as HTMLInputElement).checked).toBe(false)
   })
 
   it('groups advisor models by provider and searches provider names', async () => {

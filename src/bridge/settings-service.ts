@@ -1041,6 +1041,7 @@ export class SettingsService {
     if (validated.showNativeControl !== undefined) next.showNativeControl = validated.showNativeControl
     if (validated.nativeDefaultEnabled !== undefined) next.nativeDefaultEnabled = validated.nativeDefaultEnabled
     if (validated.deliveryReview !== undefined) next.deliveryReview = validated.deliveryReview
+    if (validated.includeImages !== undefined) next.includeImages = validated.includeImages
     if (validated.reviewEverySteps !== undefined) next.reviewEverySteps = validated.reviewEverySteps
     if (validated.reviewEveryToolCalls !== undefined) next.reviewEveryToolCalls = validated.reviewEveryToolCalls
     if (validated.interventionMode !== undefined) next.interventionMode = validated.interventionMode

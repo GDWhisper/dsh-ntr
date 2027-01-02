@@ -47,7 +47,9 @@ export function makeAgent(session: FakeSession): AdvisorAgentLike & { steered: u
 
 export type StreamBehavior =
   | { kind: 'text'; text: string; usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } }
-  | { kind: 'error'; message?: string }
+  | { kind: 'error'; message?: string; code?: string; status?: number }
+  | { kind: 'throw'; message?: string; code?: string; status?: number }
+  | { kind: 'aborted' }
   | { kind: 'empty' }
   | { kind: 'hang' }
 
@@ -62,6 +64,7 @@ export function makeLlm(options: {
   behaviors: Record<string, StreamBehavior | StreamBehavior[]>
   providers?: Array<{ id: string; name?: string }>
   models?: Record<string, Array<{ id: string; name: string }>>
+  imageRequestPricing?: (provider: string, model: string) => { priceImages(images: readonly unknown[]): ReadonlyArray<{ visualTokens?: number; text?: string }> } | undefined
 }): { llm: AdvisorLlmLike; script: LlmScript } {
   const script: LlmScript = { streamCalls: [], resolveCalls: [], behaviors: options.behaviors }
   const pick = (provider: string, model: string): StreamBehavior => {
@@ -94,8 +97,30 @@ export function makeLlm(options: {
           return
         }
         if (behavior.kind === 'error') {
-          yield { type: 'finish', reason: { kind: 'error', failure: { message: behavior.message ?? 'provider exploded', code: 'PROVIDER' } } }
+          yield {
+            type: 'finish',
+            reason: {
+              kind: 'error',
+              failure: {
+                message: behavior.message ?? 'provider exploded',
+                code: behavior.code ?? 'PROVIDER',
+                ...(behavior.status === undefined ? {} : { status: behavior.status }),
+              },
+            },
+          }
           return
+        }
+        if (behavior.kind === 'aborted') {
+          yield { type: 'finish', reason: { kind: 'aborted' } }
+          return
+        }
+        if (behavior.kind === 'throw') {
+          const message = behavior.message ?? 'provider threw'
+          const code = behavior.code ?? 'PROVIDER'
+          throw Object.assign(new Error(message), {
+            code,
+            ...(behavior.status === undefined ? {} : { failure: { message, code, status: behavior.status } }),
+          })
         }
         if (behavior.kind === 'empty') {
           yield { type: 'finish', reason: { kind: 'stop' } }
@@ -112,6 +137,7 @@ export function makeLlm(options: {
     async listModels(provider) {
       return options.models?.[provider] ?? [{ id: 'm1', name: 'Model One' }, { id: 'm2', name: 'Model Two' }]
     },
+    ...(options.imageRequestPricing === undefined ? {} : { imageRequestPricing: options.imageRequestPricing }),
   }
   return { llm, script }
 }

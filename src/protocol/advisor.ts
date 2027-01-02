@@ -156,6 +156,8 @@ export interface AcpAdvisorSettings {
   interventionMode: AcpAdvisorInterventionMode
   /** Run the delivery-time review in `agent/turn-stopping` (D15). */
   deliveryReview: boolean
+  /** Send conversation images with native reviews when the model accepts them (absent = on). */
+  includeImages?: boolean
   /** Per-review hard timeout in ms (D12). */
   timeoutMs: number
   /** Maximum interventions in one turn (D12). */
@@ -174,6 +176,7 @@ export const DEFAULT_ADVISOR_SETTINGS: AcpAdvisorSettings = {
   reviewEveryToolCalls: DEFAULT_ADVISOR_TOOL_CALLS,
   interventionMode: 'strict',
   deliveryReview: ADVISOR_DEFAULT_DELIVERY_REVIEW,
+  includeImages: true,
   timeoutMs: ADVISOR_DEFAULT_TIMEOUT_MS,
   maxInterventions: ADVISOR_DEFAULT_MAX_INTERVENTIONS,
 }
@@ -201,6 +204,7 @@ export interface AcpAdvisorPatch {
   reviewEveryToolCalls?: number
   interventionMode?: AcpAdvisorInterventionMode
   deliveryReview?: boolean
+  includeImages?: boolean
   timeoutMs?: number
   maxInterventions?: number
 }

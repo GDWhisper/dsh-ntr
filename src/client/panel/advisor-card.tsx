@@ -495,6 +495,13 @@ export function AdvisorCard(props: { acp: AcpStore; ui: UiState; active?: boolea
                     ))}
                   </select>
                 </div>
+                <div className="dwa-preference-row">
+                  <div>
+                    <div className="dwa-preference-label">{acp.label('审阅时携带图片', 'Include images in reviews')}</div>
+                    <div className="dwa-preference-copy">{acp.label('模型支持图片时，把对话里的截图一并发给顾问。', 'Send conversation screenshots to the advisor when the model accepts images.')}</div>
+                  </div>
+                  <PillSwitch checked={advisor.includeImages !== false} label={acp.label('审阅时携带图片', 'Include images in reviews')} onChange={value => set({ includeImages: value })} />
+                </div>
                 <div className="dwa-preference-row is-stack">
                   <div>
                     <div className="dwa-preference-label">{acp.label('兜底顾问模型', 'Fallback advisor models')}</div>

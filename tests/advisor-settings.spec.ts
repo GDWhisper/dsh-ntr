@@ -136,6 +136,21 @@ describe('advisor settings (settings layer)', () => {
     expect(settings.advisorSettings().visiblePresets).toEqual(['minimal'])
   })
 
+  it('merges, persists and loads the includeImages switch', async () => {
+    const { host } = fakeHost()
+    const settings = new SettingsService(host)
+    expect(settings.advisorSettings().includeImages).toBe(true)
+    await settings.setAdvisorSettings({ includeImages: false })
+    expect(settings.advisorSettings().includeImages).toBe(false)
+    expect(settings.persistedSettings().advisor?.includeImages).toBe(false)
+    await settings.setAdvisorSettings({ includeImages: true })
+    expect(settings.advisorSettings().includeImages).toBe(true)
+    settings.loadPersistedSettings({ advisor: { includeImages: false } })
+    expect(settings.advisorSettings().includeImages).toBe(false)
+    settings.loadPersistedSettings({ advisor: { includeImages: 'nope' } })
+    expect(settings.advisorSettings()).toEqual(DEFAULT_ADVISOR_SETTINGS)
+  })
+
   it('reads discoverable host presets with default and broken flags', async () => {
     const { host } = fakeHost()
     const settings = new SettingsService(host)

@@ -85,6 +85,7 @@ const SETTINGS_PATCH_KEYS: readonly AdvisorSettingKey[] = [
   'reviewEveryToolCalls',
   'interventionMode',
   'deliveryReview',
+  'includeImages',
   'timeoutMs',
   'maxInterventions',
 ]
